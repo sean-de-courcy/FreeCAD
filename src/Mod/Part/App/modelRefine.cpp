@@ -1594,7 +1594,8 @@ TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const 
         // The face from the wires as they run, or with each wire reversed (`reverse`). Which of
         // the two bounds the group depends on the orientation of the face the surface is copied
         // from and on the order of the group's forward and reversed pieces (ops#1051: a fillet's
-        // torus in two pieces came out invalid with negative area as built, valid reversed)
+        // torus in two pieces came out invalid with negative area as built, valid reversed;
+        // ops#1122, NS88 Labyrinth #18: a round along one wall in two Forward faces on one torus)
         auto attempt = [&](bool reverse) -> TopoDS_Face {
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
@@ -2995,25 +2996,29 @@ bool FaceUniter::processOnce()
         // A difference of orientation between original and fused faces was previously detected
         // or every face was replaced, so sewing chose the shell's sense from the new faces alone
         if (checkFinalShell || emptyShell) {
-            ShapeAnalysis_Shell check;
-            check.LoadShells(workShell);
-            if (!check.HasFreeEdges()) {
+            // BRep_Tool::IsClosed: ShapeAnalysis_Shell's HasFreeEdges() reads what
+            // CheckOrientedShells() found, and after LoadShells() alone it called every shell
+            // closed: an open shell's volume, a sign of noise, then turned its merged face over
+            // (review pr1051-r2 R1)
+            if (BRep_Tool::IsClosed(workShell)) {
                 // the shell is closed: its volume takes the sign of the input's when that is closed
                 // too, else it is made positive. OCCT's default integration can give a long curved
                 // B-spline face's solid the wrong sign (ops#414). A void's shell has a negative
                 // volume: forced positive, or sewn from merged faces only, it came back turned
                 // outward, an invalid solid with the void's volume added (review pr1051-r1 V1)
-                bool inward = false;
-                if (!inputShell.IsNull()) {
-                    ShapeAnalysis_Shell inputCheck;
-                    inputCheck.LoadShells(inputShell);
-                    inward = !inputCheck.HasFreeEdges()
-                        && Part::MassProperties::volume(inputShell) < 0;
-                }
+                const bool inward = !inputShell.IsNull() && BRep_Tool::IsClosed(inputShell)
+                    && Part::MassProperties::volume(inputShell) < 0;
                 if ((Part::MassProperties::volume(workShell) < 0) != inward) {
                     workShell = TopoDS::Shell(workShell.Reversed());
                 }
                 senseChecked = true;
+            }
+            else if (checkFinalShell) {
+                // an open shell, as before (the old check let it through as closed): made positive.
+                // One whose every face was replaced keeps the sense sewing gave it
+                if (Part::MassProperties::volume(workShell) < 0) {
+                    workShell = TopoDS::Shell(workShell.Reversed());
+                }
             }
         }
         // update the list of modifications

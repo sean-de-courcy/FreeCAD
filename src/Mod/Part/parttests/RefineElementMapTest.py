@@ -694,6 +694,24 @@ class RefineRevolvedSideTest(unittest.TestCase):
             self.assertEqual(len(shells), 2, name)
             self.assertEqual(sorted(s.Volume < 0 for s in shells), [False, True], name)
 
+    def testOpenShellAllMergedKeepsItsSide(self):
+        # an open shell of two coplanar squares, tilted, merged into one face: an open shell's
+        # volume is noise, and its sign turned the face over (review pr1051-r2 R1)
+        def normal(face):
+            u0, u1, v0, v1 = face.ParameterRange
+            return face.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+
+        for axis, angle in ((V(0, 0, 1), 0), (V(1, 1, 0), 30), (V(1, -2, 0.3), 47), (V(0.2, 1, 0), 61),
+                            (V(3, 1, 0), 13), (V(0, 0, 1), 90), (V(1, 0, 0), 180), (V(1, 2, 3), 111)):
+            for s in (1.0, 30.0, 200.0):
+                line = Part.makePolygon([V(0, 0, 0), V(10 * s, 0, 0), V(20 * s, 0, 0)])
+                shell = line.extrude(V(0, 10 * s, 0))
+                shell.rotate(V(0, 0, 0), axis, angle)
+                n0 = normal(shell.Faces[0])
+                for refined in (shell.removeSplitter(), Part.Compound([shell]).removeSplitter()):
+                    self.assertEqual(len(refined.Faces), 1)
+                    self.assertGreater(normal(refined.Faces[0]).dot(n0), 0.999, (axis, angle, s))
+
     def testConvexRimFilletOnHalvesMerges(self):
         # a cylinder R 5 in two halves, its top rim filleted r 1: a convex quarter tube at R 4
         halves = [Part.makeCylinder(5, 10, V(0, 0, 0), V(0, 0, 1), 180) for _ in range(2)]
