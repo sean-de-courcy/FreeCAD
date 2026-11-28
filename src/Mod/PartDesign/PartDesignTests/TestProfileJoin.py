@@ -65,6 +65,27 @@ class TestProfileJoin(unittest.TestCase):
         self.assertEqual(counts(shape), (3, 3, 2))
         self.assertAlmostEqual(shape.Volume, math.pi * A * B * H, delta=1e-6)
 
+    def test1sClosedChainVertexStaysWhenJointSlides(self):
+        """Row 1 with the arcs' major axes opposite (ops#1149 review r1, EllipseSeamJump): the
+        closed edge's one vertex is the oldest arc's start, (-A, 0), wherever the other joint is,
+        and whichever arc is longer (it followed the longest arc's own parameter 0 across the
+        part)."""
+        for slide in (-0.01, 0.01):
+            with self.subTest(slide=slide):
+                self.tearDown()
+                self.setUp()
+                # the first arc from (-A, 0) under the bottom to just short of or past (A, 0); the
+                # second, on the ellipse turned half round (its parameter 0 at (-A, 0)), back
+                geometry = [
+                    Part.ArcOfEllipse(ellipse(), math.pi, 2 * math.pi + slide),
+                    Part.ArcOfEllipse(ellipse(major=(-A, 0)), math.pi + slide, 2 * math.pi),
+                ]
+                shape = self.oneSolid(self.pad(geometry))
+                self.assertEqual(counts(shape), (3, 3, 2))
+                self.assertAlmostEqual(shape.Volume, math.pi * A * B * H, delta=1e-6)
+                for vertex, z in zip(sorted(shape.Vertexes, key=lambda v: v.Point.z), (0, H)):
+                    self.assertLess((vertex.Point - V(-A, 0, z)).Length, 1e-7)
+
     def test2EllipticalArcInTwoPiecesWithAChord(self):
         """Row 2 (the Atrium's form): an elliptical arc in two pieces closed by a chord, a
         construction line ending at the joint: F 4, E 6, V 4."""

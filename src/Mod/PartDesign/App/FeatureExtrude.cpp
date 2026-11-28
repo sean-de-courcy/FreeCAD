@@ -361,13 +361,44 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
         };
         TopoDS_Edge whole;
         if (ends.empty()) {
-            // a whole closed curve: the edge a curve drawn in one piece has
-            if (!curve->IsClosed() && !curve->IsPeriodic()) {
-                continue;
+            // A whole closed curve. Its one vertex is the start vertex of the piece of the oldest
+            // sketch geometry, on that piece's own curve: a vertex the sketch has, which stays where
+            // it is when another joint slides. (The carrier's parameter 0 moved across the part
+            // with the longest piece, and at equal halves float noise chose it: ops#1149 review r1.)
+            std::size_t oldest = pieces.size();
+            long lowest = std::numeric_limits<long>::max();
+            for (std::size_t k = 0; k < pieces.size(); ++k) {
+                const int index = profile.findShape(pieces[k]);
+                if (index <= 0) {
+                    continue;
+                }
+                for (const auto& name : profile.getElementMappedNames(
+                         Data::IndexedName::fromConst("Edge", index))) {
+                    const long id = geometryIdOf(name.first.toString());
+                    if (id >= 0 && id < lowest) {
+                        lowest = id;
+                        oldest = k;
+                    }
+                }
             }
-            BRepBuilderAPI_MakeEdge maker(curve);
+            if (oldest == pieces.size()) {
+                oldest = 0;  // no sketch geometry id (pieces the regions cut): the first, by index
+            }
+            double from = 0;
+            double to = 0;
+            Handle(Geom_Curve) own = BRep_Tool::Curve(pieces[oldest], from, to);
+            while (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(own)) {
+                own = trimmed->BasisCurve();
+            }
+            if (own.IsNull() || !own->IsPeriodic()) {
+                continue;  // a closed curve that isn't periodic is joined only at its own vertex
+            }
+            const TopoDS_Vertex start = TopExp::FirstVertex(pieces[oldest], true);
+            const double at = BRep_Tool::Parameter(start, pieces[oldest]);
+            BRepBuilderAPI_MakeEdge maker(own, start, start, at, at + own->Period());
             if (maker.IsDone() && passes(maker.Edge())) {
                 whole = maker.Edge();
+                curve = own;  // the joined edge's way along the curve is found on it below
             }
         }
         else if (ends.size() == 2) {
@@ -436,8 +467,7 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
     }
     TopoShape out(profile.Tag, profile.Hasher, profile.getHistoryAlgorithm());
     out.makeShapeWithElementMap(result, Part::MapperHistory(history), {profile});
-    // The joined edge's first name is the piece's of the oldest sketch geometry (lowest id), so
-    // its wall and rims are named as that piece's are today, whatever the drawing order
+    // The joined edge's name: the join's own, made from its pieces' names (below)
     for (const auto& [whole, sources] : joined) {
         const int index = out.findShape(whole);
         if (index <= 0) {
@@ -448,22 +478,39 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
         if (names.size() < 2) {
             continue;
         }
-        auto oldest = names.begin();
-        long lowest = std::numeric_limits<long>::max();
-        for (auto it = names.begin(); it != names.end(); ++it) {
-            const long id = geometryIdOf(it->first.toString());
-            if (id >= 0 && id < lowest) {
-                lowest = id;
-                oldest = it;
-            }
+        // The join's own name, made from the pieces' names by sketch geometry id, oldest first
+        // (a name with no id last, in map order), whatever the drawing order: the prism names the
+        // wall and rims from it. A reference made on the joined wall or rim then names every
+        // piece; when an edit parts the pieces again its name is no single piece's, so it is
+        // re-derived (right, or loud) instead of resolving silently to the oldest piece alone
+        // (ops#1149 review r1, c840's option (B)).
+        std::stable_sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
+            const long ia = geometryIdOf(a.first.toString());
+            const long ib = geometryIdOf(b.first.toString());
+            return (ia < 0 ? std::numeric_limits<long>::max() : ia)
+                < (ib < 0 ? std::numeric_limits<long>::max() : ib);
+        });
+        std::vector<Data::MappedName> parts;
+        Data::ElementIDRefs sids;
+        for (const auto& [name, ids] : names) {
+            parts.push_back(name);
+            sids += ids;
         }
-        if (oldest == names.begin()) {
-            continue;
+        // A generated name whose linked names are every piece's, rooted at no single piece, so
+        // that no piece's own name is an earlier state of it
+        Data::DecodedMappedSection section;
+        for (const auto& name : parts) {
+            section.linkedNames.push_back(name.toString());
         }
-        std::rotate(names.begin(), oldest, oldest + 1);
-        for (std::size_t i = 0; i < names.size(); ++i) {
-            out.setElementName(element, names[i].first, out.Tag, &names[i].second, i == 0);
-        }
+        section.iterationTag = std::to_string(out.Tag);
+        section.opCode = Part::OpCodes::Maker;
+        section.index = "0";
+        section.elementType = 'E';
+        section.duplicateCount = "0";
+        section.mapperFlags = {Data::MAPPER_FLAG_GENERATED};
+        const Data::MappedName join(Data::MappedName::makeEncodedSection(section));
+        // in place of the pieces' names: the join's is the joined edge's only name
+        out.setElementName(element, join, out.Tag, &sids, true);
     }
     return out;
 }
