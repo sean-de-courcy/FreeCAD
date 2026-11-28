@@ -122,6 +122,32 @@ class RefinePlaneHolesTest(unittest.TestCase):
         self.assertLess(len(refined.Faces), len(cut.Faces))
         self.assertSolid(refined, PLATE_VOLUME - 2 * half * half * 2)
 
+    def testAFaceThatFailsTheFastFixGetsItsHolesOnce(self):
+        """Review pr1144-r1 R1: a hole wire that crosses itself fails the fast fix's check, and the
+        fix with the search, on a face of its own, gives what it gave before.
+
+        An open shell of two coplanar squares, x 0..50 and 50..100, y 0..100. The left one has a
+        square hole 30..40 x 30..40 (area 100) and a bow-tie (10,10)-(20,20)-(20,10)-(10,20) crossing
+        itself at (15,15) (two triangles of 25). Refined: one valid face of area 10000 - 100 - 50,
+        its outer wire and three holes (the square and the bow-tie's two triangles)."""
+
+        def square(x0, y0, x1, y1):
+            return Part.makePolygon(
+                [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0), V(x0, y0, 0)]
+            )
+
+        left = Part.Face(square(0, 0, 50, 100))
+        right = Part.Face(square(50, 0, 100, 100))
+        bowtie = Part.makePolygon(
+            [V(10, 10, 0), V(20, 20, 0), V(20, 10, 0), V(10, 20, 0), V(10, 10, 0)]
+        )
+        left.cutHoles([bowtie, square(30, 30, 40, 40)])
+        refined = Part.Shell([left, right]).removeSplitter()
+        self.assertEqual(len(refined.Faces), 1)
+        self.assertAlmostEqual(refined.Area, 100 * 100 - 100 - 50, delta=1e-6)
+        self.assertEqual(len(refined.Faces[0].Wires), 4)
+        self.assertTrue(refined.isValid())
+
 
 if __name__ == "__main__":
     unittest.main()

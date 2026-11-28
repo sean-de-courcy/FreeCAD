@@ -513,9 +513,20 @@ TopoDS_Face FaceTypedPlane::buildFace(const FaceVectorType& faces) const
         // with a thousand pockets, 55 s of each of the two Perform()s below, nine tenths of the
         // refine (ops#1144). The wires come from the edges of valid faces, which cross nowhere, so
         // the fix runs without that search first; a face that fails the check then (a wire that
-        // does cross, from a shape that was not valid) is fixed again with it, as before
+        // does cross, from a shape that was not valid) is fixed again with it, as before.
+        // ShapeFix_Face::Add() adds the holes to the TShape of the face it was given, so each
+        // attempt starts from its own face of the outer wire alone: the second attempt on the first
+        // one's face would add every hole twice (review pr1144-r1 R1)
         const auto fixWithHoles = [&](bool selfIntersection) -> TopoDS_Face {
-            ShapeFix_Face faceFix(current);
+            TopoDS_Face base = current;
+            if (selfIntersection) {
+                BRepLib_MakeFace baseMaker(wires.at(0), Standard_True);
+                if (baseMaker.Error() != BRepLib_FaceDone) {
+                    return {};
+                }
+                base = baseMaker.Face();
+            }
+            ShapeFix_Face faceFix(base);
             faceFix.SetContext(new ShapeBuild_ReShape());
             if (!selfIntersection) {
                 faceFix.FixWireTool()->FixSelfIntersectionMode() = 0;
