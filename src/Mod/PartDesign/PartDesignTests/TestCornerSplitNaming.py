@@ -287,18 +287,19 @@ class TestCornerThroughSketchEditOwners(_CornerThroughSketchEdit, unittest.TestC
         )
 
     def testSplitUnrefined(self):
-        """A pad that doesn't refine keeps an edge at the split point, whose vertex keeps the
-        old corner's other edge end: two candidates, so the pick is not found."""
+        """A pad that doesn't refine: the two pieces of the split edge are one profile edge
+        before the prism (ops#1149), so there is no edge at the split point and the solid is
+        the unsplit one. All four picks are found. (Before ops#1149 the split point's edge gave
+        the old corner two candidates and the pick was not found.)"""
         sketch = self.build(refine=False)
         self.check()
+        faces = len(self.doc.getObject("Part").Shape.Faces)
         split(sketch)
         self.doc.recompute()
-        fillet = self.doc.getObject("Fillet")
-        self.assertNotIn("Invalid", fillet.State)
-        self.assertIn("a picked edge is not found", fillet.getStatusString())
-        # Three corners rounded, by the volume alone: the split point is nearer the first corner
-        # than R, so that corner's fillet runs over it and its face is no plain cylinder
-        self.assertAlmostEqual(self.doc.getObject("Part").Shape.Volume, volume(3), places=5)
+        self.assertEqual(len(sketch.Geometry), 5)
+        self.assertEqual(self.doc.getObject("Fillet").getStatusString(), "Valid")
+        self.assertEqual(len(self.doc.getObject("Part").Shape.Faces), faces)
+        self.check()
 
 
 class TestCornerThroughSketchEditBody(_CornerThroughSketchEdit, unittest.TestCase):
