@@ -178,11 +178,13 @@ def _reaches_axis(info, t1, t2):
     return _bend_radii(info, t1, t2)[1] >= info["d"] - TOL
 
 
-def _bend_solids(face, info, t1, t2):
+def _bend_solids(face, info, t1, t2, at_axis=True):
     """The bend thickened: the ring between the two radii in the meridian plane at u0, revolved
     through the face's angle. Where the ring crosses the axis, its two sides are revolved apart (each is
     a valid revolve; the whole ring would fold over itself): their union is the swept ring, filled up to
-    the axis (Onshape TK1-TK4)."""
+    the axis (Onshape TK1-TK4). With at_axis, a full ring's circles that reach the axis start where they
+    cross or touch it, so the cut at the axis leaves no vertex inside an arc a side keeps and each skin
+    is one face, as Onshape's (ops#1043)."""
     r_in, r_out = _bend_radii(info, t1, t2)
     if r_in < -TOL:
         raise SolidOpsError("Thicken failed: the thickness toward the bend's centre exceeds its radius")
@@ -191,7 +193,12 @@ def _bend_solids(face, info, t1, t2):
     def arc(radius):
         c = circ.copy()
         c.Radius = radius
-        return c if info["full"] else Part.ArcOfCircle(c, info["v0"], info["v1"])
+        if not info["full"]:
+            return Part.ArcOfCircle(c, info["v0"], info["v1"])  # the sheet's own parametrisation
+        if at_axis and radius >= info["d"] - TOL:
+            k = min(1.0, info["d"] / radius)
+            c.XAxis = -info["out"] * k + info["axis"] * math.sqrt(1.0 - k * k)
+        return c
 
     if info["full"]:
         ring = Part.Face(Part.Wire(arc(r_out).toShape()))
@@ -234,9 +241,79 @@ def _bend_solids(face, info, t1, t2):
         solids.append(solid)
         # points inside the piece: the region's inner points, turned through half the angle
         probes.extend(info["foot"] + half.multVec(q - info["foot"]) for q in _inner_points(region))
-    if not any(s.isInside(info["mid"], 1e-5, True) for s in solids):
-        raise SolidOpsError("Thicken failed: the bend could not be thickened")
+    # every face the bend stands for (two where _joined_bends joined them) lies in a piece
+    for mid in info.get("mids", [info["mid"]]):
+        if not any(s.isInside(mid, 1e-5, True) for s in solids):
+            raise SolidOpsError("Thicken failed: the bend could not be thickened")
     return solids, probes
+
+
+def _joined_range(fa, a, fb, b):
+    """The v range, in a's meridian circle's parameter, of the bend faces fa and fb joined, or None: they
+    must lie on one surface of revolution (the same axis, meridian circle and angle), face the same way,
+    share an edge, and b's arc must continue a's at one end. Each info's v comes from its own surface,
+    so b's arc is placed on a's circle by its points, not by its numbers."""
+    tol = 1e-7 * max(1.0, a["d"] + a["r"])
+    if ((a["foot"] - b["foot"]).Length > tol or a["axis"].dot(b["axis"]) < 1.0 - 1e-9
+            or abs(a["d"] - b["d"]) > tol or abs(a["r"] - b["r"]) > tol or a["outward"] != b["outward"]
+            or abs((a["u1"] - a["u0"]) - (b["u1"] - b["u0"])) > 1e-9):
+        return None
+    ca, cb = a["circle"], b["circle"]
+    if (ca.Center - cb.Center).Length > tol:
+        return None  # the u0 meridians differ
+    try:
+        ea = fa.Surface.uIso(a["u1"])
+        eb = fb.Surface.uIso(b["u1"])
+        if (ea.Center - eb.Center).Length > tol:
+            return None  # the u1 meridians differ
+    except Exception:
+        return None
+    if not any(x.isSame(y) for x in fa.Edges for y in fb.Edges):
+        return None
+    span_a, span_b = a["v1"] - a["v0"], b["v1"] - b["v0"]
+    if span_a + span_b > 2 * math.pi + 1e-9:
+        return None
+    turned = cb.Axis.dot(ca.Axis) < 0  # b's circle runs the other way round
+    start = ca.parameter(cb.value(b["v1"] if turned else b["v0"]))
+    near = lambda x, y: abs(math.remainder(x - y, 2 * math.pi)) <= 1e-7
+    if near(start, a["v1"]):
+        return a["v0"], a["v1"] + span_b
+    if near(start + span_b, a["v0"]):
+        return a["v0"] - span_b, a["v1"]
+    return None
+
+
+def _joined_bends(group, infos, t1, t2):
+    """The group's bend faces that reach their axis and continue each other on one surface of revolution,
+    joined into one bend (ops#1043): a horn bend revolved from a circle that does not start where it
+    touches its axis comes as two faces in the sheet, and one ring thickened from both makes one skin
+    face, as Onshape's TORUS (TK1). (faces, infos)."""
+    faces, out = list(group), list(infos)
+    joined = True
+    while joined:
+        joined = False
+        for i in range(len(faces)):
+            a = out[i]
+            if a is None or not _reaches_axis(a, t1, t2):
+                continue
+            for j in range(len(faces)):
+                b = out[j]
+                if j == i or b is None:
+                    continue
+                span = _joined_range(faces[i], a, faces[j], b)
+                if span is None:
+                    continue
+                merged = dict(a)
+                merged["v0"], merged["v1"] = span
+                merged["full"] = span[1] - span[0] >= 2 * math.pi - 1e-9
+                merged["mids"] = a.get("mids", [a["mid"]]) + b.get("mids", [b["mid"]])
+                out[i] = merged
+                del faces[j], out[j]
+                joined = True
+                break
+            if joined:
+                break
+    return faces, out
 
 
 def _inner_points(face, offset=0.0):
@@ -408,15 +485,14 @@ def _leg_piece(face, t1, t2):
     return piece
 
 
-def _thicken_per_face(group, infos, t1, t2):
-    """The union of each face's own thick piece, for a smooth sheet with a bend whose ring reaches the
-    bend's axis (the whole-sheet offset folds over itself or fails there)."""
-    if not _tangent_joins(group):
-        raise SolidOpsError("Thicken failed: a bend's thickness reaches its axis where the sheet has a sharp edge")
+_per_face_fallbacks = [0]  # how often _thicken_per_face fell back to the union as before ops#1043 (tests read it)
+
+
+def _per_face_union(group, infos, t1, t2, onshape_skin):
     pieces, probes = [], []
     for f, info in zip(group, infos):
         if info is not None:
-            solids, inner = _bend_solids(f, info, t1, t2)
+            solids, inner = _bend_solids(f, info, t1, t2, at_axis=onshape_skin)
             pieces.extend(solids)
             probes.extend(inner)
             continue
@@ -427,6 +503,22 @@ def _thicken_per_face(group, infos, t1, t2):
     # with no bend filled to its axis the pieces only touch: their union holds their sum, and an overlap (legs
     # that collide) stays loud (review r6)
     return _fused(pieces, probes, pinched, disjoint=not reaching)
+
+
+def _thicken_per_face(group, infos, t1, t2):
+    """The union of each face's own thick piece, for a smooth sheet with a bend whose ring reaches the
+    bend's axis (the whole-sheet offset folds over itself or fails there). Each bend's skin is one face,
+    as Onshape's (ops#1043: its circles start at the axis, a bend split in two faces is joined). OCC's
+    fuse of these tangent pieces depends on where their arcs start, so where that union fails in any way
+    the pieces are built once more as before, and that result or error stands."""
+    if not _tangent_joins(group):
+        raise SolidOpsError("Thicken failed: a bend's thickness reaches its axis where the sheet has a sharp edge")
+    try:
+        faces, joined = _joined_bends(group, infos, t1, t2)
+        return _per_face_union(faces, joined, t1, t2, True)
+    except Exception:
+        _per_face_fallbacks[0] += 1
+        return _per_face_union(group, infos, t1, t2, False)
 
 
 def _self_intersects(shape, pinched):

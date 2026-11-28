@@ -671,7 +671,9 @@ class TestThickenBend(unittest.TestCase):
     def tearDown(self):
         App.closeDocument(self.doc.Name)
 
-    def bore(self, major, angle=90.0, leg=40.0):
+    def bore(self, major, angle=90.0, leg=40.0, phase=0.0):
+        """phase: the bore's circles turned about their own axis by that many degrees, which moves their
+        start vertex (ops#1043: at major 4 the sheet's bend is then two faces)."""
         V = App.Vector
         z0 = 6.0 + major
         self.geo = (major, angle, leg, z0)
@@ -679,14 +681,18 @@ class TestThickenBend(unittest.TestCase):
         rot = App.Rotation(ad, angle)
         self.legStart = ap + rot.multVec(V(15, 15, z0) - ap)
         self.legDir = rot.multVec(V(0, 0, -1))
-        disc = lambda c, n: Part.Face(Part.Wire(Part.makeCircle(4.0, c, n)))
+        def disc(c, n):
+            e = Part.makeCircle(4.0, c, n)
+            e.rotate(c, n, phase)
+            return Part.Face(Part.Wire(e))
+
         cut = [disc(V(15, 15, 20), V(0, 0, 1)).extrude(V(0, 0, z0 - 20)),
                disc(V(15, 15, z0), V(0, 0, 1)).revolve(ap, ad, angle),
                disc(self.legStart, self.legDir).extrude(self.legDir * leg)]
         a = self.doc.addObject("Part::Feature", "A")
         a.Shape = Part.makeBox(40, 30, 20).cut(cut).removeSplitter()
         names = tuple("Face%d" % (k + 1) for k, f in enumerate(a.Shape.Faces) if f.Surface.__class__.__name__ != "Plane")
-        self.assertEqual(len(names), 3)
+        self.assertIn(len(names), (3, 4))
         srf = S.make_offset_surface(self.doc.addObject("PartDesign::Body", "S"), [(a, names)], 0.0, name="Srf")
         return srf
 
@@ -819,6 +825,140 @@ class TestThickenBend(unittest.TestCase):
         t.Midplane, t.Thickness = True, 1.5
         self.doc.recompute()
         self.assertOneSolid(t, 1405.2049)  # Onshape TK1
+
+    # ops#1043: Onshape's bend skin is one face (TK1-TK4: 2 planes, 4 cylinders, 2 tori), wherever the
+    # bore's circle starts (phase: the circle turned about its own axis, which moves its start vertex)
+
+    def assertOnshapeFaces(self, shape):
+        faces = shape.Faces
+        self.assertEqual(len(faces), 8)
+        self.assertEqual(sum(1 for f in faces if f.findPlane() is not None), 2)
+        self.assertEqual(sum(1 for f in faces if f.Surface.__class__.__name__ == "Cylinder"), 4)
+        self.assertEqual(sum(1 for f in faces if f.Surface.__class__.__name__ in ("Toroid", "SurfaceOfRevolution")), 2)
+
+    def testHornSkinIsOneFaceWhereverTheCircleStarts(self):
+        # the sheet's horn bend is two faces unless its circle starts where it touches the axis: joined
+        for phase in (90, 180, 315):
+            with self.subTest(phase=phase):
+                t = self.thicken(self.bore(4.0, phase=phase), midplane=1.5)
+                self.assertOneSolid(t, 1405.2049)  # Onshape TK1
+                self.assertBox(t.Shape, 10.25, 40, 10.25, 19.75, 1.25, 20)
+                self.assertOnshapeFaces(t.Shape)
+
+    def testHornOneSidedSkinIsOneFace(self):
+        for kw, volume in (({"t1": 0.75}, 636.8867), ({"t2": 0.75}, 768.3182)):  # Onshape TK2, TK3
+            with self.subTest(**kw):
+                t = self.thicken(self.bore(4.0, phase=90), **kw)
+                self.assertOneSolid(t, volume)
+                self.assertEqual(len(t.Shape.Faces), 8)
+
+    def testRingPastTheAxisSkinIsOneFace(self):
+        # major 4.5: one bend face in the sheet; the ring's circles start where they cross the axis
+        for phase in (0, 90, 180, 270):
+            for kw, radii in (({"midplane": 1.5}, (3.25, 4.75)), ({"t2": 0.75}, (4.0, 4.75))):
+                with self.subTest(phase=phase, **kw):
+                    t = self.thicken(self.bore(4.5, phase=phase), **kw)
+                    self.assertOneSolid(t, self.expected(*radii))
+                    self.assertOnshapeFaces(t.Shape)
+
+    def testFallbackKeepsTodaysHorn(self):
+        # the horn whose circle starts at the axis: OCC's fuse of the pieces with the circles started at the
+        # axis finds no valid union, so the pieces are built as before ops#1043, which give Onshape's faces
+        before = S._per_face_fallbacks[0]
+        t = self.thicken(self.bore(4.0), midplane=1.5)
+        self.assertOneSolid(t, 1405.2049)
+        self.assertOnshapeFaces(t.Shape)
+        self.assertGreater(S._per_face_fallbacks[0], before)
+
+    def sheetGroup(self, srf):
+        self.doc.recompute()
+        self.assertEqual(srf.State, ["Up-to-date"], srf.getStatusString())
+        groups = S._components(srf.Shape.Faces)
+        self.assertEqual(len(groups), 1)
+        return groups[0], [S._revolved_circle(f) for f in groups[0]]
+
+    def testUnionMatchesThePiecesBuiltAsBefore(self):
+        # the backstop: the new pieces are the old ones' point set, so wherever the old union builds, the new
+        # one has its volume; where it fails, the new one fails the same way (the fallback)
+        for major in (4.0, 4.5):
+            for phase in (0, 45, 180, 315):
+                for t1, t2 in ((0.75, 0.75), (0.75, 0.0), (0.0, 0.75)):
+                    with self.subTest(major=major, phase=phase, t1=t1, t2=t2):
+                        self.assertSameAsBefore(*self.sheetGroup(self.bore(major, phase=phase)), t1, t2)
+
+    def assertSameAsBefore(self, group, infos, t1, t2):
+        """The union now and as before ops#1043 (no start at the axis, no joining): the same error, or one
+        valid solid of the same volume with no more faces. Returns the two shapes (None where it failed)."""
+        try:
+            old, error = S._per_face_union(group, infos, t1, t2, False), None
+        except S.SolidOpsError as e:
+            old, error = None, str(e)
+        if error is not None:
+            with self.assertRaises(S.SolidOpsError) as got:
+                S._thicken_per_face(group, infos, t1, t2)
+            self.assertEqual(str(got.exception), error)
+            return None, None
+        new = S._thicken_per_face(group, infos, t1, t2)
+        self.assertTrue(new.isValid())
+        self.assertEqual(len(new.Solids), 1)
+        self.assertAlmostEqual(new.Volume, old.Volume, delta=1e-9 * old.Volume)
+        self.assertLessEqual(len(new.Faces), len(old.Faces))
+        return old, new
+
+    def horn(self):
+        """The horn bend's surface and its whole range, from the sheet whose circle starts at the axis (one face)."""
+        group, infos = self.sheetGroup(self.bore(4.0))
+        bend = [f for f, i in zip(group, infos) if i is not None]
+        self.assertEqual(len(bend), 1)
+        return bend[0].Surface, bend[0].ParameterRange
+
+    def bends(self, surf, *ranges):
+        faces = [surf.toShape(*r) for r in ranges]
+        sewn = Part.Compound(faces)
+        sewn.sewShape(1e-7)
+        faces = sewn.Faces
+        return faces, [S._revolved_circle(f) for f in faces]
+
+    def testJoinsOnlyBendsThatContinueEachOther(self):
+        surf, (u0, u1, v0, v1) = self.horn()
+        mid = 0.5 * (v0 + v1)
+        # the two halves of the ring, sharing their meridian edge: one full bend
+        faces, infos = self.bends(surf, (u0, u1, v0, mid), (u0, u1, mid, v1))
+        self.assertTrue(all(i is not None for i in infos))
+        got, joined = S._joined_bends(faces, infos, 0.75, 0.75)
+        self.assertEqual(len(got), 1)
+        self.assertTrue(joined[0]["full"])
+        self.assertEqual(len(joined[0]["mids"]), 2)
+        # apart on the same surface: no shared edge
+        faces, infos = self.bends(surf, (u0, u1, v0, mid - 0.5), (u0, u1, mid + 0.5, v1))
+        self.assertEqual(len(S._joined_bends(faces, infos, 0.75, 0.75)[0]), 2)
+        # a different angle on the same surface: not one bend
+        faces, infos = self.bends(surf, (u0, u1, v0, mid), (u0, 0.5 * (u0 + u1), mid, v1))
+        self.assertEqual(len(S._joined_bends(faces, infos, 0.75, 0.75)[0]), 2)
+
+    def testPartialBendKeepsItsArc(self):
+        # a part of the horn's ring as the whole sheet: a partial bend keeps the sheet's own parametrisation,
+        # so its outcome is today's (a lone bend across its axis is two solids meeting there: refused)
+        surf, (u0, u1, v0, v1) = self.horn()
+        for k in (0.25, 0.5, 0.75):
+            with self.subTest(part=k):
+                faces, infos = self.bends(surf, (u0, u1, v0, v0 + k * (v1 - v0)))
+                self.assertFalse(infos[0]["full"])
+                for t1, t2 in ((0.75, 0.75), (0.75, 0.0), (0.0, 0.75)):
+                    old, new = self.assertSameAsBefore(faces, infos, t1, t2)
+                    if new is not None:
+                        self.assertEqual(len(new.Faces), len(old.Faces))
+
+    def testRingJustShortOfTheAxis(self):
+        # the outer ring within TOL of the axis (major 4.75 + TOL / 2, 0.75 into the material): no exception
+        t = self.thicken(self.bore(4.75 + 0.5 * S.TOL, phase=90), t2=0.75)
+        self.assertEqual(t.State, ["Up-to-date"], t.getStatusString())
+        self.assertTrue(t.Shape.isValid())
+
+    def testRingTorusAtAnotherStartIsUnchanged(self):
+        t = self.thicken(self.bore(8.0, phase=90), midplane=1.5)
+        self.assertOneSolid(t, 1340.8206)  # Onshape TK4
+        self.assertOnshapeFaces(t.Shape)
 
 
 class TestThickenPipe(unittest.TestCase):
