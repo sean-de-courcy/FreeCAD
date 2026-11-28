@@ -393,7 +393,7 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
             if (own.IsNull() || !own->IsPeriodic()) {
                 continue;  // a closed curve that isn't periodic is joined only at its own vertex
             }
-            const TopoDS_Vertex start = TopExp::FirstVertex(pieces[oldest], true);
+            const TopoDS_Vertex start = TopExp::FirstVertex(pieces[oldest], false);
             const double at = BRep_Tool::Parameter(start, pieces[oldest]);
             BRepBuilderAPI_MakeEdge maker(own, start, start, at, at + own->Period());
             if (maker.IsDone() && passes(maker.Edge())) {
@@ -503,7 +503,7 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
             section.linkedNames.push_back(name.toString());
         }
         section.iterationTag = std::to_string(out.Tag);
-        section.opCode = Part::OpCodes::Maker;
+        section.opCode = Data::NameAncestry::profileJoinOpCode;  // its own: no other maker's
         section.index = "0";
         section.elementType = 'E';
         section.duplicateCount = "0";

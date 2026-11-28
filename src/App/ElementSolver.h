@@ -141,6 +141,26 @@ public:
         std::vector<std::string>* keptVertices = nullptr
     );
 
+    /// The op code of a profile join's section (ops#1149; PartDesign's FeatureExtrude.cpp)
+    static constexpr const char* profileJoinOpCode = "PJN";
+
+    /** True if \a name is a piece of a profile join that its pieces left again (ops#1149).
+     * \a oldName must be one section (a split of the joined element is isSplitUnjoinedPieceOf()'s).
+     * Where it is a join (`_;<piece names>;<tag>;PJN;0;<type>;0;GEN;_`, two or more linked names,
+     * each of an element of the join's type, no reference IDs), \a name is one of those piece
+     * names, or a join of two or more of them (fewer than all), in every other field the same;
+     * otherwise \a name has \a oldName's section with one linked name replaced by such a piece of
+     * it (recursively: a pad's rim `_;<join>;<pad>;XTR;0;E;0;PRJ;_` becomes `_;<g1>;<pad>;...`),
+     * every other field equal. A name is not an unjoined piece of itself.
+     */
+    static bool isUnjoinedPieceOf(std::string_view name, std::string_view oldName);
+
+    /** True if \a oldName has further sections (a split of the joined element) and \a name's
+     * first section is an unjoined piece of \a oldName's (isUnjoinedPieceOf()), whatever follows:
+     * the split's pieces were numbered along the join, \a name's along one piece.
+     */
+    static bool isSplitUnjoinedPieceOf(std::string_view name, std::string_view oldName);
+
     /** True if \a a and \a b are single sections naming the same element of a source shape by
      * its index (the IDX flag, e.g. `Face6;_;<tag>;MKR;0;F;0;IDX,SRC;_`): equal in every field
      * but the op code, the flags compared as sets. A shape without an element map gives its

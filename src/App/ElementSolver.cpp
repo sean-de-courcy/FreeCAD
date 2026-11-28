@@ -1107,6 +1107,101 @@ bool NameAncestry::isMadeFromPiecesOf(
 namespace
 {
 
+// A profile join's section (ops#1149): `_;<piece names>;<tag>;PJN;0;<type>;0;GEN;_`, its own op
+// code (no other maker's), two or more linked names, each a name of an element of the join's own
+// type, no reference IDs
+bool isJoinSection(const DecodedMappedSection& section)
+{
+    if (section.opCode != NameAncestry::profileJoinOpCode || section.linkedNames.size() < 2
+        || sortedFlags(section) != std::vector<std::string> {MAPPER_FLAG_GENERATED}) {
+        return false;
+    }
+    if (!section.referenceIDs.empty()
+        && !(section.referenceIDs.size() == 1 && section.referenceIDs.front() == Data::EMPTY_VALUE)) {
+        return false;
+    }
+    return std::ranges::all_of(section.linkedNames, [&section](const std::string& linked) {
+        const auto linkedSections = NameAncestry::splitSections(linked);
+        return !linkedSections.empty()
+            && decodeSection(linkedSections.back()).elementType == section.elementType;
+    });
+}
+
+}  // namespace
+
+bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view oldName)
+{
+    const auto oldSections = splitSections(oldName);
+    // A split of the joined element (further sections) is numbered along the whole join, its
+    // pieces' splits each along their own: no piece of it is one of theirs (isSplitUnjoinedPieceOf())
+    if (oldSections.size() != 1 || name.empty() || name == oldName) {
+        return false;
+    }
+    const DecodedMappedSection old = decodeSection(oldSections.front());
+    // The join itself: one of its pieces' names, or a join of two or more of them (the others
+    // parted from it), the same in every other field
+    if (isJoinSection(old)) {
+        if (std::ranges::find(old.linkedNames, name) != old.linkedNames.end()) {
+            return true;
+        }
+        const auto sections = splitSections(name);
+        if (sections.size() != 1) {
+            return false;
+        }
+        const DecodedMappedSection made = decodeSection(sections.front());
+        if (!isJoinSection(made) || made.iterationTag != old.iterationTag
+            || made.elementType != old.elementType || made.index != old.index
+            || made.duplicateCount != old.duplicateCount
+            || made.connectedElements != old.connectedElements
+            || made.linkedNames.size() >= old.linkedNames.size()) {
+            return false;
+        }
+        std::vector<std::string> fewer = made.linkedNames;
+        std::vector<std::string> more = old.linkedNames;
+        std::ranges::sort(fewer);
+        std::ranges::sort(more);
+        return std::ranges::adjacent_find(fewer) == fewer.end() && std::ranges::includes(more, fewer);
+    }
+    // Made from the join: the same section but one linked name, the join's, in whose place stands
+    // one of its pieces (recursively); every other field equal
+    const auto sections = splitSections(name);
+    if (sections.size() != 1 || old.linkedNames.empty()) {
+        return false;
+    }
+    const DecodedMappedSection made = decodeSection(sections.front());
+    if (made.iterationTag != old.iterationTag || made.opCode != old.opCode
+        || made.elementType != old.elementType || made.index != old.index
+        || made.referenceIDs != old.referenceIDs || sortedFlags(made) != sortedFlags(old)
+        || made.duplicateCount != old.duplicateCount
+        || made.connectedElements != old.connectedElements
+        || made.linkedNames.size() != old.linkedNames.size()) {
+        return false;
+    }
+    int changed = -1;
+    for (std::size_t j = 0; j < old.linkedNames.size(); ++j) {
+        if (made.linkedNames[j] != old.linkedNames[j]) {
+            if (changed >= 0) {
+                return false;
+            }
+            changed = static_cast<int>(j);
+        }
+    }
+    return changed >= 0 && isUnjoinedPieceOf(made.linkedNames[changed], old.linkedNames[changed]);
+}
+
+bool NameAncestry::isSplitUnjoinedPieceOf(std::string_view name, std::string_view oldName)
+{
+    const auto oldSections = splitSections(oldName);
+    const auto sections = splitSections(name);
+    if (oldSections.size() < 2 || sections.empty()) {
+        return false;
+    }
+    return isUnjoinedPieceOf(sections.front(), oldSections.front());
+}
+
+namespace
+{
+
 // The decoded section if \a name is one section carrying the IDX flag, with a real op code.
 const DecodedMappedSection* indexSection(std::string_view name)
 {
@@ -5841,7 +5936,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
                 const auto& names = pool.elements[k].names;
                 if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
-                        return NameAncestry::isPieceOf(n, oldName);
+                        return NameAncestry::isPieceOf(n, oldName)
+                            || NameAncestry::isUnjoinedPieceOf(n, oldName)
+                            || NameAncestry::isSplitUnjoinedPieceOf(n, oldName);
                     })) {
                     all.insert(static_cast<int>(k));
                 }
@@ -6913,13 +7010,40 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // whole element gives it back (Onshape's SW19 (a)).
         std::vector<int> pieces;
         std::vector<int> others;
+        bool unjoined = false;
+        bool splitUnjoined = false;
         for (int k : state.candidates) {
             const auto& names = pool.elements[k].names;
             bool piece = std::any_of(names.begin(), names.end(), [&](const auto& n) {
                 return NameAncestry::isPieceOf(n, oldName)
                     || NameAncestry::isIndexPieceOf(n, oldName);
             });
+            // A piece of a profile join the pieces left again (ops#1149): what the join stood for
+            // is all of them, so One never guesses one (G3)
+            if (!piece
+                && std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                       return NameAncestry::isUnjoinedPieceOf(n, oldName);
+                   })) {
+                piece = true;
+                unjoined = true;
+            }
+            if (!piece && std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return NameAncestry::isSplitUnjoinedPieceOf(n, oldName);
+                })) {
+                splitUnjoined = true;
+            }
             (piece ? pieces : others).push_back(k);
+        }
+        // A split of a joined element whose pieces parted (ops#1149, the skeptic's notch cases):
+        // the split's numbering was along the join, the candidates' along each piece, so which
+        // stretches the old one covers is unknown. Every policy breaks.
+        if (splitUnjoined) {
+            state.decided = true;
+            state.outcome.evidence = "a split of a joined element whose pieces parted";
+            listCandidates(state, pieces);
+            listCandidates(state, others);
+            listDropped(state);
+            continue;
         }
         const bool equivalentPolicy = std::get<2>(key) == static_cast<int>(SolvePolicy::Equivalent);
         const bool piecesBreak = equivalentPolicy && pieces.size() >= 2
@@ -6978,7 +7102,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool listHolder = std::any_of(members.begin(), members.end(), [&](int member) {
                 return input.entries[member].listHolder;
             });
-            const int piece = guessing && !listHolder ? pieceAtSavedCentre(pieces) : -1;
+            const int piece =
+                guessing && !listHolder && !unjoined ? pieceAtSavedCentre(pieces) : -1;
             if (piece < 0) {
                 state.decided = true;
                 state.outcome.evidence = "split into " + std::to_string(pieces.size()) + " pieces";

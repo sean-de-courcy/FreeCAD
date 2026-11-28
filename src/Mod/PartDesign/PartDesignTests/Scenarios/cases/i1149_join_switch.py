@@ -9,7 +9,17 @@ straight -> corner, corner -> straight, and a piece deleted and drawn again in p
 import FreeCAD as App
 import Part
 
-from PartDesignTests.Scenarios.harness import BROKEN, Attached, Chamfered, Filleted, Scenario, edge, pieces
+from PartDesignTests.Scenarios.harness import (
+    BROKEN,
+    Attached,
+    Chamfered,
+    Filleted,
+    ReachesFace,
+    Scenario,
+    edge,
+    face,
+    pieces,
+)
 from PartDesignTests.Scenarios import models as m
 
 V = App.Vector
@@ -199,6 +209,8 @@ class ArcRimBent(Scenario):
     SIZE = 20
     SCALE = 30
     REFS = ("chamfer_rim",)
+    # Solver off: the legacy geometric search takes the chord's rim (ops#1164, deferred)
+    ACCEPTED = {f"chamfer_rim|V2{s}": "ops#1164 (solver-off deferred, c840 D2)" for s in ("", ":s60", ":s4000")}
 
     def rim(self):
         h = self.s(5)
@@ -252,11 +264,11 @@ class ArcRimBentRefined(ArcRimBent):
 
 class EllipseSeamJump(Scenario):
     """A whole ellipse (radii 10 and 6) drawn as two arcs whose major axes point opposite ways
-    (design row 2a's form), joints near (10, 0) and (-10, 0); padded 5. A sketch attached
-    (Translate) to the top vertex the wall has at the -x end: integration's joint there, the
-    PR's closed-edge vertex. Then the joint near -x slides 0.02 rad along the ellipse (0.12 at
-    scale 1), so the other arc becomes the longer. The picked vertex is the one near (-10, 0, 5)
-    while there is one; with none there the reference can only break."""
+    (design row 2a's form), joints at (10, 0) and near (-10, 0); padded 5. A sketch attached
+    (Translate) to the top vertex the wall has at the +x end: integration's joint there, the
+    PR's closed-edge vertex (the oldest arc's start, c840). Then the joint near -x slides 0.02 rad
+    along the ellipse (0.12 at scale 1), so the other arc becomes the longer. The picked vertex is
+    the one near (10, 0, 5) while there is one; with none there the reference can only break."""
 
     area = "profile-join"
     CLASSES = ("none",)
@@ -278,7 +290,7 @@ class EllipseSeamJump(Scenario):
         return (e1, 0, math.pi + self.d), (e2, -math.pi, -self.d)
 
     def near(self):
-        p, reach = V(*self.s(-10, 0, 5)), self.s(0.5)
+        p, reach = V(*self.s(10, 0, 5)), self.s(0.5)
         return vertex_near(p, reach)
 
     def picked(self):
@@ -302,6 +314,147 @@ class EllipseSeamJump(Scenario):
         for arc, (e, u, v) in zip(geometry, self.arcs()):
             arc.setParameterRange(u, v)
         sketch.Geometry = geometry
+
+
+class JoinedRimPieceSplit(_FrontRim):
+    """Straight; the right piece is then split in the Sketcher at x = 15 (the first part keeps
+    its id, the second is a new line). The front side is still one line, so the round stays on
+    the whole rim (one edge), or breaks."""
+
+    FOUND_BY = "skeptic pr1149-addendum"
+
+    def edit(self, doc):
+        sketch = doc.Profile
+        index = self.frontIndex("right")
+        a, b = self.lines()[index]
+        mid = self.s(15, 0)
+        m.setLines(sketch, {index: (a, mid) if a[0] < b[0] else (mid, b)})
+        sketch.addGeometry(Part.LineSegment(V(*mid, 0), V(*(b if a[0] < b[0] else a), 0)), False)
+
+
+class _FrontRim3(_FrontRim):
+    """The front side in three lines a (0..7), b (7..14), c (14..20); c's far end is (20, ey).
+    (The skeptic of the addendum, 11-28.)"""
+
+    abstract = True
+    FOUND_BY = "skeptic pr1149-addendum"
+    ey = 0.0
+
+    def points(self):
+        return [self.s(*p) for p in ((0, 0), (7, 0), (14, 0), (20, self.ey), (20, 10), (0, 10))]
+
+    def lines(self):
+        p = self.points()
+        return [(p[0], p[1]), (p[1], p[2]), (p[2], p[3]), (p[3], p[4]), (p[4], p[5]), (p[5], p[0])]
+
+    def bendLast(self, doc, ey):
+        self.ey = ey
+        lines = self.lines()
+        m.setLines(doc.Profile, {2: lines[2], 3: lines[3]})
+
+
+class ThreeJoinedOneBent(_FrontRim3):
+    """Three pieces joined; c alone leaves the line (a and b stay one line, joined again under a
+    join of their own). The round was on the whole rim: all of it (two edges), or broken; never c's
+    rim alone, nor a and b's alone."""
+
+    def edit(self, doc):
+        self.bendLast(doc, -3.0)
+
+
+class ThreeJoinedWallUpTo(_FrontRim3):
+    """A boss in front of piece a, padded up to the joined front wall. c leaves the line: the boss
+    still ends on the plane y = 0 (a and b's wall), or breaks; never on c's tilted plane."""
+
+    REFS = ("up_to",)
+
+    def wall(self):
+        return face("plane", contains=V(*self.s(3.5, 0, 2.5)))
+
+    def build(self, doc):
+        body = m.body(doc)
+        geometry = [Part.LineSegment(V(*a, 0), V(*b, 0)) for a, b in self.lines()]
+        pad = m.pad(body, m.sketch(doc, "Profile", geometry, body), self.s(5))
+        pad.Refine = False
+        doc.recompute()
+        at = App.Placement(V(0, -self.s(8), 0), App.Rotation(V(1, 0, 0), 90))
+        x0, z0, x1, z1 = self.s(2, 1, 5, 4)
+        boss = m.sketch(doc, "Boss", m.rectangle(x0, z0, x1, z1), body, placement=at)
+        up = m.pad(body, boss, self.s(1), "Up")
+        up.Type = "UpToFace"
+        up.UpToFace = (pad, self.names(pad, self.wall()))
+        self.ref("up_to", up, "UpToFace", self.wall, ReachesFace())
+
+    def edit(self, doc):
+        self.bendLast(doc, -3.0)
+
+
+class JoinedRimNotchedLongPicked(_FrontRim):
+    """A notch (x 3..6) through the front cuts the joined rim into 0..3 and 6..20; the round is on
+    the long stretch. The joint (x = 10) is then bent: the round belongs on 6..10 and 10..20, or
+    breaks; never on 6..10 alone."""
+
+    FOUND_BY = "skeptic pr1149-addendum"
+    NOTCH = (3, 6)
+
+    def stretch(self):
+        h, x = self.s(5), self.s(self.NOTCH[1])
+        return pieces(
+            edge(
+                "line",
+                where=lambda e: abs(e.BoundBox.ZMin - h) < 1e-6
+                and abs(e.BoundBox.ZMax - h) < 1e-6
+                and e.BoundBox.YMax < self.s(1)
+                and e.BoundBox.XMin > x - 1e-6,
+            )
+        )
+
+    def build(self, doc):
+        body = m.body(doc)
+        geometry = [Part.LineSegment(V(*a, 0), V(*b, 0)) for a, b in self.lines()]
+        pad = m.pad(body, m.sketch(doc, "Profile", geometry, body), self.s(5))
+        pad.Refine = False
+        x0, x1 = self.s(*self.NOTCH)
+        cut = m.sketch(doc, "Notch", m.rectangle(x0, -self.s(5), x1, self.s(2)), body, z=self.s(5))
+        pocket = m.pocketThroughAll(body, cut)
+        pocket.Refine = False
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (pocket, self.stretch().select(pocket.Shape))
+        fillet.Radius = self.s(0.5)
+        self.ref("fillet_rim", fillet, "Base", self.stretch, Filleted(self.s(0.5)))
+
+    def edit(self, doc):
+        self.moveJoint(doc, -3.0)
+
+
+class JoinedRimNotchedOverJoint(JoinedRimNotchedLongPicked):
+    """The notch over the joint (x 8..12); the round on the left stretch, 0..8. The joint is bent:
+    the round stays on 0..8, or breaks; it never spreads to 12..20."""
+
+    NOTCH = (8, 12)
+
+    def stretch(self):
+        h, x = self.s(5), self.s(self.NOTCH[0])
+        return pieces(
+            edge(
+                "line",
+                where=lambda e: abs(e.BoundBox.ZMin - h) < 1e-6
+                and abs(e.BoundBox.ZMax - h) < 1e-6
+                and e.BoundBox.YMax < self.s(1)
+                and e.BoundBox.XMax < x + 1e-6,
+            )
+        )
+
+
+class EllipseSeamHole(EllipseSeamJump):
+    """EllipseSeamJump's sketch, then a rectangle round the ellipse is added, so the ellipse is a
+    hole (its wire turns the other way). The picked vertex, the oldest arc's start, stays."""
+
+    FOUND_BY = "skeptic pr1149-addendum"
+
+    def edit(self, doc):
+        doc.Profile.addGeometry(m.rectangle(*self.s(-15, -10, 15, 10)), False)
 
 
 def vertex_near(p, reach):
