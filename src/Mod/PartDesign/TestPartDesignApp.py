@@ -229,6 +229,7 @@ from PartDesignTests.TestSplitParts import TestSplitParts  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSurfaceUpToSplit import TestSurfaceUpToSplit  # FreeCAD-CH, ops#919
 from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-CH, ops#640
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
+from PartDesignTests.TestProfileJoin import TestProfileJoin  # FreeCAD-CH, ops#1149
 from PartDesignTests.TestDerived import TestDerived  # FreeCAD-CH, ops#640 round 6
 from PartDesignTests.TestDerivedFiles import TestDerivedFiles  # FreeCAD-CH, derived-design.md
 from PartDesignTests.TestDerivedFollowUps import TestDerivedFollowUps  # FreeCAD-CH, derived-design.md

@@ -208,10 +208,156 @@ class TestProfileJoin(unittest.TestCase):
         self.assertEqual(len(pocket.Shape.Faces), 7)
         self.assertAlmostEqual(pocket.Shape.Volume, block.Shape.Volume - math.pi * A * B * 10, delta=1e-5)
 
-    def test11TaperOnRow4(self):
-        """Row 11: row 4 (a circular D in two pieces) with a taper of 5 degrees: one wall per joined
-        edge, F 4. Row 2's elliptical D with a taper is refused on integration too ("command not
-        done"): not this change's."""
-        geometry = arcs(models.circle(0, 0, 5), [0, math.pi / 2, math.pi]) + [Part.LineSegment(V(-5, 0, 0), V(5, 0, 0))]
-        shape = self.oneSolid(self.pad(geometry, taper=5.0))
-        self.assertEqual(len(shape.Faces), 4)
+    def test6SplinesJoinOnlyOnOneHandle(self):
+        """Rows 6a, 6b, 6c: a closed periodic B-spline and a closed clamped one, each with a real
+        chord across it (whole sketch), pad as the spline alone does with the chord inside; two
+        B-splines drawn end to end and tangent, or one spline cut in two, stay two walls (F 5)."""
+        periodic = Part.BSplineCurve()
+        periodic.interpolate([V(10 * math.cos(t), 6 * math.sin(t) + 1.5 * math.sin(3 * t), 0)
+                              for t in [2 * math.pi * k / 7 for k in range(7)]], PeriodicFlag=True)
+        clamped = Part.BSplineCurve()
+        clamped.buildFromPolesMultsKnots([V(10, 0, 0), V(10, 8, 0), V(-10, 8, 0), V(-10, -8, 0), V(10, -8, 0), V(10, 0, 0)],
+                                         [4, 1, 1, 4], [0, 1, 2, 3], False, 3)
+        for name, curve, u, w in (("periodic", periodic, 0.2, 0.6), ("clamped", clamped, 0.8 / 3, 2.2 / 3)):
+            with self.subTest(spline=name):
+                span = curve.LastParameter - curve.FirstParameter
+                chord = Part.LineSegment(curve.value(curve.FirstParameter + u * span),
+                                         curve.value(curve.FirstParameter + w * span))
+                shape = self.oneSolid(self.pad([curve, chord], name="Sk" + name))
+                self.assertEqual(counts(shape), (3, 3, 2))
+                self.body.removeObject(self.body.Tip)
+        first = Part.BSplineCurve()
+        first.interpolate([V(0, 0, 0), V(3, 3, 0), V(6, 4, 0)], InitialTangent=V(1, 1, 0), FinalTangent=V(1, 0, 0))
+        second = Part.BSplineCurve()
+        second.interpolate([V(6, 4, 0), V(9, 3, 0), V(12, 0, 0)], InitialTangent=V(1, 0, 0), FinalTangent=V(1, -1, 0))
+        whole = Part.BSplineCurve()
+        whole.interpolate([V(0, 0, 0), V(3, 3, 0), V(6, 4, 0), V(9, 3, 0), V(12, 0, 0)])
+        middle = 0.5 * (whole.FirstParameter + whole.LastParameter)
+        left, right = whole.copy(), whole.copy()
+        left.segment(whole.FirstParameter, middle)
+        right.segment(middle, whole.LastParameter)
+        for name, pieces in (("tangent", [first, second]), ("split", [left, right])):
+            with self.subTest(splines=name):
+                shape = self.oneSolid(self.pad(pieces + [Part.LineSegment(V(12, 0, 0), V(0, 0, 0))], name="Sk" + name))
+                self.assertEqual(counts(shape), (5, 9, 6))
+                self.body.removeObject(self.body.Tip)
+
+    def test7bTangentArcsOfTwoCircles(self):
+        """Row 7b: an S of two arcs of different circles, tangent at the joint: one wall per arc,
+        F 7, E 15, V 10 (as integration)."""
+        geometry = [Part.ArcOfCircle(models.circle(0, 0, 5), 0, math.pi),
+                    Part.ArcOfCircle(models.circle(10, 0, 5), math.pi, 2 * math.pi)]
+        geometry += models.polyline([(15, 0), (15, -8), (-5, -8), (-5, 0)])
+        shape = self.oneSolid(self.pad(geometry))
+        self.assertEqual(counts(shape), (7, 15, 10))
+
+    def test7dAnArcRunningBackOverTheFirst(self):
+        """Row 7d: a second arc of the same circle drawn back over the first (a D's arc and a
+        quarter over it): the arrangement leaves the D's arc cut where the second arc ends, and
+        that joint goes on, so one wall: F 4, E 6, V 4 (integration: E 8, V 6), the D's volume."""
+        geometry = [Part.ArcOfCircle(models.circle(0, 0, 5), 0, math.pi),
+                    Part.ArcOfCircle(models.circle(0, 0, 5), math.pi / 2, math.pi),
+                    Part.LineSegment(V(-5, 0, 0), V(5, 0, 0))]
+        shape = self.oneSolid(self.pad(geometry))
+        self.assertEqual(counts(shape), (4, 6, 4))
+        self.assertAlmostEqual(shape.Volume, math.pi * 25 * H / 2, delta=1e-6)
+
+    def test8RegionsAndChords(self):
+        """Rows 8b-8f: two squares sharing a side (F 6, E 12); an ellipse and a circle cut by a real
+        chord, as the whole sketch (F 3, E 3, V 2), one region (F 4, E 6, V 4) and both regions
+        picked (F 3)."""
+        squares = models.polyline([(0, 0), (10, 0), (20, 0), (20, 10), (10, 10), (0, 10), (0, 0)])
+        shape = self.oneSolid(self.pad(squares + [Part.LineSegment(V(10, 0, 0), V(10, 10, 0))], name="Squares"))
+        self.assertEqual(counts(shape), (6, 12, 8))
+        self.body.removeObject(self.body.Tip)
+        h = B * math.sqrt(0.75)
+        for name, curve, x in (("ellipse", ellipse(), 5.0), ("circle", models.circle(0, 0, 5), 3.0)):
+            chord = Part.LineSegment(V(x, 4 if name == "circle" else h, 0), V(x, -4 if name == "circle" else -h, 0))
+            full = math.pi * A * B * H if name == "ellipse" else math.pi * 25 * H
+            for picked in ("whole", "outer", "inner", "both"):
+                with self.subTest(curve=name, regions=picked):
+                    sketch = models.sketch(self.doc, "Sk" + name + picked, [curve, chord], self.body)
+                    self.doc.recompute()
+                    faces = sketch.InternalShape.Faces
+                    names = ["InternalFace%d" % (i + 1) for i, f in enumerate(faces)
+                             if picked == "both" or (picked == "outer") == (f.CenterOfMass.x > x)]
+                    pad = models.pad(self.body, sketch, H)
+                    pad.Refine = True
+                    if picked != "whole":
+                        pad.Profile = (sketch, names)
+                    self.doc.recompute()
+                    self.assertTrue(pad.isValid(), pad.getStatusString())
+                    shape = self.oneSolid(pad)
+                    expected = (4, 6, 4) if picked in ("outer", "inner") else (3, 3, 2)
+                    self.assertEqual(counts(shape), expected)
+                    if picked in ("whole", "both"):
+                        self.assertAlmostEqual(shape.Volume, full, delta=1e-5)
+                    self.body.removeObject(self.body.Tip)
+
+    def test9bTwoSeparateTwoArcEllipses(self):
+        """Row 9b: two separate two-arc ellipses in one sketch: two solids of F 3 each."""
+        geometry = []
+        for cx in (0, 30):
+            curve = Part.Ellipse(V(cx + A, 0, 0), V(cx, B, 0), V(cx, 0, 0))
+            geometry += [Part.ArcOfEllipse(curve, 0, math.pi), Part.ArcOfEllipse(curve, math.pi, 2 * math.pi)]
+        shape = self.pad(geometry).Shape
+        self.assertEqual(len(shape.Solids), 2)
+        self.assertEqual(counts(shape), (6, 6, 4))
+
+    def test9cLoopsTouchingAtACorner(self):
+        """Row 9c: two squares touching at one corner (four edges there: no joint): two solids,
+        F 12, E 23, V 14 (as integration)."""
+        geometry = models.polyline([(0, 0), (5, 0), (5, 5), (0, 5), (0, 0)])
+        geometry += models.polyline([(5, 5), (10, 5), (10, 10), (5, 10), (5, 5)])
+        shape = self.pad(geometry).Shape
+        self.assertEqual(len(shape.Solids), 2)
+        self.assertEqual(counts(shape), (12, 23, 14))
+
+    def test11TaperTwoSidesAndUpToFace(self):
+        """Row 11: row 4 (a circular D in two pieces) with a taper of 5 degrees, two sides with
+        tapers, and up to a face: the faces and the volume of the D drawn in one piece (a tapered
+        arc's wall is B-spline faces even then: F 5, not 4)."""
+        circle = models.circle(0, 0, 5)
+        chord = Part.LineSegment(V(-5, 0, 0), V(5, 0, 0))
+        one = [Part.ArcOfCircle(circle, 0, math.pi), chord]
+        two = arcs(circle, [0, math.pi / 2, math.pi]) + [chord]
+
+        def taper(pad):
+            pad.TaperAngle = 5.0
+
+        def twoSides(pad):
+            pad.SideType = "Two sides"
+            pad.Length2 = 2.0
+            pad.TaperAngle = 5.0
+            pad.TaperAngle2 = -3.0
+
+        def upToFace(pad):
+            block = pad.Document.getObject("Block")
+            top = [i + 1 for i, f in enumerate(block.Shape.Faces)
+                   if f.Surface.TypeId == "Part::GeomPlane" and abs(f.CenterOfMass.z - 10) < 1e-6]
+            pad.Type = "UpToFace"
+            pad.UpToFace = (block, ["Face%d" % top[0]])
+
+        for name, setUpPad in (("taper", taper), ("two sides", twoSides), ("up to face", upToFace)):
+            with self.subTest(end=name):
+                results = []
+                for drawn, geometry in (("One", one), ("Two", two)):
+                    doc = models.newDocument("PartDesignTestProfileJoin11")
+                    try:
+                        body = models.body(doc)
+                        if name == "up to face":
+                            models.pad(body, models.sketch(doc, "BlockSk", models.rectangle(-20, -20, 20, 20), body, z=10), 2.0,
+                                       name="Block")
+                            doc.recompute()
+                        pad = models.pad(body, models.sketch(doc, drawn + "D", geometry, body), H)
+                        pad.Refine = True
+                        setUpPad(pad)
+                        doc.recompute()
+                        self.assertTrue(pad.isValid(), pad.getStatusString())
+                        self.assertEqual(len(pad.Shape.Solids), 1)
+                        results.append((len(pad.Shape.Faces), pad.Shape.Volume))
+                    finally:
+                        FreeCAD.closeDocument(doc.Name)
+                (faces, volume), (joinedFaces, joinedVolume) = results
+                self.assertEqual(joinedFaces, faces)
+                self.assertAlmostEqual(joinedVolume, volume, delta=1e-6 * volume)
