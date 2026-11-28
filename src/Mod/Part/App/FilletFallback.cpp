@@ -15732,6 +15732,31 @@ TopoDS_Shape constructShape(
         }
     }
 
+    // ops#1106 Fix B (NS44 Case Base #39): a face the Booleans left of one closed edge, all of it
+    // within the tolerance of the vertex it hangs on (a remnant of a face the dress-up consumes,
+    // kept where the input's vertex is tighter), is no face: removed with its edge and the
+    // neighbour's loop round it, as its own stage, so that the merge below can join what lies
+    // beside it. Kept only as one valid solid with fewer faces and the same volume and area
+    {
+        Handle(BRepTools_History) dropped;
+        const TopoDS_Shape cleaned = withoutPointFaces(shape, base.getShape(), dropped);
+        if (!dropped.IsNull() && !cleaned.IsNull() && countSolids(cleaned) == 1
+            && BRepCheck_Analyzer(cleaned).IsValid()) {
+            TopTools_IndexedMapOfShape before;
+            TopTools_IndexedMapOfShape after;
+            TopExp::MapShapes(shape, TopAbs_FACE, before);
+            TopExp::MapShapes(cleaned, TopAbs_FACE, after);
+            const double volume = volumeOf(shape);
+            const double area = areaOf(shape);
+            if (after.Extent() < before.Extent()
+                && std::abs(volumeOf(cleaned) - volume) <= 1e-6 * std::max(1.0, std::abs(volume))
+                && std::abs(areaOf(cleaned) - area) <= 1e-6 * std::max(1.0, area)) {
+                shape = cleaned;
+                stages.emplace_back(dropped, shape);
+            }
+        }
+    }
+
     // The faces of the tools left in the planes of free ends merge into the base's coplanar
     // faces, as OCCT's fillet extends those (5.6, interface point 4)
     std::vector<TrimPlane> caps;
@@ -18024,6 +18049,94 @@ TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base)
         }
     }
     return {};
+}
+
+TopoDS_Shape withoutPointFaces(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    Handle(BRepTools_History)& history
+)
+{
+    history.Nullify();
+    TopTools_IndexedMapOfShape baseFaces;
+    TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(result, TopAbs_FACE, faces);
+    TopTools_IndexedMapOfShape gone;  // the faces and their edges
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& face = TopoDS::Face(faces(i));
+        if (baseFaces.Contains(face)) {
+            continue;
+        }
+        // Every edge of the face ends on one vertex
+        TopoDS_Vertex only;
+        bool one = true;
+        for (TopExp_Explorer it(face, TopAbs_VERTEX); it.More() && one; it.Next()) {
+            const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+            if (only.IsNull()) {
+                only = vertex;
+            }
+            else if (!vertex.IsSame(only)) {
+                one = false;
+            }
+        }
+        if (!one || only.IsNull()) {
+            continue;
+        }
+        // ... and every point of the face lies within that vertex's tolerance of it: a bound, the
+        // corners of the face's box (which holds the face) within the tolerance's sphere
+        const double tolerance = BRep_Tool::Tolerance(only);
+        const gp_Pnt centre = BRep_Tool::Pnt(only);
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(face, box, Standard_False, Standard_False);
+        if (box.IsVoid() || box.IsOpen()) {
+            continue;
+        }
+        double x[2];
+        double y[2];
+        double z[2];
+        box.Get(x[0], y[0], z[0], x[1], y[1], z[1]);
+        bool within = true;
+        for (int a = 0; a < 2 && within; ++a) {
+            for (int b = 0; b < 2 && within; ++b) {
+                for (int c = 0; c < 2 && within; ++c) {
+                    within = centre.Distance(gp_Pnt(x[a], y[b], z[c])) <= tolerance;
+                }
+            }
+        }
+        if (!within) {
+            continue;
+        }
+        gone.Add(face);
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            gone.Add(it.Current());
+        }
+    }
+    if (gone.IsEmpty()) {
+        return result;
+    }
+    Handle(BRepTools_ReShape) reshape = new BRepTools_ReShape;
+    for (int i = 1; i <= gone.Extent(); ++i) {
+        reshape->Remove(gone(i));
+    }
+    // A wire of another face made only of such edges (the neighbour's loop round the remnant) goes
+    // with them: an empty wire is no boundary
+    TopTools_IndexedMapOfShape wires;
+    TopExp::MapShapes(result, TopAbs_WIRE, wires);
+    for (int i = 1; i <= wires.Extent(); ++i) {
+        bool all = true;
+        bool any = false;
+        for (TopExp_Explorer it(wires(i), TopAbs_EDGE); it.More() && all; it.Next()) {
+            any = true;
+            all = gone.Contains(it.Current());
+        }
+        if (any && all) {
+            reshape->Remove(wires(i));
+        }
+    }
+    const TopoDS_Shape shape = reshape->Apply(result);
+    history = reshape->History();
+    return shape;
 }
 
 namespace

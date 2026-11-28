@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include <BRepTools_History.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <TopoDS_Face.hxx>
@@ -609,6 +610,19 @@ PartExport void finish(
  * correctly (the rib's top at r = 2 - 1e-7 is 2e-7 wide), and is kept. Null if there is none.
  */
 PartExport TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base);
+
+/** The result without its point-sized faces (ops#1106 Fix B, NS44 Case Base #39): each face, not a
+ * face of the base, whose edges all end on one vertex and whose every point (its box's corners)
+ * lies within that vertex's tolerance of it, removed with its edges and with any wire of another
+ * face made only of those edges (the neighbour's loop round it). The history of the removal in
+ * `history`; where there is none, the result itself and a null history. The caller checks what it
+ * keeps (one valid solid, fewer faces, the same volume and area)
+ */
+PartExport TopoDS_Shape withoutPointFaces(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    Handle(BRepTools_History)& history
+);
 
 /** Whether one of the edges ends in a cusp: an unselected edge of one of its faces leaves the
  * vertex the way it does (Case Base #76, a tunnel's half circle on a slot's end wall, the slot's
