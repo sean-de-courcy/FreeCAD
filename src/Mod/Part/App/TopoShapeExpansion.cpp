@@ -10726,6 +10726,28 @@ TopoShape& TopoShape::makeElementFillet(
                 << reason
         );
     }
+    // FreeCAD-CH (ops#1040 cause B, RB36 2a, Single FG Heat Wire Clip #10): a concave arc whose
+    // foot circle touches its plane face's rim, where an edge of the face leaves tangentially
+    // against a face behind it. OCCT's round there is valid or not, and never Onshape's (a B-spline
+    // face hung past the side): the exact construction alone, on the selection and what OCCT's
+    // contours add to it along its tangent chains (as Onshape's propagation), with the wider scope
+    // (the fill run off past the rim cut at the face), or an error
+    if (radius1 == radius2 && FilletFallback::touchesRim(input.getShape(), contourEdges, request)) {
+        std::string reason;
+        FilletFallback::Request rimRequest = request;
+        rimRequest.widerScope = true;
+        if (constructOverKink(
+                *this, input, inputEdges, rimRequest, makerContours(*mkFillet), "The fillet", op, reason
+            )) {
+            return *this;
+        }
+        FC_THROWM(
+            Base::CADKernelError,
+            "The fillet's arc ends where the rim of its plane face touches it, where OCCT's round is "
+            "not Onshape's; its exact construction refused: "
+                << reason
+        );
+    }
     std::string notchAt;
     if (FilletFallback::contactOnPartOfAnEdge(input.getShape(), contourEdges, request, &notchAt)) {
         struct Alone

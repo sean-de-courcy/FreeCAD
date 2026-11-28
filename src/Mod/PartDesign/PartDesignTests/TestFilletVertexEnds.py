@@ -69,6 +69,11 @@ def nose(edge):
     return abs(edge.CenterOfMass.z - 4) < 1e-7 and isinstance(edge.Curve, Part.Circle)
 
 
+def nose4(edge):
+    """The foot circle r 4 alone (not a disc's rim or a hole's at the floor)."""
+    return nose(edge) and abs(edge.Curve.Radius - 4) < 1e-7
+
+
 class TestFilletVertexEnds(unittest.TestCase):
     def setUp(self):
         self.doc = models.newDocument("PartDesignTestFilletVertexEnds")
@@ -101,10 +106,10 @@ class TestFilletVertexEnds(unittest.TestCase):
         edges = [e for e in shape.Edges if test(e)]
         return shape.makeFillet(size, edges) if kind == "Fillet" else shape.makeChamfer(size, edges)
 
-    def assertSameBody(self, shape, expected):
+    def assertSameBody(self, shape, expected, area=1e-6):
         # Same faces to the area's 1e-6; OCCT's volume of the trimmed rounds drifts by up to 5e-5 where the
         # body is the same (the symmetric difference is empty)
-        self.assertAlmostEqual(shape.Area, expected.Area, delta=1e-6)
+        self.assertAlmostEqual(shape.Area, expected.Area, delta=area)
         self.assertAlmostEqual(shape.Volume, expected.Volume, delta=1e-4)
         self.assertLess(shape.cut(expected).Volume, 1e-6)
         self.assertLess(expected.cut(shape).Volume, 1e-6)
@@ -154,6 +159,124 @@ class TestFilletVertexEnds(unittest.TestCase):
                 rounded = longer.makeFillet(size, [e for e in longer.Edges if nose(e)])
                 expected = rounded.common(Part.makeBox(60, 40, 20, V(-10, 0, -5)))
                 self.assertSameBody(shape, expected)
+
+    def refuses(self, shape, test, size, kind="Fillet"):
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        base = self.doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        body.BaseFeature = base
+        self.doc.recompute()
+        feature = body.newObject("PartDesign::" + kind, kind)
+        feature.Base = (body.Group[0], ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if test(e)])
+        feature.UseAllEdges = False
+        if kind == "Fillet":
+            feature.Radius = size
+        else:
+            feature.Size = size
+        self.doc.recompute()
+        return not feature.isValid()
+
+    def testNoseTouchingThePlatesSide(self):
+        """ops#1040 cause B (Single FG Heat Wire Clip #10): the nose's foot circle touches the side y = 0 at
+        (20, 0, 4), where the floor's rim leaves both arcs tangentially. Onshape (RB36 2a): the round on a longer
+        plate, cut square at the side; r 0.5 +2.316269, r 1 +9.174153, r 4.5 +181.079960, 15 faces. OCCT's round
+        hangs a B-spline face past the side (r 1 +9.263336) or is invalid (r 0.5)."""
+        base = nosed_rib(4.0)
+        longer = nosed_rib(4.0, plate_from=-10)
+        for size in (0.5, 1.0, 4.5):
+            with self.subTest(size=size):
+                shape = self.dressUp(base, nose, size)
+                rounded = longer.makeFillet(size, [e for e in longer.Edges if nose(e)])
+                self.assertSameBody(shape, rounded.common(Part.makeBox(60, 40, 20, V(-10, 0, -5))), area=2e-5)
+                # (the nose's cylinder is one face here and two halves in the expected body: OCCT's area of
+                # the one is 3.8e-6 less, the same body)
+                self.assertEqual(len(shape.Faces), 15)
+        self.assertAlmostEqual(self.dressUp(base, nose, 1.0).Volume - base.Volume, 9.174153, delta=1e-4)
+
+    def testNoseTouchingThePlatesSideTurnedAndTwice(self):
+        """Cause B turned 30 degrees about z, mirrored, and with a second nose: the same rounds."""
+        one = self.dressUp(nosed_rib(4.0), nose, 1.0)
+        turn = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 30)).toMatrix()
+        turned = nosed_rib(4.0)
+        turned.transformShape(turn)
+        expected = one.copy()
+        expected.transformShape(turn)
+        self.assertSameBody(self.dressUp(turned, nose, 1.0), expected)
+        mirrored = nosed_rib(4.0).mirror(V(0, 15, 0), V(0, 1, 0))
+        self.assertSameBody(self.dressUp(mirrored, nose, 1.0), one.mirror(V(0, 15, 0), V(0, 1, 0)))
+        second = Part.makeBox(8, 16, 5, V(6, 4, 4)).fuse(Part.makeCylinder(4, 5, V(10, 4, 4))).removeSplitter()
+        twice = nosed_rib(4.0).fuse(second).removeSplitter()
+        shape = self.dressUp(twice, nose, 1.0)
+        self.assertAlmostEqual(shape.Volume - twice.Volume, 2 * (one.Volume - nosed_rib(4.0).Volume), delta=1e-4)
+
+    def testNoseTouchingADiscsRim(self):
+        """Cause B on a disc (r 20 about (20, 20)): the rim a circle bending round the floor's side. Onshape (RB132):
+        r 0.5 +2.304949, r 1 +9.107008, 8 -> 12 faces. Expected: the round on a disc r 30, cut by the cylinder r 20.
+        OCCT's round is a B-spline (r 1 +8.580271)."""
+        nosed = Part.makeBox(8, 16, 5, V(16, 4, 4)).fuse(Part.makeCylinder(4, 5, V(20, 4, 4))).removeSplitter()
+        base = Part.makeCylinder(20, 4, V(20, 20, 0)).fuse(nosed).removeSplitter()
+        larger = Part.makeCylinder(30, 4, V(20, 20, 0)).fuse(nosed).removeSplitter()
+        for size, onshape in ((0.5, 2.304949), (1.0, 9.107008), (3.0, None)):
+            with self.subTest(size=size):
+                shape = self.dressUp(base, nose4, size)
+                rounded = larger.makeFillet(size, [e for e in larger.Edges if nose4(e)])
+                self.assertSameBody(shape, rounded.common(Part.makeCylinder(20, 20, V(20, 20, -5))))
+                self.assertEqual(len(shape.Faces), 12)
+                if onshape is not None:
+                    self.assertAlmostEqual(shape.Volume - base.Volume, onshape, delta=1e-4)
+
+    def testPostTouchingThePlatesSide(self):
+        """A round post (r 4 about (20, 4)) on the plate: its foot circle touches the side y = 0. The round on a
+        longer plate, cut square at the side (refused before: a vertex where 4 edges meet)."""
+        post = Part.makeCylinder(4, 5, V(20, 4, 4))
+        base = Part.makeBox(40, 30, 4).fuse(post).removeSplitter()
+        longer = Part.makeBox(40, 40, 4, V(0, -10, 0)).fuse(post).removeSplitter()
+        for size in (0.5, 1.0, 3.0):
+            with self.subTest(size=size):
+                shape = self.dressUp(base, nose4, size)
+                rounded = longer.makeFillet(size, [e for e in longer.Edges if nose4(e)])
+                self.assertSameBody(shape, rounded.common(Part.makeBox(60, 40, 20, V(-10, 0, -5))), area=2e-5)
+
+    def testNoseOnABuriedQuarterUnchanged(self):
+        """RB131 (FG Heat Wire Clip #14's form): a block x 20..24, y 0..4 buries the nose's right quarter; the left
+        arc alone, whose end at the side has a face rising past the floor. OCCT's round stands, as Onshape's: r 0.5
+        +1.158134, r 1 +4.587077, r 3 +40.527700, 13 faces."""
+        base = nosed_rib(4.0).fuse(Part.makeBox(4, 4, 5, V(20, 0, 4))).removeSplitter()
+        for size, onshape in ((0.5, 1.158134), (1.0, 4.587077), (3.0, 40.527700)):
+            with self.subTest(size=size):
+                shape = self.dressUp(base, nose4, size)
+                self.assertAlmostEqual(shape.Volume - base.Volume, onshape, delta=2e-4)
+                self.assertEqual(len(shape.Faces), 13)
+
+    def testNoseTouchingTheSideRefusedWhereNotKnown(self):
+        """Cause B's forms not known from Onshape, or where its round is another: a side leaning in (RB133 yb +1:
+        Onshape +9.279904 with one torus) or out (yb -1: Onshape fails), a hole in the floor tangent to the foot
+        circle from outside, a step and a groove 0.5 deep at the side. OCCT's rounds there are B-splines past the
+        side, or invalid: refused."""
+        nosed = Part.makeBox(8, 16, 5, V(16, 4, 4)).fuse(Part.makeCylinder(4, 5, V(20, 4, 4))).removeSplitter()
+
+        def leaning(yb):
+            side = Part.makePolygon([V(0, 0, 4), V(0, 30, 4), V(0, 30, 0), V(0, yb, 0), V(0, 0, 4)])
+            return Part.Face(side).extrude(V(40, 0, 0)).fuse(nosed).removeSplitter()
+
+        forms = {
+            "leaning in": leaning(1.0),
+            "leaning out": leaning(-1.0),
+            "tangent hole": Part.makeBox(40, 40, 4, V(0, -10, 0))
+            .cut(Part.makeCylinder(3, 4, V(20, -3, 0)))
+            .fuse(nosed)
+            .removeSplitter(),
+            "step": Part.makeBox(40, 30, 4).fuse(Part.makeBox(40, 10, 3.5, V(0, -10, 0))).fuse(nosed).removeSplitter(),
+            "groove": Part.makeBox(40, 40, 4, V(0, -10, 0))
+            .cut(Part.makeBox(40, 2, 0.5, V(0, -2, 3.5)))
+            .fuse(nosed)
+            .removeSplitter(),
+        }
+        for name, base in forms.items():
+            # (a step or groove 0.5 deep under r 0.5 drops by more than three quarters of it: built)
+            for size in (1.0,) if name in ("step", "groove") else (0.5, 1.0):
+                with self.subTest(form=name, size=size):
+                    self.assertTrue(self.refuses(base, nose4, size))
 
     def testFootThroughATiltedWallsHole(self):
         """Case 1a turned 30 degrees about z: the same body, turned (the folds' bounds follow the planes)."""

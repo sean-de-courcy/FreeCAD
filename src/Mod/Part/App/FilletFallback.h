@@ -668,6 +668,21 @@ PartExport bool endsInRing(
     const Request& request
 );
 
+/** Whether one of a fillet's edges is a concave circle arc between a plane face F and a cylinder
+ * square to it that ends at a vertex where an unselected edge of F leaves tangentially against a
+ * face behind F's plane, every other face there behind it too within four sizes of the vertex
+ * (ops#1040 cause B, RB36 2a: a rib's round nose whose foot circle touches the floor's rim). OCCT's
+ * round there is not Onshape's (a B-spline face hung past the side: +9.263336 where Onshape adds
+ * +9.174153; on a disc +8.580271 against +9.107008), so the exact construction builds it with the
+ * wider scope where the form is known from Onshape, or the fillet fails. The edges of OCCT's
+ * contours (request.contour) count with the selected ones.
+ */
+PartExport bool touchesRim(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request
+);
+
 /** Why a fillet of equal radii must fail where its round overflows a strip of face narrower than
  * its setback (the narrow-strip test of the construction's error) while its chain turns round a
  * convex arc smaller than the radius: an arc on a plane face whose material lies on the arc's

@@ -3809,6 +3809,211 @@ bool rimDropsAway(const Context& ctx,
     });
 }
 
+/// The lowest point of the part of the face within the reach of the point, below the plane there
+/// (as beyondWithin's cut, a box of that half-size about the point): how far the face drops from
+/// the plane near the point. A failure of the cut: 0 (no drop)
+double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& toward, double reach)
+{
+    gp_Ax3 frame(point, toward);
+    gp_Trsf local;
+    local.SetTransformation(frame);
+    gp_Pnt corner = point.Translated(gp_Vec(frame.XDirection()) * -reach
+                                     + gp_Vec(frame.YDirection()) * -reach
+                                     + gp_Vec(toward) * -reach);
+    try {
+        BRepPrimAPI_MakeBox makeBox(gp_Ax2(corner, toward, frame.XDirection()), 2 * reach, 2 * reach, 2 * reach);
+        BRepAlgoAPI_Common common(face, makeBox.Shape());
+        if (!common.IsDone()) {
+            return 0;
+        }
+        double lowest = 0;
+        for (TopExp_Explorer it(common.Shape(), TopAbs_FACE); it.More(); it.Next()) {
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(it.Current().Moved(TopLoc_Location(local)), box, Standard_False, Standard_False);
+            if (box.IsVoid() || box.IsOpen()) {
+                return 0;
+            }
+            double x[2];
+            double y[2];
+            double z[2];
+            box.Get(x[0], y[0], z[0], x[1], y[1], z[1]);
+            // Get() includes the box's gap: the drop is never overstated
+            lowest = std::min(lowest, z[0] + box.GetGap());
+        }
+        return -lowest;
+    }
+    catch (const Standard_Failure&) {
+        return 0;
+    }
+}
+
+/** ops#1040 cause B (case 2a, Single FG #10: a rib's round nose whose foot circle touches the
+ * floor's rim): the form at a vertex of a selected concave arc between a plane F and a cylinder
+ * square to it, where an unselected edge of F leaves tangentially against a face other than the
+ * arc's, and every face at the vertex but the arc's two lies behind F's plane within four sizes of
+ * the vertex (a face merged by refine that rises past F farther away passes, cause D's lesson).
+ * There OCCT's round is not Onshape's (touchesRim); whether the construction builds it is
+ * foldAtRimTouch's. A fillet of a circle only, not closed and of one radius
+ */
+bool rimTouchForm(const Context& ctx, const EdgeData& data, const TopoDS_Vertex& vertex)
+{
+    if (ctx.request.kind != Kind::Fillet || !(ctx.request.size1 > 0) || data.line || data.convex
+        || data.ruled || data.closed || data.cone || data.varying()
+        || BRepAdaptor_Curve(data.edge).GetType() != GeomAbs_Circle) {
+        return false;
+    }
+    const TopoDS_Face& floor = data.faces[data.planeFace];
+    BRepAdaptor_Surface floorSurface(floor, Standard_False);
+    BRepAdaptor_Surface wallSurface(data.faces[1 - data.planeFace], Standard_False);
+    if (floorSurface.GetType() != GeomAbs_Plane || wallSurface.GetType() != GeomAbs_Cylinder
+        || !parallel(wallSurface.Cylinder().Axis().Direction(), floorSurface.Plane().Axis().Direction())) {
+        return false;
+    }
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Dir up = outwardNormal(floor, point);
+    const gp_Dir away = awayFrom(data.edge, vertex);
+    const double reach = 4 * ctx.request.size1;
+    auto own = [&](const TopoDS_Shape& face) {
+        return face.IsSame(data.faces[0]) || face.IsSame(data.faces[1]);
+    };
+    for (const auto& face : ctx.list(ctx.vertexFaces, vertex)) {
+        if (!own(face) && !beyondWithin(TopoDS::Face(face), point, up, reach)) {
+            return false;
+        }
+    }
+    for (const auto& shape : ctx.list(ctx.vertexEdges, vertex)) {
+        const TopoDS_Edge& other = TopoDS::Edge(shape);
+        if (other.IsSame(data.edge) || ctx.selected.Contains(other) || BRep_Tool::Degenerated(other)) {
+            continue;
+        }
+        auto ofOther = ctx.list(ctx.edgeFaces, other);
+        if (ofOther.size() != 2) {
+            continue;
+        }
+        const int k = ofOther[0].IsSame(floor) ? 1 : ofOther[1].IsSame(floor) ? 0 : -1;
+        if (k < 0 || own(ofOther[k])) {
+            continue;
+        }
+        if (std::abs(awayFrom(other, vertex).Dot(away)) > 1 - angularTolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** ops#1040 cause B: at rimTouchForm's vertex, the arc carries on through the vertex in another
+ * arc on the same two faces, tangentially (the foot circle split where it touches the rim), and
+ * the fill, in front of F, never reaches the faces behind: they are left out with their edges, and
+ * the vertex is one inside the curve (2 edges, 2 faces). What the fill runs off past the rim is the
+ * wider scope's fill kept over the face (trimFusedToolOverFace), as Onshape's round on a longer
+ * floor cut at the side (RB36 2a; the disc's rim, RB132). Only where that is known from Onshape,
+ * else the vertex stays refused (skeptic of the WIP, 11-28):
+ * - each face behind is square to F (a plane square to it, a cylinder about its normal): a side
+ *   leaning in or out is not cut so (RB133: Onshape builds another round, or fails);
+ * - it drops from F by at least three quarters of the size near the vertex (RB36 2a's r 4.5 on a
+ *   plate 4 thick, 0.89 of it, is Onshape's; a step or groove 0.5 deep under r 1 is not known);
+ * - each edge of F at the vertex but the arcs (the rim) leaves tangentially, a line or a circle
+ *   bending round F's side (a disc's rim; a hole's rim tangent from outside bends away, not known);
+ * - no edge of the arc's cylinder meets a face behind (a nose that overhangs the side).
+ * Called only for a vertex that would be refused
+ */
+void foldAtRimTouch(const Context& ctx,
+                    const EdgeData& data,
+                    const TopoDS_Vertex& vertex,
+                    std::vector<TopoDS_Shape>& edges,
+                    std::vector<TopoDS_Shape>& faces)
+{
+    if (!rimTouchForm(ctx, data, vertex)) {
+        return;
+    }
+    const TopoDS_Face& floor = data.faces[data.planeFace];
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Dir up = outwardNormal(floor, point);
+    const gp_Dir away = awayFrom(data.edge, vertex);
+    const gp_Pnt centre = BRepAdaptor_Curve(data.edge).Circle().Location();
+    const double size = ctx.request.size1;
+    auto own = [&](const TopoDS_Shape& face) {
+        return face.IsSame(data.faces[0]) || face.IsSame(data.faces[1]);
+    };
+    int behind = 0;
+    for (const auto& face : faces) {
+        if (own(face)) {
+            continue;
+        }
+        BRepAdaptor_Surface surface(TopoDS::Face(face), Standard_False);
+        if (surface.GetType() == GeomAbs_Plane) {
+            if (std::abs(surface.Plane().Axis().Direction().Dot(up)) > angularTolerance) {
+                return;
+            }
+        }
+        else if (surface.GetType() != GeomAbs_Cylinder
+                 || !parallel(surface.Cylinder().Axis().Direction(), up)) {
+            return;
+        }
+        if (dropWithin(TopoDS::Face(face), point, up, 4 * size) < 0.75 * size - linearTolerance) {
+            return;
+        }
+        ++behind;
+    }
+    if (behind == 0 || faces.size() != static_cast<size_t>(behind) + 2) {
+        return;
+    }
+    std::vector<TopoDS_Shape> keptEdges;
+    bool continuation = false;
+    int rims = 0;
+    for (const auto& edge : edges) {
+        if (edge.IsSame(data.edge)) {
+            keptEdges.push_back(edge);
+            continue;
+        }
+        auto ofEdge = ctx.list(ctx.edgeFaces, edge);
+        if (ofEdge.size() != 2) {
+            return;
+        }
+        const bool a = own(ofEdge[0]);
+        const bool b = own(ofEdge[1]);
+        if (a && b) {
+            // The foot circle's other piece, tangentially on through the vertex
+            if (continuation || BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() != GeomAbs_Circle
+                || awayFrom(TopoDS::Edge(edge), vertex).Dot(away) > -1 + angularTolerance) {
+                return;
+            }
+            continuation = true;
+            keptEdges.push_back(edge);
+            continue;
+        }
+        if (ctx.selected.Contains(edge)) {
+            return;
+        }
+        if (!a && !b) {
+            continue;  // between two faces behind
+        }
+        // The rim: F against a face behind, never the arc's cylinder against one
+        if (!(a ? ofEdge[0] : ofEdge[1]).IsSame(floor)) {
+            return;
+        }
+        const TopoDS_Edge& rim = TopoDS::Edge(edge);
+        if (std::abs(awayFrom(rim, vertex).Dot(away)) <= 1 - angularTolerance) {
+            return;
+        }
+        BRepAdaptor_Curve curve(rim);
+        if (curve.GetType() == GeomAbs_Circle) {
+            if (gp_Vec(point, curve.Circle().Location()).Dot(gp_Vec(point, centre)) <= 0) {
+                return;
+            }
+        }
+        else if (curve.GetType() != GeomAbs_Line) {
+            return;
+        }
+        ++rims;
+    }
+    if (!continuation || rims == 0) {
+        return;
+    }
+    edges = std::move(keptEdges);
+    faces = {data.faces[0], data.faces[1]};
+}
+
 /// 5.6, interface point 1: how the selected edge ends at the vertex
 VertexEnd classify(
     const Context& ctx,
@@ -3843,6 +4048,17 @@ VertexEnd classify(
         edges.end()
     );
     foldSplits(ctx, data, vertex, edges, faces);
+    // ops#1040 cause B: a foot arc whose circle touches the floor's rim (OCCT's round there is not
+    // Onshape's, touchesRim) folds to a vertex inside the curve, or stays refused: no other branch
+    // builds it (a disc's rim makes 3 edges and 3 faces, and would end against the rim's face)
+    if (!(edges.size() == 2 && faces.size() == 2) && rimTouchForm(ctx, data, vertex)) {
+        foldAtRimTouch(ctx, data, vertex, edges, faces);
+        if (!(edges.size() == 2 && faces.size() == 2)) {
+            end.reason = "an arc that ends where the floor's rim touches it, in a form not known from "
+                         "Onshape";
+            return end;
+        }
+    }
     if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)) {
         foldFarFaces(ctx, data, vertex, edges, faces);
         if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)
@@ -17603,6 +17819,60 @@ bool endsInRing(
         }
         // Every chain of arcs that closes into a ring, a single arc too (ringChains)
         return !ringChains(ctx, data).empty();
+    }
+    catch (const Refusal&) {
+    }
+    catch (const Standard_Failure&) {
+    }
+    catch (const Base::Exception&) {
+    }
+    return false;
+}
+
+bool touchesRim(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request
+)
+{
+    if (request.kind != Kind::Fillet || !(request.size1 > 0)) {
+        return false;
+    }
+    try {
+        const TopoShape base(baseShape);
+        Context ctx(base, request);
+        for (const auto* list : {&edges, &request.contour}) {
+            for (const auto& edge : *list) {
+                if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+                    ctx.selected.Add(edge);
+                }
+            }
+        }
+        for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+            EdgeData data;
+            try {
+                data = analyse(ctx, TopoDS::Edge(ctx.selected(i)));
+            }
+            catch (const Refusal&) {
+                continue;
+            }
+            catch (const Standard_Failure&) {
+                continue;
+            }
+            TopoDS_Vertex vertices[2];
+            TopExp::Vertices(data.edge, vertices[0], vertices[1]);
+            for (const auto& vertex : vertices) {
+                try {
+                    if (!vertex.IsNull() && rimTouchForm(ctx, data, vertex)) {
+                        return true;
+                    }
+                }
+                catch (const Refusal&) {
+                }
+                catch (const Standard_Failure&) {
+                }
+            }
+        }
     }
     catch (const Refusal&) {
     }
