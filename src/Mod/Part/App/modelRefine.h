@@ -219,6 +219,10 @@ private:
     bool processOnce();
 
     TopoDS_Shell workShell;
+    // the shell as given: a closed result keeps its sense (a void's shell stays turned inward)
+    TopoDS_Shell inputShell;
+    // process() set the closed result's sense from the input's volume: fixOrientation() keeps it
+    bool senseChecked = false;
     std::vector<FaceTypedBase*> typeObjects;
     std::vector<ShapePairType> modifiedShapes;
     ShapeVectorType deletedShapes;

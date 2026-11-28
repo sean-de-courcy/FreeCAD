@@ -2676,6 +2676,7 @@ bool FaceUniter::process()
         return false;
     }
     const TopoDS_Shell input = workShell;
+    inputShell = input;
     // a pass's face fixes raise the tolerances of the input's own edges and vertices in place; a
     // rerun starts from the input's, or a refused group keeps its attempt's (ops#1120: 125 times
     // its edges' own on a group built across a seam and refused)
@@ -2737,6 +2738,7 @@ bool FaceUniter::processOnce()
     typeObjects.push_back(&getBSplineObject());
     // add more face types.
 
+    senseChecked = false;
     bool checkFinalShell = false;
     ModelRefine::FaceTypeSplitter splitter;
     splitter.addShell(workShell);
@@ -2991,16 +2993,27 @@ bool FaceUniter::processOnce()
         workShell = TopoDS::Shell(edgeFuse.Shape());
 
         // A difference of orientation between original and fused faces was previously detected
-        if (checkFinalShell) {
+        // or every face was replaced, so sewing chose the shell's sense from the new faces alone
+        if (checkFinalShell || emptyShell) {
             ShapeAnalysis_Shell check;
             check.LoadShells(workShell);
             if (!check.HasFreeEdges()) {
-                // the shell is a solid, make sure that volume is positive. OCCT's default
-                // integration can give a long curved B-spline face's solid the wrong sign
-                // (ops#414)
-                if (Part::MassProperties::volume(workShell) < 0) {
+                // the shell is closed: its volume takes the sign of the input's when that is closed
+                // too, else it is made positive. OCCT's default integration can give a long curved
+                // B-spline face's solid the wrong sign (ops#414). A void's shell has a negative
+                // volume: forced positive, or sewn from merged faces only, it came back turned
+                // outward, an invalid solid with the void's volume added (review pr1051-r1 V1)
+                bool inward = false;
+                if (!inputShell.IsNull()) {
+                    ShapeAnalysis_Shell inputCheck;
+                    inputCheck.LoadShells(inputShell);
+                    inward = !inputCheck.HasFreeEdges()
+                        && Part::MassProperties::volume(inputShell) < 0;
+                }
+                if ((Part::MassProperties::volume(workShell) < 0) != inward) {
                     workShell = TopoDS::Shell(workShell.Reversed());
                 }
+                senseChecked = true;
             }
         }
         // update the list of modifications
@@ -3046,6 +3059,11 @@ bool FaceUniter::processOnce()
 
 void FaceUniter::fixOrientation(const TopoDS_Shell& shell)
 {
+    // a shell whose sense process() set from the input's volume keeps it: the orientation flags
+    // alone turned a void's shell rebuilt from merged faces outward again (review pr1051-r1 V1)
+    if (senseChecked) {
+        return;
+    }
     if (shell.Orientation() != workShell.Orientation()) {
         workShell.Reverse();
     }

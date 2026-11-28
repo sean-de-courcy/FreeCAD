@@ -671,6 +671,29 @@ class RefineRevolvedSideTest(unittest.TestCase):
                 facesOf(refined, "Toroid")[0], 2 * math.pi**2 * 10 * 2, V(0, 204 / (10 * math.pi), 0)
             )
 
+    def testVoidOfMergedFacesKeepsItsSide(self):
+        # a void inside a box whose every face merges (a sphere cap with its disc, a torus band
+        # with its cylinder, a cylinder with its discs), the solid in three 120 degree sectors: the
+        # void's shell, sewn from merged faces only, came back turned outward, an invalid solid
+        # with the void's volume added (review pr1051-r1 V1)
+        box = Part.makeBox(48, 48, 16, V(-24, -24, -8))
+        cap = Part.makeSphere(5).cut(Part.makeBox(20, 20, 10, V(-10, -10, 2)))
+        band = Part.makeTorus(10, 2).common(Part.makeCylinder(10, 8, V(0, 0, -4)))
+        cyl = Part.makeCylinder(5, 4, V(0, 0, -2))
+        for name, void, start, expected in (
+            ("cap", cap, 15, {"Plane": 7, "Sphere": 1}),
+            ("band", band, 15, {"Plane": 6, "Cylinder": 1, "Toroid": 1}),
+            ("cyl", cyl, 0, {"Plane": 8, "Cylinder": 1}),
+        ):
+            solid = box.cut(void)
+            parts = [solid.common(sector(start + 120 * k, start + 120 * (k + 1))) for k in range(3)]
+            fused = parts[0].fuse(parts[1:])
+            self.assertAlmostEqual(fused.Volume, box.Volume - void.Volume, delta=1e-7 * box.Volume)
+            refined = self.refined(fused, expected)
+            shells = refined.Solids[0].Shells
+            self.assertEqual(len(shells), 2, name)
+            self.assertEqual(sorted(s.Volume < 0 for s in shells), [False, True], name)
+
     def testConvexRimFilletOnHalvesMerges(self):
         # a cylinder R 5 in two halves, its top rim filleted r 1: a convex quarter tube at R 4
         halves = [Part.makeCylinder(5, 10, V(0, 0, 0), V(0, 0, 1), 180) for _ in range(2)]
