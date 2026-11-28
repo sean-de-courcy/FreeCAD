@@ -259,7 +259,13 @@ class TestFilletVertexEnds(unittest.TestCase):
             side = Part.makePolygon([V(0, 0, 4), V(0, 30, 4), V(0, 30, 0), V(0, yb, 0), V(0, 0, 4)])
             return Part.Face(side).extrude(V(40, 0, 0)).fuse(nosed).removeSplitter()
 
+        plate = Part.makeBox(40, 30, 4)
+        rounded_rim = plate.makeFillet(1.5, [e for e in plate.Edges if on(e, lambda p: p.y < 1e-7 and p.z > 4 - 1e-7)])
+        later = Part.makeBox(8, 16, 5, V(16, 5.5, 4)).fuse(Part.makeCylinder(4, 5, V(20, 5.5, 4))).removeSplitter()
         forms = {
+            # the plate's top edge rounded r 1.5, the nose touching the round's tangent line y = 1.5 (review
+            # pending-1040b r1, T1: OCCT builds a B-spline round there; no Onshape row)
+            "rounded rim": rounded_rim.fuse(later).removeSplitter(),
             "leaning in": leaning(1.0),
             "leaning out": leaning(-1.0),
             "tangent hole": Part.makeBox(40, 40, 4, V(0, -10, 0))

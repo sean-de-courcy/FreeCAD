@@ -17839,6 +17839,21 @@ bool touchesRim(
         return false;
     }
     try {
+        // Only a circle arc can be one: no map of the whole shape for a selection without one
+        // (review pending-1040b r1, a fillet's cost)
+        bool circle = false;
+        for (const auto* list : {&edges, &request.contour}) {
+            for (const auto& edge : *list) {
+                if (!circle && !edge.IsNull() && edge.ShapeType() == TopAbs_EDGE
+                    && !BRep_Tool::Degenerated(TopoDS::Edge(edge))
+                    && BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() == GeomAbs_Circle) {
+                    circle = true;
+                }
+            }
+        }
+        if (!circle) {
+            return false;
+        }
         const TopoShape base(baseShape);
         Context ctx(base, request);
         for (const auto* list : {&edges, &request.contour}) {
