@@ -3164,6 +3164,25 @@ TEST_F(FilletFallbackTest, pointFacesOfAConstruction)
         removed += history->IsRemoved(faces(i)) ? 1 : 0;
     }
     EXPECT_EQ(removed, 1);
+    // ... and the top face, rebuilt without its loop, is Modified into the cleaned shape's top (review
+    // r1 T1: the stage's images and names follow it)
+    int tops = 0;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& face = TopoDS::Face(faces(i));
+        if (count(face, TopAbs_WIRE) != 2) {
+            continue;
+        }
+        ++tops;
+        const TopTools_ListOfShape& images = history->Modified(face);
+        ASSERT_EQ(images.Extent(), 1);
+        bool inCleaned = false;
+        for (TopExp_Explorer it(cleaned, TopAbs_FACE); it.More(); it.Next()) {
+            inCleaned = inCleaned || it.Current().IsSame(images.First());
+        }
+        EXPECT_TRUE(inCleaned);
+        EXPECT_EQ(count(images.First(), TopAbs_WIRE), 1);
+    }
+    EXPECT_EQ(tops, 1);
 
     // The dimpled shape passed as its own base: its faces are the base's, nothing goes
     EXPECT_EQ(count(FF::withoutPointFaces(shape, shape, history), TopAbs_FACE), 7);
