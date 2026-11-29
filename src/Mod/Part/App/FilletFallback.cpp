@@ -2657,6 +2657,21 @@ struct VertexEnd
         TopoDS_Vertex vertex;   // the edge's end
     };
     std::optional<SurfaceBound> bound;
+    /// FreeEnd with surfaceEnd, at an opening through the wall that stops at the wall's plane
+    /// (ops#1157, outlineEnd): the sheet the tool's end is split by (the opening's round bottom S,
+    /// its flat side B and its flare C where there is one, each on its own face's surface run on
+    /// along the wall's normal, sewn), the plane face B, whose plane takes the tool's cap, the
+    /// curved faces and their own surfaces (caps that merge into them), and the base's vertices on
+    /// the outline that end up between the same two faces
+    struct Outline
+    {
+        TopoDS_Shape sheet;
+        TopoDS_Face side;
+        std::vector<TopoDS_Face> curved;
+        std::vector<std::pair<Handle(Geom_Surface), TopLoc_Location>> surfaces;
+        std::vector<TopoDS_Vertex> joins;
+    };
+    std::optional<Outline> outline;
     TopoDS_Edge continuation;  // TangentContinuation: the other selected edge
     TopoDS_Face beyond;        // Overflow: the face whose surface trims the end round
     std::string reason;
@@ -3516,6 +3531,436 @@ std::optional<VertexEnd> notchEnd(
     return end;
 }
 
+/** A concave fillet's straight edge between two planes F and W, ending where an opening crosses the
+ * wall and stops at its plane (ops#1157, notes fillet-opening-end-1157): at a vertex of 4 edges and
+ * 4 faces, F, W, S (the opening's round bottom, a cylinder along W's normal behind W, meeting W in a
+ * strip lower than the round's extent on W) and G (a plane in W's plane under F: the floor's
+ * material facing into the opening; F meets it in a convex line along the edge). Past the strip W
+ * is bounded by the opening's flat side B (a plane along W's normal, tangent to S), and where B ends
+ * below the round's extent, by a flare C (a cylinder along W's normal, tangent to B, curving away
+ * from the opening, past the extent). Onshape ends the round on that outline run on in front of the
+ * wall: each face's surface along W's normal, up to its tangent line with the next, the caps
+ * merging into S, B and C (one new face). Anything else keeps the vertex's refusal: an opening not
+ * along W's normal, a cone, a B-spline or a torus on the outline, an outline that is not tangent, a
+ * flare that ends low, turns back or curls into the opening, slivers
+ */
+std::optional<VertexEnd> outlineEnd(
+    const Context& ctx,
+    const EdgeData& data,
+    const TopoDS_Vertex& vertex,
+    const std::vector<TopoDS_Shape>& edges,
+    const std::vector<TopoDS_Shape>& faces
+)
+{
+    if (ctx.request.kind != Kind::Fillet || !data.line || data.convex) {
+        return std::nullopt;
+    }
+    for (const auto& face : data.faces) {
+        if (BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) {
+            return std::nullopt;
+        }
+    }
+    std::vector<TopoDS_Face> ends;
+    for (const auto& face : faces) {
+        if (!face.IsSame(data.faces[0]) && !face.IsSame(data.faces[1])) {
+            ends.push_back(TopoDS::Face(face));
+        }
+    }
+    if (ends.size() != 2) {
+        return std::nullopt;
+    }
+    auto between = [&](const TopoDS_Shape& edge, const TopoDS_Shape& a, const TopoDS_Shape& b) {
+        auto of = ctx.list(ctx.edgeFaces, edge);
+        return of.size() == 2
+            && ((of[0].IsSame(a) && of[1].IsSame(b)) || (of[0].IsSame(b) && of[1].IsSame(a)));
+    };
+    // The roles, as notchEnd's: W carries the strip (its edge with S), F meets G (the foot), and S
+    // meets G in W's plane
+    int found = 0;
+    int w = 0;
+    int s = 0;
+    TopoDS_Edge strip;
+    TopoDS_Edge foot;
+    for (int wk = 0; wk < 2; ++wk) {
+        const gp_Pln wallPlane = BRepAdaptor_Surface(data.faces[wk], Standard_False).Plane();
+        for (int sk = 0; sk < 2; ++sk) {
+            TopoDS_Edge stripEdge;
+            TopoDS_Edge footEdge;
+            int matched = 0;
+            bool kinkInWall = false;
+            for (const auto& shape : edges) {
+                if (shape.IsSame(data.edge)) {
+                    continue;
+                }
+                if (ctx.selected.Contains(shape)) {
+                    return std::nullopt;
+                }
+                if (between(shape, data.faces[wk], ends[sk])) {
+                    stripEdge = TopoDS::Edge(shape);
+                    ++matched;
+                }
+                else if (between(shape, data.faces[1 - wk], ends[1 - sk])) {
+                    footEdge = TopoDS::Edge(shape);
+                    ++matched;
+                }
+                else if (between(shape, ends[0], ends[1])) {
+                    kinkInWall = edgeInPlane(TopoDS::Edge(shape), wallPlane);
+                    ++matched;
+                }
+            }
+            if (matched == 3 && !stripEdge.IsNull() && !footEdge.IsNull() && kinkInWall) {
+                ++found;
+                w = wk;
+                s = sk;
+                strip = stripEdge;
+                foot = footEdge;
+            }
+        }
+    }
+    if (found != 1) {
+        return std::nullopt;
+    }
+    const TopoDS_Face& wall = data.faces[w];
+    const TopoDS_Face& floorFace = data.faces[1 - w];
+    const TopoDS_Face& bottom = ends[s];
+    const TopoDS_Face& under = ends[1 - s];
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Dir along(gp_Vec(data.start, data.end));
+    const gp_Lin line(data.start, along);
+    const gp_Pln wallPln = BRepAdaptor_Surface(wall, Standard_False).Plane();
+    // Into the air on W's side, where the tool lies
+    const gp_Dir out = outwardNormal(wall, point);
+    // G: a plane in W's plane, wholly under F; the foot a convex line along the edge
+    {
+        BRepAdaptor_Surface surface(under, Standard_False);
+        if (surface.GetType() != GeomAbs_Plane) {
+            return std::nullopt;
+        }
+        const gp_Pln pln = surface.Plane();
+        if (!pln.Axis().Direction().IsParallel(out, 1e-9) || wallPln.Distance(pln.Location()) > 1e-6
+            || !whollyBeyond(under, point, outwardNormal(floorFace, point))) {
+            return std::nullopt;
+        }
+        BRepAdaptor_Curve curve(foot);
+        if (curve.GetType() != GeomAbs_Line || !curve.Line().Direction().IsParallel(along, 1e-9)
+            || line.Distance(curve.Value(curve.FirstParameter())) > 1e-6
+            || line.Distance(curve.Value(curve.LastParameter())) > 1e-6
+            || ChFi3d::DefineConnectType(foot, floorFace, under, Precision::Angular(), Standard_False)
+                != ChFiDS_Convex) {
+            return std::nullopt;
+        }
+    }
+    // A face on the outline: a cylinder along W's normal, wholly behind W
+    auto alongNormal = [&](const TopoDS_Face& face, gp_Cylinder& cylinder) {
+        BRepAdaptor_Surface surface(face, Standard_False);
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            return false;
+        }
+        cylinder = surface.Cylinder();
+        return cylinder.Axis().Direction().IsParallel(out, 1e-9) && whollyBeyond(face, point, out);
+    };
+    gp_Cylinder sCylinder;
+    if (!alongNormal(bottom, sCylinder)) {
+        return std::nullopt;
+    }
+    const Section section = sectionAt(ctx, data, data.first);
+    const double extent = section.length[w];
+    // Slivers: a strip, a flat side or a flare's piece inside the round this short is refused
+    const double sliver = 1e-4;
+    // The strip's far end P, lower than the round reaches up W
+    TopoDS_Vertex first;
+    TopoDS_Vertex last;
+    TopExp::Vertices(strip, first, last);
+    if (first.IsNull() || last.IsNull() || BRep_Tool::Degenerated(strip)) {
+        return std::nullopt;
+    }
+    const TopoDS_Vertex tip = first.IsSame(vertex) ? last : first;
+    if (tip.IsSame(vertex)) {
+        return std::nullopt;
+    }
+    const gp_Pnt top = BRep_Tool::Pnt(tip);
+    const double hP = line.Distance(top);
+    if (hP >= extent * (1 - 1e-3) || hP < sliver) {
+        return std::nullopt;
+    }
+    // B: W's other face at P, a plane along W's normal tangent to S there; W|B a straight convex
+    // line; B wholly behind W
+    TopoDS_Face side;
+    TopoDS_Edge rise;
+    for (const auto& shape : ctx.list(ctx.vertexEdges, tip)) {
+        if (shape.IsSame(strip)) {
+            continue;
+        }
+        auto of = ctx.list(ctx.edgeFaces, shape);
+        if (of.size() != 2 || !(of[0].IsSame(wall) || of[1].IsSame(wall))) {
+            continue;
+        }
+        if (!side.IsNull()) {
+            return std::nullopt;
+        }
+        side = TopoDS::Face(of[0].IsSame(wall) ? of[1] : of[0]);
+        rise = TopoDS::Edge(shape);
+    }
+    if (side.IsNull() || side.IsSame(bottom) || side.IsSame(under) || side.IsSame(floorFace)) {
+        return std::nullopt;
+    }
+    BRepAdaptor_Surface sideSurface(side, Standard_False);
+    if (sideSurface.GetType() != GeomAbs_Plane) {
+        return std::nullopt;
+    }
+    const gp_Pln sidePln = sideSurface.Plane();
+    if (std::abs(sidePln.Axis().Direction().Dot(out)) > 1e-9 || sidePln.Distance(top) > 1e-6
+        || std::abs(sidePln.Distance(sCylinder.Location()) - sCylinder.Radius()) > 1e-6) {
+        return std::nullopt;
+    }
+    TopoDS_Vertex qVertex;
+    {
+        BRepAdaptor_Curve curve(rise);
+        TopoDS_Vertex a;
+        TopoDS_Vertex b;
+        TopExp::Vertices(rise, a, b);
+        if (curve.GetType() != GeomAbs_Line || a.IsNull() || b.IsNull()
+            || ChFi3d::DefineConnectType(rise, wall, side, Precision::Angular(), Standard_False)
+                != ChFiDS_Convex
+            || !whollyBeyond(side, point, out)) {
+            return std::nullopt;
+        }
+        qVertex = a.IsSame(tip) ? b : a;
+    }
+    const gp_Pnt q = BRep_Tool::Pnt(qVertex);
+    const double hQ = line.Distance(q);
+    if (hQ - hP < sliver || std::abs(hQ - extent) < 1e-3 * extent) {
+        return std::nullopt;
+    }
+    // Which side of B's plane a point lies on
+    auto sideOf = [&](const gp_Pnt& p) {
+        return gp_Vec(sidePln.Location(), p).Dot(gp_Vec(sidePln.Axis().Direction()));
+    };
+    TopoDS_Face flareFace;
+    gp_Cylinder cCylinder;
+    if (hQ < extent) {
+        // Q: W, B and C, three edges; C a cylinder along W's normal, tangent to B along B|C,
+        // curving away from the opening (its axis on the other side of B from S's)
+        TopoDS_Edge flare;
+        TopoDS_Edge seam;
+        int count = 0;
+        for (const auto& shape : ctx.list(ctx.vertexEdges, qVertex)) {
+            ++count;
+            if (shape.IsSame(rise)) {
+                continue;
+            }
+            auto of = ctx.list(ctx.edgeFaces, shape);
+            if (of.size() != 2) {
+                return std::nullopt;
+            }
+            if (of[0].IsSame(wall) || of[1].IsSame(wall)) {
+                flare = TopoDS::Edge(shape);
+                flareFace = TopoDS::Face(of[0].IsSame(wall) ? of[1] : of[0]);
+            }
+            else if (of[0].IsSame(side) || of[1].IsSame(side)) {
+                seam = TopoDS::Edge(shape);
+            }
+        }
+        if (count != 3 || flare.IsNull() || seam.IsNull() || !between(seam, side, flareFace)
+            || !alongNormal(flareFace, cCylinder)
+            || std::abs(sidePln.Distance(cCylinder.Location()) - cCylinder.Radius()) > 1e-6
+            || sideOf(cCylinder.Location()) * sideOf(sCylinder.Location()) >= 0
+            || ChFi3d::DefineConnectType(flare, wall, flareFace, Precision::Angular(), Standard_False)
+                != ChFiDS_Convex) {
+            return std::nullopt;
+        }
+        {
+            BRepAdaptor_Curve curve(seam);
+            if (curve.GetType() != GeomAbs_Line || !curve.Line().Direction().IsParallel(out, 1e-9)) {
+                return std::nullopt;
+            }
+        }
+        // The flare rises from Q past the round's extent on W, away from the edge's line
+        BRepAdaptor_Curve curve(flare);
+        double t0 = curve.FirstParameter();
+        double t1 = curve.LastParameter();
+        if (curve.Value(t0).Distance(q) > curve.Value(t1).Distance(q)) {
+            std::swap(t0, t1);
+        }
+        double previous = hQ;
+        bool past = false;
+        for (int k = 1; k <= 64 && !past; ++k) {
+            const double d = line.Distance(curve.Value(t0 + (t1 - t0) * k / 64.0));
+            if (d < previous - 1e-9) {
+                return std::nullopt;
+            }
+            previous = d;
+            past = d > extent * (1 + 1e-3);
+        }
+        if (!past) {
+            return std::nullopt;
+        }
+    }
+    // The sheet: each face's own surface between its lines on the outline, from a little behind W
+    // to the reach in front of it, sewn
+    const double reach = 2 * (section.length[0] + section.length[1]);
+    const double behind = 0.5 * extent;
+    auto onSurface = [](const Handle(Geom_Surface)& surface, const TopLoc_Location& location,
+                        const gp_Pnt& p, double& u, double& v) {
+        GeomAPI_ProjectPointOnSurf projection(p.Transformed(location.Inverted().Transformation()), surface);
+        if (projection.NbPoints() == 0 || projection.LowerDistance() > 1e-6) {
+            return false;
+        }
+        projection.LowerDistanceParameters(u, v);
+        return true;
+    };
+    // The run along the axis: from behind W to the reach, in the surface's v
+    auto runOf = [&](const gp_Cylinder& cylinder, double vAtWall, double& v0, double& v1) {
+        const double sign = cylinder.Axis().Direction().Dot(out) > 0 ? 1.0 : -1.0;
+        v0 = vAtWall - sign * behind;
+        v1 = vAtWall + sign * reach;
+        if (v0 > v1) {
+            std::swap(v0, v1);
+        }
+    };
+    auto patch = [](const Handle(Geom_Surface)& surface, const TopLoc_Location& location, double u0,
+                    double u1, double v0, double v1) {
+        BRepBuilderAPI_MakeFace make(surface, std::min(u0, u1), std::max(u0, u1), v0, v1, Precision::Confusion());
+        return make.IsDone() ? TopoDS::Face(make.Face().Moved(location)) : TopoDS_Face();
+    };
+    VertexEnd::Outline outline;
+    std::vector<TopoDS_Face> sheets;
+    // S: from P's ruling down past the vertex, a quarter of the extent under F
+    TopLoc_Location sLocation;
+    const Handle(Geom_Surface)& sSurface = BRep_Tool::Surface(bottom, sLocation);
+    double uP = 0.0;
+    double vP = 0.0;
+    double uV = 0.0;
+    double vV = 0.0;
+    if (sSurface.IsNull() || !onSurface(sSurface, sLocation, top, uP, vP)
+        || !onSurface(sSurface, sLocation, point, uV, vV)) {
+        return std::nullopt;
+    }
+    double turn = std::remainder(uP - uV, 2 * pi);
+    if (std::abs(turn) < 1e-9 || std::abs(turn) > pi / 2) {
+        return std::nullopt;
+    }
+    uP = uV + turn;
+    const double uLow = uV - (turn > 0 ? 1.0 : -1.0) * std::min(0.5, 0.25 * extent / sCylinder.Radius());
+    {
+        const gp_Pnt low = sSurface->Value(uLow, vV).Transformed(sLocation.Transformation());
+        if (gp_Vec(point, low).Dot(gp_Vec(outwardNormal(floorFace, point))) > -sliver) {
+            return std::nullopt;  // the round bottom does not run on under F there
+        }
+    }
+    double v0 = 0.0;
+    double v1 = 0.0;
+    runOf(sCylinder, vV, v0, v1);
+    sheets.push_back(patch(sSurface, sLocation, uLow, uP, v0, v1));
+    outline.curved.push_back(bottom);
+    outline.surfaces.emplace_back(sSurface, sLocation);
+    // C: from Q's ruling over its own face's range
+    TopLoc_Location cLocation;
+    Handle(Geom_Surface) cSurface;
+    double uQ = 0.0;
+    double vQ = 0.0;
+    if (!flareFace.IsNull()) {
+        cSurface = BRep_Tool::Surface(flareFace, cLocation);
+        if (cSurface.IsNull() || !onSurface(cSurface, cLocation, q, uQ, vQ)) {
+            return std::nullopt;
+        }
+        double fu0 = 0.0;
+        double fu1 = 0.0;
+        double fv0 = 0.0;
+        double fv1 = 0.0;
+        BRepTools::UVBounds(flareFace, fu0, fu1, fv0, fv1);
+        // Q's ruling at one end of the face's range: the nearest copy
+        const double toLow = std::remainder(uQ - fu0, 2 * pi);
+        const double toHigh = std::remainder(uQ - fu1, 2 * pi);
+        double uFar = 0.0;
+        if (std::abs(toLow) <= std::abs(toHigh)) {
+            uQ = fu0 + toLow;
+            uFar = fu1;
+        }
+        else {
+            uQ = fu1 + toHigh;
+            uFar = fu0;
+        }
+        if (std::min(std::abs(toLow), std::abs(toHigh)) > 1e-6 || std::abs(uFar - uQ) > pi) {
+            return std::nullopt;
+        }
+        double c0 = 0.0;
+        double c1 = 0.0;
+        runOf(cCylinder, vQ, c0, c1);
+        sheets.push_back(patch(cSurface, cLocation, uQ, uFar, c0, c1));
+        outline.curved.push_back(flareFace);
+        outline.surfaces.emplace_back(cSurface, cLocation);
+    }
+    // B: the rectangle between S's ruling at P and C's at Q (or the rise's far end), on the same run
+    {
+        const gp_Pnt a = sSurface->Value(uP, v0).Transformed(sLocation.Transformation());
+        const gp_Pnt b = sSurface->Value(uP, v1).Transformed(sLocation.Transformation());
+        const gp_Vec rise3(top, q);
+        BRepBuilderAPI_MakePolygon polygon(a, b, b.Translated(rise3), a.Translated(rise3), Standard_True);
+        BRepBuilderAPI_MakeFace plane(sidePln, polygon.Wire(), Standard_True);
+        if (!polygon.IsDone() || !plane.IsDone()) {
+            return std::nullopt;
+        }
+        sheets.push_back(plane.Face());
+    }
+    if (std::any_of(sheets.begin(), sheets.end(), [](const TopoDS_Face& f) { return f.IsNull(); })) {
+        return std::nullopt;
+    }
+    BRepBuilderAPI_Sewing sewing(1e-6);
+    for (const auto& sheet : sheets) {
+        sewing.Add(sheet);
+    }
+    sewing.Perform();
+    const TopoDS_Shape sewn = sewing.SewedShape();
+    if (sewn.IsNull() || sewn.ShapeType() != TopAbs_SHELL) {
+        return std::nullopt;
+    }
+    {
+        int count = 0;
+        for (TopExp_Explorer it(sewn, TopAbs_FACE); it.More(); it.Next()) {
+            ++count;
+        }
+        TopTools_IndexedDataMapOfShapeListOfShape sewnEdgeFaces;
+        TopExp::MapShapesAndAncestors(sewn, TopAbs_EDGE, TopAbs_FACE, sewnEdgeFaces);
+        int shared = 0;
+        for (int k = 1; k <= sewnEdgeFaces.Extent(); ++k) {
+            shared += sewnEdgeFaces(k).Extent() == 2 ? 1 : 0;
+        }
+        if (count != static_cast<int>(sheets.size()) || shared != count - 1) {
+            return std::nullopt;
+        }
+    }
+    // The end's plane, as a curved end's: S's tangent plane at the vertex, facing back along the edge
+    gp_Dir away = awayFrom(data.edge, vertex);
+    gp_Pnt onS;
+    gp_Vec du;
+    gp_Vec dv;
+    sSurface->D1(uV, vV, onS, du, dv);
+    gp_Vec tangentNormal = du.Crossed(dv).Transformed(sLocation.Transformation());
+    if (tangentNormal.Magnitude() < linearTolerance) {
+        return std::nullopt;
+    }
+    gp_Dir normal(tangentNormal);
+    if (std::abs(normal.Dot(away)) < 1e-6) {
+        return std::nullopt;
+    }
+    if (normal.Dot(away) > 0) {
+        normal.Reverse();
+    }
+    outline.sheet = sewn;
+    outline.side = side;
+    outline.joins = {vertex, tip};
+    if (!flareFace.IsNull()) {
+        outline.joins.push_back(qVertex);
+    }
+    VertexEnd end;
+    end.kind = VertexClass::FreeEnd;
+    end.trims = {{point, normal}};
+    end.surfaceEnd = bottom;
+    end.outline = std::move(outline);
+    return end;
+}
+
 /** ops#1040, case 3 (a ramp lip across a half-round bar): a concave straight edge between two
  * planes F and W ends at a vertex of 4 edges and 4 faces, the other two a plane G through the
  * vertex, transversal to the edge, and a face S that meets the vertex only through one edge with F
@@ -4115,6 +4560,9 @@ VertexEnd classify(
     if (edges.size() == 4 && faces.size() == 4) {
         if (auto notch = notchEnd(ctx, data, vertex, edges, faces)) {
             return *notch;
+        }
+        if (auto outlined = outlineEnd(ctx, data, vertex, edges, faces)) {
+            return *outlined;
         }
         std::string why;
         if (auto overflow = overflowEnd(ctx, data, vertex, edges, faces, why)) {
@@ -6577,7 +7025,8 @@ double trimBySurface(
     double outer,
     const gp_Pnt& vertex,
     const TopoDS_Edge& continuation,
-    const std::optional<VertexEnd::SurfaceBound>& bound
+    const std::optional<VertexEnd::SurfaceBound>& bound,
+    const std::optional<VertexEnd::Outline>& outline
 )
 {
     const double sign = outer > inner ? 1.0 : -1.0;
@@ -6603,7 +7052,13 @@ double trimBySurface(
         TopLoc_Location location;
         TopoDS_Face beyond;
         TopoDS_Face face;
-        if (bound) {
+        if (outline) {
+            // At an opening's outline (ops#1157): its sheet, built with the end; nothing to extend
+            if (extend) {
+                break;
+            }
+        }
+        else if (bound) {
             // Past a low strip (ops#962): the surface up to its line in the plane, the plane on
             // past it; nothing to extend
             if (extend) {
@@ -6624,13 +7079,13 @@ double trimBySurface(
                 beyond
             );
         }
-        if (face.IsNull()) {
+        if (face.IsNull() && !outline) {
             break;
         }
         TopTools_ListOfShape arguments;
         arguments.Append(endPart);
         TopTools_ListOfShape tools;
-        tools.Append(sheetWith(face, beyond));
+        tools.Append(outline ? outline->sheet : sheetWith(face, beyond));
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(arguments);
         splitter.SetTools(tools);
@@ -6659,6 +7114,21 @@ double trimBySurface(
             if (holds(piece, kept)) {
                 ++holding;
                 closed = !holds(piece, runOn);
+                if (outline) {
+                    // One shell, nothing internal: a sheet that comes back into the piece would
+                    // leave a face inside it that the volume can't see (skeptic sk1157)
+                    int shells = 0;
+                    for (TopExp_Explorer it(piece, TopAbs_SHELL); it.More(); it.Next()) {
+                        ++shells;
+                    }
+                    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More() && closed; it.Next()) {
+                        closed = it.Current().Orientation() != TopAbs_INTERNAL
+                            && it.Current().Orientation() != TopAbs_EXTERNAL;
+                    }
+                    if (shells != 1) {
+                        refuse("an opening's outline leaves its tool in more than one shell");
+                    }
+                }
                 for (TopExp_Explorer it(piece, TopAbs_FACE); it.More() && closed; it.Next()) {
                     closed = !inPlane(it.Current(), outerEnd);
                 }
@@ -6680,7 +7150,7 @@ double trimBySurface(
             continue;  // the surface ends before it closes the tool: extended, once
         }
         if (atInnerEnd) {
-            if (continuation.IsNull()) {
+            if (continuation.IsNull() || outline) {
                 refuse("the surface of an end face crosses its tool away from the end");
             }
             tool.passOn.push_back({face, endFace, continuation, innerEnd.point, !extend, beyond});
@@ -6690,6 +7160,16 @@ double trimBySurface(
             refuse("trimming a tool by an end face's surface failed");
         }
         solid = cut.Shape();
+        if (outline) {
+            for (const auto& curved : outline->curved) {
+                tool.surfaceEnds.push_back(curved);
+            }
+            tool.surfaceEnds.push_back(outline->side);
+            for (const auto& [capSurface, capLocation] : outline->surfaces) {
+                tool.capSurfaces.emplace_back(capSurface, capLocation);
+            }
+            return removed;
+        }
         tool.surfaceEnds.push_back(endFace);
         if (!extend) {
             tool.capSurfaces.emplace_back(surface, location);
@@ -6946,7 +7426,8 @@ std::optional<Tool> lineTool(const Context& ctx, const EdgeData& data, const Ver
                 ends[1 - i].surfaceEnd.IsNull() && ends[1 - i].kind == VertexClass::TangentContinuation
                     ? ends[1 - i].continuation
                     : TopoDS_Edge(),
-                ends[i].bound
+                ends[i].bound,
+                ends[i].outline
             );
             if (ctx.request.kind == Kind::Chamfer) {
                 // The plain wedge from the edge's middle on past this end through the part
@@ -6991,6 +7472,15 @@ std::optional<Tool> lineTool(const Context& ctx, const EdgeData& data, const Ver
     for (int i = 0; i < 2; ++i) {
         if (ends[i].kind == VertexClass::FreeEnd && ends[i].surfaceEnd.IsNull()) {
             tool.caps.push_back(ends[i].trims.front());
+        }
+        else if (ends[i].outline) {
+            // The tool's face in the opening's flat side merges into it; its faces on the round
+            // bottom's and the flare's own surfaces are caps (capSurfaces) (ops#1157)
+            const gp_Pln pln = BRepAdaptor_Surface(ends[i].outline->side, Standard_False).Plane();
+            tool.caps.push_back({pln.Location(), pln.Axis().Direction()});
+            for (const auto& vertex : ends[i].outline->joins) {
+                tool.joinVertices.push_back(vertex);
+            }
         }
         else if (ends[i].bound) {
             // The tool's face in the plane past the strip merges into that plane's face (ops#962)
@@ -14207,8 +14697,8 @@ TopoDS_Shape constructShape(
             }
         }
     }
-    // An end past a low strip (notchEnd, ops#962) is built below the limit too: OCCT is not done
-    // there, and nothing lands on an edge
+    // An end past a low strip (notchEnd, ops#962) or at an opening's outline (outlineEnd,
+    // ops#1157) is built below the limit too: OCCT is not done there, and nothing lands on an edge
     bool notchEnds = false;
     for (const auto& edgeData : data) {
         VertexEnd ends[2];
@@ -14228,7 +14718,7 @@ TopoDS_Shape constructShape(
                 }
                 classified[slot] = true;
                 ends[slot] = classify(ctx, data, edgeData, vertices[i]);
-                notchEnds = notchEnds || ends[slot].bound.has_value();
+                notchEnds = notchEnds || ends[slot].bound.has_value() || ends[slot].outline.has_value();
                 VertexClass kind = ends[slot].kind;
                 if (kind == VertexClass::Refuse) {
                     refuse(ends[slot].reason);

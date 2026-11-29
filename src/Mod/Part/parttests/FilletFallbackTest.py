@@ -9222,6 +9222,136 @@ class NotchEndFilletTest(unittest.TestCase):
         self.refused(0.25, 75.0)
 
 
+class OpeningEndFilletTest(unittest.TestCase):
+    """ops#1157, designed (notes fillet-opening-end-1157): NotchEndFilletTest's stepped block (floor z 4,
+    wall y 15, a rim behind it up to z 10) with an opening through the rim only: nothing is cut in
+    front of the wall. Its profile in (x, z): a half circle of radius RC whose axis lies h above the
+    floor, flat sides f tall, then a flare of radius rho, a quarter circle up to the rim's top,
+    curving away from the opening. The floor/wall edge up to the opening is rounded (concave, r 1.5).
+    It ends on a vertex of 4 edges and 4 faces: the floor, the wall, the opening's cylinder (a strip
+    h tall on the wall) and the floor's material under it in the wall's plane. OCCT is not done for
+    h < r. Onshape ends the round on the opening's outline run on in front of the wall (the round
+    bottom, the flat side, the flare, each along the wall's normal), one new face: the round, with
+    the rest of the base's faces grown. In closed form the material added is the section's integral
+    of the length it runs along the edge: (1 - pi / 4) r^2 cx - int_0^r g(t) w(t) dt, g the
+    opening's half width at the height t over the floor, w the section's width there."""
+
+    RC = 3.0
+    r = 1.5
+
+    def profile(self, cx, y, h, f, rho, top, corner=False):
+        zb, zf = 4 + h, 4 + h + f
+        left, right = V(cx - self.RC, y, zb), V(cx + self.RC, y, zb)
+        edges = [Part.Arc(left, V(cx, y, zb - self.RC), right).toShape(), Part.makeLine(right, V(right.x, y, zf))]
+        s2 = math.sqrt(0.5)
+        xr, zt = cx + self.RC + rho, zf + rho
+        c = V(xr, y, zf)
+        # corner: a straight 45 deg side where the flare would be (a corner at its foot)
+        edges.append(
+            Part.makeLine(V(right.x, y, zf), V(xr, y, zt))
+            if corner
+            else Part.Arc(V(right.x, y, zf), c + V(-rho * s2, 0, rho * s2), c + V(0, 0, rho)).toShape()
+        )
+        xl = 2 * cx - xr
+        edges += [
+            Part.makeLine(V(xr, y, zt), V(xr, y, top)),
+            Part.makeLine(V(xr, y, top), V(xl, y, top)),
+            Part.makeLine(V(xl, y, top), V(xl, y, zt)),
+        ]
+        c = V(xl, y, zf)
+        edges.append(
+            Part.makeLine(V(xl, y, zt), V(left.x, y, zf))
+            if corner
+            else Part.Arc(c + V(0, 0, rho), c + V(rho * s2, 0, rho * s2), V(left.x, y, zf)).toShape()
+        )
+        edges.append(Part.makeLine(V(left.x, y, zf), left))
+        return Part.Face(Part.Wire(edges))
+
+    def step(self):
+        return Part.makeBox(40, 20, 10).cut(Part.makeBox(40, 15, 6, V(0, 0, 4)))
+
+    def edges(self, shape):
+        found = [
+            e
+            for e in shape.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and all(abs(v.Y - 15) < 1e-7 and abs(v.Z - 4) < 1e-7 for v in e.Vertexes)
+        ]
+        return sorted(found, key=lambda e: min(v.X for v in e.Vertexes))
+
+    def width(self, h, f, rho, t):
+        """The opening's half width at the height t over the floor"""
+        if t < h:
+            return math.sqrt(self.RC**2 - (h - t) ** 2)
+        if t <= h + f:
+            return self.RC
+        return self.RC + rho - math.sqrt(max(rho**2 - (t - h - f) ** 2, 0.0))
+
+    def added(self, cx, h, f, rho):
+        r = self.r
+
+        def w(t):  # the section's width at the height t
+            return r - math.sqrt(max(r * r - (r - t) ** 2, 0.0))
+
+        cuts = sorted({0.0, r} | {c for c in (h, h + f) if 0 < c < r})
+        total = 0.0
+        for a0, a1 in zip(cuts, cuts[1:]):
+            for k in range(30):  # graded towards each end (square roots' end points)
+                g0, g1 = 1 - 2.0**-k, 1 - 2.0 ** -(k + 1)
+                m = (a0 + a1) / 2
+                for lo, hi in ((m - (m - a0) * g1, m - (m - a0) * g0), (m + (a1 - m) * g0, m + (a1 - m) * g1)):
+                    total += gauss_legendre(lambda t: self.width(h, f, rho, t) * w(t), lo, hi)
+        return (1 - math.pi / 4) * r * r * cx - total
+
+    def base(self, h, f, rho, cx=20.0, corner=False, lean=0.0):
+        rim = self.profile(cx, 15, h, f, rho, 12, corner).extrude(V(lean, 7, 0))
+        return self.step().cut(rim)
+
+    def check(self, h, f, rho, both=False):
+        cx = 20.0
+        base = self.base(h, f, rho, cx)
+        edges = self.edges(base)
+        picks = [edges[0], edges[-1]] if both else [edges[0]]
+        got = base.makeFillet(self.r, picks)
+        self.assertTrue(got.isValid())
+        self.assertEqual(len(got.Solids), 1)
+        self.assertEqual(len(got.Shells), 1)
+        self.assertAlmostEqual(got.cut(base).Volume, (2 if both else 1) * self.added(cx, h, f, rho), delta=2e-5)
+        self.assertLess(base.cut(got).Volume, 1e-7)
+        self.assertEqual(len(got.Faces), len(base.Faces) + len(picks))
+        rounds = [
+            f
+            for f in got.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder" and abs(f.Surface.Radius - self.r) < 1e-9
+        ]
+        self.assertEqual(len(rounds), len(picks))
+
+    def testRoundEndsOnAFlaredOpening(self):
+        # The flat side ends below the round's extent on the wall: the flare bounds it above
+        for h, f, rho in ((0.25, 0.5, 5.25), (0.0625, 0.5, 5.4375), (1.0, 0.25, 4.75)):
+            with self.subTest(h=h, f=f, rho=rho):
+                self.check(h, f, rho)
+
+    def testRoundEndsOnAnOpeningsFlatSide(self):
+        # The flat side reaches past the round: the flare plays no part
+        self.check(0.25, 3.0, 2.75)
+
+    def testRoundsOnBothSidesOfAnOpening(self):
+        self.check(0.25, 0.5, 5.25, both=True)
+
+    def testOpeningAboveTheRadiusIsOcctsOwn(self):
+        # h 2.5 > r: OCCT builds; the same rule
+        self.check(2.5, 0.5, 3.0)
+
+    def testOpeningsOutsideTheClassStayRefused(self):
+        # An inclined opening (not along the wall's normal), and a corner where the flare would be
+        for kwargs in ({"lean": 0.5}, {"corner": True}):
+            with self.subTest(**kwargs):
+                base = self.base(0.25, 0.5, 5.25, **kwargs)
+                with self.assertRaises(Exception):
+                    base.makeFillet(self.r, [self.edges(base)[0]])
+
+
 class StraightBSplineWallTest(unittest.TestCase):
     """ops#950: a rim loop with one wall edge down from a rim vertex that is a straight
     B-spline (degree 1, two poles), as a Boolean or an import leaves it (OW Screw Lid #50: its R36
