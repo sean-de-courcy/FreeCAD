@@ -7059,12 +7059,19 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         }
         // The old element joined again with others on one curve (ops#1165: a Sketcher split of
         // the rim's line, a corner straightened): the join it is in is the element, as one
-        // structural candidate, though longer. Two such joins leave it to the tiers below.
+        // structural candidate, though longer. Two such joins leave it to the tiers below. With
+        // guesses on, a guess record (`rejoin`): it keeps the original name, so the reference
+        // snaps back to the old element when the joint is bent again (Onshape's pick is the
+        // element's id); without, the join plainly.
         if (pieces.empty() && !splitUnjoined && rejoins.size() == 1) {
             state.candidates = rejoins;
             state.listed = rejoins;
             state.rejoined = true;
             state.geometryEvidence = "joined again on one curve";
+            if (guessing) {
+                state.guessKind = "rejoin";
+                state.guessRole = "rejoin";
+            }
         }
         // A split of a joined element whose pieces parted (ops#1149, the skeptic's notch cases):
         // the split's numbering was along the join, the candidates' along each piece, so which

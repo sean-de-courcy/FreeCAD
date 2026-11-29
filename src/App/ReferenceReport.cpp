@@ -499,6 +499,9 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     else if (guess.kind == "piece") {
         evidence = "the piece at the saved centre";
     }
+    else if (guess.kind == "rejoin") {
+        evidence = "joined with others on one curve";
+    }
     if (!evidence.empty()) {
         ss << ", " << evidence;
     }

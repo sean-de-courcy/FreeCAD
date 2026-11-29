@@ -184,7 +184,7 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
             row.tier = kind == "tier2"                                    ? 2
                 : kind == "tier3" || kind == "nearest" || kind == "geometric" ? 3
                 : kind == "continued"                                     ? 4
-                : kind == "expanded" || kind == "piece"                   ? 1
+                : kind == "expanded" || kind == "piece" || kind == "rejoin" ? 1
                                                                           : -1;
             row.oldName = slot.guess.origName;
             row.newIndex = element ? element : "";

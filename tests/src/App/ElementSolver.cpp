@@ -3427,6 +3427,16 @@ TEST(SolveOwner, rejoinedElementResolvesThoughLonger)
         EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
         EXPECT_EQ(outcomes[0].element, "Edge4") << describe(outcomes[0]);
     }
+    //   with guesses on, a guess record that keeps the original name (it snaps back when the
+    //   joint is bent again)
+    input.guess = true;
+    {
+        const auto outcomes = Data::solveOwner(input);
+        EXPECT_EQ(outcomes[0].status, SolveStatus::Guessed) << describe(outcomes[0]);
+        EXPECT_EQ(outcomes[0].guessKind, "rejoin");
+        EXPECT_EQ(outcomes[0].element, "Edge4");
+    }
+    input.guess = false;
 
     //   two joins each holding it (not one curve's): no structural pick, the tiers decide
     input.pool["Edge"].push_back(
