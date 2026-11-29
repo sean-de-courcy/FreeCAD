@@ -485,6 +485,63 @@ class TestLoftOnshapeCircleSeams(LoftCase):
                 sections = tuple((theta, f, t) for theta, f, t in zip((0, 90, 180), flips, turns))
                 self.assertBendAsPlain(sections, True, 2)
 
+    def testCircleAfterEllipseKeepsItsSeam(self):
+        """Review r3 T6: ruled circle r 8 at z 0, ellipse 9 x 4 at z 12, circle r 6 at z 24 turned 77, the ellipse
+        sketch turned 5 to 60: the top circle follows only an adjacent circle, so it keeps its own seam (one
+        taken from the bottom circle across the ellipse failed the loft) and the loft is the plain OCCT loft
+        of the three sketch wires."""
+        for ellipseTurn in (5, 20, 30, 60):
+            specs = (
+                ([models.circle(0, 0, 8)], 0, 0),
+                ([Part.Ellipse(V(0, 0, 0), 9, 4)], 12, ellipseTurn),
+                ([models.circle(0, 0, 6)], 24, 77),
+            )
+            sketches = [
+                models.sketch(
+                    self.doc, f"S{k}", geometry, self.body,
+                    placement=App.Placement(V(0, 0, z), App.Rotation(V(0, 0, 1), turn)),
+                )
+                for k, (geometry, z, turn) in enumerate(specs)
+            ]
+            loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+            loft.Profile = sketches[0]
+            loft.Sections = sketches[1:]
+            loft.Ruled = True
+            self.doc.recompute()
+            self.assertTrue(loft.isValid(), (ellipseTurn, loft.getStatusString()))
+            plain = Part.makeLoft([s.Shape.Wires[0] for s in sketches], True, True)
+            self.assertAlmostEqual(loft.Shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=ellipseTurn)
+            self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), ellipseTurn)
+            self.body = models.body(self.doc)
+
+    def testSideBySideCirclesKeepTheirSeams(self):
+        """Review r3 T7: two circles r 5 stood on edge one above the other (centres on z, 30 apart; normals x and
+        x turned 30 about z): the moved seam pairs them flat (a solid of no volume) where the sketch's builds
+        one, so the sketch's seam stays: the plain OCCT loft of the two sketch wires."""
+        for turn in (0, 90, 200):
+            profile = models.sketch(
+                self.doc, "Bottom", [models.circle(0, 0, 5)], self.body,
+                placement=App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), V(1, 0, 0))),
+            )
+            top = V(math.cos(math.radians(30)), math.sin(math.radians(30)), 0)
+            section = models.sketch(
+                self.doc, "Top", [models.circle(0, 0, 5)], self.body,
+                placement=App.Placement(
+                    V(0, 0, 30), App.Rotation(V(0, 0, 1), top).multiply(App.Rotation(V(0, 0, 1), turn))
+                ),
+            )
+            loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+            loft.Profile = profile
+            loft.Sections = [section]
+            loft.Ruled = True
+            self.doc.recompute()
+            plain = Part.makeLoft([o.Shape.Wires[0] for o in (profile, section)], True, True)
+            if plain.isValid() and plain.Volume > 1e-6:
+                self.assertTrue(loft.isValid(), (turn, loft.getStatusString()))
+                self.assertAlmostEqual(abs(loft.Shape.Volume), abs(plain.Volume), delta=abs(plain.Volume) * 1e-6,
+                                       msg=turn)
+            self.body = models.body(self.doc)
+
     def testEdgeOnCircleKeepsItsSeam(self):
         """A top circle in a vertical plane right above the bottom one (seen edge-on along the centre line): its
         seam stays where the sketch put it (ThruSections pairs it by its own rule), the plain OCCT loft of the two

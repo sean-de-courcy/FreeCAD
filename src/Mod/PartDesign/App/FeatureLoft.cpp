@@ -35,19 +35,23 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_History.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
@@ -778,10 +782,39 @@ Part::TopoShape reseamed(
     return result;
 }
 
+/// ops#1091 review r3 (T7): the volume of the ruled solid lofted between two one-edge wires, faced out
+/// as the loft's own solid is (`outwardSolid`); NaN when OCCT can't build it or its solid is invalid.
+double circlePairVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    constexpr double none = std::numeric_limits<double>::quiet_NaN();
+    try {
+        BRepOffsetAPI_ThruSections maker(Standard_True, Standard_True);
+        maker.AddWire(TopoDS::Wire(a));
+        maker.AddWire(TopoDS::Wire(b));
+        maker.Build();
+        if (!maker.IsDone() || maker.Shape().IsNull()) {
+            return none;
+        }
+        TopoDS_Shape solid = maker.Shape();
+        if (!BRepCheck_Analyzer(solid).IsValid()) {
+            return none;
+        }
+        BRepClass3d_SolidClassifier classifier(solid);
+        classifier.PerformInfinitePoint(Precision::Confusion());
+        solid = outwardSolid(solid, classifier.State() == TopAbs_IN);
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(solid, props);
+        return props.Mass();
+    }
+    catch (const Standard_Failure&) {
+        return none;
+    }
+}
+
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
 /// section's first vertex (previous one first); point sections are left as they are. With no
-/// polygon-like section, each circle after the first circle gets its seam at the previous circle's
-/// angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
+/// polygon-like section, each circle right after a circle (the first section a circle) gets its seam
+/// at that circle's angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
 /// side halves where Onshape has one face). Only circles: an ellipse's surface can change with its seam.
 /// Not in a closed loft (ops#1091): its caps are sewn to a last circle whose seam moved, a face inside
 /// the ring (an invalid solid); its circles keep their seams, as before ops#1091.
@@ -817,12 +850,30 @@ void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
             TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
             return BRepAdaptor_Curve(TopoDS::Edge(edges(1))).Circle().Axis().Direction();
         };
-        auto previous = first;
+        // review r3 (T6): a circle follows only the circle right before it; one after an ellipse (or
+        // another one-edge section) keeps its seam, as before ops#1091 (ThruSections pairs it with
+        // the ellipse by its own rule, and a seam taken across the ellipse can fail the loft)
         for (auto it = std::next(first); it != sections.end(); ++it) {
-            if (isCircle(*it)) {
+            const auto previous = std::prev(it);
+            if (isCircle(*it) && isCircle(*previous)) {
                 const gp_Dir normal = circleNormal(*previous);
-                *it = reseamed(*it, *previous, &normal);
-                previous = it;
+                Part::TopoShape moved = reseamed(*it, *previous, &normal);
+                if (moved.getShape().IsSame(it->getShape())) {
+                    continue;
+                }
+                // review r3 (T7): a skew pair (planes nearly edge-on to the centre line, or two
+                // circles stood side by side in one plane) can pair inside out or flat with the moved
+                // seam: keep the sketch's seam unless the moved one lofts a valid solid with volume
+                // (as before ops#1091 otherwise; the bound scales with the pair's size)
+                Bnd_Box box;
+                BRepBndLib::Add(previous->getShape(), box);
+                BRepBndLib::Add(it->getShape(), box);
+                const double size = box.IsVoid() ? 0 : box.CornerMin().Distance(box.CornerMax());
+                const double turned = circlePairVolume(previous->getShape(), moved.getShape());
+                if (!(turned > 1e-9 * size * size * size)) {
+                    continue;
+                }
+                *it = moved;
             }
         }
         return;
