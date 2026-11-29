@@ -85,6 +85,7 @@ set(Part_tests
     parttests/RefineElementMapTest.py
     parttests/RefineFuseEdgesTest.py
     parttests/RefinePlaneHolesTest.py
+    parttests/RefineDirectPlanesTest.py
     parttests/RefineInternalVertexTest.py
     parttests/RefineSplitWallsTest.py
     parttests/SplitEdgeNamesTest.py

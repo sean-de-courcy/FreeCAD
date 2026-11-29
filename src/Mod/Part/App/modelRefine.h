@@ -93,9 +93,14 @@ public:
     bool isEqual(const TopoDS_Face& faceOne, const TopoDS_Face& faceTwo) const override;
     GeomAbs_SurfaceType getType() const override;
     TopoDS_Face buildFace(const FaceVectorType& faces) const override;
+    // whether the last buildFace() on this thread built its face directly (ops#1144)
+    bool builtDirectly() const;
     friend FaceTypedPlane& getPlaneObject();
 };
 FaceTypedPlane& getPlaneObject();
+// The refine's counts since the start, for the tests (Part.refineCounters()): plane faces built
+// directly and put in place, and merged faces sewn (ops#1144)
+void refineCounters(unsigned long& directPlaneFaces, unsigned long& sewnFaces);
 
 class FaceTypedCylinder: public FaceTypedBase
 {
@@ -217,6 +222,11 @@ public:
 
 private:
     bool processOnce();
+    bool placeFaces(
+        std::vector<std::pair<FaceVectorType, TopoDS_Face>>& inPlace,
+        FaceVectorType& facesToRemove,
+        FaceVectorType& facesToSew
+    );
 
     TopoDS_Shell workShell;
     // the shell as given: a closed result keeps its sense (a void's shell stays turned inward)
