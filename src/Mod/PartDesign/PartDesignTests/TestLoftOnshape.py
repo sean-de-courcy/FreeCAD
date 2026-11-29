@@ -348,17 +348,14 @@ class TestLoftOnshapeCircleSeams(LoftCase):
             self.assertEqual(len(self.sideFaces(shape)), 1)
             self.body = models.body(self.doc)
 
-    def testRuledChainTakesEachNeighboursSeam(self):
-        """Review r1 T2: three ruled circles tilted 0/45/90, turned 0/37/74: each circle's seam follows the
-        previous circle's (the first's direction is lost in the plane at 90 degrees to it). The turned chain
-        is the unturned one: its volume and its sides (the unturned chain has two per span already, as on
-        integration, where the turned one had three: not this change's)."""
-        shape, plain = self.tiltedLoft((0, 45, 90), (0, 37, 74), True, pitch=20)
-        self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6)
-        self.body = models.body(self.doc)
-        unturned, _ = self.tiltedLoft((0, 45, 90), (0, 0, 0), True, pitch=20)
-        self.assertEqual(len(self.sideFaces(shape)), len(self.sideFaces(unturned)))
-        self.assertEqual(len(shape.Faces), len(unturned.Faces))
+    def testRuledChainThroughAnEdgeOnCircleKeepsItsSeams(self):
+        """Review r1 T2, ruling A (review r5 T12): three ruled circles tilted 0/45/90, turned 0/37/74. The last circle
+        is edge-on to the line from the middle one, so no seam in the loft moves: the plain OCCT loft of the three
+        sketch wires, as before ops#1091."""
+        shape, _ = self.tiltedLoft((0, 45, 90), (0, 37, 74), True, pitch=20)
+        plain = Part.makeLoft([s.Shape.Wires[0] for s in self.sketches], True, True)
+        self.assertAlmostEqual(shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6)
+        self.assertEqual(len(shape.Faces), len(plain.Faces))
 
     def testFilletOnTheTopRimSurvives(self):
         """The top rim's edge is a modified name now: a fillet on it survives a change of the profile."""
@@ -616,7 +613,7 @@ class TestLoftOnshapeCircleSeams(LoftCase):
                 self.body = models.body(self.doc)
 
     def twoCircleLoft(self, circles):
-        """A ruled loft between circles ((centre, normal, radius, turn), (...)) (review r4's cases): the sketch is
+        """A ruled loft through circles ((centre, normal, radius, turn), ...) (review r4's and r5's cases): the sketch is
         the xy plane turned onto `normal`, then `turn` degrees about it. Returns the loft and the plain OCCT
         ruled loft of the two sketch wires."""
         sketches = []
@@ -632,6 +629,28 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         loft.Ruled = True
         self.doc.recompute()
         return loft, Part.makeLoft([s.Shape.Wires[0] for s in sketches], True, True)
+
+    def testChainThroughAnEdgeOnPairKeepsTheSketchSolid(self):
+        """Review r5 T12/T14: a ruled chain of three circles with one pair under 10 degrees from edge-on (first or
+        last) moves no seam: a circle moved by its well-posed pair fed the edge-on pair, which kept its drawn seam,
+        a solid of its own (silently off by up to 10 percent). The loft is the plain OCCT loft of the sketch wires."""
+        def tilted(t):
+            return (math.sin(math.radians(t)), 0, math.cos(math.radians(t)))
+
+        tiltedChain = (((0, 0, 0), tilted(0), 5.0), ((0, 0, 20), tilted(45), 5.0), ((0, 0, 40), tilted(84), 5.0))
+        edgeOnFirst = (((0, 0, 0), tilted(84), 5.0), ((0, 0, 20), tilted(45), 5.0), ((0, 0, 40), tilted(0), 5.0))
+        offset = (((0, 0, 0), (0, 0, 1), 4.0), ((0, 0, 20), (0, 0, 1), 4.0),
+                  ((30, 0, 20 + 30 * math.tan(math.radians(6))), (1, 0, 0), 4.0))
+        for name, chain, turns in (
+            ("tilted 135", tiltedChain, (0, 135, 135)), ("tilted 120", tiltedChain, (0, 120, 120)),
+            ("edge-on first", edgeOnFirst, (0, 270, 180)), ("edge-on first less", edgeOnFirst, (0, 75, 180)),
+            ("offset", offset, (45, 330, 15)),
+        ):
+            loft, plain = self.twoCircleLoft([c + (t,) for c, t in zip(chain, turns)])
+            self.assertTrue(loft.isValid(), (name, loft.getStatusString()))
+            self.assertAlmostEqual(loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=name)
+            self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), name)
+            self.body = models.body(self.doc)
 
     def testStoodCirclesJustOffOnePlaneKeepTheirSeams(self):
         """Review r4 T9: two circles r 5 stood on edge 30 apart (normals x, and x turned 30 about z), the top

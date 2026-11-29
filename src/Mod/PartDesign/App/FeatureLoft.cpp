@@ -618,8 +618,9 @@ bool crossesACap(const TopoDS_Shape& solid, const TopoDS_Shape& first, const Top
 /// ops#1091: `neighbourNormal`, for a circle neighbour, is its plane's normal: the seam's direction is
 /// then turned by the smallest rotation taking that plane onto this one's (circles in planes at an
 /// angle pair up so, as their unturned sketches would), not projected, which twists them.
-/// ops#1091 (ruling A): a circle pair is reseamed only when both circles are at least this many degrees
-/// from edge-on to the centre line; nearer edge-on (and for concentric centres) the sketch's seam stays.
+/// ops#1091 (ruling A): circles are reseamed only when both circles of every adjacent pair are at least
+/// this many degrees from edge-on to the line between their centres (`reseamSections`); otherwise, and for
+/// concentric centres, every sketch's seam stays.
 constexpr double circlePairMinDegrees = 10.0;
 
 Part::TopoShape reseamed(
@@ -684,12 +685,10 @@ Part::TopoShape reseamed(
     const gp_Pnt neighbourCentre = wireCentre(neighbour.getShape());
     gp_Vec direction(neighbourCentre, BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1))));
     if (neighbourNormal) {
-        // ops#1091 review r4 (ruling A, ops#1091 comment 7253557880): reseam only a well-posed pair,
-        // both circles at least `circlePairMinDegrees` from edge-on to the centre line (from the
-        // neighbour's centre to this one's). Any other pair (a circle edge-on or nearly so, side-by-side
-        // circles, concentric centres) keeps the sketch's seam: ThruSections pairs it by its own rule,
-        // as before ops#1091. Review r2 (T4, T5): both normals are oriented along the loft, so a bend
-        // past 90 degrees turns by its own angle (0 to 180), whichever way each sketch was drawn.
+        // ops#1091: `reseamSections` passes a circle neighbour only when every pair of its loft is well
+        // posed (ruling A). Review r2 (T4, T5): both normals are oriented along the loft (from
+        // the neighbour's centre to this one's), so a bend past 90 degrees turns by its own angle (0 to
+        // 180), whichever way each sketch was drawn.
         gp_Vec from(*neighbourNormal);
         gp_Vec to(normal);
         gp_Vec along(neighbourCentre, centre);
@@ -697,10 +696,6 @@ Part::TopoShape reseamed(
             return wire;
         }
         along.Normalize();
-        const double least = std::sin(Base::toRadians(circlePairMinDegrees));
-        if (std::abs(from.Dot(along)) < least || std::abs(to.Dot(along)) < least) {
-            return wire;
-        }
         if (from.Dot(along) < 0) {
             from.Reverse();
         }
@@ -781,7 +776,8 @@ Part::TopoShape reseamed(
 /// section's first vertex (previous one first); point sections are left as they are. With no
 /// polygon-like section, each circle right after a circle (the first section a circle) gets its seam
 /// at that circle's angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
-/// side halves where Onshape has one face). Only circles: an ellipse's surface can change with its seam.
+/// side halves where Onshape has one face), when every profile is a circle and every adjacent pair is
+/// well posed (ruling A); otherwise no seam moves. Only circles: an ellipse's surface can change with its seam.
 /// Not in a closed loft (ops#1091): its caps are sewn to a last circle whose seam moved, a face inside
 /// the ring (an invalid solid); its circles keep their seams, as before ops#1091.
 void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
@@ -816,9 +812,30 @@ void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
             TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
             return BRepAdaptor_Curve(TopoDS::Edge(edges(1))).Circle().Axis().Direction();
         };
-        // review r3 (T6): a circle follows only the circle right before it; one after an ellipse (or
-        // another one-edge section) keeps its seam, as before ops#1091 (ThruSections pairs it with
-        // the ellipse by its own rule, and a seam taken across the ellipse can fail the loft)
+        // ops#1091 ruling A (comment 7253557880), for the whole loft (review r5, T12, T14): a seam
+        // moves only when every profile is a circle and every pair of adjacent circles is well posed,
+        // both at least `circlePairMinDegrees` from edge-on to the line between their centres. Else
+        // no seam moves, so ThruSections gets the sketches' wires, as before ops#1091 (a moved circle
+        // feeding a pair that keeps its seam, or an ellipse, made a solid of its own: silently
+        // different). Review r3 (T6): an ellipse anywhere keeps every seam.
+        const double least = std::sin(Base::toRadians(circlePairMinDegrees));
+        for (auto it = first; it != sections.end(); ++it) {
+            if (!it->isNull() && it->getShape().ShapeType() == TopAbs_WIRE && !isCircle(*it)) {
+                return;
+            }
+            if (it == first || !isCircle(*it) || !isCircle(*std::prev(it))) {
+                continue;
+            }
+            gp_Vec along(wireCentre(std::prev(it)->getShape()), wireCentre(it->getShape()));
+            if (along.Magnitude() <= Precision::Confusion()) {
+                return;
+            }
+            along.Normalize();
+            if (std::abs(along.Dot(gp_Vec(circleNormal(*std::prev(it))))) < least
+                || std::abs(along.Dot(gp_Vec(circleNormal(*it)))) < least) {
+                return;
+            }
+        }
         for (auto it = std::next(first); it != sections.end(); ++it) {
             const auto previous = std::prev(it);
             if (isCircle(*it) && isCircle(*previous)) {
