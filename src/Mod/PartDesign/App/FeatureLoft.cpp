@@ -618,8 +618,8 @@ bool crossesACap(const TopoDS_Shape& solid, const TopoDS_Shape& first, const Top
 /// ops#1091: `neighbourNormal`, for a circle neighbour, is its plane's normal: the seam's direction is
 /// then turned by the smallest rotation taking that plane onto this one's (circles in planes at an
 /// angle pair up so, as their unturned sketches would), not projected, which twists them.
-/// ops#1091 (ruling A): circles are reseamed only when both circles of every adjacent pair are at least
-/// this many degrees from edge-on to the line between their centres (`reseamSections`); otherwise, and for
+/// ops#1091 (ruling A): a two-circle loft is reseamed only when both circles are at least this many
+/// degrees from edge-on to the line between their centres (`reseamSections`); otherwise, and for
 /// concentric centres, every sketch's seam stays.
 constexpr double circlePairMinDegrees = 10.0;
 
@@ -774,10 +774,11 @@ Part::TopoShape reseamed(
 
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
 /// section's first vertex (previous one first); point sections are left as they are. With no
-/// polygon-like section, each circle right after a circle (the first section a circle) gets its seam
-/// at that circle's angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
-/// side halves where Onshape has one face), when every profile is a circle and every adjacent pair is
-/// well posed (ruling A); otherwise no seam moves. Only circles: an ellipse's surface can change with its seam.
+/// polygon-like section, a loft of exactly two circles gets the second circle's seam at the first's
+/// angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
+/// side halves where Onshape has one face), when the pair is well posed (ruling A); otherwise, and in
+/// any loft of three or more sections (review r6), no seam moves. Only circles: an ellipse's surface
+/// can change with its seam.
 /// Not in a closed loft (ops#1091): its caps are sewn to a last circle whose seam moved, a face inside
 /// the ring (an invalid solid); its circles keep their seams, as before ops#1091.
 void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
@@ -801,12 +802,15 @@ void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
     };
     const int count = static_cast<int>(sections.size());
     if (std::none_of(sections.begin(), sections.end(), isPolygonal)) {
-        const auto first = std::find_if(sections.begin(), sections.end(), [](const Part::TopoShape& s) {
-            return !s.isNull() && s.getShape().ShapeType() == TopAbs_WIRE;
-        });
-        if (closed || first == sections.end() || !isCircle(*first)) {
+        // ops#1091 review r6 (T15, T16; the third silent find in this path, so the literal rule): only a
+        // loft of exactly two circles moves a seam. In a chain of three or more, one span could come out
+        // inside out at the moved seam while the whole solid stayed valid (silently a fraction of the
+        // volume), and one pair crossing the threshold moved every seam of the loft. A point section,
+        // a third circle or a closed loft keeps every sketch's seam: integration's wires by construction.
+        if (closed || sections.size() != 2 || !isCircle(sections[0]) || !isCircle(sections[1])) {
             return;
         }
+        const auto first = sections.begin();
         auto circleNormal = [](const Part::TopoShape& s) {
             TopTools_IndexedMapOfShape edges;
             TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);

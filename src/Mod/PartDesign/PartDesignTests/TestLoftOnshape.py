@@ -249,7 +249,9 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         loft = self.turnedLoft(180, rotation=tilt)
         self.assertOneSide(loft.Shape, volume, area)
 
-    def testThreeRuledCirclesOneSidePerSpan(self):
+    def testThreeRuledCirclesKeepTheirSeams(self):
+        """Review r6 (T15, T16): only a loft of two circles moves a seam. Three ruled circles turned 0/180/90 are
+        the plain OCCT loft of the sketch wires, as before ops#1091."""
         sketches = [
             models.sketch(self.doc, "Bottom", [models.circle(0, 0, R0)], self.body),
             models.sketch(
@@ -267,9 +269,9 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         loft.Ruled = True
         self.doc.recompute()
         self.assertTrue(loft.isValid(), loft.getStatusString())
-        self.assertAlmostEqual(loft.Shape.Volume, 2 * FRUSTUM, delta=2e-6 * FRUSTUM)
-        self.assertEqual(len(self.sideFaces(loft.Shape)), 2)
-        self.assertEqual(len(loft.Shape.Faces), 4)
+        plain = Part.makeLoft([s.Shape.Wires[0] for s in sketches], True, True)
+        self.assertAlmostEqual(loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6)
+        self.assertEqual(len(loft.Shape.Faces), len(plain.Faces))
 
     def testSquareToTurnedCircleKeepsTheSquaresRule(self):
         """A polygon neighbour still sets the circle's seam (ops#655): four sides, the half turn changes nothing."""
@@ -475,13 +477,21 @@ class TestLoftOnshapeCircleSeams(LoftCase):
                 self.assertBendAsPlain(((0, False, 0), (90, True, turn)), ruled, 1)
                 self.assertBendAsPlain(((0, True, turn), (90, False, 0)), ruled, 1)
 
-    def testUBendChainOneSidePerSpan(self):
-        """A ruled U-bend 0/90/180 (the end planes antiparallel): each circle follows the previous one. (A smooth
-        loft through 3+ sections keeps its seams, ops#655's deferred case: its surface would move.)"""
+    def testUBendChainKeepsItsSeams(self):
+        """A ruled U-bend 0/90/180 (the end planes antiparallel), review r6: three circles move no seam, so the
+        loft is the plain OCCT loft of the sketch wires as drawn, as before ops#1091."""
         for turns in ((0, 0, 0), (0, 90, 180), (45, 0, 180)):
             for flips in ((False, False, False), (False, True, True), (True, False, True)):
                 sections = tuple((theta, f, t) for theta, f, t in zip((0, 90, 180), flips, turns))
-                self.assertBendAsPlain(sections, True, 2)
+                msg = sections
+                loft, _ = self.bendLoft(sections, True)
+                drawn = [s for s in self.body.Group if s.TypeId == "Sketcher::SketchObject"]
+                plain = Part.makeLoft([s.Shape.Wires[0] for s in drawn], True, True)
+                self.assertAlmostEqual(
+                    loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=msg
+                )
+                self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), msg)
+                self.body = models.body(self.doc)
 
     def testCircleAfterEllipseKeepsItsSeam(self):
         """Review r3 T6: ruled circle r 8 at z 0, ellipse 9 x 4 at z 12, circle r 6 at z 24 turned 77, the ellipse
@@ -650,6 +660,24 @@ class TestLoftOnshapeCircleSeams(LoftCase):
             self.assertTrue(loft.isValid(), (name, loft.getStatusString()))
             self.assertAlmostEqual(loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=name)
             self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), name)
+            self.body = models.body(self.doc)
+
+    def testChainWithAnInsideOutSpanKeepsTheSketchSolid(self):
+        """Review r6 T15: circles r 2, 4, 5 at (0,0,0), (0,0,32), (-20,0,44), tilted 0, -5, -50 degrees about y,
+        every pair well posed, the first sketch turned 90. Moving the later seams to the first's angle turned one
+        span inside out while the solid stayed valid (802.5 where the sketches give 3720.3). Three circles move
+        no seam: the plain OCCT loft of the sketch wires, as before ops#1091."""
+        def tilted(t):
+            return (math.sin(math.radians(t)), 0, math.cos(math.radians(t)))
+
+        elbow = (((0, 0, 0), tilted(0), 2.0), ((0, 0, 32), tilted(-5), 4.0), ((-20, 0, 44), tilted(-50), 5.0))
+        for turns in ((90, 0, 0), (150, 0, 0), (0, 0, 0)):
+            loft, plain = self.twoCircleLoft([c + (t,) for c, t in zip(elbow, turns)])
+            self.assertTrue(loft.isValid(), (turns, loft.getStatusString()))
+            self.assertAlmostEqual(
+                loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=turns
+            )
+            self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), turns)
             self.body = models.body(self.doc)
 
     def testStoodCirclesJustOffOnePlaneKeepTheirSeams(self):
