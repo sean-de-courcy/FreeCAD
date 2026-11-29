@@ -90,18 +90,21 @@ class RevBentRimStraightenedYounger(_Revolved, js.BentRimStraightenedYounger):
     ending at the corner on the revolved walls fails the rolling-ball check at build."""
 
     dress = "chamfer"
+    REFS = ("chamfer_rim",)
 
 
 class RevBentRimStraightenedOlder(_Revolved, js.BentRimStraightenedOlder):
     """The same with the chamfer on the older piece's rim."""
 
     dress = "chamfer"
+    REFS = ("chamfer_rim",)
 
 
 class RevBentRimStraightenedAndBackYounger(_Revolved, js.BentRimStraightenedAndBackYounger):
     """Corner, straight, corner again: the chamfer is back on the younger piece's rim only."""
 
     dress = "chamfer"
+    REFS = ("chamfer_rim",)
 
 
 class RevRimLineSplitInSketch(_Revolved, js.RimLineSplitInSketch):
