@@ -453,10 +453,14 @@ class TestStudioOwner(unittest.TestCase):
         g = self.GAP
         doc, studio, held, before = self.heldA("O8Keep")
         sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 10 - g, 10 - g),), z=0)
+        doc.recompute()
+        skHeld = sk.Shape  # the probe's region and the step's sketch are built from it, raw
+        skBefore = self.tolerances(skHeld)
         f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A",), Type="UpToFirst")
         doc.recompute()
         self.assertIsOwner(f1)
         self.assertEqual(self.tolerances(held), before)
+        self.assertEqual(self.tolerances(skHeld), skBefore)
         expected = box(0, 0, 5, 10, 10, 15).fuse(box(2, 2, 0, 10 - g, 10 - g, 5))
         self.assertAlmostEqual(self.volume("A", doc), expected.Volume, places=5)
         self.assertOneSolid("A", doc)
