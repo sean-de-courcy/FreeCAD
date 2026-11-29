@@ -7719,6 +7719,18 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                                 || related(n));
                                     }
                                 )));
+            // Across a local naming step with no edit (ops#1188), a bump may have changed an
+            // unchanged element's name (24's bottom cap, 26's rim edge), and then only its place
+            // speaks: a partner where the element was is evidence, as for the place migration
+            // (the review of ops#1188 round 1, T2)
+            if (!evidenced && k >= 0 && input.localStepOnly && state.saved && !sibling
+                && atSamePlace(*state.saved,
+                               fingerprintOf(state.pool->elements[k]),
+                               input.diagonal,
+                               input.tolerances,
+                               input.continuationDistance)) {
+                evidenced = true;
+            }
             // A partner that tier 1 alone found must not contradict the saved geometry (ops#87:
             // a thread's B-spline edge resolved to a circle with which it shares sources). The
             // geometric tiers, the IDX source and pieces checked or need no check.

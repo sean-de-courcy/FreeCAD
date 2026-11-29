@@ -890,8 +890,27 @@ static void updateReferencesOf(DocumentObject* feature, bool reverse, bool cross
             }
         }
     }
-    // A local naming step (ops#1188) is solved forward, as a change of the model under them
-    solveReferences(feature, solverProps, reverse && !crossing, true, crossing);
+    if (!crossing) {
+        solveReferences(feature, solverProps, reverse);
+        return;
+    }
+    // A local naming step (ops#1188) is solved forward, as a change of the model under them, for
+    // the references of documents at the rename floor or above. A document below it (another
+    // document's consumer, saved before the floor) holds names of its own older revision: those
+    // are solved in reverse, as before (the review of ops#1188 round 1, T1)
+    std::vector<PropertyLinkBase*> followProps;
+    solverProps.erase(std::remove_if(solverProps.begin(),
+                                     solverProps.end(),
+                                     [&](PropertyLinkBase* prop) {
+                                         if (!passFollowsNames(prop)) {
+                                             return false;
+                                         }
+                                         followProps.push_back(prop);
+                                         return true;
+                                     }),
+                      solverProps.end());
+    solveReferences(feature, solverProps, true);
+    solveReferences(feature, followProps, false, true, true);
 }
 
 void PropertyLinkBase::updateElementReferences(DocumentObject* feature, bool reverse)
