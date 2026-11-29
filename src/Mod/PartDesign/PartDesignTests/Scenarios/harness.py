@@ -479,8 +479,9 @@ BROKEN = Broken()
 
 
 # The guess rules' record kinds (ops#127, N2 section 5): G1, G2, G3; and the warned picks of a
-# lost element's continuation (tier 4) and of a split's expansion (ops#286)
-GUESS_KINDS = ("nearest", "geometric", "piece", "continued", "expanded")
+# lost element's continuation (tier 4) and of a split's expansion (ops#286); and the join an
+# element was joined into on one curve (ops#1165)
+GUESS_KINDS = ("nearest", "geometric", "piece", "continued", "expanded", "rejoin")
 
 
 class Guessed:
