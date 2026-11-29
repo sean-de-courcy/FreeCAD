@@ -555,8 +555,7 @@ std::optional<Base::Placement> upToFaceReached(TopoShape face, const TopoShape& 
     if (dir.IsNormal(normal, Precision::Confusion())) {
         return std::nullopt;
     }
-    BRepExtrema_DistShapeShape distance(profile.getShape(), topoFace);
-    if (distance.Value() < Precision::Confusion()) {
+    if (ProfileBased::touchesFace(profile.getShape(), topoFace)) {
         return std::nullopt;
     }
     // OCCT's default integration can put the centre far off on a profile bounded by a long
