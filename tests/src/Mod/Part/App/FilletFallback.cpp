@@ -3112,6 +3112,89 @@ TEST_F(FilletFallbackTest, thinFacesOfOcctsResult)
     }
 }
 
+TEST_F(FilletFallbackTest, pointFacesOfAConstruction)
+{
+    // ops#1106 Fix B (NS44 Case Base #39): a construction's Boolean can leave a face of one closed
+    // edge smaller than the tolerance of the vertex it hangs on. A box less a ball of radius 1e-3
+    // dipping 5e-6 below its top: the dimple is a face of one closed edge, 2e-4 across, with one
+    // vertex (the ball turned so that its seam and poles are away from the dip)
+    auto dimpled = [](double radius, double dip) {
+        gp_Ax2 axes(gp_Pnt(5, 5, 10 + radius - dip), gp_Dir(1, 0, 0), gp_Dir(0, 1, 0));
+        TopoDS_Shape ball = BRepPrimAPI_MakeSphere(axes, radius).Shape();
+        return BRepAlgoAPI_Cut(box(10, 10, 10), ball).Shape();
+    };
+    auto dimpleVertex = [](const TopoDS_Shape& shape) {
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            if (BRepAdaptor_Surface(TopoDS::Face(faces(i))).GetType() == GeomAbs_Sphere) {
+                TopExp_Explorer it(faces(i), TopAbs_VERTEX);
+                return it.More() ? TopoDS::Vertex(it.Current()) : TopoDS_Vertex();
+            }
+        }
+        return TopoDS_Vertex();
+    };
+    TopoDS_Shape shape = dimpled(1e-3, 5e-6);
+    ASSERT_EQ(count(shape, TopAbs_FACE), 7);
+    TopoDS_Vertex vertex = dimpleVertex(shape);
+    ASSERT_FALSE(vertex.IsNull());
+    const TopoDS_Shape base = box(10, 10, 10);
+
+    // At the vertex's own tolerance the dimple is larger than it: it stays
+    Handle(BRepTools_History) history;
+    EXPECT_EQ(count(FF::withoutPointFaces(shape, base, history), TopAbs_FACE), 7);
+    EXPECT_TRUE(history.IsNull());
+
+    // The vertex's tolerance raised to 9e-4: the dimple goes, and the top's loop round it
+    BRep_Builder().UpdateVertex(vertex, 9e-4);
+    TopoDS_Shape cleaned = FF::withoutPointFaces(shape, base, history);
+    ASSERT_FALSE(history.IsNull());
+    EXPECT_EQ(count(cleaned, TopAbs_FACE), 6);
+    EXPECT_EQ(count(cleaned, TopAbs_SOLID), 1);
+    EXPECT_TRUE(BRepCheck_Analyzer(cleaned).IsValid());
+    EXPECT_NEAR(volume(cleaned), 1000, 1e-9);
+    for (TopExp_Explorer it(cleaned, TopAbs_FACE); it.More(); it.Next()) {
+        EXPECT_EQ(count(it.Current(), TopAbs_WIRE), 1);
+    }
+    // The dimple's face was removed in the history
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    int removed = 0;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        removed += history->IsRemoved(faces(i)) ? 1 : 0;
+    }
+    EXPECT_EQ(removed, 1);
+    // ... and the top face, rebuilt without its loop, is Modified into the cleaned shape's top (review
+    // r1 T1: the stage's images and names follow it)
+    int tops = 0;
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& face = TopoDS::Face(faces(i));
+        if (count(face, TopAbs_WIRE) != 2) {
+            continue;
+        }
+        ++tops;
+        const TopTools_ListOfShape& images = history->Modified(face);
+        ASSERT_EQ(images.Extent(), 1);
+        bool inCleaned = false;
+        for (TopExp_Explorer it(cleaned, TopAbs_FACE); it.More(); it.Next()) {
+            inCleaned = inCleaned || it.Current().IsSame(images.First());
+        }
+        EXPECT_TRUE(inCleaned);
+        EXPECT_EQ(count(images.First(), TopAbs_WIRE), 1);
+    }
+    EXPECT_EQ(tops, 1);
+
+    // The dimpled shape passed as its own base: its faces are the base's, nothing goes
+    EXPECT_EQ(count(FF::withoutPointFaces(shape, shape, history), TopAbs_FACE), 7);
+
+    // A dimple 2 across (a ball of radius 1 dipping 0.5) at the same raised tolerance: stays
+    TopoDS_Shape wide = dimpled(1, 0.5);
+    TopoDS_Vertex wideVertex = dimpleVertex(wide);
+    ASSERT_FALSE(wideVertex.IsNull());
+    BRep_Builder().UpdateVertex(wideVertex, 9e-4);
+    EXPECT_EQ(count(FF::withoutPointFaces(wide, base, history), TopAbs_FACE), 7);
+}
+
 TEST_F(FilletFallbackTest, wholeOutlineOfAStadium)
 {
     // The stadium's whole top outline at r = w / 2 and d = w / 2. On the fused stadium OCCT

@@ -564,7 +564,8 @@ names it.
 | `fix/i1122-atrium-faces` | fix | ops#1122 | - | open | `bf2cbbb763` (fork PR 566), 2026-11-28 | drop if upstream's refine merges Forward pieces of one torus or sphere |
 | `fix/i1120-seam-periodic` | fix | ops#1120 | - | open | `3f437693d7` (fork PR 565), 2026-11-28 | drop if upstream's refine builds a clamped closed B-spline group on a periodic surface |
 | `fix/i1040-fold-reach` | fix | ops#1040 | - | open | `1e32c8b62f` (fork PR 567), 2026-11-28 | never (fork fix): a corner fold over a merged face behind the floor bounds it by the tool's own reach |
-| `fix/i1144-plane-holes` | fix | ops#1144 | - | open | (fork PR 572) | drop if upstream's refine fixes a merged plane with many holes without the wire self-intersection search |
+| `fix/i1144-plane-holes` | fix | ops#1144 | - | open | `a9c874a7a1` (fork PR 572), 2026-11-28 | drop if upstream's refine fixes a merged plane with many holes without the wire self-intersection search |
+| `fix/i1106-point-faces` | fix | ops#1106 | - | open | (fork PR 571) | never (fork fix): a construction drops a face smaller than its one vertex's tolerance |
 
 ## Fork-only commits in carried topics
 

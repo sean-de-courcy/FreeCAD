@@ -33,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#include <BRepTools_History.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <TopoDS_Face.hxx>
@@ -481,7 +482,8 @@ PartExport bool constructMitreRunOns(
     const Request& request,
     Construction& out,
     std::vector<TopoDS_Shape>& rest,
-    std::string* reason
+    std::string* reason,
+    bool* recognised = nullptr
 );
 
 /** Whether a chamfer by equal distances is one the construction builds before OCCT because a
@@ -609,6 +611,19 @@ PartExport void finish(
  */
 PartExport TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base);
 
+/** The result without its point-sized faces (ops#1106 Fix B, NS44 Case Base #39): each face, not a
+ * face of the base, whose edges all end on one vertex and whose every point (its box's corners)
+ * lies within that vertex's tolerance of it, removed with its edges and with any wire of another
+ * face made only of those edges (the neighbour's loop round it). The history of the removal in
+ * `history`; where there is none, the result itself and a null history. The caller checks what it
+ * keeps (one valid solid, fewer faces, the same volume and area)
+ */
+PartExport TopoDS_Shape withoutPointFaces(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    Handle(BRepTools_History)& history
+);
+
 /** Whether one of the edges ends in a cusp: an unselected edge of one of its faces leaves the
  * vertex the way it does (Case Base #76, a tunnel's half circle on a slot's end wall, the slot's
  * walls tangent to the tunnel). OCCT's chamfer there can be valid and wrong (a face running out
@@ -662,6 +677,21 @@ PartExport bool endsInOverflow(
  * (request.contour) count with the selected ones.
  */
 PartExport bool endsInRing(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request
+);
+
+/** Whether one of a fillet's edges is a concave circle arc between a plane face F and a cylinder
+ * square to it that ends at a vertex where an unselected edge of F leaves tangentially against a
+ * face behind F's plane, every other face there behind it too within four sizes of the vertex
+ * (ops#1040 cause B, RB36 2a: a rib's round nose whose foot circle touches the floor's rim). OCCT's
+ * round there is not Onshape's (a B-spline face hung past the side: +9.263336 where Onshape adds
+ * +9.174153; on a disc +8.580271 against +9.107008), so the exact construction builds it with the
+ * wider scope where the form is known from Onshape, or the fillet fails. The edges of OCCT's
+ * contours (request.contour) count with the selected ones.
+ */
+PartExport bool touchesRim(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request

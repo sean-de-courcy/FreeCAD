@@ -3809,6 +3809,211 @@ bool rimDropsAway(const Context& ctx,
     });
 }
 
+/// The lowest point of the part of the face within the reach of the point, below the plane there
+/// (as beyondWithin's cut, a box of that half-size about the point): how far the face drops from
+/// the plane near the point. A failure of the cut: 0 (no drop)
+double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& toward, double reach)
+{
+    gp_Ax3 frame(point, toward);
+    gp_Trsf local;
+    local.SetTransformation(frame);
+    gp_Pnt corner = point.Translated(gp_Vec(frame.XDirection()) * -reach
+                                     + gp_Vec(frame.YDirection()) * -reach
+                                     + gp_Vec(toward) * -reach);
+    try {
+        BRepPrimAPI_MakeBox makeBox(gp_Ax2(corner, toward, frame.XDirection()), 2 * reach, 2 * reach, 2 * reach);
+        BRepAlgoAPI_Common common(face, makeBox.Shape());
+        if (!common.IsDone()) {
+            return 0;
+        }
+        double lowest = 0;
+        for (TopExp_Explorer it(common.Shape(), TopAbs_FACE); it.More(); it.Next()) {
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(it.Current().Moved(TopLoc_Location(local)), box, Standard_False, Standard_False);
+            if (box.IsVoid() || box.IsOpen()) {
+                return 0;
+            }
+            double x[2];
+            double y[2];
+            double z[2];
+            box.Get(x[0], y[0], z[0], x[1], y[1], z[1]);
+            // Get() includes the box's gap: the drop is never overstated
+            lowest = std::min(lowest, z[0] + box.GetGap());
+        }
+        return -lowest;
+    }
+    catch (const Standard_Failure&) {
+        return 0;
+    }
+}
+
+/** ops#1040 cause B (case 2a, Single FG #10: a rib's round nose whose foot circle touches the
+ * floor's rim): the form at a vertex of a selected concave arc between a plane F and a cylinder
+ * square to it, where an unselected edge of F leaves tangentially against a face other than the
+ * arc's, and every face at the vertex but the arc's two lies behind F's plane within four sizes of
+ * the vertex (a face merged by refine that rises past F farther away passes, cause D's lesson).
+ * There OCCT's round is not Onshape's (touchesRim); whether the construction builds it is
+ * foldAtRimTouch's. A fillet of a circle only, not closed and of one radius
+ */
+bool rimTouchForm(const Context& ctx, const EdgeData& data, const TopoDS_Vertex& vertex)
+{
+    if (ctx.request.kind != Kind::Fillet || !(ctx.request.size1 > 0) || data.line || data.convex
+        || data.ruled || data.closed || data.cone || data.varying()
+        || BRepAdaptor_Curve(data.edge).GetType() != GeomAbs_Circle) {
+        return false;
+    }
+    const TopoDS_Face& floor = data.faces[data.planeFace];
+    BRepAdaptor_Surface floorSurface(floor, Standard_False);
+    BRepAdaptor_Surface wallSurface(data.faces[1 - data.planeFace], Standard_False);
+    if (floorSurface.GetType() != GeomAbs_Plane || wallSurface.GetType() != GeomAbs_Cylinder
+        || !parallel(wallSurface.Cylinder().Axis().Direction(), floorSurface.Plane().Axis().Direction())) {
+        return false;
+    }
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Dir up = outwardNormal(floor, point);
+    const gp_Dir away = awayFrom(data.edge, vertex);
+    const double reach = 4 * ctx.request.size1;
+    auto own = [&](const TopoDS_Shape& face) {
+        return face.IsSame(data.faces[0]) || face.IsSame(data.faces[1]);
+    };
+    for (const auto& face : ctx.list(ctx.vertexFaces, vertex)) {
+        if (!own(face) && !beyondWithin(TopoDS::Face(face), point, up, reach)) {
+            return false;
+        }
+    }
+    for (const auto& shape : ctx.list(ctx.vertexEdges, vertex)) {
+        const TopoDS_Edge& other = TopoDS::Edge(shape);
+        if (other.IsSame(data.edge) || ctx.selected.Contains(other) || BRep_Tool::Degenerated(other)) {
+            continue;
+        }
+        auto ofOther = ctx.list(ctx.edgeFaces, other);
+        if (ofOther.size() != 2) {
+            continue;
+        }
+        const int k = ofOther[0].IsSame(floor) ? 1 : ofOther[1].IsSame(floor) ? 0 : -1;
+        if (k < 0 || own(ofOther[k])) {
+            continue;
+        }
+        if (std::abs(awayFrom(other, vertex).Dot(away)) > 1 - angularTolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** ops#1040 cause B: at rimTouchForm's vertex, the arc carries on through the vertex in another
+ * arc on the same two faces, tangentially (the foot circle split where it touches the rim), and
+ * the fill, in front of F, never reaches the faces behind: they are left out with their edges, and
+ * the vertex is one inside the curve (2 edges, 2 faces). What the fill runs off past the rim is the
+ * wider scope's fill kept over the face (trimFusedToolOverFace), as Onshape's round on a longer
+ * floor cut at the side (RB36 2a; the disc's rim, RB132). Only where that is known from Onshape,
+ * else the vertex stays refused (skeptic of the WIP, 11-28):
+ * - each face behind is square to F (a plane square to it, a cylinder about its normal): a side
+ *   leaning in or out is not cut so (RB133: Onshape builds another round, or fails);
+ * - it drops from F by at least three quarters of the size near the vertex (RB36 2a's r 4.5 on a
+ *   plate 4 thick, 0.89 of it, is Onshape's; a step or groove 0.5 deep under r 1 is not known);
+ * - each edge of F at the vertex but the arcs (the rim) leaves tangentially, a line or a circle
+ *   bending round F's side (a disc's rim; a hole's rim tangent from outside bends away, not known);
+ * - no edge of the arc's cylinder meets a face behind (a nose that overhangs the side).
+ * Called only for a vertex that would be refused
+ */
+void foldAtRimTouch(const Context& ctx,
+                    const EdgeData& data,
+                    const TopoDS_Vertex& vertex,
+                    std::vector<TopoDS_Shape>& edges,
+                    std::vector<TopoDS_Shape>& faces)
+{
+    if (!rimTouchForm(ctx, data, vertex)) {
+        return;
+    }
+    const TopoDS_Face& floor = data.faces[data.planeFace];
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    const gp_Dir up = outwardNormal(floor, point);
+    const gp_Dir away = awayFrom(data.edge, vertex);
+    const gp_Pnt centre = BRepAdaptor_Curve(data.edge).Circle().Location();
+    const double size = ctx.request.size1;
+    auto own = [&](const TopoDS_Shape& face) {
+        return face.IsSame(data.faces[0]) || face.IsSame(data.faces[1]);
+    };
+    int behind = 0;
+    for (const auto& face : faces) {
+        if (own(face)) {
+            continue;
+        }
+        BRepAdaptor_Surface surface(TopoDS::Face(face), Standard_False);
+        if (surface.GetType() == GeomAbs_Plane) {
+            if (std::abs(surface.Plane().Axis().Direction().Dot(up)) > angularTolerance) {
+                return;
+            }
+        }
+        else if (surface.GetType() != GeomAbs_Cylinder
+                 || !parallel(surface.Cylinder().Axis().Direction(), up)) {
+            return;
+        }
+        if (dropWithin(TopoDS::Face(face), point, up, 4 * size) < 0.75 * size - linearTolerance) {
+            return;
+        }
+        ++behind;
+    }
+    if (behind == 0 || faces.size() != static_cast<size_t>(behind) + 2) {
+        return;
+    }
+    std::vector<TopoDS_Shape> keptEdges;
+    bool continuation = false;
+    int rims = 0;
+    for (const auto& edge : edges) {
+        if (edge.IsSame(data.edge)) {
+            keptEdges.push_back(edge);
+            continue;
+        }
+        auto ofEdge = ctx.list(ctx.edgeFaces, edge);
+        if (ofEdge.size() != 2) {
+            return;
+        }
+        const bool a = own(ofEdge[0]);
+        const bool b = own(ofEdge[1]);
+        if (a && b) {
+            // The foot circle's other piece, tangentially on through the vertex
+            if (continuation || BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() != GeomAbs_Circle
+                || awayFrom(TopoDS::Edge(edge), vertex).Dot(away) > -1 + angularTolerance) {
+                return;
+            }
+            continuation = true;
+            keptEdges.push_back(edge);
+            continue;
+        }
+        if (ctx.selected.Contains(edge)) {
+            return;
+        }
+        if (!a && !b) {
+            continue;  // between two faces behind
+        }
+        // The rim: F against a face behind, never the arc's cylinder against one
+        if (!(a ? ofEdge[0] : ofEdge[1]).IsSame(floor)) {
+            return;
+        }
+        const TopoDS_Edge& rim = TopoDS::Edge(edge);
+        if (std::abs(awayFrom(rim, vertex).Dot(away)) <= 1 - angularTolerance) {
+            return;
+        }
+        BRepAdaptor_Curve curve(rim);
+        if (curve.GetType() == GeomAbs_Circle) {
+            if (gp_Vec(point, curve.Circle().Location()).Dot(gp_Vec(point, centre)) <= 0) {
+                return;
+            }
+        }
+        else if (curve.GetType() != GeomAbs_Line) {
+            return;
+        }
+        ++rims;
+    }
+    if (!continuation || rims == 0) {
+        return;
+    }
+    edges = std::move(keptEdges);
+    faces = {data.faces[0], data.faces[1]};
+}
+
 /// 5.6, interface point 1: how the selected edge ends at the vertex
 VertexEnd classify(
     const Context& ctx,
@@ -3843,6 +4048,17 @@ VertexEnd classify(
         edges.end()
     );
     foldSplits(ctx, data, vertex, edges, faces);
+    // ops#1040 cause B: a foot arc whose circle touches the floor's rim (OCCT's round there is not
+    // Onshape's, touchesRim) folds to a vertex inside the curve, or stays refused: no other branch
+    // builds it (a disc's rim makes 3 edges and 3 faces, and would end against the rim's face)
+    if (!(edges.size() == 2 && faces.size() == 2) && rimTouchForm(ctx, data, vertex)) {
+        foldAtRimTouch(ctx, data, vertex, edges, faces);
+        if (!(edges.size() == 2 && faces.size() == 2)) {
+            end.reason = "an arc that ends where the floor's rim touches it, in a form not known from "
+                         "Onshape";
+            return end;
+        }
+    }
     if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)) {
         foldFarFaces(ctx, data, vertex, edges, faces);
         if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)
@@ -15516,6 +15732,31 @@ TopoDS_Shape constructShape(
         }
     }
 
+    // ops#1106 Fix B (NS44 Case Base #39): a face the Booleans left of one closed edge, all of it
+    // within the tolerance of the vertex it hangs on (a remnant of a face the dress-up consumes,
+    // kept where the input's vertex is tighter), is no face: removed with its edge and the
+    // neighbour's loop round it, as its own stage, so that the merge below can join what lies
+    // beside it. Kept only as one valid solid with fewer faces and the same volume and area
+    {
+        Handle(BRepTools_History) dropped;
+        const TopoDS_Shape cleaned = withoutPointFaces(shape, base.getShape(), dropped);
+        if (!dropped.IsNull() && !cleaned.IsNull() && countSolids(cleaned) == 1
+            && BRepCheck_Analyzer(cleaned).IsValid()) {
+            TopTools_IndexedMapOfShape before;
+            TopTools_IndexedMapOfShape after;
+            TopExp::MapShapes(shape, TopAbs_FACE, before);
+            TopExp::MapShapes(cleaned, TopAbs_FACE, after);
+            const double volume = volumeOf(shape);
+            const double area = areaOf(shape);
+            if (after.Extent() < before.Extent()
+                && std::abs(volumeOf(cleaned) - volume) <= 1e-6 * std::max(1.0, std::abs(volume))
+                && std::abs(areaOf(cleaned) - area) <= 1e-6 * std::max(1.0, area)) {
+                shape = cleaned;
+                stages.emplace_back(dropped, shape);
+            }
+        }
+    }
+
     // The faces of the tools left in the planes of free ends merge into the base's coplanar
     // faces, as OCCT's fillet extends those (5.6, interface point 4)
     std::vector<TrimPlane> caps;
@@ -17613,6 +17854,75 @@ bool endsInRing(
     return false;
 }
 
+bool touchesRim(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request
+)
+{
+    if (request.kind != Kind::Fillet || !(request.size1 > 0)) {
+        return false;
+    }
+    try {
+        // Only a circle arc can be one: no map of the whole shape for a selection without one
+        // (review pending-1040b r1, a fillet's cost)
+        bool circle = false;
+        for (const auto* list : {&edges, &request.contour}) {
+            for (const auto& edge : *list) {
+                if (!circle && !edge.IsNull() && edge.ShapeType() == TopAbs_EDGE
+                    && !BRep_Tool::Degenerated(TopoDS::Edge(edge))
+                    && BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() == GeomAbs_Circle) {
+                    circle = true;
+                }
+            }
+        }
+        if (!circle) {
+            return false;
+        }
+        const TopoShape base(baseShape);
+        Context ctx(base, request);
+        for (const auto* list : {&edges, &request.contour}) {
+            for (const auto& edge : *list) {
+                if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+                    ctx.selected.Add(edge);
+                }
+            }
+        }
+        for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+            EdgeData data;
+            try {
+                data = analyse(ctx, TopoDS::Edge(ctx.selected(i)));
+            }
+            catch (const Refusal&) {
+                continue;
+            }
+            catch (const Standard_Failure&) {
+                continue;
+            }
+            TopoDS_Vertex vertices[2];
+            TopExp::Vertices(data.edge, vertices[0], vertices[1]);
+            for (const auto& vertex : vertices) {
+                try {
+                    if (!vertex.IsNull() && rimTouchForm(ctx, data, vertex)) {
+                        return true;
+                    }
+                }
+                catch (const Refusal&) {
+                }
+                catch (const Standard_Failure&) {
+                }
+            }
+        }
+    }
+    catch (const Refusal&) {
+    }
+    catch (const Standard_Failure&) {
+    }
+    catch (const Base::Exception&) {
+    }
+    return false;
+}
+
 bool endsInCusp(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
@@ -17739,6 +18049,94 @@ TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base)
         }
     }
     return {};
+}
+
+TopoDS_Shape withoutPointFaces(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    Handle(BRepTools_History)& history
+)
+{
+    history.Nullify();
+    TopTools_IndexedMapOfShape baseFaces;
+    TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(result, TopAbs_FACE, faces);
+    TopTools_IndexedMapOfShape gone;  // the faces and their edges
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& face = TopoDS::Face(faces(i));
+        if (baseFaces.Contains(face)) {
+            continue;
+        }
+        // Every edge of the face ends on one vertex
+        TopoDS_Vertex only;
+        bool one = true;
+        for (TopExp_Explorer it(face, TopAbs_VERTEX); it.More() && one; it.Next()) {
+            const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+            if (only.IsNull()) {
+                only = vertex;
+            }
+            else if (!vertex.IsSame(only)) {
+                one = false;
+            }
+        }
+        if (!one || only.IsNull()) {
+            continue;
+        }
+        // ... and every point of the face lies within that vertex's tolerance of it: a bound, the
+        // corners of the face's box (which holds the face) within the tolerance's sphere
+        const double tolerance = BRep_Tool::Tolerance(only);
+        const gp_Pnt centre = BRep_Tool::Pnt(only);
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(face, box, Standard_False, Standard_False);
+        if (box.IsVoid() || box.IsOpen()) {
+            continue;
+        }
+        double x[2];
+        double y[2];
+        double z[2];
+        box.Get(x[0], y[0], z[0], x[1], y[1], z[1]);
+        bool within = true;
+        for (int a = 0; a < 2 && within; ++a) {
+            for (int b = 0; b < 2 && within; ++b) {
+                for (int c = 0; c < 2 && within; ++c) {
+                    within = centre.Distance(gp_Pnt(x[a], y[b], z[c])) <= tolerance;
+                }
+            }
+        }
+        if (!within) {
+            continue;
+        }
+        gone.Add(face);
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            gone.Add(it.Current());
+        }
+    }
+    if (gone.IsEmpty()) {
+        return result;
+    }
+    Handle(BRepTools_ReShape) reshape = new BRepTools_ReShape;
+    for (int i = 1; i <= gone.Extent(); ++i) {
+        reshape->Remove(gone(i));
+    }
+    // A wire of another face made only of such edges (the neighbour's loop round the remnant) goes
+    // with them: an empty wire is no boundary
+    TopTools_IndexedMapOfShape wires;
+    TopExp::MapShapes(result, TopAbs_WIRE, wires);
+    for (int i = 1; i <= wires.Extent(); ++i) {
+        bool all = true;
+        bool any = false;
+        for (TopExp_Explorer it(wires(i), TopAbs_EDGE); it.More() && all; it.Next()) {
+            any = true;
+            all = gone.Contains(it.Current());
+        }
+        if (any && all) {
+            reshape->Remove(wires(i));
+        }
+    }
+    const TopoDS_Shape shape = reshape->Apply(result);
+    history = reshape->History();
+    return shape;
 }
 
 namespace
@@ -21181,6 +21579,7 @@ struct RunOnCorner
     TopoDS_Edge line;     // L, picked
     TopoDS_Edge mitre;    // E, picked: the earlier rounds' mitre, from V to W
     TopoDS_Face rounds[2];  // CA, CB
+    TopoDS_Face walls[2];   // A, B: L's faces
     gp_Pnt foot;          // L's line on the plane F of the earlier rounds
     gp_Dir up;            // along L, from F toward L's other end
     gp_Dir into[2];       // in A and in B, normal to L, into the face
@@ -21298,6 +21697,8 @@ RunOnCorner runOnCorner(
     const double square = 1e-9;  // of unit directions
     RunOnCorner corner;
     corner.line = line;
+    corner.walls[0] = faces[0];
+    corner.walls[1] = faces[1];
     const gp_Pnt v = BRep_Tool::Pnt(vertex);
     corner.up = awayFrom(line, vertex);
     const gp_Pln planes[2] = {BRepAdaptor_Surface(faces[0], Standard_False).Plane(),
@@ -21926,10 +22327,14 @@ bool constructMitreRunOns(
     const Request& request,
     Construction& out,
     std::vector<TopoDS_Shape>& rest,
-    std::string* reason
+    std::string* reason,
+    bool* recognised
 )
 {
     rest.clear();
+    if (recognised) {
+        *recognised = false;
+    }
     try {
         if (request.kind != Kind::Fillet || request.size1 <= 0
             || std::abs(request.size1 - request.size2) > linearTolerance || edges.empty()
@@ -22027,6 +22432,11 @@ bool constructMitreRunOns(
             }
         }
         const bool convex = corners.front().convex;
+        // Past here a refusal is of the corners' construction or its result, not of their form:
+        // the reason the user is given where the fillet then fails (ops#1038)
+        if (recognised) {
+            *recognised = true;
+        }
         // The tools, each measured against its closed form, and what of the base lies in them:
         // the earlier rounds' fill in the kite (2K), or for a convex corner the material less
         // what they cut (skeptic 2)
@@ -22180,10 +22590,83 @@ bool constructMitreRunOns(
         TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
         TopExp::MapShapes(shape, TopAbs_FACE, resultFaces);
         // A notch, a hole or a boss in a corner's reach leaves the volumes as they are and adds a
-        // face (skeptic 3)
-        if (resultFaces.Extent() != baseFaces.Extent() + 2 * static_cast<int>(corners.size())) {
-            refuse("the mitre run-ons' result has " + std::to_string(resultFaces.Extent())
-                   + " faces, not the base's " + std::to_string(baseFaces.Extent()) + " and 2 per corner");
+        // face (skeptic 3): every face of the base keeps one image, and the faces that are images of
+        // none are the tools' own, 2 per corner. Only a corner's own walls A and B may come out in
+        // more than one piece: a hole's rim tangent to both the earlier round's and the new round's
+        // tangent lines pinches the wall in two at the touch points, as Onshape's (ops#1038, Test
+        // Tube Nest #48)
+        {
+            TopTools_IndexedMapOfShape walls;
+            for (const auto& corner : corners) {
+                walls.Add(corner.walls[0]);
+                walls.Add(corner.walls[1]);
+            }
+            // A plane face's outward normal
+            auto facing = [](const TopoDS_Shape& shape) -> std::optional<gp_Dir> {
+                const TopoDS_Face& face = TopoDS::Face(shape);
+                BRepAdaptor_Surface surface(face, Standard_False);
+                if (surface.GetType() != GeomAbs_Plane) {
+                    return std::nullopt;
+                }
+                const gp_Pln plane = surface.Plane();
+                gp_Dir normal = plane.Axis().Direction();
+                if (!plane.Direct()) {
+                    normal.Reverse();
+                }
+                if (face.Orientation() == TopAbs_REVERSED) {
+                    normal.Reverse();
+                }
+                return normal;
+            };
+            TopTools_IndexedMapOfShape imaged;
+            for (int i = 1; i <= baseFaces.Extent(); ++i) {
+                int count = 0;
+                TopTools_IndexedMapOfShape mine;
+                for (const auto& image : imagesThrough(stages, 0, baseFaces(i))) {
+                    if (image.ShapeType() != TopAbs_FACE || !resultFaces.Contains(image)
+                        || mine.Contains(image)) {
+                        continue;
+                    }
+                    // One face that is the image of two faces of the base (two coplanar faces
+                    // merged) would leave each with one image and the count of the tools' own
+                    // faces right: refused (review pending-1038 r1, T1; none built so far)
+                    if (imaged.Contains(image)) {
+                        refuse("the mitre run-ons merged two faces of the base into one");
+                    }
+                    mine.Add(image);
+                    imaged.Add(image);
+                    ++count;
+                }
+                if (count == 0) {
+                    refuse("the mitre run-ons' result has lost a face of the base");
+                }
+                if (count > 1 && !walls.Contains(baseFaces(i))) {
+                    refuse("the mitre run-ons split a face of the base other than a corner's walls in "
+                           + std::to_string(count));
+                }
+                // A wall's pieces all face its way: a tool's face on the wall's plane facing the
+                // other way (a column over a hole's mouth, the hole covered) is not a piece of it
+                // (skeptic of the ops#1038 design, item 1). A backstop: the covered hole of the
+                // tests refuses earlier, by the count of the tools' own faces (review r1, T2)
+                if (count > 1) {
+                    const auto wall = facing(baseFaces(i));
+                    for (const auto& image : imagesThrough(stages, 0, baseFaces(i))) {
+                        if (image.ShapeType() != TopAbs_FACE || !resultFaces.Contains(image)) {
+                            continue;
+                        }
+                        const auto piece = facing(image);
+                        if (!wall || !piece || wall->Dot(*piece) < 1 - angularTolerance) {
+                            refuse("the mitre run-ons split a corner's wall into pieces that do not "
+                                   "all face its way");
+                        }
+                    }
+                }
+            }
+            const int own = resultFaces.Extent() - imaged.Extent();
+            if (own != 2 * static_cast<int>(corners.size())) {
+                refuse("the mitre run-ons' result has " + std::to_string(own)
+                       + " faces of their tools, not 2 per corner");
+            }
         }
         if (convex) {
             for (const auto& piece : pieces) {
