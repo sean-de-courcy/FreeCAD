@@ -1480,6 +1480,19 @@ bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& re
     return std::fabs(removed) <= tolerance;
 }
 
+// Whether a cut removed nothing of what its tool holds (ops#1168): the miss of cutMissed judged
+// against the tool alone. The retry's trigger and its check b use it: on a large base the base's
+// rounding term outweighs a small tool's whole volume, so cutMissed calls a right small cut (a hole
+// r 1.5 in a 4000 mm block) a miss, and the ladder then refused every right rung (review r1 L1)
+bool cutRemovedNothing(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+{
+    if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)) {
+        return false;
+    }
+    const double removed = volumeOf(base) - volumeOf(result);
+    return std::fabs(removed) <= 1e-6 * std::fabs(volumeOf(tool));
+}
+
 // The point an end up to a vertex goes to (FreeCAD-CH ops#640 rank 22), in global coordinates:
 // the linked vertex (of a part, a sketch or a datum point), or a coordinate system's point
 gp_Pnt upToVertexPoint(const App::PropertyLinkSub& link)
@@ -2539,7 +2552,7 @@ bool sectorResultAccepted(
         if (now < was - most - slack || now > was + slack) {
             return no("b: the volume");
         }
-        if (cutMissed(TopoShape(tool), TopoShape(base), TopoShape(result))) {
+        if (cutRemovedNothing(TopoShape(tool), TopoShape(base), TopoShape(result))) {
             return no("b: a miss");
         }
     }
@@ -3436,7 +3449,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     result = base;  // tests only: the state of a dropped cut
                 }
                 const std::optional<PlainCylinder> cylinder =
-                    ladder.off || !cutMissed(prism, base, result)
+                    ladder.off || !cutRemovedNothing(prism, base, result)
                     ? std::nullopt
                     : plainCylinderTool(prism.getShape(), startSketch.getShape());
                 if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {

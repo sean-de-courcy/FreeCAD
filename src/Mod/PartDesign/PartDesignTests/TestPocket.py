@@ -766,6 +766,18 @@ class TestPocketSectorRetry(unittest.TestCase):
         ),
     )
 
+    def testASmallRightCutInALargeBlockIsKept(self):
+        """Review r1 L1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and a Pocket r 1,
+        Length 10: the cut removes 10 pi, under the base's rounding term of the miss tolerance
+        (1e-9 of 4e10 = 40), but the whole tool is material. The retry takes no miss there: the
+        feature is valid and the hole is cut (before the fix: "left material inside the tool")."""
+        V = FreeCAD.Vector
+        block = Part.makeBox(4000, 4000, 2500, V(-3995, -2000, -1250))
+        base, f = self.pocket(radius=1, shape=block)
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertNotIn("left material inside the tool", f.getStatusString())
+        self.assertAlmostEqual(self.removed(base, f), 10 * math.pi, delta=1e-3)
+
     def testAnUnforcedDroppedCutFailsLoudly(self):
         """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
         removes nothing, and no rung of the ladder gives a right result (measured: every rung
