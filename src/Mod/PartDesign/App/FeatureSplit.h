@@ -52,6 +52,13 @@ public:
     /// FreeCAD-CH (ops#919): a sheet object as Tool stays shown; off, it is hidden by the Split
     /// (Onshape's Keep tools) and shown again when the Split is deleted
     App::PropertyBool KeepTool;
+    /// FreeCAD-CH (ops#1160): an open sheet's Front is against its normals (the original's
+    /// Split's, held through edits of the sheet by the anchors; the new half reads it)
+    App::PropertyBool SheetTurned;
+    /// FreeCAD-CH (ops#1160): points inside the Front and the Back piece at the last good
+    /// compute by an open sheet, in the Body's frame; empty otherwise
+    App::PropertyVectorList FrontAnchor;
+    App::PropertyVectorList BackAnchor;
 
     App::DocumentObjectExecReturn* recompute() override;
     App::DocumentObjectExecReturn* execute() override;
@@ -102,6 +109,16 @@ private:
     Base::Placement toolFrame() const;
     /// Whether this Split, or the new half's partner, is held by its rolled-back Body
     bool waits() const;
+    /// Whether an open sheet's Front is now @p back: by the anchors' shares inside the pieces
+    /// @p front and @p back (Front and Back by the sheet's normals); SheetTurned on a tie or with
+    /// no anchors
+    bool holdsTurned(const TopoShape& front, const TopoShape& back) const;
+    /// Writes SheetTurned and the anchors, each only when it changed
+    void keepSheetSide(
+        bool turned,
+        const std::vector<Base::Vector3d>& frontAnchor,
+        const std::vector<Base::Vector3d>& backAnchor
+    );
 
     static const char* SideEnums[];
 };

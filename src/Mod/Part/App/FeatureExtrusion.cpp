@@ -182,15 +182,17 @@ gp_Vec vectorArea(const TopoDS_Wire& wire, double& length)
     return area;
 }
 
-/// Whether the closed polygon @p points, seen along @p dir, crosses or touches itself: two
-/// sides that aren't neighbours meet (review r6: a self-crossing loop's turn follows its larger
-/// lobe, which an edit can change)
-bool crossesItself(const std::vector<gp_Pnt>& points, const gp_Dir& dir, double tol)
+/// Whether the polygon @p points, seen along @p dir, crosses or touches itself: two sides that
+/// aren't neighbours meet (review r6: a self-crossing loop's turn follows its larger lobe, which
+/// an edit can change). @p closed: a loop, its last point joined to its first; else an open
+/// chain, whose ends are not neighbours (ops#1160)
+bool crossesItself(const std::vector<gp_Pnt>& points, const gp_Dir& dir, double tol, bool closed = true)
 {
     const std::size_t n = points.size();
-    if (n < 4) {
+    if (n < (closed ? 4 : 3)) {
         return false;
     }
+    const std::size_t sides = closed ? n : n - 1;
     // Plane coordinates across dir
     const gp_Ax3 frame(gp_Pnt(0, 0, 0), dir);
     const gp_Dir xd = frame.XDirection();
@@ -214,11 +216,11 @@ bool crossesItself(const std::vector<gp_Pnt>& points, const gp_Dir& dir, double 
         t = std::clamp(t, 0.0, 1.0);
         return std::hypot(q.first - (a.first + t * dx), q.second - (a.second + t * dy));
     };
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < sides; ++i) {
         const auto& a = p[i];
         const auto& b = p[(i + 1) % n];
-        for (std::size_t j = i + 2; j < n; ++j) {
-            if (i == 0 && j == n - 1) {
+        for (std::size_t j = i + 2; j < sides; ++j) {
+            if (closed && i == 0 && j == n - 1) {
                 continue;  // neighbours through the closing side
             }
             const auto& c = p[j];
@@ -780,6 +782,55 @@ bool Extrusion::isSidedTube() const
         loops = true;
     }
     return loops;
+}
+
+bool Extrusion::isOpenSheet() const
+{
+    if (Solid.getValue() || (EndType.getValue() != 1 && BaseEdges.getSubValues().empty())) {
+        return false;
+    }
+    if (std::fabs(TaperAngle.getValue()) >= Precision::Angular()
+        || std::fabs(TaperAngleRev.getValue()) >= Precision::Angular()) {
+        return false;
+    }
+    const Base::Vector3d dir = Dir.getValue();
+    if (dir.Length() < Precision::Confusion()) {
+        return false;
+    }
+    const gp_Dir along(dir.x, dir.y, dir.z);
+    TopoShape profile;
+    try {
+        profile = baseShape();
+    }
+    catch (const Base::Exception&) {
+        return false;
+    }
+    catch (Standard_Failure&) {
+        return false;
+    }
+    if (profile.isNull() || profile.hasSubShape(TopAbs_FACE)
+        || profile.countSubShapes(TopAbs_WIRE) != 1) {
+        return false;
+    }
+    const TopoDS_Wire wire = TopoDS::Wire(profile.getSubShape(TopAbs_WIRE, 1));
+    if (isClosedWire(wire)) {
+        return false;
+    }
+    // The chain's points as the wire runs, its far end included; it must not cross or touch
+    // itself seen along the direction (a sheet that folds onto itself has no one side)
+    std::vector<gp_Pnt> points = loopPoints(wire);
+    TopoDS_Vertex first;
+    TopoDS_Vertex last;
+    TopExp::Vertices(wire, first, last);
+    if (first.IsNull() || last.IsNull()) {
+        return false;
+    }
+    points.push_back(BRep_Tool::Pnt(last));
+    double length = 0.0;
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        length += points[i].Distance(points[i + 1]);
+    }
+    return length > Precision::Confusion() && !crossesItself(points, along, 1e-6 * length, false);
 }
 
 void Extrusion::extrudeUpToFace(TopoShape& result, const TopoShape& profile, ExtrusionParameters params)

@@ -11,6 +11,7 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
@@ -18,6 +19,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <Geom2d_Curve.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <Geom_Surface.hxx>
 #include <Precision.hxx>
@@ -31,8 +33,10 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pnt2d.hxx>
+#include <gp_Vec2d.hxx>
 #include <gp_Trsf.hxx>
 
 #include <App/Datums.h>
@@ -168,57 +172,6 @@ void checkSheet(const TopoDS_Shape& sheet, const std::string& name)
     }
 }
 
-/// How many loops the free edges of @p sheet make: the edges of one face only, seams aside
-int freeLoops(const TopoDS_Shape& sheet)
-{
-    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
-    TopExp::MapShapesAndUniqueAncestors(sheet, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-    std::vector<TopoDS_Edge> free;
-    for (int i = 1; i <= edgeFaces.Extent(); ++i) {
-        const TopoDS_Edge& edge = TopoDS::Edge(edgeFaces.FindKey(i));
-        const TopTools_ListOfShape& owners = edgeFaces(i);
-        if (owners.Extent() != 1 || BRep_Tool::Degenerated(edge)
-            || BRep_Tool::IsClosed(edge, TopoDS::Face(owners.First()))) {
-            continue;
-        }
-        free.push_back(edge);
-    }
-    // Loops by shared end points: each edge starts its own group, joined through its vertices
-    std::vector<int> group(free.size());
-    for (std::size_t i = 0; i < free.size(); ++i) {
-        group[i] = static_cast<int>(i);
-    }
-    auto root = [&group](int i) {
-        while (group[i] != i) {
-            i = group[i] = group[group[i]];
-        }
-        return i;
-    };
-    std::vector<std::pair<gp_Pnt, int>> ends;
-    for (std::size_t i = 0; i < free.size(); ++i) {
-        TopoDS_Vertex first;
-        TopoDS_Vertex last;
-        TopExp::Vertices(free[i], first, last);
-        for (const TopoDS_Vertex& vertex : {first, last}) {
-            if (vertex.IsNull()) {
-                continue;
-            }
-            const gp_Pnt point = BRep_Tool::Pnt(vertex);
-            for (const auto& [other, j] : ends) {
-                if (point.Distance(other) <= Precision::Confusion()) {
-                    group[root(static_cast<int>(i))] = root(j);
-                }
-            }
-            ends.emplace_back(point, static_cast<int>(i));
-        }
-    }
-    int loops = 0;
-    for (std::size_t i = 0; i < free.size(); ++i) {
-        loops += root(static_cast<int>(i)) == static_cast<int>(i) ? 1 : 0;
-    }
-    return loops;
-}
-
 /// A point inside @p face, as surface parameters; false when none is found
 bool pointInside(const TopoDS_Face& face, double& u, double& v)
 {
@@ -235,6 +188,32 @@ bool pointInside(const TopoDS_Face& face, double& u, double& v)
         BRepClass_FaceClassifier classifier(face, gp_Pnt2d(u, v), tol);
         if (classifier.State() == TopAbs_IN) {
             return true;
+        }
+    }
+    // A face narrower than the grid's step (ops#1160 O11: a shelled part's cut, strips 1 mm wide
+    // across a box of 15 by 20): the middle of each edge's curve on the face, stepped across it
+    const double step = std::max(10.0 * tol, 1e-3 * std::max(u2 - u1, v2 - v1));
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        double first, last;
+        Handle(Geom2d_Curve) curve
+            = BRep_Tool::CurveOnSurface(TopoDS::Edge(it.Current()), face, first, last);
+        if (curve.IsNull()) {
+            continue;
+        }
+        gp_Pnt2d at;
+        gp_Vec2d along;
+        curve->D1(0.5 * (first + last), at, along);
+        if (along.Magnitude() <= gp::Resolution()) {
+            continue;
+        }
+        along.Normalize();
+        for (double side : {1.0, -1.0}) {
+            u = at.X() - side * step * along.Y();
+            v = at.Y() + side * step * along.X();
+            BRepClass_FaceClassifier classifier(face, gp_Pnt2d(u, v), tol);
+            if (classifier.State() == TopAbs_IN) {
+                return true;
+            }
         }
     }
     return false;
@@ -265,23 +244,116 @@ bool sidedSheet(const App::DocumentObject* tool)
     return extrusion && extrusion->isSidedTube();
 }
 
+/// FreeCAD-CH (ops#1160, notes/split-open-sheet-1160.md 3a): whether @p tool is a surface
+/// `Part::Extrusion` of one open chain, @p shape its shape: a Split by it keeps its side by the
+/// part's pieces (the anchors), not by the sheet's normals. A sheet of one planar face (one
+/// line) is not: it would cut as a plane, extended
+bool openSheet(const App::DocumentObject* tool, const TopoShape& shape)
+{
+    auto extrusion = freecad_cast<const Part::Extrusion*>(tool);
+    return extrusion && isSheetShape(shape) && extrusion->isOpenSheet();
+}
+
 std::string notSided(const App::DocumentObject* tool)
 {
     return label(tool)
-        + " can't be a Split's tool: a Split by a sheet takes a surface Part Extrusion of closed "
-          "loops (BaseEdges, or up to a face); by any other sheet it isn't supported yet (which "
-          "part keeps which piece would follow the way its edges were drawn)";
+        + " can't be a Split's tool: a Split by a sheet takes a surface Part Extrusion (BaseEdges, "
+          "or up to a face) of closed loops, or of one open chain that doesn't cross itself and "
+          "isn't one straight line; by any other sheet it isn't supported yet (which part keeps "
+          "which piece would follow the way its edges were drawn)";
 }
 
-/// @p base divided by @p sheet, the piece on the kept side, named through the cut. Throws, with
-/// the reason, unless the sheet divides the base into exactly two solids, one on each side of
-/// it, whose volumes add up to the base's. The sheet is not extended (Onshape: SU6 to SU8)
-TopoShape splitBySheet(
+/// A solid's pieces on each side of a sheet: Front where the sheet's normals point
+struct SheetPieces
+{
+    TopoShape front;
+    TopoShape back;
+};
+
+/// Whether @p point is inside @p solid (on its boundary is not)
+bool inside(const TopoDS_Shape& solid, const gp_Pnt& point)
+{
+    BRepClass3d_SolidClassifier classifier(solid, point, Precision::Confusion());
+    return classifier.State() == TopAbs_IN;
+}
+
+/// Points inside @p piece by a fixed rule (ops#1160 3c): the centres of its box's cells, 3, 5 or
+/// 9 a side, that are inside it, from the first grid giving eight or more; a piece too thin for
+/// that also gets points stepped just inside from each of its faces. Empty when none is found
+std::vector<Base::Vector3d> anchorPoints(const TopoDS_Shape& piece)
+{
+    std::vector<Base::Vector3d> points;
+    Bnd_Box box;
+    BRepBndLib::Add(piece, box);
+    if (box.IsVoid()) {
+        return points;
+    }
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    for (int cells : {3, 5, 9}) {
+        points.clear();
+        for (int i = 0; i < cells; ++i) {
+            for (int j = 0; j < cells; ++j) {
+                for (int k = 0; k < cells; ++k) {
+                    const gp_Pnt point(
+                        x0 + (i + 0.5) / cells * (x1 - x0),
+                        y0 + (j + 0.5) / cells * (y1 - y0),
+                        z0 + (k + 0.5) / cells * (z1 - z0)
+                    );
+                    if (inside(piece, point)) {
+                        points.emplace_back(point.X(), point.Y(), point.Z());
+                    }
+                }
+            }
+        }
+        if (points.size() >= 8) {
+            return points;
+        }
+    }
+    // A thin piece (a shelled part): a point of each face, stepped in against its outward normal
+    const double step = std::max(10.0 * Precision::Confusion(), 1e-4 * std::sqrt(box.SquareExtent()));
+    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current());
+        double u, v;
+        if (!pointInside(face, u, v)) {
+            continue;
+        }
+        gp_Pnt at;
+        gp_Vec out = faceNormal(face, u, v, at);
+        if (out.Magnitude() <= gp::Resolution()) {
+            continue;
+        }
+        out.Normalize();
+        const gp_Pnt point = at.Translated(out * -step);
+        if (inside(piece, point)) {
+            points.emplace_back(point.X(), point.Y(), point.Z());
+        }
+    }
+    return points;
+}
+
+/// The share of @p points inside @p solid; 0 for none
+double shareInside(const std::vector<Base::Vector3d>& points, const TopoDS_Shape& solid)
+{
+    if (points.empty()) {
+        return 0.0;
+    }
+    int in = 0;
+    for (const Base::Vector3d& p : points) {
+        in += inside(solid, gp_Pnt(p.x, p.y, p.z)) ? 1 : 0;
+    }
+    return double(in) / double(points.size());
+}
+
+/// @p base divided by @p sheet: its two pieces, Front and Back by the sheet's normals, named
+/// through the cut. Throws, with the reason, unless the sheet divides the base into exactly two
+/// solids, one on each side of it, whose volumes add up to the base's. The sheet is not extended
+/// (Onshape: SU6 to SU8)
+SheetPieces splitBySheet(
     TopoShape named,
     const TopoShape& base,
     const TopoShape& sheet,
     double fuzzy,
-    bool keepFront,
     const std::string& sheetName,
     const std::string& partName
 )
@@ -312,16 +384,6 @@ TopoShape splitBySheet(
         throw Base::ValueError(
             sheetName + " cuts " + partName + " into " + std::to_string(solids.Extent())
             + " pieces; a split into more than two parts is not supported"
-        );
-    }
-    // A sheet whose free edges make one loop (a disc: an open chain's sheet, one face) has no
-    // inside: which part keeps which piece would follow the way its edges were drawn, which a
-    // move, a redraw or a copy can turn silently (ops#919, reviews r2 and r3). Refused until a
-    // Split chooses its piece by something that holds through those (the coordinator's ruling)
-    if (freeLoops(sheet.getShape()) == 1) {
-        throw Base::ValueError(
-            sheetName + " is an open sheet (its free edges make one loop): a Split by it is not "
-            "supported yet; a closed tube, or a sheet of one planar face, is"
         );
     }
     // Each piece of a sheet face, to that face as the sheet runs it
@@ -389,7 +451,10 @@ TopoShape splitBySheet(
         throw Base::ValueError(noDivide);
     }
     named.makeElementShape(splitter, {base, sheet}, Part::OpCodes::Split);
-    return named.getSubTopoShape(TopAbs_SOLID, keepFront ? frontIndex : backIndex);
+    return {
+        named.getSubTopoShape(TopAbs_SOLID, frontIndex),
+        named.getSubTopoShape(TopAbs_SOLID, backIndex)
+    };
 }
 }  // namespace
 
@@ -457,6 +522,30 @@ Split::Split()
         App::Prop_None,
         "A sheet as the tool stays shown; off, the Split hides it (shown again when the Split is "
         "deleted)"
+    );
+    // FreeCAD-CH (ops#1160 3c): the side of an open sheet, the original's Split's own. Output,
+    // read-only and hidden: Output alone counts as a user's input for an undo step
+    const auto state = (App::PropertyType)(App::Prop_Output | App::Prop_ReadOnly | App::Prop_Hidden);
+    ADD_PROPERTY_TYPE(
+        SheetTurned,
+        (false),
+        "Split",
+        state,
+        "An open sheet's Front is against its normals: the side held through edits of the sheet"
+    );
+    ADD_PROPERTY_TYPE(
+        FrontAnchor,
+        (),
+        "Split",
+        state,
+        "Points inside the Front piece at the last compute, in the Body's frame (an open sheet)"
+    );
+    ADD_PROPERTY_TYPE(
+        BackAnchor,
+        (),
+        "Split",
+        state,
+        "Points inside the Back piece at the last compute, in the Body's frame (an open sheet)"
     );
     Partner.setStatus(App::Property::Hidden, true);
 }
@@ -600,30 +689,56 @@ App::DocumentObjectExecReturn* Split::execute()
     if (!toolObject) {
         return new App::DocumentObjectExecReturn("The Split has no plane", this);
     }
-    // FreeCAD-CH (ops#919): a sheet object in no Body cuts only when its sides hold (a tube of
-    // the surface extrusion), as makeSplit admits it: one edited since into something else, a
-    // single planar face included, fails here rather than cut by a plane (review r5)
-    if (sub.empty() && isSheetObject(toolObject) && !sidedSheet(toolObject)) {
+    // FreeCAD-CH (ops#919, ops#1160): a sheet object in no Body cuts only when its sides hold, as
+    // makeSplit admits it: a tube of the surface extrusion, or an open chain's sheet, whose side
+    // the anchors hold. One edited since into something else, a single planar face included,
+    // fails here rather than cut by a plane (review r5)
+    const bool shapeTool = sub.empty() && toolObject->isDerivedFrom<Part::Feature>();
+    const TopoShape sheet = shapeTool ? getTopoShapeInLocalCoordinates(toolObject) : TopoShape();
+    const bool open = shapeTool && isSheetObject(toolObject) && openSheet(toolObject, sheet);
+    if (sub.empty() && isSheetObject(toolObject) && !sidedSheet(toolObject) && !open) {
         return new App::DocumentObjectExecReturn(notSided(toolObject), this);
     }
     // FreeCAD-CH (ops#919): a sheet of several faces, or of one curved face, cuts as it is
-    if (sub.empty() && toolObject->isDerivedFrom<Part::Feature>()) {
-        const TopoShape sheet = getTopoShapeInLocalCoordinates(toolObject);
+    if (shapeTool) {
         if (isSheetShape(sheet)) {
-            if (!sidedSheet(toolObject)) {
+            if (!sidedSheet(toolObject) && !open) {
                 return new App::DocumentObjectExecReturn(notSided(toolObject), this);
             }
             TopoShape result;
+            bool turned = false;
+            std::vector<Base::Vector3d> frontAnchor;
+            std::vector<Base::Vector3d> backAnchor;
             try {
-                result = splitBySheet(
+                SheetPieces pieces = splitBySheet(
                     makeResultShape(base),
                     base,
                     sheet,
                     FuzzyTolerance.getValue(),
-                    keepFront,
                     label(toolObject),
                     label(part)
                 );
+                // FreeCAD-CH (ops#1160 3c): an open sheet's Front is the original Split's,
+                // held by its anchors; the new half reads it and votes on nothing
+                if (open) {
+                    turned = NewHalf.getValue() ? source->SheetTurned.getValue()
+                                                : holdsTurned(pieces.front, pieces.back);
+                    if (turned) {
+                        std::swap(pieces.front, pieces.back);
+                    }
+                    if (!NewHalf.getValue()) {
+                        frontAnchor = anchorPoints(pieces.front.getShape());
+                        backAnchor = anchorPoints(pieces.back.getShape());
+                        if (frontAnchor.empty() || backAnchor.empty()) {
+                            return new App::DocumentObjectExecReturn(
+                                "Split: no point is found inside a piece of " + label(part)
+                                    + " to hold its side by",
+                                this
+                            );
+                        }
+                    }
+                }
+                result = keepFront ? pieces.front : pieces.back;
             }
             catch (const Base::Exception& e) {
                 return new App::DocumentObjectExecReturn(e.what(), this);
@@ -641,6 +756,10 @@ App::DocumentObjectExecReturn* Split::execute()
                     label(toolObject) + " doesn't cut " + label(part),
                     this
                 );
+            }
+            // After the last failure: a failed compute leaves the side as it was
+            if (open && !NewHalf.getValue()) {
+                keepSheetSide(turned, frontAnchor, backAnchor);
             }
             Shape.setValue(getSolid(result));
             return StdReturn;
@@ -697,8 +816,58 @@ App::DocumentObjectExecReturn* Split::execute()
             this
         );
     }
+    // A plane forgets an open sheet's side: a Tool re-pointed to a sheet again starts from the
+    // creation rule (ops#1160 3c)
+    if (!NewHalf.getValue()) {
+        keepSheetSide(false, {}, {});
+    }
     Shape.setValue(getSolid(result));
     return StdReturn;
+}
+
+bool Split::holdsTurned(const TopoShape& front, const TopoShape& back) const
+{
+    const std::vector<Base::Vector3d>& frontAnchor = FrontAnchor.getValues();
+    const std::vector<Base::Vector3d>& backAnchor = BackAnchor.getValues();
+    // No anchors (the first compute): the side as it is, Front where the normals point at creation
+    if (frontAnchor.empty() || backAnchor.empty()) {
+        return SheetTurned.getValue();
+    }
+    // By shares, not counts: the two sets differ in size (ops#1160 6, finding 1)
+    const double same = shareInside(frontAnchor, front.getShape())
+        + shareInside(backAnchor, back.getShape());
+    const double swapped = shareInside(frontAnchor, back.getShape())
+        + shareInside(backAnchor, front.getShape());
+    constexpr double tie = 1e-9;
+    if (same > swapped + tie) {
+        return false;
+    }
+    if (swapped > same + tie) {
+        return true;
+    }
+    FC_WARN(
+        getFullName() << ": the pieces match neither side's points; the side stays as the sheet "
+                         "had it last"
+    );
+    return SheetTurned.getValue();
+}
+
+void Split::keepSheetSide(
+    bool turned,
+    const std::vector<Base::Vector3d>& frontAnchor,
+    const std::vector<Base::Vector3d>& backAnchor
+)
+{
+    // Only what changed: a recompute that holds the side touches nothing
+    if (SheetTurned.getValue() != turned) {
+        SheetTurned.setValue(turned);
+    }
+    if (FrontAnchor.getValues() != frontAnchor) {
+        FrontAnchor.setValues(frontAnchor);
+    }
+    if (BackAnchor.getValues() != backAnchor) {
+        BackAnchor.setValues(backAnchor);
+    }
 }
 
 gp_Pln Split::toolPlane(
@@ -805,12 +974,14 @@ Body* Split::makeSplit(
             throw Base::ValueError("Split: " + label(toolBody) + " has no face to cut by");
         }
     }
-    // FreeCAD-CH (ops#919): a sheet in no Body (a surface made beside the parts) is admitted
-    // when its sides hold through edits: a closed tube of the surface extrusion. Any other sheet
-    // object, one of a single planar face included, is refused (reviews r1 to r4)
+    // FreeCAD-CH (ops#919, ops#1160): a sheet in no Body (a surface made beside the parts) is
+    // admitted when its sides hold through edits: a closed tube of the surface extrusion, or an
+    // open chain's sheet, whose side the Split holds by its pieces. Any other sheet object, one
+    // of a single planar face included, is refused (reviews r1 to r4)
     const bool sheetObject = subs.empty() && isSheetObject(tool);
+    const TopoShape sheet = sheetObject ? last->getTopoShapeInLocalCoordinates(tool) : TopoShape();
     if (sheetObject) {
-        if (!sidedSheet(tool)) {
+        if (!sidedSheet(tool) && !openSheet(tool, sheet)) {
             throw Base::ValueError("Split: " + notSided(tool));
         }
         if (tool->getDocument() != body->getDocument()) {
@@ -833,7 +1004,6 @@ Body* Split::makeSplit(
         );
     }
     const std::string sub = subs.empty() ? std::string() : subs.front();
-    const TopoShape sheet = sheetObject ? last->getTopoShapeInLocalCoordinates(tool) : TopoShape();
     if (sheetObject && isSheetShape(sheet)) {
         try {
             splitBySheet(
@@ -841,7 +1011,6 @@ Body* Split::makeSplit(
                 last->Shape.getShape(),
                 sheet,
                 0.0,
-                true,
                 label(tool),
                 label(body)
             );
