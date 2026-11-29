@@ -22,6 +22,8 @@
  *                                                                          *
  ***************************************************************************/
 
+#include <atomic>
+
 #include "TopoShapeCache.h"
 
 using namespace Part;
@@ -41,17 +43,12 @@ bool ShapeRelationKey::operator<(const ShapeRelationKey& other) const
 
 TopoShape TopoShapeCache::Ancestry::_getTopoShape(const TopoShape& parent, int index)
 {
-    TopoShape ts;
-
-    if (int(topoShapes.size()) >= index) {
-        ts = topoShapes[index - 1];
-    }
-
-    if (ts.isNull()) {
-        ts = shapes.FindKey(index);
-        ts.initCache();
-        ts._cache->subLocation = ts._Shape.Location();
-    }
+    // Built directly: assigning into a default TopoShape made and dropped two caches (ops#1145).
+    // topoShapes is never filled (the flush below clears it, notes/topo-cache-memo-1145.md 2),
+    // so it is not read.
+    TopoShape ts(shapes.FindKey(index));
+    ts.initCache();
+    ts._cache->subLocation = ts._Shape.Location();
 
     if (ts._Shape.IsEqual(parent._cache->shape)) {
         return parent;
@@ -166,9 +163,21 @@ bool TopoShapeCache::Ancestry::empty() const
     return shapes.IsEmpty();
 }
 
+namespace
+{
+std::atomic<long> cacheConstructions {0};
+}
+
 TopoShapeCache::TopoShapeCache(const TopoDS_Shape& tds)
     : shape(tds.Located(TopLoc_Location()))
-{}
+{
+    cacheConstructions.fetch_add(1, std::memory_order_relaxed);
+}
+
+long TopoShapeCache::constructionCount()
+{
+    return cacheConstructions.load(std::memory_order_relaxed);
+}
 
 void TopoShapeCache::insertRelation(const ShapeRelationKey& key, const QVector<Data::MappedElement>& value)
 {

@@ -576,7 +576,8 @@ names it.
 | `fix/i1152-revolve-profile-join` | fix | ops#1152 | - | open | `0290bef5e9` (fork PR 578), 2026-11-29 | drop if upstream joins a profile's edges on one curve before the revolution |
 | `fix/i1116-gap-bound` | fix | ops#1116 | - | open | `62b56986d6` (fork PR 577), 2026-11-29 | never (fork fix): the gap close of ops#1041 closes honest gaps beside slanted neighbours and on concave faces, and stops where the slab would chop a flare or refill a cut |
 | `fix/i1160-open-sheet-split` | fix | ops#1160 | - | open | `612e033188` (fork PR 580), 2026-11-29 | drop if upstream splits a part by an open sheet and keeps each body's piece |
-| `fix/i1091-loft-reseam` | fix | ops#1091 | - | open | (fork PR 581) | never (fork fix): a loft between two circles is one side face wherever their seams start, as Onshape's |
+| `fix/i1091-loft-reseam` | fix | ops#1091 | - | open | `9a9eec90b2` (fork PR 581), 2026-11-29 | never (fork fix): a loft between two circles is one side face wherever their seams start, as Onshape's |
+| `fix/i1145-topo-cache-copies` | fix | ops#1145 | - | open | (fork PR 582) | never (fork speed-up): copying a TopoShape and fetching a sub-shape build no throwaway caches; results unchanged |
 
 ## Fork-only commits in carried topics
 

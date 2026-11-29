@@ -463,7 +463,10 @@ TopoDS_Shape TopoShape::located(const TopoDS_Shape& tds, const gp_Trsf& transfer
 void TopoShape::operator=(const TopoShape& sh)
 {
     if (this != &sh) {
-        this->setShape(sh._Shape, true);
+        // Drop the old map and take the shape without setShape(), which built a cache for the old
+        // and one for the new shape that the next lines dropped (ops#1145): only the map is reset.
+        Data::ComplexGeoData::resetElementMap();
+        this->_Shape = sh.getShape();
         this->Tag = sh.Tag;
         this->Hasher = sh.Hasher;
         this->_cache = sh._cache;

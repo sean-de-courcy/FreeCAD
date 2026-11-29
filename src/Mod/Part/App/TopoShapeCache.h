@@ -144,6 +144,9 @@ public:
     std::array<Ancestry, TopAbs_SHAPE + 1> shapeAncestryCache;
 
     std::map<ShapeRelationKey, QVector<Data::MappedElement>> relations;
+
+    /// How many caches have been constructed in this process (for tests of the copy paths, ops#1145).
+    static long constructionCount();
 };
 
 }  // namespace Part

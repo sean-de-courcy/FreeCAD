@@ -12,6 +12,9 @@
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <TopoDS_Edge.hxx>
+#include <TopExp_Explorer.hxx>
+#include <Mod/Part/App/TopoShapeOpCode.h>
+#include "PartTestHelpers.h"
 
 // NOLINTBEGIN(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
 
@@ -287,6 +290,135 @@ TEST_F(TopoShapeCacheTest, FindAncestor)
 
     // Assert
     EXPECT_FALSE(ancestorResultCompound.IsNull());
+}
+
+// The copy and sub-shape paths build no throwaway caches, and name sub-shapes as before (ops#1145,
+// notes/topo-cache-memo-1145.md 3 and 6).
+namespace
+{
+Part::TopoShape namedFusedCubes()
+{
+    auto [cube1, cube2] = PartTestHelpers::CreateTwoTopoShapeCubes();
+    Part::TopoShape fused(10L);
+    fused.makeElementBoolean(Part::OpCodes::Fuse, {cube1, cube2});
+    return fused;
+}
+
+// Each sub-shape's own names are the parent's names of the same elements.
+testing::AssertionResult namedAsInParent(const Part::TopoShape& parent, const Part::TopoShape& sub)
+{
+    for (const char* type : {"Edge", "Vertex"}) {
+        auto shapeType = Part::TopoShape::shapeType(type);
+        int count = int(sub.countSubShapes(shapeType));
+        for (int i = 1; i <= count; ++i) {
+            int inParent = parent.findShape(sub.getSubShape(shapeType, i));
+            if (inParent <= 0) {
+                return testing::AssertionFailure() << type << i << " not found in the parent";
+            }
+            auto mine = sub.getMappedName(Data::IndexedName(type, i));
+            auto theirs = parent.getMappedName(Data::IndexedName(type, inParent));
+            if (mine != theirs) {
+                return testing::AssertionFailure() << type << i << ": " << mine.toString() << " vs "
+                                                   << type << inParent << ": " << theirs.toString();
+            }
+        }
+    }
+    return testing::AssertionSuccess();
+}
+}  // namespace
+
+TEST_F(TopoShapeCacheTest, copyBuildsNoCache)
+{
+    // Arrange
+    auto named = namedFusedCubes();
+    ASSERT_GT(named.getElementMapSize(), 0);
+    Part::TopoShape unnamed(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape());
+    named.initCache();
+    unnamed.initCache();
+    Part::TopoShape target(BRepPrimAPI_MakeBox(4.0, 5.0, 6.0).Shape(), 7L);
+    target.initCache();
+    auto before = Part::TopoShapeCache::constructionCount();
+
+    // Act
+    Part::TopoShape copyNamed(named);
+    Part::TopoShape copyUnnamed(unnamed);
+    target = named;
+
+    // Assert
+    EXPECT_EQ(Part::TopoShapeCache::constructionCount(), before);
+    for (const auto* copy : {&copyNamed, &target}) {
+        EXPECT_TRUE(copy->getShape().IsEqual(named.getShape()));
+        EXPECT_EQ(copy->Tag, named.Tag);
+        EXPECT_EQ(copy->Hasher, named.Hasher);
+        EXPECT_EQ(copy->getElementMapSize(false), named.getElementMapSize(false));
+        EXPECT_TRUE(PartTestHelpers::sameNamesPerElement(*copy, named));
+        EXPECT_EQ(copy->getHistoryAlgorithm(), named.getHistoryAlgorithm());
+        EXPECT_EQ(copy->getInternNames(), named.getInternNames());
+    }
+    EXPECT_EQ(copyUnnamed.getElementMapSize(false), 0);
+}
+
+TEST_F(TopoShapeCacheTest, copyOfCachelessSourceKeepsOneCache)
+{
+    // Arrange
+    Part::TopoShape bare(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape());
+    auto before = Part::TopoShapeCache::constructionCount();
+
+    // Act
+    Part::TopoShape copy(bare);
+
+    // Assert
+    EXPECT_EQ(Part::TopoShapeCache::constructionCount(), before + 1);
+}
+
+TEST_F(TopoShapeCacheTest, subShapesBuildOneCacheEach)
+{
+    // Arrange
+    auto named = namedFusedCubes();
+    int edges = int(named.countSubShapes(TopAbs_EDGE));
+    ASSERT_GT(edges, 1);
+    auto before = Part::TopoShapeCache::constructionCount();
+
+    // Act
+    auto subs = named.getSubTopoShapes(TopAbs_EDGE);
+
+    // Assert
+    EXPECT_EQ(int(subs.size()), edges);
+    EXPECT_LE(Part::TopoShapeCache::constructionCount() - before, edges);
+}
+
+TEST_F(TopoShapeCacheTest, subShapeNamesUnchanged)
+{
+    // Arrange
+    auto named = namedFusedCubes();
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(3.0, 4.0, 5.0));
+    Part::TopoShape moved = named.located(TopLoc_Location(move));
+    Part::TopoShape unnamed(BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape());
+
+    // Act and assert: the edges of the shape and of a moved copy, and the edges of a face
+    for (const auto* parent : {&named, &moved}) {
+        ASSERT_GT(parent->getElementMapSize(), 0);
+        for (const auto& edge : parent->getSubTopoShapes(TopAbs_EDGE)) {
+            EXPECT_GT(edge.getElementMapSize(), 0);
+            EXPECT_TRUE(namedAsInParent(*parent, edge));
+        }
+        auto face = parent->getSubTopoShape(TopAbs_FACE, 1);
+        EXPECT_TRUE(namedAsInParent(*parent, face));
+        for (const auto& edge : face.getSubTopoShapes(TopAbs_EDGE)) {
+            EXPECT_TRUE(namedAsInParent(*parent, edge));
+            EXPECT_TRUE(namedAsInParent(face, edge));
+        }
+    }
+    for (const auto& edge : unnamed.getSubTopoShapes(TopAbs_EDGE)) {
+        EXPECT_EQ(edge.getElementMapSize(), 0);
+    }
+    // The faces of a face are the face itself
+    auto face = named.getSubTopoShape(TopAbs_FACE, 1);
+    auto faces = face.getSubTopoShapes(TopAbs_FACE);
+    ASSERT_EQ(faces.size(), 1);
+    EXPECT_TRUE(faces[0].getShape().IsEqual(face.getShape()));
+    EXPECT_TRUE(PartTestHelpers::sameNamesPerElement(faces[0], face));
 }
 
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
