@@ -80,6 +80,7 @@
 #include <ShapeAnalysis_Shell.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeFix_Face.hxx>
+#include <ShapeFix_Wire.hxx>
 #include <Standard_Version.hxx>
 #include <TColgp_Array2OfPnt.hxx>
 #include <TColgp_SequenceOfPnt.hxx>
@@ -102,6 +103,7 @@
 
 #include "MassProperties.h"
 #include "modelRefine.h"
+#include "KernelBudget.h"
 
 
 using namespace ModelRefine;
@@ -506,21 +508,60 @@ TopoDS_Face FaceTypedPlane::buildFace(const FaceVectorType& faces) const
     }
     TopoDS_Face current = faceMaker.Face();
     if (wires.size() > 1) {
-        ShapeFix_Face faceFix(current);
-        faceFix.SetContext(new ShapeBuild_ReShape());
-        for (size_t index(1); index < wires.size(); ++index) {
-            faceFix.Add(wires.at(index));
+        // The face fix's search for self-intersecting wires (ShapeFix_IntersectionTool, under
+        // ShapeFix_Wire's self-intersection mode) costs the square of the face's edges: on a plate
+        // with a thousand pockets, 55 s of each of the two Perform()s below, nine tenths of the
+        // refine (ops#1144). The wires come from the edges of valid faces, which cross nowhere, so
+        // the fix runs without that search first; a face that fails the check then (a wire that
+        // does cross, from a shape that was not valid) is fixed again with it, as before.
+        // ShapeFix_Face::Add() adds the holes to the TShape of the face it was given, so each
+        // attempt starts from its own face of the outer wire alone: the second attempt on the first
+        // one's face would add every hole twice (review pr1144-r1 R1)
+        const auto fixWithHoles = [&](bool selfIntersection) -> TopoDS_Face {
+            TopoDS_Face base = current;
+            if (selfIntersection) {
+                BRepLib_MakeFace baseMaker(wires.at(0), Standard_True);
+                if (baseMaker.Error() != BRepLib_FaceDone) {
+                    return {};
+                }
+                base = baseMaker.Face();
+            }
+            ShapeFix_Face faceFix(base);
+            faceFix.SetContext(new ShapeBuild_ReShape());
+            if (!selfIntersection) {
+                faceFix.FixWireTool()->FixSelfIntersectionMode() = 0;
+            }
+            for (size_t index(1); index < wires.size(); ++index) {
+                faceFix.Add(wires.at(index));
+            }
+            faceFix.Perform();
+            if (faceFix.Status(ShapeExtend_FAIL)) {
+                return {};
+            }
+            faceFix.FixOrientation();
+            faceFix.Perform();
+            if (faceFix.Status(ShapeExtend_FAIL)) {
+                return {};
+            }
+            return faceFix.Face();
+        };
+        TopoDS_Face fixed;
+        try {
+            fixed = fixWithHoles(false);
+            if (!fixed.IsNull() && !Part::KernelBudget::checkValid(fixed)) {
+                fixed.Nullify();
+            }
         }
-        faceFix.Perform();
-        if (faceFix.Status(ShapeExtend_FAIL)) {
+        catch (Standard_Failure&) {
+            fixed.Nullify();
+        }
+        if (fixed.IsNull()) {
+            fixed = fixWithHoles(true);
+        }
+        if (fixed.IsNull()) {
             return {};
         }
-        faceFix.FixOrientation();
-        faceFix.Perform();
-        if (faceFix.Status(ShapeExtend_FAIL)) {
-            return {};
-        }
-        current = faceFix.Face();
+        current = fixed;
     }
 
     return current;
