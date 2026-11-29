@@ -178,6 +178,11 @@ public:
 
     static const char* StartTypesEnums[];
 
+    /// Whether `profile` comes within Precision::Confusion() of `face`. Shapes whose bounding boxes
+    /// lie further apart than that don't, and are not measured: a distance search against a face
+    /// with thousands of hole edges takes minutes (ops#1146)
+    static bool touchesFace(const TopoDS_Shape& profile, const TopoDS_Shape& face);
+
 protected:
     /// Set while onDocumentRestored() rewrites deprecated properties, so that the deprecation
     /// notices in onChanged() stay quiet for the migration's own writes.

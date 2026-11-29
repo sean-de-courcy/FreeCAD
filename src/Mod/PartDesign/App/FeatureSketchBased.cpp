@@ -1754,10 +1754,28 @@ void ProfileBased::getUpToFace(
     }
 
     // We must measure from sketchshape, not supportface, here
-    BRepExtrema_DistShapeShape distSS(sketchshape.getShape(), face);
-    if (distSS.Value() < Precision::Confusion()) {
+    if (touchesFace(sketchshape.getShape(), face)) {
         throw Base::ValueError("SketchBased: Up to face: Must not intersect sketch!");
     }
+}
+
+bool ProfileBased::touchesFace(const TopoDS_Shape& profile, const TopoDS_Shape& face)
+{
+    // Each box holds its shape with the shape's tolerances, from the geometry, not a triangulation
+    // (a curved face's triangles can lie inside it): boxes further apart than the tolerance are
+    // shapes further apart. A void or open box (an unlimited face) says nothing: measured
+    Bnd_Box profileBox;
+    Bnd_Box faceBox;
+    BRepBndLib::Add(profile, profileBox, false);
+    BRepBndLib::Add(face, faceBox, false);
+    if (!profileBox.IsVoid() && !faceBox.IsVoid() && !profileBox.IsOpen() && !faceBox.IsOpen()) {
+        profileBox.Enlarge(Precision::Confusion());
+        if (profileBox.IsOut(faceBox)) {
+            return false;
+        }
+    }
+    BRepExtrema_DistShapeShape distance(profile, face);
+    return distance.Value() < Precision::Confusion();
 }
 
 void ProfileBased::getUpToFace(

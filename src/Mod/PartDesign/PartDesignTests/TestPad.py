@@ -23,6 +23,7 @@
 
 import math
 import os
+import time
 import unittest
 
 import FreeCAD
@@ -6941,3 +6942,77 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         self.assertTrue(pad.isValid(), pad.getStatusString())
         self.assertEqual(wallName(pad.Shape), name)
         self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+
+
+class TestUpToFaceManyHoles(unittest.TestCase):
+    """A pad up to a face with many holes (ops#1146 item 1): the profile's distance to the face is
+    not searched when their bounding boxes are apart, and a profile that touches it is still
+    refused. A mesh plate's face of a few thousand holes took minutes per search."""
+
+    R = 100.0  # the annulus's outer radius; the inner one is R - 3
+    GAP = 2.5  # from the sketch plane up to the plate's bottom face
+
+    def setUp(self):
+        self.Doc = FreeCAD.newDocument("PartDesignTestUpToFaceManyHoles")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.Doc.Name)
+
+    def plate(self, bottom, holes=700):
+        """A plate 20 thick whose bottom face, at z = `bottom`, is a disc of radius R + 0.2 with
+        `holes` round holes of radius 1.2 on a grid"""
+        side = int(math.ceil(math.sqrt(holes * 4 / math.pi))) + 2
+        step = 2 * 90.0 / (side - 1)
+        wires = [Part.Wire(Part.makeCircle(self.R + 0.2, FreeCAD.Vector(0, 0, bottom)))]
+        for i in range(side):
+            for j in range(side):
+                x, y = -90 + step * i, -90 + step * j
+                if len(wires) <= holes and math.hypot(x, y) < 97:
+                    wires.append(Part.Wire(Part.makeCircle(1.2, FreeCAD.Vector(x, y, bottom))))
+        face = Part.makeFace(wires, "Part::FaceMakerBullseye").Faces[0]
+        self.assertEqual(len(face.Wires), holes + 1)
+        base = self.Doc.addObject("Part::Feature", "Plate")
+        base.Shape = face.extrude(FreeCAD.Vector(0, 0, 20))
+        return base
+
+    def pad(self, base, bottom):
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        sketch = body.newObject("Sketcher::SketchObject", "Annulus")
+        sketch.AttachmentSupport = [(self.Doc.getObject("XY_Plane"), "")]
+        sketch.MapMode = "FlatFace"
+        for r in (self.R, self.R - 3):
+            sketch.addGeometry(Part.Circle(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), r), False)
+        self.Doc.recompute()
+        shape = body.BaseFeature.Shape
+        index = next(
+            i
+            for i, f in enumerate(shape.Faces)
+            if f.Surface.__class__.__name__ == "Plane"
+            and abs(f.BoundBox.ZMax - bottom) < 1e-9
+            and len(f.Wires) > 1
+        )
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = sketch
+        pad.Type = "UpToFace"
+        pad.UpToFace = (body.BaseFeature, ["Face%d" % (index + 1)])
+        return pad
+
+    def testApartIsNotSearched(self):
+        """The plate 2.5 above the sketch: the pad reaches it, the annulus's prism, quickly (two
+        distance searches of about 10 s each before ops#1146)"""
+        pad = self.pad(self.plate(self.GAP), self.GAP)
+        start = time.time()
+        self.Doc.recompute()
+        elapsed = time.time() - start
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        area = math.pi * (self.R**2 - (self.R - 3) ** 2)
+        self.assertAlmostEqual(pad.AddSubShape.Volume, area * self.GAP, delta=area * self.GAP * 1e-6)
+        self.assertLess(elapsed, 6.0)
+
+    def testTouchingIsRefused(self):
+        """The plate's bottom face in the sketch plane: the profile touches the face, and the pad
+        is refused as before"""
+        pad = self.pad(self.plate(0.0, holes=40), 0.0)
+        self.Doc.recompute()
+        self.assertFalse(pad.isValid())
