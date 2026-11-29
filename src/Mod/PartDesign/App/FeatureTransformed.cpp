@@ -66,6 +66,7 @@
 
 #include <array>
 #include <memory>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -2093,6 +2094,10 @@ double gapVolume(const TopoDS_Shape& shape)
 constexpr double gapLimit = 0.008375;      // T_gap, rule 3a
 constexpr double crossOutLimit = 0.0054;   // T_x, rule 3b: a seated edge's reach outside the wall
 constexpr double crossInLimit = 0.015;     // T_in, rule 3b: its reach inside the wall
+// ops#1116 B1: the empty space deeper than g that the fallback lets pass, as a share of area x g
+// (the cut's own noise where the thin slab's far face lies on the wall: 0 on every honest gap measured,
+// C25-C33 and review pr1041-r5fix's rigs, 11-29)
+constexpr double gapResidual = 1e-6;
 
 /// What closeNarrowGaps() did to one copy
 struct GapClosing
@@ -2100,7 +2105,7 @@ struct GapClosing
     bool closed = false;    ///< slabs were added
     bool unsound = false;   ///< a face qualified but no sound slab was made for it (R5a)
     double rigidVolume = 0.0;  ///< the copy's volume before closing
-    double allowance = 0.0;    ///< the closed faces' area x g, summed (step 6's bound)
+    double allowance = 0.0;    ///< per closed face max(area x g, its gap's measured volume), summed (step 6)
 };
 
 /// The part measured against: one classifier per solid and one ray caster
@@ -2393,9 +2398,9 @@ GapVerdict measureGap(const TopoDS_Face& face,
     return GapVerdict::close;
 }
 
-/// \a face's surface re-trimmed to its parameter box widened by the length \a by (turned into
-/// each parameter's units at its centre), within the surface's own bounds
-TopoDS_Face gapWidened(const TopoDS_Face& face, double by)
+/// \a face's parameter box widened by the length \a by (turned into each parameter's units at its
+/// centre), within the surface's own bounds: gapWidened()'s box
+void gapWidenedBox(const TopoDS_Face& face, double by, double& a, double& b, double& cc, double& d)
 {
     double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
@@ -2406,10 +2411,10 @@ TopoDS_Face gapWidened(const TopoDS_Face& face, double by)
     const gp_Pnt c = surface.Value(uc, vc);
     const double lu = surface.Value(uc + eps * (u1 - u0), vc).Distance(c) / (eps * (u1 - u0));
     const double lv = surface.Value(uc, vc + eps * (v1 - v0)).Distance(c) / (eps * (v1 - v0));
-    double a = u0 - by / std::max(lu, 1e-12);
-    double b = u1 + by / std::max(lu, 1e-12);
-    double cc = v0 - by / std::max(lv, 1e-12);
-    double d = v1 + by / std::max(lv, 1e-12);
+    a = u0 - by / std::max(lu, 1e-12);
+    b = u1 + by / std::max(lu, 1e-12);
+    cc = v0 - by / std::max(lv, 1e-12);
+    d = v1 + by / std::max(lv, 1e-12);
     const Handle(Geom_Surface) geom = BRep_Tool::Surface(face);
     double ua = 0.0, ub = 0.0, va = 0.0, vb = 0.0;
     geom->Bounds(ua, ub, va, vb);
@@ -2433,11 +2438,120 @@ TopoDS_Face gapWidened(const TopoDS_Face& face, double by)
         cc = std::max(cc, va);
         d = std::min(d, vb);
     }
+}
+
+/// \a face's surface re-trimmed to gapWidenedBox()
+TopoDS_Face gapWidened(const TopoDS_Face& face, double by)
+{
+    double a = 0.0, b = 0.0, cc = 0.0, d = 0.0;
+    gapWidenedBox(face, by, a, b, cc, d);
+    const Handle(Geom_Surface) geom = BRep_Tool::Surface(face);
     BRepBuilderAPI_MakeFace maker(geom, a, b, cc, d, Precision::Confusion());
     if (!maker.IsDone()) {
         return {};
     }
     return maker.Face();
+}
+
+/// ops#1116 B2 (notes/gap-close-bound-1116.md 2): at each sample along \a face's edges that is
+/// outside the part, a neighbour under 90 deg to the face (c = n . its outward normal < 0) makes the
+/// gap flare g x (-c) / sqrt(1 - c^2) past the edge. The flare must fit in three quarters of the
+/// widening the slab of \a depth actually has there (none where the widening is clamped at the
+/// surface's own end); else the slab would chop it
+bool gapFlareFits(const TopoDS_Face& face, const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+                  GapProbe& part, double g, double depth)
+{
+    double a = 0.0, b = 0.0, cc = 0.0, d = 0.0;
+    gapWidenedBox(face, 4.0 * depth, a, b, cc, d);
+    const Handle(Geom_Surface) geom = BRep_Tool::Surface(face);
+    // whether the parameter \a x lies in [lo, hi], a periodic parameter shifted into it
+    const auto within = [](double x, double lo, double hi, bool periodic, double period) {
+        constexpr double slack = 1e-12;
+        if (periodic) {
+            if (hi - lo >= period - slack) {
+                return true;
+            }
+            x = lo + std::fmod(std::fmod(x - lo, period) + period, period);
+        }
+        return x >= lo - slack && x <= hi + slack;
+    };
+    BRepAdaptor_Surface surface(face);
+    std::vector<TopoDS_Edge> edges;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (std::ranges::any_of(edges, [&](const TopoDS_Edge& e) { return e.IsSame(edge); })) {
+            continue;
+        }
+        edges.push_back(edge);
+        const auto others = gapNeighbours(edgeFaces, edge, face);
+        if (others.empty()) {
+            continue;
+        }
+        const TopoDS_Face& other = others.front();
+        const Handle(Geom_Surface) otherSurface = BRep_Tool::Surface(other);
+        const double otherSign = other.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0;
+        for (const gp_Pnt2d& uv : gapEdgeSamples(face, edge, surface)) {
+            gp_Pnt p;
+            gp_Dir n;
+            if (!gapPointNormal(surface, uv.X(), uv.Y(), p, n) || part.state(p, n) != TopAbs_OUT) {
+                continue;
+            }
+            GeomAPI_ProjectPointOnSurf onOther(p, otherSurface);
+            if (onOther.NbPoints() == 0) {
+                return false;
+            }
+            double ou = 0.0, ov = 0.0;
+            onOther.LowerDistanceParameters(ou, ov);
+            GeomLProp_SLProps props(otherSurface, ou, ov, 1, Precision::Confusion());
+            if (!props.IsNormalDefined()) {
+                return false;
+            }
+            const gp_Vec m = gp_Vec(props.Normal()) * otherSign;
+            const double c = gp_Vec(n).Dot(m);
+            if (c >= 0.0) {
+                continue;
+            }
+            // the flare runs across the edge along the neighbour's normal in the face's tangent plane
+            const gp_Vec across = m - gp_Vec(n) * c;
+            const double sine = across.Magnitude();
+            if (sine < 1e-9) {
+                return false;
+            }
+            const double reach = g * -c / sine / 0.75;
+            gp_Pnt q;
+            gp_Vec du, dv;
+            surface.D1(uv.X(), uv.Y(), q, du, dv);
+            // across / sine = alpha du + beta dv, in the least-squares sense
+            const gp_Vec t = across / sine;
+            const double guu = du.Dot(du), guv = du.Dot(dv), gvv = dv.Dot(dv);
+            const double det = guu * gvv - guv * guv;
+            if (std::abs(det) < 1e-24) {
+                return false;
+            }
+            const double tu = t.Dot(du), tv = t.Dot(dv);
+            const double alpha = (gvv * tu - guv * tv) / det;
+            const double beta = (guu * tv - guv * tu) / det;
+            if (!within(uv.X() + alpha * reach, a, b, geom->IsUPeriodic(),
+                        geom->IsUPeriodic() ? geom->UPeriod() : 0.0)
+                || !within(uv.Y() + beta * reach, cc, d, geom->IsVPeriodic(),
+                           geom->IsVPeriodic() ? geom->VPeriod() : 0.0)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// ops#1116 B3: on the instance-by-instance path, inside \a slab the part \a now lacks nothing the
+/// measured \a part has (an earlier original that cut there, a sibling Pocket, is never refilled)
+bool gapKeepsCuts(const TopoDS_Shape& slab, const TopoDS_Shape& now, const TopoDS_Shape& part)
+{
+    FCBRepAlgoAPI_Cut empty(slab, now);
+    if (!empty.IsDone()) {
+        return false;
+    }
+    FCBRepAlgoAPI_Common refilled(empty.Shape(), part);
+    return refilled.IsDone() && !TopExp_Explorer(refilled.Shape(), TopAbs_SOLID).More();
 }
 
 int gapSolids(const TopoDS_Shape& shape)
@@ -2495,9 +2609,12 @@ TopoDS_Shape gapThickened(const TopoDS_Face& widened, double signedDepth)
     return made;
 }
 
+/// ops#1116: \a thickness, when set, makes the slab that thick instead of \a depth (the widening
+/// and the neighbours' cuts stay those of \a depth): B1's slab_g
 TopoDS_Shape gapSlab(const TopoDS_Face& face,
                      const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
-                     double depth)
+                     double depth,
+                     double thickness = 0.0)
 {
     const TopoDS_Face widened = gapWidened(face, 4.0 * depth);
     if (widened.IsNull()) {
@@ -2506,7 +2623,7 @@ TopoDS_Shape gapSlab(const TopoDS_Face& face,
     // The widened face is the face's own surface, oriented forward: the outward side is the
     // surface's normal unless the face is reversed
     const double sign = face.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0;
-    TopoDS_Shape slab = gapThickened(widened, sign * depth);
+    TopoDS_Shape slab = gapThickened(widened, sign * (thickness > 0.0 ? thickness : depth));
     if (slab.IsNull()) {
         return {};
     }
@@ -2581,10 +2698,13 @@ TopoDS_Shape gapSlab(const TopoDS_Face& face,
 }
 
 /// Section 4 step 4: the slab's face on \a face's surface is \a face in area; its farFaces face lies
-/// wholly inside the part; the slab less the part holds no more than the face's area x g
-bool gapSlabSound(const TopoDS_Shape& slab, const TopoDS_Face& face, const TopoDS_Shape& part,
-                  double g, double depth)
+/// wholly inside the part; the slab less the part (E) holds no more than the face's area x g, or
+/// (ops#1116 B1) no empty space deeper than g. \a empty is E's volume
+bool gapSlabSound(const TopoDS_Shape& slab, const TopoDS_Face& face,
+                  const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces, const TopoDS_Shape& part,
+                  double g, double depth, double& empty)
 {
+    empty = 0.0;
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
     const double sign = face.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0;
     double nearArea = 0.0;
@@ -2625,8 +2745,26 @@ bool gapSlabSound(const TopoDS_Shape& slab, const TopoDS_Face& face, const TopoD
         return false;
     }
     FCBRepAlgoAPI_Cut rest(slab, part);
-    if (!rest.IsDone() || gapVolume(rest.Shape()) > faceArea * g + 1e-9) {
+    if (!rest.IsDone()) {
         return false;
+    }
+    empty = gapVolume(rest.Shape());
+    if (empty > faceArea * g + 1e-9) {
+        // ops#1116 B1 (notes/gap-close-bound-1116.md 2): the slab ends on the neighbours' surfaces,
+        // so beside a neighbour under 90 deg, or on a concave face, an honest gap holds more than
+        // area x g. Then E must lie within the same slab made g thick: no empty space deeper than g
+        const TopoDS_Shape thin = gapSlab(face, edgeFaces, depth, g);
+        if (thin.IsNull()) {
+            return false;
+        }
+        FCBRepAlgoAPI_Cut deeper(rest.Shape(), thin);
+        if (!deeper.IsDone()) {
+            return false;
+        }
+        const double residual = gapVolume(deeper.Shape());
+        if (residual > std::max(1e-9, gapResidual * faceArea * g)) {
+            return false;
+        }
     }
     // Only the gap is closed (reviews pr1041-r1 T1, a slot in the wall between the samples;
     // pr1041-r2 T1 and pr1041-r3 T1/T2, voids behind a skin of the wall, beyond and within T_gap).
@@ -2697,14 +2835,21 @@ Part::TopoShape closeNarrowGaps(const Part::TopoShape& copy, const Part::TopoSha
         }
         const double depth = g + margin;
         TopoDS_Shape slab;
+        double empty = 0.0;
         try {
-            slab = gapSlab(face, edgeFaces, depth);
+            // ops#1116 B2: a flare the slab can't hold is refused before the slab is made
+            if (gapFlareFits(face, edgeFaces, probe, g, depth)) {
+                slab = gapSlab(face, edgeFaces, depth);
+            }
             // review pr1041-r4 T2: on the instance-by-instance path the part has moved on (an
             // earlier original of this instance, a pocket, may have cut where the slab goes): the
-            // slab must be sound against that part too
-            if (slab.IsNull() || !gapSlabSound(slab, face, part.getShape(), g, depth)
-                || (now && !now->isNull() && !now->getShape().IsSame(part.getShape())
-                    && !gapSlabSound(slab, face, now->getShape(), g, depth))) {
+            // slab must be sound against that part too, and (ops#1116 B3) refill nothing it cut
+            const bool moved = now && !now->isNull() && !now->getShape().IsSame(part.getShape());
+            double emptyNow = 0.0;
+            if (slab.IsNull() || !gapSlabSound(slab, face, edgeFaces, part.getShape(), g, depth, empty)
+                || (moved
+                    && (!gapSlabSound(slab, face, edgeFaces, now->getShape(), g, depth, emptyNow)
+                        || !gapKeepsCuts(slab, now->getShape(), part.getShape())))) {
                 slab.Nullify();
             }
         }
@@ -2716,7 +2861,8 @@ Part::TopoShape closeNarrowGaps(const Part::TopoShape& copy, const Part::TopoSha
             continue;
         }
         sources.emplace_back(slab);
-        allowance += gapArea(face) * g;
+        // ops#1116 B4: the gap's measured empty space where it holds more than area x g
+        allowance += std::max(gapArea(face) * g, empty);
     }
     if (sources.size() == 1) {
         return copy;

@@ -828,6 +828,258 @@ class PatternGapCloseCases:
         self.assertFalse(shape.isInside(V(10.003, 5.15, 2.5), 1e-7, True))
         self.assertTrue(shape.isInside(V(9.997, 3.5, 2.5), 1e-7, True))
 
+    # -- ops#1116: the slab's volume bound (notes/gap-close-bound-1116.md) -------------------------------------------
+
+    def renew(self):
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("PartDesignTestPatternRules")
+
+    def gapRow(self, gap, slant=0.0, concave=False, scale=1.0, clearPocket=False):
+        """slotRow's plate, a copy (LinearPattern of 2, length 6, Reapply on) whose +x face stands a constant `gap` off
+        the wall, every length but the gap times `scale`. Flat: the face on x = 10 - gap, y 2 .. 4, z 2 .. 3, its +y
+        side face running back `slant` over its 2 or so (under 90 deg to the face). Concave: the face a cylinder of
+        radius 5 + gap around the wall's convex cylinder of radius 5 about (15, 3). `clearPocket`: a Pocket through
+        the plate clear of the copy, ahead of the Pad among the originals (the instance-by-instance path)"""
+        s = scale
+
+        def seg(a, b):
+            return Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0))
+
+        def poly(points):
+            return [seg(a, b) for a, b in zip(points, points[1:] + points[:1])]
+
+        length = 6.0 * s
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        sk = planeSketch(body, "PlateSketch")
+        sk.addGeometry(poly([(0, 0), (20 * s, 0), (20 * s, 6 * s), (0, 6 * s)]), False)
+        plate = body.newObject("PartDesign::Pad", "Plate")
+        plate.Profile = sk
+        plate.Length = 2 * s
+        sk = planeSketch(body, "WallSketch", 2 * s)
+        if concave:
+            beta = math.asin(2.0 / 5.0)
+            x = 15 * s - 5 * s * math.cos(beta)
+            arc = Part.ArcOfCircle(Part.Circle(V(15 * s, 3 * s, 0), V(0, 0, 1), 5 * s), math.pi - beta, math.pi + beta)
+            sk.addGeometry([arc, seg((x, s), (12 * s, s)), seg((12 * s, s), (12 * s, 5 * s)),
+                            seg((12 * s, 5 * s), (x, 5 * s))], False)
+        else:
+            sk.addGeometry(poly([(10 * s, s), (12 * s, s), (12 * s, 5 * s), (10 * s, 5 * s)]), False)
+        wall = body.newObject("PartDesign::Pad", "Wall")
+        wall.Profile = sk
+        wall.Length = 4 * s
+        originals = []
+        if clearPocket:
+            sk = planeSketch(body, "CutSketch", 2 * s)
+            sk.addGeometry(poly([(4 * s, 0.3 * s), (4.5 * s, 0.3 * s), (4.5 * s, 0.8 * s), (4 * s, 0.8 * s)]), False)
+            cut = body.newObject("PartDesign::Pocket", "Cut")
+            cut.Profile = sk
+            cut.Length = s
+            originals.append(cut)
+        sk = planeSketch(body, "SeedSketch", 2 * s)
+        if concave:
+            r = 5 * s + gap
+            alpha = math.asin(s / r)
+            x = 15 * s - length - r * math.cos(alpha)
+            arc = Part.ArcOfCircle(Part.Circle(V(15 * s - length, 3 * s, 0), V(0, 0, 1), r), math.pi - alpha,
+                                   math.pi + alpha)
+            sk.addGeometry([arc, seg((x, 2 * s), (2 * s, 2 * s)), seg((2 * s, 2 * s), (2 * s, 4 * s)),
+                            seg((2 * s, 4 * s), (x, 4 * s))], False)
+        else:
+            x = 10 * s - gap - length
+            sk.addGeometry(poly([(2 * s, 2 * s), (x, 2 * s), (x, 4 * s), (2 * s, 4 * s - slant * s)]), False)
+        seed = body.newObject("PartDesign::Pad", "Seed")
+        seed.Profile = sk
+        seed.Length = s
+        originals.append(seed)
+        self.doc.recompute()
+        pat = body.newObject("PartDesign::LinearPattern", "Row")
+        pat.Originals = originals
+        pat.Direction = ([o for o in body.Origin.OriginFeatures if o.Role == "X_Axis"][0], [""])
+        pat.Length = length
+        pat.Occurrences = 2
+        pat.Reapply = True
+        pat.Refine = True
+        body.Tip = pat
+        self.doc.recompute()
+        return seed, pat
+
+    @staticmethod
+    def gapRowGain(gap, slant=0.0, concave=False, scale=1.0):
+        """The gap gapRow's copy closes, in closed form: H x (L g + g^2 cot / 2) flat; H x the strip between the
+        circles of radius 5 and 5 + g over |y - 3| <= 1 concave"""
+        s = scale
+        if concave:
+            def strip(radius):
+                return 2 * (s / 2 * math.sqrt(radius * radius - s * s) + radius * radius / 2 * math.asin(s / radius))
+            return s * (strip(5 * s + gap) - strip(5 * s))
+        cot = slant * s / (2 * s - gap)
+        return s * (2 * s * gap + gap * gap * cot / 2)
+
+    def assertGapRowCloses(self, gap, **kw):
+        seed, pat = self.gapRow(gap, **kw)
+        what = f"{gap} {kw}"
+        shape = self.assertBuilds(pat)
+        s = kw.get("scale", 1.0)
+        self.assertTrue(shape.isInside(V(10 * s - gap / 2, 3 * s, 2.5 * s), 1e-7, True), what)
+        if not kw.get("clearPocket"):
+            gain = self.added(shape, seed) - seed.AddSubShape.Volume
+            want = self.gapRowGain(gap, kw.get("slant", 0.0), kw.get("concave", False), s)
+            self.assertAlmostEqual(gain, want, delta=max(2e-4 * s ** 3, 2e-3 * want), msg=what)
+        self.renew()
+
+    def flareRig(self, gap=0.006, angle=90.0, wedge=None, groove=None, undercut=False, cut=None, back=0.3):
+        """Review pr1041-r5fix's rig: a plate, a wall x 30 .. 45, y 1 .. 13, z 2 .. 9, and a copy (LinearPattern of 2,
+        length 20, Reapply on) whose +x face F (x 30 - gap, y 2 .. 12, z 2 .. 6) stands `gap` off the wall (`wedge`
+        (g0, g1): from g0 at y 2 to g1 at y 12). F's +y side at `angle` deg to F, running back `back`.
+        `groove` (y0, y1, deep): a groove in the wall beside F, y 12 + y0 .. 12 + y1. `undercut`: a cavity
+        x 30.001 .. 30.002, y 7 .. 7.65 behind a skin 0.001 thick, open to the gap by a neck y 7.4 .. 7.45 (between
+        the samples: the edges' at y 7.30 and 7.61, the grid's at 7.0; a sample in the neck reads g as the cavity's
+        depth, the filed remainder of notes/gap-close-bound-1116.md 4).
+        `cut` (y0, y1, deep): a Pocket ahead of the Pad whose copy cuts the wall x 30 .. 30 + deep, y0 .. y1"""
+        W, T, y1, height, L1 = 30.0, 15.0, 12.0, 4.0, 20.0
+        body = models.body(self.doc)
+        models.pad(body, models.sketch(self.doc, "PlateSketch", models.rectangle(0, 0, W + T + 1, 14), body), 2,
+                   "Plate")
+        if groove:
+            y0, ya, deep = groove
+            wall = models.polygon([(W, 1), (W + T, 1), (W + T, y1 + 1), (W, y1 + 1), (W, y1 + ya), (W + deep, y1 + ya),
+                                   (W + deep, y1 + y0), (W, y1 + y0)])
+        elif undercut:
+            wall = models.polygon([(W, 1), (W + T, 1), (W + T, y1 + 1), (W, y1 + 1), (W, 7.45), (W + 0.001, 7.45),
+                                   (W + 0.001, 7.65), (W + 0.002, 7.65), (W + 0.002, 7.0), (W + 0.001, 7.0),
+                                   (W + 0.001, 7.4), (W, 7.4)])
+        else:
+            wall = models.rectangle(W, 1, W + T, y1 + 1)
+        models.pad(body, models.sketch(self.doc, "WallSketch", wall, body, z=2), height + 3, "Wall")
+        originals = []
+        if cut:
+            x = W - L1
+            sk = models.sketch(self.doc, "CutSketch", models.rectangle(x, cut[0], x + cut[2], cut[1]), body,
+                               z=height + 5)
+            originals.append(models.pocket(body, sk, height + 3.5, "Cut"))
+        g0, g1 = wedge or (gap, gap)
+        x0, x1 = W - g0 - L1, W - g1 - L1
+        if angle >= 90.0:
+            seedProfile = models.polygon([(2, 2), (x0, 2), (x1, y1), (2, y1)])
+        else:
+            drop = back / math.tan(math.radians(angle))
+            seedProfile = models.polygon([(2, 2), (x0, 2), (x1, y1), (x1 - back, y1 - drop), (2, y1 - drop)])
+        seed = models.pad(body, models.sketch(self.doc, "SeedSketch", seedProfile, body, z=2), height, "Seed")
+        originals.append(seed)
+        self.doc.recompute()
+        pat = body.newObject("PartDesign::LinearPattern", "Row")
+        pat.Originals = originals
+        pat.Direction = (models.originFeature(body, "X_Axis"), [""])
+        pat.Length = L1
+        pat.Occurrences = 2
+        pat.Reapply = True
+        pat.Refine = True
+        body.Tip = pat
+        self.doc.recompute()
+        return seed, pat
+
+    def testC25ConstantGapSlantedNeighbourCloses(self):
+        """Review pr1041-r5 L1, ops#1116 B1: a face a constant 0.006 off the wall, its +y side face at about 83 and
+        89.9 deg to it: the slab, bounded by that side's plane, holds more than the face's area x g, and none of it
+        lies deeper than g: the gap is closed, the flare beside the face included. Control: the side square"""
+        for slant in (0.25, 0.0025, 0.0):
+            self.assertGapRowCloses(0.006, slant=slant)
+
+    def testC26ConcaveFaceAroundConvexWallCloses(self):
+        """Review pr1041-r5 L1, ops#1116 B1: a concave cylindrical face 0.006 and 0.002 around a convex wall of radius
+        5: the gap, the strip between the two circles, is closed"""
+        for gap in (0.006, 0.002):
+            self.assertGapRowCloses(gap, concave=True)
+
+    def testC27FlareClosesGrooveAndCavityStay(self):
+        """ops#1116 B1, B2: the side at 20 and at 10 deg to F (the flare 2.75 and 5.7 x g past F's edge, within the
+        slab's widening) closes with its flare. With a groove in the wall beside F under the flare (deeper than g),
+        or a cavity behind a skin joined to the gap by a neck, the pattern stops with the error"""
+        g = 0.006
+        for angle in (20.0, 10.0):
+            seed, pat = self.flareRig(g, angle)
+            shape = self.assertBuilds(pat)
+            self.assertTrue(shape.isInside(V(30 - g / 2, 7, 3.48), 1e-7, True), angle)
+            flare = g / math.tan(math.radians(angle))
+            self.assertTrue(shape.isInside(V(30 - g / 4, 12 + flare / 4, 3.48), 1e-7, True), angle)
+            gain = self.added(shape, seed) - seed.AddSubShape.Volume
+            self.assertAlmostEqual(gain, 4 * (10 * g + g * flare / 2), delta=1e-5, msg=angle)
+            self.renew()
+        seed, pat = self.flareRig(g, 20.0, groove=(0.008, 0.04, 0.002))
+        self.assertCantClose(pat, "groove")
+        self.renew()
+        seed, pat = self.flareRig(g, 90.0, undercut=True)
+        self.assertCantClose(pat, "undercut")
+
+    def testC28SiblingPocketShallowNotRefilled(self):
+        """ops#1116 B3: a sibling Pocket's copy cuts 0.002 into the wall in front of F, on a constant gap and at the
+        narrow end of a wedge 0.0005 to 0.008 (its empty space under area x g): the pattern stops with the error,
+        never refills the cut. Control: the cut clear of F closes and stays cut"""
+        for wedge in (None, (0.0005, 0.008)):
+            seed, pat = self.flareRig(wedge=wedge, cut=(1.5, 7.5, 0.002))
+            self.assertCantClose(pat, wedge)
+            self.renew()
+        seed, pat = self.flareRig(cut=(12.3, 12.7, 0.002))
+        shape = self.assertBuilds(pat)
+        self.assertTrue(shape.isInside(V(30 - 0.003, 7, 3.48), 1e-7, True))
+        self.assertFalse(shape.isInside(V(30.001, 12.5, 3.48), 1e-7, True))
+
+    def testC29FlarePastTheWideningStops(self):
+        """ops#1116 B2: the side at 5 deg to F, its flare (11.4 x g) past three quarters of the slab's widening: the
+        error, on a constant gap and on the wedge, where the slab would close it chopped at its edge"""
+        for wedge in (None, (0.0005, 0.008)):
+            seed, pat = self.flareRig(angle=5.0, wedge=wedge)
+            self.assertCantClose(pat, wedge)
+            self.renew()
+
+    def testC30InstancePathSizesAndThinGap(self):
+        """ops#1116: C25 and C26 on the instance-by-instance path (a clear Pocket ahead of the Pad); C25 at size 600;
+        C25 and C26 at 3000; C25 at g 0.0005. At 4000 the automatic fuzzy value (about 4.4e-3) nears g and the
+        slab's cut by the part keeps the whole slab: the error, as on integration (filed, notes/gap-close-bound-1116.md 3)"""
+        self.assertGapRowCloses(0.006, slant=0.25, clearPocket=True)
+        self.assertGapRowCloses(0.006, concave=True, clearPocket=True)
+        self.assertGapRowCloses(0.006, slant=0.25, scale=30.0)
+        self.assertGapRowCloses(0.006, concave=True, scale=30.0)
+        self.assertGapRowCloses(0.006, slant=0.25, scale=150.0)
+        self.assertGapRowCloses(0.006, concave=True, scale=150.0)
+        self.assertGapRowCloses(0.0005, slant=0.25)
+
+    def testC32ConcentricLensCloses(self):
+        """ops#1116 B1 on a ridge-size curved face: model G made concentric (the post r 12 on the pattern's axis, the
+        ridge's flat side an arc of r 12.004 about it), its lens ends at about 86 deg to the flat side: the copy at
+        180 deg closes its gap"""
+        g = 0.004
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        sk0, _ = flange(body)
+        sk1 = planeSketch(body, "PostSketch", FL_H)
+        sk1.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 12))
+        post = body.newObject("PartDesign::Pad", "Post")
+        post.Profile = sk1
+        post.Length = 3
+        self.doc.recompute()
+        big = Part.Circle(V(0, 0, 0), V(0, 0, 1), 12 + g)
+        small = Part.Circle(V(12 + g - 0.03, 0, 0), V(0, 0, 1), 1)
+        sk2 = lensSketch(body, "RidgeSketch", small, big, z=FL_H)
+        ridge = body.newObject("PartDesign::Pad", "Ridge")
+        ridge.Profile = sk2
+        ridge.Length = 0.25
+        self.doc.recompute()
+        pat = body.newObject("PartDesign::PolarPattern", "Ring")
+        pat.Originals = [ridge]
+        pat.Axis = (sk0, ["N_Axis"])
+        pat.Angle = 360
+        pat.Occurrences = 2
+        pat.Reapply = True
+        body.Tip = pat
+        self.doc.recompute()
+        shape = self.assertBuilds(pat)
+        self.assertTrue(shape.isInside(V(-(12 + g / 2), 0, FL_H + 0.125), 1e-7, True))
+
+    def testC33SmallPartCloses(self):
+        """ops#1116 B4: C25 on a part under 100 mm^3 (step 6's own slack, 1e-6 of the part, no longer hides the
+        allowance): the flare's empty space over area x g is allowed"""
+        self.assertGapRowCloses(0.006, slant=0.25, scale=0.25)
+
     def testC22VoidBehindSkinAnySize(self):
         """Review pr1041-r3 T1 and T2: a void behind a skin is never filled, however small (8.1e-5, wholly beyond
         T_gap) and however near (behind a skin 0.001 thick, within T_gap of the face): the literal stop, as C21"""
