@@ -113,6 +113,9 @@ QString roleText(const std::string& role)
     if (role == "guess") {
         return TaskReferences::tr("the guess");
     }
+    if (role == "rejoin") {
+        return TaskReferences::tr("joined on one curve");
+    }
     return QString::fromStdString(role);
 }
 

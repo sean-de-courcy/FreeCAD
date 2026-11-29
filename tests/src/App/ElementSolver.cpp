@@ -592,6 +592,109 @@ TEST(NameAncestry, madeFromAnEditedProfile)
     EXPECT_FALSE(NameAncestry::isMadeFromPiecesOf(generated({topSplit, pocketSide}, 10, "CUT", 'E'), rim));
 }
 
+TEST(NameAncestry, overlappingJoinsOfAProfileJoin)
+{
+    // ops#1149 review r2: a piece parted from the join and joined a neighbour on one curve is a
+    // piece of the old join too (isUnjoinedPieceOf())
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    const auto g5 = sketchEdge(5);
+    const auto join = generated({g1, g2}, 5, "PJN", 'E');
+    auto prism = [](const std::string& edge, int tag = 7) {
+        return section({}, {edge}, tag, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto joinedNeighbour = generated({g1, g5}, 5, "PJN", 'E');
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(joinedNeighbour, join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g5, g2}, 5, "PJN", 'E'), join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(joinedNeighbour), prism(join)));
+    //   a split of a piece, joined with a new line
+    const auto split = piece(g1, 9, "CUT", 0, 'E');
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({split, g5}, 5, "PJN", 'E'), join));
+    //   a join of all the pieces and more is the re-join, not a piece
+    const auto join3 = generated({g1, g2, g3}, 5, "PJN", 'E');
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join3, join));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join3, join));
+    //   no old piece in it; another profile; itself
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g3, g5}, 5, "PJN", 'E'), join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, g5}, 6, "PJN", 'E'), join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join, join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(joinedNeighbour, 8), prism(join)));
+}
+
+TEST(NameAncestry, unjoinedPiecesOfAProfileJoin)
+{
+    // ops#1149: sketch edges on one curve joined before the prism; an edit parts them again
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    const auto join = generated({g1, g2}, 5, "PJN", 'E');
+    auto prism = [](const std::string& edge, int tag = 7) {
+        return section({}, {edge}, tag, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto rim = prism(join);
+    const auto cut = [](const std::string& name, int index = 0) {
+        return piece(name, 9, "CUT", index, 'E');
+    };
+
+    //   the join itself, and a rim made from it
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(g1, join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(g2, join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(g1), rim));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(g2), rim));
+    //   three pieces, one parted: the other two joined again are a piece too
+    const auto join3 = generated({g1, g2, g3}, 5, "PJN", 'E');
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(join), prism(join3)));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(g3), prism(join3)));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g1, g3}, 5, "PJN", 'E'), join3));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join3, join));
+    //   a join of one piece with a new edge: a piece too (review r2)
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g1, sketchEdge(4)}, 5, "PJN", 'E'), join3));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, g2}, 6, "PJN", 'E'), join3));
+    //   a split of the joined element: numbered along the join, so no piece; the split rule
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(cut(prism(g1)), cut(rim)));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(g1), cut(rim)));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(cut(g1), cut(join)));
+    EXPECT_TRUE(NameAncestry::isSplitUnjoinedPieceOf(cut(prism(g1)), cut(rim)));
+    EXPECT_TRUE(NameAncestry::isSplitUnjoinedPieceOf(cut(prism(g2), 1), cut(rim)));
+    EXPECT_TRUE(NameAncestry::isSplitUnjoinedPieceOf(prism(g1), cut(rim)));
+    EXPECT_FALSE(NameAncestry::isSplitUnjoinedPieceOf(prism(g1), rim));
+    EXPECT_FALSE(NameAncestry::isSplitUnjoinedPieceOf(cut(prism(g3)), cut(rim)));
+    //   not pieces: itself, another edge, the other way round, another feature or index
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(rim, rim));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join, join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g3, join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(g3), rim));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join, g1));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(rim, prism(g1)));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(g1, 8), rim));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(section({}, {g1}, 7, "XTR", 1, 'E', {"PRJ"}), rim));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(section({}, {g1}, 7, "XTR", 0, 'E', {"GEN"}), rim));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(cut(prism(g1)), rim));
+    //   a first section with two linked names changed, or one
+    const auto face = lowFace({g1, g2});
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, g3}, 9, "CUT", 'E'),
+                                                 generated({join, face}, 9, "CUT", 'E')));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g1, face}, 9, "CUT", 'E'),
+                                                generated({join, face}, 9, "CUT", 'E')));
+    //   no join: one linked name, another maker's op code (MAK is the default maker's), other
+    //   flags, reference IDs, linked names of another element type (an edge made from two faces)
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, generated({g1}, 5, "PJN", 'E')));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, generated({g1, g2}, 5, "MAK", 'E')));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, generated({g1, g2}, 5, "FUS", 'E')));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, section({}, {g1, g2}, 5, "PJN", 0, 'E', {"MOD"})));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, section({}, {g1, g2}, 5, "PJN", 0, 'E', {"GEN", "UPP"})));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, section({"g9"}, {g1, g2}, 5, "PJN", 0, 'E', {"GEN"})));
+    const auto f1 = lowFace({g1});
+    const auto f2 = lowFace({g2});
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(f1, generated({f1, f2}, 5, "PJN", 'E')));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(f1), prism(generated({f1, f2}, 5, "PJN", 'E'))));
+    //   a split piece of the join is isPieceOf()'s, not this rule's
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(cut(join), join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf("", join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(g1, ""));
+}
+
 TEST(NameAncestry, cornerEdgeAfterTheNotchIsNotAPiece)
 {
     // ops#76: the vertical edge at the sketch corner (20, 0) comes from the vertex `g1v2,g2v1`.
@@ -3223,6 +3326,184 @@ TEST(SolveOwner, expandOnePieceIsAnExpansion)
     //   One still breaks on a single piece
     input.entries[0].policy = Data::SolvePolicy::One;
     EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
+}
+
+TEST(SolveOwner, unjoinedPiecesExpandOrBreak)
+{
+    // ops#1149 (ArcRimBent): a chamfer on a pad's rim made from a profile join; the second arc
+    // moved onto another circle, so the pieces' rims are two edges again, beside the chord's
+    const auto join = generated({sketchEdge(1), sketchEdge(2)}, 5, "PJN", 'E');
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.pool["Edge"] = {element("Edge4", {prism(sketchEdge(1))}),
+                          element("Edge7", {prism(sketchEdge(2))}),
+                          element("Edge9", {prism(sketchEdge(3))})};
+    input.entries = {missing(prism(join), "Edge")};
+    input.entries[0].policy = Data::SolvePolicy::Expand;
+
+    auto outcomes = Data::solveOwner(input);
+
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].elements, (std::vector<std::string> {"Edge4", "Edge7"}));
+    EXPECT_EQ(outcomes[0].evidence, "split into 2 pieces, expanded");
+
+    //   One breaks, with both pieces listed, and never guesses one
+    input.entries[0].policy = Data::SolvePolicy::One;
+    input.guess = true;
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].evidence, "split into 2 pieces");
+}
+
+TEST(SolveOwner, unjoinedPiecesOfThreeExpand)
+{
+    // The skeptic's ThreeJoinedOneBent: three pieces joined, the third parted; the first two
+    // are joined again under a join of their own
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.pool["Edge"] = {element("Edge4", {prism(generated({g1, g2}, 5, "PJN", 'E'))}),
+                          element("Edge7", {prism(g3)}),
+                          element("Edge9", {prism(sketchEdge(4))})};
+    input.entries = {missing(prism(generated({g1, g2, g3}, 5, "PJN", 'E')), "Edge")};
+    input.entries[0].policy = Data::SolvePolicy::Expand;
+
+    auto outcomes = Data::solveOwner(input);
+
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].elements, (std::vector<std::string> {"Edge4", "Edge7"}));
+}
+
+TEST(SolveOwner, splitOfAnUnjoinedElementBreaks)
+{
+    // The skeptic's notch: a pocket cut the joined rim, the round was on one stretch, then the
+    // joint was bent. The stretches are numbered along each piece now: every policy breaks.
+    const auto join = generated({sketchEdge(1), sketchEdge(2)}, 5, "PJN", 'E');
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto cut = [](const std::string& name, int index) {
+        return piece(name, 9, "CUT", index, 'E');
+    };
+    SolveInput input;
+    input.pool["Edge"] = {element("Edge2", {cut(prism(sketchEdge(1)), 0)}),
+                          element("Edge4", {cut(prism(sketchEdge(1)), 1)}),
+                          element("Edge7", {prism(sketchEdge(2))})};
+    input.entries = {missing(cut(prism(join), 1), "Edge")};
+    for (auto policy : {Data::SolvePolicy::Expand, Data::SolvePolicy::One}) {
+        input.entries[0].policy = policy;
+        const auto outcomes = Data::solveOwner(input);
+        EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+        EXPECT_EQ(outcomes[0].evidence, "a split of a joined element whose pieces parted");
+    }
+}
+
+TEST(NameAncestry, rejoinOfAProfileJoin)
+{
+    // ops#1165: the mirror of the un-join rule; the old element joined with others on one curve
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    auto prism = [](const std::string& edge, int tag = 7) {
+        return section({}, {edge}, tag, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto join = generated({g1, g2}, 5, "PJN", 'E');
+    //   a Sketcher split of g1 (g1 keeps its id, g2 is new), a corner straightened
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join, g1));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join, g2));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(prism(join), prism(g1)));
+    //   a join joined again with a third piece
+    EXPECT_TRUE(NameAncestry::isRejoinOf(prism(generated({g1, g2, g3}, 5, "PJN", 'E')), prism(join)));
+    //   not: itself, the other way round, another piece, another feature, a split of the old
+    //   one, another maker's op code
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), prism(join)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(g1), prism(join)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), prism(g3)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join, 8), prism(g1)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), piece(prism(g1), 9, "CUT", 0, 'E')));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(generated({g1, g2}, 5, "MAK", 'E'), g1));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(join, ""));
+    EXPECT_FALSE(NameAncestry::isRejoinOf("", g1));
+}
+
+TEST(SolveOwner, rejoinedElementResolvesThoughLonger)
+{
+    // ops#1165 (TestDraftSplitNaming): a chamfer on a pad's rim made from g1; the Sketcher split
+    // g1 into two collinear lines, which the pad joins: the rim is twice as long, one edge
+    const auto g1 = sketchEdge(1);
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.diagonal = 30.0;
+    input.pool["Edge"] = {element("Edge4", {prism(generated({g1, sketchEdge(6)}, 5, "PJN", 'E'))}),
+                          element("Edge9", {prism(sketchEdge(3))})};
+    auto entry = missing(prism(g1), "Edge");
+    entry.fingerprint = fingerprint('E', "Line", 5, Base::Vector3d(2.5, 0, 5), Base::Vector3d(1, 0, 0));
+    input.entries = {entry};
+    measure(input,
+            {{"Edge4", fingerprint('E', "Line", 10, Base::Vector3d(5, 0, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge9", fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+
+    for (auto policy : {Data::SolvePolicy::One, Data::SolvePolicy::Expand}) {
+        input.entries[0].policy = policy;
+        const auto outcomes = Data::solveOwner(input);
+        EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+        EXPECT_EQ(outcomes[0].element, "Edge4") << describe(outcomes[0]);
+    }
+    //   with guesses on, a guess record that keeps the original name (it snaps back when the
+    //   joint is bent again)
+    input.guess = true;
+    {
+        const auto outcomes = Data::solveOwner(input);
+        EXPECT_EQ(outcomes[0].status, SolveStatus::Guessed) << describe(outcomes[0]);
+        EXPECT_EQ(outcomes[0].guessKind, "rejoin");
+        EXPECT_EQ(outcomes[0].element, "Edge4");
+    }
+    input.guess = false;
+
+    //   two joins each holding it (not one curve's): no structural pick, the tiers decide
+    input.pool["Edge"].push_back(
+        element("Edge11", {prism(generated({g1, sketchEdge(7)}, 5, "PJN", 'E'))}));
+    measure(input,
+            {{"Edge4", fingerprint('E', "Line", 10, Base::Vector3d(5, 0, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge9", fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge11", fingerprint('E', "Line", 10, Base::Vector3d(5, 20, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+    input.entries[0].policy = Data::SolvePolicy::One;
+    EXPECT_NE(Data::solveOwner(input)[0].status, SolveStatus::Resolved);
+}
+
+TEST(SolveOwner, twoPiecesRejoinedExpandOnce)
+{
+    // ops#1165 (JoinedRimBentAndBack): a fillet on a rim that was bent, holding both pieces' rims;
+    // the joint is dragged back onto the line: both names fall on the one joined rim
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.diagonal = 30.0;
+    input.pool["Edge"] = {element("Edge4", {prism(generated({g1, g2}, 5, "PJN", 'E'))}),
+                          element("Edge9", {prism(sketchEdge(3))})};
+    input.entries = {missing(prism(g1), "Edge"), missing(prism(g2), "Edge")};
+    for (auto& entry : input.entries) {
+        entry.policy = Data::SolvePolicy::Expand;
+    }
+    const auto outcomes = Data::solveOwner(input);
+    ASSERT_EQ(outcomes.size(), 2u);
+    for (const auto& outcome : outcomes) {
+        EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+        EXPECT_EQ(outcome.element, "Edge4") << describe(outcome);
+    }
 }
 
 TEST(SolveOwner, expandedPiecesAreOneNode)

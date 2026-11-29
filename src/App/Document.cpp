@@ -213,7 +213,10 @@ namespace
 // fillet splits keep their 0of2/1of2 names at every recompute.
 // 23: ops#1044, a refine that merges several groups whose faces sewing then changes names each
 // merged face from its own group (it was named as generated from its edges, all but the first).
-constexpr int ForkNamingRevision = 23;
+// 24: ops#1149, a Pad or Pocket profile's edges on one curve are one edge before the prism: the
+// joined wall keeps its oldest piece's name and the other pieces' names are gone; the bottom
+// cap's name changes with its walls' (a joint is gone).
+constexpr int ForkNamingRevision = 24;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).

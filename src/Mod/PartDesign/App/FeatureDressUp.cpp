@@ -1135,15 +1135,20 @@ Part::Feature* dressUpBaseOf(const DressUp* owner, const Body* part)
 /// of it (a split, NameAncestry::isPieceOf), the name made again by the same feature from pieces
 /// of its sources (ops#808: a face split by a feature inserted before the element's maker,
 /// NameAncestry::isMadeFromPiecesOf; ops#849: a pad's cap whose profile gained or lost an edge,
-/// the same call), or the name modified by a later feature (";:M", a
-/// merge's fuse); never by equality of a stored, possibly shortened form (skeptic 1)
+/// the same call), a piece of a profile join that parted again or the join the pick was joined
+/// into on one curve (ops#1149, ops#1165: NameAncestry::isUnjoinedPieceOf, which
+/// takes a join a piece joined since too, and isRejoinOf), or the
+/// name modified by a later feature (";:M", a merge's fuse); never by equality of a stored,
+/// possibly shortened form (skeptic 1)
 bool namesPick(const std::string& candidate, const std::string& pick)
 {
     if (candidate == pick) {
         return true;
     }
     if (Data::NameAncestry::isPieceOf(candidate, pick)
-        || Data::NameAncestry::isMadeFromPiecesOf(candidate, pick)) {
+        || Data::NameAncestry::isMadeFromPiecesOf(candidate, pick)
+        || Data::NameAncestry::isUnjoinedPieceOf(candidate, pick)
+        || Data::NameAncestry::isRejoinOf(candidate, pick)) {
         return true;
     }
     return candidate.size() > pick.size() + 3 && candidate.starts_with(pick)

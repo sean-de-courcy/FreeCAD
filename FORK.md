@@ -571,7 +571,8 @@ names it.
 | `fix/i1149-corpus-judging` | fix | ops#1149 | - | `integration` `8c29df13e0` | `7bc63f5f14` (fork PR 574), 2026-11-28 | never (fork tests) |
 | `fix/i1038-runon-count` | fix | ops#1038 | - | open | `2a271184c4` (fork PR 568, merged through fork PR 571), 2026-11-29 | never (fork fix): the mitre run-ons count a corner's faces by images, and their reason reaches the user |
 | `fix/i1040-nose-rim` | fix | ops#1040 | - | open | `2a271184c4` (fork PR 570, merged through fork PR 571), 2026-11-29 | never (fork fix): a fillet's foot arc touching its floor's rim builds as Onshape's, or refuses |
-| `fix/i1139-runoff-points` | fix | ops#1139 | - | open | (fork PR 575) | never (fork fix): a concave dress-up whose strip overruns its face by microns onto a tangent round builds, as Onshape's |
+| `fix/i1139-runoff-points` | fix | ops#1139 | - | open | `d79ab0d1da` (fork PR 575), 2026-11-29 | never (fork fix): a concave dress-up whose strip overruns its face by microns onto a tangent round builds, as Onshape's |
+| `fix/i1149-profile-join` | fix | ops#1149 | - | open | (fork PR 576) | drop if upstream joins a profile's edges on one curve before the prism |
 
 ## Fork-only commits in carried topics
 
