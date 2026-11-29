@@ -56,6 +56,7 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <gp_Pnt2d.hxx>
@@ -83,6 +84,8 @@
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Trsf.hxx>
 #include <TopLoc_Location.hxx>
@@ -1438,6 +1441,54 @@ double volumeOf(const TopoShape& shape)
     return props.Mass();
 }
 
+/// A raw boolean that leaves its inputs as they are (fx1167 4): OCCT's default may raise the
+/// tolerances of an input's edges and vertices in place, and a tool made from the base shares
+/// them with the base, so a later route would read a changed base
+template<typename Op>
+TopoDS_Shape keepingInputs(const TopoDS_Shape& object, const TopoDS_Shape& tool)
+{
+    Op op;
+    TopTools_ListOfShape objects;
+    TopTools_ListOfShape tools;
+    objects.Append(object);
+    tools.Append(tool);
+    op.SetArguments(objects);
+    op.SetTools(tools);
+    op.SetNonDestructive(Standard_True);
+    op.Build();
+    if (!op.IsDone()) {
+        return {};
+    }
+    return op.Shape();
+}
+
+/// FreeCAD-CH ops#1167 (notes/uptonext-onshape-rule-1167.md 3 (b) 3): whether two tools are the same
+/// solid: equal volumes and nothing of \a rule outside \a today (containment with equal volume is
+/// equality). Equal volume alone is not: three steps can match a blind prism's volume. A cut that
+/// fails says "not the same"
+bool sameSolid(const TopoShape& today, const TopoShape& rule)
+{
+    if (today.isNull() || rule.isNull()) {
+        return false;
+    }
+    const double was = volumeOf(today);
+    const double tol = std::max(1e-6, 1e-6 * std::abs(was));
+    if (std::abs(volumeOf(rule) - was) > tol) {
+        return false;
+    }
+    try {
+        const TopoDS_Shape beyond =
+            keepingInputs<BRepAlgoAPI_Cut>(rule.getShape(), today.getShape());
+        if (beyond.IsNull()) {
+            return false;
+        }
+        return std::abs(volumeOf(TopoShape(beyond))) <= tol;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
 // Whether a Remove's tool missed its base (ops#640 H3), the cut done: judged by volume, not by
 // contact, so a tool that only shares a face with the base (a sketch on the top face, the cut
 // pointing out of the part: hands-on check R5) counts as a miss. The tolerance scales with the
@@ -1451,6 +1502,23 @@ bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& re
     const double removed = baseVolume - volumeOf(result);
     const double tolerance = 1e-6 * std::fabs(volumeOf(tool)) + 1e-9 * std::fabs(baseVolume);
     return std::fabs(removed) <= tolerance;
+}
+
+// Whether a cut removed nothing of what its tool holds (ops#1168): the miss of cutMissed judged
+// against the tool alone, the retry's trigger. On a large base cutMissed's rounding term outweighs a
+// small tool's whole volume, so it calls a right small cut (a hole r 1 in a 4000 mm block) a miss,
+// and the retry refused every right rung of it (review r1 L1). Where the base's volume noise is
+// above this tolerance a dropped cut is not retried and stays as today (the design's accepted risk
+// 3). Check b keeps cutMissed: a rung it refuses only makes a dropped cut fail loudly, while a
+// tolerance under the noise would let a rung that removes nothing through (fix reviews F2, G2; a
+// measure near the tool was read wrong on model T's dropped cut itself)
+bool cutRemovedNothing(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+{
+    if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)) {
+        return false;
+    }
+    const double removed = volumeOf(base) - volumeOf(result);
+    return std::fabs(removed) <= 1e-6 * std::fabs(volumeOf(tool));
 }
 
 // The point an end up to a vertex goes to (FreeCAD-CH ops#640 rank 22), in global coordinates:
@@ -1571,6 +1639,10 @@ std::optional<gp_Ax1> upToPlaneForBlindSide(
 // own side is built as today's, against the one part it meets
 thread_local bool ownerRegionRunning = false;
 
+// Set while a Body feature's "Up to next" builds today's tool to compare with the rule's (ops#1167),
+// so that build is today's
+thread_local bool bodyUpToNextRunning = false;
+
 /* FreeCAD-CH ops#654 T3 (notes/patterns-design.md 3.3, Reapply): set while a pattern with Reapply
  * on re-runs this extrusion at one of its instances. The run is the seed's own, in the feature's
  * frame, against the instance's surroundings carried back onto the seed by the inverse instance
@@ -1625,26 +1697,49 @@ void requireOwnOnRunBase(const TopoDS_Shape& reference)
     PartDesign::requireOwnOnBase(reference, reapplyRun->base.getShape());
 }
 
+/// Why ownerUpToNext() refused a region (FreeCAD-CH ops#1167): a Body feature fails only on
+/// NothingAhead, and keeps today's result on the others
+enum class UpToNextRefusal
+{
+    None,
+    NotPlanar,
+    Mixed,         ///< the region starts partly inside the part and partly outside it
+    NothingAhead,  ///< part of the region meets nothing ahead: a real share of the far cap
+    Sliver,        ///< as NothingAhead, by a share of the far cap no larger than the area tolerance
+    Joined,        ///< as NothingAhead by the cut's pieces, but the part stops every line of sight
+};
+
 /** A studio owner's "Up to next" for one region against the one part it meets (FreeCAD-CH ops#654
- * S2, notes/onshape-facts.md O8h): the region's sweep ahead (reach long) split by the part, keeping
- * the pieces that start on the region. Starting outside the part they are the gap up to where the
- * part begins, so a stepped bottom gives a stepped tool; starting inside it, the material up to
- * where it ends. A region that starts partly inside and partly outside, or part of which meets
- * nothing ahead, fails the whole feature (the loud choice; unverified on Onshape) */
+ * S2, notes/onshape-facts.md O8h), and a Body feature's (ops#1167, notes/uptonext-onshape-rule-1167.md):
+ * the region's sweep ahead (reach long) split by the part, keeping the pieces that start on the
+ * region. Starting outside the part they are the gap up to where the part begins, so a stepped
+ * bottom gives a stepped tool; starting inside it, the material up to where it ends. Then every
+ * connected piece of the rest of the sweep that does not reach its far end joins them (ops#1167):
+ * what stands before the boundary that closes the whole region goes with the tool (free-standing
+ * bars a cut runs past, a void the cut re-enters). A region that starts partly inside and partly
+ * outside, or part of which meets nothing ahead, fails the whole feature (the loud choice;
+ * unverified on Onshape); \a why, when given, says which */
 TopoShape ownerUpToNext(
     const FeatureExtrude& owner,
     const TopoShape& region,
     const TopoShape& part,
     const gp_Dir& dir,
     double reach,
-    const std::string& which
+    const std::string& which,
+    UpToNextRefusal* why = nullptr
 )
 {
+    auto refuse = [&](UpToNextRefusal reason, const std::string& text) {
+        if (why) {
+            *why = reason;
+        }
+        throw Base::ValueError(text);
+    };
     const double tol = Precision::Confusion() * 10;
     TopoDS_Face start = TopoDS::Face(region.getShape());
     BRepAdaptor_Surface startSurface(start);
     if (startSurface.GetType() != GeomAbs_Plane) {
-        throw Base::ValueError(which + " is not planar");
+        refuse(UpToNextRefusal::NotPlanar, which + " is not planar");
     }
     const gp_Pln plane = startSurface.Plane();
     GProp_GProps startProps;
@@ -1660,8 +1755,10 @@ TopoShape ownerUpToNext(
     };
     // The nearest the start comes along dir: the sweep's far end lies reach beyond it
     const double s0 = alongMax(start, -1.0);
-    // The area of solid's faces lying on the region's plane: its share of the start
-    auto areaOnStart = [&](const TopoDS_Shape& solid) {
+    // The area of solid's faces lying on the region's plane moved by shift along dir: its share
+    // of the start (shift 0) or of the sweep's far cap (shift reach)
+    auto areaOnPlane = [&](const TopoDS_Shape& solid, double shift) {
+        const gp_Pln onPlane = plane.Translated(shift * gp_Vec(dir));
         double area = 0.0;
         for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face& face = TopoDS::Face(it.Current());
@@ -1670,8 +1767,8 @@ TopoShape ownerUpToNext(
                 continue;
             }
             const gp_Pln facePlane = surface.Plane();
-            if (!facePlane.Axis().IsParallel(plane.Axis(), Precision::Angular())
-                || plane.Distance(facePlane.Location()) > tol) {
+            if (!facePlane.Axis().IsParallel(onPlane.Axis(), Precision::Angular())
+                || onPlane.Distance(facePlane.Location()) > tol) {
                 continue;
             }
             GProp_GProps props;
@@ -1679,6 +1776,9 @@ TopoShape ownerUpToNext(
             area += props.Mass();
         }
         return area;
+    };
+    auto areaOnStart = [&](const TopoDS_Shape& solid) {
+        return areaOnPlane(solid, 0.0);
     };
 
     TopoShape probe = owner.makeTopoShape();
@@ -1716,11 +1816,245 @@ TopoShape ownerUpToNext(
         pieces = std::move(material);
     }
     else {
-        throw Base::ValueError(which + " starts partly inside the part and partly outside it");
+        refuse(
+            UpToNextRefusal::Mixed,
+            which + " starts partly inside the part and partly outside it"
+        );
     }
+    // The far end is tested by vertices: every solid that reaches it holds part of the end cap
+    auto reachesFarEnd = [&](const TopoDS_Shape& solid) {
+        return alongMax(solid) >= s0 + reach - tol * 100;
+    };
+    double farShare = 0.0;
+    bool farReached = false;
+    std::vector<TopoDS_Shape> reaching;
     for (const TopoShape& piece : pieces) {
-        if (alongMax(piece.getShape()) >= s0 + reach - tol * 100) {
-            throw Base::ValueError(which + ": part of it meets nothing ahead");
+        if (reachesFarEnd(piece.getShape())) {
+            farReached = true;
+            farShare += areaOnPlane(piece.getShape(), reach);
+            reaching.push_back(piece.getShape());
+        }
+    }
+    // ops#1167 (fx1167 4, a team studio's up-to-next Pad): a piece that starts on the region and
+    // reaches the far cap says only that the cut left the two connected. Where the part stops
+    // every line of sight from that cap back to the region, the connection runs past the part
+    // (a gap winding round it, or the cut's pieces joined through the part's tolerances), and the
+    // region does meet something ahead. A line that sees nothing lies in a reaching piece at
+    // every level, so the cap is narrowed to the points that do at the part's levels (its
+    // vertices' and the midpoints between them, at most 64): a superset of the open share. Lines
+    // from a grid on what is left (kept the part's tolerance from each face's boundary), or on
+    // the whole cap when nothing is left that takes one, must each pass through material (not
+    // graze a face or an edge). Between levels a curved face can narrow the open share past
+    // what the levels show, so a grid can miss a narrow one there: then the region reads
+    // Joined, and a Body feature builds today's result, integration's. A kernel failure leaves
+    // the refusal standing
+    auto everySightStopped = [&]() -> bool {
+        try {
+            const gp_Dir normal = plane.Axis().Direction();
+            const double across = gp_Vec(dir).Dot(gp_Vec(normal));
+            if (std::abs(across) < Precision::Angular()) {
+                return false;
+            }
+            const gp_Pln farPlane = plane.Translated(reach * gp_Vec(dir));
+            BRep_Builder builder;
+            TopoDS_Compound cap;
+            builder.MakeCompound(cap);
+            for (const TopoDS_Shape& solid : reaching) {
+                for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
+                    const TopoDS_Face& face = TopoDS::Face(it.Current());
+                    BRepAdaptor_Surface surface(face);
+                    if (surface.GetType() == GeomAbs_Plane
+                        && surface.Plane().Axis().IsParallel(farPlane.Axis(), Precision::Angular())
+                        && farPlane.Distance(surface.Plane().Location()) <= tol) {
+                        builder.Add(cap, face);
+                    }
+                }
+            }
+            // the levels, as shifts of the region's plane along dir
+            std::vector<double> at;
+            if (!inside.isNull()) {
+                for (TopExp_Explorer it(inside.getShape(), TopAbs_VERTEX); it.More(); it.Next()) {
+                    const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+                    at.push_back(gp_Vec(plane.Location(), p).Dot(gp_Vec(normal)) / across);
+                }
+            }
+            std::sort(at.begin(), at.end());
+            std::vector<double> all;
+            for (std::size_t k = 0; k < at.size(); ++k) {
+                if (k > 0 && at[k] - at[k - 1] > tol * 100) {
+                    all.push_back(0.5 * (at[k - 1] + at[k]));
+                }
+                if (all.empty() || at[k] - all.back() > tol * 100) {
+                    all.push_back(at[k]);
+                }
+            }
+            all.erase(
+                std::remove_if(
+                    all.begin(),
+                    all.end(),
+                    [&](double h) { return h <= tol * 100 || h >= reach - tol * 100; }
+                ),
+                all.end()
+            );
+            // fewer levels give a larger superset: still sound, and the booleans stay bounded
+            const std::size_t most = 64;
+            std::vector<double> levels;
+            for (std::size_t k = 0; k < all.size(); ++k) {
+                if (all.size() <= most || k * most / all.size() != (k + 1) * most / all.size()) {
+                    levels.push_back(all[k]);
+                }
+            }
+            TopoDS_Shape candidate = cap;
+            for (double h : levels) {
+                if (!TopExp_Explorer(candidate, TopAbs_FACE).More()) {
+                    break;
+                }
+                if (Part::KernelBudget::pastDeadline()) {
+                    return false;
+                }
+                gp_Trsf down;
+                down.SetTranslation((h - reach) * gp_Vec(dir));
+                const TopoDS_Shape moved = candidate.Moved(TopLoc_Location(down));
+                TopoDS_Compound kept;
+                builder.MakeCompound(kept);
+                for (const TopoDS_Shape& solid : reaching) {
+                    const TopoDS_Shape common = keepingInputs<BRepAlgoAPI_Common>(solid, moved);
+                    if (common.IsNull()) {
+                        return false;
+                    }
+                    for (TopExp_Explorer it(common, TopAbs_FACE); it.More(); it.Next()) {
+                        builder.Add(kept, it.Current());
+                    }
+                }
+                candidate = kept.Moved(TopLoc_Location(down.Inverted()));
+            }
+            // a face's points nearer its boundary than the part's tolerance (twice its largest,
+            // at most a hundredth of the region's size) are its tolerance's noise
+            ShapeAnalysis_ShapeTolerance partTolerance;
+            const double margin = std::max(
+                tol,
+                std::min(
+                    2.0 * partTolerance.Tolerance(part.getShape(), 1),
+                    1e-2 * std::sqrt(startArea)
+                )
+            );
+            // calls `use` on a grid of the face's points kept the margin from its boundary (on
+            // its centre of mass when the grid has none) until it returns false
+            auto eachPoint = [&](const TopoDS_Face& face, const std::function<bool(gp_Pnt)>& use) {
+                double u0 = 0.0;
+                double u1 = 0.0;
+                double v0 = 0.0;
+                double v1 = 0.0;
+                BRepTools::UVBounds(face, u0, u1, v0, v1);
+                BRepAdaptor_Surface surface(face);
+                auto interior = [&](double u, double v) {
+                    BRepClass_FaceClassifier classify(face, gp_Pnt2d(u, v), margin);
+                    return classify.State() == TopAbs_IN;
+                };
+                int found = 0;
+                for (int steps : {7, 25}) {
+                    for (int i = 0; i < steps; ++i) {
+                        for (int j = 0; j < steps; ++j) {
+                            const double u = u0 + (i + 0.5) / steps * (u1 - u0);
+                            const double v = v0 + (j + 0.5) / steps * (v1 - v0);
+                            if (interior(u, v)) {
+                                ++found;
+                                if (!use(surface.Value(u, v))) {
+                                    return found;
+                                }
+                            }
+                        }
+                    }
+                    if (found > 0) {
+                        return found;
+                    }
+                }
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(face, props);
+                double u = 0.0;
+                double v = 0.0;
+                ElSLib::Parameters(surface.Plane(), props.CentreOfMass(), u, v);
+                if (interior(u, v)) {
+                    ++found;
+                    use(surface.Value(u, v));
+                }
+                return found;
+            };
+            IntCurvesFace_ShapeIntersector hits;
+            hits.Load(part.getShape(), tol);
+            BRepClass3d_SolidClassifier inPart(part.getShape());
+            auto stopped = [&](const gp_Pnt& from) {
+                const gp_Lin line(from, dir.Reversed());
+                // back to just short of the region's plane (a part face on that plane is where
+                // the region starts, not something ahead of it)
+                hits.Perform(line, tol * 100, reach - tol * 100);
+                if (!hits.IsDone() || hits.NbPnt() < 1) {
+                    return false;
+                }
+                std::vector<double> w;
+                for (int k = 1; k <= hits.NbPnt(); ++k) {
+                    w.push_back(hits.WParameter(k));
+                }
+                // material that runs down to the region's plane ends there
+                w.push_back(reach);
+                std::sort(w.begin(), w.end());
+                for (std::size_t k = 0; k + 1 < w.size(); ++k) {
+                    if (w[k + 1] - w[k] > tol * 100) {
+                        inPart.Perform(ElCLib::Value(0.5 * (w[k] + w[k + 1]), line), tol);
+                        if (inPart.State() == TopAbs_IN) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            int samples = 0;
+            bool allStopped = true;
+            auto castFrom = [&](const TopoDS_Shape& faces) {
+                for (TopExp_Explorer it(faces, TopAbs_FACE); it.More() && allStopped; it.Next()) {
+                    samples += eachPoint(TopoDS::Face(it.Current()), [&](gp_Pnt p) {
+                        allStopped = stopped(p);
+                        return allStopped;
+                    });
+                }
+            };
+            castFrom(candidate);
+            if (allStopped && samples == 0) {
+                castFrom(cap);
+            }
+            return allStopped && samples > 0;
+        }
+        catch (const Standard_Failure&) {
+            return false;
+        }
+    };
+    if (farReached && everySightStopped()) {
+        refuse(UpToNextRefusal::Joined, which + ": part of it meets nothing ahead");
+    }
+    if (farReached) {
+        // ops#1167 (second skeptic, case 5): a share of the far cap no larger than the area
+        // tolerance is a sliver past a side (external geometry's noise), told apart for a Body
+        refuse(
+            farShare > areaTol ? UpToNextRefusal::NothingAhead : UpToNextRefusal::Sliver,
+            which + ": part of it meets nothing ahead"
+        );
+    }
+    // ops#1167: the rest of the sweep, not split by the part, falls into connected pieces; those
+    // short of the far end lie wholly before the boundary that closes the region, and go with the
+    // tool. None: the tool, its shape and its names, as before
+    {
+        std::vector<TopoShape> shapes {probe};
+        shapes.insert(shapes.end(), pieces.begin(), pieces.end());
+        TopoShape rest = owner.makeTopoShape();
+        rest.makeElementCut(shapes);
+        if (!rest.isNull()) {
+            // a sliver of the boolean's own rounding is no piece
+            const double least = std::max(1e-9, 1e-9 * std::abs(volumeOf(probe)));
+            for (const TopoShape& solid : rest.getSubTopoShapes(TopAbs_SOLID)) {
+                if (!reachesFarEnd(solid.getShape()) && std::abs(volumeOf(solid)) > least) {
+                    pieces.push_back(solid);
+                }
+            }
         }
     }
     if (pieces.size() == 1) {
@@ -1947,11 +2281,14 @@ struct SectorRung
 
 /// FREECAD_CH_SECTOR_RETRY, for tests only (as ops#901's switch): unset, the ladder (2, 90), (2, 0),
 /// (2, 45), (2, 135); "off", never; "refuse", the ladder with nothing accepted; "n:phi,n:phi..."
-/// those rungs in that order
+/// those rungs in that order. ops#1168: "drop" (with the others too, "drop,refuse"): a Pocket's one
+/// cut is replaced by its base before the retry's trigger, the state of a cut OCCT dropped, on a
+/// model it cuts right
 struct SectorLadder
 {
     bool off = false;
     bool refuse = false;
+    bool drop = false;
     std::vector<SectorRung> rungs {{2, 90.0}, {2, 0.0}, {2, 45.0}, {2, 135.0}};
 };
 
@@ -1974,19 +2311,16 @@ SectorLadder sectorLadder()
     if (value.empty()) {
         return ladder;
     }
-    if (value == "off") {
-        ladder.off = true;
-        return ladder;
-    }
-    if (value == "refuse") {
-        ladder.refuse = true;
-        return ladder;
-    }
     std::vector<SectorRung> rungs;
     std::size_t start = 0;
     while (start < value.size()) {
         const std::size_t end = std::min(value.find(',', start), value.size());
         const std::string item = value.substr(start, end - start);
+        if (item == "off" || item == "refuse" || item == "drop") {
+            (item == "off" ? ladder.off : item == "refuse" ? ladder.refuse : ladder.drop) = true;
+            start = end + 1;
+            continue;
+        }
         const std::size_t colon = item.find(':');
         if (colon != std::string::npos) {
             try {
@@ -2062,9 +2396,15 @@ TopoDS_Shape firstSolid(const TopoDS_Shape& shape)
 }
 
 /// Check c of section 3: the material at 2178 points in and around the tool (18 heights; the axis
-/// and 24 angles on 5 radii) is in \a result exactly where it is in \a base or in the cylinder. A
-/// point on the base's boundary is skipped; one on the result's boundary alone fails
-bool samplesAgree(const TopoDS_Shape& base, const TopoDS_Shape& result, const PlainCylinder& cylinder)
+/// and 24 angles on 5 radii) is in \a result exactly where it is in \a base or in the cylinder (a
+/// cut's, ops#1168: in \a base and not in the cylinder). A point on the base's boundary is skipped;
+/// one on the result's boundary alone fails
+bool samplesAgree(
+    const TopoDS_Shape& base,
+    const TopoDS_Shape& result,
+    const PlainCylinder& cylinder,
+    bool cut = false
+)
 {
     const TopoDS_Shape baseSolid = firstSolid(base);
     const TopoDS_Shape resultSolid = firstSolid(result);
@@ -2094,6 +2434,9 @@ bool samplesAgree(const TopoDS_Shape& base, const TopoDS_Shape& result, const Pl
             return false;
         }
         const bool inTool = rho < 1.0 && z > 0.0 && z < h;
+        if (cut) {
+            return (s == TopAbs_IN) == (b == TopAbs_IN && !inTool);
+        }
         return (s == TopAbs_IN) == (b == TopAbs_IN || inTool);
     };
     constexpr std::array<double, 5> radii {0.5, 0.9, 0.99, 1.01, 1.1};
@@ -2267,6 +2610,104 @@ bool missesToolInterior(const TopoDS_Shape& result, const PlainCylinder& cylinde
     return false;
 }
 
+/// FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md 2, condition 4): whether at least two of
+/// check c's 1168 inner points of the cylinder lie inside \a base, a cut's trigger. Each of the 73
+/// lines through them is intersected with the base's faces once; a point the parity puts inside
+/// is confirmed by the solid classifier before it counts, and a line whose parity is unsafe (a
+/// crossing on a boundary, a tangent one, one near a sample's height) or refuted has its points
+/// classified one by one. The usual cut that misses (pointing out of the part, in a bore) finds no
+/// point inside and classifies nothing
+bool toolHoldsMaterial(const TopoDS_Shape& base, const PlainCylinder& cylinder)
+{
+    if (solidCount(base) != 1) {
+        return false;
+    }
+    const TopoDS_Shape solid = firstSolid(base);
+    const double h = cylinder.height;
+    const double slack = 1e-6 * std::max(1.0, h);
+    auto height = [&](int k) {
+        return h * (k - 0.5) / 16.0;
+    };
+    const gp_Vec x(cylinder.seam);
+    const gp_Vec y(cylinder.axis.Crossed(cylinder.seam));
+    const gp_Vec up(cylinder.axis);
+    std::vector<gp_Vec> offsets {gp_Vec(0.0, 0.0, 0.0)};
+    for (double rho : {0.5, 0.9, 0.99}) {
+        for (int j = 0; j < 24; ++j) {
+            const double angle = (7.5 + 15.0 * j) * std::numbers::pi / 180.0;
+            offsets.push_back(rho * cylinder.radius * (std::cos(angle) * x + std::sin(angle) * y));
+        }
+    }
+    IntCurvesFace_ShapeIntersector lines;
+    bool loaded = true;
+    try {
+        lines.Load(solid, 1e-7);
+    }
+    catch (const Standard_Failure&) {
+        loaded = false;
+    }
+    std::optional<BRepClass3d_SolidClassifier> inBase;
+    auto classifiedIn = [&](const gp_Pnt& p) {
+        if (!inBase) {
+            inBase.emplace(solid);
+        }
+        inBase->Perform(p, 1e-7);
+        return inBase->State() == TopAbs_IN;
+    };
+    int found = 0;
+    for (const gp_Vec& offset : offsets) {
+        const gp_Pnt start = cylinder.origin.Translated(offset);
+        std::vector<double> crossings;
+        bool safe = loaded;
+        if (safe) {
+            try {
+                lines.Perform(gp_Lin(start, cylinder.axis), -Precision::Infinite(), Precision::Infinite());
+                safe = lines.IsDone();
+                for (int i = 1; safe && i <= lines.NbPnt(); ++i) {
+                    const double w = lines.WParameter(i);
+                    safe = lines.State(i) == TopAbs_IN
+                        && lines.Transition(i) != IntCurveSurface_Tangent;
+                    for (int k = 1; safe && k <= 16; ++k) {
+                        safe = std::abs(w - height(k)) > slack;
+                    }
+                    crossings.push_back(w);
+                }
+            }
+            catch (const Standard_Failure&) {
+                safe = false;
+            }
+        }
+        int onLine = 0;
+        if (safe) {
+            for (int k = 1; safe && k <= 16; ++k) {
+                const auto beyond = std::count_if(crossings.begin(), crossings.end(), [&](double w) {
+                    return w > height(k);
+                });
+                if (beyond % 2 == 1) {
+                    if (!classifiedIn(start.Translated(height(k) * up))) {
+                        safe = false;  // refuted: the line's parity is wrong
+                        break;
+                    }
+                    ++onLine;
+                }
+            }
+        }
+        if (!safe) {
+            onLine = 0;
+            for (int k = 1; k <= 16; ++k) {
+                if (classifiedIn(start.Translated(height(k) * up))) {
+                    ++onLine;
+                }
+            }
+        }
+        found += onLine;
+        if (found >= 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Check e of section 3: every face \a base lost and every face \a result gained lies near the tool
 /// (its box meets the tool's grown by 0.1 R), so nothing changed away from it
 bool changedOnlyNearTool(
@@ -2301,28 +2742,58 @@ bool changedOnlyNearTool(
     return true;
 }
 
-/// Checks a, b, c and e of section 3 on a rung's \a result; d (the time limit) is the caller's
+/// Checks a, b, c and e of section 3 on a rung's \a result; d (the time limit) is the caller's. A
+/// cut's (ops#1168, notes/pocket-sector-retry-1168.md 3): b, the volume shrinks by at most the tool's
+/// and the rung is no miss itself; c, the material outside the tool
 bool sectorResultAccepted(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
     const TopoDS_Shape& tool,
-    const PlainCylinder& cylinder
+    const PlainCylinder& cylinder,
+    bool cut = false,
+    const char** refused = nullptr
 )
 {
-    // a. one solid, a valid shape, sound shells
-    if (result.IsNull() || solidCount(result) != 1
-        || !Part::KernelBudget::checkValid(result) || !PartDesign::newShellsSound(result, base, false)) {
+    auto no = [&](const char* check) {
+        if (refused) {
+            *refused = check;
+        }
         return false;
+    };
+    // a. one solid, a valid shape, sound shells
+    if (result.IsNull() || solidCount(result) != 1) {
+        return no("a: not one solid");
     }
-    // b. the signed volume grows by at most the tool's
+    if (!Part::KernelBudget::checkValid(result)) {
+        return no("a: not valid");
+    }
+    if (!PartDesign::newShellsSound(result, base, false)) {
+        return no("a: a shell not sound");
+    }
+    // b. the signed volume grows (a cut's shrinks) by at most the tool's
     const double was = signedVolume(base);
     const double now = signedVolume(result);
     const double slack = 1e-6 * std::abs(was);
-    if (now < was - slack || now > was + std::abs(signedVolume(tool)) + slack) {
-        return false;
+    const double most = std::abs(signedVolume(tool));
+    if (cut) {
+        if (now < was - most - slack || now > was + slack) {
+            return no("b: the volume");
+        }
+        if (cutMissed(TopoShape(tool), TopoShape(base), TopoShape(result))) {
+            return no("b: a miss");
+        }
+    }
+    else if (now < was - slack || now > was + most + slack) {
+        return no("b: the volume");
     }
     // e. nothing changed away from the tool; c. the material at the sample points
-    return changedOnlyNearTool(base, result, tool, cylinder) && samplesAgree(base, result, cylinder);
+    if (!changedOnlyNearTool(base, result, tool, cylinder)) {
+        return no("e: a change away from the tool");
+    }
+    if (!samplesAgree(base, result, cylinder, cut)) {
+        return no("c: the material at the points");
+    }
+    return true;
 }
 }  // namespace
 
@@ -3192,6 +3663,97 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     }
                 }
             }
+            // FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md): a plain cylinder's one cut
+            // that removes nothing although material of the base lies inside the tool (OCCT can
+            // leave the tool's faces in the body, the volume unchanged: T Connector #26) is cut
+            // again in sectors, as the Pad's fuse is; with no rung kept the feature fails, since
+            // the "do not intersect" note would be false. A cut that truly misses has no material
+            // in the tool and stays as it is
+            // a rung kept removed material the tool was seen to hold: no "do not intersect" note
+            // (fix review F3)
+            bool keptRung = false;
+            if (cuts && booleanOperation == BooleanOperation::Subtraction && !apart
+                && !result.isNull() && countSolids(base.getShape()) == 1) {
+                const SectorLadder ladder = sectorLadder();
+                if (ladder.drop) {
+                    result = base;  // tests only: the state of a dropped cut
+                }
+                const std::optional<PlainCylinder> cylinder =
+                    ladder.off || !cutRemovedNothing(prism, base, result)
+                    ? std::nullopt
+                    : plainCylinderTool(prism.getShape(), startSketch.getShape());
+                if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {
+                    std::size_t kept = 0;
+                    for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
+                        // The retry shares the feature's time limit
+                        ResultCheck::stopIfPastTheLimit("The cut in sectors");
+                        try {
+                            std::vector<TopoShape> shapes {base};
+                            for (TopoShape& sector :
+                                 sectorsOf(*this, prism, *cylinder, ladder.rungs[i])) {
+                                shapes.push_back(std::move(sector));
+                            }
+                            TopoShape again = makeTopoShape();
+                            bool valid = false;
+                            again.makeElementBoolean(
+                                getBooleanMaker(),
+                                shapes,
+                                nullptr,
+                                FuzzyTolerance.getValue(),
+                                Part::ElementMapPolicy::Propagate,
+                                booleanInputCheck(),
+                                &valid
+                            );
+                            const char* refused = "the switch";
+                            if (!ladder.refuse
+                                && sectorResultAccepted(
+                                    base.getShape(),
+                                    again.getShape(),
+                                    prism.getShape(),
+                                    *cylinder,
+                                    true,
+                                    &refused
+                                )) {
+                                result = again;
+                                booleanInputsValid = valid;
+                                kept = i + 1;
+                            }
+                            else {
+                                Base::Console().log(
+                                    "%s: cut in sectors, rung %d refused by %s (ops#1168)\n",
+                                    getFullName().c_str(),
+                                    static_cast<int>(i + 1),
+                                    refused
+                                );
+                            }
+                        }
+                        catch (const Standard_Failure&) {
+                            // a rung that throws is a refused rung
+                        }
+                        catch (const Base::Exception&) {
+                            // an empty result, a lost tool: a refused rung
+                        }
+                    }
+                    if (kept == 0) {
+                        Base::Console().log(
+                            "%s: cut in sectors, refused (ops#1168)\n",
+                            getFullName().c_str()
+                        );
+                        return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
+                            "Exception",
+                            "The geometry kernel's cut left material inside the tool: the "
+                            "feature is not built"
+                        ));
+                    }
+                    keptRung = true;
+                    // Counted by Tier F: none on a cut that builds without it
+                    Base::Console().log(
+                        "%s: cut in sectors, rung %d kept (ops#1168)\n",
+                        getFullName().c_str(),
+                        static_cast<int>(kept)
+                    );
+                }
+            }
             if (cuts && booleanOperation == BooleanOperation::Common
                 && (result.isNull() || !result.hasSubShape(TopAbs_SOLID))) {
                 // boxes that overlap with solids that don't: the base as it was (ops#640 H3), no
@@ -3204,7 +3766,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                 return App::DocumentObject::StdReturn;
             }
             const bool cutMisses = cuts && booleanOperation == BooleanOperation::Subtraction
-                && (apart || cutMissed(prism, base, result));
+                && (apart || (!keptRung && cutMissed(prism, base, result)));
             if (cutMisses) {
                 // a cut that misses computes its base unchanged: kept as computed, with the note
                 noteReachesNothing();
@@ -3340,9 +3902,9 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 return tool;
             }
             // A taper or an offset is today's single face: right only when the next faces are
-            // one, which the plain flat tool's volume tells
-            if (std::abs(volumeOf(asToday(0.0, 0.0)) - volumeOf(tool))
-                > std::max(1e-6, volumeOf(tool) * 1e-7)) {
+            // one, which the plain tool tells by being the same solid (ops#1167: equal volume is
+            // not enough, three steps can match it)
+            if (!sameSolid(asToday(0.0, 0.0), tool)) {
                 throw Base::ValueError(
                     which + ": a taper or an offset over next faces at different depths is not "
                             "supported yet"
@@ -3350,6 +3912,142 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
             }
             return asToday(taperAngleDeg, offsetVal);
         });
+    }
+
+    // FreeCAD-CH ops#1167 (notes/uptonext-onshape-rule-1167.md 3 (b)): a Body feature's "Up to next"
+    // by Onshape's rule, the owner's per region against the base. Today's route goes to the one face
+    // on the profile's centre line, and to a plane parallel to the profile as a blind prism whatever
+    // the face covers: stepped, divided and passed-through cases build silently wrong there. Today's
+    // tool is kept where it is the rule's solid, so its names stay
+    if (method == "UpToFirst" && !bodyUpToNextRunning && !runsAsStudioOwner(this)
+        && !base.isNull() && base.hasSubShape(TopAbs_SOLID)
+        && sketchshape.hasSubShape(TopAbs_FACE)) {
+        Base::StateLocker guard(bodyUpToNextRunning);
+        auto today = [&](double offset) {
+            return generateSingleExtrusionSide(
+                sketchshape,
+                method,
+                length,
+                taperAngleDeg,
+                upToFacePropHandle,
+                upToShapePropHandle,
+                dir,
+                offset,
+                makeFace,
+                base,
+                invObjLoc
+            );
+        };
+        auto passStop = [] {
+            if (Part::KernelBudget::pastDeadline()) {
+                throw Base::CADKernelError("Up to next: the feature's time limit has passed");
+            }
+        };
+        // The rule's tool, region by region (its reach as the owner's)
+        Bnd_Box all;
+        BRepBndLib::Add(sketchshape.getShape(), all);
+        BRepBndLib::Add(base.getShape(), all);
+        all.SetGap(0.0);
+        const double reach = 2.02 * std::sqrt(all.SquareExtent());
+        UpToNextRefusal why = UpToNextRefusal::None;
+        std::string refused;
+        TopoShape rule;
+        try {
+            std::vector<TopoShape> tools;
+            int index = 0;
+            std::string joined;
+            for (const TopoShape& region : sketchshape.getSubTopoShapes(TopAbs_FACE)) {
+                ++index;
+                const std::string which = "Up to next: region " + std::to_string(index)
+                    + " of the profile";
+                try {
+                    tools.push_back(ownerUpToNext(*this, region, base, dir, reach, which, &why));
+                }
+                catch (const Base::ValueError& e) {
+                    if (why != UpToNextRefusal::Joined) {
+                        throw;
+                    }
+                    // the later regions are still tested: one that meets nothing ahead fails
+                    // the feature (fx1167 4)
+                    if (joined.empty()) {
+                        joined = e.what();
+                    }
+                    why = UpToNextRefusal::None;
+                }
+            }
+            if (!joined.empty()) {
+                why = UpToNextRefusal::Joined;
+                throw Base::ValueError(joined);
+            }
+            if (tools.size() == 1) {
+                rule = tools.front();
+            }
+            else {
+                rule = makeTopoShape();
+                rule.makeElementFuse(tools, Part::OpCodes::Extrude);
+            }
+        }
+        catch (const Base::Exception& e) {
+            passStop();
+            refused = e.what();
+            rule = TopoShape();
+            if (why == UpToNextRefusal::None) {
+                why = UpToNextRefusal::Mixed;  // a kernel failure: today's, as a start in both
+            }
+        }
+        catch (const Standard_Failure& e) {
+            passStop();
+            refused = e.GetMessageString();
+            rule = TopoShape();
+            why = UpToNextRefusal::Mixed;
+        }
+        if (why == UpToNextRefusal::NothingAhead) {
+            // Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION (RB29), also where today builds a blind prism
+            throw Base::ValueError(refused);
+        }
+        if (why == UpToNextRefusal::Joined) {
+            // the rule's pieces can't tell this region's tool (ops#1167, fx1167 4): today's route
+            Base::Console().log(
+                "%s: %s, yet the part stops every line of sight; today's route (ops#1167)\n",
+                getFullName().c_str(),
+                refused.c_str()
+            );
+        }
+        const bool offsetGiven = std::abs(offsetVal) >= Precision::Confusion();
+        if (rule.isNull()) {
+            // refused otherwise (unverified on Onshape): today's result or today's error
+            return today(offsetVal);
+        }
+        TopoShape plain;
+        try {
+            plain = today(0.0);
+        }
+        catch (const Base::Exception&) {
+            passStop();
+            plain = TopoShape();
+        }
+        catch (const Standard_Failure&) {
+            passStop();
+            plain = TopoShape();
+        }
+        const bool same = sameSolid(plain, rule);
+        if (!same) {
+            // Counted by Tier F: none where today's tool is the rule's
+            Base::Console().log(
+                "%s: up to next by Onshape's rule, %s (ops#1167)\n",
+                getFullName().c_str(),
+                plain.isNull() ? "today's route refused" : "today's tool differs"
+            );
+        }
+        if (!offsetGiven) {
+            return same ? plain : rule;
+        }
+        if (!same) {
+            throw Base::ValueError(
+                "Up to next: an offset over next faces at different depths is not supported yet"
+            );
+        }
+        return today(offsetVal);
     }
 
     if (method == "UpToFirst" || method == "UpToLast" || method == "UpToFace"

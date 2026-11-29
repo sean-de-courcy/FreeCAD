@@ -22,6 +22,7 @@
 # ***************************************************************************
 
 import math
+import os
 import unittest
 
 import FreeCAD
@@ -675,3 +676,225 @@ class TestRefineKeepsAValidResult(unittest.TestCase):
     def testNonTangentPocketStaysValid(self):
         # The control: passes with or without the fix
         self.checkResult(self.build(self.R + 0.5))
+
+
+class TestPocketSectorRetry(unittest.TestCase):
+    """FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md): a plain cylinder's one cut that
+    removes nothing although material of the base lies inside the tool is cut again in sectors.
+
+    Model T, designed: the block x -20..20, y -20..15, z -10..10, as a half x >= 0 and its mirror
+    image, fused. The half has a horn elbow bore (a circle r 5 in the plane y = 0 about the origin,
+    revolved 90 degrees about the z direction through (5, 0, 0), ending on x = 5 about (5, 5, 0)),
+    an arm bore r 4 from (5, 5, 0) along +x and a stem bore r 5 from the origin along -y. The
+    Pocket: a circle r 5 on x = 5 about (5, 5, 0), Length 10 towards -x, across the junction of the
+    two elbows; OCCT cuts this model right, so the switch FREECAD_CH_SECTOR_RETRY=drop stands for
+    a dropped cut (the one cut's result replaced by the base)."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+        self.switch = os.environ.get("FREECAD_CH_SECTOR_RETRY")
+        os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+        if self.switch is None:
+            os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+        else:
+            os.environ["FREECAD_CH_SECTOR_RETRY"] = self.switch
+
+    @staticmethod
+    def bores():
+        V = FreeCAD.Vector
+        stem = Part.makeCylinder(5, 30, V(0, 0, 0), V(0, -1, 0))
+        circle = Part.Face(Part.Wire(Part.makeCircle(5, V(0, 0, 0), V(0, 1, 0))))
+        elbow = circle.revolve(V(5, 0, 0), V(0, 0, -1), 90)
+        arm = Part.makeCylinder(4, 20, V(5, 5, 0), V(1, 0, 0))
+        return [stem, elbow, arm]
+
+    @classmethod
+    def modelT(cls, longer=0.0):
+        V = FreeCAD.Vector
+        half = Part.makeBox(20 + longer, 35, 20, V(0, -20, -10))
+        for bore in cls.bores():
+            half = half.cut(bore)
+        mirrored = half.mirror(V(0, 0, 0), V(1, 0, 0))
+        return half.fuse(mirrored).removeSplitter()
+
+    def pocket(self, switch=None, placement=None, radius=5, centre=(5, 5, 0), seam=0.0, shape=None):
+        """Model T in a Body, and a Pocket of a circle on x = 5 (in the model's frame)."""
+        V = FreeCAD.Vector
+        if switch is not None:
+            os.environ["FREECAD_CH_SECTOR_RETRY"] = switch
+        base = self.doc.addObject("Part::Feature", "T")
+        base.Shape = shape if shape is not None else self.modelT()
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        frame = placement or FreeCAD.Placement()
+        base.Placement = frame
+        sketch = body.newObject("Sketcher::SketchObject", "Profile")
+        sketch.MapMode = "Deactivated"
+        # the plane x = 5, its normal +x, its local x turned by `seam` (the tool's seam)
+        local = FreeCAD.Placement(
+            V(*centre), FreeCAD.Rotation(V(0, 1, 0), 90).multiply(FreeCAD.Rotation(V(0, 0, 1), seam))
+        )
+        sketch.Placement = frame.multiply(local)
+        sketch.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), radius))
+        f = body.newObject("PartDesign::Pocket", "Pocket")
+        f.Profile = sketch
+        f.Length = 10
+        self.doc.recompute()
+        return base, f
+
+    def assertNoNote(self, f):
+        self.assertNotIn("do not intersect", f.getStatusString())
+
+    def removed(self, base, f):
+        return base.Shape.Volume - f.Shape.Volume
+
+    def testModelTIsCutRightInOneCut(self):
+        """The plain Pocket on model T removes the junction's material (6.37 % of the tool)."""
+        base, f = self.pocket()
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertNoNote(f)
+        self.assertAlmostEqual(self.removed(base, f) / (250 * math.pi), 0.0637, places=3)
+
+    # model T moved by (37, -21, 13) and turned 30 degrees about z, then 20 about x
+    MOVED = FreeCAD.Placement(
+        FreeCAD.Vector(37, -21, 13),
+        FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), 20).multiply(
+            FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), 30)
+        ),
+    )
+
+    def testSmallRightCutsInALargeBlockAreKept(self):
+        """Review r1 L1 and fix review G1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and
+        a Pocket r 1, Length 10, into solid material, into a bore r 0.98 along the tool (a widening:
+        3.96 % of the tool) and across a wall 0.05 thick over a closed cavity (0.5 %). Each removes
+        less than the base's rounding term of the miss tolerance (1e-9 of 4e10 = 40) but more than
+        1e-6 of the tool: the retry does not fire, and each is built as today, its material removed
+        (before the fix the first two failed: "left material inside the tool"). The "do not
+        intersect" note they keep is integration's (ops#640 H3's tolerance), not this retry's."""
+        V = FreeCAD.Vector
+        block = Part.makeBox(4000, 4000, 2500, V(-3995, -2000, -1250))
+        bore = Part.makeCylinder(0.98, 20, V(5, 5, 0), V(-1, 0, 0))
+        cavity = Part.makeBox(10.95, 100, 100, V(-6, -45, -50))
+        for shape, removed in (
+            (block, 10 * math.pi),
+            (block.cut(bore), math.pi * (1 - 0.98**2) * 10),
+            (block.cut(cavity), math.pi * 0.05),
+        ):
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket(radius=1, shape=shape)
+            self.assertTrue(f.isValid(), f.getStatusString())
+            self.assertNotIn("left material inside the tool", f.getStatusString())
+            self.assertAlmostEqual(self.removed(base, f), removed, delta=1e-3)
+
+    def testAnUnforcedDroppedCutFailsLoudly(self):
+        """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
+        removes nothing, and no rung of the ladder gives a right result (measured: every rung
+        and 14 others are refused). The feature fails with the new text (before ops#1168: valid,
+        with the false "do not intersect" note and the base unchanged)."""
+        for seam in (45.0, 90.0):
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket(placement=self.MOVED, seam=seam)
+            self.assertFalse(f.isValid(), seam)
+            self.assertIn("left material inside the tool", f.getStatusString())
+
+    def testDroppedCutIsCutInSectors(self):
+        """Test 2: with the one cut dropped, a rung is kept: the plain Pocket's body, no note.
+        Model T as built and with the seam turned 90 degrees, and model T moved and turned with
+        the seam at 180 degrees (where its one cut is right)."""
+        base, plain = self.pocket()
+        volume = plain.Shape.Volume
+        faces = len(plain.Shape.Faces)
+        for placement, seam in ((None, 0.0), (None, 90.0), (self.MOVED, 180.0)):
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket("drop", placement=placement, seam=seam)
+            self.assertTrue(f.isValid(), f.getStatusString())
+            self.assertNoNote(f)
+            self.assertEqual(len(f.Shape.Solids), 1)
+            self.assertTrue(f.Shape.isValid())
+            self.assertAlmostEqual(
+                f.Shape.Volume, volume, delta=1e-6 * 250 * math.pi + 1e-9 * volume
+            )
+            # the material by the primitives: none inside the tool, the block's elsewhere
+            for x in (-4.5, -2.0, 0.0, 2.0, 4.5):
+                for y in (1.0, 3.0, 5.0, 7.0, 9.0):
+                    for z in (-4.0, -1.0, 0.0, 1.0, 4.0):
+                        local = FreeCAD.Vector(x, y, z)
+                        point = (placement or FreeCAD.Placement()).multVec(local)
+                        inTool = (y - 5) ** 2 + z**2 < 25
+                        expected = not inTool and base.Shape.isInside(point, 1e-7, False)
+                        self.assertEqual(
+                            f.Shape.isInside(point, 1e-7, False), expected, (x, y, z)
+                        )
+            self.assertAlmostEqual(len(f.Shape.Faces), faces, delta=2)
+
+    def testTrueMissesStayAsTheyAre(self):
+        """Test 3: cuts that remove nothing: in the arm bore (r 3, r 4 the bore itself): the note,
+        the base's volume, with and without the switch off."""
+        for radius, centre in ((3, (5, 5, 0)), (4, (5, 5, 0))):
+            for switch in (None, "off"):
+                FreeCAD.closeDocument(self.doc.Name)
+                self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+                # a Pocket from x = 15 towards -x, inside the arm bore up to x = 5
+                base, f = self.pocket(switch, radius=radius, centre=(15, 5, 0))
+                self.assertTrue(f.isValid(), f.getStatusString())
+                self.assertIn("do not intersect", f.getStatusString())
+                self.assertAlmostEqual(f.Shape.Volume, base.Shape.Volume, delta=1e-6 * base.Shape.Volume)
+
+    def testAPlainPocketIsUntouched(self):
+        """Test 4: a counterbore r 5 over the arm bore removes 90 pi, with or without the retry."""
+        results = []
+        for switch in (None, "off"):
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket(switch, radius=5, centre=(15, 5, 0))
+            self.assertTrue(f.isValid(), f.getStatusString())
+            self.assertNoNote(f)
+            results.append((round(f.Shape.Volume, 3), len(f.Shape.Faces), len(f.Shape.Edges)))
+            self.assertAlmostEqual(self.removed(base, f), 90 * math.pi, delta=1e-6 * base.Shape.Volume)
+        self.assertEqual(results[0], results[1])
+
+    def testNoRungKeptFailsLoudly(self):
+        """Test 5: the dropped cut with every rung refused: the feature fails with the new text;
+        with the retry off, today's: valid with the note."""
+        base, f = self.pocket("drop,refuse")
+        self.assertFalse(f.isValid())
+        self.assertIn("left material inside the tool", f.getStatusString())
+        FreeCAD.closeDocument(self.doc.Name)
+        self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+        base, f = self.pocket("drop,off")
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertIn("do not intersect", f.getStatusString())
+
+    def testNamesSurviveAnEditOfTheBase(self):
+        """Test 7: a Chamfer on the pocket's rim made after a kept rung survives the block made
+        1 mm longer."""
+        base, f = self.pocket("drop")
+        def isRim(edge):
+            try:
+                curve = edge.Curve
+            except TypeError:
+                return False
+            return (
+                isinstance(curve, Part.Circle)
+                and abs(curve.Radius - 5) < 1e-7
+                and abs(curve.Center.x + 5) < 1e-7
+            )
+
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(f.Shape.Edges) if isRim(e)]
+        self.assertTrue(rim)
+        chamfer = f.getParentGeoFeatureGroup().newObject("PartDesign::Chamfer", "Chamfer")
+        chamfer.Base = (f, rim[:1])
+        chamfer.Size = 0.3
+        self.doc.recompute()
+        valid = chamfer.isValid()
+        base.Shape = self.modelT(longer=1.0)
+        self.doc.recompute()
+        self.assertTrue(f.isValid(), f.getStatusString())
+        if valid:
+            self.assertTrue(chamfer.isValid(), chamfer.getStatusString())

@@ -579,7 +579,8 @@ names it.
 | `fix/i1091-loft-reseam` | fix | ops#1091 | - | open | `9a9eec90b2` (fork PR 581), 2026-11-29 | never (fork fix): a loft between two circles is one side face wherever their seams start, as Onshape's |
 | `fix/i1145-topo-cache-copies` | fix | ops#1145 | - | open | `4de1f16530` (fork PR 582), 2026-11-29 | never (fork speed-up): copying a TopoShape and fetching a sub-shape build no throwaway caches; results unchanged |
 | `fix/i1146-lost-tool-classifier` | fix | ops#1146 | - | open | `b4398c4e84` (fork PR 583), 2026-11-29 | never (fork speed-up): the ops#472 lost-tool check keeps one classifier per solid; answers unchanged |
-| `fix/i1146-upto-box` | fix | ops#1146 | - | open | (fork PR 586) | never (fork speed-up): up to a face, the touch check skips the distance search when the boxes are apart; answers unchanged |
+| `fix/i1146-upto-box` | fix | ops#1146 | - | open | `0b98589a87` (fork PR 586), 2026-11-29 | never (fork speed-up): up to a face, the touch check skips the distance search when the boxes are apart; answers unchanged |
+| `fix/i1167-uptonext-rule` | fix | ops#1167, ops#1168 | - | open | (fork PR 584) | drop if upstream's up to next builds per region by what closes it, and a dropped cylinder cut is retried or refused |
 
 ## Fork-only commits in carried topics
 

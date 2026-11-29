@@ -53,6 +53,7 @@ from PartDesignTests.TestPad import (
 )
 from PartDesignTests.TestPocket import TestPocket
 from PartDesignTests.TestPocket import TestRefineKeepsAValidResult  # FreeCAD-CH, ops#640
+from PartDesignTests.TestPocket import TestPocketSectorRetry  # FreeCAD-CH, ops#1168
 from PartDesignTests.TestHelix import TestHelix
 from PartDesignTests.TestHole import TestHole
 from PartDesignTests.TestRevolve import TestRevolve
@@ -228,6 +229,7 @@ from PartDesignTests.TestBooleanRules import TestBooleanRules  # FreeCAD-CH, ops
 from PartDesignTests.TestSplitParts import TestSplitParts  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSurfaceUpToSplit import TestSurfaceUpToSplit  # FreeCAD-CH, ops#919
 from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-CH, ops#640
+from PartDesignTests.TestUpToNextRule import TestUpToNextRule  # FreeCAD-CH, ops#1167
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
 from PartDesignTests.TestProfileJoin import TestProfileJoin, TestProfileJoinRevolved  # FreeCAD-CH, ops#1149, ops#1152
 from PartDesignTests.TestDerived import TestDerived  # FreeCAD-CH, ops#640 round 6
