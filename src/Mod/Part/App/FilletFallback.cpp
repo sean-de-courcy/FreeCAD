@@ -3848,8 +3848,9 @@ double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& to
 }
 
 /** ops#1040 cause B / ops#1190: whether the arc's foot circle carries on through the vertex, in
- * another edge on the arc's own two faces, a circle leaving tangentially the other way (the circle
- * split where it touches the rim). Selected or not: a lone arc picked of the two is the same touch.
+ * another edge of the same circle (centre, radius, axis) leaving tangentially the other way (the
+ * circle split where it touches the rim), between whichever faces: a floor split by a seam through
+ * the touch point is the same touch. Selected or not: a lone arc picked of the two is too.
  * Without it the arc ends at the vertex (ops#898 cause P's cusp end, FG Heat Wire Clip #14: the
  * floor narrows to a cusp between the arc and its rim against a side wholly below it), which is not
  * the touch OCCT gets wrong
@@ -3857,17 +3858,23 @@ double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& to
 bool footCircleCarriesOn(const Context& ctx, const EdgeData& data, const TopoDS_Vertex& vertex)
 {
     const gp_Dir away = awayFrom(data.edge, vertex);
-    auto own = [&](const TopoDS_Shape& face) {
-        return face.IsSame(data.faces[0]) || face.IsSame(data.faces[1]);
-    };
+    const gp_Circ foot = BRepAdaptor_Curve(data.edge).Circle();
     for (const auto& shape : ctx.list(ctx.vertexEdges, vertex)) {
         const TopoDS_Edge& other = TopoDS::Edge(shape);
         if (other.IsSame(data.edge) || BRep_Tool::Degenerated(other)) {
             continue;
         }
-        auto ofOther = ctx.list(ctx.edgeFaces, other);
-        if (ofOther.size() == 2 && own(ofOther[0]) && own(ofOther[1])
-            && BRepAdaptor_Curve(other).GetType() == GeomAbs_Circle
+        // The same circle, by its geometry, not by the faces it lies between: a floor or a nose
+        // split by a seam through the touch point (two pads unrefined) carries the circle on
+        // between other faces (review pr587-r1, SplitFloorNoseToTheSide)
+        BRepAdaptor_Curve curve(other);
+        if (curve.GetType() != GeomAbs_Circle) {
+            continue;
+        }
+        const gp_Circ circle = curve.Circle();
+        if (circle.Location().Distance(foot.Location()) <= linearTolerance
+            && std::abs(circle.Radius() - foot.Radius()) <= linearTolerance
+            && parallel(circle.Axis().Direction(), foot.Axis().Direction())
             && awayFrom(other, vertex).Dot(away) < -1 + angularTolerance) {
             return true;
         }

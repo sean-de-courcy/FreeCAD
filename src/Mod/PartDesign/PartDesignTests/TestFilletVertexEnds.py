@@ -248,6 +248,19 @@ class TestFilletVertexEnds(unittest.TestCase):
                 self.assertAlmostEqual(shape.Volume - base.Volume, onshape, delta=2e-4)
                 self.assertEqual(len(shape.Faces), 13)
 
+    def testNoseTouchingThePlatesSideOnASplitFloor(self):
+        """Cause B with the plate made of two halves x 0..20 and 20..40, unrefined, the seam through the touch point
+        (review pr587-r1): the foot circle carries on through the vertex onto the other half's floor. Still cause B's
+        form, never OCCT's round (a B-spline past the side: r 1 +2.79 over the round on a longer plate cut square):
+        refused, as on integration."""
+        plate = Part.makeBox(20, 30, 4).fuse(Part.makeBox(20, 30, 4, V(20, 0, 0)))
+        rib = Part.makeBox(8, 16, 5, V(16, 4, 4)).fuse(Part.makeCylinder(4, 5, V(20, 4, 4))).removeSplitter()
+        base = plate.fuse(rib)
+        self.assertGreater(len([f for f in base.Faces if abs(f.CenterOfMass.z - 4) < 1e-7]), 1)
+        for size in (0.5, 1.0):
+            with self.subTest(size=size):
+                self.assertTrue(self.refuses(base, nose4, size))
+
     def testNoseTouchingTheSideRefusedWhereNotKnown(self):
         """Cause B's forms not known from Onshape, or where its round is another: a side leaning in (RB133 yb +1:
         Onshape +9.279904 with one torus) or out (yb -1: Onshape fails), a hole in the floor tangent to the foot
