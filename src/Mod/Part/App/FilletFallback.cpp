@@ -10109,15 +10109,24 @@ struct SurfaceWall
     TopoDS_Edge foot;
 };
 
+/// checkFusedRunOff's refusal (construct() looks for it, ops#1139)
+const char* const runOffRefusal = "a concave dress-up runs past its face into the air";
+
 /** A fused tool's strip that runs off its face (ops#640, #15 past the limit) must run into the
  * base's material, which absorbs the tool there: the groove's chamfer past its wall, clipped by
- * the groove's opposite face (Onshape's, oracle 9d). Into the air, nothing would trim it
+ * the groove's opposite face (Onshape's, oracle 9d). Into the air, nothing would trim it.
+ *
+ * With morePoints (ops#1139; only where every other route has refused, Request::widerScope), a
+ * piece whose one point is not inside is sampled at more points of it: a strip that overruns its
+ * face by microns onto a tangent round curving towards it lies in material only t^2 / 2R deep, so
+ * the one point reads ON. The piece passes when none of its points is outside and one is inside
  */
 void checkFusedRunOff(
     const TopoDS_Face& face,
     const TopoDS_Shape& contact,
     const TopoDS_Shape& base,
-    bool insidePoint = false
+    bool insidePoint = false,
+    bool morePoints = false
 )
 {
     BRepAlgoAPI_Cut outside(contact, face);
@@ -10143,7 +10152,39 @@ void checkFusedRunOff(
         }
         inBase.Perform(point, linearTolerance);
         if (inBase.State() != TopAbs_IN) {
-            refuse("a concave dress-up runs past its face into the air");
+            if (!morePoints || inBase.State() == TopAbs_OUT) {
+                refuse(runOffRefusal);
+            }
+            // More points of the piece: a grid over its parameter box, each kept only where it lies
+            // on the piece (four points from FindAPointInTheFace's Param missed the half of a
+            // piece that runs on into the air: they all lay in its other half)
+            const TopoDS_Face& piece = TopoDS::Face(it.Current());
+            double u0 = 0.0;
+            double u1 = 0.0;
+            double v0 = 0.0;
+            double v1 = 0.0;
+            BRepTools::UVBounds(piece, u0, u1, v0, v1);
+            BRepAdaptor_Surface pieceSurface(piece);
+            const int steps = 8;
+            bool inside = false;
+            for (int k = 0; k < steps * steps; ++k) {
+                const gp_Pnt2d uv(
+                    u0 + (u1 - u0) * (k % steps + 0.5) / steps,
+                    v0 + (v1 - v0) * (k / steps + 0.5) / steps
+                );
+                BRepClass_FaceClassifier onPiece(piece, uv, linearTolerance);
+                if (onPiece.State() != TopAbs_IN) {
+                    continue;
+                }
+                inBase.Perform(pieceSurface.Value(uv.X(), uv.Y()), linearTolerance);
+                if (inBase.State() == TopAbs_OUT) {
+                    refuse(runOffRefusal);
+                }
+                inside = inside || inBase.State() == TopAbs_IN;
+            }
+            if (!inside) {
+                refuse(runOffRefusal);
+            }
         }
         any = true;
     }
@@ -13910,6 +13951,63 @@ struct ReflexCorners
     }
 };
 
+/// A face's wire of internal edges only, each on that face alone: no boundary of anything. The fuse
+/// of a round whose strip overruns its face by microns onto a tangent round can leave one inside
+/// the face the rounds end in, a piece of their near-coincident circles (ops#1139: an arc 0.003
+/// long at an overrun of 0.006, R 8); Onshape has no such edge. Dropped, each face that held one
+/// recorded as modified into its new face. Returns the history, or null where nothing was dropped
+Handle(BRepTools_History) dropInternalWires(TopoDS_Shape& shape, const TopoDS_Shape& base)
+{
+    // (Only what the construction made: an internal edge of the base is left as it is)
+    TopTools_IndexedMapOfShape baseEdges;
+    TopExp::MapShapes(base, TopAbs_EDGE, baseEdges);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    BRepTools_ReShape reshape;
+    Handle(BRepTools_History) history = new BRepTools_History;
+    bool dropped = false;
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+        for (TopoDS_Iterator wires(face.Current()); wires.More(); wires.Next()) {
+            const TopoDS_Shape& wire = wires.Value();
+            if (wire.ShapeType() != TopAbs_WIRE) {
+                continue;
+            }
+            bool inner = true;
+            bool empty = true;
+            for (TopoDS_Iterator it(wire); it.More() && inner; it.Next()) {
+                empty = false;
+                const int index = edgeFaces.FindIndex(it.Value());
+                inner = it.Value().Orientation() == TopAbs_INTERNAL && index > 0
+                    && edgeFaces(index).Extent() == 1 && !baseEdges.Contains(it.Value());
+            }
+            if (inner && !empty) {
+                reshape.Remove(wire);
+                for (TopoDS_Iterator it(wire); it.More(); it.Next()) {
+                    history->Remove(it.Value());
+                }
+                dropped = true;
+            }
+        }
+    }
+    if (!dropped) {
+        return {};
+    }
+    const TopoDS_Shape before = shape;
+    shape = reshape.Apply(shape);
+    TopTools_IndexedMapOfShape after;
+    TopExp::MapShapes(shape, TopAbs_FACE, after);
+    for (TopExp_Explorer it(before, TopAbs_FACE); it.More(); it.Next()) {
+        if (after.Contains(it.Current())) {
+            continue;
+        }
+        const TopoDS_Shape now = reshape.Value(it.Current());
+        if (!now.IsNull() && now.ShapeType() == TopAbs_FACE && after.Contains(now)) {
+            history->AddModified(it.Current(), now);
+        }
+    }
+    return history;
+}
+
 std::optional<gp_Pnt> pointInFace(const TopoDS_Face& face);
 
 TopoDS_Shape constructShape(
@@ -14688,7 +14786,8 @@ TopoDS_Shape constructShape(
         });
     };
     // What is still off the run's face must run into the material, which absorbs it
-    auto checkRunOff = [&](const Tool& tool, const FusedRun& run) {
+    // (morePoints: checkFusedRunOff's, ops#1139)
+    auto checkRunOff = [&](const Tool& tool, const FusedRun& run, bool morePoints = false) {
         for (const auto& strip : tool.strips) {
             if (!strip.face.IsSame(run.face)) {
                 continue;
@@ -14696,13 +14795,19 @@ TopoDS_Shape constructShape(
             for (const auto& contact : strip.contacts) {
                 if (areaOf(contact) - areaOf(commonOf(run.face, contact))
                     > areaToleranceOf(contact, strip)) {
-                    checkFusedRunOff(run.face, contact, base.getShape(), request.widerScope);
+                    checkFusedRunOff(
+                        run.face,
+                        contact,
+                        base.getShape(),
+                        request.widerScope,
+                        morePoints
+                    );
                 }
             }
         }
     };
     // Today's trims (trimFusedTool) and the run-off check, for one tool's run on one face
-    auto trimRun = [&](Tool& tool, const FusedRun& run) {
+    auto trimRun = [&](Tool& tool, const FusedRun& run, bool morePoints = false) {
         {
             const size_t planesBefore = fusedPlanes.size();
             bool otherClip = false;
@@ -14804,7 +14909,7 @@ TopoDS_Shape constructShape(
                 }
                 planeClipped.push_back(&tool);
             }
-            checkRunOff(tool, run);
+            checkRunOff(tool, run, morePoints);
         }
     };
     // Where today's trims or the run-off check refuse, and OCCT failed (Request::widerScope): the
@@ -14869,6 +14974,8 @@ TopoDS_Shape constructShape(
     // too, beside no overlap partner, has no Onshape fact (review of PR 484, S2): refused, as
     // holes and miters are
     std::map<const Tool*, std::pair<std::vector<TopoDS_Face>, bool>> trimmedOn;
+    // Whether a run passed only with the run-off check's more points (ops#1139)
+    bool morePointsRan = false;
     auto noteTrim = [&](const Tool& tool, const TopoDS_Face& face, bool overFace) {
         auto& [faces, kept] = trimmedOn[&tool];
         const bool elsewhere = std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& f) {
@@ -14907,19 +15014,47 @@ TopoDS_Shape constructShape(
                 planeClipped = planeClippedBefore;
                 overlapClips = overlapClipsBefore;
                 bool trimmed = false;
+                std::optional<std::string> overRefused;
                 try {
                     trimmed = trimRunOverFace(tool, run);
                 }
                 catch (const Refusal& over) {
-                    refuse(refusal.reason + "; kept over its face: " + over.reason);
+                    overRefused = over.reason;
                 }
-                // Nothing to keep over the face: today's refusal stands
-                if (!trimmed) {
-                    throw;
+                if (!overRefused && trimmed) {
+                    noteTrim(tool, run.face, true);
+                    if (keptOverFace) {
+                        *keptOverFace = true;
+                    }
                 }
-                noteTrim(tool, run.face, true);
-                if (keptOverFace) {
-                    *keptOverFace = true;
+                else {
+                    // Where both refused (or nothing is kept over the face), in construct()'s last
+                    // try (Request::morePoints, ops#1139): today's trims once more, the run-off
+                    // check sampling more points of each piece, from the state before them
+                    bool passed = false;
+                    if (request.morePoints) {
+                        tool = before;
+                        wallFaces = wallsBefore;
+                        faceWalls = faceWallsBefore;
+                        fusedPlanes = planesBefore;
+                        planeClipped = planeClippedBefore;
+                        overlapClips = overlapClipsBefore;
+                        try {
+                            trimRun(tool, run, true);
+                            passed = true;
+                        }
+                        catch (const Refusal&) {
+                        }
+                    }
+                    // Today's refusal stands
+                    if (!passed) {
+                        if (overRefused) {
+                            refuse(refusal.reason + "; kept over its face: " + *overRefused);
+                        }
+                        throw;
+                    }
+                    today = true;
+                    morePointsRan = true;
                 }
             }
             if (today && !tool.solid.IsSame(before.solid)) {
@@ -16218,6 +16353,17 @@ TopoDS_Shape constructShape(
                 shape = joined;
                 stages.emplace_back(unify.History(), shape);
             }
+        }
+    }
+
+    // Where a run passed only with more points (ops#1139), a wire of internal edges left in a face
+    // is dropped (dropInternalWires): taken only if the result stays one valid solid
+    if (morePointsRan) {
+        TopoDS_Shape cleaned = shape;
+        Handle(BRepTools_History) dropped = dropInternalWires(cleaned, base.getShape());
+        if (!dropped.IsNull() && countSolids(cleaned) == 1 && BRepCheck_Analyzer(cleaned).IsValid()) {
+            shape = cleaned;
+            stages.emplace_back(dropped, shape);
         }
     }
 
@@ -23179,7 +23325,9 @@ std::string overflowPastTightArc(
         + shortly(tightest) + " mm, smaller than the radius: Onshape's fillet fails there too";
 }
 
-bool construct(
+namespace
+{
+bool constructTries(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
@@ -23212,6 +23360,45 @@ bool construct(
         return false;
     }
     out = std::move(second);
+    return true;
+}
+}  // namespace
+
+bool construct(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    Construction& out,
+    std::string* reason
+)
+{
+    std::string first;
+    std::string* why = reason ? reason : &first;
+    if (constructTries(base, edges, request, out, why)) {
+        return true;
+    }
+    // ops#1139: last, where every route above refused under the wider scope and a fused strip's
+    // run-off check was among the reasons: once more, the check sampling more points of each
+    // piece left off its face (Request::morePoints). A rule new with ops#1139 (newRule): a route
+    // that comes after the construction's refusal (OCCT in the reverse order, the fuzzy try under
+    // an overhang) built the dress-up before it, and its result stands. Where this refuses too,
+    // the first reason stands
+    if (!request.widerScope || request.morePoints || request.mitreOnly
+        || why->find(runOffRefusal) == std::string::npos) {
+        return false;
+    }
+    Request again = request;
+    again.morePoints = true;
+    again.overhangFuzzy = false;  // (asked above on the same edges)
+    Construction more;
+    std::string moreWhy;
+    if (!constructTries(base, edges, again, more, &moreWhy)) {
+        FC_LOG("more points of the run-off check: not built: " << moreWhy);
+        return false;
+    }
+    more.newRule = true;
+    more.morePoints = true;
+    out = std::move(more);
     return true;
 }
 
@@ -23463,6 +23650,7 @@ bool constructSolid(
 )
 {
     out.newRule = false;
+    out.morePoints = false;
     out.fuzzy = false;
     out.merged = MergedNames();
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that

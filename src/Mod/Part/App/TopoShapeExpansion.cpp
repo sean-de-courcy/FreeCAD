@@ -8944,7 +8944,28 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     else if (!out.reflexFirst) {
                         out.widerAfterInvalid = true;
                     }
-                    // ... and then the first scope with the further, fuzzy tries (ops#1053, T6)
+                    // ... and then the first scope with the further, fuzzy tries (ops#1053, T6).
+                    // Also where the wider scope built only by more points of the run-off check
+                    // (ops#1139): that try came after this one's refusal before, so where this
+                    // one builds, its result stands
+                    if (out.constructed && out.construction.morePoints && fuzzyBefore) {
+                        request.widerScope = false;
+                        FilletFallback::Construction fuzzy;
+                        std::string fuzzyReason;
+                        const bool built = FilletFallback::construct(
+                            base,
+                            edges,
+                            request,
+                            fuzzy,
+                            &fuzzyReason
+                        );
+                        if (built && fuzzy.fuzzy) {
+                            out.construction = std::move(fuzzy);
+                        }
+                        else {
+                            request.widerScope = true;
+                        }
+                    }
                     if (!out.constructed && fuzzyBefore) {
                         const std::string widerReason = out.reason;
                         request.widerScope = false;
@@ -8967,7 +8988,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // ops#1053: built only by a further, fuzzy try under an overhang: where OCCT's
                 // result is invalid, the reverse order's valid result, which stood before, still
                 // comes first (as for the wider scope above)
-                if (out.invalid && out.constructed && out.construction.fuzzy) {
+                if (out.invalid && out.constructed
+                    && (out.construction.fuzzy || out.construction.morePoints)) {
                     out.widerAfterInvalid = true;
                 }
             }
@@ -11015,8 +11037,11 @@ TopoShape& TopoShape::makeElementFillet(
         // check refuses it as before, ops#990.) ops#1053: where OCCT failed outright and the
         // construction built it only by a further, fuzzy try under an overhang, the two routes
         // below, which built it before, are asked first
-        const bool fuzzyLast
-            = outcome->failed && outcome->constructed && outcome->construction.fuzzy;
+        // (Also a result built only by more points of the run-off check, ops#1139: the routes
+        // below came after the construction's refusal before it, and stand where they build;
+        // review pri1139-r2 T3)
+        const bool fuzzyLast = outcome->failed && outcome->constructed
+            && (outcome->construction.fuzzy || outcome->construction.morePoints);
         if (!fuzzyLast && finishConstruction(*this, *outcome, input, op)) {
             return *this;
         }
