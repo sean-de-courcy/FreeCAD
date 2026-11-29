@@ -106,11 +106,11 @@ class TestFilletVertexEnds(unittest.TestCase):
         edges = [e for e in shape.Edges if test(e)]
         return shape.makeFillet(size, edges) if kind == "Fillet" else shape.makeChamfer(size, edges)
 
-    def assertSameBody(self, shape, expected, area=1e-6):
+    def assertSameBody(self, shape, expected, area=1e-6, volume=1e-4):
         # Same faces to the area's 1e-6; OCCT's volume of the trimmed rounds drifts by up to 5e-5 where the
         # body is the same (the symmetric difference is empty)
         self.assertAlmostEqual(shape.Area, expected.Area, delta=area)
-        self.assertAlmostEqual(shape.Volume, expected.Volume, delta=1e-4)
+        self.assertAlmostEqual(shape.Volume, expected.Volume, delta=volume)
         self.assertLess(shape.cut(expected).Volume, 1e-6)
         self.assertLess(expected.cut(shape).Volume, 1e-6)
 
@@ -731,6 +731,7 @@ class TestFilletEndsPastTheEndFace(unittest.TestCase):
     tearDown = TestFilletVertexEnds.tearDown
     dressUp = TestFilletVertexEnds.dressUp
     refuses = TestFilletVertexFolds.refuses
+    assertSameBody = TestFilletVertexEnds.assertSameBody
 
     def assertPlainRoundsOfTheTopEdges(self, base, shape, size):
         """The plain round of each 24 long edge: (1 - pi/4) r^2 per unit length removed, nothing added."""
@@ -776,6 +777,81 @@ class TestFilletEndsPastTheEndFace(unittest.TestCase):
         self.assertLess(base.cut(shape).Volume, 1e-6)
         self.assertAlmostEqual(shape.cut(base).Volume, 2 * 0.959141, delta=2e-4)
         self.assertAlmostEqual(shape.Area - base.Area, 2 * -2.048973, delta=1e-5)
+
+    def testFootArcEndingAtAFlushCornerOfThePlate(self):
+        """ops#1190 (FG Heat Wire Clip #14, New FG Heat Wire Clip #23): cause P where the side lies wholly below the
+        floor. The plate's corner is rounded flush with the rib's nose, so the nose's left foot arc ends at (20, 0, 4)
+        in a cusp of the floor against the side y = 0, the nose's cylinder running on below the floor tangent to it,
+        and no foot arc carries on through the vertex (not cause B's touch). As RB136: the fill of the arc and of the
+        foot line, cut at the side's plane; the side grows. Refused by ops#1040 B's form test before."""
+        base = flush_nose()
+        for size in (0.5, 1.0, 2.0, 3.5, 4.5):
+            with self.subTest(size=size):
+                shape = self.dressUp(base, flush_nose_foot, size)
+                expected = base.fuse(flush_nose_fill(size).common(Part.makeBox(60, 60, 20, V(-10, 0, -5))))
+                # (OCCT's volume of the r 3.5 torus drifts 1.8e-4 where the symmetric difference is empty)
+                self.assertSameBody(shape, expected.removeSplitter(), volume=3e-4)
+                self.assertEqual(len(shape.Faces), len(base.Faces) + 2)
+                self.assertGreater(shape.common(Part.makeBox(60, 10, 20, V(-10, -10, -5))).Volume, -1e-9)
+                self.assertLess(shape.common(Part.makeBox(60, 10, 20, V(-10, -10, -5))).Volume, 1e-6)
+
+    def testFootArcEndingAtAFlushCornerTurnedMirroredAndBesideATouch(self):
+        """ops#1190's form turned 30 degrees about z and mirrored: the same rounds. With a cause B nose (RB36 2a's,
+        r 4 about (48, 4), touching the side y 0 of a plate x 28..68 joined to it by a slab below the floors) in the
+        same feature, each round is its own: the added volume is the sum of the two alone."""
+        size = 1.0
+        base = flush_nose()
+        one = self.dressUp(base, flush_nose_foot, size)
+        turn = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 30)).toMatrix()
+        turned = base.copy()
+        turned.transformShape(turn)
+        expected = one.copy()
+        expected.transformShape(turn)
+        self.assertSameBody(self.dressUp(turned, lambda e: flush_nose_foot(turned_back(e, turn)), size), expected)
+        mirrored = base.mirror(V(0, 15, 0), V(0, 1, 0))
+        flip = lambda e: flush_nose_foot(e.mirror(V(0, 15, 0), V(0, 1, 0)))
+        self.assertSameBody(self.dressUp(mirrored, flip, size), one.mirror(V(0, 15, 0), V(0, 1, 0)))
+        touch = nosed_rib(4.0)
+        touch.translate(V(28, 0, 0))
+        both = base.fuse(touch).fuse(Part.makeBox(6, 10, 2, V(23, 10, 0))).removeSplitter()
+        rounded = self.dressUp(both, lambda e: flush_nose_foot(e) or (e.CenterOfMass.x > 28 and nose4(e)), size)
+        alone = self.dressUp(touch, nose4, size)
+        self.assertAlmostEqual(
+            rounded.Volume - both.Volume, (one.Volume - base.Volume) + (alone.Volume - touch.Volume), delta=2e-4
+        )
+
+
+def turned_back(edge, turn):
+    back = edge.copy()
+    back.transformShape(turn.inverse())
+    return back
+
+
+def flush_nose():
+    """Plate z 0..4: x 0..24, y 4..30 and x 0..20, y 0..4, its corner (24, 0) rounded by the circle r 4 about (20, 4);
+    a rib x 16..24, y 4..30, z 0..9 with a nose r 4 about (20, 4), its lower right quarter flush with the plate."""
+    plate = Part.makeBox(24, 26, 4, V(0, 4, 0)).fuse(Part.makeBox(20, 4, 4)).fuse(Part.makeCylinder(4, 4, V(20, 4, 0)))
+    rib = Part.makeBox(8, 26, 9, V(16, 4, 0)).fuse(Part.makeCylinder(4, 9, V(20, 4, 0)))
+    return plate.fuse(rib).removeSplitter()
+
+
+def flush_nose_foot(edge):
+    """The nose's left foot arc (180..270 degrees) and the rib's foot line x 16, at z 4."""
+    if not on(edge, lambda p: abs(p.z - 4) < 1e-7):
+        return False
+    if isinstance(edge.Curve, Part.Circle):
+        return edge.CenterOfMass.x < 20 and edge.CenterOfMass.y < 4
+    return isinstance(edge.Curve, Part.Line) and on(edge, lambda p: abs(p.x - 16) < 1e-7)
+
+
+def flush_nose_fill(size):
+    """The round's section (a square of the size less its quarter disc) at the nose's 180 degree end, revolved over
+    the arc to 270 degrees and extruded along the foot line."""
+    square = Part.Face(Part.makePolygon(
+        [V(16 - size, 4, 4), V(16, 4, 4), V(16, 4, 4 + size), V(16 - size, 4, 4 + size), V(16 - size, 4, 4)]
+    ))
+    section = square.cut(Part.Face(Part.Wire(Part.makeCircle(size, V(16 - size, 4, 4 + size), V(0, 1, 0))))).Faces[0]
+    return section.revolve(V(20, 4, 0), V(0, 0, 1), 90).fuse(section.extrude(V(0, 26, 0)))
 
 
 def curve_of(edge):
