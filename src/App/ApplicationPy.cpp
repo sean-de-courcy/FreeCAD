@@ -43,6 +43,7 @@
 #include <App/ForkRelease.h>
 #include <App/MappedName.h>
 #include <App/NameTable.h>
+#include <App/NamingRevision.h>
 #include <App/ReferenceReport.h>
 #include <App/ReferenceRepair.h>
 #include <App/VariableLookup.h>
@@ -1721,6 +1722,14 @@ PyObject* ApplicationPy::sGetForkRelease(PyObject* /*self*/, PyObject* args)
         return Py::new_reference_to(Py::Long(forkReleaseOf(doc)));
     }
     PY_CATCH;
+}
+
+PyObject* ApplicationPy::sGetNamingRenameFloor(PyObject* /*self*/, PyObject* args)
+{
+    if (!PyArg_ParseTuple(args, "")) {
+        return nullptr;
+    }
+    return Py::new_reference_to(Py::Long(forkNamingRenameFloor()));
 }
 
 PyObject* ApplicationPy::sGetNewerFormat(PyObject* /*self*/, PyObject* args)

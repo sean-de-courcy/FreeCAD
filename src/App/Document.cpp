@@ -628,9 +628,13 @@ int App::forkNamingRevision()
 
 int App::forkNamingRenameFloor()
 {
-    // Raised with the build's revision by the rehearsal test aid: at its offset every saved
-    // file is below the floor and takes the full migration, as before ops#1188
-    return ForkNamingRenameFloor + (reportedNamingRevision() - ForkNamingRevision);
+    // Under the rehearsal test aid the floor is the reported revision itself: every saved file is
+    // below it and takes the full migration, as before ops#1188 (an offset of 1 makes a file of
+    // this build look one revision older, which is not a local step)
+    if (reportedNamingRevision() != ForkNamingRevision) {
+        return reportedNamingRevision();
+    }
+    return ForkNamingRenameFloor;
 }
 
 bool App::isLocalNamingStep(const std::string& saved, const std::string& correct)
