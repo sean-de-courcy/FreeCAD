@@ -132,6 +132,19 @@ class BooleanLostToolTest(unittest.TestCase):
     def testInnerFusePeriod8Spans600(self):
         self.checkInnerFuse(wavePrism(600, period=8.0))
 
+    def testInnerFuseAfterToolsInTroughs(self):
+        """Three tools in the wave's troughs come first: the prism's classifier, made for the
+        first of them (ops#1146), still finds the inner box in the material."""
+        prism = wavePrism(1000)
+        troughs = [Part.makeBox(1, 2, 2, V(3, y, 4)) for y in (99, 199, 299)]
+        try:
+            result = prism.fuse(troughs + [innerBox()])
+        except Exception as error:  # the loud check
+            self.assertLostToolError(error, "Fuse")
+            return
+        self.assertEqual(len(result.Solids), 4)
+        self.assertEqual(len(result.Faces), len(prism.Faces) + 18)
+
     def testVoidCutOfCompound(self):
         """A compound of one solid, as every boolean returns, takes one build: checked."""
         self.checkVoidCut(Part.makeCompound([wavePrism(1000)]))
@@ -269,6 +282,21 @@ class BooleanLostToolTest(unittest.TestCase):
         hollow = Part.makeBox(20, 20, 10).cut(Part.makeBox(6, 6, 6, V(5, 5, 2)))
         result = hollow.fuse(Part.makeBox(2, 2, 2, V(7, 7, 4)))
         self.assertEqual(len(result.Solids), 2)
+
+    def testNestedSeparateRings(self):
+        """Rings nested in a frame's opening, touching nothing: every ring's box lies in the
+        frame's and in each larger ring's, so each pair is classified, each solid with one
+        classifier (ops#1146). The fuse keeps every ring as a solid of its own."""
+        frame = Part.makeCylinder(40, 10).cut(Part.makeCylinder(30, 10))
+        rings = [
+            Part.makeCylinder(6 + 4 * k, 5, V(0, 0, 2)).cut(Part.makeCylinder(4 + 4 * k, 5, V(0, 0, 2)))
+            for k in range(5)
+        ]
+        result = frame.fuse(rings)
+        self.assertEqual(len(result.Solids), 6)
+        self.assertAlmostEqual(
+            result.Volume, frame.Volume + sum(ring.Volume for ring in rings), places=6
+        )
 
     def testToolInWaveTrough(self):
         """Outside the 1000-span prism, between two crests, inside its bounding box."""
