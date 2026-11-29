@@ -1759,16 +1759,60 @@ void ProfileBased::getUpToFace(
     }
 }
 
+namespace
+{
+// Whether BndLib's box of every face and edge of `shape` holds it: the elementary surfaces and
+// curves exactly, B-splines and Beziers by their poles. Others (a surface of revolution or
+// extrusion, an offset) are boxed from sample points, and their box can miss the shape between
+// them (pre-push review of ops#1146)
+bool boxHoldsShape(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        switch (BRepAdaptor_Surface(TopoDS::Face(it.Current()), Standard_False).GetType()) {
+            case GeomAbs_Plane:
+            case GeomAbs_Cylinder:
+            case GeomAbs_Cone:
+            case GeomAbs_Sphere:
+            case GeomAbs_Torus:
+            case GeomAbs_BSplineSurface:
+            case GeomAbs_BezierSurface:
+                break;
+            default:
+                return false;
+        }
+    }
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        switch (BRepAdaptor_Curve(edge).GetType()) {
+            case GeomAbs_Line:
+            case GeomAbs_Circle:
+            case GeomAbs_Ellipse:
+            case GeomAbs_BSplineCurve:
+            case GeomAbs_BezierCurve:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+}  // namespace
+
 bool ProfileBased::touchesFace(const TopoDS_Shape& profile, const TopoDS_Shape& face)
 {
     // Each box holds its shape with the shape's tolerances, from the geometry, not a triangulation
-    // (a curved face's triangles can lie inside it): boxes further apart than the tolerance are
-    // shapes further apart. A void or open box (an unlimited face) says nothing: measured
+    // (a curved face's triangles can lie inside it), when its faces and edges are of the kinds
+    // boxHoldsShape() accepts: boxes further apart than the tolerance are shapes further apart.
+    // A void or open box (an unlimited face) says nothing, nor another kind: measured
     Bnd_Box profileBox;
     Bnd_Box faceBox;
     BRepBndLib::Add(profile, profileBox, false);
     BRepBndLib::Add(face, faceBox, false);
-    if (!profileBox.IsVoid() && !faceBox.IsVoid() && !profileBox.IsOpen() && !faceBox.IsOpen()) {
+    if (!profileBox.IsVoid() && !faceBox.IsVoid() && !profileBox.IsOpen() && !faceBox.IsOpen()
+        && boxHoldsShape(profile) && boxHoldsShape(face)) {
         profileBox.Enlarge(Precision::Confusion());
         if (profileBox.IsOut(faceBox)) {
             return false;
