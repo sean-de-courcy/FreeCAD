@@ -5089,7 +5089,10 @@ class TestPad(unittest.TestCase):
         centre is at x = -0.054, and OCCT's default integration put it at x = -0.78. The base is a
         plate at z = 10..12 over x > -0.5 and one at z = 20..22 over all of the profile, joined by a
         wall beyond it. The ray up from the true centre meets the lower plate first, so the Pad
-        ends at z = 10 under the whole profile; from the wrong centre it went on to z = 20."""
+        ended at z = 10 under the whole profile; from the wrong centre it went on to z = 20.
+        Since ops#1167 a Body's up to next takes Onshape's rule, with no ray: each part of the
+        profile goes to the next face over it, z = 10 under the lower plate and z = 20 beyond its
+        edge at x = -0.5 (notes/uptonext-onshape-rule-1167.md 1)."""
         body = self.Doc.addObject("PartDesign::Body", "Body")
         spans = 400
         V = FreeCAD.Vector
@@ -5108,11 +5111,12 @@ class TestPad(unittest.TestCase):
         self.Doc.recompute()
         self.assertTrue(pad.isValid(), pad.getStatusString())
         # 1 mm cubes beside the lower plate's edge, below and above z = 10: plain boxes, away
-        # from the wave, so their common volumes are exact
+        # from the wave, so their common volumes are exact. Beyond the edge the Pad reaches the
+        # upper plate (ops#1167)
         below = Part.makeBox(1, 1, 1, V(-3.5, spans / 2, 8.5))
         above = Part.makeBox(1, 1, 1, V(-3.5, spans / 2, 14.5))
         self.assertAlmostEqual(pad.Shape.common(below).Volume, 1, places=6)
-        self.assertAlmostEqual(pad.Shape.common(above).Volume, 0, places=6)
+        self.assertAlmostEqual(pad.Shape.common(above).Volume, 1, places=6)
 
     @staticmethod
     def _trough(spans, cx):
@@ -6662,9 +6666,10 @@ class TestPadColumnThroughElbow(unittest.TestCase):
     def testPlainBossUpToFirst(self):
         # U8: a circle r 5 at the origin on a plane at z 12 over the slab alone, up to first down:
         # the boss z 0..12, 300 pi. U7: the circle on the slab's edge, half over nothing: Onshape
-        # refuses it (RB29); the fork builds the whole boss, as before the retry (better is fine)
+        # refuses it (RB29), and since ops#1167 the fork does too ("part of it meets nothing
+        # ahead"; before, it built the whole boss)
         V = FreeCAD.Vector
-        for centre, builds in ((V(0, 0, 0), True), (V(40, 0, 0), True)):
+        for centre, builds in ((V(0, 0, 0), True), (V(40, 0, 0), False)):
             with self.subTest(centre=centre):
                 base = Part.makeBox(80, 80, 6, V(-40, -55, -6))
                 body, feature = self.bodyOn(base)
@@ -6677,6 +6682,8 @@ class TestPadColumnThroughElbow(unittest.TestCase):
                 self.assertEqual(pad.isValid(), builds, pad.getStatusString())
                 if builds:
                     self.assertAlmostEqual(pad.Shape.Volume - base.Volume, 300 * math.pi, delta=1e-6)
+                else:
+                    self.assertIn("meets nothing ahead", pad.getStatusString())
                 for name in (pad.Name, sketch.Name, body.Name, feature.Name):
                     self.Doc.removeObject(name)
                 self.Doc.recompute()
