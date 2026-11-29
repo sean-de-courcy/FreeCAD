@@ -313,6 +313,11 @@ class FloorCrossDoc(mr.Scenario):
     def path(self, doc):
         return os.path.join(self.folder, doc.Name + ".FCStd")
 
+    def newDocument(self, suffix="", interned=None):
+        # The shadow is edited as text, as migration_rename's renames are: InternNames stays off
+        # in every configuration, so the V2si oracle reruns the V2s case
+        return super().newDocument(suffix, False if interned is None else interned)
+
     def build(self, doc):
         self.folder = os.path.realpath(mr.tempfile.mkdtemp(prefix="NamingScenario"))
         target = self.newDocument("B")

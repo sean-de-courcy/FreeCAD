@@ -6983,16 +6983,29 @@ int App::namingRevisionToSave(const Document* doc)
     // revision, and so do this document's references into it; a reference into a document that
     // isn't open holds this document's own.
     int revision = App::forkNamingRevision();
+    // A document below the rename floor whose references into a producer not yet migrated, at the
+    // floor or above, took no pass still holds its own names there (ops#1188, the fix review of
+    // round 1's T1): the producer's revision would let the producer's local step follow them by name
+    const int own = App::namingRevisionOf(doc);
+    const int floor = App::forkNamingRenameFloor();
     // A removed feature kept for undo stays registered; destroyed ones leave the map (ops#119).
     for (const auto& [feature, props] : _ElementRefMap) {
         if (!feature->isAttachedToDocument() || feature->getDocument() == doc) {
             continue;
         }
-        const bool held = std::any_of(props.begin(), props.end(), [doc](PropertyLinkBase* prop) {
+        bool held = false;
+        bool unpassed = false;
+        for (auto prop : props) {
             auto owner = freecad_cast<DocumentObject*>(prop->getContainer());
-            return owner && owner->getDocument() == doc;
-        });
-        const int producer = held ? producerNamingRevision(feature) : -1;
+            if (owner && owner->getDocument() == doc) {
+                held = true;
+                unpassed = unpassed || !passedInto(prop, feature);
+            }
+        }
+        int producer = held ? producerNamingRevision(feature) : -1;
+        if (unpassed && own < floor && producer >= floor && producer < App::forkNamingRevision()) {
+            producer = own;
+        }
         if (producer >= 0) {
             revision = std::min(revision, producer);
         }
