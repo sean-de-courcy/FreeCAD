@@ -3332,13 +3332,13 @@ std::optional<Flare> flareAt(
     }
     double previous = line.Distance(q);
     bool past = false;
-    for (int k = 1; k <= 64 && !past; ++k) {
+    for (int k = 1; k <= 64; ++k) {  // the whole edge: a flare coming back down is refused
         const double d = line.Distance(curve.Value(t0 + (t1 - t0) * k / 64.0));
         if (d < previous - 1e-9) {
             return std::nullopt;
         }
         previous = d;
-        past = d > extent * (1 + 1e-3);
+        past = past || d > extent * (1 + 1e-3);
     }
     if (!past) {
         return std::nullopt;
@@ -3362,6 +3362,9 @@ TopoDS_Face flareSheet(
 )
 {
     surface = BRep_Tool::Surface(flare.face, location);
+    if (auto rectangle = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        surface = rectangle->BasisSurface();  // the sheet's face lies on the basis: list that as the cap
+    }
     if (surface.IsNull()) {
         return {};
     }
@@ -4188,7 +4191,10 @@ std::optional<VertexEnd> outlineEnd(
     std::vector<TopoDS_Face> sheets;
     // S: from P's ruling down past the vertex, a quarter of the extent under F
     TopLoc_Location sLocation;
-    const Handle(Geom_Surface)& sSurface = BRep_Tool::Surface(bottom, sLocation);
+    Handle(Geom_Surface) sSurface = BRep_Tool::Surface(bottom, sLocation);
+    if (auto rectangle = Handle(Geom_RectangularTrimmedSurface)::DownCast(sSurface)) {
+        sSurface = rectangle->BasisSurface();  // the sheet's face lies on the basis: list that as the cap
+    }
     double uP = 0.0;
     double vP = 0.0;
     double uV = 0.0;
@@ -4230,8 +4236,11 @@ std::optional<VertexEnd> outlineEnd(
         const gp_Pnt b = sSurface->Value(uP, v1).Transformed(sLocation.Transformation());
         const gp_Vec rise3(top, q);
         BRepBuilderAPI_MakePolygon polygon(a, b, b.Translated(rise3), a.Translated(rise3), Standard_True);
+        if (!polygon.IsDone()) {
+            return std::nullopt;
+        }
         BRepBuilderAPI_MakeFace plane(sidePln, polygon.Wire(), Standard_True);
-        if (!polygon.IsDone() || !plane.IsDone()) {
+        if (!plane.IsDone()) {
             return std::nullopt;
         }
         sheets.push_back(plane.Face());

@@ -9504,7 +9504,22 @@ class GrooveFlareFilletTest(unittest.TestCase):
             )
         else:
             face = self.profile(cx, 15, h, f, rho, 40, corner)
-        groove = face.extrude(V(0, -14 * math.cos(rad), 14 * math.sin(rad)))
+        along = V(0, -14 * math.cos(rad), 14 * math.sin(rad))
+        groove = face.extrude(along)
+        if trimmed:
+            # extrude() stores the arc's whole circle under the round face; the studio's surface is an
+            # extrusion of the trimmed arc itself, which stops short of the strip's far end: put the
+            # round face on that surface (review r0, ops#1157)
+            arc = Part.ArcOfCircle(circle, start, 2 * math.pi - start)
+            round_ = [g for g in groove.Faces if g.Surface.TypeId == "Part::GeomSurfaceOfExtrusion"]
+            self.assertEqual(len(round_), 1)
+            faces = [
+                Part.Face(Part.SurfaceOfExtrusion(arc, along), g.OuterWire) if g.isSame(round_[0]) else g
+                for g in groove.Faces
+            ]
+            groove = Part.Solid(Part.Shell(faces))
+            groove.fix(1e-7, 1e-7, 1e-7)
+            self.assertTrue(groove.isValid())
         return rim, groove
 
     def step(self):
@@ -9560,6 +9575,20 @@ class GrooveFlareFilletTest(unittest.TestCase):
     def check(self, h, f, rho, a, both=False, trimmed=False):
         cx = 20.0
         base = self.base(h, f, rho, a, cx, trimmed=trimmed)
+        if trimmed:
+            # the case the trimmed groove is for: the groove's surface is an extrusion of an arc
+            # that stops at the floor, short of the flat sides' tangent lines (h above it), so the
+            # first projection of the strip's far end misses it (review r0, ops#1157)
+            curves = [
+                face.Surface.BasisCurve
+                for face in base.Faces
+                if face.Surface.TypeId == "Part::GeomSurfaceOfExtrusion"
+            ]
+            self.assertTrue(curves)
+            for curve in curves:
+                self.assertEqual(curve.TypeId, "Part::GeomArcOfCircle")
+                for t in (curve.FirstParameter, curve.LastParameter):
+                    self.assertLess(curve.value(t).z, 4 + h - 1e-3)
         edges = self.edges(base)
         picks = [edges[0], edges[-1]] if both else [edges[0]]
         got = base.makeFillet(self.r, picks)
