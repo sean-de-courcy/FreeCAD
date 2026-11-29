@@ -1,0 +1,16 @@
+{
+"entries": {
+"RevBentRimStraightenedAndBackYounger|chamfer_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevBentRimStraightenedOlder|chamfer_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevBentRimStraightenedYounger|chamfer_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimBentAndBack|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimBentRefined|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimBentYoungerLeft|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimJointMoved|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimOlderGoneYoungerExtended|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "quiet", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimOlderRedrawn|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevJoinedRimPieceSplit|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"},
+"RevRimLineSplitInSketch|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "design ops#1152 (fx1122 6)", "issue": "ops#1152", "tier": "F"}
+}
+}
