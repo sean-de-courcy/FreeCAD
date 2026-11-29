@@ -621,7 +621,8 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
     TopExp::MapShapes(wire.getShape(), TopAbs_EDGE, edges);
     TopTools_IndexedMapOfShape neighbourVertices;
     TopExp::MapShapes(neighbour.getShape(), TopAbs_VERTEX, neighbourVertices);
-    if (edges.Extent() != 1 || neighbourVertices.Extent() < 2) {
+    // ops#1091: a circle neighbour's one vertex is its seam
+    if (edges.Extent() != 1 || neighbourVertices.Extent() < 1) {
         return wire;
     }
     TopoDS_Edge edge;
@@ -731,7 +732,10 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
 }
 
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
-/// section's first vertex (previous one first); point sections and all-circle lofts are left as they are.
+/// section's first vertex (previous one first); point sections are left as they are. With no
+/// polygon-like section, each circle after the first circle gets its seam at the first's angle
+/// (ops#1091: ThruSections splits each circle at the other's seam, two side halves where Onshape has
+/// one face). Only circles: an ellipse's surface can change with its seam.
 void reseamSections(std::vector<Part::TopoShape>& sections)
 {
     auto isPolygonal = [](const Part::TopoShape& s) {
@@ -742,7 +746,30 @@ void reseamSections(std::vector<Part::TopoShape>& sections)
         TopExp::MapShapes(s.getShape(), TopAbs_VERTEX, vertices);
         return vertices.Extent() >= 2;
     };
+    auto isCircle = [](const Part::TopoShape& s) {
+        if (s.isNull() || s.getShape().ShapeType() != TopAbs_WIRE) {
+            return false;
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
+        return edges.Extent() == 1
+            && BRepAdaptor_Curve(TopoDS::Edge(edges(1))).GetType() == GeomAbs_Circle;
+    };
     const int count = static_cast<int>(sections.size());
+    if (std::none_of(sections.begin(), sections.end(), isPolygonal)) {
+        const auto first = std::find_if(sections.begin(), sections.end(), [](const Part::TopoShape& s) {
+            return !s.isNull() && s.getShape().ShapeType() == TopAbs_WIRE;
+        });
+        if (first == sections.end() || !isCircle(*first)) {
+            return;
+        }
+        for (auto it = std::next(first); it != sections.end(); ++it) {
+            if (isCircle(*it)) {
+                *it = reseamed(*it, *first);
+            }
+        }
+        return;
+    }
     for (int i = 0; i < count; ++i) {
         if (isPolygonal(sections[i])) {
             continue;

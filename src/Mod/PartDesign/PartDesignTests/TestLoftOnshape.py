@@ -133,6 +133,210 @@ class TestLoftOnshapeThreeSections(LoftCase):
         self.assertEqual(len(shape.Faces), 10)
 
 
+R0, R1, HS = 8.0, 5.0, 6.0  # coaxial circles r 8 at z 0 and r 5 at z 6
+FRUSTUM = math.pi * HS * (R0 * R0 + R0 * R1 + R1 * R1) / 3
+FRUSTUM_SIDE = math.pi * (R0 + R1) * math.hypot(R0 - R1, HS)
+
+
+class TestLoftOnshapeCircleSeams(LoftCase):
+    """ops#1091: two circles whose sketches put their seam vertices at different angles. Onshape's loft has one
+    side face whatever the seams (the capture, two lofts of one part); ThruSections split each circle at the
+    other's seam, two side halves. The later circle's seam moves to the first's angle: the surface is the
+    same, the side is one face."""
+
+    def turnedLoft(self, degrees, rotation=None, top=None, kind="PartDesign::AdditiveLoft", **properties):
+        """Circle R0 at z 0, circle R1 (or `top`) at z HS in a sketch turned `degrees` about its normal."""
+        profile = models.sketch(self.doc, "Bottom", [models.circle(0, 0, R0)], self.body)
+        tilt = rotation or App.Rotation()
+        placement = App.Placement(V(0, 0, HS), tilt.multiply(App.Rotation(V(0, 0, 1), degrees)))
+        section = models.sketch(
+            self.doc, "Top", top or [models.circle(0, 0, R1)], self.body, placement=placement
+        )
+        self.profile, self.section = profile, section
+        loft = self.body.newObject(kind, "Loft")
+        loft.Profile = profile
+        loft.Sections = [section]
+        for name, value in properties.items():
+            setattr(loft, name, value)
+        self.doc.recompute()
+        self.assertTrue(loft.isValid(), loft.getStatusString())
+        return loft
+
+    def sideFaces(self, shape):
+        return [f for f in shape.Faces if not isinstance(f.Surface, Part.Plane)]
+
+    def assertOneSide(self, shape, volume, sideArea):
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertAlmostEqual(shape.Volume, volume, delta=volume * 1e-6)
+        (side,) = self.sideFaces(shape)
+        self.assertAlmostEqual(side.Area, sideArea, delta=sideArea * 1e-6)
+
+    def testHalfTurnIsOneSide(self):
+        loft = self.turnedLoft(180)
+        self.assertOneSide(loft.Shape, FRUSTUM, FRUSTUM_SIDE)
+        self.assertEqual(len(loft.Shape.Faces), 3)
+        self.assertEqual(len(loft.Shape.Edges), 3)
+        self.assertEqual(len(loft.Shape.Vertexes), 2)
+        # both seams at the first circle's angle (+x)
+        tops = [v.Point for v in loft.Shape.Vertexes if abs(v.Point.z - HS) < 1e-7]
+        self.assertEqual(len(tops), 1)
+        self.assertLess((tops[0] - V(R1, 0, HS)).Length, 1e-7)
+
+    def testQuarterTurnIsOneSide(self):
+        loft = self.turnedLoft(90)
+        self.assertOneSide(loft.Shape, FRUSTUM, FRUSTUM_SIDE)
+        self.assertEqual(len(loft.Shape.Faces), 3)
+
+    def testRuledHalfTurnIsOneSide(self):
+        loft = self.turnedLoft(180, Ruled=True)
+        self.assertOneSide(loft.Shape, FRUSTUM, FRUSTUM_SIDE)
+        self.assertEqual(len(loft.Shape.Faces), 3)
+
+    def testSameSeamsUnchanged(self):
+        """Seams already on the same side: the plain OCCT loft of the two sketch wires, vertex for vertex."""
+        loft = self.turnedLoft(0)
+        plain = Part.makeLoft(
+            [o.Shape.Wires[0] for o in (self.profile, self.section)], True, False
+        )
+        self.assertOneSide(loft.Shape, plain.Volume, self.sideFaces(plain)[0].Area)
+        self.assertEqual(len(loft.Shape.Faces), len(plain.Faces))
+        got = sorted((round(v.X, 9), round(v.Y, 9), round(v.Z, 9)) for v in loft.Shape.Vertexes)
+        want = sorted((round(v.X, 9), round(v.Y, 9), round(v.Z, 9)) for v in plain.Vertexes)
+        self.assertEqual(got, want)
+
+    def testNormalToProfileHalfTurnIsOneSide(self):
+        """The profile-condition rebuild keeps the one side; the volume is the aligned seams' loft's."""
+        aligned = self.turnedLoft(0, StartCondition="Normal to profile")
+        want = aligned.Shape.Volume
+        self.assertEqual(len(aligned.Shape.Faces), 3)
+        self.body = models.body(self.doc)
+        loft = self.turnedLoft(180, StartCondition="Normal to profile")
+        self.assertAlmostEqual(loft.Shape.Volume, want, delta=want * 1e-6)
+        self.assertEqual(len(loft.Shape.Faces), 3)
+        self.assertEqual(len(self.sideFaces(loft.Shape)), 1)
+
+    def testCutIntoABlockIsOneWall(self):
+        """The issue's own kind: a removing loft through a 30 x 30 x 6 block, the top circle 1.5 off the axis
+        (a B-spline wall, which refine can't merge from halves; coaxial ones are cones and it does). The
+        circles pair radially, so every section is a circle: the volume is the frustum's (Cavalieri)."""
+        walls = {}
+        for degrees in (0, 180):
+            box = self.body.newObject("PartDesign::AdditiveBox", "Box")
+            box.Length, box.Width, box.Height = 30, 30, HS
+            box.Placement = App.Placement(V(-15, -15, 0), App.Rotation())
+            centre = -1.5 if degrees else 1.5  # at +1.5 on y either way
+            loft = self.turnedLoft(
+                degrees, top=[models.circle(0, centre, R1)], kind="PartDesign::SubtractiveLoft"
+            )
+            shape = loft.Shape
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume, 30 * 30 * HS - FRUSTUM, delta=1e-5 * FRUSTUM)
+            self.assertEqual(len(shape.Faces), 7, degrees)
+            (wall,) = self.sideFaces(shape)
+            walls[degrees] = wall.Area
+            self.body = models.body(self.doc)
+        self.assertAlmostEqual(walls[180], walls[0], delta=walls[0] * 1e-6)
+
+    def testTiltedPlaneHalfTurnIsOneSide(self):
+        """Circles in planes 20 degrees apart: the half-turned top gives the aligned one's shape, one side."""
+        tilt = App.Rotation(V(1, 0, 0), 20)
+        aligned = self.turnedLoft(0, rotation=tilt)
+        volume = aligned.Shape.Volume
+        area = self.sideFaces(aligned.Shape)[0].Area
+        self.assertEqual(len(self.sideFaces(aligned.Shape)), 1)
+        self.body = models.body(self.doc)
+        loft = self.turnedLoft(180, rotation=tilt)
+        self.assertOneSide(loft.Shape, volume, area)
+
+    def testThreeRuledCirclesOneSidePerSpan(self):
+        sketches = [
+            models.sketch(self.doc, "Bottom", [models.circle(0, 0, R0)], self.body),
+            models.sketch(
+                self.doc, "Middle", [models.circle(0, 0, R1)], self.body,
+                placement=App.Placement(V(0, 0, HS), App.Rotation(V(0, 0, 1), 180)),
+            ),
+            models.sketch(
+                self.doc, "Top", [models.circle(0, 0, R0)], self.body,
+                placement=App.Placement(V(0, 0, 2 * HS), App.Rotation(V(0, 0, 1), 90)),
+            ),
+        ]
+        loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        loft.Profile = sketches[0]
+        loft.Sections = sketches[1:]
+        loft.Ruled = True
+        self.doc.recompute()
+        self.assertTrue(loft.isValid(), loft.getStatusString())
+        self.assertAlmostEqual(loft.Shape.Volume, 2 * FRUSTUM, delta=2e-6 * FRUSTUM)
+        self.assertEqual(len(self.sideFaces(loft.Shape)), 2)
+        self.assertEqual(len(loft.Shape.Faces), 4)
+
+    def testSquareToTurnedCircleKeepsTheSquaresRule(self):
+        """A polygon neighbour still sets the circle's seam (ops#655): four sides, the half turn changes nothing."""
+        straight = self.loft(square(20), [models.circle(0, 0, 5)])
+        self.body = models.body(self.doc)
+        profile = models.sketch(self.doc, "Square", square(20), self.body)
+        section = models.sketch(
+            self.doc, "Turned", [models.circle(0, 0, 5)], self.body,
+            placement=App.Placement(V(0, 0, H), App.Rotation(V(0, 0, 1), 180)),
+        )
+        turned = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        turned.Profile = profile
+        turned.Sections = [section]
+        self.doc.recompute()
+        self.assertLoft(turned, straight.Shape.Volume, straight.Shape.Area, 6)
+
+    def testEllipsesAreLeftAsTheyAre(self):
+        """Only circles move their seam (an ellipse's ruled surface changes with its seam): the plain loft."""
+        ellipse = Part.Ellipse(V(0, 0, 0), 5, 3)
+        loft = self.turnedLoft(180, top=[ellipse])
+        plain = Part.makeLoft(
+            [o.Shape.Wires[0] for o in (self.profile, self.section)], True, False
+        )
+        self.assertAlmostEqual(loft.Shape.Volume, plain.Volume, delta=plain.Volume * 1e-9)
+        self.assertEqual(len(loft.Shape.Faces), len(plain.Faces))
+
+    def testOffCentreCirclesTurnedKeepTheirVolume(self):
+        """Q10's circles (r 10 -> r 5 offset 3 along x, 6.35 apart): the fork pairs them radially whatever the
+        seams (1163.698, the comment of testEccentricCirclesEachRowItsOwnRule); half-turned, one side, the same."""
+        profile = models.sketch(self.doc, "Bottom", [models.circle(0, 0, 10)], self.body)
+        section = models.sketch(
+            self.doc, "Top", [models.circle(-3, 0, 5)], self.body,
+            placement=App.Placement(V(0, 0, 6.35), App.Rotation(V(0, 0, 1), 180)),
+        )  # turned: the circle's centre lands at +3 on x
+        loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        loft.Profile = profile
+        loft.Sections = [section]
+        self.doc.recompute()
+        self.assertTrue(loft.isValid(), loft.getStatusString())
+        self.assertAlmostEqual(loft.Shape.Volume, 1163.698, delta=0.01)
+        self.assertEqual(len(self.sideFaces(loft.Shape)), 1)
+
+    def testFilletOnTheTopRimSurvives(self):
+        """The top rim's edge is a modified name now: a fillet on it survives a change of the profile."""
+        loft = self.turnedLoft(180)
+        rim = [
+            i + 1 for i, e in enumerate(loft.Shape.Edges)
+            if abs(e.BoundBox.ZMin - HS) < 1e-7 and abs(e.BoundBox.ZMax - HS) < 1e-7
+        ]
+        self.assertEqual(len(rim), 1)
+        fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (loft, [f"Edge{rim[0]}"])
+        fillet.Radius = 1.0
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        before = fillet.Shape.Volume
+        self.assertLess(before, loft.Shape.Volume)
+        self.profile.Geometry = [models.circle(0, 0, 9)]
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        # still the top rim: the fillet takes the same volume off the top edge (the bottom is wider now)
+        (edge,) = [e for e in fillet.Shape.Edges if abs(e.BoundBox.ZMax - HS) < 1e-7
+                   and abs(e.BoundBox.ZMin - HS) < 1e-7]
+        self.assertLess(edge.BoundBox.XMax, R1)  # the fillet's inner rim, inside the top circle
+        self.assertEqual(len(fillet.Shape.Faces), 4)
+
+
 class TestLoftOnshapeConditions(LoftCase):
     """GB12 (e): start condition Normal to profile."""
 
