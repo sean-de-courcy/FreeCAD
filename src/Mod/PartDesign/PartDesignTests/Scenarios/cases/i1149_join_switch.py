@@ -159,6 +159,22 @@ class BentRimStraightenedAndBackYounger(BentRimStraightenedYounger):
         self.moveJoint(doc, -3.0)
 
 
+class RimLineSplitInSketch(_FrontRim):
+    """The front side one line; the round on its rim; Sketcher's split tool cuts the line at
+    x = 7 (the first part keeps its id). The two parts are on one line, so the pad's rim is the
+    same edge: the round stays on all of it (Onshape: nothing changed), or breaks (ops#1165)."""
+
+    ISSUE = "ops#1165"
+    FOUND_BY = "fx1122 4 (TestDraftSplitNaming)"
+
+    def lines(self):
+        p = [self.s(*q) for q in ((0, 0), (20, 0), (20, 10), (0, 10))]
+        return [(p[0], p[1]), (p[1], p[2]), (p[2], p[3]), (p[3], p[0])]
+
+    def edit(self, doc):
+        doc.Profile.split(0, V(*self.s(7, 0), 0))
+
+
 class JoinedRimOlderRedrawn(_FrontRim):
     """Straight; the older piece is deleted and drawn again in place (a new geometry id). The rim
     is the same edge: the round stays on it (a warned guess passes), or breaks loudly."""

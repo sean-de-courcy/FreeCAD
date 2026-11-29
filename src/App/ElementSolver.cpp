@@ -1199,6 +1199,11 @@ bool NameAncestry::isSplitUnjoinedPieceOf(std::string_view name, std::string_vie
     return isUnjoinedPieceOf(sections.front(), oldSections.front());
 }
 
+bool NameAncestry::isRejoinOf(std::string_view name, std::string_view oldName)
+{
+    return isUnjoinedPieceOf(oldName, name);
+}
+
 namespace
 {
 
@@ -5337,6 +5342,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // Expand: the pieces that resolve together, the first being the only entry of
         // `candidates`.
         std::vector<int> expanded;
+        // The one candidate the old element was joined into on one curve (ops#1165): structural
+        // evidence, longer than the saved element, so tier 1's contradiction check skips it
+        bool rejoined = false;
         // The members' saved fingerprint, if they all hold the same valid one.
         const ElementFingerprint* saved = nullptr;
         // A guess rule's pick (ops#127, N2 section 5): the rule (`nearest`, `geometric`,
@@ -5938,7 +5946,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                         return NameAncestry::isPieceOf(n, oldName)
                             || NameAncestry::isUnjoinedPieceOf(n, oldName)
-                            || NameAncestry::isSplitUnjoinedPieceOf(n, oldName);
+                            || NameAncestry::isSplitUnjoinedPieceOf(n, oldName)
+                            || NameAncestry::isRejoinOf(n, oldName);
                     })) {
                     all.insert(static_cast<int>(k));
                 }
@@ -6260,7 +6269,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (all.size() == 1 && !oldName.empty()) {
             const int k = *all.begin();
             const auto& names = pool.elements[k].names;
-            if (std::any_of(names.begin(), names.end(), [&](const auto& n) {
+            // A profile join's piece or the join it was joined into (ops#1149, ops#1165) differs
+            // from the old name in one linked name, as a twin does, but is the old element's
+            // own evidence: no twin
+            const bool joined = std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                return NameAncestry::isUnjoinedPieceOf(n, oldName)
+                    || NameAncestry::isRejoinOf(n, oldName);
+            });
+            if (!joined && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                     return isTwinName(n, oldName);
                 })) {
                 state.twinSurvivor = k;
@@ -6548,7 +6564,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool exempt = state.inAncestry.count(k) || state.fromIndex.count(k)
                 || std::any_of(names.begin(), names.end(), [&](const auto& n) {
                        return NameAncestry::isPieceOf(n, oldName)
-                           || NameAncestry::isIndexPieceOf(n, oldName);
+                           || NameAncestry::isIndexPieceOf(n, oldName)
+                           || NameAncestry::isRejoinOf(n, oldName);
                    });
             const ElementFingerprint& own = fingerprintOf(pool.elements[k]);
             if (!exempt && intrinsicAgrees(*saved, own, input.tolerances)) {
@@ -7010,6 +7027,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // whole element gives it back (Onshape's SW19 (a)).
         std::vector<int> pieces;
         std::vector<int> others;
+        std::vector<int> rejoins;
         bool unjoined = false;
         bool splitUnjoined = false;
         for (int k : state.candidates) {
@@ -7032,7 +7050,21 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 })) {
                 splitUnjoined = true;
             }
+            if (!piece && std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return NameAncestry::isRejoinOf(n, oldName);
+                })) {
+                rejoins.push_back(k);
+            }
             (piece ? pieces : others).push_back(k);
+        }
+        // The old element joined again with others on one curve (ops#1165: a Sketcher split of
+        // the rim's line, a corner straightened): the join it is in is the element, as one
+        // structural candidate, though longer. Two such joins leave it to the tiers below.
+        if (pieces.empty() && !splitUnjoined && rejoins.size() == 1) {
+            state.candidates = rejoins;
+            state.listed = rejoins;
+            state.rejoined = true;
+            state.geometryEvidence = "joined again on one curve";
         }
         // A split of a joined element whose pieces parted (ops#1149, the skeptic's notch cases):
         // the split's numbering was along the join, the candidates' along each piece, so which
@@ -7499,7 +7531,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             if (inserted) {
                 it->second = graph.addCandidate({id});
             }
-            graph.addEdge(state.graphEntry, it->second, state.inAncestry.count(k) > 0);
+            // A join the old element was joined into holds its name: a merge of the old pieces
+            // that met on one curve (ops#1165), each resolving to it once
+            graph.addEdge(state.graphEntry,
+                          it->second,
+                          state.inAncestry.count(k) > 0 || state.rejoined);
         }
     }
 
@@ -7642,7 +7678,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             bool contradicts = false;
             if (k >= 0 && state.saved && input.check != Tier1Check::None && !state.geometric
                 && state.geometryTier == 0 && !state.indexed && state.equivalent.empty()
-                && state.expanded.empty()) {
+                && state.expanded.empty() && !state.rejoined) {
                 const ElementFingerprint& now = fingerprintOf(state.pool->elements[k]);
                 contradicts = input.check == Tier1Check::Kind
                     ? !(now.isValid() && now.type == state.saved->type

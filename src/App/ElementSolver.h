@@ -161,6 +161,13 @@ public:
      */
     static bool isSplitUnjoinedPieceOf(std::string_view name, std::string_view oldName);
 
+    /** True if \a name is what \a oldName became when it was joined with others on one curve
+     * (ops#1165): \a oldName is an unjoined piece of \a name (isUnjoinedPieceOf() the other way
+     * round), so \a name is one section, a profile join holding \a oldName (or a join of some of
+     * its pieces), or made from one. A Sketcher split of a rim's line, or a corner straightened.
+     */
+    static bool isRejoinOf(std::string_view name, std::string_view oldName);
+
     /** True if \a a and \a b are single sections naming the same element of a source shape by
      * its index (the IDX flag, e.g. `Face6;_;<tag>;MKR;0;F;0;IDX,SRC;_`): equal in every field
      * but the op code, the flags compared as sets. A shape without an element map gives its

@@ -3373,6 +3373,98 @@ TEST(SolveOwner, splitOfAnUnjoinedElementBreaks)
     }
 }
 
+TEST(NameAncestry, rejoinOfAProfileJoin)
+{
+    // ops#1165: the mirror of the un-join rule; the old element joined with others on one curve
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    auto prism = [](const std::string& edge, int tag = 7) {
+        return section({}, {edge}, tag, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto join = generated({g1, g2}, 5, "PJN", 'E');
+    //   a Sketcher split of g1 (g1 keeps its id, g2 is new), a corner straightened
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join, g1));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join, g2));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(prism(join), prism(g1)));
+    //   a join joined again with a third piece
+    EXPECT_TRUE(NameAncestry::isRejoinOf(prism(generated({g1, g2, g3}, 5, "PJN", 'E')), prism(join)));
+    //   not: itself, the other way round, another piece, another feature, a split of the old
+    //   one, another maker's op code
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), prism(join)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(g1), prism(join)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), prism(g3)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join, 8), prism(g1)));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(prism(join), piece(prism(g1), 9, "CUT", 0, 'E')));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(generated({g1, g2}, 5, "MAK", 'E'), g1));
+    EXPECT_FALSE(NameAncestry::isRejoinOf(join, ""));
+    EXPECT_FALSE(NameAncestry::isRejoinOf("", g1));
+}
+
+TEST(SolveOwner, rejoinedElementResolvesThoughLonger)
+{
+    // ops#1165 (TestDraftSplitNaming): a chamfer on a pad's rim made from g1; the Sketcher split
+    // g1 into two collinear lines, which the pad joins: the rim is twice as long, one edge
+    const auto g1 = sketchEdge(1);
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.diagonal = 30.0;
+    input.pool["Edge"] = {element("Edge4", {prism(generated({g1, sketchEdge(6)}, 5, "PJN", 'E'))}),
+                          element("Edge9", {prism(sketchEdge(3))})};
+    auto entry = missing(prism(g1), "Edge");
+    entry.fingerprint = fingerprint('E', "Line", 5, Base::Vector3d(2.5, 0, 5), Base::Vector3d(1, 0, 0));
+    input.entries = {entry};
+    measure(input,
+            {{"Edge4", fingerprint('E', "Line", 10, Base::Vector3d(5, 0, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge9", fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+
+    for (auto policy : {Data::SolvePolicy::One, Data::SolvePolicy::Expand}) {
+        input.entries[0].policy = policy;
+        const auto outcomes = Data::solveOwner(input);
+        EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+        EXPECT_EQ(outcomes[0].element, "Edge4") << describe(outcomes[0]);
+    }
+
+    //   two joins each holding it (not one curve's): no structural pick, the tiers decide
+    input.pool["Edge"].push_back(
+        element("Edge11", {prism(generated({g1, sketchEdge(7)}, 5, "PJN", 'E'))}));
+    measure(input,
+            {{"Edge4", fingerprint('E', "Line", 10, Base::Vector3d(5, 0, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge9", fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge11", fingerprint('E', "Line", 10, Base::Vector3d(5, 20, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+    input.entries[0].policy = Data::SolvePolicy::One;
+    EXPECT_NE(Data::solveOwner(input)[0].status, SolveStatus::Resolved);
+}
+
+TEST(SolveOwner, twoPiecesRejoinedExpandOnce)
+{
+    // ops#1165 (JoinedRimBentAndBack): a fillet on a rim that was bent, holding both pieces' rims;
+    // the joint is dragged back onto the line: both names fall on the one joined rim
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    auto prism = [](const std::string& edge) {
+        return section({}, {edge}, 7, "XTR", 0, 'E', {"PRJ"});
+    };
+    SolveInput input;
+    input.diagonal = 30.0;
+    input.pool["Edge"] = {element("Edge4", {prism(generated({g1, g2}, 5, "PJN", 'E'))}),
+                          element("Edge9", {prism(sketchEdge(3))})};
+    input.entries = {missing(prism(g1), "Edge"), missing(prism(g2), "Edge")};
+    for (auto& entry : input.entries) {
+        entry.policy = Data::SolvePolicy::Expand;
+    }
+    const auto outcomes = Data::solveOwner(input);
+    ASSERT_EQ(outcomes.size(), 2u);
+    for (const auto& outcome : outcomes) {
+        EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+        EXPECT_EQ(outcome.element, "Edge4") << describe(outcome);
+    }
+}
+
 TEST(SolveOwner, expandedPiecesAreOneNode)
 {
     // Another reference whose only candidate is one of the pieces: the piece set and that piece
