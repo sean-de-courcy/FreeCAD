@@ -5,7 +5,8 @@ front-rim cases (i1149_join_switch), revolved.
 The same plate profile 20 x 10 (at scale 1), its front side (y = 0) drawn as two lines meeting at
 J = (10, jy), and the same edits. It is turned 90 degrees about a line parallel to the sketch's y
 axis through (-5, 0), in place of the pad. The Fillet (radius 1) is on the front side's edge on the
-start face (the sketch plane), the pad's top rim's counterpart; the three cases that start at a
+start face (the sketch plane): the profile's edge kept as is, the pad's bottom rim's
+counterpart (the generated end-face rim is i1152_revolve_ends' `EndRim*`); the three cases that start at a
 corner (BentRimStraightened*) take a Chamfer (size 1) there instead."""
 
 import FreeCAD as App
