@@ -573,7 +573,8 @@ names it.
 | `fix/i1040-nose-rim` | fix | ops#1040 | - | open | `2a271184c4` (fork PR 570, merged through fork PR 571), 2026-11-29 | never (fork fix): a fillet's foot arc touching its floor's rim builds as Onshape's, or refuses |
 | `fix/i1139-runoff-points` | fix | ops#1139 | - | open | `d79ab0d1da` (fork PR 575), 2026-11-29 | never (fork fix): a concave dress-up whose strip overruns its face by microns onto a tangent round builds, as Onshape's |
 | `fix/i1149-profile-join` | fix | ops#1149 | - | open | `b9ea381403` (fork PR 576), 2026-11-29 | drop if upstream joins a profile's edges on one curve before the prism |
-| `fix/i1152-revolve-profile-join` | fix | ops#1152 | - | open | (fork PR 578) | drop if upstream joins a profile's edges on one curve before the revolution |
+| `fix/i1152-revolve-profile-join` | fix | ops#1152 | - | open | `0290bef5e9` (fork PR 578), 2026-11-29 | drop if upstream joins a profile's edges on one curve before the revolution |
+| `fix/i1116-gap-bound` | fix | ops#1116 | - | open | (fork PR 577) | never (fork fix): the gap close of ops#1041 closes honest gaps beside slanted neighbours and on concave faces, and stops where the slab would chop a flare or refill a cut |
 
 ## Fork-only commits in carried topics
 
