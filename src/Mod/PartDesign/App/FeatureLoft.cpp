@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -72,6 +73,8 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <gp.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt2d.hxx>
@@ -83,6 +86,7 @@
 #include <App/Document.h>
 #include <Base/Exception.h>
 #include <Base/Reader.h>
+#include <Base/Tools.h>
 #include <Mod/Part/App/FaceMakerCheese.h>
 
 #include "Mod/Part/App/TopoShapeMapper.h"
@@ -611,7 +615,19 @@ bool crossesACap(const TopoDS_Shape& solid, const TopoDS_Shape& first, const Top
 /// ThruSections maps the neighbouring profile's first vertex onto it (the ray from this profile's
 /// centre along that vertex's direction from its own centre), so the vertices pair up one to one.
 /// The surface is the same; the old edge's and vertex's names carry over as modified.
-Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& neighbour)
+/// ops#1091: `neighbourNormal`, for a circle neighbour, is its plane's normal: the seam's direction is
+/// then turned by the smallest rotation taking that plane onto this one's (circles in planes at an
+/// angle pair up so, as their unturned sketches would), not projected, which twists them.
+/// ops#1091 (ruling A): a two-circle loft is reseamed only when both circles are at least this many
+/// degrees from edge-on to the line between their centres (`reseamSections`); otherwise, and for
+/// concentric centres, every sketch's seam stays.
+constexpr double circlePairMinDegrees = 10.0;
+
+Part::TopoShape reseamed(
+    const Part::TopoShape& wire,
+    const Part::TopoShape& neighbour,
+    const gp_Dir* neighbourNormal = nullptr
+)
 {
     if (wire.isNull() || neighbour.isNull() || wire.getShape().ShapeType() != TopAbs_WIRE
         || neighbour.getShape().ShapeType() != TopAbs_WIRE) {
@@ -621,7 +637,8 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
     TopExp::MapShapes(wire.getShape(), TopAbs_EDGE, edges);
     TopTools_IndexedMapOfShape neighbourVertices;
     TopExp::MapShapes(neighbour.getShape(), TopAbs_VERTEX, neighbourVertices);
-    if (edges.Extent() != 1 || neighbourVertices.Extent() < 2) {
+    // ops#1091: a circle neighbour's one vertex is its seam
+    if (edges.Extent() != 1 || neighbourVertices.Extent() < 1) {
         return wire;
     }
     TopoDS_Edge edge;
@@ -665,10 +682,35 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
     const gp_Vec normal(newell.Normalized());
     const gp_Pnt centre = wireCentre(wire.getShape());
 
-    gp_Vec direction(
-        wireCentre(neighbour.getShape()),
-        BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1)))
-    );
+    const gp_Pnt neighbourCentre = wireCentre(neighbour.getShape());
+    gp_Vec direction(neighbourCentre, BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1))));
+    if (neighbourNormal) {
+        // ops#1091: `reseamSections` passes a circle neighbour only for an open loft of two circles,
+        // a well-posed pair (ruling A, review r6). Review r2 (T4, T5): both normals are oriented along the loft (from
+        // the neighbour's centre to this one's), so a bend past 90 degrees turns by its own angle (0 to
+        // 180), whichever way each sketch was drawn.
+        gp_Vec from(*neighbourNormal);
+        gp_Vec to(normal);
+        gp_Vec along(neighbourCentre, centre);
+        if (along.Magnitude() <= Precision::Confusion()) {
+            return wire;
+        }
+        along.Normalize();
+        if (from.Dot(along) < 0) {
+            from.Reverse();
+        }
+        if (to.Dot(along) < 0) {
+            to.Reverse();
+        }
+        const gp_Vec axis = from.Crossed(to);
+        if (axis.Magnitude() > Precision::Angular()) {
+            direction.Rotate(
+                gp_Ax1(gp::Origin(), gp_Dir(axis)),
+                std::atan2(axis.Magnitude(), from.Dot(to))
+            );
+        }
+        // (no antiparallel case is left: both oriented normals point along the loft)
+    }
     direction -= normal * direction.Dot(normal);
     if (direction.Magnitude() < Precision::Confusion()) {
         return wire;
@@ -731,8 +773,15 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
 }
 
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
-/// section's first vertex (previous one first); point sections and all-circle lofts are left as they are.
-void reseamSections(std::vector<Part::TopoShape>& sections)
+/// section's first vertex (previous one first); point sections are left as they are. With no
+/// polygon-like section, a loft of exactly two circles gets the second circle's seam at the first's
+/// angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
+/// side halves where Onshape has one face), when the pair is well posed (ruling A); otherwise, and in
+/// any loft of three or more sections (review r6), no seam moves. Only circles: an ellipse's surface
+/// can change with its seam.
+/// Not in a closed loft (ops#1091): its caps are sewn to a last circle whose seam moved, a face inside
+/// the ring (an invalid solid); its circles keep their seams, as before ops#1091.
+void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
 {
     auto isPolygonal = [](const Part::TopoShape& s) {
         if (s.isNull() || s.getShape().ShapeType() != TopAbs_WIRE) {
@@ -742,7 +791,62 @@ void reseamSections(std::vector<Part::TopoShape>& sections)
         TopExp::MapShapes(s.getShape(), TopAbs_VERTEX, vertices);
         return vertices.Extent() >= 2;
     };
+    auto isCircle = [](const Part::TopoShape& s) {
+        if (s.isNull() || s.getShape().ShapeType() != TopAbs_WIRE) {
+            return false;
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
+        return edges.Extent() == 1
+            && BRepAdaptor_Curve(TopoDS::Edge(edges(1))).GetType() == GeomAbs_Circle;
+    };
     const int count = static_cast<int>(sections.size());
+    if (std::none_of(sections.begin(), sections.end(), isPolygonal)) {
+        // ops#1091 review r6 (T15, T16; the third silent find in this path, so the literal rule): only a
+        // loft of exactly two circles moves a seam. In a chain of three or more, one span could come out
+        // inside out at the moved seam while the whole solid stayed valid (silently a fraction of the
+        // volume), and one pair crossing the threshold moved every seam of the loft. A point section,
+        // a third circle or a closed loft keeps every sketch's seam: integration's wires by construction.
+        if (closed || sections.size() != 2 || !isCircle(sections[0]) || !isCircle(sections[1])) {
+            return;
+        }
+        const auto first = sections.begin();
+        auto circleNormal = [](const Part::TopoShape& s) {
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
+            return BRepAdaptor_Curve(TopoDS::Edge(edges(1))).Circle().Axis().Direction();
+        };
+        // ops#1091 ruling A (comment 7253557880): the second circle's seam moves only when the pair is
+        // well posed, both circles at least `circlePairMinDegrees` from edge-on to the line between
+        // their centres. Else no seam moves, so ThruSections gets the sketches' wires, as before
+        // ops#1091. (The gate above leaves two circles here; the loop is the check of that one pair.)
+        const double least = std::sin(Base::toRadians(circlePairMinDegrees));
+        for (auto it = first; it != sections.end(); ++it) {
+            if (!it->isNull() && it->getShape().ShapeType() == TopAbs_WIRE && !isCircle(*it)) {
+                return;
+            }
+            if (it == first || !isCircle(*it) || !isCircle(*std::prev(it))) {
+                continue;
+            }
+            gp_Vec along(wireCentre(std::prev(it)->getShape()), wireCentre(it->getShape()));
+            if (along.Magnitude() <= Precision::Confusion()) {
+                return;
+            }
+            along.Normalize();
+            if (std::abs(along.Dot(gp_Vec(circleNormal(*std::prev(it))))) < least
+                || std::abs(along.Dot(gp_Vec(circleNormal(*it)))) < least) {
+                return;
+            }
+        }
+        for (auto it = std::next(first); it != sections.end(); ++it) {
+            const auto previous = std::prev(it);
+            if (isCircle(*it) && isCircle(*previous)) {
+                const gp_Dir normal = circleNormal(*previous);
+                *it = reseamed(*it, *previous, &normal);
+            }
+        }
+        return;
+    }
     for (int i = 0; i < count; ++i) {
         if (isPolygonal(sections[i])) {
             continue;
@@ -3279,7 +3383,7 @@ App::DocumentObjectExecReturn* Loft::executeLoft(
             // ops#655: vertices pair up as Onshape's. Only where the surface stays the same: two
             // profiles, or ruled; a smooth loft through 3+ sections would move (deferred issue)
             else if (sectionWires.size() == 2 || Ruled.getValue()) {
-                reseamSections(sectionWires);
+                reseamSections(sectionWires, closed);
             }
             frontReseamed = frontReseamed || !unseamed.IsSame(sectionWires.front().getShape());
             // ops#655: a profile condition rebuilds the ruled loft's side faces
