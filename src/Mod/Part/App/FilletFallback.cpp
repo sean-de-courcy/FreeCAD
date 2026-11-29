@@ -1449,6 +1449,9 @@ struct Tool
         Handle(Geom_Surface) extended;
         Handle(Geom_Surface) own;
         TopLoc_Location location;
+        /// own agrees with extended past its bounds too (an extrusion of a trimmed curve, ops#1157):
+        /// the face may leave them, the surfaces checked to agree on it
+        bool exact = false;
     };
     std::vector<Reseat> reseats;
     /// The surfaces of faces beyond a run-off that the tool was clipped by on their own surface
@@ -2670,6 +2673,9 @@ struct VertexEnd
         std::vector<TopoDS_Face> curved;
         std::vector<std::pair<Handle(Geom_Surface), TopLoc_Location>> surfaces;
         std::vector<TopoDS_Vertex> joins;
+        /// The Y kind past a trimmed groove (ops#1157): its piece on the untrimmed surface, back
+        /// onto the groove's own
+        std::vector<Tool::Reseat> reseats;
     };
     std::optional<Outline> outline;
     TopoDS_Edge continuation;  // TangentContinuation: the other selected edge
@@ -3236,6 +3242,165 @@ std::optional<VertexEnd> overflowEnd(
 
 Section sectionAt(const Context& ctx, const EdgeData& data, double parameter);
 
+/// An opening's flare (ops#1157): the face C past its flat side B, and C's cylinder
+struct Flare
+{
+    TopoDS_Face face;
+    gp_Cylinder cylinder;
+};
+
+/** The flare C at the far end Q of an opening's flat side B (a plane along the wall W's normal out)
+ * that ends below the round's extent on W (ops#1157, notes fillet-opening-end-1157): Q has exactly 3
+ * edges (W|B, W|C, B|C); C a cylinder along W's normal, wholly behind W (beyond the point against
+ * out), tangent to B along B|C (a line along the normal), curving away from the opening (its axis on
+ * the other side of B's plane from inside, a point inside the opening); W|C convex, rising
+ * monotonically from Q, away from the edge's line, past 1.001 of the extent. None for anything else
+ */
+std::optional<Flare> flareAt(
+    const Context& ctx,
+    const TopoDS_Face& wall,
+    const TopoDS_Face& side,
+    const gp_Pln& sidePln,
+    const TopoDS_Edge& rise,
+    const TopoDS_Vertex& qVertex,
+    const gp_Pnt& point,
+    const gp_Dir& out,
+    const gp_Lin& line,
+    double extent,
+    const gp_Pnt& inside
+)
+{
+    auto sideOf = [&](const gp_Pnt& p) {
+        return gp_Vec(sidePln.Location(), p).Dot(gp_Vec(sidePln.Axis().Direction()));
+    };
+    auto between = [&](const TopoDS_Shape& edge, const TopoDS_Shape& a, const TopoDS_Shape& b) {
+        auto of = ctx.list(ctx.edgeFaces, edge);
+        return of.size() == 2
+            && ((of[0].IsSame(a) && of[1].IsSame(b)) || (of[0].IsSame(b) && of[1].IsSame(a)));
+    };
+    const gp_Pnt q = BRep_Tool::Pnt(qVertex);
+    Flare flare;
+    TopoDS_Edge flareEdge;
+    TopoDS_Edge seam;
+    int count = 0;
+    for (const auto& shape : ctx.list(ctx.vertexEdges, qVertex)) {
+        ++count;
+        if (shape.IsSame(rise)) {
+            continue;
+        }
+        auto of = ctx.list(ctx.edgeFaces, shape);
+        if (of.size() != 2) {
+            return std::nullopt;
+        }
+        if (of[0].IsSame(wall) || of[1].IsSame(wall)) {
+            flareEdge = TopoDS::Edge(shape);
+            flare.face = TopoDS::Face(of[0].IsSame(wall) ? of[1] : of[0]);
+        }
+        else if (of[0].IsSame(side) || of[1].IsSame(side)) {
+            seam = TopoDS::Edge(shape);
+        }
+    }
+    if (count != 3 || flareEdge.IsNull() || seam.IsNull() || !between(seam, side, flare.face)) {
+        return std::nullopt;
+    }
+    {
+        BRepAdaptor_Surface surface(flare.face, Standard_False);
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            return std::nullopt;
+        }
+        flare.cylinder = surface.Cylinder();
+    }
+    if (!flare.cylinder.Axis().Direction().IsParallel(out, 1e-9) || !whollyBeyond(flare.face, point, out)
+        || std::abs(sidePln.Distance(flare.cylinder.Location()) - flare.cylinder.Radius()) > 1e-6
+        || sideOf(flare.cylinder.Location()) * sideOf(inside) >= 0
+        || ChFi3d::DefineConnectType(flareEdge, wall, flare.face, Precision::Angular(), Standard_False)
+            != ChFiDS_Convex) {
+        return std::nullopt;
+    }
+    {
+        BRepAdaptor_Curve curve(seam);
+        if (curve.GetType() != GeomAbs_Line || !curve.Line().Direction().IsParallel(out, 1e-9)) {
+            return std::nullopt;
+        }
+    }
+    // The flare rises from Q past the round's extent on W, away from the edge's line
+    BRepAdaptor_Curve curve(flareEdge);
+    double t0 = curve.FirstParameter();
+    double t1 = curve.LastParameter();
+    if (curve.Value(t0).Distance(q) > curve.Value(t1).Distance(q)) {
+        std::swap(t0, t1);
+    }
+    double previous = line.Distance(q);
+    bool past = false;
+    for (int k = 1; k <= 64 && !past; ++k) {
+        const double d = line.Distance(curve.Value(t0 + (t1 - t0) * k / 64.0));
+        if (d < previous - 1e-9) {
+            return std::nullopt;
+        }
+        previous = d;
+        past = d > extent * (1 + 1e-3);
+    }
+    if (!past) {
+        return std::nullopt;
+    }
+    return flare;
+}
+
+/** The flare's sheet (ops#1157): C's own surface from Q's ruling over its face's range (never more
+ * than half a period), along its axis from behind (before W, against out) to ahead (in front of
+ * it). uQ is set to Q's ruling. A null face when Q's ruling is not at an end of the face's range
+ */
+TopoDS_Face flareSheet(
+    const Flare& flare,
+    const gp_Pnt& q,
+    const gp_Dir& out,
+    double behind,
+    double ahead,
+    Handle(Geom_Surface)& surface,
+    TopLoc_Location& location,
+    double& uQ
+)
+{
+    surface = BRep_Tool::Surface(flare.face, location);
+    if (surface.IsNull()) {
+        return {};
+    }
+    GeomAPI_ProjectPointOnSurf projection(q.Transformed(location.Inverted().Transformation()), surface);
+    if (projection.NbPoints() == 0 || projection.LowerDistance() > 1e-6) {
+        return {};
+    }
+    double vQ = 0.0;
+    projection.LowerDistanceParameters(uQ, vQ);
+    double fu0 = 0.0;
+    double fu1 = 0.0;
+    double fv0 = 0.0;
+    double fv1 = 0.0;
+    BRepTools::UVBounds(flare.face, fu0, fu1, fv0, fv1);
+    // Q's ruling at one end of the face's range: the nearest copy
+    const double toLow = std::remainder(uQ - fu0, 2 * pi);
+    const double toHigh = std::remainder(uQ - fu1, 2 * pi);
+    double uFar = 0.0;
+    if (std::abs(toLow) <= std::abs(toHigh)) {
+        uQ = fu0 + toLow;
+        uFar = fu1;
+    }
+    else {
+        uQ = fu1 + toHigh;
+        uFar = fu0;
+    }
+    if (std::min(std::abs(toLow), std::abs(toHigh)) > 1e-6 || std::abs(uFar - uQ) > pi) {
+        return {};
+    }
+    const double sign = flare.cylinder.Axis().Direction().Dot(out) > 0 ? 1.0 : -1.0;
+    double c0 = vQ - sign * behind;
+    double c1 = vQ + sign * ahead;
+    if (c0 > c1) {
+        std::swap(c0, c1);
+    }
+    BRepBuilderAPI_MakeFace make(surface, std::min(uQ, uFar), std::max(uQ, uFar), c0, c1, Precision::Confusion());
+    return make.IsDone() ? TopoDS::Face(make.Face().Moved(location)) : TopoDS_Face();
+}
+
 /** A concave fillet's straight edge between two planes, ending at a channel cut lower than the
  * round across one of its faces (ops#962, notes fillet-notch-end-962): at a vertex of 4 edges and
  * 4 faces, the edge's faces F and W and two end faces S and G, around the vertex in the order
@@ -3388,8 +3553,12 @@ std::optional<VertexEnd> notchEnd(
         return std::nullopt;
     }
     const gp_Pln pln = planeSurface.Plane();
+    const gp_Dir out = outwardNormal(wall, point);
     // B rises from the strip as a straight convex edge with W, past the round's extent on W, and
-    // lies behind W: the round's end in B's plane lies on nothing of B's own face
+    // lies behind W: the round's end in B's plane lies on nothing of B's own face. Where B ends
+    // below the extent (at Q), a flare C bounds the opening above it (ops#1157, the Y kind)
+    std::optional<Flare> flare;
+    TopoDS_Vertex qVertex;
     {
         BRepAdaptor_Curve curve(rise);
         TopoDS_Vertex a;
@@ -3398,12 +3567,32 @@ std::optional<VertexEnd> notchEnd(
         if (curve.GetType() != GeomAbs_Line || a.IsNull() || b.IsNull()) {
             return std::nullopt;
         }
-        const gp_Pnt end = BRep_Tool::Pnt(a.IsSame(tip) ? b : a);
-        if (line.Distance(end) <= section.length[w] * (1 + 1e-3)
-            || ChFi3d::DefineConnectType(rise, wall, plane, Precision::Angular(), Standard_False)
+        qVertex = a.IsSame(tip) ? b : a;
+        const double hQ = line.Distance(BRep_Tool::Pnt(qVertex));
+        const double extent = section.length[w];
+        if (ChFi3d::DefineConnectType(rise, wall, plane, Precision::Angular(), Standard_False)
                 != ChFiDS_Convex
-            || !whollyBeyond(plane, point, outwardNormal(wall, point))) {
+            || !whollyBeyond(plane, point, out)) {
             return std::nullopt;
+        }
+        if (hQ <= extent * (1 + 1e-3)) {
+            // The flare's tests (outlineEnd's): S a cylinder along W's normal, B along it too
+            // and tangent to S, Q not within 0.1 % of the extent nor a sliver above P
+            BRepAdaptor_Surface stripSurface(stripFace, Standard_False);
+            if (hQ >= extent * (1 - 1e-3) || hQ - line.Distance(top) < 1e-4
+                || stripSurface.GetType() != GeomAbs_Cylinder
+                || !stripSurface.Cylinder().Axis().Direction().IsParallel(out, 1e-9)
+                || std::abs(pln.Axis().Direction().Dot(out)) > 1e-9 || pln.Distance(top) > 1e-6
+                || std::abs(
+                       pln.Distance(stripSurface.Cylinder().Location()) - stripSurface.Cylinder().Radius()
+                   ) > 1e-6) {
+                return std::nullopt;
+            }
+            flare = flareAt(ctx, wall, plane, pln, rise, qVertex, point, out, line, extent,
+                            stripSurface.Cylinder().Location());
+            if (!flare) {
+                return std::nullopt;
+            }
         }
     }
     // G's surface through the far end, and its iso line there lying in B, tangent to it
@@ -3430,21 +3619,75 @@ std::optional<VertexEnd> notchEnd(
     v0 = Precision::IsInfinite(v0) ? fv0 - reach : v0;
     v1 = Precision::IsInfinite(v1) ? fv1 + reach : v1;
     const gp_Pnt local = top.Transformed(location.Inverted().Transformation());
-    GeomAPI_ProjectPointOnSurf projection(local, surface, u0, u1, v0, v1);
-    if (projection.NbPoints() == 0
-        || projection.LowerDistance() > std::max(1e-6, BRep_Tool::Tolerance(tip))) {
-        return std::nullopt;
-    }
+    const double closeEnough = std::max(1e-6, BRep_Tool::Tolerance(tip));
+    // With a flare (ops#1157, the Y kind): a groove whose profile curve is trimmed short of P (an
+    // extrusion of a trimmed curve, the studio's trimmed at the floor) is projected on with the
+    // curve's untrimmed basis, which keeps its parameters; G's own surface carries the sheet past
+    // its trim (its faces there are valid), so the cap still merges into G
+    Handle(Geom_Surface) projected = surface;
+    double pb[4] = {u0, u1, v0, v1};  // the bounds projected on within
     double pu = 0.0;
     double pv = 0.0;
-    projection.LowerDistanceParameters(pu, pv);
+    {
+        GeomAPI_ProjectPointOnSurf projection(local, surface, u0, u1, v0, v1);
+        if (projection.NbPoints() > 0 && projection.LowerDistance() <= closeEnough) {
+            projection.LowerDistanceParameters(pu, pv);
+        }
+        else {
+            // The rectangle's basis (a face made on it lies on that), and its profile curve's
+            Handle(Geom_Surface) basis = surface;
+            if (auto rectangle = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) {
+                basis = rectangle->BasisSurface();
+            }
+            auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(basis);
+            if (!flare || extrusion.IsNull()) {
+                return std::nullopt;
+            }
+            Handle(Geom_Curve) profile = extrusion->BasisCurve();
+            if (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(profile)) {
+                profile = trimmed->BasisCurve();
+            }
+            projected = new Geom_SurfaceOfLinearExtrusion(profile, extrusion->Direction());
+            projected->Bounds(pb[0], pb[1], pb[2], pb[3]);
+            if (Precision::IsInfinite(pb[0]) || Precision::IsInfinite(pb[1])) {
+                return std::nullopt;
+            }
+            pb[2] = Precision::IsInfinite(pb[2]) ? fv0 - reach : pb[2];
+            pb[3] = Precision::IsInfinite(pb[3]) ? fv1 + reach : pb[3];
+            GeomAPI_ProjectPointOnSurf onBasis(local, projected, pb[0], pb[1], pb[2], pb[3]);
+            if (onBasis.NbPoints() == 0 || onBasis.LowerDistance() > closeEnough) {
+                return std::nullopt;
+            }
+            onBasis.LowerDistanceParameters(pu, pv);
+            if (projected->IsUPeriodic()) {
+                // the copy nearest the trimmed range
+                const double period = projected->UPeriod();
+                pu += period * std::round((0.5 * (u0 + u1) - pu) / period);
+                pb[0] = pu - period / 2;
+                pb[1] = pu + period / 2;
+            }
+            // no farther past the trim than a quarter of the extent along the curve
+            const double past = std::max(u0 - pu, pu - u1);
+            gp_Pnt at;
+            gp_Vec du;
+            gp_Vec dv;
+            projected->D1(pu, pv, at, du, dv);
+            if (past > 0 && past * du.Magnitude() > 0.25 * section.length[w]) {
+                return std::nullopt;
+            }
+            u0 = std::min(u0, pu);
+            u1 = std::max(u1, pu);
+        }
+    }
     BRepAdaptor_Surface onSurface(endFace, Standard_False);
     std::optional<VertexEnd::SurfaceBound> bound;
+    gp_Dir boundDir;  // the bound's line in B
     for (bool inU : {true, false}) {
         const double at = inU ? pu : pv;
         const double lo = inU ? v0 : u0;
         const double hi = inU ? v1 : u1;
         bool lies = true;
+        gp_Dir lineDir;
         std::vector<gp_Pnt> points;
         for (int k = 0; k <= 4 && lies; ++k) {
             const double t = lo + (hi - lo) * k / 4.0;
@@ -3463,6 +3706,7 @@ std::optional<VertexEnd> notchEnd(
             lies = std::all_of(points.begin(), points.end(), [&](const gp_Pnt& p) {
                 return line.Distance(p) < 1e-7;
             });
+            lineDir = line.Direction();
         }
         if (!lies) {
             continue;
@@ -3501,6 +3745,7 @@ std::optional<VertexEnd> notchEnd(
             return std::nullopt;  // both lines: a plane, not a bound
         }
         bound = candidate;
+        boundDir = lineDir;
     }
     if (!bound) {
         return std::nullopt;
@@ -3527,7 +3772,179 @@ std::optional<VertexEnd> notchEnd(
     end.kind = VertexClass::FreeEnd;
     end.trims = {{point, normal}};
     end.surfaceEnd = endFace;
-    end.bound = bound;
+    if (!flare) {
+        end.bound = bound;
+        return end;
+    }
+    // ops#1157, the Y kind: the opening's outline run on in front of the wall, G's surface below its
+    // line in B, B between that line and C's (level, along W's normal), C above it. The two lines
+    // cross in front of the wall where the groove rises: all three pieces end before the crossing,
+    // which must lie past the round's extent on F (C level there is taken under P2 without an
+    // oracle: the base's own flare surface)
+    const double extentW = section.length[w];
+    const double extentF = section.length[1 - w];
+    const double behind = 0.5 * extentW;
+    const gp_Pnt q = BRep_Tool::Pnt(qVertex);
+    gp_Dir dG = boundDir;
+    if (dG.Dot(out) < 0) {
+        dG.Reverse();
+    }
+    const double run = dG.Dot(out);
+    const gp_Vec up(top, q);
+    if (run < 1e-3 || up.Magnitude() < 1e-4 || std::abs(gp_Vec(dG).Dot(pln.Axis().Direction())) > 1e-6) {
+        return std::nullopt;
+    }
+    const double climb = gp_Vec(dG).Dot(up.Normalized());
+    // A groove that descends from the wall is not known (and behind W its line can rise past C's:
+    // a crossed quadrilateral; skeptic sk1157y)
+    if (climb < -1e-12) {
+        return std::nullopt;
+    }
+    double ahead = reach;
+    if (climb > 1e-12) {
+        const double crossing = up.Magnitude() * run / climb;
+        if (crossing < extentF * (1 + 1e-3)) {
+            return std::nullopt;  // the lines cross over the round's section
+        }
+        ahead = std::min(reach, 0.5 * (crossing + extentF));
+        // B's piece at its far end no sliver
+        if (up.Magnitude() * (1 - ahead / crossing) < 1e-4) {
+            return std::nullopt;
+        }
+    }
+    std::vector<TopoDS_Face> sheets;
+    // G: its surface up to the bound's line (boundedSheet's range across it), between the span's
+    // ends along it
+    double gu0 = u0;
+    double gu1 = u1;
+    double gv0 = v0;
+    double gv1 = v1;
+    {
+        const bool periodic = bound->inU ? surface->IsUPeriodic() : surface->IsVPeriodic();
+        const double half = periodic ? (bound->inU ? surface->UPeriod() : surface->VPeriod()) / 2 : 0.0;
+        double& lo = bound->inU ? gu0 : gv0;
+        double& hi = bound->inU ? gu1 : gv1;
+        if (bound->keepBelow) {
+            if (periodic) {
+                lo = std::min(bound->inU ? fu0 : fv0, bound->at - half);
+            }
+            hi = bound->at;
+        }
+        else {
+            lo = bound->at;
+            if (periodic) {
+                hi = std::max(bound->inU ? fu1 : fv1, bound->at + half);
+            }
+        }
+        double ends[2] = {0.0, 0.0};
+        int k = 0;
+        for (double d : {-behind, ahead}) {
+            const gp_Pnt p = top.Translated(gp_Vec(dG) * (d / run));
+            const gp_Pnt onLocal = p.Transformed(location.Inverted().Transformation());
+            GeomAPI_ProjectPointOnSurf onG(onLocal, projected, pb[0], pb[1], pb[2], pb[3]);
+            if (onG.NbPoints() == 0 || onG.LowerDistance() > 1e-6) {
+                return std::nullopt;
+            }
+            double pu2 = 0.0;
+            double pv2 = 0.0;
+            onG.LowerDistanceParameters(pu2, pv2);
+            ends[k++] = bound->inU ? pv2 : pu2;
+        }
+        double& w0 = bound->inU ? gv0 : gu0;
+        double& w1 = bound->inU ? gv1 : gu1;
+        w0 = std::min(ends[0], ends[1]);
+        w1 = std::max(ends[0], ends[1]);
+        if (hi - lo <= linearTolerance || w1 - w0 <= linearTolerance) {
+            return std::nullopt;
+        }
+    }
+    // (on the untrimmed surface where P lies past G's trim: the split sees a trimmed curve's own
+    // range only)
+    BRepBuilderAPI_MakeFace gMake(projected, gu0, gu1, gv0, gv1, Precision::Confusion());
+    if (!gMake.IsDone()) {
+        return std::nullopt;
+    }
+    sheets.push_back(TopoDS::Face(gMake.Face().Moved(location)));
+    // C: from Q's ruling over its face's range, on the same span
+    Handle(Geom_Surface) cSurface;
+    TopLoc_Location cLocation;
+    double uQ = 0.0;
+    sheets.push_back(flareSheet(*flare, q, out, behind, ahead, cSurface, cLocation, uQ));
+    // B: the quadrilateral between the two lines, its corners on the pieces' own edges
+    {
+        auto onLine = [&](double w) {
+            const double uu = bound->inU ? bound->at : w;
+            const double vv = bound->inU ? w : bound->at;
+            return projected->Value(uu, vv).Transformed(location.Transformation());
+        };
+        const double wA = bound->inU ? gv0 : gu0;
+        const double wB = bound->inU ? gv1 : gu1;
+        gp_Pnt a = onLine(wA);
+        gp_Pnt b = onLine(wB);
+        if (gp_Vec(top, a).Dot(out) > gp_Vec(top, b).Dot(out)) {
+            std::swap(a, b);
+        }
+        BRepBuilderAPI_MakePolygon polygon(
+            a,
+            b,
+            q.Translated(gp_Vec(out) * ahead),
+            q.Translated(gp_Vec(out) * -behind),
+            Standard_True
+        );
+        if (!polygon.IsDone()) {
+            return std::nullopt;
+        }
+        BRepBuilderAPI_MakeFace quad(pln, polygon.Wire(), Standard_True);
+        if (!quad.IsDone()) {
+            return std::nullopt;
+        }
+        sheets.push_back(quad.Face());
+    }
+    if (std::any_of(sheets.begin(), sheets.end(), [](const TopoDS_Face& f) { return f.IsNull(); })) {
+        return std::nullopt;
+    }
+    BRepBuilderAPI_Sewing sewing(1e-6);
+    for (const auto& sheet : sheets) {
+        sewing.Add(sheet);
+    }
+    sewing.Perform();
+    const TopoDS_Shape sewn = sewing.SewedShape();
+    if (sewn.IsNull() || sewn.ShapeType() != TopAbs_SHELL) {
+        return std::nullopt;
+    }
+    {
+        int count = 0;
+        for (TopExp_Explorer it(sewn, TopAbs_FACE); it.More(); it.Next()) {
+            ++count;
+        }
+        TopTools_IndexedDataMapOfShapeListOfShape sewnEdgeFaces;
+        TopExp::MapShapesAndAncestors(sewn, TopAbs_EDGE, TopAbs_FACE, sewnEdgeFaces);
+        int shared = 0;
+        for (int k = 1; k <= sewnEdgeFaces.Extent(); ++k) {
+            shared += sewnEdgeFaces(k).Extent() == 2 ? 1 : 0;
+        }
+        if (count != static_cast<int>(sheets.size()) || shared != count - 1) {
+            return std::nullopt;
+        }
+    }
+    VertexEnd::Outline outline;
+    outline.sheet = sewn;
+    outline.side = plane;
+    outline.curved = {endFace, flare->face};
+    // A face made on a trimmed rectangle lies on its basis: the cap is found there (and merges
+    // into G, whose rectangle UnifySameDomain sees through)
+    Handle(Geom_Surface) capG = surface;
+    if (auto rectangle = Handle(Geom_RectangularTrimmedSurface)::DownCast(capG)) {
+        capG = rectangle->BasisSurface();
+    }
+    if (projected != surface) {
+        // the piece on the untrimmed surface goes back onto G's own (the same parameters)
+        capG = projected;
+        outline.reseats.push_back({projected, surface, location, true});
+    }
+    outline.surfaces = {{capG, location}, {cSurface, cLocation}};
+    outline.joins = {vertex, qVertex};
+    end.outline = std::move(outline);
     return end;
 }
 
@@ -3732,67 +4149,11 @@ std::optional<VertexEnd> outlineEnd(
     if (hQ - hP < sliver || std::abs(hQ - extent) < 1e-3 * extent) {
         return std::nullopt;
     }
-    // Which side of B's plane a point lies on
-    auto sideOf = [&](const gp_Pnt& p) {
-        return gp_Vec(sidePln.Location(), p).Dot(gp_Vec(sidePln.Axis().Direction()));
-    };
-    TopoDS_Face flareFace;
-    gp_Cylinder cCylinder;
+    std::optional<Flare> flare;
     if (hQ < extent) {
-        // Q: W, B and C, three edges; C a cylinder along W's normal, tangent to B along B|C,
-        // curving away from the opening (its axis on the other side of B from S's)
-        TopoDS_Edge flare;
-        TopoDS_Edge seam;
-        int count = 0;
-        for (const auto& shape : ctx.list(ctx.vertexEdges, qVertex)) {
-            ++count;
-            if (shape.IsSame(rise)) {
-                continue;
-            }
-            auto of = ctx.list(ctx.edgeFaces, shape);
-            if (of.size() != 2) {
-                return std::nullopt;
-            }
-            if (of[0].IsSame(wall) || of[1].IsSame(wall)) {
-                flare = TopoDS::Edge(shape);
-                flareFace = TopoDS::Face(of[0].IsSame(wall) ? of[1] : of[0]);
-            }
-            else if (of[0].IsSame(side) || of[1].IsSame(side)) {
-                seam = TopoDS::Edge(shape);
-            }
-        }
-        if (count != 3 || flare.IsNull() || seam.IsNull() || !between(seam, side, flareFace)
-            || !alongNormal(flareFace, cCylinder)
-            || std::abs(sidePln.Distance(cCylinder.Location()) - cCylinder.Radius()) > 1e-6
-            || sideOf(cCylinder.Location()) * sideOf(sCylinder.Location()) >= 0
-            || ChFi3d::DefineConnectType(flare, wall, flareFace, Precision::Angular(), Standard_False)
-                != ChFiDS_Convex) {
-            return std::nullopt;
-        }
-        {
-            BRepAdaptor_Curve curve(seam);
-            if (curve.GetType() != GeomAbs_Line || !curve.Line().Direction().IsParallel(out, 1e-9)) {
-                return std::nullopt;
-            }
-        }
-        // The flare rises from Q past the round's extent on W, away from the edge's line
-        BRepAdaptor_Curve curve(flare);
-        double t0 = curve.FirstParameter();
-        double t1 = curve.LastParameter();
-        if (curve.Value(t0).Distance(q) > curve.Value(t1).Distance(q)) {
-            std::swap(t0, t1);
-        }
-        double previous = hQ;
-        bool past = false;
-        for (int k = 1; k <= 64 && !past; ++k) {
-            const double d = line.Distance(curve.Value(t0 + (t1 - t0) * k / 64.0));
-            if (d < previous - 1e-9) {
-                return std::nullopt;
-            }
-            previous = d;
-            past = d > extent * (1 + 1e-3);
-        }
-        if (!past) {
+        // Q: W, B and C, three edges; C tangent to B, curving away from the opening
+        flare = flareAt(ctx, wall, side, sidePln, rise, qVertex, point, out, line, extent, sCylinder.Location());
+        if (!flare) {
             return std::nullopt;
         }
     }
@@ -3855,40 +4216,12 @@ std::optional<VertexEnd> outlineEnd(
     outline.curved.push_back(bottom);
     outline.surfaces.emplace_back(sSurface, sLocation);
     // C: from Q's ruling over its own face's range
-    TopLoc_Location cLocation;
-    Handle(Geom_Surface) cSurface;
-    double uQ = 0.0;
-    double vQ = 0.0;
-    if (!flareFace.IsNull()) {
-        cSurface = BRep_Tool::Surface(flareFace, cLocation);
-        if (cSurface.IsNull() || !onSurface(cSurface, cLocation, q, uQ, vQ)) {
-            return std::nullopt;
-        }
-        double fu0 = 0.0;
-        double fu1 = 0.0;
-        double fv0 = 0.0;
-        double fv1 = 0.0;
-        BRepTools::UVBounds(flareFace, fu0, fu1, fv0, fv1);
-        // Q's ruling at one end of the face's range: the nearest copy
-        const double toLow = std::remainder(uQ - fu0, 2 * pi);
-        const double toHigh = std::remainder(uQ - fu1, 2 * pi);
-        double uFar = 0.0;
-        if (std::abs(toLow) <= std::abs(toHigh)) {
-            uQ = fu0 + toLow;
-            uFar = fu1;
-        }
-        else {
-            uQ = fu1 + toHigh;
-            uFar = fu0;
-        }
-        if (std::min(std::abs(toLow), std::abs(toHigh)) > 1e-6 || std::abs(uFar - uQ) > pi) {
-            return std::nullopt;
-        }
-        double c0 = 0.0;
-        double c1 = 0.0;
-        runOf(cCylinder, vQ, c0, c1);
-        sheets.push_back(patch(cSurface, cLocation, uQ, uFar, c0, c1));
-        outline.curved.push_back(flareFace);
+    if (flare) {
+        TopLoc_Location cLocation;
+        Handle(Geom_Surface) cSurface;
+        double uQ = 0.0;
+        sheets.push_back(flareSheet(*flare, q, out, behind, reach, cSurface, cLocation, uQ));
+        outline.curved.push_back(flare->face);
         outline.surfaces.emplace_back(cSurface, cLocation);
     }
     // B: the rectangle between S's ruling at P and C's at Q (or the rise's far end), on the same run
@@ -3950,7 +4283,7 @@ std::optional<VertexEnd> outlineEnd(
     outline.sheet = sewn;
     outline.side = side;
     outline.joins = {vertex, tip};
-    if (!flareFace.IsNull()) {
+    if (flare) {
         outline.joins.push_back(qVertex);
     }
     VertexEnd end;
@@ -7168,6 +7501,7 @@ double trimBySurface(
             for (const auto& [capSurface, capLocation] : outline->surfaces) {
                 tool.capSurfaces.emplace_back(capSurface, capLocation);
             }
+            tool.reseats.insert(tool.reseats.end(), outline->reseats.begin(), outline->reseats.end());
             return removed;
         }
         tool.surfaceEnds.push_back(endFace);
@@ -16490,7 +16824,7 @@ TopoDS_Shape constructShape(
                         std::clamp(uv.X(), bounds[0], bounds[1]),
                         std::clamp(uv.Y(), bounds[2], bounds[3])
                     );
-                    fits = on.Distance(inside) <= allowed
+                    fits = (reseat.exact || on.Distance(inside) <= allowed)
                         && on.Distance(reseat.extended->Value(uv.X(), uv.Y())) <= 1e-6;
                     if (fits && !onOwn.IsNull()) {
                         const gp_Pnt2d ownUv = onOwn->Value(at);
