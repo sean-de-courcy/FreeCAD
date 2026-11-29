@@ -10848,3 +10848,144 @@ def faceKinds(shape):
         n = f.Surface.__class__.__name__
         k[n] = k.get(n, 0) + 1
     return k
+
+
+class OverrunOntoTangentRoundTest(unittest.TestCase):
+    """ops#1139 (a studio's first stop), designed: a block 80 x 80 x 25 with a cavity x a..30,
+    y -30..30, z 5..25, open at the top, its two corners at x = 30 rounded r 8, and a = 14 + d, so
+    each wall strip y = +-30 is 8 - d wide. A round r 8 on the cavity's two vertical edges at x = a:
+    for an overrun d of a few microns its strip runs past the wall's end onto the corner round, in
+    material only t^2 / 2R deep at the distance t, and the run-off check's one point read ON: the
+    round was refused "into the air". Onshape builds it: the wall strips are consumed and each round
+    ends on the earlier round (the face and edge counts of the part unchanged). Per edge the round
+    adds h (R^2 (1 - pi/4) - L), L the part of the plain fill already in the material."""
+
+    R, W, Z0, Z1 = 8.0, 30.0, 5.0, 25.0
+
+    def model(self, d, widen=None, convex=False, split=False):
+        R, W, Z0, Z1 = self.R, self.W, self.Z0, self.Z1
+        a = W - 2 * R + d
+        base = Part.makeBox(80, 80, Z1, V(-40, -40, 0))
+        if split:
+            # The wall goes on past x = 22 as a second, coplanar face
+            cavity = Part.makeBox(W - R - a, 2 * W, Z1 - Z0 + 1, V(a, -W, Z0)).fuse(
+                Part.makeBox(R, 2 * W, Z1 - Z0 + 1, V(W - R, -W, Z0))
+            )
+            return base.cut(cavity), a
+        if convex:
+            # The wall ends at x = 22 on a convex edge: the cavity widens to |y| 35 beyond it
+            cavity = Part.makeBox(W - R - a, 2 * W, Z1 - Z0 + 1, V(a, -W, Z0)).fuse(
+                Part.makeBox(R, 2 * W + 10, Z1 - Z0 + 1, V(W - R, -W - 5, Z0))
+            )
+            return base.cut(cavity).removeSplitter(), a
+        cavity = Part.makeBox(W - a, 2 * W, Z1 - Z0 + 1, V(a, -W, Z0))
+        cavity = cavity.makeFillet(
+            R, [e for e in cavity.Edges if e.BoundBox.ZLength > 1 and abs(e.CenterOfMass.x - W) < 1e-6]
+        )
+        if widen:
+            # Over z widen[0]..widen[1] the cavity widens to |y| 35 beyond x = 22: that band of
+            # the overrun lies in the air
+            z0, z1 = widen
+            cavity = cavity.fuse(Part.makeBox(R, 2 * W + 10, z1 - z0, V(W - R, -W - 5, z0)))
+        return base.cut(cavity).removeSplitter(), a
+
+    def picks(self, shape, a):
+        return [
+            e
+            for e in shape.Edges
+            if e.BoundBox.ZLength > 1
+            and abs(e.CenterOfMass.x - a) < 1e-6
+            and abs(abs(e.CenterOfMass.y) - self.W) < 1e-6
+        ]
+
+    def added(self, d, edges=2):
+        R = self.R
+        lens = R * d - (d / 2) * math.sqrt(R * R - d * d / 4) - R * R * math.asin(d / (2 * R))
+        return edges * (self.Z1 - self.Z0) * (R * R * (1 - math.pi / 4) - lens)
+
+    def built(self, d, edges=2):
+        shape, a = self.model(d)
+        picked = self.picks(shape, a)
+        self.assertEqual(len(picked), 2)
+        result = shape.makeFillet(self.R, picked[:edges])
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertAlmostEqual(
+            result.Volume - shape.Volume, self.added(d, edges), delta=1e-7 * self.added(d, edges)
+        )
+        return shape, result
+
+    def refused(self, shape, a, reason="a concave dress-up runs past its face into the air"):
+        # Refused by the run-off check itself (reason), or by any check (reason None)
+        picked = self.picks(shape, a)
+        self.assertEqual(len(picked), 2)
+        with self.assertRaises(Part.OCCError) as raised:
+            shape.makeFillet(self.R, picked)
+        if reason:
+            self.assertIn(reason, str(raised.exception))
+
+    def testStudiosForm(self):
+        # 1. The studio's form: built, the counts the base's (Onshape's), no wall strip left
+        shape, result = self.built(0.006)
+        self.assertEqual(len(result.Faces), len(shape.Faces))
+        self.assertEqual(len(result.Edges), len(shape.Edges))
+        walls = [
+            f
+            for f in result.Faces
+            if f.Surface.__class__.__name__ == "Plane"
+            and abs(abs(f.CenterOfMass.y) - self.W) < 1e-9
+            and f.BoundBox.XMax < self.W - self.R + 1e-6
+            and f.BoundBox.ZMin > self.Z0 - 1e-9
+        ]
+        self.assertEqual(walls, [])
+
+    def testOneEdge(self):
+        self.built(0.006, edges=1)
+
+    def testAcrossTheOldThreshold(self):
+        # 2. Each builds to its closed form; 0.013 and 0.5 built before ops#1139, unchanged
+        for d in (0.003, 0.012, 0.013, 0.5):
+            with self.subTest(d=d):
+                self.built(d)
+
+    def testMixedPieceRefused(self):
+        # 3. Part of the overrun lies in the air (the "any outside" clause), and a wall that ends
+        # on a convex edge (all of it in the air): refused, as before ops#1139
+        self.refused(*self.model(0.006, widen=(15, self.Z1 + 1)))
+        self.refused(*self.model(0.006, convex=True))
+        # A thin band of air at the top, between the run-off check's sample points: the fuse's
+        # check of the result refuses it (a strip's contact left standing over the air)
+        self.refused(*self.model(0.006, widen=(24, self.Z1 + 1)), reason=None)
+
+    def testAllOnRefused(self):
+        # 4. The overrun lies on a coplanar face of the base (no point inside): refused, as before
+        self.refused(*self.model(0.006, split=True))
+
+    def testNeverSilentBelowTheFusesLimit(self):
+        # 5. Where the two rounds' cylinders are nearer than OCCT's tolerance: the closed form or
+        # an error
+        for d in (1e-4, 1e-6):
+            with self.subTest(d=d):
+                shape, a = self.model(d)
+                try:
+                    result = shape.makeFillet(self.R, self.picks(shape, a))
+                except Part.OCCError:
+                    continue
+                self.assertTrue(result.isValid())
+                self.assertAlmostEqual(
+                    result.Volume - shape.Volume, self.added(d), delta=1e-7 * self.added(d)
+                )
+
+    def testChamferUnchanged(self):
+        # 6. A chamfer of 8 at the same overrun takes OCCT's own route, before and after ops#1139
+        # (its volume, more than the plane wedge's, is ops#1139's debt)
+        shape, a = self.model(0.006)
+        result = shape.makeChamfer(self.R, self.picks(shape, a))
+        self.assertTrue(result.isValid())
+        self.assertAlmostEqual(result.Volume - shape.Volume, 1280.000359820, delta=1e-6)
+        self.assertEqual(len(result.Faces), len(shape.Faces))
+
+    def testFillKeptOverALedgeUnchanged(self):
+        # 7. A fill kept over its face (the route before the new one) builds as before
+        ledge = FillOverALedgeTest("testArcAndLinesNarrow")
+        self.assertAlmostEqual(ledge.check((1.2, 1.3, 1.42), 15).Volume, 1090.429422, delta=1e-5)

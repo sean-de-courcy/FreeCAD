@@ -140,6 +140,9 @@ struct Request
     /// Off where OCCT's result comes after the construction's refusal and stood before: the
     /// preferred construction, tried before OCCT's maker
     bool overhangFuzzy = true;
+    /// The run-off check of a fused strip samples more points of each piece left off its face
+    /// (ops#1139). Set only by construct() itself, for its last try where every route refused
+    bool morePoints = false;
     /// A chamfer by equal distances whose every edge is a closed contour of its own, one of them
     /// of varying angle (variesAlongLoneEdge()): the construction takes a closed ellipse between
     /// a plane and a cylinder (ops#942). Set by makeElementChamfer only for the construction it
@@ -386,6 +389,10 @@ struct PartExport Construction
     /// Built under an overhang only by a further try, with fuzzy Booleans (ops#1053); newRule is
     /// set too. Where OCCT's result was invalid, the reverse order's valid result still comes first
     bool fuzzy {false};
+    /// Built only by construct()'s last try, the run-off check sampling more points
+    /// (Request::morePoints, ops#1139); newRule is set too. The caller's fuzzy try under an
+    /// overhang, where it builds, still comes first
+    bool morePoints {false};
 };
 
 /** build() in two steps, so that the long one can run on a worker thread (KernelBudget::run()):
