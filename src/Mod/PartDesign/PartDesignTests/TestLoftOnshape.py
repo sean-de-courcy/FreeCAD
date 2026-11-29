@@ -383,6 +383,152 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         self.assertLess(edge.BoundBox.XMax, R1)  # the fillet's inner rim, inside the top circle
         self.assertEqual(len(fillet.Shape.Faces), 4)
 
+    BEND = 20.0  # a pipe bend: circles r 5 centred on an arc of radius 20 about (20, 0, 0) || y
+
+    def bendCentre(self, theta):
+        t = math.radians(theta)
+        return V(self.BEND * (1 - math.cos(t)), 0, self.BEND * math.sin(t))
+
+    def bendLoft(self, sections, ruled):
+        """Circles r 5 at bend angles theta, each in the bend's normal plane there: the sketch is the xy plane
+        turned theta about y (its seam on the bend's inner side), flipped 180 about its own x if `flipped`
+        (the same plane drawn the other way round), then turned `turn` about its normal. Returns the loft's
+        shape and the plain OCCT loft of the same circles unflipped and unturned (seams all on the inner
+        side: the untwisted bend, one side face per span)."""
+        sketches, plain = [], []
+        for k, (theta, flipped, turn) in enumerate(sections):
+            rotation = App.Rotation(V(0, 1, 0), theta)
+            base = App.Placement(self.bendCentre(theta), rotation)
+            if flipped:
+                rotation = rotation.multiply(App.Rotation(V(1, 0, 0), 180))
+            placement = App.Placement(base.Base, rotation.multiply(App.Rotation(V(0, 0, 1), turn)))
+            sketches.append(
+                models.sketch(self.doc, f"B{k}", [models.circle(0, 0, 5)], self.body, placement=placement)
+            )
+            plain.append(Part.Wire([Part.Edge(models.circle(0, 0, 5))]).transformGeometry(base.toMatrix()))
+        loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        loft.Profile = sketches[0]
+        loft.Sections = sketches[1:]
+        loft.Ruled = ruled
+        self.doc.recompute()
+        self.assertTrue(loft.isValid(), loft.getStatusString())
+        return loft, Part.makeLoft(plain, True, ruled)
+
+    def rimEdges(self, shape, theta):
+        """The closed edges of `shape` that are the circle r 5 at bend angle theta (a rim in two pieces has none)."""
+        centre = self.bendCentre(theta)
+        return [
+            i + 1 for i, e in enumerate(shape.Edges)
+            if e.isClosed() and (e.CenterOfMass - centre).Length < 1e-5
+            and abs(e.Length - 10 * math.pi) < 1e-5
+        ]
+
+    def assertRimsFilletable(self, loft, plain, thetas, msg):
+        """Each end rim is one edge, and a fillet r 0.5 on it is valid wherever OCCT fillets the plain loft's."""
+        for theta in thetas:
+            rim = self.rimEdges(loft.Shape, theta)
+            self.assertEqual(len(rim), 1, (msg, theta))
+            (plainRim,) = self.rimEdges(plain, theta)
+            try:
+                plainFillet = plain.makeFillet(0.5, [plain.Edges[plainRim - 1]])
+                plainOk = plainFillet.isValid() and plainFillet.Volume < plain.Volume
+            except Part.OCCError:
+                plainOk = False
+            if not plainOk:
+                continue
+            fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+            fillet.Base = (loft, [f"Edge{rim[0]}"])
+            fillet.Radius = 0.5
+            self.doc.recompute()
+            self.assertTrue(fillet.isValid(), (msg, theta, fillet.getStatusString()))
+            self.assertLess(fillet.Shape.Volume, loft.Shape.Volume)
+            self.body.removeObject(fillet)
+            self.doc.removeObject(fillet.Name)
+            self.doc.recompute()
+
+    def assertBendAsPlain(self, sections, ruled, spans):
+        msg = (sections, ruled)
+        loft, plain = self.bendLoft(sections, ruled)
+        shape = loft.Shape
+        self.assertTrue(shape.isValid(), msg)
+        self.assertEqual(len(shape.Solids), 1, msg)
+        self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=msg)
+        self.assertEqual(len(self.sideFaces(plain)), spans, msg)
+        self.assertEqual(len(self.sideFaces(shape)), spans, msg)
+        self.assertRimsFilletable(loft, plain, (sections[0][0], sections[-1][0]), msg)
+        self.body = models.body(self.doc)
+
+    def testBendPast90KeepsOneSide(self):
+        """Review r2 T4: a bend past 90 degrees turns the seam by the bend's own angle (the smaller angle
+        between the planes, at most 90, put it half a turn off: two side faces, a rim in two pieces),
+        whichever way each sketch is drawn and turned."""
+        for bend in (91, 120, 150):
+            for flipped in (False, True):
+                for turn in (0, 180):
+                    for ruled in (True, False):
+                        self.assertBendAsPlain(((0, False, 0), (bend, flipped, turn)), ruled, 1)
+        self.assertBendAsPlain(((0, True, 90), (120, False, 0)), True, 1)  # the bottom drawn back, turned
+
+    def testPerpendicularDrawnBackKeepsOneSide(self):
+        """Review r2 T4/T5: a 90-degree bend, the top sketch drawn back: the normals at right angles take their
+        side from the loft's direction, not from the sign of a rounding error."""
+        for turn in (0, 90, 180):
+            for ruled in (True, False):
+                self.assertBendAsPlain(((0, False, 0), (90, True, turn)), ruled, 1)
+                self.assertBendAsPlain(((0, True, turn), (90, False, 0)), ruled, 1)
+
+    def testUBendChainOneSidePerSpan(self):
+        """A ruled U-bend 0/90/180 (the end planes antiparallel): each circle follows the previous one. (A smooth
+        loft through 3+ sections keeps its seams, ops#655's deferred case: its surface would move.)"""
+        for turns in ((0, 0, 0), (0, 90, 180), (45, 0, 180)):
+            for flips in ((False, False, False), (False, True, True), (True, False, True)):
+                sections = tuple((theta, f, t) for theta, f, t in zip((0, 90, 180), flips, turns))
+                self.assertBendAsPlain(sections, True, 2)
+
+    def testEdgeOnCircleKeepsItsSeam(self):
+        """A top circle in a vertical plane right above the bottom one (seen edge-on along the centre line): its
+        seam stays where the sketch put it (ThruSections pairs it by its own rule), the plain OCCT loft of the two
+        sketch wires, vertex for vertex, whatever the turn."""
+        for turn in (0, 90, 180, 37):
+            loft = self.turnedLoft(turn, rotation=App.Rotation(V(0, 1, 0), 90))
+            plain = Part.makeLoft([o.Shape.Wires[0] for o in (self.profile, self.section)], True, False)
+            self.assertAlmostEqual(loft.Shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=turn)
+            self.assertEqual(len(loft.Shape.Faces), len(plain.Faces), turn)
+            got = sorted((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in loft.Shape.Vertexes)
+            want = sorted((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in plain.Vertexes)
+            self.assertEqual(got, want, turn)
+            self.body = models.body(self.doc)
+
+    def testClosedRingOfCirclesStaysValid(self):
+        """A closed ruled ring of 3 or 4 circles r 3 on a circle of radius 20, each normal to it: the loft is valid
+        and has the ring's volume (the plain closed loft of the circles with their seams all outward). Moving a
+        seam in a closed loft sewed a cap inside the ring (an invalid solid): closed lofts keep their seams."""
+        for n in (3, 4):
+            sketches, aligned = [], []
+            for k in range(n):
+                a = math.radians(360.0 * k / n)
+                pos = V(20 * math.cos(a), 20 * math.sin(a), 0)
+                tangent = V(-math.sin(a), math.cos(a), 0)
+                placement = App.Placement(pos, App.Rotation(V(0, 0, 1), tangent))
+                sketches.append(
+                    models.sketch(self.doc, f"R{n}{k}", [models.circle(0, 0, 3)], self.body, placement=placement)
+                )
+                circle = Part.Circle(pos, tangent, 3)
+                u = circle.parameter(pos + V(pos.x, pos.y, 0).normalize() * 3)
+                aligned.append(Part.Wire([Part.Edge(circle, u, u + 2 * math.pi)]))
+            loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+            loft.Profile = sketches[0]
+            loft.Sections = sketches[1:]
+            loft.Ruled = True
+            loft.Closed = True
+            self.doc.recompute()
+            self.assertTrue(loft.isValid(), (n, loft.getStatusString()))
+            plain = Part.makeLoft(aligned, True, True, True)
+            self.assertTrue(loft.Shape.isValid(), n)
+            self.assertEqual(len(loft.Shape.Solids), 1, n)
+            self.assertAlmostEqual(loft.Shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=n)
+            self.body = models.body(self.doc)
+
 
 class TestLoftOnshapeConditions(LoftCase):
     """GB12 (e): start condition Normal to profile."""

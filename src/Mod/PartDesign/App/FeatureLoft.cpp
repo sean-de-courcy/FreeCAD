@@ -676,22 +676,46 @@ Part::TopoShape reseamed(
     const gp_Vec normal(newell.Normalized());
     const gp_Pnt centre = wireCentre(wire.getShape());
 
-    gp_Vec direction(
-        wireCentre(neighbour.getShape()),
-        BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1)))
-    );
+    const gp_Pnt neighbourCentre = wireCentre(neighbour.getShape());
+    gp_Vec direction(neighbourCentre, BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1))));
     if (neighbourNormal) {
+        // ops#1091 review r2 (T4, T5): orient both normals along the loft (from the neighbour's centre
+        // to this one's), so a bend past 90 degrees turns by its own angle (0 to 180), whichever way
+        // each sketch was drawn. A circle seen edge-on along the centre line (its normal at right
+        // angles to it within `band`, never the sign of a rounding error) while the other is not keeps
+        // its seam: ThruSections pairs it by a rule of its own that the drawing direction decides (as
+        // before ops#1091). Both at right angles (coaxial centres, side-by-side circles) keep the
+        // planes' smaller angle, and planes at right angles to each other too their normals as drawn.
+        constexpr double band = 1e-7;
         gp_Vec from(*neighbourNormal);
-        if (from.Dot(normal) < 0) {
+        gp_Vec to(normal);
+        gp_Vec along(neighbourCentre, centre);
+        const bool hasAlong = along.Magnitude() > Precision::Confusion();
+        if (hasAlong) {
+            along.Normalize();
+        }
+        const bool fromAlong = hasAlong && std::abs(from.Dot(along)) > band;
+        const bool toAlong = hasAlong && std::abs(to.Dot(along)) > band;
+        if (fromAlong && from.Dot(along) < 0) {
+            from.Reverse();
+        }
+        if (toAlong && to.Dot(along) < 0) {
+            to.Reverse();
+        }
+        if (fromAlong != toAlong) {
+            return wire;
+        }
+        if (!fromAlong && from.Dot(to) < -band) {
             from.Reverse();  // a circle drawn the other way round: the same plane
         }
-        const gp_Vec axis = from.Crossed(normal);
+        const gp_Vec axis = from.Crossed(to);
         if (axis.Magnitude() > Precision::Angular()) {
             direction.Rotate(
                 gp_Ax1(gp::Origin(), gp_Dir(axis)),
-                std::atan2(axis.Magnitude(), from.Dot(normal))
+                std::atan2(axis.Magnitude(), from.Dot(to))
             );
         }
+        // (no antiparallel case is left: oriented normals, or a reversed `from`, never point apart)
     }
     direction -= normal * direction.Dot(normal);
     if (direction.Magnitude() < Precision::Confusion()) {
@@ -759,7 +783,9 @@ Part::TopoShape reseamed(
 /// polygon-like section, each circle after the first circle gets its seam at the previous circle's
 /// angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
 /// side halves where Onshape has one face). Only circles: an ellipse's surface can change with its seam.
-void reseamSections(std::vector<Part::TopoShape>& sections)
+/// Not in a closed loft (ops#1091): its caps are sewn to a last circle whose seam moved, a face inside
+/// the ring (an invalid solid); its circles keep their seams, as before ops#1091.
+void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
 {
     auto isPolygonal = [](const Part::TopoShape& s) {
         if (s.isNull() || s.getShape().ShapeType() != TopAbs_WIRE) {
@@ -783,7 +809,7 @@ void reseamSections(std::vector<Part::TopoShape>& sections)
         const auto first = std::find_if(sections.begin(), sections.end(), [](const Part::TopoShape& s) {
             return !s.isNull() && s.getShape().ShapeType() == TopAbs_WIRE;
         });
-        if (first == sections.end() || !isCircle(*first)) {
+        if (closed || first == sections.end() || !isCircle(*first)) {
             return;
         }
         auto circleNormal = [](const Part::TopoShape& s) {
@@ -3337,7 +3363,7 @@ App::DocumentObjectExecReturn* Loft::executeLoft(
             // ops#655: vertices pair up as Onshape's. Only where the surface stays the same: two
             // profiles, or ruled; a smooth loft through 3+ sections would move (deferred issue)
             else if (sectionWires.size() == 2 || Ruled.getValue()) {
-                reseamSections(sectionWires);
+                reseamSections(sectionWires, closed);
             }
             frontReseamed = frontReseamed || !unseamed.IsSame(sectionWires.front().getShape());
             // ops#655: a profile condition rebuilds the ruled loft's side faces
