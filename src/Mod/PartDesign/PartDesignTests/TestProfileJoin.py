@@ -5,6 +5,7 @@
 # 3n edges and 2n vertices), volumes against the same outline drawn in one piece.
 
 import math
+import re
 import unittest
 
 import FreeCAD
@@ -382,3 +383,241 @@ class TestProfileJoin(unittest.TestCase):
                 (faces, volume), (joinedFaces, joinedVolume) = results
                 self.assertEqual(joinedFaces, faces)
                 self.assertAlmostEqual(joinedVolume, volume, delta=1e-6 * volume)
+
+
+# ops#1152: the same join for Revolution and Groove (design: the ops repo's
+# notes/revolve-join-profile-edges-1152.md; the R rows below are its cases). Revolutions about the
+# sketch's V axis; every case against the same outline drawn in one piece.
+PI = math.pi
+
+
+def segment(p, q):
+    return Part.LineSegment(V(p[0], p[1], 0), V(q[0], q[1], 0))
+
+
+def loop(points):
+    return [segment(p, q) for p, q in zip(points, points[1:] + points[:1])]
+
+
+def halfEllipse(cuts):
+    """Arcs of an ellipse of radii A (along the axis) and B, its parameter 0 at the top, closed by
+    its major axis on the axis: [PI, 2 PI] is the right half."""
+    curve = Part.Ellipse(V(0, A, 0), V(-B, 0, 0), V(0, 0, 0))
+    return [Part.ArcOfEllipse(curve, a, b) for a, b in zip(cuts, cuts[1:])] + [segment((0, A), (0, -A))]
+
+
+def halfCircle(cuts):
+    return arcs(models.circle(0, 0, B), cuts) + [segment((0, B), (0, -B))]
+
+
+def nameForms(shape):
+    """The faces' and edges' names with hashes, tags and geometry ids masked: what a drawing order
+    may change (another sketch's tag, other geometry ids) taken out, the naming steps left."""
+    def mask(name):
+        return re.sub(r"g\d+;", "g;", re.sub(r";\d+;", ";T;", re.sub(r"~[0-9a-z]+", "~h", str(name))))
+    return sorted((element[:4], mask(name)) for name, element in shape.ElementMap.items()
+                  if element.startswith(("Face", "Edge")))
+
+
+class TestProfileJoinRevolved(unittest.TestCase):
+    def setUp(self):
+        self.doc = models.newDocument("PartDesignTestProfileJoinRevolved")
+        self.body = models.body(self.doc)
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def revolve(self, geometry, angle=360.0, refine=True, kind="Revolution", name="Sk", setUp=None, solids=1):
+        sketch = models.sketch(self.doc, name, geometry, self.body)
+        feature = self.body.newObject("PartDesign::" + kind, kind + name)
+        feature.Profile = sketch
+        feature.ReferenceAxis = (sketch, ["V_Axis"])
+        feature.Angle = angle
+        feature.Refine = refine
+        if setUp:
+            setUp(feature)
+        self.doc.recompute()
+        self.assertTrue(feature.isValid(), feature.getStatusString())
+        self.assertEqual(len(feature.Shape.Solids), solids)
+        return feature
+
+    def cylinder(self):
+        """A cylinder of radius 30 and height 30 about the axis, for the grooves."""
+        self.revolve(loop([(0, -15), (30, -15), (30, 15), (0, 15)]), name="Cylinder")
+
+    def asOnePiece(self, one, pieces, expected, **options):
+        """The pieces give the one-piece drawing's counts, `expected`, and its volume."""
+        results = []
+        for drawn, geometry in (("One", one), ("Pieces", pieces)):
+            self.tearDown()
+            self.setUp()
+            if options.get("kind") == "Groove":
+                self.cylinder()
+            shape = self.revolve(geometry, name=drawn, **options).Shape
+            results.append((counts(shape), shape.Volume))
+        (oneCounts, volume), (joinedCounts, joinedVolume) = results
+        if expected is not None:
+            self.assertEqual(oneCounts, expected)
+        self.assertEqual(joinedCounts, oneCounts)
+        self.assertAlmostEqual(joinedVolume, volume, delta=1e-6 * volume)
+
+    def testR1HalfEllipseInTwoArcs(self):
+        """R1, R1p: a spheroid of a half ellipse in two arcs is one face; a quarter turn F 3
+        (integration: F 2, and F 4)."""
+        one, two = halfEllipse([PI, 2 * PI]), halfEllipse([PI, 1.5 * PI, 2 * PI])
+        for refine in (True, False):
+            with self.subTest(turn="full", refine=refine):
+                self.asOnePiece(one, two, (1, 3, 2), refine=refine)
+            with self.subTest(turn="quarter", refine=refine):
+                self.asOnePiece(one, two, (3, 5, 2), angle=90.0, refine=refine)
+
+    def testR1oTheArcsDrawnOtherwise(self):
+        """R1o: the arcs' major axes opposite and the other drawing order: as R1; both drawing
+        orders name the faces and edges by the same steps (one join, `PJN`)."""
+        turned = Part.Ellipse(V(0, -A, 0), V(B, 0, 0), V(0, 0, 0))  # its parameter 0 at the bottom
+        forms = {
+            "opposite axes": [halfEllipse([PI, 1.5 * PI])[0], Part.ArcOfEllipse(turned, 0.5 * PI, PI),
+                              segment((0, A), (0, -A))],
+            "other order": list(reversed(halfEllipse([PI, 1.5 * PI, 2 * PI]))),
+        }
+        for name, geometry in forms.items():
+            with self.subTest(form=name):
+                self.asOnePiece(halfEllipse([PI, 2 * PI]), geometry, (3, 5, 2), angle=90.0)
+        names = []
+        for geometry in (halfEllipse([PI, 1.5 * PI, 2 * PI]), list(reversed(halfEllipse([PI, 1.5 * PI, 2 * PI])))):
+            self.tearDown()
+            self.setUp()
+            shape = self.revolve(geometry, angle=90.0, name="Order").Shape
+            self.assertEqual(counts(shape), (3, 5, 2))
+            names.append(nameForms(shape))
+        self.assertEqual(names[1], names[0])
+
+    def testR2R3R4OnOneCurveOffAndOnTheAxis(self):
+        """R2 a sphere of two arcs, R3 a ring with a side in two lines, R3a a cylinder with its
+        axis side in two lines, R4 an ellipse torus and R4c a torus of two and three arcs: the
+        one-piece drawing's faces with Refine on and off."""
+        rows = {
+            "R2": (halfCircle([-PI / 2, PI / 2]), halfCircle([-PI / 2, 0, PI / 2]), (1, 3, 2)),
+            "R3": (loop([(4, 0), (8, 0), (8, 10), (4, 10)]), loop([(4, 0), (8, 0), (8, 4), (8, 10), (4, 10)]),
+                   (4, 6, 4)),
+            "R3a": (loop([(0, 0), (5, 0), (5, 10), (0, 10)]), loop([(0, 0), (5, 0), (5, 10), (0, 10), (0, 4)]),
+                    (3, 3, 2)),
+            "R4": ([Part.Ellipse(V(20, A, 0), V(20 - B, 0, 0), V(20, 0, 0))],
+                   arcs(Part.Ellipse(V(20, A, 0), V(20 - B, 0, 0), V(20, 0, 0)), [0, PI, 2 * PI]), (1, 2, 1)),
+            "R4c2": ([models.circle(20, 0, B)], arcs(models.circle(20, 0, B), [0, PI, 2 * PI]), (1, 2, 1)),
+            "R4c3": ([models.circle(20, 0, B)], arcs(models.circle(20, 0, B), [0, 2 * PI / 3, 4 * PI / 3, 2 * PI]),
+                     (1, 2, 1)),
+        }
+        for row, (one, pieces, expected) in rows.items():
+            for refine in (True, False):
+                with self.subTest(row=row, refine=refine):
+                    self.asOnePiece(one, pieces, expected, refine=refine)
+
+    def testR4tClosedChainVertexStaysWhenJointSlides(self):
+        """R4t (ops#1149 test 1s, revolved): a torus of two arcs keeps its one vertex at the oldest
+        arc's start, (14, 0), wherever the other joint is."""
+        for slide in (-0.01, 0.01):
+            with self.subTest(slide=slide):
+                self.tearDown()
+                self.setUp()
+                circle = models.circle(20, 0, B)
+                geometry = [Part.ArcOfCircle(circle, PI, 2 * PI + slide), Part.ArcOfCircle(circle, slide, PI)]
+                shape = self.revolve(geometry).Shape
+                self.assertEqual(counts(shape), (1, 2, 1))
+                self.assertLess((shape.Vertexes[0].Point - V(14, 0, 0)).Length, 1e-7)
+
+    def testR5CircleTangentToTheAxisInTwoArcs(self):
+        """R5: a circle touching the axis, in two arcs that meet at the touch: the one-piece
+        circle's one face and one pole (integration: F 2, E 5, V 2)."""
+        circle = models.circle(B, 0, B)
+        for cuts in ([0, PI, 2 * PI], [PI, 2 * PI, 3 * PI]):
+            with self.subTest(cuts=cuts):
+                self.asOnePiece([circle], arcs(circle, cuts), (1, 2, 1))
+
+    def testR6NotOneCurve(self):
+        """R6: arcs of two circles tangent at the joint (an S closed by lines) and a stadium off
+        the axis are not one curve: one face per arc, as integration."""
+        upper, lower = models.circle(10, 3, 3), models.circle(10, -3, 3)
+        s = [Part.ArcOfCircle(upper, -PI / 2, PI / 2), Part.ArcOfCircle(lower, PI / 2, 3 * PI / 2),
+             segment((10, 6), (5, 6)), segment((5, 6), (5, -6)), segment((5, -6), (10, -6))]
+        stadium = [Part.ArcOfCircle(models.circle(10, 4, 2), 0, PI), segment((8, 4), (8, -4)),
+                   Part.ArcOfCircle(models.circle(10, -4, 2), PI, 2 * PI), segment((12, -4), (12, 4))]
+        for name, geometry, faces in (("S", s, 5), ("stadium", stadium, 4)):
+            with self.subTest(form=name):
+                self.assertEqual(len(self.revolve(geometry, refine=False, name=name).Shape.Faces), faces)
+                self.body.removeObject(self.body.Tip)
+
+    def testR7Grooves(self):
+        """R7: a groove of a two-arc circle and of a two-arc half ellipse turned 90 degrees into a
+        cylinder: one groove face per curve (integration: the half ellipse's F 7)."""
+        circle = models.circle(20, 0, B)
+        with self.subTest(groove="torus"):
+            self.asOnePiece([circle], arcs(circle, [0, PI, 2 * PI]), (4, 5, 3), kind="Groove")
+        with self.subTest(groove="spheroid quarter"):
+            self.asOnePiece(halfEllipse([PI, 2 * PI]), halfEllipse([PI, 1.5 * PI, 2 * PI]), (6, 8, 4),
+                            kind="Groove", angle=90.0)
+
+    def testR8TwoSidesOffsetAndUpToFace(self):
+        """R8: R1 a quarter turn with two sides, from a start offset, and up to a plane: the
+        one-piece drawing's faces and volume."""
+        def twoSides(feature):
+            feature.SideType = "Two sides"
+            feature.Angle2 = 45.0
+
+        def offset(feature):
+            feature.StartType = "Offset"
+            feature.StartOffset = 30.0
+
+        def upToFace(feature):
+            [yz] = [f for f in self.body.Origin.OriginFeatures if f.Role == "YZ_Plane"]
+            feature.Type = "UpToFace"
+            feature.UpToFace = (yz, [""])
+
+        for name, setUp in (("two sides", twoSides), ("offset", offset), ("up to face", upToFace)):
+            with self.subTest(end=name):
+                results = []
+                for drawn, geometry in (("One", halfEllipse([PI, 2 * PI])),
+                                        ("Pieces", halfEllipse([PI, 1.5 * PI, 2 * PI]))):
+                    self.tearDown()
+                    self.setUp()
+                    shape = self.revolve(geometry, angle=90.0, name=drawn, setUp=setUp).Shape
+                    results.append((counts(shape), shape.Volume))
+                (oneCounts, volume), (joinedCounts, joinedVolume) = results
+                self.assertEqual(joinedCounts, oneCounts)
+                self.assertAlmostEqual(joinedVolume, volume, delta=1e-6 * volume)
+
+    def testR5aHalfCircleTangentToTheAxisAtTheJoint(self):
+        """R5a: a half circle touching the axis at the joint of its two quarter arcs, closed by a
+        chord: joined, then split again at the touch, as the one-piece half circle."""
+        circle = models.circle(B, 0, B)
+        chord = segment((B, -B), (B, B))
+        self.asOnePiece([Part.ArcOfCircle(circle, PI / 2, 3 * PI / 2), chord],
+                        arcs(circle, [PI / 2, PI, 3 * PI / 2]) + [chord], None)
+
+    def testR5hHoleInTwoArcs(self):
+        """R5h: a rectangle off the axis with a hole drawn as two arcs: as the one-piece hole."""
+        outline = loop([(10, -10), (30, -10), (30, 10), (10, 10)])
+        circle = models.circle(20, 0, 4)
+        for refine in (True, False):
+            with self.subTest(refine=refine):
+                self.asOnePiece(outline + [circle], outline + arcs(circle, [0, PI, 2 * PI]), (5, 8, 5),
+                                refine=refine)
+
+    def testR5sTwoFacesSharingAVertex(self):
+        """R5s: two loops sharing one vertex, an arc of each ending there (four edges at the
+        vertex): no joint; two solids touching along a circle, one face per edge off the axis."""
+        joint = (10, 0)
+        upper = [Part.ArcOfCircle(models.circle(10, 3, 3), -PI / 2, PI / 2), segment((10, 6), joint)]
+        lower = [Part.ArcOfCircle(models.circle(10, -3, 3), -PI / 2, PI / 2), segment(joint, (10, -6))]
+        shape = self.revolve(upper + lower, refine=False, solids=2).Shape
+        self.assertEqual(len(shape.Faces), 4)
+
+    def testR3xAxisIsOneOfThePieces(self):
+        """R3x: R3a revolved about one of its axis side's two pieces, picked as the sketch's edge."""
+        one = loop([(0, 0), (5, 0), (5, 10), (0, 10)])
+        pieces = loop([(0, 0), (5, 0), (5, 10), (0, 10), (0, 4)])
+
+        def onEdge4(feature):
+            feature.ReferenceAxis = (feature.Profile[0], ["Edge4"])
+
+        self.asOnePiece(one, pieces, (3, 3, 2), setUp=onEdge4)

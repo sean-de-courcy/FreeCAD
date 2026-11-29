@@ -252,6 +252,11 @@ long geometryIdOf(const std::string& name)
     return end != name.c_str() + at + 1 && (*end == ';' || *end == '\0') ? id : -1;
 }
 
+}  // namespace
+
+namespace PartDesign
+{
+// Pad and Pocket here; Revolution and Groove in FeatureRevolved.cpp (ops#1152)
 TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
 {
     const TopoDS_Shape& shape = profile.getShape();
@@ -512,6 +517,10 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
     }
     return out;
 }
+}  // namespace PartDesign
+
+namespace
+{
 
 // What an extrusion up to `face` reaches, as generateSingleExtrusionSide(), getUpToFace() and
 // makeElementPrismUntil() decide it, for the reference solver's equivalence probe (ops#7,

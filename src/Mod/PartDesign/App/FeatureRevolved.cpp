@@ -138,6 +138,8 @@ using namespace PartDesign;
 
 namespace PartDesign
 {
+// FeatureExtrude.cpp (ops#1149): a sketch curve drawn in pieces is one profile edge
+TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile);
 
 /* TRANSLATOR PartDesign::Revolved */
 
@@ -3294,6 +3296,11 @@ App::DocumentObjectExecReturn* Revolved::tryExecuteRevolved(Part::RevolMode revo
     }
 
     TopoShape sketchshape = getTopoShapeVerifiedFace();
+    // ops#1152: a sketch curve drawn in pieces is one edge, so one face, as Onshape's (Pad's
+    // join, ops#1149), before anything below reads the profile
+    if (getVerifiedObject()->isDerivedFrom<Part::Part2DObject>()) {
+        sketchshape = joinProfileEdgesOnOneCurve(sketchshape);
+    }
 
     // if the Base property has a valid shape, fuse the AddShape into it
     TopoShape base = tryGetBaseShape();
