@@ -214,9 +214,12 @@ namespace
 // 23: ops#1044, a refine that merges several groups whose faces sewing then changes names each
 // merged face from its own group (it was named as generated from its edges, all but the first).
 // 24: ops#1149, a Pad or Pocket profile's edges on one curve are one edge before the prism: the
-// joined wall keeps its oldest piece's name and the other pieces' names are gone; the bottom
-// cap's name changes with its walls' (a joint is gone).
-constexpr int ForkNamingRevision = 24;
+// joined edge takes the join's own name (`PJN`, from its pieces) and the wall is named from it;
+// the pieces' own names are gone; the bottom cap's name changes with its walls' (a joint is gone).
+// 25: ops#1152, the same join before a Revolution or Groove: the revolved face of a joined edge
+// is named from the join; a part turn's start face, and an up-to-face end face, change name
+// with their edges (a joint is gone).
+constexpr int ForkNamingRevision = 25;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).

@@ -5,13 +5,14 @@ front-rim cases (i1149_join_switch), revolved.
 The same plate profile 20 x 10 (at scale 1), its front side (y = 0) drawn as two lines meeting at
 J = (10, jy), and the same edits. It is turned 90 degrees about a line parallel to the sketch's y
 axis through (-5, 0), in place of the pad. The Fillet (radius 1) is on the front side's edge on the
-start face (the sketch plane), the pad's top rim's counterpart."""
+start face (the sketch plane), the pad's top rim's counterpart; the three cases that start at a
+corner (BentRimStraightened*) take a Chamfer (size 1) there instead."""
 
 import FreeCAD as App
 import Part
 
 from PartDesignTests.Scenarios.cases import i1149_join_switch as js
-from PartDesignTests.Scenarios.harness import Filleted, edge, pieces
+from PartDesignTests.Scenarios.harness import Chamfered, Filleted, edge, pieces
 from PartDesignTests.Scenarios import models as m
 
 V = App.Vector
@@ -23,6 +24,7 @@ class _Revolved:
 
     ISSUE = "ops#1152"
     FOUND_BY = "design ops#1152 (fx1122 6)"
+    dress = "fillet"
 
     def rimTest(self, side="all"):
         depth, mid = self.s(10), self.s(10)
@@ -54,6 +56,12 @@ class _Revolved:
         revolution.Refine = self.refine
         doc.recompute()
         picked = pieces(edge("line", where=self.rimTest(self.pick)))
+        if self.dress == "chamfer":
+            chamfer = body.newObject("PartDesign::Chamfer", "Chamfer")
+            chamfer.Base = (revolution, picked.select(revolution.Shape))
+            chamfer.Size = self.s(1)
+            self.ref("chamfer_rim", chamfer, "Base", self.rim, Chamfered(self.s(1)))
+            return
         fillet = body.newObject("PartDesign::Fillet", "Fillet")
         fillet.Base = (revolution, picked.select(revolution.Shape))
         fillet.Radius = self.s(1)
@@ -77,16 +85,23 @@ class RevJoinedRimBentAndBack(_Revolved, js.JoinedRimBentAndBack):
 
 
 class RevBentRimStraightenedYounger(_Revolved, js.BentRimStraightenedYounger):
-    """A corner; the round on the younger piece's rim; the joint dragged onto the line: the
-    round runs along the one edge, or breaks loudly."""
+    """A corner; a Chamfer (size 1) on the younger piece's rim; the joint dragged onto the line:
+    the chamfer runs along the one edge, or breaks loudly. A Chamfer, not the round: a round
+    ending at the corner on the revolved walls fails the rolling-ball check at build."""
+
+    dress = "chamfer"
 
 
 class RevBentRimStraightenedOlder(_Revolved, js.BentRimStraightenedOlder):
-    """The same with the round on the older piece's rim."""
+    """The same with the chamfer on the older piece's rim."""
+
+    dress = "chamfer"
 
 
 class RevBentRimStraightenedAndBackYounger(_Revolved, js.BentRimStraightenedAndBackYounger):
-    """Corner, straight, corner again: the round is back on the younger piece's rim only."""
+    """Corner, straight, corner again: the chamfer is back on the younger piece's rim only."""
+
+    dress = "chamfer"
 
 
 class RevRimLineSplitInSketch(_Revolved, js.RimLineSplitInSketch):
