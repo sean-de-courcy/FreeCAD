@@ -219,9 +219,9 @@ namespace
 // 25: ops#1152, the same join before a Revolution or Groove: the revolved face of a joined edge
 // is named from the join; a part turn's start face, and an up-to-face end face, change name
 // with their edges (a joint is gone).
-// 26: ops#1091, a loft between circles whose sketches start their seams at different angles has
-// one side face per span, not two halves: the halves' names are gone, the later circle's rim edge
-// and seam vertex are modified names.
+// 26: ops#1091, an open loft of two circles whose sketches start their seams at different angles
+// (a well-posed pair) has one side face, not two halves: the halves' names are gone, the second
+// circle's rim edge and seam vertex are modified names.
 constexpr int ForkNamingRevision = 26;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the

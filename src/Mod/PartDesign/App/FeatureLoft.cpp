@@ -685,8 +685,8 @@ Part::TopoShape reseamed(
     const gp_Pnt neighbourCentre = wireCentre(neighbour.getShape());
     gp_Vec direction(neighbourCentre, BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1))));
     if (neighbourNormal) {
-        // ops#1091: `reseamSections` passes a circle neighbour only when every pair of its loft is well
-        // posed (ruling A). Review r2 (T4, T5): both normals are oriented along the loft (from
+        // ops#1091: `reseamSections` passes a circle neighbour only for an open loft of two circles,
+        // a well-posed pair (ruling A, review r6). Review r2 (T4, T5): both normals are oriented along the loft (from
         // the neighbour's centre to this one's), so a bend past 90 degrees turns by its own angle (0 to
         // 180), whichever way each sketch was drawn.
         gp_Vec from(*neighbourNormal);
@@ -816,12 +816,10 @@ void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
             TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
             return BRepAdaptor_Curve(TopoDS::Edge(edges(1))).Circle().Axis().Direction();
         };
-        // ops#1091 ruling A (comment 7253557880), for the whole loft (review r5, T12, T14): a seam
-        // moves only when every profile is a circle and every pair of adjacent circles is well posed,
-        // both at least `circlePairMinDegrees` from edge-on to the line between their centres. Else
-        // no seam moves, so ThruSections gets the sketches' wires, as before ops#1091 (a moved circle
-        // feeding a pair that keeps its seam, or an ellipse, made a solid of its own: silently
-        // different). Review r3 (T6): an ellipse anywhere keeps every seam.
+        // ops#1091 ruling A (comment 7253557880): the second circle's seam moves only when the pair is
+        // well posed, both circles at least `circlePairMinDegrees` from edge-on to the line between
+        // their centres. Else no seam moves, so ThruSections gets the sketches' wires, as before
+        // ops#1091. (The gate above leaves two circles here; the loop is the check of that one pair.)
         const double least = std::sin(Base::toRadians(circlePairMinDegrees));
         for (auto it = first; it != sections.end(); ++it) {
             if (!it->isNull() && it->getShape().ShapeType() == TopAbs_WIRE && !isCircle(*it)) {
