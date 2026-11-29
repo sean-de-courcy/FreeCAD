@@ -7023,3 +7023,88 @@ class TestUpToFaceManyHoles(unittest.TestCase):
         pad = self.pad(self.plate(0.0, holes=40), 0.0)
         self.Doc.recompute()
         self.assertFalse(pad.isValid())
+
+    def testSplitFaceIsProbedQuickly(self):
+        """The plate is a pad in the body, 2.5 above the sketch, with 300 holes; a slot through it
+        moves from its rim to across its middle and splits the face the pad goes up to. The
+        reference solver asks the pad about each half (FeatureExtrude.cpp, upToFaceReached): both
+        give the plane z = 2.5, so either half resolves the reference, and the pad keeps the
+        annulus's prism. The halves' distance to the profile isn't searched when their boxes are
+        apart (ops#1146: about 29 s before, two searches against ~150 holes each)."""
+
+        def rectangle(sketch, x0, y0, x1, y1):
+            corners = [
+                FreeCAD.Vector(x0, y0, 0),
+                FreeCAD.Vector(x1, y0, 0),
+                FreeCAD.Vector(x1, y1, 0),
+                FreeCAD.Vector(x0, y1, 0),
+            ]
+            for i in range(4):
+                sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        xy = self.Doc.getObject("XY_Plane")
+        plateSketch = body.newObject("Sketcher::SketchObject", "PlateSketch")
+        plateSketch.AttachmentSupport = [(xy, "")]
+        plateSketch.MapMode = "FlatFace"
+        plateSketch.AttachmentOffset = FreeCAD.Placement(
+            FreeCAD.Vector(0, 0, self.GAP), FreeCAD.Rotation()
+        )
+        plateSketch.addGeometry(
+            Part.Circle(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), self.R + 0.2), False
+        )
+        holes = 0
+        for i in range(24):
+            for j in range(24):
+                x, y = -90 + 180.0 / 23 * i, -90 + 180.0 / 23 * j
+                if holes < 300 and math.hypot(x, y) < 97 and abs(x) > 3:
+                    plateSketch.addGeometry(
+                        Part.Circle(FreeCAD.Vector(x, y, 0), FreeCAD.Vector(0, 0, 1), 1.2), False
+                    )
+                    holes += 1
+        self.assertEqual(holes, 300)
+        plate = body.newObject("PartDesign::Pad", "Plate")
+        plate.Profile = plateSketch
+        plate.Length = 20
+        slotSketch = body.newObject("Sketcher::SketchObject", "SlotSketch")
+        slotSketch.AttachmentSupport = [(xy, "")]
+        slotSketch.MapMode = "FlatFace"
+        rectangle(slotSketch, -1, 98, 1, 105)
+        slot = body.newObject("PartDesign::Pocket", "Slot")
+        slot.Profile = slotSketch
+        slot.Type = "ThroughAll"
+        slot.SideType = "Symmetric"
+        sketch = body.newObject("Sketcher::SketchObject", "Annulus")
+        sketch.AttachmentSupport = [(xy, "")]
+        sketch.MapMode = "FlatFace"
+        for r in (self.R, self.R - 3):
+            sketch.addGeometry(
+                Part.Circle(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), r), False
+            )
+        self.Doc.recompute()
+        self.assertTrue(slot.isValid(), slot.getStatusString())
+        index = next(
+            i
+            for i, f in enumerate(slot.Shape.Faces)
+            if f.Surface.__class__.__name__ == "Plane"
+            and abs(f.BoundBox.ZMax - self.GAP) < 1e-9
+            and len(f.Wires) > 1
+        )
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = sketch
+        pad.Type = "UpToFace"
+        pad.UpToFace = (slot, ["Face%d" % (index + 1)])
+        self.Doc.recompute()
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        slotSketch.deleteAllGeometry()
+        rectangle(slotSketch, -1, -105, 1, 105)
+        start = time.time()
+        self.Doc.recompute()
+        elapsed = time.time() - start
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        target = slot.Shape.getElement(pad.UpToFace[1][0])
+        self.assertAlmostEqual(target.BoundBox.ZMax, self.GAP, delta=1e-9)
+        self.assertLess(target.Area, slot.Shape.Volume / 20 * 0.6)  # one half of the split face
+        area = math.pi * (self.R**2 - (self.R - 3) ** 2)
+        self.assertAlmostEqual(pad.AddSubShape.Volume, area * self.GAP, delta=area * self.GAP * 1e-6)
+        self.assertLess(elapsed, 8.0)
