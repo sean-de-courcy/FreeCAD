@@ -14,7 +14,9 @@ tube of six faces 8 x 20 (960); split by it, the block gives the plug 20 x 166.2
 the slanted case is checked against an independent construction of each piece."""
 
 import math
+import re
 import unittest
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -889,6 +891,49 @@ class TestSurfaceUpToSplit(unittest.TestCase):
         self.doc.recompute()
         self.assertValid(ext)
         self.assertFails(self.half, "is suppressed")
+
+    def reopenFrozen(self):
+        """Saved, the original Split's <Object> entry given Freeze="1" (Std_ToggleFreeze has no
+        Python call; restore calls freeze()), opened again; the profile and both Splits found again."""
+        names = (self.profile.Name, self.original.Name, self.half.Name)
+        path = App.getUserAppDataDir() + "TestSurfaceUpToSplitFrozen.FCStd"
+        patched = App.getUserAppDataDir() + "TestSurfaceUpToSplitFrozenF.FCStd"
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        entry = re.compile(r'(<Object type="[^"]*" name="%s" id="[0-9]+" )' % names[1])
+        with zipfile.ZipFile(path) as src, zipfile.ZipFile(patched, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename == "Document.xml":
+                    text, n = entry.subn(r'\1Freeze="1" ', data.decode("utf-8"), count=1)
+                    self.assertEqual(n, 1)
+                    data = text.encode("utf-8")
+                dst.writestr(info, data)
+        self.doc = App.openDocument(patched)
+        self.profile, self.original, self.half = (self.doc.getObject(n) for n in names)
+        self.assertIn("Freezed", self.original.getStatusString())
+
+    def testOpenSheetFrozenThenClosedHalfFails(self):
+        """Review pr1160-r1fix3 G1FrozenClosed: as F3SuppressedClosed with the original Split
+        frozen (it doesn't compute either): the open U closed into a tube; the new half fails,
+        naming the original (it would take the tube's inside, the other piece)."""
+        self.block()
+        chain = [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)]
+        self.profile = self.sketch(chain)
+        self.split(self.wholeSketchSheet(self.profile))
+        self.reopenFrozen()
+        self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+        self.doc.recompute()
+        self.assertFails(self.half, "is frozen")
+
+    def testOpenSheetFrozenThenTurnedHalfFails(self):
+        """Review pr1160-r1fix3 G1FrozenTurn: as R1SuppressedTurn with the original Split frozen:
+        O2's drag turns the normals; the new half fails rather than read the stale side."""
+        self.block()
+        self.openSplit(self.DRAG)
+        self.reopenFrozen()
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertFails(self.half, "is frozen")
 
     def testOpenSheetSuppressedBeforeFirstCompute(self):
         """Review pr1160-r1fix T1: the original Split suppressed before its first compute (it
