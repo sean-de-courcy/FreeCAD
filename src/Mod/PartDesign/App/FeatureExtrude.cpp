@@ -2129,12 +2129,14 @@ TopoShape ownerUpToPerRegion(
             if (probeBox.IsOut(partBox)) {
                 continue;
             }
-            BRepAlgoAPI_Common common(probe.getShape(), parts[i].second.getShape());
-            if (!common.IsDone()) {
+            // ops#1195: the part shares its TShapes with its last feature's stored Shape
+            const TopoDS_Shape common =
+                keepingInputs<BRepAlgoAPI_Common>(probe.getShape(), parts[i].second.getShape());
+            if (common.IsNull()) {
                 continue;
             }
             GProp_GProps props;
-            BRepGProp::VolumeProperties(common.Shape(), props);
+            BRepGProp::VolumeProperties(common, props);
             if (props.Mass() > Precision::Confusion()) {
                 met.push_back(i);
             }
