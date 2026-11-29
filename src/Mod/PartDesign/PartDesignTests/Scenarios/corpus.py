@@ -190,7 +190,8 @@ def loadModules():
 def tagProblems(case):
     """What is wrong with a case's tags: TIER "G" or "F", CLASSES and AXES tuples of names,
     ACCEPTED and ALLOWED keyed by "<ref>|<configuration>" (an acceptance of a report column
-    isn't one of V2s: fork PR 381, H2), ACCEPTED's values "decision <n>", ALLOWED's lists of
+    isn't one of V2s: fork PR 381, H2), ACCEPTED's values "decision <n>" or
+    "ops#<n>" (the issue the acceptance is recorded on: the numbered decisions ended at 446), ALLOWED's lists of
     verdicts."""
     problems = []
     if case.TIER not in ("G", "F"):
@@ -205,8 +206,8 @@ def tagProblems(case):
             if ref not in case.REFS or not runnable(case, config):
                 problems.append(f"{case.__name__}.{field} key {k!r} isn't '<ref>|<configuration>' "
                                 "of its REFS and configurations")
-            if field == "ACCEPTED" and not (isinstance(value, str) and re.match(r"decision \d+\b", value)):
-                problems.append(f"{case.__name__}.ACCEPTED[{k!r}] is {value!r}, not 'decision <n>'")
+            if field == "ACCEPTED" and not (isinstance(value, str) and re.match(r"(decision|ops#)\s?\d+\b", value)):
+                problems.append(f"{case.__name__}.ACCEPTED[{k!r}] is {value!r}, not 'decision <n>' or 'ops#<n>'")
             if field == "ALLOWED" and not (
                 isinstance(value, (tuple, list)) and value and all(v in harness.VERDICTS for v in value)
             ):
