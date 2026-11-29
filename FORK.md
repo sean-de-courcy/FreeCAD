@@ -581,7 +581,8 @@ names it.
 | `fix/i1146-lost-tool-classifier` | fix | ops#1146 | - | open | `b4398c4e84` (fork PR 583), 2026-11-29 | never (fork speed-up): the ops#472 lost-tool check keeps one classifier per solid; answers unchanged |
 | `fix/i1146-upto-box` | fix | ops#1146 | - | open | `0b98589a87` (fork PR 586), 2026-11-29 | never (fork speed-up): up to a face, the touch check skips the distance search when the boxes are apart; answers unchanged |
 | `fix/i1167-uptonext-rule` | fix | ops#1167, ops#1168 | - | open | `8337aa4be8` (fork PR 584), 2026-11-29 | drop if upstream's up to next builds per region by what closes it, and a dropped cylinder cut is retried or refused |
-| `fix/i1146-upto-reached` | fix | ops#1146 | - | open | (fork PR 588) | never (fork speed-up): the up-to-face equivalence probe uses the same box test before the distance search; answers unchanged |
+| `fix/i1146-upto-reached` | fix | ops#1146 | - | open | `f1d09d26b2` (fork PR 588), 2026-11-29 | never (fork speed-up): the up-to-face equivalence probe uses the same box test before the distance search; answers unchanged |
+| `fix/i1190-foot-arc-forms` | fix | ops#1190 | - | open | (fork PR 587) | never (fork fix): a foot arc ending at its floor's rim is cause P's cusp end, not ops#1040 B's touch: built again as Onshape's |
 
 ## Fork-only commits in carried topics
 

@@ -3847,13 +3847,50 @@ double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& to
     }
 }
 
+/** ops#1040 cause B / ops#1190: whether the arc's foot circle carries on through the vertex, in
+ * another edge of the same circle (centre, radius, axis) leaving tangentially the other way (the
+ * circle split where it touches the rim), between whichever faces: a floor split by a seam through
+ * the touch point is the same touch. Selected or not: a lone arc picked of the two is too.
+ * Without it the arc ends at the vertex (ops#898 cause P's cusp end, FG Heat Wire Clip #14: the
+ * floor narrows to a cusp between the arc and its rim against a side wholly below it), which is not
+ * the touch OCCT gets wrong
+ */
+bool footCircleCarriesOn(const Context& ctx, const EdgeData& data, const TopoDS_Vertex& vertex)
+{
+    const gp_Dir away = awayFrom(data.edge, vertex);
+    const gp_Circ foot = BRepAdaptor_Curve(data.edge).Circle();
+    for (const auto& shape : ctx.list(ctx.vertexEdges, vertex)) {
+        const TopoDS_Edge& other = TopoDS::Edge(shape);
+        if (other.IsSame(data.edge) || BRep_Tool::Degenerated(other)) {
+            continue;
+        }
+        // The same circle, by its geometry, not by the faces it lies between: a floor or a nose
+        // split by a seam through the touch point (two pads unrefined) carries the circle on
+        // between other faces (review pr587-r1, SplitFloorNoseToTheSide)
+        BRepAdaptor_Curve curve(other);
+        if (curve.GetType() != GeomAbs_Circle) {
+            continue;
+        }
+        const gp_Circ circle = curve.Circle();
+        if (circle.Location().Distance(foot.Location()) <= linearTolerance
+            && std::abs(circle.Radius() - foot.Radius()) <= linearTolerance
+            && parallel(circle.Axis().Direction(), foot.Axis().Direction())
+            && awayFrom(other, vertex).Dot(away) < -1 + angularTolerance) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** ops#1040 cause B (case 2a, Single FG #10: a rib's round nose whose foot circle touches the
  * floor's rim): the form at a vertex of a selected concave arc between a plane F and a cylinder
  * square to it, where an unselected edge of F leaves tangentially against a face other than the
- * arc's, and every face at the vertex but the arc's two lies behind F's plane within four sizes of
- * the vertex (a face merged by refine that rises past F farther away passes, cause D's lesson).
- * There OCCT's round is not Onshape's (touchesRim); whether the construction builds it is
- * foldAtRimTouch's. A fillet of a circle only, not closed and of one radius
+ * arc's, every face at the vertex but the arc's two lies behind F's plane within four sizes of the
+ * vertex (a face merged by refine that rises past F farther away passes, cause D's lesson), and the
+ * foot circle carries on through the vertex (footCircleCarriesOn; an arc that ends there is cause
+ * P's cusp end, built by classify's cusp branch, ops#1190). There OCCT's round is not Onshape's
+ * (touchesRim); whether the construction builds it is foldAtRimTouch's. A fillet of a circle only,
+ * not closed and of one radius
  */
 bool rimTouchForm(const Context& ctx, const EdgeData& data, const TopoDS_Vertex& vertex)
 {
@@ -3895,7 +3932,7 @@ bool rimTouchForm(const Context& ctx, const EdgeData& data, const TopoDS_Vertex&
             continue;
         }
         if (std::abs(awayFrom(other, vertex).Dot(away)) > 1 - angularTolerance) {
-            return true;
+            return footCircleCarriesOn(ctx, data, vertex);
         }
     }
     return false;
@@ -4050,7 +4087,9 @@ VertexEnd classify(
     foldSplits(ctx, data, vertex, edges, faces);
     // ops#1040 cause B: a foot arc whose circle touches the floor's rim (OCCT's round there is not
     // Onshape's, touchesRim) folds to a vertex inside the curve, or stays refused: no other branch
-    // builds it (a disc's rim makes 3 edges and 3 faces, and would end against the rim's face)
+    // builds it (a disc's rim makes 3 edges and 3 faces, and would end against the rim's face). An
+    // arc that ends at its rim, the circle not carrying on, is not this form (ops#1190: cause P's
+    // cusp end, below)
     if (!(edges.size() == 2 && faces.size() == 2) && rimTouchForm(ctx, data, vertex)) {
         foldAtRimTouch(ctx, data, vertex, edges, faces);
         if (!(edges.size() == 2 && faces.size() == 2)) {
