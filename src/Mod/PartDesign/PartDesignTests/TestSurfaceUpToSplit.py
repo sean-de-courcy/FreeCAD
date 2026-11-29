@@ -783,6 +783,73 @@ class TestSurfaceUpToSplit(unittest.TestCase):
         self.assertPieces(self.LEFT, copyLeft)
         self.assertFalse(self.original.SheetTurned)
 
+    def wholeSketchSheet(self, sketch):
+        """The surface extrusion of the whole sketch (no BaseEdges) up to the block's top."""
+        ext = self.doc.addObject("Part::Extrusion", "Surface")
+        ext.Base = sketch
+        ext.DirMode = "Custom"
+        ext.Dir = V(0, 0, 1)
+        ext.Solid = False
+        ext.EndType = "UpToFace"
+        ext.UpToFace = self.top(self.box, 20)
+        self.doc.recompute()
+        self.assertValid(ext)
+        return ext
+
+    def setLine(self, sketch, geo, a, b):
+        sketch.moveGeometry(geo, 1, a)
+        sketch.moveGeometry(geo, 2, b)
+
+    def testOpenSheetAcrossAndTurnedFails(self):
+        """Review pr1160-r1 R1Composed: one edit moves the chain across every anchor of both
+        pieces and crosses its ends (its normals turn). The shares tie, and the normals would
+        swap the Bodies' pieces: both Splits fail, saying why; moved back, they hold again."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.setLine(self.profile, 0, V(2, -5, 0), V(2.5, 15, 0))
+        self.setLine(self.profile, 1, V(2.5, 15, 0), V(1, 35, 0))
+        self.doc.recompute()
+        self.assertFails(self.original, "match neither side's points")
+        self.assertFalse(self.half.isValid())
+        self.setLine(self.profile, 0, V(20, -5, 0), V(20.5, 15, 0))
+        self.setLine(self.profile, 1, V(20.5, 15, 0), V(21, 35, 0))
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
+    def testTubeOpenedKeepsPieces(self):
+        """Review pr1160-r1 R1TubeOpened: a closed tube x 10..30, y -5..20 splits off the plug
+        x 10..30, y 0..20 (8000); its line y = -5, outside the block, deleted: the open chain left
+        cuts the same pieces, and each Body keeps its own (the tube's anchors vote)."""
+        self.block()
+        loop = [V(10, -5, 0), V(30, -5, 0), V(30, 20, 0), V(10, 20, 0), V(10, -5, 0)]
+        self.profile = self.sketch(loop)
+        ext = self.wholeSketchSheet(self.profile)
+        self.split(ext)
+        plug = V(20, 10, 10)
+        holder = self.holder(plug)
+        self.assertAlmostEqual(holder.Shape.Volume, 8000, places=4)
+        self.assertGreater(len(self.original.FrontAnchor), 0)
+        self.profile.delGeometry(0)
+        self.doc.recompute()
+        self.assertValid(ext)
+        self.assertPieces(plug, holder, 8000)
+
+    def testOpenSheetOriginalSuppressed(self):
+        """Review pr1160-r1 R1SuppressedTurn: the original Split suppressed (it doesn't compute),
+        then O2's drag: the new half can't know its piece and fails, naming the original;
+        unsuppressed, both hold their pieces."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertFails(self.half, "is suppressed")
+        self.original.Suppressed = False
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
     # --- T3: a slanted target ----------------------------------------------------------------
 
     def slab(self):

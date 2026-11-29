@@ -721,8 +721,17 @@ App::DocumentObjectExecReturn* Split::execute()
                 // FreeCAD-CH (ops#1160 3c): an open sheet's Front is the original Split's,
                 // held by its anchors; the new half reads it and votes on nothing
                 if (open) {
+                    // A suppressed original doesn't compute (Feature.cpp): its side is stale, and
+                    // the half would keep a piece no vote held (review pr1160-r1, R1SuppressedTurn)
+                    if (NewHalf.getValue() && source->Suppressed.getValue()) {
+                        return new App::DocumentObjectExecReturn(
+                            "Split: " + label(source) + " is suppressed: which piece of "
+                                + label(part) + " this half keeps follows it (unsuppress it)",
+                            this
+                        );
+                    }
                     turned = NewHalf.getValue() ? source->SheetTurned.getValue()
-                                                : holdsTurned(pieces.front, pieces.back);
+                                                : holdsTurned(pieces.front, pieces.back, label(part));
                     if (turned) {
                         std::swap(pieces.front, pieces.back);
                     }
@@ -737,6 +746,12 @@ App::DocumentObjectExecReturn* Split::execute()
                             );
                         }
                     }
+                }
+                // A tube's Front is its inside; its anchors are kept too, so that a profile
+                // opened by an edit votes from them (review pr1160-r1, R1TubeOpened)
+                else if (!NewHalf.getValue()) {
+                    frontAnchor = anchorPoints(pieces.front.getShape());
+                    backAnchor = anchorPoints(pieces.back.getShape());
                 }
                 result = keepFront ? pieces.front : pieces.back;
             }
@@ -758,7 +773,7 @@ App::DocumentObjectExecReturn* Split::execute()
                 );
             }
             // After the last failure: a failed compute leaves the side as it was
-            if (open && !NewHalf.getValue()) {
+            if (!NewHalf.getValue()) {
                 keepSheetSide(turned, frontAnchor, backAnchor);
             }
             Shape.setValue(getSolid(result));
@@ -825,13 +840,25 @@ App::DocumentObjectExecReturn* Split::execute()
     return StdReturn;
 }
 
-bool Split::holdsTurned(const TopoShape& front, const TopoShape& back) const
+bool Split::holdsTurned(
+    const TopoShape& front,
+    const TopoShape& back,
+    const std::string& partName
+) const
 {
     const std::vector<Base::Vector3d>& frontAnchor = FrontAnchor.getValues();
     const std::vector<Base::Vector3d>& backAnchor = BackAnchor.getValues();
-    // No anchors (the first compute): the side as it is, Front where the normals point at creation
     if (frontAnchor.empty() || backAnchor.empty()) {
-        return SheetTurned.getValue();
+        // The first compute: Front where the sheet's normals point, the creation rule
+        if (Shape.getValue().IsNull()) {
+            return SheetTurned.getValue();
+        }
+        // Computed before by a plane, or by a tube saved before ops#1160: nothing holds the side,
+        // and the normals would guess it (review pr1160-r1, R1TubeOpened)
+        throw Base::ValueError(
+            "Split: nothing stored holds which piece of " + partName
+            + " is this Split's (its tool was a plane or a closed profile before): split again"
+        );
     }
     // By shares, not counts: the two sets differ in size (ops#1160 6, finding 1)
     const double same = shareInside(frontAnchor, front.getShape())
@@ -845,11 +872,13 @@ bool Split::holdsTurned(const TopoShape& front, const TopoShape& back) const
     if (swapped > same + tie) {
         return true;
     }
-    FC_WARN(
-        getFullName() << ": the pieces match neither side's points; the side stays as the sheet "
-                         "had it last"
+    // The sheet moved across both pieces' points (or turned a quarter): the normals would guess,
+    // and a guess may swap the Bodies' pieces silently (review pr1160-r1, R1Composed)
+    throw Base::ValueError(
+        "Split: the new pieces of " + partName
+        + " match neither side's points (the sheet moved across both): which Body keeps which "
+          "piece is unknown; move the sheet back, or split again"
     );
-    return SheetTurned.getValue();
 }
 
 void Split::keepSheetSide(
