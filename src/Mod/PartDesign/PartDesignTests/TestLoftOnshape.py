@@ -312,6 +312,53 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         self.assertAlmostEqual(loft.Shape.Volume, 1163.698, delta=0.01)
         self.assertEqual(len(self.sideFaces(loft.Shape)), 1)
 
+    def tiltedLoft(self, tilts, turns, ruled, pitch=HS):
+        """Circles R0, R1, R0... at z 0, pitch, 2 pitch..., sketch k tilted tilts[k] degrees about y and turned
+        turns[k] about its own normal; returns the loft's shape and the plain OCCT loft of the same circles
+        unturned (sketches whose axes follow the tilt: the untwisted solid, as integration built it)."""
+        sketches, plain = [], []
+        for k, (tilt, turn) in enumerate(zip(tilts, turns)):
+            r = R0 if k % 2 == 0 else R1
+            base = App.Placement(V(0, 0, k * pitch), App.Rotation(V(0, 1, 0), tilt))
+            turned = App.Placement(base.Base, base.Rotation.multiply(App.Rotation(V(0, 0, 1), turn)))
+            sketches.append(models.sketch(self.doc, f"S{k}", [models.circle(0, 0, r)], self.body, placement=turned))
+            plain.append(Part.Wire([Part.Edge(models.circle(0, 0, r))]).transformGeometry(base.toMatrix()))
+        loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        loft.Profile = sketches[0]
+        loft.Sections = sketches[1:]
+        loft.Ruled = ruled
+        self.doc.recompute()
+        self.assertTrue(loft.isValid(), loft.getStatusString())
+        return loft.Shape, Part.makeLoft(plain, True, ruled)
+
+    def testTiltedPlanesBothTurnedKeepTheUntwistedSolid(self):
+        """Review r1 T1: tilted 45 degrees about y, both sketches turned 37: the seam turns with the plane
+        (a projection put it about 10 degrees off: a twisted, smaller solid)."""
+        for ruled in (False, True):
+            shape, plain = self.tiltedLoft((0, 45), (37, 37), ruled)
+            self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=ruled)
+            self.assertEqual(len(self.sideFaces(shape)), 1)
+            self.body = models.body(self.doc)
+
+    def testTiltedPlanesBottomTurnedKeepTheUntwistedSolid(self):
+        for tilt in (20, 60):
+            shape, plain = self.tiltedLoft((0, tilt), (135, 0), True)
+            self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=tilt)
+            self.assertEqual(len(self.sideFaces(shape)), 1)
+            self.body = models.body(self.doc)
+
+    def testRuledChainTakesEachNeighboursSeam(self):
+        """Review r1 T2: three ruled circles tilted 0/45/90, turned 0/37/74: each circle's seam follows the
+        previous circle's (the first's direction is lost in the plane at 90 degrees to it). The turned chain
+        is the unturned one: its volume and its sides (the unturned chain has two per span already, as on
+        integration, where the turned one had three: not this change's)."""
+        shape, plain = self.tiltedLoft((0, 45, 90), (0, 37, 74), True, pitch=20)
+        self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6)
+        self.body = models.body(self.doc)
+        unturned, _ = self.tiltedLoft((0, 45, 90), (0, 0, 0), True, pitch=20)
+        self.assertEqual(len(self.sideFaces(shape)), len(self.sideFaces(unturned)))
+        self.assertEqual(len(shape.Faces), len(unturned.Faces))
+
     def testFilletOnTheTopRimSurvives(self):
         """The top rim's edge is a modified name now: a fillet on it survives a change of the profile."""
         loft = self.turnedLoft(180)

@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -72,6 +73,8 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <gp.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Pnt2d.hxx>
@@ -611,7 +614,14 @@ bool crossesACap(const TopoDS_Shape& solid, const TopoDS_Shape& first, const Top
 /// ThruSections maps the neighbouring profile's first vertex onto it (the ray from this profile's
 /// centre along that vertex's direction from its own centre), so the vertices pair up one to one.
 /// The surface is the same; the old edge's and vertex's names carry over as modified.
-Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& neighbour)
+/// ops#1091: `neighbourNormal`, for a circle neighbour, is its plane's normal: the seam's direction is
+/// then turned by the smallest rotation taking that plane onto this one's (circles in planes at an
+/// angle pair up so, as their unturned sketches would), not projected, which twists them.
+Part::TopoShape reseamed(
+    const Part::TopoShape& wire,
+    const Part::TopoShape& neighbour,
+    const gp_Dir* neighbourNormal = nullptr
+)
 {
     if (wire.isNull() || neighbour.isNull() || wire.getShape().ShapeType() != TopAbs_WIRE
         || neighbour.getShape().ShapeType() != TopAbs_WIRE) {
@@ -670,6 +680,19 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
         wireCentre(neighbour.getShape()),
         BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1)))
     );
+    if (neighbourNormal) {
+        gp_Vec from(*neighbourNormal);
+        if (from.Dot(normal) < 0) {
+            from.Reverse();  // a circle drawn the other way round: the same plane
+        }
+        const gp_Vec axis = from.Crossed(normal);
+        if (axis.Magnitude() > Precision::Angular()) {
+            direction.Rotate(
+                gp_Ax1(gp::Origin(), gp_Dir(axis)),
+                std::atan2(axis.Magnitude(), from.Dot(normal))
+            );
+        }
+    }
     direction -= normal * direction.Dot(normal);
     if (direction.Magnitude() < Precision::Confusion()) {
         return wire;
@@ -733,9 +756,9 @@ Part::TopoShape reseamed(const Part::TopoShape& wire, const Part::TopoShape& nei
 
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
 /// section's first vertex (previous one first); point sections are left as they are. With no
-/// polygon-like section, each circle after the first circle gets its seam at the first's angle
-/// (ops#1091: ThruSections splits each circle at the other's seam, two side halves where Onshape has
-/// one face). Only circles: an ellipse's surface can change with its seam.
+/// polygon-like section, each circle after the first circle gets its seam at the previous circle's
+/// angle, turned with its plane (ops#1091: ThruSections splits each circle at the other's seam, two
+/// side halves where Onshape has one face). Only circles: an ellipse's surface can change with its seam.
 void reseamSections(std::vector<Part::TopoShape>& sections)
 {
     auto isPolygonal = [](const Part::TopoShape& s) {
@@ -763,9 +786,17 @@ void reseamSections(std::vector<Part::TopoShape>& sections)
         if (first == sections.end() || !isCircle(*first)) {
             return;
         }
+        auto circleNormal = [](const Part::TopoShape& s) {
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(s.getShape(), TopAbs_EDGE, edges);
+            return BRepAdaptor_Curve(TopoDS::Edge(edges(1))).Circle().Axis().Direction();
+        };
+        auto previous = first;
         for (auto it = std::next(first); it != sections.end(); ++it) {
             if (isCircle(*it)) {
-                *it = reseamed(*it, *first);
+                const gp_Dir normal = circleNormal(*previous);
+                *it = reseamed(*it, *previous, &normal);
+                previous = it;
             }
         }
         return;
