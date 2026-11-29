@@ -927,7 +927,8 @@ class PatternGapCloseCases:
             self.assertAlmostEqual(gain, want, delta=max(2e-4 * s ** 3, 2e-3 * want), msg=what)
         self.renew()
 
-    def flareRig(self, gap=0.006, angle=90.0, wedge=None, groove=None, undercut=False, cut=None, back=0.3):
+    def flareRig(self, gap=0.006, angle=90.0, wedge=None, groove=None, undercut=False, cut=None, back=0.3,
+                 step=False, cove=None):
         """Review pr1041-r5fix's rig: a plate, a wall x 30 .. 45, y 1 .. 13, z 2 .. 9, and a copy (LinearPattern of 2,
         length 20, Reapply on) whose +x face F (x 30 - gap, y 2 .. 12, z 2 .. 6) stands `gap` off the wall (`wedge`
         (g0, g1): from g0 at y 2 to g1 at y 12). F's +y side at `angle` deg to F, running back `back`.
@@ -935,7 +936,10 @@ class PatternGapCloseCases:
         x 30.001 .. 30.002, y 7 .. 7.65 behind a skin 0.001 thick, open to the gap by a neck y 7.4 .. 7.45 (between
         the samples: the edges' at y 7.30 and 7.61, the grid's at 7.0; a sample in the neck reads g as the cavity's
         depth, the filed remainder of notes/gap-close-bound-1116.md 4).
-        `cut` (y0, y1, deep): a Pocket ahead of the Pad whose copy cuts the wall x 30 .. 30 + deep, y0 .. y1"""
+        `cut` (y0, y1, deep): a Pocket ahead of the Pad whose copy cuts the wall x 30 .. 30 + deep, y0 .. y1.
+        `step`: the wall steps down to F's plane beside F (x 30 - gap .. 30, y 12 .. 13), filling the flare's place.
+        `cove` (chord, rise): F's +y side a concave arc through F's corner whose circle, past F's edge, rises `rise`
+        above F's plane and comes back to it `chord` past the edge (review pr1116-r1's CoveCap)"""
         W, T, y1, height, L1 = 30.0, 15.0, 12.0, 4.0, 20.0
         body = models.body(self.doc)
         models.pad(body, models.sketch(self.doc, "PlateSketch", models.rectangle(0, 0, W + T + 1, 14), body), 2,
@@ -948,6 +952,8 @@ class PatternGapCloseCases:
             wall = models.polygon([(W, 1), (W + T, 1), (W + T, y1 + 1), (W, y1 + 1), (W, 7.45), (W + 0.001, 7.45),
                                    (W + 0.001, 7.65), (W + 0.002, 7.65), (W + 0.002, 7.0), (W + 0.001, 7.0),
                                    (W + 0.001, 7.4), (W, 7.4)])
+        elif step:
+            wall = models.polygon([(W, 1), (W + T, 1), (W + T, y1 + 1), (W - gap, y1 + 1), (W - gap, y1), (W, y1)])
         else:
             wall = models.rectangle(W, 1, W + T, y1 + 1)
         models.pad(body, models.sketch(self.doc, "WallSketch", wall, body, z=2), height + 3, "Wall")
@@ -959,7 +965,16 @@ class PatternGapCloseCases:
             originals.append(models.pocket(body, sk, height + 3.5, "Cut"))
         g0, g1 = wedge or (gap, gap)
         x0, x1 = W - g0 - L1, W - g1 - L1
-        if angle >= 90.0:
+        if cove:
+            chord, rise = cove
+            r = (chord ** 2 / 4 + rise ** 2) / (2 * rise)
+            c = V(x1 - (r - rise), y1 + chord / 2, 0)
+            a0 = math.atan2(y1 - c.y, x1 - c.x)
+            arc = Part.ArcOfCircle(Part.Circle(c, V(0, 0, 1), r), a0 - math.radians(30), a0)
+            corner, end = arc.EndPoint, arc.StartPoint
+            seedProfile = (models.polyline([(2, end.y), (2, 2), (x0, 2), (corner.x, corner.y)]) + [arc]
+                           + models.polyline([(end.x, end.y), (2, end.y)]))
+        elif angle >= 90.0:
             seedProfile = models.polygon([(2, 2), (x0, 2), (x1, y1), (2, y1)])
         else:
             drop = back / math.tan(math.radians(angle))
@@ -1025,7 +1040,7 @@ class PatternGapCloseCases:
         self.assertFalse(shape.isInside(V(30.001, 12.5, 3.48), 1e-7, True))
 
     def testC29FlarePastTheWideningStops(self):
-        """ops#1116 B2: the side at 5 deg to F, its flare (11.4 x g) past three quarters of the slab's widening: the
+        """ops#1116 B2: the side at 5 deg to F, its flare (11.4 x g) past the slab's widening (4 x (g + 0.01)): the
         error, on a constant gap and on the wedge, where the slab would close it chopped at its edge"""
         for wedge in (None, (0.0005, 0.008)):
             seed, pat = self.flareRig(angle=5.0, wedge=wedge)
@@ -1079,6 +1094,28 @@ class PatternGapCloseCases:
         """ops#1116 B4: C25 on a part under 100 mm^3 (step 6's own slack, 1e-6 of the part, no longer hides the
         allowance): the flare's empty space over area x g is allowed"""
         self.assertGapRowCloses(0.006, slant=0.25, scale=0.25)
+
+    def testC34CurvedNeighbourFlarePastTheWideningStops(self):
+        """Review pr1116-r1 T1, ops#1116 B2: F's +y side a cove meeting F at about 21 deg, whose circle past F's edge
+        stays under the wall within g and comes back to F's plane past the slab's widening (4 x 0.018 at g 0.008,
+        4 x 0.016 at g 0.006). The gap's empty space reaches the slab's side face: the error, never a fill chopped at
+        the widening's edge (the side's tangent alone reads a flare of 2.6 g, which fits)"""
+        for gap, cove in ((0.008, (0.08, 0.0075)), (0.006, (0.07, 0.0055))):
+            seed, pat = self.flareRig(gap, cove=cove)
+            self.assertCantClose(pat, gap)
+            self.renew()
+
+    def testC35FlareInThePartCloses(self):
+        """Review pr1116-r1 T2, ops#1116 B2: the side at 5 and 20 deg to F, with the wall stepping down to F's plane
+        beside F so the flare's place is part: the gap over F alone is empty, and it closes (area x g)"""
+        g = 0.006
+        for angle in (5.0, 20.0):
+            seed, pat = self.flareRig(g, angle, step=True)
+            shape = self.assertBuilds(pat)
+            self.assertTrue(shape.isInside(V(30 - g / 2, 7, 3.48), 1e-7, True), angle)
+            gain = self.added(shape, seed) - seed.AddSubShape.Volume
+            self.assertAlmostEqual(gain, 4 * 10 * g, delta=1e-5, msg=angle)
+            self.renew()
 
     def testC22VoidBehindSkinAnySize(self):
         """Review pr1041-r3 T1 and T2: a void behind a skin is never filled, however small (8.1e-5, wholly beyond
