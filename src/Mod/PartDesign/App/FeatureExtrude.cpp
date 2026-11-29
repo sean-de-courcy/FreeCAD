@@ -1480,6 +1480,23 @@ bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& re
     return std::fabs(removed) <= tolerance;
 }
 
+// Whether a cut removed nothing of what its tool holds (ops#1168): the miss of cutMissed judged
+// against the tool alone, the retry's trigger. On a large base cutMissed's rounding term outweighs a
+// small tool's whole volume, so it calls a right small cut (a hole r 1 in a 4000 mm block) a miss,
+// and the retry refused every right rung of it (review r1 L1). Where the base's volume noise is
+// above this tolerance a dropped cut is not retried and stays as today (the design's accepted risk
+// 3). Check b keeps cutMissed: a rung it refuses only makes a dropped cut fail loudly, while a
+// tolerance under the noise would let a rung that removes nothing through (fix reviews F2, G2; a
+// measure near the tool was read wrong on model T's dropped cut itself)
+bool cutRemovedNothing(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+{
+    if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)) {
+        return false;
+    }
+    const double removed = volumeOf(base) - volumeOf(result);
+    return std::fabs(removed) <= 1e-6 * std::fabs(volumeOf(tool));
+}
+
 // The point an end up to a vertex goes to (FreeCAD-CH ops#640 rank 22), in global coordinates:
 // the linked vertex (of a part, a sketch or a datum point), or a coordinate system's point
 gp_Pnt upToVertexPoint(const App::PropertyLinkSub& link)
@@ -2370,28 +2387,17 @@ bool missesToolInterior(const TopoDS_Shape& result, const PlainCylinder& cylinde
     return false;
 }
 
-/// The inner points of check c found inside a cut's base (ops#1168): how many, and the share of the
-/// tool's volume they stand for (each point weighted by its ring's annulus: the centre r < 0.25 R,
-/// the rings 0.5, 0.9, 0.99 R up to the mid-radii 0.7 and 0.945 R and the wall; and 1/16 of the
-/// height), an estimate of the material the tool holds
-struct MaterialInTool
-{
-    int found = 0;
-    double share = 0.0;
-};
-
-/// FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md 2, condition 4): which of
-/// check c's 1168 inner points of the cylinder lie inside \a base, a cut's trigger (two at least). Each of the 73
+/// FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md 2, condition 4): whether at least two of
+/// check c's 1168 inner points of the cylinder lie inside \a base, a cut's trigger. Each of the 73
 /// lines through them is intersected with the base's faces once; a point the parity puts inside
 /// is confirmed by the solid classifier before it counts, and a line whose parity is unsafe (a
 /// crossing on a boundary, a tangent one, one near a sample's height) or refuted has its points
 /// classified one by one. The usual cut that misses (pointing out of the part, in a bore) finds no
 /// point inside and classifies nothing
-MaterialInTool materialInTool(const TopoDS_Shape& base, const PlainCylinder& cylinder)
+bool toolHoldsMaterial(const TopoDS_Shape& base, const PlainCylinder& cylinder)
 {
-    MaterialInTool held;
     if (solidCount(base) != 1) {
-        return held;
+        return false;
     }
     const TopoDS_Shape solid = firstSolid(base);
     const double h = cylinder.height;
@@ -2425,16 +2431,8 @@ MaterialInTool materialInTool(const TopoDS_Shape& base, const PlainCylinder& cyl
         inBase->Perform(p, 1e-7);
         return inBase->State() == TopAbs_IN;
     };
-    // the share of the tool's volume each line stands for: the centre's disc, then each ring's annulus
-    auto lineShare = [](std::size_t line) {
-        if (line == 0) {
-            return 0.0625;
-        }
-        const double ring = line <= 24 ? 0.49 - 0.0625 : line <= 48 ? 0.893025 - 0.49 : 1.0 - 0.893025;
-        return ring / 24.0;
-    };
-    for (std::size_t line = 0; line < offsets.size(); ++line) {
-        const gp_Vec& offset = offsets[line];
+    int found = 0;
+    for (const gp_Vec& offset : offsets) {
         const gp_Pnt start = cylinder.origin.Translated(offset);
         std::vector<double> crossings;
         bool safe = loaded;
@@ -2479,10 +2477,12 @@ MaterialInTool materialInTool(const TopoDS_Shape& base, const PlainCylinder& cyl
                 }
             }
         }
-        held.found += onLine;
-        held.share += lineShare(line) * onLine / 16.0;
+        found += onLine;
+        if (found >= 2) {
+            return true;
+        }
     }
-    return held;
+    return false;
 }
 
 /// Check e of section 3: every face \a base lost and every face \a result gained lies near the tool
@@ -2528,8 +2528,7 @@ bool sectorResultAccepted(
     const TopoDS_Shape& tool,
     const PlainCylinder& cylinder,
     bool cut = false,
-    const char** refused = nullptr,
-    double leastRemoved = 0.0
+    const char** refused = nullptr
 )
 {
     auto no = [&](const char* check) {
@@ -2557,9 +2556,7 @@ bool sectorResultAccepted(
         if (now < was - most - slack || now > was + slack) {
             return no("b: the volume");
         }
-        // the rung removes at least half the material the trigger's points found in the tool: a
-        // test the volume's noise on a large or free-form base cannot pass (fix review F2)
-        if (was - now < leastRemoved) {
+        if (cutMissed(TopoShape(tool), TopoShape(base), TopoShape(result))) {
             return no("b: a miss");
         }
     }
@@ -3449,9 +3446,9 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // again in sectors, as the Pad's fuse is; with no rung kept the feature fails, since
             // the "do not intersect" note would be false. A cut that truly misses has no material
             // in the tool and stays as it is
-            // the cut removed material the tool was seen to hold (a rung kept, or the one cut
-            // right under cutMissed's base term): no "do not intersect" note (fix review F3)
-            bool removedHeld = false;
+            // a rung kept removed material the tool was seen to hold: no "do not intersect" note
+            // (fix review F3)
+            bool keptRung = false;
             if (cuts && booleanOperation == BooleanOperation::Subtraction && !apart
                 && !result.isNull() && countSolids(base.getShape()) == 1) {
                 const SectorLadder ladder = sectorLadder();
@@ -3459,19 +3456,10 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     result = base;  // tests only: the state of a dropped cut
                 }
                 const std::optional<PlainCylinder> cylinder =
-                    ladder.off || !cutMissed(prism, base, result)
+                    ladder.off || !cutRemovedNothing(prism, base, result)
                     ? std::nullopt
                     : plainCylinderTool(prism.getShape(), startSketch.getShape());
-                const MaterialInTool held =
-                    cylinder ? materialInTool(base.getShape(), *cylinder) : MaterialInTool {};
-                // half the material the points found: a cut that removed that much was right,
-                // though under cutMissed's base term on a large base (review r1 L1)
-                const double leastRemoved = 0.5 * held.share * std::fabs(volumeOf(prism));
-                const double removed = volumeOf(base) - volumeOf(result);
-                if (held.found >= 2 && removed >= leastRemoved) {
-                    removedHeld = true;
-                }
-                else if (held.found >= 2) {
+                if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {
                     std::size_t kept = 0;
                     for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
                         // The retry shares the feature's time limit
@@ -3501,8 +3489,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                     prism.getShape(),
                                     *cylinder,
                                     true,
-                                    &refused,
-                                    leastRemoved
+                                    &refused
                                 )) {
                                 result = again;
                                 booleanInputsValid = valid;
@@ -3535,7 +3522,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                             "feature is not built"
                         ));
                     }
-                    removedHeld = true;
+                    keptRung = true;
                     // Counted by Tier F: none on a cut that builds without it
                     Base::Console().log(
                         "%s: cut in sectors, rung %d kept (ops#1168)\n",
@@ -3556,7 +3543,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                 return App::DocumentObject::StdReturn;
             }
             const bool cutMisses = cuts && booleanOperation == BooleanOperation::Subtraction
-                && (apart || (!removedHeld && cutMissed(prism, base, result)));
+                && (apart || (!keptRung && cutMissed(prism, base, result)));
             if (cutMisses) {
                 // a cut that misses computes its base unchanged: kept as computed, with the note
                 noteReachesNothing();

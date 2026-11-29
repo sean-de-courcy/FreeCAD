@@ -766,19 +766,29 @@ class TestPocketSectorRetry(unittest.TestCase):
         ),
     )
 
-    def testASmallRightCutInALargeBlockIsKept(self):
-        """Review r1 L1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and a Pocket r 1,
-        Length 10: the cut removes 10 pi, under the base's rounding term of the miss tolerance
-        (1e-9 of 4e10 = 40), but the whole tool is material. The retry takes no miss there: the
-        feature is valid, the hole is cut and no "do not intersect" note is set (before the fix:
-        "left material inside the tool"; on integration: the false note)."""
+    def testSmallRightCutsInALargeBlockAreKept(self):
+        """Review r1 L1 and fix review G1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and
+        a Pocket r 1, Length 10, into solid material, into a bore r 0.98 along the tool (a widening:
+        3.96 % of the tool) and across a wall 0.05 thick over a closed cavity (0.5 %). Each removes
+        less than the base's rounding term of the miss tolerance (1e-9 of 4e10 = 40) but more than
+        1e-6 of the tool: the retry does not fire, and each is built as today, its material removed
+        (before the fix the first two failed: "left material inside the tool"). The "do not
+        intersect" note they keep is integration's (ops#640 H3's tolerance), not this retry's."""
         V = FreeCAD.Vector
         block = Part.makeBox(4000, 4000, 2500, V(-3995, -2000, -1250))
-        base, f = self.pocket(radius=1, shape=block)
-        self.assertTrue(f.isValid(), f.getStatusString())
-        self.assertNotIn("left material inside the tool", f.getStatusString())
-        self.assertNoNote(f)
-        self.assertAlmostEqual(self.removed(base, f), 10 * math.pi, delta=1e-3)
+        bore = Part.makeCylinder(0.98, 20, V(5, 5, 0), V(-1, 0, 0))
+        cavity = Part.makeBox(10.95, 100, 100, V(-6, -45, -50))
+        for shape, removed in (
+            (block, 10 * math.pi),
+            (block.cut(bore), math.pi * (1 - 0.98**2) * 10),
+            (block.cut(cavity), math.pi * 0.05),
+        ):
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket(radius=1, shape=shape)
+            self.assertTrue(f.isValid(), f.getStatusString())
+            self.assertNotIn("left material inside the tool", f.getStatusString())
+            self.assertAlmostEqual(self.removed(base, f), removed, delta=1e-3)
 
     def testAnUnforcedDroppedCutFailsLoudly(self):
         """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
