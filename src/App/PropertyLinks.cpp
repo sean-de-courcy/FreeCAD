@@ -571,6 +571,14 @@ static bool takesConsumerPass(const PropertyLinkBase* prop,
         && producerNamingRevision(feature) == App::forkNamingRevision();
 }
 
+// Whether the consumer pass of \a prop, in a solver document, follows names (ops#1188): its
+// document's references are at the rename floor or above, and the producer's version is current
+static bool passFollowsNames(const PropertyLinkBase* prop)
+{
+    auto owner = freecad_cast<DocumentObject*>(prop->getContainer());
+    return owner && owner->getDocument() && App::followsNamesAcrossRevisions(owner->getDocument());
+}
+
 // A property's subs, by index and by mapped name: compared before and after the consumer pass
 static std::vector<std::string> referenceState(const PropertyLinkBase* prop)
 {
@@ -803,7 +811,8 @@ static std::string propertyName(const Property* prop)
 static void solveReferences(DocumentObject* feature,
                             std::vector<PropertyLinkBase*>& props,
                             bool reverse,
-                            bool notify = true)
+                            bool notify = true,
+                            bool crossing = false)
 {
     auto it = _ElementRefMap.find(feature);
     if (it == _ElementRefMap.end()) {
@@ -819,7 +828,7 @@ static void solveReferences(DocumentObject* feature,
         return;
     }
     try {
-        App::solveElementReferences(feature, props, reverse, notify);
+        App::solveElementReferences(feature, props, reverse, notify, crossing);
     }
     catch (Base::Exception& e) {
         e.reportException();
@@ -844,7 +853,10 @@ PropertyLinkBase::getElementReferences(DocumentObject* feature)
     return it->second;
 }
 
-void PropertyLinkBase::updateElementReferences(DocumentObject* feature, bool reverse)
+// updateElementReferences(); with \a crossing (a local naming step, ops#1188: \a reverse is
+// true), the references of solver documents are solved forward, by name, with the edit veto, and
+// the others in reverse.
+static void updateReferencesOf(DocumentObject* feature, bool reverse, bool crossing)
 {
     if (!feature || !feature->getNameInDocument()) {
         return;
@@ -878,7 +890,18 @@ void PropertyLinkBase::updateElementReferences(DocumentObject* feature, bool rev
             }
         }
     }
-    solveReferences(feature, solverProps, reverse);
+    // A local naming step (ops#1188) is solved forward, as a change of the model under them
+    solveReferences(feature, solverProps, reverse && !crossing, true, crossing);
+}
+
+void PropertyLinkBase::updateElementReferences(DocumentObject* feature, bool reverse)
+{
+    updateReferencesOf(feature, reverse, false);
+}
+
+void App::updateElementReferencesAcrossLocalStep(DocumentObject* feature)
+{
+    updateReferencesOf(feature, true, true);
 }
 
 void PropertyLinkBase::updateAllElementReferences(bool reverse)
@@ -962,7 +985,21 @@ void PropertyLinkBase::updateAllElementReferences(bool reverse)
             }
         }
         solveReferences(feature, solverProps, reverse);
+        // The pass of a document at the rename floor or above follows names (ops#1188); its
+        // owners are in another document, so the solve takes the edit veto
+        std::vector<PropertyLinkBase*> solverFollowProps;
+        solverPassProps.erase(std::remove_if(solverPassProps.begin(),
+                                             solverPassProps.end(),
+                                             [&](PropertyLinkBase* prop) {
+                                                 if (!passFollowsNames(prop)) {
+                                                     return false;
+                                                 }
+                                                 solverFollowProps.push_back(prop);
+                                                 return true;
+                                             }),
+                              solverPassProps.end());
         solveReferences(feature, solverPassProps, true, false);
+        solveReferences(feature, solverFollowProps, false, false, true);
         // Marked as each producer is done, not after the loop: an exception in a later one
         // doesn't leave these to take the pass again (the Opus verification of fork PR 249
         // round 1, finding 4)
@@ -6229,7 +6266,9 @@ public:
                 scope.emplace();
             }
             if (reverse && link->inSolverDocument()) {
-                changed = App::solveElementReferences(feature, {link}, true, false) || changed;
+                const bool follows = passFollowsNames(link);  // ops#1188
+                changed = App::solveElementReferences(feature, {link}, !follows, false, follows)
+                    || changed;
             }
             else {
                 changed = updateLinkReference(link,
@@ -6661,7 +6700,8 @@ public:
                 scope.emplace();
             }
             if (prop->inSolverDocument()) {
-                App::solveElementReferences(feature, {prop}, reverse, false);
+                const bool follows = reverse && passFollowsNames(prop);  // ops#1188
+                App::solveElementReferences(feature, {prop}, reverse && !follows, false, follows);
             }
             else {
                 prop->updateElementReference(feature, reverse, false);

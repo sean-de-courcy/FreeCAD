@@ -961,6 +961,15 @@ struct AppExport SolveInput
     /// The target is in error (a failed feature passing its input through, ops#126): nothing is
     /// guessed against it (N2's never list, N10).
     bool targetFailed = false;
+    /// A forward solve across a local naming step after an edit (ops#1188): a reference that
+    /// only the geometric tiers find (no exact hit, piece, re-join or ancestry) breaks, with the
+    /// element they found as its candidate.
+    bool geometryNeedsName = false;
+    /// The same solve without an edit: only the build's own changes came between, so a re-join
+    /// whose saved centre lies on the joined element is the build's join, written without a guess
+    /// record, and any other resolution away from the saved place breaks (a loft's old seam edge
+    /// on the one left, ops#1188 case 10).
+    bool localStepOnly = false;
     /// Whether the point lies over the face \a index within the distance: its nearest point on
     /// the face is inside it, not on its boundary (ops#360, PR 340 round 4); or within the
     /// distance of the edge \a index, its ends included (ops#386). Unset: no point lies over any

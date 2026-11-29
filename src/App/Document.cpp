@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -214,7 +215,7 @@ namespace
 // 23: ops#1044, a refine that merges several groups whose faces sewing then changes names each
 // merged face from its own group (it was named as generated from its edges, all but the first).
 // 24: ops#1149, a Pad or Pocket profile's edges on one curve are one edge before the prism: the
-// joined edge takes the join's own name (`PJN`, from its pieces) and the wall is named from it;
+// joined edge and its wall take the join's own name (`PJN`, from its pieces: FeatureExtrude.cpp);
 // the pieces' own names are gone; the bottom cap's name changes with its walls' (a joint is gone).
 // 25: ops#1152, the same join before a Revolution or Groove: the revolved face of a joined edge
 // is named from the join; a part turn's start face, and an up-to-face end face, change name
@@ -223,6 +224,13 @@ namespace
 // (a well-posed pair) has one side face, not two halves: the halves' names are gone, the second
 // circle's rim edge and seam vertex are modified names.
 constexpr int ForkNamingRevision = 26;
+
+// The rename floor (ops#1188): every revision above it changed only the elements a fix changed
+// itself (24 to 26: a join's names, the faces and edges it touched), so a solver document saved
+// at the floor or above follows its references by name, as after a fix without a bump
+// (forkNamingRenameFloor()). 22 and 23 renamed existing elements: the floor is never below 23.
+// A bump that renames unchanged elements wholesale raises the floor to itself.
+constexpr int ForkNamingRenameFloor = 23;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).
@@ -616,6 +624,47 @@ bool App::importedWithin(const ImportedSource& source, const Document& doc)
 int App::forkNamingRevision()
 {
     return reportedNamingRevision();
+}
+
+int App::forkNamingRenameFloor()
+{
+    // Raised with the build's revision by the rehearsal test aid: at its offset every saved
+    // file is below the floor and takes the full migration, as before ops#1188
+    return ForkNamingRenameFloor + (reportedNamingRevision() - ForkNamingRevision);
+}
+
+bool App::isLocalNamingStep(const std::string& saved, const std::string& correct)
+{
+    // `<encoding>.<occ>.<history>.<map>.F<n>[.N<m>]`: equal but for n, the floor <= n below the
+    // build's. The revision and the rest of the version, or false without a `.F<n>`.
+    auto split = [](const std::string& version, int& revision, std::string& rest) {
+        auto pos = version.find(".F");
+        if (pos == std::string::npos) {
+            return false;
+        }
+        auto end = pos + 2;
+        while (end < version.size() && std::isdigit(static_cast<unsigned char>(version[end]))) {
+            ++end;
+        }
+        if (end == pos + 2) {
+            return false;
+        }
+        revision = std::atoi(version.c_str() + pos + 2);
+        rest = version.substr(0, pos) + version.substr(end);
+        return true;
+    };
+    int savedRevision = 0;
+    int correctRevision = 0;
+    std::string savedRest;
+    std::string correctRest;
+    return split(saved, savedRevision, savedRest) && split(correct, correctRevision, correctRest)
+        && savedRevision >= forkNamingRenameFloor() && savedRevision < correctRevision
+        && savedRest == correctRest;
+}
+
+bool App::followsNamesAcrossRevisions(const Document* doc)
+{
+    return namingRevisionOf(doc) >= forkNamingRenameFloor();
 }
 
 int App::namingRevisionOf(const Document* doc)

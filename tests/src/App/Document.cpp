@@ -434,6 +434,31 @@ TEST_F(DocumentTest, importOfANewerCopyMakesTheDocumentNewer)
     app.closeDocument(name.c_str());
 }
 
+TEST_F(DocumentTest, localNamingStepIsOnlyTheForkRevisionAtTheFloorOrAbove)
+{
+    // ops#1188: a version that differs from the build's only in `.F<n>`, n at the rename floor or
+    // above and below the build's, is followed by name
+    const int revision = App::forkNamingRevision();
+    const int floor = App::forkNamingRenameFloor();
+    ASSERT_LE(floor, revision);
+    auto version = [](int f, int n) {
+        return "15.70200.1.5.F" + std::to_string(f) + ".N" + std::to_string(n);
+    };
+    const std::string build = version(revision, 2);
+    EXPECT_TRUE(App::isLocalNamingStep(version(floor, 2), build));
+    EXPECT_TRUE(App::isLocalNamingStep(version(revision - 1, 2), build));
+    EXPECT_FALSE(App::isLocalNamingStep(version(floor - 1, 2), build)) << "below the floor";
+    EXPECT_FALSE(App::isLocalNamingStep(version(revision, 2), build)) << "the build's own";
+    EXPECT_FALSE(App::isLocalNamingStep(version(revision + 1, 2), build)) << "a newer file";
+    EXPECT_FALSE(App::isLocalNamingStep(version(revision - 1, 1), build)) << "another names form";
+    EXPECT_FALSE(App::isLocalNamingStep("15.70200.1.4.F" + std::to_string(revision - 1) + ".N2", build))
+        << "another element map version";
+    EXPECT_FALSE(App::isLocalNamingStep("15.70200.1.5", build)) << "no fork revision";
+    EXPECT_FALSE(App::isLocalNamingStep("15.70200.1.5.F.N2", build));
+    EXPECT_TRUE(App::isLocalNamingStep("15.70200.1.5.F" + std::to_string(revision - 1),
+                                       "15.70200.1.5.F" + std::to_string(revision)));
+}
+
 TEST_F(DocumentTest, newerForkTokensAreThoseAboveTheBuilds)
 {
     const int revision = App::forkNamingRevision();

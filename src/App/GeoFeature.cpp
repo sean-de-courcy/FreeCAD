@@ -34,6 +34,7 @@
 #include "GeoFeatureGroupExtension.h"
 #include "ElementNamingUtils.h"
 #include "Link.h"
+#include "NamingRevision.h"
 
 
 using namespace App;
@@ -264,6 +265,7 @@ void GeoFeature::updateElementReference()
         return;
     }
     bool reset = false;
+    bool crossing = false;
 
     auto version = getCorrectElementMapVersion();
     if (_ElementMapVersion.getStrValue().empty()) {
@@ -271,10 +273,18 @@ void GeoFeature::updateElementReference()
     }
     else if (_ElementMapVersion.getStrValue() != version) {
         reset = true;
+        // A local bump (ops#1188): the build changed only what its fixes changed, so the
+        // references of solver documents follow their names, as after a fix without a bump
+        crossing = App::isLocalNamingStep(_ElementMapVersion.getStrValue(), version);
         _ElementMapVersion.setValue(version);
     }
 
-    PropertyLinkBase::updateElementReferences(this, reset);
+    if (crossing) {
+        App::updateElementReferencesAcrossLocalStep(this);
+    }
+    else {
+        PropertyLinkBase::updateElementReferences(this, reset);
+    }
 }
 
 void GeoFeature::onChanged(const Property* prop)

@@ -103,6 +103,8 @@ struct AppExport SolverBatch
     DocumentObject* feature = nullptr;
     bool reverse = false;
     bool notify = false;
+    /// A forward solve across a local naming step (ops#1188)
+    bool crossing = false;
     std::vector<SolverEntry> entries;
     /// The properties pass 1 visited, in order, and whether it changed them already (the exact
     /// lookup rewrote a sub, after aboutToSetValue() when notifying).
@@ -200,12 +202,18 @@ AppExport std::vector<int> remapSubIndices(const std::vector<int>& mapped,
  * exact lookup), pass 2 (tiers 0-1 and forced matching per owner, Data::solveOwner()), the
  * write-back, the log and the ReferenceReport. For properties in solver documents only.
  *
+ * With \a crossing (ops#1188), a forward solve across a local naming step (isLocalNamingStep()):
+ * after an edit (editedSinceOpen()), and for an owner in another document, whose edits aren't
+ * seen, a reference with no name evidence isn't taken by geometry alone; without, a re-join the
+ * build made is written plainly.
+ *
  * Returns true if a property changed.
  */
 AppExport bool solveElementReferences(DocumentObject* feature,
                                       const std::vector<PropertyLinkBase*>& props,
                                       bool reverse,
-                                      bool notify);
+                                      bool notify,
+                                      bool crossing = false);
 
 /** The reverse update's check (an element-map version change): the element now at a
  * reference's old index is its old element if the fingerprints have the same type and kind, the
@@ -390,6 +398,9 @@ enum class MigrationOutcome
     Kept,
     Moved,
     Broken,
+    /// A forward solve across a local naming step (ops#1188): followed by name, or broken
+    Followed,
+    FollowedBroken,
 };
 
 /// Counts \a outcome for \a owner's document, for reportReferenceMigration().
