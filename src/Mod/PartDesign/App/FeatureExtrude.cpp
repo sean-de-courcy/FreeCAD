@@ -478,17 +478,15 @@ TopoShape joinProfileEdgesOnOneCurve(const TopoShape& profile)
         if (names.size() < 2) {
             continue;
         }
-        // The join's own name, made from the pieces' names by sketch geometry id, oldest first
-        // (a name with no id last, in map order), whatever the drawing order: the prism names the
-        // wall and rims from it. A reference made on the joined wall or rim then names every
-        // piece; when an edit parts the pieces again its name is no single piece's, so it is
-        // re-derived (right, or loud) instead of resolving silently to the oldest piece alone
-        // (ops#1149 review r1, c840's option (B)).
-        std::stable_sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
-            const long ia = geometryIdOf(a.first.toString());
-            const long ib = geometryIdOf(b.first.toString());
-            return (ia < 0 ? std::numeric_limits<long>::max() : ia)
-                < (ib < 0 ? std::numeric_limits<long>::max() : ib);
+        // The join's own name, made from the pieces' names sorted by value (bytes), whatever the
+        // drawing order or map order: a list of names is a set, sorted by value (I-N1, ops#19;
+        // two pieces of one split curve share a geometry id, so an order by id left them in map
+        // order, ops#1149 Tier F). The prism names the wall and rims from it. A reference made on
+        // the joined wall or rim then names every piece; when an edit parts the pieces again its
+        // name is no single piece's, so it is re-derived (right, or loud) instead of resolving
+        // silently to the oldest piece alone (ops#1149 review r1, c840's option (B)).
+        std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
+            return a.first.toString() < b.first.toString();
         });
         std::vector<Data::MappedName> parts;
         Data::ElementIDRefs sids;

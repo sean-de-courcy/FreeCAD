@@ -592,6 +592,36 @@ TEST(NameAncestry, madeFromAnEditedProfile)
     EXPECT_FALSE(NameAncestry::isMadeFromPiecesOf(generated({topSplit, pocketSide}, 10, "CUT", 'E'), rim));
 }
 
+TEST(NameAncestry, overlappingJoinsOfAProfileJoin)
+{
+    // ops#1149 review r2: a piece parted from the join and joined a neighbour on one curve is a
+    // piece of the old join too (isUnjoinedPieceOf())
+    const auto g1 = sketchEdge(1);
+    const auto g2 = sketchEdge(2);
+    const auto g3 = sketchEdge(3);
+    const auto g5 = sketchEdge(5);
+    const auto join = generated({g1, g2}, 5, "PJN", 'E');
+    auto prism = [](const std::string& edge, int tag = 7) {
+        return section({}, {edge}, tag, "XTR", 0, 'E', {"PRJ"});
+    };
+    const auto joinedNeighbour = generated({g1, g5}, 5, "PJN", 'E');
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(joinedNeighbour, join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g5, g2}, 5, "PJN", 'E'), join));
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(joinedNeighbour), prism(join)));
+    //   a split of a piece, joined with a new line
+    const auto split = piece(g1, 9, "CUT", 0, 'E');
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({split, g5}, 5, "PJN", 'E'), join));
+    //   a join of all the pieces and more is the re-join, not a piece
+    const auto join3 = generated({g1, g2, g3}, 5, "PJN", 'E');
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join3, join));
+    EXPECT_TRUE(NameAncestry::isRejoinOf(join3, join));
+    //   no old piece in it; another profile; itself
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g3, g5}, 5, "PJN", 'E'), join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, g5}, 6, "PJN", 'E'), join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join, join));
+    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(prism(joinedNeighbour, 8), prism(join)));
+}
+
 TEST(NameAncestry, unjoinedPiecesOfAProfileJoin)
 {
     // ops#1149: sketch edges on one curve joined before the prism; an edit parts them again
@@ -618,7 +648,8 @@ TEST(NameAncestry, unjoinedPiecesOfAProfileJoin)
     EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(prism(g3), prism(join3)));
     EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g1, g3}, 5, "PJN", 'E'), join3));
     EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(join3, join));
-    EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, sketchEdge(4)}, 5, "PJN", 'E'), join3));
+    //   a join of one piece with a new edge: a piece too (review r2)
+    EXPECT_TRUE(NameAncestry::isUnjoinedPieceOf(generated({g1, sketchEdge(4)}, 5, "PJN", 'E'), join3));
     EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(generated({g1, g2}, 6, "PJN", 'E'), join3));
     //   a split of the joined element: numbered along the join, so no piece; the split rule
     EXPECT_FALSE(NameAncestry::isUnjoinedPieceOf(cut(prism(g1)), cut(rim)));

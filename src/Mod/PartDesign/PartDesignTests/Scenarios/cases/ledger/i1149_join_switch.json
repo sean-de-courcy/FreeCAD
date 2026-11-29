@@ -1,0 +1,24 @@
+{
+"entries": {
+"ArcRimBentRefined|chamfer_rim|V2s": {"axes": ["M2", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"ArcRimBent|chamfer_rim|V2s": {"axes": ["M2", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"BentRimStraightenedAndBackYounger|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"BentRimStraightenedOlder|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"BentRimStraightenedYounger|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"EllipseSeamHole|sketch_vertex|V2s": {"axes": ["M2", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"},
+"EllipseSeamJump|sketch_vertex|V2s": {"axes": ["M2", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimBentAndBack|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimBentRefined|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimBentYoungerLeft|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimJointMoved|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimNotchedLongPicked|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"},
+"JoinedRimNotchedOverJoint|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"},
+"JoinedRimOlderGoneYoungerExtended|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimOlderRedrawn|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r1", "issue": "ops#1149", "tier": "F"},
+"JoinedRimPieceSplit|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"},
+"RimLineSplitInSketch|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "fx1122 4 (TestDraftSplitNaming)", "issue": "ops#1165", "tier": "F"},
+"ThreeJoinedOneBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"},
+"ThreeJoinedWallUpTo|up_to|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "skeptic pr1149-addendum", "issue": "ops#1149", "tier": "F"}
+}
+}

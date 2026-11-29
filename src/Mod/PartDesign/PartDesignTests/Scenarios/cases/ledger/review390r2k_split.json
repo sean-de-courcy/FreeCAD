@@ -16,16 +16,16 @@
 "R2kMoveBOntoMNewAtBSolo|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
 "R2kMoveBOntoMNewAtB|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
 "R2kMoveBOntoMNewAtB|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitANewRightSolo|a_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitANewRight|a_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitANewRight|a_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewLeftPair|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewLeftPair|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewLeftSolo|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewLeft|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitANewRightSolo|a_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitANewRight|a_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitANewRight|a_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitBNewLeftPair|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitBNewLeftPair|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitBNewLeftSolo|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitBNewLeft|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
 "R2kSplitBNewLeft|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewRightSolo|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
+"R2kSplitBNewRightSolo|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
 "R2kSplitBNewRight|b_left|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"},
-"R2kSplitBNewRight|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"}
+"R2kSplitBNewRight|b_right|V2s": {"axes": ["M5", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2k", "issue": "ops#468", "tier": "F"}
 }
 }

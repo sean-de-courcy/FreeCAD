@@ -1136,7 +1136,8 @@ Part::Feature* dressUpBaseOf(const DressUp* owner, const Body* part)
 /// of its sources (ops#808: a face split by a feature inserted before the element's maker,
 /// NameAncestry::isMadeFromPiecesOf; ops#849: a pad's cap whose profile gained or lost an edge,
 /// the same call), a piece of a profile join that parted again or the join the pick was joined
-/// into on one curve (ops#1149, ops#1165: NameAncestry::isUnjoinedPieceOf, isRejoinOf), or the
+/// into on one curve (ops#1149, ops#1165: NameAncestry::isUnjoinedPieceOf, which
+/// takes a join a piece joined since too, and isRejoinOf), or the
 /// name modified by a later feature (";:M", a merge's fuse); never by equality of a stored,
 /// possibly shortened form (skeptic 1)
 bool namesPick(const std::string& candidate, const std::string& pick)

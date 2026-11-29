@@ -1,0 +1,16 @@
+{
+"entries": {
+"ConsumersCornerStraightened|cap_sketch|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"ConsumersCornerStraightened|corner_fillet|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"ConsumersJointBent|cap_sketch|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"ConsumersJointBent|corner_fillet|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"ConsumersLineSplit|cap_sketch|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"ConsumersLineSplit|corner_fillet|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedRimPieceJoinsNeighbour|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedRimPieceSplitAndOtherBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedRimPieceSplitThenOtherBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedRimYoungerJoinsNeighbour|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedRimYoungerRedrawnBent|fillet_rim|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"},
+"JoinedWallSketchPieceJoinsNeighbour|wall_sketch|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr1149-r2", "issue": "ops#1149", "tier": "F"}
+}
+}

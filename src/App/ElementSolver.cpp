@@ -1127,11 +1127,11 @@ bool isJoinSection(const DecodedMappedSection& section)
     });
 }
 
-}  // namespace
-
-bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view oldName)
+/// isUnjoinedPieceOf()'s two cases, without and with \a overlap: the same recursion, which
+/// differs only at the join itself
+bool unjoinedPiece(std::string_view name, std::string_view oldName, bool overlap)
 {
-    const auto oldSections = splitSections(oldName);
+    const auto oldSections = NameAncestry::splitSections(oldName);
     // A split of the joined element (further sections) is numbered along the whole join, its
     // pieces' splits each along their own: no piece of it is one of theirs (isSplitUnjoinedPieceOf())
     if (oldSections.size() != 1 || name.empty() || name == oldName) {
@@ -1139,12 +1139,14 @@ bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view old
     }
     const DecodedMappedSection old = decodeSection(oldSections.front());
     // The join itself: one of its pieces' names, or a join of two or more of them (the others
-    // parted from it), the same in every other field
+    // parted from it), the same in every other field. With `overlap`: a join of the same
+    // profile that holds one of its pieces, or a split of one, with pieces it didn't hold
+    // (a piece that parted and joined a neighbour on one curve, ops#1149 review r2)
     if (isJoinSection(old)) {
-        if (std::ranges::find(old.linkedNames, name) != old.linkedNames.end()) {
+        if (!overlap && std::ranges::find(old.linkedNames, name) != old.linkedNames.end()) {
             return true;
         }
-        const auto sections = splitSections(name);
+        const auto sections = NameAncestry::splitSections(name);
         if (sections.size() != 1) {
             return false;
         }
@@ -1152,19 +1154,31 @@ bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view old
         if (!isJoinSection(made) || made.iterationTag != old.iterationTag
             || made.elementType != old.elementType || made.index != old.index
             || made.duplicateCount != old.duplicateCount
-            || made.connectedElements != old.connectedElements
-            || made.linkedNames.size() >= old.linkedNames.size()) {
+            || made.connectedElements != old.connectedElements) {
             return false;
         }
         std::vector<std::string> fewer = made.linkedNames;
         std::vector<std::string> more = old.linkedNames;
         std::ranges::sort(fewer);
         std::ranges::sort(more);
-        return std::ranges::adjacent_find(fewer) == fewer.end() && std::ranges::includes(more, fewer);
+        const bool subset = std::ranges::adjacent_find(fewer) == fewer.end()
+            && std::ranges::includes(more, fewer);
+        if (!overlap) {
+            return made.linkedNames.size() < old.linkedNames.size() && subset;
+        }
+        if (subset || std::ranges::includes(fewer, more)) {
+            // a join of some of its pieces (isUnjoinedPieceOf()), or of all and more (isRejoinOf())
+            return false;
+        }
+        return std::ranges::any_of(made.linkedNames, [&old](const std::string& linked) {
+            return std::ranges::any_of(old.linkedNames, [&linked](const std::string& piece) {
+                return linked == piece || NameAncestry::isPieceOf(linked, piece);
+            });
+        });
     }
     // Made from the join: the same section but one linked name, the join's, in whose place stands
     // one of its pieces (recursively); every other field equal
-    const auto sections = splitSections(name);
+    const auto sections = NameAncestry::splitSections(name);
     if (sections.size() != 1 || old.linkedNames.empty()) {
         return false;
     }
@@ -1186,7 +1200,20 @@ bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view old
             changed = static_cast<int>(j);
         }
     }
-    return changed >= 0 && isUnjoinedPieceOf(made.linkedNames[changed], old.linkedNames[changed]);
+    return changed >= 0
+        && unjoinedPiece(made.linkedNames[changed], old.linkedNames[changed], overlap);
+}
+
+}  // namespace
+
+// Also, since ops#1149's review r2: a join of the same profile that holds one of the old join's
+// pieces, or a split of one, with pieces the old join didn't hold (a piece that parted and joined
+// a neighbour on one curve, or was split and joined again). What the old join stood for is partly
+// in it, so it is a piece too; without it the other pieces would be taken for all the old element
+// is. (The header's comment predates this; changing a header rebuilds about 600 steps.)
+bool NameAncestry::isUnjoinedPieceOf(std::string_view name, std::string_view oldName)
+{
+    return unjoinedPiece(name, oldName, false) || unjoinedPiece(name, oldName, true);
 }
 
 bool NameAncestry::isSplitUnjoinedPieceOf(std::string_view name, std::string_view oldName)
@@ -7038,6 +7065,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             });
             // A piece of a profile join the pieces left again (ops#1149): what the join stood for
             // is all of them, so One never guesses one (G3)
+            // A join that holds one of the pieces with pieces it didn't hold (one parted and
+            // joined a neighbour, or was split and joined again) is a piece too: without it the
+            // rest would be taken for all the old element is (ops#1149 review r2)
             if (!piece
                 && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                        return NameAncestry::isUnjoinedPieceOf(n, oldName);
