@@ -126,6 +126,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestSurfaceUpToSplit.py
     PartDesignTests/TestRegenerate.py
     PartDesignTests/TestOnshapeEndTypes.py
+    PartDesignTests/TestUpToNextRule.py
     PartDesignTests/TestProfileRegions.py
     PartDesignTests/TestProfileJoin.py
     PartDesignTests/TestDerived.py

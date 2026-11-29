@@ -1,0 +1,445 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH (ops#1167, notes/uptonext-onshape-rule-1167.md)
+
+"""A Body feature's "Up to next" by Onshape's rule: the tool of one region of the profile is its
+sweep ahead up to the first boundary of the part that closes the whole region, with everything
+that lies before that boundary. Before ops#1167 a Body feature went up to the one face on the line
+through the profile's centre, as a blind prism to its plane when that plane is parallel to the
+profile, whatever the face covered: stepped, divided and passed-through cases were silently wrong.
+
+Designed geometry: each model is built by its test from boxes and cylinders (a BaseFeature), the
+profile is a sketch placed by the test, and every expected volume is closed-form (the note's
+section 6; "today" in a docstring is what the fork built before the change).
+"""
+
+import math
+import unittest
+
+import FreeCAD as App
+import Part
+import Sketcher
+
+V = App.Vector
+NO_INTERSECTION = "Selected tools and targets do not intersect"
+
+
+def box(x0, y0, z0, x1, y1, z1):
+    return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
+
+
+def union(*shapes):
+    result = shapes[0]
+    for shape in shapes[1:]:
+        result = result.fuse(shape)
+    return result.removeSplitter()
+
+
+class TestUpToNextRule(unittest.TestCase):
+    def setUp(self):
+        self.doc = App.newDocument("TestUpToNextRule")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    # -- building blocks --------------------------------------------------------------------------
+
+    def body(self, shape):
+        base = self.doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        self.doc.recompute()
+        self.assertAlmostEqual(body.Shape.Volume, shape.Volume, places=6)
+        return body
+
+    def sketch(self, body, origin, normal, loops=(), circles=()):
+        """A sketch on the plane through `origin` with `normal`; `loops` are lists of global
+        points (closed polygons), `circles` (centre, radius) pairs, all in global coordinates."""
+        placement = App.Placement(origin, App.Rotation(V(0, 0, 1), normal))
+        inverse = placement.inverse()
+        sk = body.newObject("Sketcher::SketchObject", "Profile")
+        sk.MapMode = "Deactivated"
+        sk.Placement = placement
+        for loop in loops:
+            local = [inverse.multVec(p) for p in loop]
+            for a, b in zip(local, local[1:] + local[:1]):
+                sk.addGeometry(Part.LineSegment(V(a.x, a.y, 0), V(b.x, b.y, 0)))
+        for centre, radius in circles:
+            c = inverse.multVec(centre)
+            sk.addGeometry(Part.Circle(V(c.x, c.y, 0), V(0, 0, 1), radius))
+        return sk
+
+    def rect(self, body, plane, axis, u0, u1, v0, v1, normal):
+        """A rectangle on the plane `axis` = `plane` (axis "x", "y" or "z") over the other two
+        coordinates in order (y, z for x; x, z for y; x, y for z)."""
+        def point(u, v):
+            return {"x": V(plane, u, v), "y": V(u, plane, v), "z": V(u, v, plane)}[axis]
+        loop = [point(u0, v0), point(u1, v0), point(u1, v1), point(u0, v1)]
+        return self.sketch(body, point(u0, v0), normal, loops=[loop])
+
+    def feature(self, body, kind, profile, along, offset=0.0):
+        """A Pad or Pocket up to next of `profile`, going `along` (a vector)."""
+        f = body.newObject("PartDesign::" + kind, kind)
+        f.Profile = profile
+        f.Type = "UpToFirst"
+        self.direct(f, kind, profile, along)
+        if offset:
+            f.Offset = offset
+        self.doc.recompute()
+        return f
+
+    @staticmethod
+    def direct(f, kind, profile, along):
+        """Makes `f` go `along`: a Pad goes along its profile's normal, a Pocket against it."""
+        normal = profile.Placement.Rotation.multVec(V(0, 0, 1))
+        goesWithNormal = normal.dot(along) > 0
+        f.Reversed = goesWithNormal if kind == "Pocket" else not goesWithNormal
+
+    def assertBuilt(self, f, volume, note=False, places=6):
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertAlmostEqual(f.Shape.Volume, volume, places=places)
+        status = f.getStatusString() or ""
+        warning = self.doc.getWarningDescription(f) if hasattr(self.doc, "getWarningDescription") else ""
+        noted = NO_INTERSECTION in status or NO_INTERSECTION in (warning or "")
+        self.assertEqual(noted, note, "note expected: %s; status %r" % (note, status))
+
+    def assertFails(self, f, text):
+        self.assertFalse(f.isValid())
+        self.assertIn(text, f.getStatusString())
+
+    # -- T1 the comb ------------------------------------------------------------------------------
+
+    def comb(self, fins, lengthTo):
+        block = box(0, 0, 0, 60, 40, 10).cut(box(0, 15, 5, 50, 25, 10))
+        return union(block, *[box(30, y0, 5, lengthTo, y1, 10) for y0, y1 in fins])
+
+    def testCombFinsBeforeTheEndWallAreRemoved(self):
+        """T1: three free-standing fins in a channel before its end wall; a Pocket up to next along
+        the channel removes them (today: a blind prism to the middle fin's end, nothing removed)."""
+        body = self.body(self.comb([(17, 18), (19.5, 20.5), (22, 23)], 40))
+        self.assertAlmostEqual(body.Shape.Volume, 21650)
+        sk = self.rect(body, 5, "x", 15, 25, 5, 10, V(-1, 0, 0))
+        f = self.feature(body, "Pocket", sk, V(1, 0, 0))
+        self.assertBuilt(f, 21500)
+
+    def testCombFinsJoinedToTheEndWallStay(self):
+        """T1 control a: the fins reach the end wall, which closes the region with them: nothing
+        removed, the note (today the same)."""
+        body = self.body(self.comb([(17, 18), (19.5, 20.5), (22, 23)], 50))
+        sk = self.rect(body, 5, "x", 15, 25, 5, 10, V(-1, 0, 0))
+        f = self.feature(body, "Pocket", sk, V(1, 0, 0))
+        self.assertBuilt(f, 21800, note=True)
+
+    def testCombOuterFinsJoinedToTheWallStayWhereTheCentreMissesThem(self):
+        """T1 control b: only the two outer fins, joined to the wall; the centre line misses them
+        (today: the prism runs to the wall and cuts both, -200)."""
+        body = self.body(self.comb([(17, 18), (22, 23)], 50))
+        sk = self.rect(body, 5, "x", 15, 25, 5, 10, V(-1, 0, 0))
+        f = self.feature(body, "Pocket", sk, V(1, 0, 0))
+        self.assertBuilt(f, 21700, note=True)
+
+    # -- T2 the pattern ---------------------------------------------------------------------------
+
+    def patternModel(self, bars):
+        body = self.body(box(-30, -30, 0, 30, 30, 10).cut(box(-20, -20, 4, 20, 20, 10)))
+        a = body.newObject("PartDesign::Pocket", "SeedA")
+        seed = self.rect(body, 20, "x", -3, 3, 4, 10, V(-1, 0, 0))
+        a.Profile = seed
+        a.Length = 6
+        self.direct(a, "Pocket", seed, V(1, 0, 0))
+        self.doc.recompute()
+        self.assertAlmostEqual(a.Shape.Volume, 26400 - 216)
+        b = self.feature(body, "Pocket", self.rect(body, 15, "x", -3, 3, 4, 10, V(1, 0, 0)), V(-1, 0, 0))
+        if bars:
+            top = 8 if bars == "gap" else 10
+            pad = body.newObject("PartDesign::Pad", "Bars")
+            pad.Profile = self.sketch(
+                body,
+                V(21, -3, 4),
+                V(0, 0, 1),
+                loops=[
+                    [V(21, -3, 4), V(22, -3, 4), V(22, 3, 4), V(21, 3, 4)],
+                    [V(23, -3, 4), V(24, -3, 4), V(24, 3, 4), V(23, 3, 4)],
+                ],
+            )
+            pad.Length = top - 4
+            self.doc.recompute()
+        pp = body.newObject("PartDesign::PolarPattern", "Pattern")
+        pp.Originals = [a, b]
+        pp.Axis = (body.Origin.OriginFeatures[2], [""])
+        pp.Angle = 360
+        pp.Occurrences = 4
+        pp.Reapply = True
+        body.Tip = pp
+        self.doc.recompute()
+        return body, pp
+
+    def testPatternInstanceRunsPastBarsToTheSlotEnd(self):
+        """T2: at the 180 degree instance the up-to-next seed runs over two bars that leave a gap
+        above them, to the slot's end wall, and removes them (today: stops at the first bar)."""
+        body, pp = self.patternModel("gap")
+        self.assertTrue(pp.isValid(), pp.getStatusString())
+        self.assertAlmostEqual(pp.Shape.Volume, 25536, places=5)
+
+    def testPatternWithoutBars(self):
+        """T2 control a: no bars, 25536 after the pattern."""
+        body, pp = self.patternModel(None)
+        self.assertTrue(pp.isValid(), pp.getStatusString())
+        self.assertAlmostEqual(pp.Shape.Volume, 25536, places=5)
+
+    def testPatternFullHeightBarsCloseTheRegion(self):
+        """T2 control b: full-height bars close the region at the instance: nothing removed there,
+        25608 (old and new agree)."""
+        body, pp = self.patternModel("full")
+        self.assertTrue(pp.isValid(), pp.getStatusString())
+        self.assertAlmostEqual(pp.Shape.Volume, 25608, places=5)
+
+    # -- T3 divided from inside -------------------------------------------------------------------
+
+    def stepped(self):
+        return union(box(0, 0, 0, 10, 20, 10), box(10, 0, 0, 20, 20, 6))
+
+    def testDividedFromInsideCutsEachPartToItsTop(self):
+        """T3 (RB29): from the bottom face upward each part of the rectangle is cut to where its
+        material ends: -980 (today: blind to z 6, -780)."""
+        body = self.body(self.stepped())
+        sk = self.rect(body, 0, "z", 5, 18, 5, 15, V(0, 0, -1))
+        f = self.feature(body, "Pocket", sk, V(0, 0, 1))
+        self.assertBuilt(f, 3200 - 980)
+
+    def testDividedFromAStartInsideTheMaterial(self):
+        """T3: the same from a plane at z 3: -590 (today -390)."""
+        body = self.body(self.stepped())
+        sk = self.rect(body, 3, "z", 5, 18, 5, 15, V(0, 0, -1))
+        f = self.feature(body, "Pocket", sk, V(0, 0, 1))
+        self.assertBuilt(f, 3200 - 590)
+
+    # -- T4 from outside --------------------------------------------------------------------------
+
+    def step(self):
+        return union(box(0, 0, 0, 40, 10, 10), box(20, 0, 10, 40, 10, 15))
+
+    def testFromOutsideOntoAStepPocketRemovesNothing(self):
+        """T4 (H2, H2b): from air onto a stepped top a Pocket removes nothing, with the note
+        (today, off the step's edge: blind to z 10, -300)."""
+        body = self.body(self.step())
+        f = self.feature(body, "Pocket", self.rect(body, 30, "z", 5, 30, 2, 8, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 5000, note=True)
+
+    def testFromOutsideOntoAStepPadFillsTheSteppedGap(self):
+        """T4: the Pad adds the stepped gap, x 5..30: 7700 (today: blind to z 10, 8000 less the
+        block's 300)."""
+        body = self.body(self.step())
+        f = self.feature(body, "Pad", self.rect(body, 30, "z", 5, 30, 2, 8, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 7700)
+
+    def testFromOutsideOntoAStepPadOverTheEdge(self):
+        """T4: Onshape's rectangle x 5..35, its centre over the step's edge: Pad 8150."""
+        body = self.body(self.step())
+        f = self.feature(body, "Pad", self.rect(body, 30, "z", 5, 35, 2, 8, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 8150)
+
+    # -- T5 part of the profile over nothing ------------------------------------------------------
+
+    def testPartOverNothingFromAboveFails(self):
+        """T5: from z 20 downward, part of the rectangle lies over nothing: the feature fails
+        (Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION; today: blind to z 6)."""
+        body = self.body(self.stepped())
+        f = self.feature(body, "Pocket", self.rect(body, 20, "z", 5, 30, 5, 15, V(0, 0, 1)), V(0, 0, -1))
+        self.assertFails(f, "meets nothing ahead")
+
+    def testPartOverNothingWithAStartPartlyInMaterialStaysAsToday(self):
+        """T5 from z 0: the start is partly in material and partly in air, which the rule refuses
+        as unverified: today's result stands (blind to z 6, -900). Named in the PR."""
+        body = self.body(self.stepped())
+        f = self.feature(body, "Pocket", self.rect(body, 0, "z", 5, 30, 5, 15, V(0, 0, -1)), V(0, 0, 1))
+        self.assertBuilt(f, 3200 - 900)
+
+    # -- T6 nothing else moves --------------------------------------------------------------------
+
+    def testShelfBeforeTheFloorGoesWithTheTool(self):
+        """T6a: the plate's top closes the region and the shelf before it goes with the tool:
+        -150, today's shape kept."""
+        body = self.body(union(box(0, 0, 0, 40, 20, 5), box(0, 0, 5, 5, 20, 20), box(5, 0, 12, 15, 20, 15)))
+        self.assertAlmostEqual(body.Shape.Volume, 6100)
+        f = self.feature(body, "Pocket", self.rect(body, 25, "z", 10, 30, 5, 15, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 6100 - 150)
+
+    def testAPlainPocketThroughABlockKeepsItsNames(self):
+        """T6: the usual case, a sketch on the top face, up to the bottom: today's tool and names."""
+        body = self.body(box(0, 0, 0, 20, 20, 10))
+        f = self.feature(body, "Pocket", self.rect(body, 10, "z", 5, 15, 5, 15, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 4000 - 1000)
+        self.assertEqual(len(f.Shape.Faces), 10)
+
+    # -- T7 the centre must not matter, from inside -----------------------------------------------
+
+    def notched(self):
+        return box(0, 0, 0, 20, 20, 10).cut(box(0, 0, 3, 8, 20, 6))
+
+    def testCentreBesideTheNotch(self):
+        """T7: the centre beside the notch: through to the bottom, -910 (today the same)."""
+        body = self.body(self.notched())
+        f = self.feature(body, "Pocket", self.rect(body, 10, "z", 5, 15, 5, 15, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 3520 - 910)
+
+    def testCentreOverTheNotch(self):
+        """T7: the centre over the notch: -820 (today: blind to the notch's ceiling, -400; a
+        per-point rule: -640). The corner is unverified on Onshape (section 7)."""
+        body = self.body(self.notched())
+        f = self.feature(body, "Pocket", self.rect(body, 10, "z", 2, 12, 5, 15, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 3520 - 820)
+
+    # -- T8 across the routes ---------------------------------------------------------------------
+
+    def testFilletAcrossTheRoutes(self):
+        """T8: a pocket with one closing face (today's tool) and a Fillet on one of its vertical
+        edges; the rectangle widened so that the rule's tool is taken. The pocket builds both
+        times; whether the Fillet keeps its edge is reported (section 4's hazard)."""
+        body = self.body(self.stepped())
+        sk = self.rect(body, 0, "z", 12, 18, 5, 15, V(0, 0, -1))
+        f = self.feature(body, "Pocket", sk, V(0, 0, 1))
+        self.assertBuilt(f, 3200 - 360)
+        edges = [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(f.Shape.Edges)
+            if e.Vertexes[0].Point.distanceToPoint(V(18, 15, 0)) < 1e-7
+            and e.Vertexes[-1].Point.distanceToPoint(V(18, 15, 6)) < 1e-7
+            or e.Vertexes[-1].Point.distanceToPoint(V(18, 15, 0)) < 1e-7
+            and e.Vertexes[0].Point.distanceToPoint(V(18, 15, 6)) < 1e-7
+        ]
+        self.assertEqual(len(edges), 1)
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (f, edges)
+        fillet.Radius = 1
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        sk.delGeometries(list(range(sk.GeometryCount)))
+        for a, b in [((5, 5), (18, 5)), ((18, 5), (18, 15)), ((18, 15), (5, 15)), ((5, 15), (5, 5))]:
+            pa = sk.Placement.inverse().multVec(V(a[0], a[1], 0))
+            pb = sk.Placement.inverse().multVec(V(b[0], b[1], 0))
+            sk.addGeometry(Part.LineSegment(V(pa.x, pa.y, 0), V(pb.x, pb.y, 0)))
+        self.doc.recompute()
+        self.assertBuilt(f, 3200 - 980)
+        App.Console.PrintLog(
+            "TestUpToNextRule T8: the Fillet after the widening: valid %s, %s\n"
+            % (fillet.isValid(), fillet.getStatusString())
+        )
+
+    # -- T9 three steps of equal volume -----------------------------------------------------------
+
+    def threeSteps(self):
+        return union(box(0, 0, 0, 10, 10, 4), box(10, 0, 0, 20, 10, 6), box(20, 0, 0, 30, 10, 8))
+
+    def testThreeStepsPocketFromOutside(self):
+        """T9: today's blind prism has the rule's volume (2016) but not its shape: a Pocket from
+        air removes nothing, with the note (today: 84 cut from the high step)."""
+        body = self.body(self.threeSteps())
+        f = self.feature(body, "Pocket", self.rect(body, 20, "z", 3, 27, 2, 8, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 1800, note=True)
+
+    def testThreeStepsPadFromOutside(self):
+        """T9: the Pad adds 2016 (today 1932, a 7 x 6 x 2 gap left)."""
+        body = self.body(self.threeSteps())
+        f = self.feature(body, "Pad", self.rect(body, 20, "z", 3, 27, 2, 8, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 3816)
+
+    def testThreeStepsPocketFromInside(self):
+        """T9 from the bottom upward: -864 (today: blind to z 6, -780)."""
+        body = self.body(self.threeSteps())
+        f = self.feature(body, "Pocket", self.rect(body, 0, "z", 3, 27, 2, 8, V(0, 0, -1)), V(0, 0, 1))
+        self.assertBuilt(f, 1800 - 864)
+
+    # -- T10 two regions --------------------------------------------------------------------------
+
+    def landAndPit(self):
+        return union(box(0, 0, 0, 40, 20, 5), box(2, 0, 5, 12, 20, 7)).cut(box(28, 0, 3, 38, 20, 5))
+
+    def twoCircles(self, body, normal):
+        return self.sketch(body, V(20, 10, 20), normal, circles=[(V(7, 10, 20), 3), (V(33, 10, 20), 3)])
+
+    def testTwoRegionsPocket(self):
+        """T10: two regions whose differences from today's cancel in volume: a Pocket from air
+        removes nothing (today: 18 pi from the land)."""
+        body = self.body(self.landAndPit())
+        self.assertAlmostEqual(body.Shape.Volume, 4000)
+        f = self.feature(body, "Pocket", self.twoCircles(body, V(0, 0, 1)), V(0, 0, -1))
+        self.assertBuilt(f, 4000, note=True)
+
+    def testTwoRegionsPad(self):
+        """T10: the Pad adds 270 pi (today 252 pi)."""
+        body = self.body(self.landAndPit())
+        f = self.feature(body, "Pad", self.twoCircles(body, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 4000 + 270 * math.pi, places=4)
+
+    # -- T12 a through-hole under the region ------------------------------------------------------
+
+    def holed(self, x, y):
+        return box(0, 0, 0, 40, 40, 5).cut(Part.makeCylinder(3, 5, V(x, y, 0)))
+
+    def testThroughHoleUnderTheRegionFails(self):
+        """T12: the gap runs through the hole to the far end: the feature fails (today: blind to
+        z 5, +9000). An extrapolation of RB29 (section 7)."""
+        body = self.body(self.holed(30, 20))
+        f = self.feature(body, "Pad", self.rect(body, 20, "z", 5, 35, 10, 30, V(0, 0, -1)), V(0, 0, -1))
+        self.assertFails(f, "meets nothing ahead")
+
+    def testHoleBesideTheRegionKeepsToday(self):
+        """T12 control: the hole outside the rectangle: today's +9000."""
+        body = self.body(self.holed(37, 37))
+        f = self.feature(body, "Pad", self.rect(body, 20, "z", 5, 35, 10, 30, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 8000 - 45 * math.pi + 9000, places=4)
+
+    # -- T13 a sliver past a side -----------------------------------------------------------------
+
+    def testSliverPastASideKeepsToday(self):
+        """T13: the profile 1e-5 past the base's side (external geometry's noise) must not fail
+        the feature. Measured: OCCT makes no piece of the sliver (it is below its tolerance), so
+        the rule's stepped gap is the tool: 5000 + 2400 + 1350, to the sliver's volume."""
+        body = self.body(self.step())
+        f = self.feature(body, "Pad", self.rect(body, 30, "z", -1e-5, 35, 2, 8, V(0, 0, -1)), V(0, 0, -1))
+        self.assertBuilt(f, 8750, places=2)
+
+    def testOverhangPastASideFails(self):
+        """T13: 1e-3 past the side is a real share: the feature fails."""
+        body = self.body(self.step())
+        f = self.feature(body, "Pad", self.rect(body, 30, "z", -1e-3, 35, 2, 8, V(0, 0, -1)), V(0, 0, -1))
+        self.assertFails(f, "meets nothing ahead")
+
+    # -- T14 an annulus around a pin --------------------------------------------------------------
+
+    def testAnnulusAroundAPinGoesToTheFloor(self):
+        """T14: the centre line hits the pin's top; the ring goes to the plate: +55 pi x 25
+        (today: +55 pi x 15)."""
+        body = self.body(union(box(0, 0, 0, 40, 40, 5), Part.makeCylinder(3, 10, V(20, 20, 5))))
+        sk = self.sketch(body, V(20, 20, 30), V(0, 0, -1), circles=[(V(20, 20, 30), 8), (V(20, 20, 30), 3)])
+        f = self.feature(body, "Pad", sk, V(0, 0, -1))
+        self.assertBuilt(f, 8000 + 90 * math.pi + 55 * math.pi * 25, places=4)
+
+    # -- T15 a curved next face -------------------------------------------------------------------
+
+    def testCurvedNextFaceKeepsTodaysTool(self):
+        """T15: a Pocket from air onto a half-cylinder that covers the region: today's tool is
+        BRepFeat's, the rule's a boolean's, and they are the same solid: nothing removed, the
+        note; the same after a second recompute."""
+        drum = Part.makeCylinder(10, 40, V(0, 0, 0), V(1, 0, 0)).common(box(0, -15, 0, 40, 15, 15))
+        body = self.body(union(box(0, -15, -5, 40, 15, 0), drum))
+        f = self.feature(body, "Pocket", self.rect(body, 20, "z", 10, 30, -3, 3, V(0, 0, 1)), V(0, 0, -1))
+        volume = body.BaseFeature.Shape.Volume
+        self.assertBuilt(f, volume, note=True)
+        faces = len(f.Shape.Faces)
+        f.touch()
+        self.doc.recompute()
+        self.assertBuilt(f, volume, note=True)
+        self.assertEqual(len(f.Shape.Faces), faces)
+
+    def testCurvedNextFacePadMatchesToday(self):
+        """T15 as a Pad: the gap down to the drum, the same solid as today's BRepFeat tool."""
+        drum = Part.makeCylinder(10, 40, V(0, 0, 0), V(1, 0, 0)).common(box(0, -15, 0, 40, 15, 15))
+        body = self.body(union(box(0, -15, -5, 40, 15, 0), drum))
+        f = self.feature(body, "Pad", self.rect(body, 20, "z", 10, 30, -3, 3, V(0, 0, -1)), V(0, 0, -1))
+        self.assertTrue(f.isValid(), f.getStatusString())
+        # the gap: 20 x (6 x 20 - the drum's segment above z 0 over |y| <= 3)
+        segment = 2 * (3 * math.sqrt(100 - 9) / 2 + 100 * math.asin(0.3) / 2)
+        expected = body.BaseFeature.Shape.Volume + 20 * (6 * 20 - segment)
+        self.assertAlmostEqual(f.Shape.Volume, expected, places=4)
