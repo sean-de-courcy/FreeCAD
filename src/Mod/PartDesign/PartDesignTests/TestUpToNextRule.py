@@ -443,3 +443,20 @@ class TestUpToNextRule(unittest.TestCase):
         segment = 2 * (3 * math.sqrt(100 - 9) / 2 + 100 * math.asin(0.3) / 2)
         expected = body.BaseFeature.Shape.Volume + 20 * (6 * 20 - segment)
         self.assertAlmostEqual(f.Shape.Volume, expected, places=4)
+
+    # -- T16 a gap that winds round the part ----------------------------------------------------
+
+    def testGapWindingRoundThePartKeepsToday(self):
+        """T16 (fx1167 4, a team studio's up-to-next Pad refused): two slabs over the square at
+        z 10 and z 20, overlapping in x and joined by a wall beside it. Every line of sight from
+        the square meets a slab, but the gap under the first winds round it to the far end, so
+        the cut's pieces alone read "nothing ahead". The rule can't tell the tool from those
+        pieces: today's route stands (blind to z 10, +1000), where fork PR 584 had failed it."""
+        slabs = union(
+            box(-1, -1, 10, 6, 13, 12), box(4, -1, 20, 13, 13, 22), box(-1, 11, 10, 13, 13, 22)
+        )
+        body = self.body(slabs)
+        self.assertAlmostEqual(body.Shape.Volume, 720)
+        sk = self.rect(body, 0, "z", 0, 10, 0, 10, V(0, 0, -1))
+        f = self.feature(body, "Pad", sk, V(0, 0, 1))
+        self.assertBuilt(f, 1720)
