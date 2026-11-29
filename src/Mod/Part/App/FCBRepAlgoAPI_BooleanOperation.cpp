@@ -27,6 +27,7 @@
  */
 
 #include <algorithm>
+#include <memory>
 
 #include <FCBRepAlgoAPI_BooleanOperation.h>
 #include <BRepAlgoAPI_Common.hxx>
@@ -682,31 +683,68 @@ bool leftNoTrace(BRepAlgoAPI_BooleanOperation* op, const TopoDS_Shape& tool, boo
     return true;
 }
 
+/// A solid of the lost-tool check, with its box and its classifier, each made when first needed and
+/// then kept for every pair it is in. Per pair, a pattern of T separate copies made T x (B + T - 1)
+/// classifiers, whose explorer setup was a quarter of the feature (ops#1146 item 0; the same for
+/// the boxes, perf profile 4, ops#640: a fuse of 200 separate solids made 40,000 of them)
+struct Boxed
+{
+    TopoDS_Shape shape;
+    Bnd_Box box;
+    bool made = false;
+    std::unique_ptr<BRepClass3d_SolidClassifier> classifier;
+
+    explicit Boxed(const TopoDS_Shape& s)
+        : shape(s)
+    {}
+    const Bnd_Box& bounds()
+    {
+        if (!made) {
+            BRepBndLib::Add(shape, box);
+            made = true;
+        }
+        return box;
+    }
+    BRepClass3d_SolidClassifier& classify()
+    {
+        if (!classifier) {
+            classifier = std::make_unique<BRepClass3d_SolidClassifier>(shape);
+        }
+        return *classifier;
+    }
+};
+
 /// Whether \a tool, which left no trace, overlaps the material of \a solid, by two independent
 /// witnesses: a vertex of the tool classifies IN the solid, and the screened volume of their
 /// common part is more than a millionth of the tool's (OCCT's Common is right where the solid
 /// builder fails, ops#472). The first vertex not ON the solid's boundary decides, as such a tool
 /// lies wholly in the material or wholly outside it (a vertex may touch the boundary), and each
-/// classification costs about 0.1 s on a 1000-span face. The boxes are the caller's, each made once
-/// (perf profile 4, ops#640: made per pair, a fuse of 200 separate solids made 40,000 of them)
-bool overlaps(
-    const TopoDS_Shape& solid,
-    const Bnd_Box& solidBounds,
-    const TopoDS_Shape& tool,
-    const Bnd_Box& toolBounds,
-    double fuzzy
-)
+/// classification costs about 0.1 s on a 1000-span face
+bool overlaps(Boxed& solidBoxed, Boxed& toolBoxed, double fuzzy)
 {
-    if (solidBounds.IsOut(toolBounds)) {
+    if (solidBoxed.bounds().IsOut(toolBoxed.bounds())) {
         return false;
     }
+    const TopoDS_Shape& solid = solidBoxed.shape;
+    const TopoDS_Shape& tool = toolBoxed.shape;
     TopTools_IndexedMapOfShape vertices;
     TopExp::MapShapes(tool, TopAbs_VERTEX, vertices);
-    BRepClass3d_SolidClassifier classifier(solid);
+    BRepClass3d_SolidClassifier& classifier = solidBoxed.classify();
     TopAbs_State state = TopAbs_ON;
+    bool faulty = false;
     for (int i = 1; i <= vertices.Extent() && state == TopAbs_ON; ++i) {
         classifier.Perform(BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))), Precision::Confusion());
-        state = classifier.State();
+        state = classifier.State();  // OUT on a faulty pass too
+        faulty = classifier.Rejected();
+    }
+    if (faulty) {
+        // A pass that found no ray moved the explorer's ray parameter and rebuilt its face
+        // intersectors: drop the classifier, so the next pair starts from a fresh one, as each
+        // pair did before it was kept (reviews pri1146-r1 T1, r1fix F1). A wrap of that search
+        // that still finds a ray moves them too and can't be seen from outside (r1fix T2); it
+        // needs every face to give no ray point, and a vertex's next tool or vertex then aims
+        // other rays at the same faces, as the next vertex of one tool always did
+        solidBoxed.classifier.reset();
     }
     if (state != TopAbs_IN) {
         return false;
@@ -755,26 +793,12 @@ void FCBRepAlgoAPIHelper::checkLostTools(BRepAlgoAPI_BooleanOperation* op)
     if (!cut && results.size() <= bases.size()) {
         return;
     }
-    // Each solid's box, made when first needed
-    struct Boxed
-    {
-        TopoDS_Shape shape;
-        Bnd_Box box;
-        bool made = false;
-        const Bnd_Box& bounds()
-        {
-            if (!made) {
-                BRepBndLib::Add(shape, box);
-                made = true;
-            }
-            return box;
-        }
-    };
+    // Each solid's box and classifier, made when first needed (Boxed)
     auto boxed = [](const std::vector<TopoDS_Shape>& shapes) {
         std::vector<Boxed> out;
         out.reserve(shapes.size());
         for (const auto& shape : shapes) {
-            out.push_back({shape, Bnd_Box(), false});
+            out.emplace_back(shape);
         }
         return out;
     };
@@ -799,13 +823,7 @@ void FCBRepAlgoAPIHelper::checkLostTools(BRepAlgoAPI_BooleanOperation* op)
             }
         }
         for (Boxed* other : others) {
-            if (overlaps(
-                    other->shape,
-                    other->bounds(),
-                    tool.shape,
-                    tool.bounds(),
-                    op->FuzzyValue()
-                )) {
+            if (overlaps(*other, tool, op->FuzzyValue())) {
                 throw Base::CADKernelError(
                     cut ? "Cut failed: a tool solid lies inside the base, but the result lost its "
                           "cavity (OCCT solid builder fault, ops#472)"
