@@ -736,16 +736,19 @@ App::DocumentObjectExecReturn* Split::execute()
                 );
                 // FreeCAD-CH (ops#1160 3c): an open sheet's Front is the original Split's,
                 // held by its anchors; the new half reads it and votes on nothing
+                // A suppressed original doesn't compute (Feature.cpp): its side is stale, and the
+                // half would keep a piece no vote held, by an open sheet or by one closed since
+                // (reviews pr1160-r1 R1SuppressedTurn, pr1160-r1fix2 F3SuppressedClosed). A tube
+                // never open keeps integration's behaviour
+                if (NewHalf.getValue() && source->Suppressed.getValue()
+                    && (open || source->SideHeldBy.getValue() == heldByOpen)) {
+                    return new App::DocumentObjectExecReturn(
+                        "Split: " + label(source) + " is suppressed: which piece of " + label(part)
+                            + " this half keeps follows it (unsuppress it)",
+                        this
+                    );
+                }
                 if (open) {
-                    // A suppressed original doesn't compute (Feature.cpp): its side is stale, and
-                    // the half would keep a piece no vote held (review pr1160-r1, R1SuppressedTurn)
-                    if (NewHalf.getValue() && source->Suppressed.getValue()) {
-                        return new App::DocumentObjectExecReturn(
-                            "Split: " + label(source) + " is suppressed: which piece of "
-                                + label(part) + " this half keeps follows it (unsuppress it)",
-                            this
-                        );
-                    }
                     turned = NewHalf.getValue() ? source->SheetTurned.getValue()
                                                 : holdsTurned(pieces.front, pieces.back, label(part));
                     if (turned) {

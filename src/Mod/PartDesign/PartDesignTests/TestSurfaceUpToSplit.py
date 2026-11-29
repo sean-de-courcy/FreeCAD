@@ -874,6 +874,22 @@ class TestSurfaceUpToSplit(unittest.TestCase):
             App.closeDocument(self.doc.Name)
             self.doc = App.newDocument("TestSurfaceUpToSplit")
 
+    def testOpenSheetSuppressedThenClosedHalfFails(self):
+        """Review pr1160-r1fix2 F3SuppressedClosed: the original Split suppressed, then the open U
+        closed into a tube: the new half can't know its piece and fails, naming the original (it
+        would take the tube's inside, the other piece)."""
+        self.block()
+        chain = [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)]
+        self.profile = self.sketch(chain)
+        ext = self.wholeSketchSheet(self.profile)
+        self.split(ext)
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+        self.doc.recompute()
+        self.assertValid(ext)
+        self.assertFails(self.half, "is suppressed")
+
     def testOpenSheetSuppressedBeforeFirstCompute(self):
         """Review pr1160-r1fix T1: the original Split suppressed before its first compute (it
         takes the base as its shape, with no anchors), then unsuppressed: the creation rule
