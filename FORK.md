@@ -566,7 +566,8 @@ names it.
 | `fix/i1040-fold-reach` | fix | ops#1040 | - | open | `1e32c8b62f` (fork PR 567), 2026-11-28 | never (fork fix): a corner fold over a merged face behind the floor bounds it by the tool's own reach |
 | `fix/i1144-plane-holes` | fix | ops#1144 | - | open | `a9c874a7a1` (fork PR 572), 2026-11-28 | drop if upstream's refine fixes a merged plane with many holes without the wire self-intersection search |
 | `fix/i1106-point-faces` | fix | ops#1106 | - | open | `2a271184c4` (fork PR 571), 2026-11-28 | never (fork fix): a construction drops a face smaller than its one vertex's tolerance |
-| `fix/i1043-thicken-skin` | fix | ops#1043 | - | open | (fork PR 573) | never (fork fix): a thickened bend's skin is one face, as Onshape's |
+| `fix/i1043-thicken-skin` | fix | ops#1043 | - | open | `2cc9377ab4` (fork PR 573), 2026-11-28 | never (fork fix): a thickened bend's skin is one face, as Onshape's |
+| `fix/i1051-refine-torus-sphere` | fix | ops#1051 | - | open | (fork PR 569) | drop if upstream's refine merges torus and sphere pieces on the group's side |
 
 ## Fork-only commits in carried topics
 
