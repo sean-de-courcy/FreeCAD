@@ -474,6 +474,21 @@ class TestStudioOwner(unittest.TestCase):
                               {"A": 1000})
         self.assertEqual(self.tolerances(held), before)
 
+    def testUpToNextProbeStillMeetsAPartAtANearGap(self):
+        """ops#1195 review r1 M: the region's side 4e-7 inside A's side face x 10, under A
+        (z 5..10) and B above it (x 1..11, z 20..30). The probe meets both, so the region goes up
+        to two parts and the feature fails as before; a non-destructive Common met only B here
+        and built a tool through A silently. A's held shape keeps its tolerances."""
+        g = 4e-7
+        doc, studio = floatingStudio("O8KeepNear", (("A", 0, 5, 5), ("B", 1, 20, 10)))
+        held = doc.getObject("APad").Shape
+        before = self.tolerances(held)
+        sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 10 - g, 8),), z=0)
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A", "B"), Type="UpToFirst")
+        doc.recompute()
+        self.assertWholeFails(doc, f1, ["Up to next", "meets 'A' and 'B'"], {"A": 500, "B": 1000})
+        self.assertEqual(self.tolerances(held), before)
+
     def testAddRegionTouchingNoScopePartFailsLoudly(self):
         """Onshape H1a makes the second region a new part; until pieces become parts (P6p) a
         Blind Add of two regions, one on A's top and one beside every part, fails the whole

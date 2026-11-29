@@ -103,6 +103,7 @@
 #include <Base/Converter.h>
 #include <Base/Tools.h>
 #include <Mod/Part/App/DatumFeature.h>
+#include <Mod/Part/App/FilletFallback.h>
 #include <Mod/Part/App/ExtrusionHelper.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
@@ -2113,6 +2114,13 @@ TopoShape ownerUpToPerRegion(
     all.SetGap(0.0);
     const double reach = 2.02 * std::sqrt(all.SquareExtent());
 
+    // ops#1195: the probe's Common runs with OCCT's default, whose met answers the route keeps (a
+    // non-destructive one finds nothing at a gap of 3e-7..4e-7 where the default meets the part),
+    // but that default raises its arguments' tolerances in place, and a part shares its TShapes
+    // with its last feature's stored Shape. So the probe and the region's tool run on a copy of
+    // the part's topology with its names, made once per part when first needed, as
+    // makeElementPrismUntil() does: they see what they saw before, the stored Shape is kept
+    std::vector<TopoShape> probed(parts.size());
     std::vector<TopoShape> prisms;
     int index = 0;
     for (const TopoShape& region : profile.getSubTopoShapes(TopAbs_FACE)) {
@@ -2129,14 +2137,15 @@ TopoShape ownerUpToPerRegion(
             if (probeBox.IsOut(partBox)) {
                 continue;
             }
-            // ops#1195: the part shares its TShapes with its last feature's stored Shape
-            const TopoDS_Shape common =
-                keepingInputs<BRepAlgoAPI_Common>(probe.getShape(), parts[i].second.getShape());
-            if (common.IsNull()) {
+            if (probed[i].isNull()) {
+                probed[i] = Part::FilletFallback::makerInputs({parts[i].second}).front();
+            }
+            BRepAlgoAPI_Common common(probe.getShape(), probed[i].getShape());
+            if (!common.IsDone()) {
                 continue;
             }
             GProp_GProps props;
-            BRepGProp::VolumeProperties(common, props);
+            BRepGProp::VolumeProperties(common.Shape(), props);
             if (props.Mass() > Precision::Confusion()) {
                 met.push_back(i);
             }
@@ -2151,7 +2160,7 @@ TopoShape ownerUpToPerRegion(
                 + ": a region goes up to one part"
             );
         }
-        prisms.push_back(side(region, parts[met.front()].second, reach, which));
+        prisms.push_back(side(region, probed[met.front()], reach, which));
     }
     if (prisms.empty()) {
         throw Base::ValueError(mode + ": the profile has no region");
