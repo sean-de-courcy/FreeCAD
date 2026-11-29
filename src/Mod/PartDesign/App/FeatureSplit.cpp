@@ -64,6 +64,13 @@ const char* Split::SideEnums[] = {"Front", "Back", nullptr};
 
 namespace
 {
+// SideHeldBy's values (ops#1160, review pr1160-r1fix)
+constexpr long heldByFile = -1;
+constexpr long heldByNothing = 0;
+constexpr long heldByOpen = 1;
+constexpr long heldByTube = 2;
+constexpr long heldByPlane = 3;
+
 std::string label(const App::DocumentObject* obj)
 {
     return obj ? obj->Label.getValue() : "None";
@@ -547,6 +554,15 @@ Split::Split()
         state,
         "Points inside the Back piece at the last compute, in the Body's frame (an open sheet)"
     );
+    // Unknown in a file saved before ops#1160; a new Split sets 0 (setupObject)
+    ADD_PROPERTY_TYPE(
+        SideHeldBy,
+        (heldByFile),
+        "Split",
+        state,
+        "What held the side at the last compute: -1 unknown, 0 nothing yet, 1 an open sheet, "
+        "2 a tube, 3 a plane"
+    );
     Partner.setStatus(App::Property::Hidden, true);
 }
 
@@ -750,6 +766,20 @@ App::DocumentObjectExecReturn* Split::execute()
                 // A tube's Front is its inside; its anchors are kept too, so that a profile
                 // opened by an edit votes from them (review pr1160-r1, R1TubeOpened)
                 else if (!NewHalf.getValue()) {
+                    // An open chain closed by an edit: the tube's inside must be the piece the
+                    // open sheet's anchors held as Front, else the Bodies would swap pieces
+                    // silently. Stopped, not patched (review pr1160-r1fix, R2TubeClosed; the
+                    // second silent find on this path: notes/session-rules.md "Fewer rounds")
+                    if (SideHeldBy.getValue() == heldByOpen && !FrontAnchor.getValues().empty()
+                        && !BackAnchor.getValues().empty()
+                        && holdsTurned(pieces.front, pieces.back, label(part))) {
+                        return new App::DocumentObjectExecReturn(
+                            "Split: " + label(toolObject) + "'s closed profile has its inside on "
+                                "the other piece of " + label(part)
+                                + " than this Split kept by the open profile: split again",
+                            this
+                        );
+                    }
                     frontAnchor = anchorPoints(pieces.front.getShape());
                     backAnchor = anchorPoints(pieces.back.getShape());
                 }
@@ -774,7 +804,7 @@ App::DocumentObjectExecReturn* Split::execute()
             }
             // After the last failure: a failed compute leaves the side as it was
             if (!NewHalf.getValue()) {
-                keepSheetSide(turned, frontAnchor, backAnchor);
+                keepSheetSide(turned, frontAnchor, backAnchor, open ? heldByOpen : heldByTube);
             }
             Shape.setValue(getSolid(result));
             return StdReturn;
@@ -831,10 +861,10 @@ App::DocumentObjectExecReturn* Split::execute()
             this
         );
     }
-    // A plane forgets an open sheet's side: a Tool re-pointed to a sheet again starts from the
-    // creation rule (ops#1160 3c)
+    // A plane holds no sheet's side: a Tool re-pointed from it to an open sheet fails, loudly
+    // (ops#1160 3c, review pr1160-r1)
     if (!NewHalf.getValue()) {
-        keepSheetSide(false, {}, {});
+        keepSheetSide(false, {}, {}, heldByPlane);
     }
     Shape.setValue(getSolid(result));
     return StdReturn;
@@ -849,15 +879,17 @@ bool Split::holdsTurned(
     const std::vector<Base::Vector3d>& frontAnchor = FrontAnchor.getValues();
     const std::vector<Base::Vector3d>& backAnchor = BackAnchor.getValues();
     if (frontAnchor.empty() || backAnchor.empty()) {
-        // The first compute: Front where the sheet's normals point, the creation rule
-        if (Shape.getValue().IsNull()) {
+        // No good compute yet (a new Split; suppressed or failed since it was made): Front
+        // where the sheet's normals point, the creation rule
+        if (SideHeldBy.getValue() == heldByNothing) {
             return SheetTurned.getValue();
         }
-        // Computed before by a plane, or by a tube saved before ops#1160: nothing holds the side,
-        // and the normals would guess it (review pr1160-r1, R1TubeOpened)
+        // Computed before by a plane, a tube too thin for anchors, or saved before ops#1160:
+        // nothing holds the side, and the normals would guess it (review pr1160-r1, R1TubeOpened)
         throw Base::ValueError(
             "Split: nothing stored holds which piece of " + partName
-            + " is this Split's (its tool was a plane or a closed profile before): split again"
+            + " is this Split's (its tool was a plane or a closed profile, or the file is older): "
+              "split again"
         );
     }
     // By shares, not counts: the two sets differ in size (ops#1160 6, finding 1)
@@ -884,9 +916,13 @@ bool Split::holdsTurned(
 void Split::keepSheetSide(
     bool turned,
     const std::vector<Base::Vector3d>& frontAnchor,
-    const std::vector<Base::Vector3d>& backAnchor
+    const std::vector<Base::Vector3d>& backAnchor,
+    long heldBy
 )
 {
+    if (SideHeldBy.getValue() != heldBy) {
+        SideHeldBy.setValue(heldBy);
+    }
     // Only what changed: a recompute that holds the side touches nothing
     if (SheetTurned.getValue() != turned) {
         SheetTurned.setValue(turned);
@@ -950,6 +986,13 @@ gp_Pln Split::toolPlane(
         plane.SetAxis(plane.Axis().Reversed());
     }
     return plane;
+}
+
+void Split::setupObject()
+{
+    // A new Split: its first good compute takes the creation rule (a restored one keeps its value)
+    SideHeldBy.setValue(heldByNothing);
+    FeatureRefine::setupObject();
 }
 
 void Split::unsetupObject()

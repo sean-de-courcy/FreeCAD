@@ -850,6 +850,48 @@ class TestSurfaceUpToSplit(unittest.TestCase):
         self.doc.recompute()
         self.assertPieces(self.LEFT, left)
 
+    def testOpenSheetClosedIntoTubeFails(self):
+        """Review pr1160-r1fix R2TubeClosed: the open U (10,-5), (10,20), (30,20), (30,-5) cuts the
+        plug x 10..30, y 0..20; the line (30,-5) to (10,-5), outside the block, closes it into a
+        tube whose inside (its Front) is the plug, where the open sheet's Front was the rest. The
+        Bodies would swap pieces: the Split fails, saying why (drawn either way)."""
+        for chain in (
+            [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)],
+            [V(30, -5, 0), V(30, 20, 0), V(10, 20, 0), V(10, -5, 0)],
+        ):
+            self.block()
+            self.profile = self.sketch(chain)
+            ext = self.wholeSketchSheet(self.profile)
+            self.split(ext)
+            plug = V(20, 10, 10)
+            self.assertAlmostEqual(self.holder(plug).Shape.Volume, 8000, places=4)
+            self.assertEqual(self.original.SideHeldBy, 1)
+            self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+            self.doc.recompute()
+            self.assertValid(ext)
+            self.assertFails(self.original, "has its inside on the other piece")
+            self.assertFalse(self.half.isValid())
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestSurfaceUpToSplit")
+
+    def testOpenSheetSuppressedBeforeFirstCompute(self):
+        """Review pr1160-r1fix T1: the original Split suppressed before its first compute (it
+        takes the base as its shape, with no anchors), then unsuppressed: the creation rule
+        applies, as for a Split computed at once."""
+        self.block()
+        self.profile = self.sketch(self.DRAG)
+        ext = self.surface(self.profile, self.edgesOf(self.profile, self.DRAG), self.top(self.box, 20))
+        part = PartDesign.split(self.body, ext)
+        self.original, self.half = self.body.Tip, part.Tip
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.assertEqual(self.original.SideHeldBy, 0)
+        self.original.Suppressed = False
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, self.holder(self.LEFT), None)
+        self.assertEqual(self.original.SideHeldBy, 1)
+        self.assertGreaterEqual(len(self.original.FrontAnchor), 8)
+
     # --- T3: a slanted target ----------------------------------------------------------------
 
     def slab(self):
