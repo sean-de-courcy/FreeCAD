@@ -35,23 +35,19 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
-#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
-#include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
-#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_History.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
-#include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
@@ -90,6 +86,7 @@
 #include <App/Document.h>
 #include <Base/Exception.h>
 #include <Base/Reader.h>
+#include <Base/Tools.h>
 #include <Mod/Part/App/FaceMakerCheese.h>
 
 #include "Mod/Part/App/TopoShapeMapper.h"
@@ -621,6 +618,10 @@ bool crossesACap(const TopoDS_Shape& solid, const TopoDS_Shape& first, const Top
 /// ops#1091: `neighbourNormal`, for a circle neighbour, is its plane's normal: the seam's direction is
 /// then turned by the smallest rotation taking that plane onto this one's (circles in planes at an
 /// angle pair up so, as their unturned sketches would), not projected, which twists them.
+/// ops#1091 (ruling A): a circle pair is reseamed only when both circles are at least this many degrees
+/// from edge-on to the centre line; nearer edge-on (and for concentric centres) the sketch's seam stays.
+constexpr double circlePairMinDegrees = 10.0;
+
 Part::TopoShape reseamed(
     const Part::TopoShape& wire,
     const Part::TopoShape& neighbour,
@@ -683,34 +684,28 @@ Part::TopoShape reseamed(
     const gp_Pnt neighbourCentre = wireCentre(neighbour.getShape());
     gp_Vec direction(neighbourCentre, BRep_Tool::Pnt(TopoDS::Vertex(neighbourVertices(1))));
     if (neighbourNormal) {
-        // ops#1091 review r2 (T4, T5): orient both normals along the loft (from the neighbour's centre
-        // to this one's), so a bend past 90 degrees turns by its own angle (0 to 180), whichever way
-        // each sketch was drawn. A circle seen edge-on along the centre line (its normal at right
-        // angles to it within `band`, never the sign of a rounding error) while the other is not keeps
-        // its seam: ThruSections pairs it by a rule of its own that the drawing direction decides (as
-        // before ops#1091). Both at right angles (coaxial centres, side-by-side circles) keep the
-        // planes' smaller angle, and planes at right angles to each other too their normals as drawn.
-        constexpr double band = 1e-7;
+        // ops#1091 review r4 (ruling A, ops#1091 comment 7253557880): reseam only a well-posed pair,
+        // both circles at least `circlePairMinDegrees` from edge-on to the centre line (from the
+        // neighbour's centre to this one's). Any other pair (a circle edge-on or nearly so, side-by-side
+        // circles, concentric centres) keeps the sketch's seam: ThruSections pairs it by its own rule,
+        // as before ops#1091. Review r2 (T4, T5): both normals are oriented along the loft, so a bend
+        // past 90 degrees turns by its own angle (0 to 180), whichever way each sketch was drawn.
         gp_Vec from(*neighbourNormal);
         gp_Vec to(normal);
         gp_Vec along(neighbourCentre, centre);
-        const bool hasAlong = along.Magnitude() > Precision::Confusion();
-        if (hasAlong) {
-            along.Normalize();
-        }
-        const bool fromAlong = hasAlong && std::abs(from.Dot(along)) > band;
-        const bool toAlong = hasAlong && std::abs(to.Dot(along)) > band;
-        if (fromAlong && from.Dot(along) < 0) {
-            from.Reverse();
-        }
-        if (toAlong && to.Dot(along) < 0) {
-            to.Reverse();
-        }
-        if (fromAlong != toAlong) {
+        if (along.Magnitude() <= Precision::Confusion()) {
             return wire;
         }
-        if (!fromAlong && from.Dot(to) < -band) {
-            from.Reverse();  // a circle drawn the other way round: the same plane
+        along.Normalize();
+        const double least = std::sin(Base::toRadians(circlePairMinDegrees));
+        if (std::abs(from.Dot(along)) < least || std::abs(to.Dot(along)) < least) {
+            return wire;
+        }
+        if (from.Dot(along) < 0) {
+            from.Reverse();
+        }
+        if (to.Dot(along) < 0) {
+            to.Reverse();
         }
         const gp_Vec axis = from.Crossed(to);
         if (axis.Magnitude() > Precision::Angular()) {
@@ -719,7 +714,7 @@ Part::TopoShape reseamed(
                 std::atan2(axis.Magnitude(), from.Dot(to))
             );
         }
-        // (no antiparallel case is left: oriented normals, or a reversed `from`, never point apart)
+        // (no antiparallel case is left: both oriented normals point along the loft)
     }
     direction -= normal * direction.Dot(normal);
     if (direction.Magnitude() < Precision::Confusion()) {
@@ -782,35 +777,6 @@ Part::TopoShape reseamed(
     return result;
 }
 
-/// ops#1091 review r3 (T7): the volume of the ruled solid lofted between two one-edge wires, faced out
-/// as the loft's own solid is (`outwardSolid`); NaN when OCCT can't build it or its solid is invalid.
-double circlePairVolume(const TopoDS_Shape& a, const TopoDS_Shape& b)
-{
-    constexpr double none = std::numeric_limits<double>::quiet_NaN();
-    try {
-        BRepOffsetAPI_ThruSections maker(Standard_True, Standard_True);
-        maker.AddWire(TopoDS::Wire(a));
-        maker.AddWire(TopoDS::Wire(b));
-        maker.Build();
-        if (!maker.IsDone() || maker.Shape().IsNull()) {
-            return none;
-        }
-        TopoDS_Shape solid = maker.Shape();
-        if (!BRepCheck_Analyzer(solid).IsValid()) {
-            return none;
-        }
-        BRepClass3d_SolidClassifier classifier(solid);
-        classifier.PerformInfinitePoint(Precision::Confusion());
-        solid = outwardSolid(solid, classifier.State() == TopAbs_IN);
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(solid, props);
-        return props.Mass();
-    }
-    catch (const Standard_Failure&) {
-        return none;
-    }
-}
-
 /// Each one-edge closed profile in a loft's sections gets its seam at the nearest polygon-like
 /// section's first vertex (previous one first); point sections are left as they are. With no
 /// polygon-like section, each circle right after a circle (the first section a circle) gets its seam
@@ -857,23 +823,7 @@ void reseamSections(std::vector<Part::TopoShape>& sections, bool closed)
             const auto previous = std::prev(it);
             if (isCircle(*it) && isCircle(*previous)) {
                 const gp_Dir normal = circleNormal(*previous);
-                Part::TopoShape moved = reseamed(*it, *previous, &normal);
-                if (moved.getShape().IsSame(it->getShape())) {
-                    continue;
-                }
-                // review r3 (T7): a skew pair (planes nearly edge-on to the centre line, or two
-                // circles stood side by side in one plane) can pair inside out or flat with the moved
-                // seam: keep the sketch's seam unless the moved one lofts a valid solid with volume
-                // (as before ops#1091 otherwise; the bound scales with the pair's size)
-                Bnd_Box box;
-                BRepBndLib::Add(previous->getShape(), box);
-                BRepBndLib::Add(it->getShape(), box);
-                const double size = box.IsVoid() ? 0 : box.CornerMin().Distance(box.CornerMax());
-                const double turned = circlePairVolume(previous->getShape(), moved.getShape());
-                if (!(turned > 1e-9 * size * size * size)) {
-                    continue;
-                }
-                *it = moved;
+                *it = reseamed(*it, *previous, &normal);
             }
         }
         return;

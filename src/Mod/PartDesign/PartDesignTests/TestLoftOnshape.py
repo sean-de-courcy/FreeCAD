@@ -329,6 +329,7 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         loft.Ruled = ruled
         self.doc.recompute()
         self.assertTrue(loft.isValid(), loft.getStatusString())
+        self.sketches = sketches
         return loft.Shape, Part.makeLoft(plain, True, ruled)
 
     def testTiltedPlanesBothTurnedKeepTheUntwistedSolid(self):
@@ -516,8 +517,8 @@ class TestLoftOnshapeCircleSeams(LoftCase):
 
     def testSideBySideCirclesKeepTheirSeams(self):
         """Review r3 T7: two circles r 5 stood on edge one above the other (centres on z, 30 apart; normals x and
-        x turned 30 about z): the moved seam pairs them flat (a solid of no volume) where the sketch's builds
-        one, so the sketch's seam stays: the plain OCCT loft of the two sketch wires."""
+        x turned 30 about z): both are edge-on to the centre line (a moved seam paired them flat), so the
+        sketch's seam stays: the plain OCCT loft of the two sketch wires."""
         for turn in (0, 90, 200):
             profile = models.sketch(
                 self.doc, "Bottom", [models.circle(0, 0, 5)], self.body,
@@ -584,6 +585,86 @@ class TestLoftOnshapeCircleSeams(LoftCase):
             self.assertTrue(loft.Shape.isValid(), n)
             self.assertEqual(len(loft.Shape.Solids), 1, n)
             self.assertAlmostEqual(loft.Shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=n)
+            self.body = models.body(self.doc)
+
+    def testElevenDegreesFromEdgeOnMovesTheSeam(self):
+        """Ruling A: a circle 11 degrees from edge-on to the centre line (its plane tilted 79 about y, the
+        centres 20 apart on z), turned half a turn, is reseamed: the untwisted solid, one side face. Either
+        circle may be the tilted one."""
+        for tilts, turns in (((0, 79), (0, 180)), ((79, 0), (180, 0))):
+            for ruled in (True, False):
+                shape, plain = self.tiltedLoft(tilts, turns, ruled, pitch=20)
+                msg = (tilts, ruled)
+                self.assertTrue(shape.isValid(), msg)
+                self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=msg)
+                self.assertEqual(len(self.sideFaces(shape)), 1, msg)
+                self.body = models.body(self.doc)
+
+    def testNineDegreesFromEdgeOnKeepsTheSeam(self):
+        """Ruling A: the same at 9 degrees from edge-on (tilted 81) is not a well-posed pair: the sketch's seam
+        stays, the plain OCCT loft of the two sketch wires (as before ops#1091), vertex for vertex."""
+        for tilts, turns in (((0, 81), (0, 180)), ((81, 0), (180, 0))):
+            for ruled in (True, False):
+                shape, _ = self.tiltedLoft(tilts, turns, ruled, pitch=20)
+                plain = Part.makeLoft([s.Shape.Wires[0] for s in self.sketches], True, ruled)
+                msg = (tilts, ruled)
+                self.assertAlmostEqual(abs(shape.Volume), abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=msg)
+                self.assertEqual(len(shape.Faces), len(plain.Faces), msg)
+                got = sorted((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in shape.Vertexes)
+                want = sorted((round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in plain.Vertexes)
+                self.assertEqual(got, want, msg)
+                self.body = models.body(self.doc)
+
+    def twoCircleLoft(self, circles):
+        """A ruled loft between circles ((centre, normal, radius, turn), (...)) (review r4's cases): the sketch is
+        the xy plane turned onto `normal`, then `turn` degrees about it. Returns the loft and the plain OCCT
+        ruled loft of the two sketch wires."""
+        sketches = []
+        for k, (centre, normal, radius, turn) in enumerate(circles):
+            rotation = App.Rotation(V(0, 0, 1), V(*normal)).multiply(App.Rotation(V(0, 0, 1), turn))
+            sketches.append(models.sketch(
+                self.doc, f"C{k}", [models.circle(0, 0, radius)], self.body,
+                placement=App.Placement(V(*centre), rotation),
+            ))
+        loft = self.body.newObject("PartDesign::AdditiveLoft", "Loft")
+        loft.Profile = sketches[0]
+        loft.Sections = sketches[1:]
+        loft.Ruled = True
+        self.doc.recompute()
+        return loft, Part.makeLoft([s.Shape.Wires[0] for s in sketches], True, True)
+
+    def testStoodCirclesJustOffOnePlaneKeepTheirSeams(self):
+        """Review r4 T9: two circles r 5 stood on edge 30 apart (normals x, and x turned 30 about z), the top
+        centre moved just off the bottom circle's plane: both nearly edge-on, so the sketches' seams stay and
+        the loft is the plain OCCT loft of the sketch wires (a moved seam made a valid sliver)."""
+        for angle, offset in ((30, -0.1), (30, -0.001), (-30, 0.1)):
+            a = math.radians(angle)
+            loft, plain = self.twoCircleLoft((
+                ((0, 0, 0), (1, 0, 0), 5.0, 0.0),
+                ((offset, 0, 30), (math.cos(a), math.sin(a), 0), 5.0, 0.0),
+            ))
+            msg = (angle, offset)
+            self.assertTrue(loft.isValid(), (msg, loft.getStatusString()))
+            self.assertAlmostEqual(loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=msg)
+            self.body = models.body(self.doc)
+
+    def testSkewCirclesBuildAtEveryTurn(self):
+        """Review r4 T10: a circle r 3.15 whose plane is 88 degrees from facing the centre line (z, 50 long) and
+        one r 3.9 at 48 degrees, 60 degrees round: the bottom one is nearly edge-on, so the sketches' seams stay
+        and the loft builds whatever the sketches' turns (as before ops#1091), the plain loft's solid."""
+        def normal(fromAxis, around):
+            f, a = math.radians(fromAxis), math.radians(around)
+            return (math.sin(f) * math.cos(a), math.sin(f) * math.sin(a), math.cos(f))
+
+        for t0, t1 in ((251, 90), (0, 0), (0, 120)):
+            loft, plain = self.twoCircleLoft((
+                ((0, 0, 0), normal(88, 0), 3.15, t0),
+                ((0, 0, 50), normal(48, -60), 3.9, t1),
+            ))
+            msg = (t0, t1)
+            self.assertTrue(loft.isValid(), (msg, loft.getStatusString()))
+            self.assertTrue(loft.Shape.isValid(), msg)
+            self.assertAlmostEqual(loft.Shape.Volume, abs(plain.Volume), delta=abs(plain.Volume) * 1e-6, msg=msg)
             self.body = models.body(self.doc)
 
 
