@@ -52,12 +52,24 @@ public:
     /// FreeCAD-CH (ops#919): a sheet object as Tool stays shown; off, it is hidden by the Split
     /// (Onshape's Keep tools) and shown again when the Split is deleted
     App::PropertyBool KeepTool;
+    /// FreeCAD-CH (ops#1160): an open sheet's Front is against its normals (the original's
+    /// Split's, held through edits of the sheet by the anchors; the new half reads it)
+    App::PropertyBool SheetTurned;
+    /// FreeCAD-CH (ops#1160): points inside the Front and the Back piece at the last good
+    /// compute by a sheet (an open chain's or a tube's), in the Body's frame; empty otherwise
+    App::PropertyVectorList FrontAnchor;
+    App::PropertyVectorList BackAnchor;
+    /// FreeCAD-CH (ops#1160, review pr1160-r1fix): what held the side at the last good compute:
+    /// -1 unknown (a file saved before ops#1160), 0 nothing yet (the creation rule applies),
+    /// 1 an open sheet's anchors, 2 a tube's anchors, 3 a plane (no anchors)
+    App::PropertyInteger SideHeldBy;
 
     App::DocumentObjectExecReturn* recompute() override;
     App::DocumentObjectExecReturn* execute() override;
     short mustExecute() const override;
     void onChanged(const App::Property* prop) override;
     void onDocumentRestored() override;
+    void setupObject() override;
     void unsetupObject() override;
     const char* getViewProviderName() const override
     {
@@ -102,6 +114,22 @@ private:
     Base::Placement toolFrame() const;
     /// Whether this Split, or the new half's partner, is held by its rolled-back Body
     bool waits() const;
+    /// Whether an open sheet's Front is now @p back: by the anchors' shares inside the pieces
+    /// @p front and @p back (Front and Back by the sheet's normals); SheetTurned with no anchors
+    /// before any compute (SideHeldBy 0). Throws, naming @p partName, on a tie and with no
+    /// anchors otherwise
+    bool holdsTurned(
+        const TopoShape& front,
+        const TopoShape& back,
+        const std::string& partName
+    ) const;
+    /// Writes SheetTurned, the anchors and SideHeldBy, each only when it changed
+    void keepSheetSide(
+        bool turned,
+        const std::vector<Base::Vector3d>& frontAnchor,
+        const std::vector<Base::Vector3d>& backAnchor,
+        long heldBy
+    );
 
     static const char* SideEnums[];
 };

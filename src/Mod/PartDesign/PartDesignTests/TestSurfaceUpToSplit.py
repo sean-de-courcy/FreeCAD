@@ -14,7 +14,9 @@ tube of six faces 8 x 20 (960); split by it, the block gives the plug 20 x 166.2
 the slanted case is checked against an independent construction of each piece."""
 
 import math
+import re
 import unittest
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -43,6 +45,17 @@ POLYLINE = [V(5, -5, 0), V(15, 15, 0), V(25, 15, 0), V(35, 35, 0)]
 
 def box(shape):
     return shape.optimalBoundingBox(False, False)
+
+
+def polygonVolume(points):
+    """The volume under z = 20 + 0.25 x over the plan polygon points: its area times the
+    height at its centroid."""
+    area = cx = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]):
+        cross = x0 * y1 - x1 * y0
+        area += cross / 2
+        cx += (x0 + x1) * cross / 6
+    return abs(area) * (20 + 0.25 * cx / area)
 
 
 def near(point, points, tol=1e-6):
@@ -296,21 +309,6 @@ class TestSurfaceUpToSplit(unittest.TestCase):
         for a, b in zip(plain.Shape.Faces, picked.Shape.Faces):
             self.assertTrue(a.normalAt(0, 0).isEqual(b.normalAt(0, 0), 1e-9))
 
-    def testOpenSheetSplitIsRefused(self):
-        """Reviews r2 and r3: an open polyline's sheet up to the top divides the block, but it has
-        no inside: which part would keep which piece follows the way its edges run, which a move
-        (OpenSheetSideAfterTilt), a redraw, a turned Placement or a copy turned silently. The
-        Split refuses it, loudly, before anything changes."""
-        self.block()
-        line = [V(20, -5, 0), V(20.5, 15, 0), V(21, 35, 0)]
-        sketch = self.sketch(line)
-        ext = self.surface(sketch, self.edgesOf(sketch, line), self.top(self.box, 20))
-        self.assertValid(ext)
-        with self.assertRaisesRegex(ValueError, "isn.t supported yet"):
-            PartDesign.split(self.body, ext)
-        self.assertEqual(len(self.body.Group), 1)
-        self.assertTrue(ext.Visibility)
-
     def testNegativeLengthKeepsTheSide(self):
         """Review r5 (NegativeLengthTube): Reversed on with LengthFwd -20 makes the same tube as
         LengthFwd 20; the tube is turned by the way the prism runs, so the Split keeps the same
@@ -493,6 +491,468 @@ class TestSurfaceUpToSplit(unittest.TestCase):
         self.assertAlmostEqual(volumes[0], PLUG, places=4)
         self.assertAlmostEqual(volumes[1], HOLED, places=4)
 
+    # --- ops#1160: a Split by an open sheet (notes/split-open-sheet-1160.md 4) -------------------
+
+    def holds(self, split, point):
+        return split.Shape.isInside(point, 1e-6, False)
+
+    def openSplit(self, chain, side="Front"):
+        """The chain's sheet up to the block's top, and the block split by it."""
+        self.profile = self.sketch(chain)
+        ext = self.surface(self.profile, self.edgesOf(self.profile, chain), self.top(self.box, 20))
+        self.assertValid(ext)
+        self.split(ext, side)
+        return ext
+
+    def holder(self, point):
+        """The Split, original or new half, whose piece holds point; the other must not."""
+        a, b = self.holds(self.original, point), self.holds(self.half, point)
+        self.assertNotEqual(a, b, f"{point} in both pieces or in neither")
+        return self.original if a else self.half
+
+    def assertPieces(self, point, holder, volume=None):
+        """point is in holder's piece; both Splits valid, their volumes adding up to the block's."""
+        for split in (self.original, self.half):
+            self.assertValid(split)
+        self.assertIs(self.holder(point), holder)
+        self.assertAlmostEqual(self.original.Shape.Volume + self.half.Shape.Volume, BLOCK, places=4)
+        if volume is not None:
+            self.assertAlmostEqual(holder.Shape.Volume, volume, places=4)
+
+    def drag(self, sketch, geo, pos, point):
+        """The point (1 start, 2 end) of the sketch's line geo moved to point."""
+        sketch.moveGeometry(geo, pos, point)
+        self.doc.recompute()
+
+    DRAG = [V(20, -5, 0), V(20.5, 15, 0), V(21, 35, 0)]
+    LEFT = V(1, 15, 10)
+
+    def testOpenSheetSplit(self):
+        """O1 (Onshape SPP2, RB59): the polyline P up to the top divides the block into the plan
+        polygons left and right of it, 12000 each. Front is where the sheet's normals point: a
+        point just off its middle face along its normal is in the original's piece. Back keeps the
+        other. The sheet is hidden."""
+        self.block()
+        ext = self.openSplit(POLYLINE)
+        self.assertFalse(ext.Visibility)
+        for split in (self.original, self.half):
+            self.assertAlmostEqual(split.Shape.Volume, 12000, places=4)
+        self.assertAlmostEqual(self.original.Shape.common(self.half.Shape).Volume, 0, places=4)
+        middle = [f for f in ext.Shape.Faces if abs(f.CenterOfMass.x - 20) < 1e-6][0]
+        centre = middle.CenterOfMass
+        normal = middle.normalAt(*middle.Surface.parameter(centre))
+        self.assertTrue(self.holds(self.original, centre + normal))
+        self.assertTrue(self.holds(self.half, centre - normal))
+        self.assertFalse(self.original.SheetTurned)
+        self.assertGreaterEqual(len(self.original.FrontAnchor), 8)
+        self.assertGreaterEqual(len(self.original.BackAnchor), 8)
+        self.assertEqual(len(self.half.FrontAnchor), 0)
+        self.original.Side = "Back"
+        self.doc.recompute()
+        self.assertTrue(self.holds(self.half, centre + normal))
+        self.assertTrue(self.holds(self.original, centre - normal))
+
+    def testOpenSheetEndsCross(self):
+        """O2 (review r2): the chain (20,-5), (20.5,15), (21,35); its far end dragged to (19,35)
+        turns the sheet's normals (its ends cross by coordinates): each Body keeps the piece it
+        had, and the original's SheetTurned is set."""
+        self.block()
+        ext = self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        normal = ext.Shape.Faces[0].normalAt(0, 0)
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertValid(ext)
+        self.assertLess(ext.Shape.Faces[0].normalAt(0, 0).dot(normal), 0)
+        self.assertPieces(self.LEFT, left)
+        self.assertTrue(self.original.SheetTurned)
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
+    def testOpenSheetRedrawn(self):
+        """O3: P's segments deleted and drawn again from its far end, BaseEdges set again: the
+        same pieces in the same Bodies."""
+        self.block()
+        ext = self.openSplit(POLYLINE)
+        point = V(1, 29, 10)
+        left = self.holder(point)
+        for _ in range(3):
+            self.profile.delGeometry(0)
+        backwards = list(reversed(POLYLINE))
+        for a, b in zip(backwards, backwards[1:]):
+            self.profile.addGeometry(Part.LineSegment(a, b), False)
+        self.doc.recompute()
+        ext.BaseEdges = (self.profile, self.edgesOf(self.profile, POLYLINE))
+        self.doc.recompute()
+        self.assertPieces(point, left, 12000)
+
+    def testOpenSheetPlacementTurned(self):
+        """O4 (review r3): the sheet's Placement turned half a turn about the vertical through the
+        block's middle (P is symmetric about it): the same pieces, recomputed three times."""
+        self.block()
+        ext = self.openSplit(POLYLINE)
+        point = V(1, 29, 10)
+        left = self.holder(point)
+        ext.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 180), V(20, 15, 0))
+        for _ in range(3):
+            ext.touch()
+            self.doc.recompute()
+            self.assertPieces(point, left, 12000)
+
+    def testOpenSheetMovedTowardsTheSmallPiece(self):
+        """O6: the chain (5,-5), (5,10), (6,35) leaves 158 x 20 = 3160 on its left; moved 3 to the
+        left, 68 x 20 = 1360: the small piece stays with its Body."""
+        self.block()
+        chain = [V(5, -5, 0), V(5, 10, 0), V(6, 35, 0)]
+        ext = self.openSplit(chain)
+        point = V(0.5, 5, 10)
+        small = self.holder(point)
+        self.assertAlmostEqual(small.Shape.Volume, 3160, places=4)
+        ext.Placement = App.Placement(V(-3, 0, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertPieces(point, small, 1360)
+
+    def testOpenSheetSideFlipped(self):
+        """O7: after O2's drag, Side set to Back by hand: the Bodies exchange pieces once, and keep
+        them on the next recompute."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        other = self.half if left is self.original else self.original
+        self.original.Side = "Back"
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, other)
+        self.original.touch()
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, other)
+
+    def testOpenSheetSaveAndReopen(self):
+        """O8: saved after O2's drag and reopened: both Splits valid without a recompute, and a
+        recompute keeps the pieces."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT).Name
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        path = App.getUserAppDataDir() + "TestSurfaceUpToSplitOpen.FCStd"
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        splits = [o for o in self.doc.Objects if o.TypeId == "PartDesign::Split"]
+        self.original = [s for s in splits if not s.NewHalf][0]
+        self.half = [s for s in splits if s.NewHalf][0]
+        self.assertTrue(self.original.SheetTurned)
+        self.assertPieces(self.LEFT, self.doc.getObject(left))
+        for obj in self.doc.Objects:
+            obj.touch()
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, self.doc.getObject(left))
+
+    def testOpenSheetErrors(self):
+        """O9: a chain that crosses itself (seen along the direction) is refused, naming why;
+        nothing changes. (A chain ending inside the block: testSplitErrors; one line:
+        testOnePlaneSheetIsRefused; three pieces: testOpenSheetThreePieces.)"""
+        self.block()
+        zigzag = [V(5, 5, 0), V(35, 25, 0), V(35, 5, 0), V(10, 25, 0)]
+        sketch = self.sketch(zigzag)
+        ext = self.surface(sketch, self.edgesOf(sketch, zigzag), self.top(self.box, 20))
+        with self.assertRaisesRegex(ValueError, "one open chain that doesn't cross itself"):
+            PartDesign.split(self.body, ext)
+        self.assertEqual(len(self.body.Group), 1)
+        self.assertTrue(ext.Visibility)
+
+    def testOpenSheetThreePieces(self):
+        """O9 (SU10): P through the slotted block cuts it in three: refused, saying so."""
+        self.block(slot=True)
+        sketch = self.sketch(POLYLINE)
+        ext = self.surface(sketch, self.edgesOf(sketch, POLYLINE), self.top(self.box, 20))
+        with self.assertRaisesRegex(ValueError, "into 3 pieces"):
+            PartDesign.split(self.body, ext)
+
+    def testOpenSheetUnequalSets(self):
+        """O10 (skeptic finding 1): the chain (25,-5), (35,5), (55,35) cuts a corner off the block,
+        a piece whose box holds fewer anchors than the rest's; the sheet then moved 32 to the left
+        (it enters by the left face), across most of the larger piece. Each Body keeps its piece by
+        the anchors' shares; by their counts the Bodies would swap (checked here from the stored
+        anchors: more than two thirds of the larger set cross)."""
+        self.block()
+        ext = self.openSplit([V(25, -5, 0), V(35, 5, 0), V(55, 35, 0)])
+        corner = V(39.5, 0.5, 10)
+        small = self.holder(corner)
+        large = self.half if small is self.original else self.original
+        front = [V(p) for p in self.original.FrontAnchor]
+        back = [V(p) for p in self.original.BackAnchor]
+        smallSet, largeSet = (front, back) if small is self.original else (back, front)
+        ext.Placement = App.Placement(V(-32, 0, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertPieces(corner, small)
+        # By counts: the large set's points now mostly in the corner's piece
+        stay = sum(self.holds(small, p) for p in smallSet) + sum(self.holds(large, p) for p in largeSet)
+        swap = sum(self.holds(large, p) for p in smallSet) + sum(self.holds(small, p) for p in largeSet)
+        self.assertGreater(swap, stay, (len(smallSet), len(largeSet), stay, swap))
+
+    def testOpenSheetThinPart(self):
+        """O11 (skeptic finding 2): the block shelled to a 1 mm wall, open at the top, split by
+        the chain of O2: both pieces get anchors, and the drag holds them."""
+        self.block()
+        shell = self.body.newObject("PartDesign::Thickness", "Shell")
+        shell.Base = self.top(self.box, 20)
+        shell.Value = 1
+        shell.Reversed = True
+        self.doc.recompute()
+        self.assertValid(shell)
+        wall = V(0.5, 15, 10)
+        self.openSplit(self.DRAG)
+        self.assertGreater(len(self.original.FrontAnchor), 0)
+        self.assertGreater(len(self.original.BackAnchor), 0)
+        left = self.holder(wall)
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        for split in (self.original, self.half):
+            self.assertValid(split)
+        self.assertIs(self.holder(wall), left)
+        self.assertTrue(self.original.SheetTurned)
+
+    def testOpenSheetUndoRedo(self):
+        """O12 (skeptic finding 3): O2's drag in one transaction: one undo step; the recompute
+        adds none of its own; undo and redo hold the pieces."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        before = self.doc.UndoCount
+        self.doc.openTransaction("Drag")
+        self.profile.moveGeometry(1, 2, V(19, 35, 0))
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertEqual(self.doc.UndoCount, before + 1)
+        self.assertPieces(self.LEFT, left)
+        self.doc.recompute()
+        self.assertEqual(self.doc.UndoCount, before + 1)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+        self.assertFalse(self.original.SheetTurned)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
+    def testOpenSheetBodyPlaced(self):
+        """O13: the Body placed away from the origin and turned, the sketch placed with it, then
+        O2's drag: as O2 (the anchors are in the Body's frame)."""
+        self.block()
+        # Half a turn: an open chain runs from its end first by world coordinates, so the drag
+        # turns the sheet's normals here as in O2 (at 30 degrees the turn alone decides it)
+        where = App.Placement(V(100, 50, 7), App.Rotation(V(0, 0, 1), 180))
+        self.body.Placement = where
+        self.doc.recompute()
+        self.profile = self.sketch(self.DRAG)
+        self.profile.Placement = where
+        self.doc.recompute()
+        names = self.edgesOf(self.profile, [where.multVec(p) for p in self.DRAG])
+        ext = self.surface(self.profile, names, self.top(self.box, 20))
+        self.assertValid(ext)
+        self.split(ext)
+        left = self.holder(self.LEFT)
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertPieces(self.LEFT, left)
+        self.assertTrue(self.original.SheetTurned)
+
+    def testOpenSheetCopied(self):
+        """O5: the sketch, the sheet and the Body pair copied after O2's drag: the copies keep the
+        same pieces as their originals after their first recompute, and after the copied chain's
+        far end is dragged back (the copied anchors vote)."""
+        self.block()
+        ext = self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertPieces(self.LEFT, left)
+        before = set(o.Name for o in self.doc.Objects)
+        bodies = [self.original.getParentGeoFeatureGroup(), self.half.getParentGeoFeatureGroup()]
+        self.doc.copyObject(bodies + [ext, self.profile], True)
+        self.doc.recompute()
+        new = [o for o in self.doc.Objects if o.Name not in before]
+        splits = [o for o in new if o.TypeId == "PartDesign::Split"]
+        self.assertEqual(len(splits), 2, [o.Name for o in new])
+        self.original = [s for s in splits if not s.NewHalf][0]
+        self.half = [s for s in splits if s.NewHalf][0]
+        sheets = [o for o in new if o.TypeId == "Part::Extrusion"]
+        self.assertEqual(len(sheets), 1)
+        self.assertIs(self.original.Tool[0], sheets[0])
+        self.assertIs(self.half.Partner, self.original)
+        self.assertTrue(self.original.SheetTurned)
+        copyLeft = self.original if left.NewHalf == self.original.NewHalf else self.half
+        self.assertPieces(self.LEFT, copyLeft)
+        sketch = [o for o in new if o.TypeId == "Sketcher::SketchObject"][0]
+        self.drag(sketch, 1, 2, V(21, 35, 0))
+        self.assertPieces(self.LEFT, copyLeft)
+        self.assertFalse(self.original.SheetTurned)
+
+    def wholeSketchSheet(self, sketch):
+        """The surface extrusion of the whole sketch (no BaseEdges) up to the block's top."""
+        ext = self.doc.addObject("Part::Extrusion", "Surface")
+        ext.Base = sketch
+        ext.DirMode = "Custom"
+        ext.Dir = V(0, 0, 1)
+        ext.Solid = False
+        ext.EndType = "UpToFace"
+        ext.UpToFace = self.top(self.box, 20)
+        self.doc.recompute()
+        self.assertValid(ext)
+        return ext
+
+    def setLine(self, sketch, geo, a, b):
+        sketch.moveGeometry(geo, 1, a)
+        sketch.moveGeometry(geo, 2, b)
+
+    def testOpenSheetAcrossAndTurnedFails(self):
+        """Review pr1160-r1 R1Composed: one edit moves the chain across every anchor of both
+        pieces and crosses its ends (its normals turn). The shares tie, and the normals would
+        swap the Bodies' pieces: both Splits fail, saying why; moved back, they hold again."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.setLine(self.profile, 0, V(2, -5, 0), V(2.5, 15, 0))
+        self.setLine(self.profile, 1, V(2.5, 15, 0), V(1, 35, 0))
+        self.doc.recompute()
+        self.assertFails(self.original, "match neither side's points")
+        self.assertFalse(self.half.isValid())
+        self.setLine(self.profile, 0, V(20, -5, 0), V(20.5, 15, 0))
+        self.setLine(self.profile, 1, V(20.5, 15, 0), V(21, 35, 0))
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
+    def testTubeOpenedKeepsPieces(self):
+        """Review pr1160-r1 R1TubeOpened: a closed tube x 10..30, y -5..20 splits off the plug
+        x 10..30, y 0..20 (8000); its line y = -5, outside the block, deleted: the open chain left
+        cuts the same pieces, and each Body keeps its own (the tube's anchors vote)."""
+        self.block()
+        loop = [V(10, -5, 0), V(30, -5, 0), V(30, 20, 0), V(10, 20, 0), V(10, -5, 0)]
+        self.profile = self.sketch(loop)
+        ext = self.wholeSketchSheet(self.profile)
+        self.split(ext)
+        plug = V(20, 10, 10)
+        holder = self.holder(plug)
+        self.assertAlmostEqual(holder.Shape.Volume, 8000, places=4)
+        self.assertGreater(len(self.original.FrontAnchor), 0)
+        self.profile.delGeometry(0)
+        self.doc.recompute()
+        self.assertValid(ext)
+        self.assertPieces(plug, holder, 8000)
+
+    def testOpenSheetOriginalSuppressed(self):
+        """Review pr1160-r1 R1SuppressedTurn: the original Split suppressed (it doesn't compute),
+        then O2's drag: the new half can't know its piece and fails, naming the original;
+        unsuppressed, both hold their pieces."""
+        self.block()
+        self.openSplit(self.DRAG)
+        left = self.holder(self.LEFT)
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertFails(self.half, "is suppressed")
+        self.original.Suppressed = False
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, left)
+
+    def testOpenSheetClosedIntoTubeFails(self):
+        """Review pr1160-r1fix R2TubeClosed: the open U (10,-5), (10,20), (30,20), (30,-5) cuts the
+        plug x 10..30, y 0..20; the line (30,-5) to (10,-5), outside the block, closes it into a
+        tube whose inside (its Front) is the plug, where the open sheet's Front was the rest. The
+        Bodies would swap pieces: the Split fails, saying why (drawn either way)."""
+        for chain in (
+            [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)],
+            [V(30, -5, 0), V(30, 20, 0), V(10, 20, 0), V(10, -5, 0)],
+        ):
+            self.block()
+            self.profile = self.sketch(chain)
+            ext = self.wholeSketchSheet(self.profile)
+            self.split(ext)
+            plug = V(20, 10, 10)
+            self.assertAlmostEqual(self.holder(plug).Shape.Volume, 8000, places=4)
+            self.assertEqual(self.original.SideHeldBy, 1)
+            self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+            self.doc.recompute()
+            self.assertValid(ext)
+            self.assertFails(self.original, "has its inside on the other piece")
+            self.assertFalse(self.half.isValid())
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestSurfaceUpToSplit")
+
+    def testOpenSheetSuppressedThenClosedHalfFails(self):
+        """Review pr1160-r1fix2 F3SuppressedClosed: the original Split suppressed, then the open U
+        closed into a tube: the new half can't know its piece and fails, naming the original (it
+        would take the tube's inside, the other piece)."""
+        self.block()
+        chain = [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)]
+        self.profile = self.sketch(chain)
+        ext = self.wholeSketchSheet(self.profile)
+        self.split(ext)
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+        self.doc.recompute()
+        self.assertValid(ext)
+        self.assertFails(self.half, "is suppressed")
+
+    def reopenFrozen(self):
+        """Saved, the original Split's <Object> entry given Freeze="1" (Std_ToggleFreeze has no
+        Python call; restore calls freeze()), opened again; the profile and both Splits found again."""
+        names = (self.profile.Name, self.original.Name, self.half.Name)
+        path = App.getUserAppDataDir() + "TestSurfaceUpToSplitFrozen.FCStd"
+        patched = App.getUserAppDataDir() + "TestSurfaceUpToSplitFrozenF.FCStd"
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        entry = re.compile(r'(<Object type="[^"]*" name="%s" id="[0-9]+" )' % names[1])
+        with zipfile.ZipFile(path) as src, zipfile.ZipFile(patched, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                data = src.read(info.filename)
+                if info.filename == "Document.xml":
+                    text, n = entry.subn(r'\1Freeze="1" ', data.decode("utf-8"), count=1)
+                    self.assertEqual(n, 1)
+                    data = text.encode("utf-8")
+                dst.writestr(info, data)
+        self.doc = App.openDocument(patched)
+        self.profile, self.original, self.half = (self.doc.getObject(n) for n in names)
+        self.assertIn("Freezed", self.original.getStatusString())
+
+    def testOpenSheetFrozenThenClosedHalfFails(self):
+        """Review pr1160-r1fix3 G1FrozenClosed: as F3SuppressedClosed with the original Split
+        frozen (it doesn't compute either): the open U closed into a tube; the new half fails,
+        naming the original (it would take the tube's inside, the other piece)."""
+        self.block()
+        chain = [V(10, -5, 0), V(10, 20, 0), V(30, 20, 0), V(30, -5, 0)]
+        self.profile = self.sketch(chain)
+        self.split(self.wholeSketchSheet(self.profile))
+        self.reopenFrozen()
+        self.profile.addGeometry(Part.LineSegment(chain[-1], chain[0]), False)
+        self.doc.recompute()
+        self.assertFails(self.half, "is frozen")
+
+    def testOpenSheetFrozenThenTurnedHalfFails(self):
+        """Review pr1160-r1fix3 G1FrozenTurn: as R1SuppressedTurn with the original Split frozen:
+        O2's drag turns the normals; the new half fails rather than read the stale side."""
+        self.block()
+        self.openSplit(self.DRAG)
+        self.reopenFrozen()
+        self.drag(self.profile, 1, 2, V(19, 35, 0))
+        self.assertFails(self.half, "is frozen")
+
+    def testOpenSheetSuppressedBeforeFirstCompute(self):
+        """Review pr1160-r1fix T1: the original Split suppressed before its first compute (it
+        takes the base as its shape, with no anchors), then unsuppressed: the creation rule
+        applies, as for a Split computed at once."""
+        self.block()
+        self.profile = self.sketch(self.DRAG)
+        ext = self.surface(self.profile, self.edgesOf(self.profile, self.DRAG), self.top(self.box, 20))
+        part = PartDesign.split(self.body, ext)
+        self.original, self.half = self.body.Tip, part.Tip
+        self.original.Suppressed = True
+        self.doc.recompute()
+        self.assertEqual(self.original.SideHeldBy, 0)
+        self.original.Suppressed = False
+        self.doc.recompute()
+        self.assertPieces(self.LEFT, self.holder(self.LEFT), None)
+        self.assertEqual(self.original.SideHeldBy, 1)
+        self.assertGreaterEqual(len(self.original.FrontAnchor), 8)
+
     # --- T3: a slanted target ----------------------------------------------------------------
 
     def slab(self):
@@ -513,7 +973,8 @@ class TestSurfaceUpToSplit(unittest.TestCase):
     def testSlantedTarget(self):
         """T3 (SU2): the polyline up to the slanted top z = 20 + 0.25 x: three faces whose far
         edges lie in that plane, also past the face (the plane is whole), area 22.3607 x 22.5
-        + 10 x 25 + 22.3607 x 27.5 = 1368.034. The Split refuses this open sheet (no inside)."""
+        + 10 x 25 + 22.3607 x 27.5 = 1368.034. The Split by it (ops#1160) gives the plan polygons
+        left and right of P, each piece's volume its area times the top's height at its centroid."""
         base = self.slab()
         sketch = self.sketch(POLYLINE)
         names = self.edgesOf(sketch, POLYLINE)
@@ -525,9 +986,15 @@ class TestSurfaceUpToSplit(unittest.TestCase):
             p = vertex.Point
             if p.z > 1e-6:
                 self.assertAlmostEqual(p.z, 20 + 0.25 * p.x, places=6)
-        # An open sheet: no inside, so the Split refuses it (reviews r2, r3)
-        with self.assertRaisesRegex(ValueError, "isn.t supported yet"):
-            PartDesign.split(self.body, ext)
+        # The plan polygons left and right of P (it crosses y 0 at x 7.5 and y 30 at x 32.5)
+        left = [(0, 0), (7.5, 0), (15, 15), (25, 15), (32.5, 30), (0, 30)]
+        right = [(7.5, 0), (40, 0), (40, 30), (32.5, 30), (25, 15), (15, 15)]
+        self.split(ext)
+        volumes = sorted(s.Shape.Volume for s in (self.original, self.half))
+        expected = sorted(polygonVolume(q) for q in (left, right))
+        self.assertAlmostEqual(sum(expected), 1200 * 25, places=6)
+        self.assertAlmostEqual(volumes[0], expected[0], places=3)
+        self.assertAlmostEqual(volumes[1], expected[1], places=3)
 
     def faceSlanted(self, feature):
         def test(face):
@@ -585,7 +1052,8 @@ class TestSurfaceUpToSplit(unittest.TestCase):
     def testSplitErrors(self):
         """T4 (SU6, SU8): a tube that ends inside the block (blind to 10), or starts inside it (from
         z 5 up to the top), doesn't cut it: the sheet isn't extended. Two tubes as one tool (a
-        compound) and an open sheet are refused. Nothing is changed."""
+        compound) are refused; an open chain that ends inside the block (SU7) doesn't cut it.
+        Nothing is changed."""
         self.block()
         hexagons = self.sketch(hexagon(), hexagon(cx=10, cy=8, r=3))
         low = self.surface(hexagons, self.edgesOf(hexagons, hexagon()), length=10, label="Low")
@@ -611,7 +1079,7 @@ class TestSurfaceUpToSplit(unittest.TestCase):
             PartDesign.split(self.body, both)
         line = self.sketch(POLYLINE[:3])
         short = self.surface(line, self.edgesOf(line, POLYLINE), self.top(self.box, 20))
-        with self.assertRaisesRegex(ValueError, "isn't supported yet"):
+        with self.assertRaisesRegex(ValueError, "doesn't cut Block"):
             PartDesign.split(self.body, short)
         self.assertEqual(len(self.body.Group), 1)
         self.assertTrue(short.Visibility)
@@ -634,8 +1102,9 @@ class TestSurfaceUpToSplit(unittest.TestCase):
 
     def testOnePlaneSheetIsRefused(self):
         """SU9 and review r4: Onshape extends a sheet of one planar face to its whole plane; here
-        its Front would follow the way its line was drawn, so a Split refuses it (as before this
-        change): a datum plane or a picked face cuts by a plane."""
+        its Front would follow the way its line was drawn, so a Split refuses it (as before ops#1160,
+        which admits a chain of two or more edges only): a datum plane or a picked face cuts by a
+        plane."""
         self.block()
         sketch = self.sketch([V(20, 5, 0), V(20, 25, 0)])
         sketch.Placement = App.Placement(V(0, 0, 5), App.Rotation())

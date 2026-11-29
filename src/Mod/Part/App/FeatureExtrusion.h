@@ -136,6 +136,10 @@ public:  // mode enumerations
     /// closed loops with an inside, which execute turns counter-clockwise about the direction
     /// the prism runs: a tube whose normals point into it, whatever moved, copied or redrew it
     bool isSidedTube() const;
+    /// FreeCAD-CH (ops#1160): whether this is a surface (BaseEdges or UpToFace, Solid off, no
+    /// taper) of one open chain that doesn't cross itself seen along the direction: a sheet a
+    /// Split takes, choosing its sides by the part's pieces, not by the sheet's normals alone
+    bool isOpenSheet() const;
     /// FreeCAD-CH (ops#919): @p profile extruded along @p params' direction up to the plane of
     /// UpToFace, taken in this object's frame; throws the feature's errors
     void extrudeUpToFace(TopoShape& result, const TopoShape& profile, ExtrusionParameters params);
