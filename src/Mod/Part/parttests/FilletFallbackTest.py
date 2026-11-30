@@ -9427,8 +9427,9 @@ class OpeningEndLimitsTest(unittest.TestCase):
                 rho = 6.0 - h - f
                 base = y.base(h, f, rho, 30.0)
                 built[name] = self.exactOrRefused(base, [y.edges(base)[0]], y.added(20.0, h, f, rho, 30.0))
-        self.assertFalse(built["crossing 0.9995 r"] or built["crossing 1.0005 r"])
-        self.assertTrue(built["crossing 1.002 r"])
+        # about the round's extent on the floor the crossing lies outside the round's section, and
+        # the sheet ends B and C there (ops#1040 E1): exact on both sides of the band
+        self.assertTrue(all(built.values()))
 
 
 class GrooveFlareFilletTest(unittest.TestCase):
@@ -9632,6 +9633,19 @@ class GrooveFlareFilletTest(unittest.TestCase):
             with self.subTest(h=h, f=f, rho=rho, a=a):
                 self.check(h, f, rho, a)
 
+    def testLinesCrossingInFrontOfTheRound(self):
+        # ops#1040 E1: the lines cross within the round's extent on the floor, but where the round's
+        # section lies below them: the same solid. RB162's rf 5 and 5.5 (the flare made by a fillet
+        # there; Onshape's dV over x < 20: 8.217505 and 8.216484, crossing 1.30 and 0.43), and a
+        # steeper groove (crossing 1.19)
+        for h, f, rho, a in (
+            (0.25, 0.75, 5.0, 30.0),
+            (0.25, 0.25, 5.5, 30.0),
+            (0.25, 1.0, 4.75, 40.0),
+        ):
+            with self.subTest(h=h, f=f, rho=rho, a=a):
+                self.check(h, f, rho, a)
+
     def testRoundsOnBothSidesOfAGroovesOpening(self):
         self.check(0.25, 1.0, 4.75, 30.0, both=True)
 
@@ -9641,15 +9655,167 @@ class GrooveFlareFilletTest(unittest.TestCase):
         for h, both in ((0.25, False), (0.0625, False), (0.25, True)):
             with self.subTest(h=h, both=both):
                 self.check(h, 1.0, 5.0 - h, 30.0, both=both, trimmed=True)
+        # and where the lines cross in front of the round (ops#1040 E1: G in two pieces, reseated)
+        self.check(0.25, 0.25, 5.5, 30.0, trimmed=True)
 
     def testLinesCrossingOverTheRoundAreRefused(self):
-        # f / tan a 1.19 < r: the groove's line passes the flare's over the round's section;
+        # f / tan a 0.30 < r, the crossing 0.50 over the floor where the round's section reaches
+        # 0.60: the groove's line passes the flare's inside the round (not known);
         # and a corner where the flare would be
         # and a groove descending from the wall (not known)
         for kwargs in (
-            {"h": 0.25, "f": 1.0, "rho": 4.75, "a": 40.0},
+            {"h": 0.25, "f": 0.25, "rho": 5.5, "a": 40.0},
             {"h": 0.25, "f": 1.0, "rho": 4.75, "a": 30.0, "corner": True},
             {"h": 0.25, "f": 1.0, "rho": 4.75, "a": -20.0},
+        ):
+            with self.subTest(**kwargs):
+                base = self.base(**kwargs)
+                with self.assertRaises(Exception):
+                    base.makeFillet(self.r, [self.edges(base)[0]])
+
+
+class FlareRollOnFilletTest(unittest.TestCase):
+    """ops#1040 E2, designed (notes fillet-notch-flare-1040e): GrooveFlareFilletTest's step, its opening
+    through the rim without a flat side, its flare (radius rho, tangent to the block's top) rolled
+    onto the round bottom (radius RC, axis h above the floor), and in front of the wall the plain
+    groove (the half circle with flat sides) rising at the angle a. The floor/wall edge up to the
+    opening is rounded (concave, r 1.5). Onshape (RB162, rf 5.75 / 6 / 6.5): one new face, the round
+    bounded by the rim's profile run on level in front of the wall, not by the groove: dV over x < 20
+    8.206364 / 8.202933 / 8.193813; the fork's on that model (its flare made by the fillet) to 1e-5"""
+
+    RC = 3.0
+    r = 1.5
+
+    def rim(self, cx, y, h, rho, top, corner=False):
+        """The rim's profile at y: the round bottom up to its tangent points with the flares, the flares
+        up to the block's top (z 10), then straight up to top; corner: a straight side from the round
+        bottom's tangent point instead of the flare (a kink there)"""
+        zs = 4 + h
+        zc = 10 - rho
+        dx = math.sqrt((self.RC + rho) ** 2 - (zc - zs) ** 2)
+        k = self.RC / (self.RC + rho)
+        tl, tr = V(cx - dx * k, y, zs + (zc - zs) * k), V(cx + dx * k, y, zs + (zc - zs) * k)
+        xl, xr = cx - dx, cx + dx
+        edges = [Part.Arc(tl, V(cx, y, zs - self.RC), tr).toShape()]
+
+        def flare(p, q, centre):
+            # the arc from p to q about centre, through the middle of the two
+            m = (p - centre) + (q - centre)
+            m.normalize()
+            return Part.Arc(p, centre + m * rho, q).toShape()
+
+        if corner:
+            edges.append(Part.makeLine(tr, V(xr, y, 10)))
+        else:
+            edges.append(flare(tr, V(xr, y, 10), V(xr, y, zc)))
+        edges += [
+            Part.makeLine(V(xr, y, 10), V(xr, y, top)),
+            Part.makeLine(V(xr, y, top), V(xl, y, top)),
+            Part.makeLine(V(xl, y, top), V(xl, y, 10)),
+        ]
+        if corner:
+            edges.append(Part.makeLine(V(xl, y, 10), tl))
+        else:
+            edges.append(flare(V(xl, y, 10), tl, V(xl, y, zc)))
+        return Part.Face(Part.Wire(edges))
+
+    def groove(self, cx, h, a, skew=0.0):
+        zs = 4 + h
+        left, right = V(cx - self.RC, 15, zs), V(cx + self.RC, 15, zs)
+        face = Part.Face(
+            Part.Wire(
+                [
+                    Part.Arc(left, V(cx, 15, zs - self.RC), right).toShape(),
+                    Part.makeLine(right, V(right.x, 15, 40)),
+                    Part.makeLine(V(right.x, 15, 40), V(left.x, 15, 40)),
+                    Part.makeLine(V(left.x, 15, 40), left),
+                ]
+            )
+        )
+        rad = math.radians(a)
+        return face.extrude(V(14 * skew, -14 * math.cos(rad), 14 * math.sin(rad)))
+
+    def step(self):
+        return Part.makeBox(40, 20, 10).cut(Part.makeBox(40, 15, 6, V(0, 0, 4)))
+
+    def base(self, h, rho, a, cx=20.0, corner=False, skew=0.0):
+        rim = self.rim(cx, 15, h, rho, 12, corner).extrude(V(0, 7, 0))
+        return self.step().cut(rim.fuse(self.groove(cx, h, a, skew)))
+
+    def edges(self, shape):
+        return OpeningEndFilletTest.edges(self, shape)
+
+    def expected(self, h, rho, a, cx=20.0):
+        """fillet(step) minus the rim, the groove and the rim's profile run on level in front of the
+        wall above the floor"""
+        step = self.step()
+        rim = self.rim(cx, 15, h, rho, 12).extrude(V(0, 7, 0))
+        level = self.rim(cx, 15, h, rho, 12).extrude(V(0, -10, 0)).common(Part.makeBox(60, 40, 40, V(-10, -10, 4)))
+        edge = self.edges(step)
+        self.assertEqual(len(edge), 1)
+        return step.makeFillet(self.r, edge).cut(rim.fuse([self.groove(cx, h, a), level]))
+
+    def check(self, h, rho, a, both=False):
+        cx = 20.0
+        base = self.base(h, rho, a, cx)
+        self.assertTrue(base.isValid())
+        # no flat side: the flare meets the round bottom on the wall
+        self.assertFalse(
+            [
+                f
+                for f in base.Faces
+                if f.Surface.TypeId == "Part::GeomPlane"
+                and abs(abs(f.Surface.Axis.x) - 1) < 1e-9
+                and f.BoundBox.YMin > 15 - 1e-9
+                and 10 < f.BoundBox.XMin < 30
+            ]
+        )
+        edges = self.edges(base)
+        picks = [edges[0], edges[-1]] if both else [edges[0]]
+        got = base.makeFillet(self.r, picks)
+        self.assertTrue(got.isValid())
+        self.assertEqual(len(got.Solids), 1)
+        self.assertEqual(len(got.Shells), 1)
+        self.assertLess(base.cut(got).Volume, 1e-7)
+        # (both: the expected solid's round runs along the whole edge, the two picks' ends included)
+        box = Part.makeBox(42, 40, 40, V(-1, -10, -10)) if both else Part.makeBox(cx + 1, 40, 40, V(-1, -10, -10))
+        want = self.expected(h, rho, a, cx).common(box)
+        part = got.common(box)
+        self.assertLess(part.cut(want).Volume + want.cut(part).Volume, 1e-5)
+        self.assertEqual(len(got.Faces), len(base.Faces) + len(picks))
+        rounds = [
+            face
+            for face in got.Faces
+            if face.Surface.TypeId == "Part::GeomCylinder" and abs(face.Surface.Radius - self.r) < 1e-9
+        ]
+        self.assertEqual(len(rounds), len(picks))
+
+    def testRoundEndsOnAFlareRolledOntoTheRoundBottom(self):
+        # RB162's E2: rho 5.75 (the flat side of zero length), 6 and 6.5 (the flare meets the round
+        # bottom 0.17 and 0.013 over the floor)
+        for rho in (5.75, 6.0, 6.5):
+            with self.subTest(rho=rho):
+                self.check(0.25, rho, 30.0)
+        # the round bottom's axis higher (the flare meets it 0.33 over the floor); a groove rising
+        # only 2 degrees. (A level one, a 0, is the round bottom's own cylinder split at the wall:
+        # P has a fourth edge, the design's E2 does not hold there and it is refused, loud; debt.)
+        for h, rho, a in ((0.5, 6.0, 30.0), (0.25, 6.0, 2.0)):
+            with self.subTest(h=h, rho=rho, a=a):
+                self.check(h, rho, a)
+
+    def testRoundsOnBothSidesOfARolledOnFlare(self):
+        self.check(0.25, 6.0, 30.0, both=True)
+
+    def testRolledOnFlareRefusals(self):
+        # a groove descending from the wall (not known); a straight side leaving the round bottom at
+        # a kink where the flare would be; a groove leaning towards the round, whose mouth in the
+        # floor leaves the round bottom's outline (skeptic of the design, item 1); the flare meeting
+        # the round bottom above its axis, where the groove's outline passes the level one (item 2)
+        for kwargs in (
+            {"h": 0.25, "rho": 6.0, "a": -20.0},
+            {"h": 0.25, "rho": 6.0, "a": 30.0, "corner": True},
+            {"h": 0.25, "rho": 6.0, "a": 30.0, "skew": -0.2},
+            {"h": 0.25, "rho": 5.5, "a": 30.0},
         ):
             with self.subTest(**kwargs):
                 base = self.base(**kwargs)
