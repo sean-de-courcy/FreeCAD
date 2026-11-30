@@ -42,8 +42,14 @@ def currentRevision():
 
 
 def ageStamps(xml):
-    """The document's XML with every shape stamped with the previous naming revision."""
+    """The document's XML with every shape stamped with the previous naming revision, or with
+    the one below the rename floor when that is lower (ops#1188: a file at the floor or above
+    follows its names, so a rename is modelled below it, where a wholesale bump puts it). A
+    build without the floor ages to the previous revision."""
     previous = currentRevision() - 1
+    floor = getattr(App, "getNamingRenameFloor", None)
+    if floor is not None:
+        previous = min(previous, floor() - 1)
 
     def age(match):
         return re.sub(r"\.F[0-9]+", ".F%d" % previous, match.group(0))
