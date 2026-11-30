@@ -857,6 +857,30 @@ void classify(Context& context, Blend& blend)
     }
 }
 
+// Are two faces tangent along their common edge? At its middle and its quarter points, their normals within 1e-3 rad
+// (a contact edge of OCCT's round is G1 to far better; an end on a face of the base meets it at an angle)
+bool tangentAlong(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b)
+{
+    double firstA {}, lastA {}, firstB {}, lastB {};
+    const Handle(Geom2d_Curve) onA = BRep_Tool::CurveOnSurface(edge, a, firstA, lastA);
+    const Handle(Geom2d_Curve) onB = BRep_Tool::CurveOnSurface(edge, b, firstB, lastB);
+    const Handle(Geom_Surface) surfaceA = BRep_Tool::Surface(a);
+    const Handle(Geom_Surface) surfaceB = BRep_Tool::Surface(b);
+    if (onA.IsNull() || onB.IsNull() || surfaceA.IsNull() || surfaceB.IsNull()) {
+        return true;  // (as before: the checks after it ask for the pcurves)
+    }
+    for (const double t : {0.25, 0.5, 0.75}) {
+        const gp_Pnt2d pa = onA->Value(firstA + (lastA - firstA) * t);
+        const gp_Pnt2d pb = onB->Value(firstB + (lastB - firstB) * t);
+        const gp_Vec na = surfaceNormal(surfaceA, pa.X(), pa.Y());
+        const gp_Vec nb = surfaceNormal(surfaceB, pb.X(), pb.Y());
+        if (na.Crossed(nb).Magnitude() > 1e-3) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A blend face of exact form beside a spline face: its two walls and its contact edges on them. Its other ends are
 // its own (a seam to the next exact face, a mitre: none of them changes), so nothing is asked of them
 void classifyKept(const Context& context, Blend& blend)
@@ -867,6 +891,8 @@ void classifyKept(const Context& context, Blend& blend)
     blend.old = BRep_Tool::Surface(blend.face);
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(blend.face, TopAbs_EDGE, edges);
+    std::vector<TopoDS_Edge> seams;
+    std::vector<TopoDS_Edge> ends;
     for (int i = 1; i <= edges.Extent(); ++i) {
         const TopoDS_Edge edge = TopoDS::Edge(edges(i));
         if (BRep_Tool::Degenerated(edge)) {
@@ -884,6 +910,13 @@ void classifyKept(const Context& context, Blend& blend)
             throw NotRecognised {"a blend face closed on itself or with a free edge"};
         }
         if (context.blendOf(other) >= 0) {
+            seams.push_back(edge);
+            continue;
+        }
+        // ops#1202: an end of the face on a face of the base (a flank's round up to the top face) meets it at an
+        // angle; a contact edge is tangent to its wall. The end stays as it is, as a seam to the next exact face does
+        if (identity(other) && !tangentAlong(edge, blend.face, other)) {
+            ends.push_back(edge);
             continue;
         }
         Side* side = nullptr;
@@ -915,6 +948,19 @@ void classifyKept(const Context& context, Blend& blend)
     }
     if (blend.sides[0].contacts.empty() || blend.sides[1].contacts.empty()) {
         throw NotRecognised {"a blend face without two walls"};
+    }
+    // An end that reaches a seam's vertex (a face of the base through the corner the seam slides from): that vertex
+    // would move along its contact edge while the end's curve stays (review sk1202, 2)
+    for (const TopoDS_Edge& end : ends) {
+        TopoDS_Vertex e1, e2;
+        TopExp::Vertices(end, e1, e2);
+        for (const TopoDS_Edge& seam : seams) {
+            TopoDS_Vertex s1, s2;
+            TopExp::Vertices(seam, s1, s2);
+            if (e1.IsSame(s1) || e1.IsSame(s2) || e2.IsSame(s1) || e2.IsSame(s2)) {
+                throw NotRecognised {"an end of a blend face of exact form at its seam"};
+            }
+        }
     }
 }
 

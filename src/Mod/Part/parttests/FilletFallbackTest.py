@@ -11590,3 +11590,103 @@ class OverrunOntoTangentRoundTest(unittest.TestCase):
         # 7. A fill kept over its face (the route before the new one) builds as before
         ledge = FillOverALedgeTest("testArcAndLinesNarrow")
         self.assertAlmostEqual(ledge.check((1.2, 1.3, 1.42), 15).Volume, 1090.429422, delta=1e-5)
+
+
+class NotchMouthBallTest(unittest.TestCase):
+    """ops#1202 B (RB164): a round along a notch's mouth, over the rounds of its floor. Block x, y
+    -20..20, z -10..10; a trapezoid notch cut from z 2 up through the face y -20 (mouth 12, back at
+    y -16.247, flanks of slope 3.753 / 1.113); q 1 on the two slanted floor lines; then R on the
+    mouth chain on y -20 (flank line, ellipse, floor line, ellipse, flank line). OCCT's rounds along
+    the ellipses are B-splines whose section is a circle in the plane normal to the edge, up to
+    0.032 off the rolling ball at R 2 (too little cut). The correction (RollingBallBlend) declined the
+    chain: the flanks' rounds end on the top face, which it took for a third wall.
+
+    Expected, geometrically: each ellipse round is the ball's surface. Its centre runs on the plane
+    y = -20 + R (R from the front face) and on the cylinder of radius 1 + R about the floor round's
+    axis (the floor round is concave: the ball lies in the material outside it). Every sampled point
+    of the two B-spline faces lies at R from that curve (within 1e-6). The other new faces are the
+    cylinders of radius R along the three lines."""
+
+    SLOPE = 3.753 / 1.113
+
+    def base(self):
+        bx = 6.0 - 3.753 / self.SLOPE
+        pts = [V(6.0, -20.0, 2), V(bx, -16.247, 2), V(-bx, -16.247, 2), V(-6.0, -20.0, 2)]
+        first, last = pts[0], pts[-1]
+        d0 = first - pts[1]
+        d0.normalize()
+        d1 = last - pts[-2]
+        d1.normalize()
+        poly = [first + d0 * (1.0 / abs(d0.y))] + pts + [last + d1 * (1.0 / abs(d1.y))]
+        notch = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, 9))
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10)).cut(notch)
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2)
+        return box.makeFillet(1.0, floor)
+
+    def mouth(self, shape):
+        chain = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-7
+            and abs(e.BoundBox.YMax + 20) < 1e-7
+            and e.BoundBox.ZMin > 2 - 1e-6
+            and e.BoundBox.ZMin < 10 - 1e-7
+        ]
+        self.assertEqual(len(chain), 5)
+        return chain
+
+    def ballMiss(self, base, face, r):
+        side = face.BoundBox.Center.x > 0
+        floor = [
+            f
+            for f in base.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder"
+            and abs(f.Surface.Radius - 1) < 1e-9
+            and (f.BoundBox.Center.x > 0) == side
+        ]
+        self.assertEqual(len(floor), 1)
+        offset = Part.Cylinder()
+        offset.Center = floor[0].Surface.Center
+        offset.Axis = floor[0].Surface.Axis
+        offset.Radius = 1.0 + r
+        centres = [c.toShape() for c in offset.intersect(Part.Plane(V(0, -20 + r, 0), V(0, 1, 0)))]
+        centres = Part.makeCompound(centres)
+        u0, u1, v0, v1 = face.ParameterRange
+        worst = 0.0
+        for i in range(1, 12):
+            for j in range(1, 12):
+                p = face.Surface.value(u0 + (u1 - u0) * i / 12.0, v0 + (v1 - v0) * j / 12.0)
+                worst = max(worst, abs(centres.distToShape(Part.Vertex(p))[0] - r))
+        return worst
+
+    def testEllipseRoundsAreTheBall(self):
+        base = self.base()
+        self.assertEqual(len(base.Faces), 12)
+        for r in (1.0, 1.5, 2.0):
+            result = base.makeFillet(r, self.mouth(base))
+            self.assertTrue(result.isValid(), r)
+            self.assertEqual(len(result.Faces), 17, r)
+            # (the floor rounds' cylinders lie along the slanted floor lines; the new ones along z
+            # (the flanks' lines) and x (the floor line))
+            cylinders = [
+                f
+                for f in result.Faces
+                if f.Surface.TypeId == "Part::GeomCylinder"
+                and (abs(abs(f.Surface.Axis.z) - 1) < 1e-9 or abs(abs(f.Surface.Axis.x) - 1) < 1e-9)
+            ]
+            splines = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+            self.assertEqual(len(cylinders), 3, r)
+            for f in cylinders:
+                self.assertAlmostEqual(f.Surface.Radius, r, delta=1e-9)
+            self.assertEqual(len(splines), 2, r)
+            for f in splines:
+                self.assertLess(self.ballMiss(base, f, r), 1e-6, r)
