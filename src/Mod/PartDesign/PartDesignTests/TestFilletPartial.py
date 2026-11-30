@@ -549,6 +549,54 @@ class TestFilletPartial(unittest.TestCase):
         self.assertTrue(sketch.isValid(), sketch.getStatusString())
         self.assertAlmostEqual(sketch.Placement.Base.x, 30, delta=1e-6)
 
+    def testStopEdgesFollowTheirBound(self):
+        """An interior stretch x 18..42 (0.7 / 0.3), then the start at the other end: the solid is
+        the same and the two stops trade places, x 42 and x 18. Each stop's arc, its lines and its
+        vertices keep the names of the stop they bound, as its face does (review pre-push-ff1088
+        r1, T1): a reference to bound 1's arc goes with bound 1's face."""
+        pad = self.block()
+        edge = self.topEdge(pad.Shape)
+        fillet = self.partial(
+            pad,
+            [edge],
+            V(0, 0, 10),
+            PartialFirstFraction=0.7,
+            PartialSecond=True,
+            PartialSecondFraction=0.3,
+        )
+        self.assertRound(fillet, pad, [(18, 42)], stops=[(18, V(1, 0, 0), S), (42, V(1, 0, 0), S)])
+
+        def stops(shape):
+            """Per stop face, by x: its name and the names of its edges and vertices."""
+            found = {}
+            for i, face in enumerate(shape.Faces):
+                if not (isinstance(face.Surface, Part.Plane) and abs(face.Area - S) < 1e-6):
+                    continue
+                x = round(face.CenterOfMass.x)
+                names = [shape.getElementMappedName("Face%d" % (i + 1))]
+                for kind, items, own in (
+                    ("Edge", shape.Edges, face.Edges),
+                    ("Vertex", shape.Vertexes, face.Vertexes),
+                ):
+                    for j, item in enumerate(items):
+                        if any(item.isSame(o) for o in own):
+                            names.append(shape.getElementMappedName("%s%d" % (kind, j + 1)))
+                found[x] = names
+            self.assertEqual(sorted(found), [18, 42])
+            return found
+
+        before = stops(fillet.Shape)
+        self.assertIn("PFS1", before[42][0])
+        fillet.PartialStart = (pad, [self.vertexName(pad.Shape, V(60, 0, 10))])
+        self.doc.recompute()
+        self.assertRound(fillet, pad, [(18, 42)], stops=[(18, V(1, 0, 0), S), (42, V(1, 0, 0), S)])
+        after = stops(fillet.Shape)
+        self.assertIn("PFS1", after[18][0])
+        self.assertEqual(len(before[42]), 1 + 3 + 3)
+        self.assertEqual(sorted(after[18]), sorted(before[42]))
+        self.assertEqual(sorted(after[42]), sorted(before[18]))
+        self.assertFalse(set(before[42]) & set(before[18]))
+
     def testSaveAndReload(self):
         import os
         import tempfile

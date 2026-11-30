@@ -13,6 +13,7 @@
 #include <numbers>
 #include <limits>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #include <BOPAlgo_GlueEnum.hxx>
@@ -25822,6 +25823,11 @@ bool buildPartial(
             };
             using Names = std::vector<std::pair<Data::MappedName, Data::ElementIDRefs>>;
             std::vector<std::pair<Data::IndexedName, Names>> renamed;
+            // Each renamed face's old name and its new one, in full form: the edges and vertices
+            // named from the faces around them (UPP) list the old ones and take the new ones
+            // below, so that a stop's arc, lines and vertices follow its bound with the face
+            auto& table = Data::NameTable::instance();
+            std::vector<std::pair<std::string, std::string>> faceNames;
             const int count = named.countSubShapes(TopAbs_FACE);
             for (int i = 1; i <= count; ++i) {
                 const Data::IndexedName index("Face", i);
@@ -25845,11 +25851,84 @@ bool buildPartial(
                     if (bound != 0) {
                         last.mapperFlags.push_back(bound == 1 ? "PFS1" : "PFS2");
                     }
-                    names.emplace_back(Data::MappedName::fromDecodedMappedName(decoded), sids);
+                    Data::MappedName given = Data::MappedName::fromDecodedMappedName(decoded);
+                    faceNames.emplace_back(table.toPlain(text), table.toPlain(given.toString()));
+                    names.emplace_back(std::move(given), sids);
                     changed = true;
                 }
                 if (changed) {
                     renamed.emplace_back(index, std::move(names));
+                }
+            }
+            // The edges and vertices: this op's names whose lists hold a renamed face's old name
+            // hold its new one instead (as an ID where the table takes it, as the map stores it)
+            auto newFaceName = [&](const std::string& entry) -> std::optional<std::string> {
+                const std::string plain = table.toPlain(entry);
+                for (const auto& [before, after] : faceNames) {
+                    if (plain == before) {
+                        const auto id = table.internName(after);
+                        return id ? Data::NameTable::makeRef(*id) : after;
+                    }
+                }
+                return std::nullopt;
+            };
+            std::set<std::string> lowerNames;
+            for (const TopAbs_ShapeEnum type : {TopAbs_EDGE, TopAbs_VERTEX}) {
+                const char* typeName = type == TopAbs_EDGE ? "Edge" : "Vertex";
+                const int lowerCount = faceNames.empty() ? 0 : named.countSubShapes(type);
+                for (int i = 1; i <= lowerCount; ++i) {
+                    const Data::IndexedName index(typeName, i);
+                    Names names;
+                    bool changed = false;
+                    for (auto& [name, sids] : named.getElementMappedNames(index)) {
+                        const std::string text = name.toString();
+                        Data::DecodedMappedName decoded = Data::MappedName::getDecodedMappedName(text);
+                        if (decoded.size() != 1
+                            || Data::MappedName::fromDecodedMappedName(decoded).toString() != text
+                            || decoded.back().opCode != op) {
+                            names.emplace_back(name, sids);
+                            continue;
+                        }
+                        bool replaced = false;
+                        for (auto* list : {&decoded.back().linkedNames, &decoded.back().connectedElements}) {
+                            for (auto& entry : *list) {
+                                if (const auto given = newFaceName(entry)) {
+                                    entry = *given;
+                                    replaced = true;
+                                }
+                            }
+                        }
+                        if (!replaced) {
+                            names.emplace_back(name, sids);
+                            continue;
+                        }
+                        names.emplace_back(Data::MappedName::fromDecodedMappedName(decoded), sids);
+                        changed = true;
+                    }
+                    if (changed) {
+                        renamed.emplace_back(index, std::move(names));
+                    }
+                }
+            }
+            // A name given to two elements would be a silent twin: refused (the flags and the
+            // faces' lists rule it out, so this only guards the rule)
+            for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+                const char* typeName = type == TopAbs_FACE ? "Face"
+                    : type == TopAbs_EDGE                  ? "Edge"
+                                                           : "Vertex";
+                const int all = renamed.empty() ? 0 : named.countSubShapes(type);
+                for (int i = 1; i <= all; ++i) {
+                    const Data::IndexedName index(typeName, i);
+                    const auto given = std::find_if(renamed.begin(), renamed.end(), [&](const auto& r) {
+                        return r.first == index;
+                    });
+                    const Names names = given != renamed.end() ? given->second
+                                                               : named.getElementMappedNames(index);
+                    for (const auto& [name, sids] : names) {
+                        if (!lowerNames.insert(std::string(typeName) + "|" + name.toString()).second) {
+                            refuse("The partial fillet gives two elements the name " + name.toString());
+                        }
+                    }
                 }
             }
             if (!renamed.empty()) {
