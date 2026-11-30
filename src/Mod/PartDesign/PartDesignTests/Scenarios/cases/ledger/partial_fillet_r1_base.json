@@ -1,0 +1,13 @@
+{
+"entries": {
+"PartialBaseFrontLineRedrawn|base_edge|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseFrontLineRedrawn|start_vertex|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "quiet", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseFrontLineRedrawn|stop1_face|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseLengthened|base_edge|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseLengthened|start_vertex|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseLengthened|stop1_face|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseStartLineRedrawn|base_edge|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseStartLineRedrawn|start_vertex|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialBaseStartLineRedrawn|stop1_face|V2s": {"axes": ["M1", "E1", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"}
+}
+}

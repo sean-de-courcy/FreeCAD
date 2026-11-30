@@ -28,8 +28,12 @@
 #include <set>
 #include <string_view>
 
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRep_Tool.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <gp_Pln.hxx>
 #include <Geom_Circle.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
@@ -40,6 +44,7 @@
 #include <ShapeFix_Shape.hxx>
 
 #include <Base/Exception.h>
+#include <App/Datums.h>
 #include <App/Document.h>
 #include <App/NameTable.h>
 #include <Base/Reader.h>
@@ -119,6 +124,9 @@ PROPERTY_SOURCE(PartDesign::Fillet, PartDesign::DressUp)
 const App::PropertyQuantityConstraint::Constraints floatRadius
     = {0.0, std::numeric_limits<float>::max(), 0.1};
 
+// ops#1088: Onshape's PERCENTAGE, OFFSET and ENTITY, by index; values are only ever appended
+const char* PartialBoundTypes[] = {"Fraction", "Offset", "Reference", nullptr};
+
 Fillet::Fillet()
 {
     ADD_PROPERTY_TYPE(Radius, (1.0), "Fillet", App::Prop_None, "Fillet radius.");
@@ -142,6 +150,85 @@ Fillet::Fillet()
         "Off: only the picked edges; where a picked straight edge continues tangentially, the\n"
         "fillet runs straight on until it leaves the body, as Onshape's does."
     );
+    // ops#1088 (notes/partial-fillet-1088.md section 2): Onshape's partial fillet, one to one
+    ADD_PROPERTY_TYPE(
+        Partial,
+        (false),
+        "Partial",
+        App::Prop_None,
+        "Round only a stretch of the tangent chain (Onshape's partial fillet). Off: the whole chain,\n"
+        "and every other Partial property is ignored."
+    );
+    ADD_PROPERTY_TYPE(
+        PartialStart,
+        (nullptr),
+        "Partial",
+        App::Prop_None,
+        "The end of the chain that positions are measured from: a vertex of the base."
+    );
+    ADD_PROPERTY_TYPE(
+        PartialFirstType,
+        (0L),
+        "Partial",
+        App::Prop_None,
+        "How the first bound is given: a fraction of the chain's length, an offset from the start,\n"
+        "or a reference (a plane where it crosses the chain, a point by its foot on it)."
+    );
+    PartialFirstType.setEnums(PartialBoundTypes);
+    ADD_PROPERTY_TYPE(
+        PartialFirstFraction,
+        (0.5),
+        "Partial",
+        App::Prop_None,
+        "The first bound, as a fraction 0 to 1 of the chain's length from the start."
+    );
+    ADD_PROPERTY_TYPE(PartialFirstOffset, (0.0), "Partial", App::Prop_None, "The first bound, from the start.");
+    ADD_PROPERTY_TYPE(
+        PartialFirstReference,
+        (nullptr),
+        "Partial",
+        App::Prop_None,
+        "The first bound: a plane face or datum plane, or a vertex or datum point."
+    );
+    ADD_PROPERTY_TYPE(PartialSecond, (false), "Partial", App::Prop_None, "A second bound.");
+    ADD_PROPERTY_TYPE(
+        PartialSecondType,
+        (0L),
+        "Partial",
+        App::Prop_None,
+        "How the second bound is given; an offset is from the chain's far end."
+    );
+    PartialSecondType.setEnums(PartialBoundTypes);
+    ADD_PROPERTY_TYPE(
+        PartialSecondFraction,
+        (0.5),
+        "Partial",
+        App::Prop_None,
+        "The second bound, as a fraction 0 to 1 of the chain's length from the start."
+    );
+    ADD_PROPERTY_TYPE(
+        PartialSecondOffset,
+        (0.0),
+        "Partial",
+        App::Prop_None,
+        "The second bound, from the chain's far end."
+    );
+    ADD_PROPERTY_TYPE(
+        PartialSecondReference,
+        (nullptr),
+        "Partial",
+        App::Prop_None,
+        "The second bound: a plane face or datum plane, or a vertex or datum point."
+    );
+    ADD_PROPERTY_TYPE(
+        PartialOpposite,
+        (false),
+        "Partial",
+        App::Prop_None,
+        "Round from the first bound towards the chain's far end instead of its start\n"
+        "(Onshape's opposite direction)."
+    );
+    showPartial();
 }
 
 short Fillet::mustExecute() const
@@ -149,7 +236,48 @@ short Fillet::mustExecute() const
     if (Placement.isTouched() || Radius.isTouched() || TangentPropagation.isTouched()) {
         return 1;
     }
+    const App::Property* partial[] = {&Partial, &PartialStart, &PartialFirstType,
+                                      &PartialFirstFraction, &PartialFirstOffset,
+                                      &PartialFirstReference, &PartialSecond, &PartialSecondType,
+                                      &PartialSecondFraction, &PartialSecondOffset,
+                                      &PartialSecondReference, &PartialOpposite};
+    for (const App::Property* prop : partial) {
+        if (prop->isTouched()) {
+            return 1;
+        }
+    }
     return DressUp::mustExecute();
+}
+
+void Fillet::onChanged(const App::Property* prop)
+{
+    if (prop == &Partial || prop == &PartialSecond || prop == &PartialFirstType
+        || prop == &PartialSecondType) {
+        showPartial();
+    }
+    DressUp::onChanged(prop);
+}
+
+void Fillet::showPartial()
+{
+    const bool on = Partial.getValue();
+    const bool second = on && PartialSecond.getValue();
+    auto show = [](App::Property& prop, bool visible) {
+        prop.setStatus(App::Property::Hidden, !visible);
+    };
+    const long first = PartialFirstType.getValue();
+    const long other = PartialSecondType.getValue();
+    show(PartialStart, on);
+    show(PartialFirstType, on);
+    show(PartialFirstFraction, on && first == 0);
+    show(PartialFirstOffset, on && first == 1);
+    show(PartialFirstReference, on && first == 2);
+    show(PartialSecond, on);
+    show(PartialSecondType, second);
+    show(PartialSecondFraction, second && other == 0);
+    show(PartialSecondOffset, second && other == 1);
+    show(PartialSecondReference, second && other == 2);
+    show(PartialOpposite, on);
 }
 
 App::DocumentObjectExecReturn* Fillet::execute()
@@ -302,6 +430,20 @@ App::DocumentObjectExecReturn* Fillet::build()
     Part::TopoShape reapplyBase;
     std::vector<Part::TopoShape> reapplyEdges;
     const bool reapplying = dressUpReapplying(reapplyBase, reapplyEdges);
+    // ops#1088: a partial fillet's stops are its own; the routes below would round the whole
+    // chain (notes/partial-fillet-1088.md 3.1)
+    if (Partial.getValue()) {
+        if (reapplying) {
+            return new App::DocumentObjectExecReturn(
+                "Partial fillet: a pattern of a partial fillet is not built (version 1)"
+            );
+        }
+        if (runsAsStudioOwner(this) || StudioOwner.getValue()) {
+            return new App::DocumentObjectExecReturn(
+                "Partial fillet: a partial fillet over several parts is not built (version 1)"
+            );
+        }
+    }
     // FreeCAD-CH ops#654 P8a: a studio feature over several parts computes no shape of its own;
     // its steps read its parameters, and one whose part failed passes its base through (O2)
     if (!reapplying && runsAsStudioOwner(this)) {
@@ -324,6 +466,8 @@ App::DocumentObjectExecReturn* Fillet::build()
     catch (Base::Exception& e) {
         return new App::DocumentObjectExecReturn(e.what());
     }
+    // ops#1088: references are read in the body's coordinates, the base's are its own
+    const gp_Trsf toBase = baseShape.getShape().Location().Transformation().Inverted();
     baseShape.locate(TopLoc_Location());
 
     std::vector<Part::TopoShape> notC0;
@@ -353,6 +497,19 @@ App::DocumentObjectExecReturn* Fillet::build()
 
     if (!reapplying) {
         this->positionByBaseFeature();
+    }
+    if (Partial.getValue()) {
+        if (UseAllEdges.getValue()) {
+            return new App::DocumentObjectExecReturn(
+                "Partial fillet: 'Use all edges' rounds every edge, not a stretch of one chain"
+            );
+        }
+        if (!TangentPropagation.getValue()) {
+            return new App::DocumentObjectExecReturn(
+                "Partial fillet: tangent propagation off is not built (version 1)"
+            );
+        }
+        return buildPartial(baseShape, edges, radius, toBase);
     }
     try {
         TopoShape shape = makeTopoShape();
@@ -585,6 +742,202 @@ App::DocumentObjectExecReturn* Fillet::build()
     }
     catch (...) {
         return new App::DocumentObjectExecReturn(dressUpFailure("fillet", ""));
+    }
+}
+
+App::DocumentObjectExecReturn* Fillet::buildPartial(
+    Part::TopoShape& baseShape,
+    const std::vector<Part::TopoShape>& edges,
+    double radius,
+    const gp_Trsf& toBase
+)
+{
+    auto fail = [](const std::string& why) {
+        return new App::DocumentObjectExecReturn("Partial fillet: " + why);
+    };
+    // A link's element in the base's coordinates; empty where it can't be read
+    auto element = [&](const App::PropertyLinkSub& link, std::string& why) -> TopoDS_Shape {
+        App::DocumentObject* object = link.getValue();
+        if (!object) {
+            why = "not set";
+            return {};
+        }
+        const auto& subs = link.getSubValues();
+        if (subs.size() > 1) {
+            why = "more than one element";
+            return {};
+        }
+        const std::string sub = subs.empty() ? std::string() : subs.front();
+        if (sub.empty() && object->isDerivedFrom<App::Plane>()) {
+            // An origin plane: its placement in the body
+            const Base::Placement placement = static_cast<App::Plane*>(object)->Placement.getValue();
+            const Base::Vector3d at = placement.getPosition();
+            Base::Vector3d normal;
+            placement.getRotation().multVec(Base::Vector3d(0, 0, 1), normal);
+            const gp_Pln plane(gp_Pnt(at.x, at.y, at.z), gp_Dir(normal.x, normal.y, normal.z));
+            TopoDS_Shape face = BRepBuilderAPI_MakeFace(plane, -1, 1, -1, 1).Face();
+            return face.Moved(TopLoc_Location(toBase));
+        }
+        Part::TopoShape shape;
+        try {
+            shape = Part::Feature::getTopoShape(
+                object,
+                Part::ShapeOption::NeedSubElement | Part::ShapeOption::ResolveLink
+                    | Part::ShapeOption::Transform,
+                sub.empty() ? nullptr : sub.c_str()
+            );
+        }
+        catch (const Base::Exception&) {
+            shape = Part::TopoShape();
+        }
+        if (shape.isNull()) {
+            why = "its element " + sub + " is lost";
+            return {};
+        }
+        return shape.getShape().Moved(TopLoc_Location(toBase));
+    };
+    std::string why;
+    const TopoDS_Shape start = element(PartialStart, why);
+    if (start.IsNull()) {
+        return fail("the start (PartialStart) is " + why);
+    }
+    if (start.ShapeType() != TopAbs_VERTEX) {
+        return fail("the start (PartialStart) is not a vertex");
+    }
+    Part::FilletFallback::Partial partial;
+    partial.start = BRep_Tool::Pnt(TopoDS::Vertex(start));
+    partial.opposite = PartialOpposite.getValue();
+    partial.hasSecond = PartialSecond.getValue();
+    auto bound = [&](const App::PropertyEnumeration& type,
+                     const App::PropertyFloat& fraction,
+                     const App::PropertyDistance& offset,
+                     const App::PropertyLinkSub& reference,
+                     const char* which,
+                     Part::FilletFallback::PartialBound& out) -> std::string {
+        using Type = Part::FilletFallback::PartialBound::Type;
+        switch (type.getValue()) {
+            case 0:
+                out.type = Type::fraction;
+                out.value = fraction.getValue();
+                return {};
+            case 1:
+                out.type = Type::offset;
+                out.value = offset.getValue();
+                return {};
+            default:
+                break;
+        }
+        std::string lost;
+        TopoDS_Shape shape = element(reference, lost);
+        if (shape.IsNull()) {
+            return std::string("the ") + which + " reference is " + lost;
+        }
+        // A datum or a feature's element: one face, or one vertex
+        TopTools_IndexedMapOfShape faces;
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+        if (faces.Extent() == 1) {
+            BRepAdaptor_Surface surface(TopoDS::Face(faces(1)));
+            if (surface.GetType() != GeomAbs_Plane) {
+                return std::string("the ") + which + " reference is a face that is not a plane";
+            }
+            out.type = Type::plane;
+            out.point = surface.Plane().Location();
+            out.normal = surface.Plane().Axis().Direction();
+            return {};
+        }
+        if (faces.Extent() == 0 && vertices.Extent() == 1) {
+            out.type = Type::point;
+            out.point = BRep_Tool::Pnt(TopoDS::Vertex(vertices(1)));
+            return {};
+        }
+        return std::string("the ") + which + " reference is neither a plane nor a point";
+    };
+    if (const std::string wrong = bound(
+            PartialFirstType,
+            PartialFirstFraction,
+            PartialFirstOffset,
+            PartialFirstReference,
+            "first",
+            partial.first
+        );
+        !wrong.empty()) {
+        return fail(wrong);
+    }
+    if (partial.hasSecond) {
+        if (const std::string wrong = bound(
+                PartialSecondType,
+                PartialSecondFraction,
+                PartialSecondOffset,
+                PartialSecondReference,
+                "second",
+                partial.second
+            );
+            !wrong.empty()) {
+            return fail(wrong);
+        }
+    }
+    try {
+        Part::FilletFallback::Recorder recorder;
+        const ChainOrder order(getBaseObject(/*silent=*/true));
+        Part::FilletFallback::takeNamingOrder();
+        TopoShape shape = makeTopoShape();
+        std::vector<Part::FilletFallback::StopFace> stops;
+        std::string refused;
+        if (!Part::FilletFallback::buildPartial(
+                shape,
+                baseShape,
+                edges,
+                radius,
+                partial,
+                Part::OpCodes::Fillet,
+                &stops,
+                &refused
+            )) {
+            return fail(refused);
+        }
+        if (stops.empty() && !refused.empty()) {
+            // Nothing rounded, as Onshape (RB181): the base, with the warning
+            this->rawShape = baseShape;
+            this->Shape.setValue(getSolid(baseShape));
+            if (auto doc = getDocument()) {
+                doc->setWarning(this, "Partial fillet: " + refused);
+            }
+            return App::DocumentObject::StdReturn;
+        }
+        if (!Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
+            return fail("the result is invalid");
+        }
+        this->rawShape = shape;
+        shape = refineShapeIfActive(shape);
+        // The stop faces once more, after the refine: one merged into a face beside it would be
+        // silent (notes/partial-fillet-1088.md 3.4)
+        if (const std::string wrong
+            = Part::FilletFallback::checkStopFaces(shape.getShape(), stops);
+            !wrong.empty()) {
+            return fail(wrong + " after the refine");
+        }
+        if (!isSingleSolidRuleSatisfied(shape.getShape())) {
+            return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
+                "Exception",
+                "Result has multiple solids: enable 'Allow Compound' in the active body."
+            ));
+        }
+        this->Shape.setValue(getSolid(shape));
+        if (const std::string note = Part::FilletFallback::takeNamingOrder(); !note.empty()) {
+            if (auto doc = getDocument()) {
+                doc->setWarning(this, note);
+            }
+        }
+        return App::DocumentObject::StdReturn;
+    }
+    catch (const Base::Exception& e) {
+        return fail(e.what());
+    }
+    catch (const Standard_Failure& e) {
+        const char* what = e.GetMessageString();
+        return fail(std::string("OCCT: ") + (what ? what : ""));
     }
 }
 

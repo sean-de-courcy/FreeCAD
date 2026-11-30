@@ -96,6 +96,18 @@ private:
 /// The width rule set on this thread (ChamferWidthScope): the narrowest angle outside any scope
 PartExport const ChamferWidth& chamferWidth();
 
+/** ops#1088 (notes/partial-fillet-1088.md section 3): where a partial fillet's round stops part-way
+ * along a selected edge. The round ends flat in the plane; the tool keeps the side opposite to the
+ * normal, which points away from the stretch rounded
+ */
+struct EdgeStop
+{
+    /// The index of the edge in the edges passed to construct()
+    std::size_t edge = 0;
+    gp_Pnt point;
+    gp_Dir normal;
+};
+
 /// What the caller asked for, as passed to makeElementFillet / makeElementChamfer
 struct Request
 {
@@ -157,7 +169,101 @@ struct Request
     /// Where such a chamfer takes its width (WidthAt; ChamferWidth::points for atPoint)
     WidthAt widthAt = WidthAt::narrowest;
     std::vector<gp_Pnt> widthPoints;
+    /// A partial fillet's stops (ops#1088; buildPartial()). Not empty: only the plain construction
+    /// runs, a stop ends a straight edge between two planes only, and anything else refuses
+    std::vector<EdgeStop> stops;
 };
+
+/// ops#1088: one bound of a partial fillet, as Onshape's PERCENTAGE, OFFSET and ENTITY
+struct PartialBound
+{
+    enum class Type
+    {
+        fraction,
+        offset,
+        plane,
+        point
+    };
+    Type type = Type::fraction;
+    /// fraction: of the chain's length; offset: a length (the second bound's from the far end)
+    double value = 0.0;
+    /// plane, point: in the base shape's coordinates
+    gp_Pnt point;
+    gp_Dir normal;
+};
+
+/// ops#1088: a partial fillet (Onshape's isPartial), positions along the tangent chain of the picks
+struct Partial
+{
+    /// The end of the chain that positions are measured from (PartDesign's PartialStart)
+    gp_Pnt start;
+    PartialBound first;
+    bool hasSecond = false;
+    PartialBound second;
+    /// Onshape's partialOppositeParameter
+    bool opposite = false;
+};
+
+/// A stretch of the chain the round covers, and which bound made each end (0: the chain's end)
+struct PartialStretch
+{
+    double from = 0.0;
+    double to = 0.0;
+    int fromBound = 0;
+    int toBound = 0;
+};
+
+/** Onshape's rule for the stretches (notes/partial-fillet-1088.md section 1), positions from the
+ * chain's start: off, [0, s1]; [s2, s1] for s2 < s1; [0, s1] and [s2, L] for s2 > s1. Opposite, [s1,
+ * L]; [s1, s2]; [s1, L] and [0, s2]. Stretches of no length (within tolerance) are left out.
+ */
+PartExport std::vector<PartialStretch> partialStretches(
+    double length,
+    double s1,
+    const double* s2,
+    bool opposite,
+    double tolerance
+);
+
+/// What buildPartial() left at a stop: the face in its plane through the point, of that area
+struct StopFace
+{
+    gp_Pnt point;
+    gp_Dir normal;
+    double area = 0.0;
+    /// 1 or 2: the bound that made it
+    int bound = 0;
+};
+
+/** ops#1088: a partial fillet (notes/partial-fillet-1088.md), by the exact construction only, never
+ * OCCT's maker, which cannot stop part-way along an edge. The chain is OCCT's contour of the picks
+ * (one, open), ordered from partial.start; the bounds give its stretches (partialStretches()), each
+ * edge wholly inside is rounded, and an edge partly inside ends at its stop in a flat face. Version
+ * 1 refuses two stretches on one edge, a closed chain, and a stop on anything but a straight edge
+ * between two planes, each with its reason.
+ *
+ * With one bound whose stretch has no length, Onshape builds and rounds nothing (RB181): true,
+ * result the base, no stops, and reason the warning to show.
+ *
+ * @param stops If not null, receives each stop's face as checked (checkStopFaces())
+ * @return Whether it was built; reason receives why not
+ */
+PartExport bool buildPartial(
+    TopoShape& result,
+    const TopoShape& base,
+    const std::vector<TopoShape>& edges,
+    double radius,
+    const Partial& partial,
+    const char* op,
+    std::vector<StopFace>* stops,
+    std::string* reason
+);
+
+/** Empty where the result has, at each stop, exactly one face in the stop's plane through its
+ * point, of the stop's area (to 1e-6), and no other face in that plane sharing an edge with it
+ * (a refine would merge them: oracle question 12). Else what is wrong.
+ */
+PartExport std::string checkStopFaces(const TopoDS_Shape& result, const std::vector<StopFace>& stops);
 
 /// Each face's largest tolerance, with its edges and vertices: Request::faceTolerances
 PartExport TopTools_DataMapOfShapeReal faceTolerances(const TopoDS_Shape& shape);

@@ -25,6 +25,11 @@
 
 #pragma once
 
+#include <vector>
+
+#include <gp_Trsf.hxx>
+
+#include <App/PropertyLinks.h>
 #include <App/PropertyStandard.h>
 #include <App/PropertyUnits.h>
 #include "FeatureDressUp.h"
@@ -43,6 +48,21 @@ public:
     App::PropertyBool UseAllEdges;
     /// Onshape's "Tangent propagation": off fillets only the picked edges (ops#655)
     App::PropertyBool TangentPropagation;
+    /// ops#1088: Onshape's partial fillet (notes/partial-fillet-1088.md section 2); off, a full
+    /// fillet and every Partial property ignored
+    App::PropertyBool Partial;
+    /// The end of the chain positions are measured from: a vertex of the base
+    App::PropertyLinkSub PartialStart;
+    App::PropertyEnumeration PartialFirstType;
+    App::PropertyFloat PartialFirstFraction;
+    App::PropertyDistance PartialFirstOffset;
+    App::PropertyLinkSub PartialFirstReference;
+    App::PropertyBool PartialSecond;
+    App::PropertyEnumeration PartialSecondType;
+    App::PropertyFloat PartialSecondFraction;
+    App::PropertyDistance PartialSecondOffset;
+    App::PropertyLinkSub PartialSecondReference;
+    App::PropertyBool PartialOpposite;
 
     /** @name methods override feature */
     //@{
@@ -60,6 +80,18 @@ protected:
     void Restore(Base::XMLReader& reader) override;
     /// The dress-up itself; execute() adds the partial failure over several parts (ops#701)
     App::DocumentObjectExecReturn* build();
+    void onChanged(const App::Property* prop) override;
+
+private:
+    /// ops#1088: the partial fillet, by the exact construction only
+    App::DocumentObjectExecReturn* buildPartial(
+        Part::TopoShape& baseShape,
+        const std::vector<Part::TopoShape>& edges,
+        double radius,
+        const gp_Trsf& toBase
+    );
+    /// Which Partial properties show, for Partial and the bounds' types
+    void showPartial();
     void handleChangedPropertyType(
         Base::XMLReader& reader,
         const char* TypeName,
