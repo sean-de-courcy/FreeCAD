@@ -9046,10 +9046,41 @@ class NotchEndFilletTest(unittest.TestCase):
             )
         )
 
-    def channel(self, cx, h, a, vee=False, seamLow=False, nurbs=False):
+    def channel(self, cx, h, a, vee=False, seamLow=False, nurbs=False, trimmed=False):
         rim = self.profile(cx, 15, h, 12, vee).extrude(V(0, 7, 0))
         rad = math.radians(a)
-        groove = self.profile(cx, 15, h, 40, vee, seamLow).extrude(V(0, -14 * math.cos(rad), 14 * math.sin(rad)))
+        along = V(0, -14 * math.cos(rad), 14 * math.sin(rad))
+        groove = self.profile(cx, 15, h, 40, vee, seamLow).extrude(along)
+        if trimmed:
+            # ops#1045 (NS88 Labyrinth Mini #26): the groove's round face on an extrusion of its arc
+            # trimmed at the floor, which stops short of the strip's far end (no flare); the same
+            # solid as the whole arc's (GrooveFlareFilletTest.tools' way)
+            xs = math.sqrt(self.RC**2 - h * h)
+            circle = Part.Circle(V(cx, 15, 4 + h), V(0, -1, 0), self.RC)
+            circle.XAxis = V(0, 0, 1)
+            start = math.acos(-h / self.RC)
+            arc = Part.ArcOfCircle(circle, start, 2 * math.pi - start)
+            left, right = V(cx - xs, 15, 4), V(cx + xs, 15, 4)
+            face = Part.Face(
+                Part.Wire(
+                    [
+                        arc.toShape(),
+                        Part.makeLine(right, V(right.x, 15, 40)),
+                        Part.makeLine(V(right.x, 15, 40), V(left.x, 15, 40)),
+                        Part.makeLine(V(left.x, 15, 40), left),
+                    ]
+                )
+            )
+            groove = face.extrude(along)
+            round_ = [g for g in groove.Faces if g.Surface.TypeId == "Part::GeomSurfaceOfExtrusion"]
+            self.assertEqual(len(round_), 1)
+            faces = [
+                Part.Face(Part.SurfaceOfExtrusion(arc, along), g.OuterWire) if g.isSame(round_[0]) else g
+                for g in groove.Faces
+            ]
+            groove = Part.Solid(Part.Shell(faces))
+            groove.fix(1e-7, 1e-7, 1e-7)
+            self.assertTrue(groove.isValid())
         if nurbs:
             # the groove a B-spline surface, bounded (as a document's swept channel can be)
             groove = groove.toNurbs()
@@ -9106,9 +9137,9 @@ class NotchEndFilletTest(unittest.TestCase):
                 total += gauss_legendre(over, a0 + (a1 - a0) * g0, a0 + (a1 - a0) * g1)
         return total
 
-    def case(self, centres, h, a, vee=False, mirrored=False):
+    def case(self, centres, h, a, vee=False, mirrored=False, trimmed=False):
         """The base, its edge, the expected solid and the box it is compared in, and the volume added"""
-        tools = [self.channel(cx, h, a, vee) for cx in centres]
+        tools = [self.channel(cx, h, a, vee, trimmed=trimmed) for cx in centres]
         tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:])
         step = self.step()
         lo = -1.0 if len(centres) == 1 else centres[0]
@@ -9120,6 +9151,12 @@ class NotchEndFilletTest(unittest.TestCase):
         reach = math.sqrt(self.RC * self.RC - h * h)
         x0 = 0.0 if len(centres) == 1 else centres[0] + reach
         x1 = centres[-1] - reach
+        if trimmed:
+            # The trimmed groove differs from the whole arc's only in the air in front of the wall,
+            # which the base has either way: the rule's tool is the groove's circle up to the flat
+            # side's plane (notchEnd's sheet), the whole arc's
+            untrimmed = [self.channel(cx, h, a, vee) for cx in centres]
+            tool = untrimmed[0] if len(untrimmed) == 1 else untrimmed[0].fuse(untrimmed[1:])
         expected = step.makeFillet(self.r, [self.edge(step, 0.0, 40.0)]).cut(tool)
         # only between the channels' middles (from the block's end with one): the expected solid is
         # rounded past them too
@@ -9127,9 +9164,9 @@ class NotchEndFilletTest(unittest.TestCase):
         added = (1 - math.pi / 4) * self.r**2 * length + len(centres) * self.past(h, a)
         return base, self.edge(base, x0, x1), expected.common(box), box, added
 
-    def check(self, centres, h, a, mirrored=False, rc=3.0, roundEdges=None):
+    def check(self, centres, h, a, mirrored=False, rc=3.0, roundEdges=None, trimmed=False):
         self.RC = rc
-        base, edge, want, box, added = self.case(centres, h, a, mirrored=mirrored)
+        base, edge, want, box, added = self.case(centres, h, a, mirrored=mirrored, trimmed=trimmed)
         got = base.makeFillet(self.r, [edge])
         self.assertTrue(got.isValid())
         self.assertEqual(len(got.Solids), 1)
@@ -9157,6 +9194,14 @@ class NotchEndFilletTest(unittest.TestCase):
         for h, a, rc in ((0.25, 30.0, 3.0), (1.0, 30.0, 3.0), (0.25, 60.0, 3.0), (0.25, 30.0, 1.8)):
             with self.subTest(h=h, a=a, rc=rc):
                 self.check([20.0], h, a, rc=rc, roundEdges=5)
+
+    def testRoundEndsAtAGrooveTrimmedAtTheFloor(self):
+        # ops#1045 (NS88 Labyrinth Mini #26, rd1045's D1): the groove's arc trimmed at the floor, no
+        # flare; the strip's far end lies past the trim (by no more than a quarter of the round's
+        # extent along the circle). Onshape: fillet(step) - tool (NE1)
+        for h, a in ((0.25, 30.0), (0.0625, 30.0), (0.25, 45.0)):
+            with self.subTest(h=h, a=a):
+                self.check([20.0], h, a, roundEdges=5, trimmed=True)
 
     def testRoundEndsAtAChannelAcrossTheFloor(self):
         # The strip on the edge's other face

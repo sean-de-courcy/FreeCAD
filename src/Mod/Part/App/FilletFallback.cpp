@@ -2658,6 +2658,10 @@ struct VertexEnd
         double at = 0.0;
         bool keepBelow = true;  // the face lies below the bound in its parameter
         TopoDS_Vertex vertex;   // the edge's end
+        /// The end face's surface on its profile curve's untrimmed basis, where the bound lies past
+        /// the curve's trim (an extrusion of an arc trimmed at the floor, ops#1045); null: its own.
+        /// The same parameters: the sheet is made on it and its faces go back onto the face's own
+        Handle(Geom_Surface) basis;
     };
     std::optional<SurfaceBound> bound;
     /// FreeEnd with surfaceEnd, at an opening through the wall that stops at the wall's plane
@@ -3869,10 +3873,10 @@ std::optional<VertexEnd> notchEnd(
     v1 = Precision::IsInfinite(v1) ? fv1 + reach : v1;
     const gp_Pnt local = top.Transformed(location.Inverted().Transformation());
     const double closeEnough = std::max(1e-6, BRep_Tool::Tolerance(tip));
-    // With a flare (ops#1157, the Y kind): a groove whose profile curve is trimmed short of P (an
-    // extrusion of a trimmed curve, the studio's trimmed at the floor) is projected on with the
-    // curve's untrimmed basis, which keeps its parameters; G's own surface carries the sheet past
-    // its trim (its faces there are valid), so the cap still merges into G
+    // A groove whose profile curve is trimmed short of P (an extrusion of a trimmed curve, the
+    // studios' trimmed at the floor: ops#1157 with a flare, ops#1045 without) is projected on with
+    // the curve's untrimmed basis, which keeps its parameters; the sheet is made on that basis and
+    // its faces go back onto G's own surface (a reseat), so the cap still merges into G
     Handle(Geom_Surface) projected = surface;
     double pb[4] = {u0, u1, v0, v1};  // the bounds projected on within
     double pu = 0.0;
@@ -3889,7 +3893,7 @@ std::optional<VertexEnd> notchEnd(
                 basis = rectangle->BasisSurface();
             }
             auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(basis);
-            if (!flare || extrusion.IsNull()) {
+            if (extrusion.IsNull()) {
                 return std::nullopt;
             }
             Handle(Geom_Curve) profile = extrusion->BasisCurve();
@@ -4022,6 +4026,9 @@ std::optional<VertexEnd> notchEnd(
     end.trims = {{point, normal}};
     end.surfaceEnd = endFace;
     if (!flare) {
+        if (projected != surface) {
+            bound->basis = projected;
+        }
         end.bound = bound;
         return end;
     }
@@ -7578,6 +7585,11 @@ TopoDS_Face boundedSheet(
     if (hi - lo <= linearTolerance) {
         refuse("an end face's surface up to its line in the plane past a strip is empty");
     }
+    // Past a trimmed profile curve (ops#1045): on its untrimmed basis, the same parameters (the
+    // own surface's bounds stop at the trim; the bound lies past it)
+    if (!bound.basis.IsNull()) {
+        surface = bound.basis;
+    }
     BRepBuilderAPI_MakeFace make(surface, u0, u1, v0, v1, Precision::Confusion());
     if (!make.IsDone()) {
         refuse("an end face's surface up to its line in the plane past a strip can't be made a face");
@@ -7799,6 +7811,11 @@ double trimBySurface(
         tool.surfaceEnds.push_back(endFace);
         if (!extend) {
             tool.capSurfaces.emplace_back(surface, location);
+        }
+        if (bound && !bound->basis.IsNull()) {
+            // The cap on the untrimmed basis goes back onto G's own surface (as outlineEnd's)
+            TopLoc_Location own;
+            tool.reseats.push_back({bound->basis, BRep_Tool::Surface(endFace, own), location, true});
         }
         return removed;
     }
