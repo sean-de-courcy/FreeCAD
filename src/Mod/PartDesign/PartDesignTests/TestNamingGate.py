@@ -79,9 +79,17 @@ def currentRevision():
         App.closeDocument(doc.Name)
 
 
+def agedRevision():
+    """The revision these tests age a file to: the previous one, or below the rename floor when
+    that is at or above it (ops#1188: a file at the floor or above follows its names, so a
+    migration needs a file below it)."""
+    return min(currentRevision() - 1, App.getNamingRenameFloor() - 1)
+
+
 def ageStamps(xml):
-    """The document's XML with every shape stamped with the previous naming revision."""
-    previous = currentRevision() - 1
+    """The document's XML with every shape stamped with a naming revision that takes the
+    migration (agedRevision())."""
+    previous = agedRevision()
 
     def age(match):
         return re.sub(r"\.F[0-9]+", ".F%d" % previous, match.group(0))
@@ -263,7 +271,7 @@ class TestNamingGate(NamingGateTestBase):
 
     def agedVersion(self, doc):
         version = doc.getObject("Pad1").getCorrectElementMapVersion()
-        return re.sub(r"\.F[0-9]+", ".F%d" % (currentRevision() - 1), version)
+        return re.sub(r"\.F[0-9]+", ".F%d" % agedRevision(), version)
 
     def movedNameWithoutMigration(self, config):
         """Control: the same file with its stamps current. Solver off, the reference follows the

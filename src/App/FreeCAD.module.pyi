@@ -471,6 +471,13 @@ def getForkRelease(doc: Document | None = None, /) -> int:
     """
     ...
 
+def getNamingRenameFloor() -> int:
+    """The rename floor (ops#1188): a solver document saved at this naming revision or above,
+    below the build's, follows its references by name; one below it takes the naming migration.
+    Under the rehearsal test aid it is the build's reported revision.
+    """
+    ...
+
 def getNewerFormat(doc: Document, /) -> str:
     """What makes `doc` newer than this build (ops#323): the console error's text, naming the
     file's fork release and each marker above this build's (`ForkRelease`, `NamingFormat`,

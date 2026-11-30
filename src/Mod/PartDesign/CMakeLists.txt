@@ -129,6 +129,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestUpToNextRule.py
     PartDesignTests/TestProfileRegions.py
     PartDesignTests/TestProfileJoin.py
+    PartDesignTests/TestNamingJoinMigration.py
     PartDesignTests/TestDerived.py
     PartDesignTests/TestSolidOps.py
     PartDesignTests/TestStudioList.py
@@ -226,6 +227,9 @@ set(PartDesign_TestFixtures
     PartDesignTests/Fixtures/BetaMapless.FCStd
     PartDesignTests/Fixtures/BetaIndexToldGroups.FCStd
     PartDesignTests/Fixtures/BetaPlateABC.FCStd
+    PartDesignTests/Fixtures/JoinRev23.FCStd
+    PartDesignTests/Fixtures/JoinRev23Producer.FCStd
+    PartDesignTests/Fixtures/JoinRev23Consumer.FCStd
 )
 
 # The naming scenarios (TestNamingScenarios; the model helpers are shared with TestNamingDump)

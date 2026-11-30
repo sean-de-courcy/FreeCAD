@@ -44,6 +44,7 @@ from PartDesignTests.TestNamingGate import (
     RUN_CONFIGS,
     NamingGateTestBase,
     ageStamps,
+    agedRevision,
     currentRevision,
     readFile,
     stamps,
@@ -227,7 +228,7 @@ class ConsumerPassTestBase(NamingGateTestBase):
         pathA, pathB, faceC, faceD = self.twoFiles(config)
         self.editFiles(pathA, pathB, faceC, faceD)
         self.openAlone(pathA)
-        aged = ".F%d" % (currentRevision() - 1)
+        aged = ".F%d" % agedRevision()
         self.assertNotIn(aged, "".join(stamps(pathA)), "the setup: A migrated")
 
         # Act
@@ -513,7 +514,7 @@ class ConsumerPassTestBase(NamingGateTestBase):
         b.save()
         App.closeDocument(b.Name)
         App.closeDocument(a.Name)
-        self.assertEqual(namingRevision(pathB), currentRevision() - 1)
+        self.assertEqual(namingRevision(pathB), agedRevision())
         self.openAlone(pathA)
 
         # Act

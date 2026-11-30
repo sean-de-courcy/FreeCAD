@@ -68,6 +68,8 @@ struct MigrationCounts
     int kept = 0;
     int moved = 0;
     int broken = 0;
+    int followed = 0;
+    int followedBroken = 0;
 };
 // By the owner document's name: a document may be closed before the counts are reported.
 std::map<std::string, MigrationCounts> migrationCounts;
@@ -533,6 +535,12 @@ void countReferenceMigration(const DocumentObject* owner, MigrationOutcome outco
         case MigrationOutcome::Broken:
             ++counts.broken;
             break;
+        case MigrationOutcome::Followed:
+            ++counts.followed;
+            break;
+        case MigrationOutcome::FollowedBroken:
+            ++counts.followedBroken;
+            break;
     }
 }
 
@@ -542,6 +550,17 @@ void reportReferenceMigration()
     auto counts = std::move(migrationCounts);
     migrationCounts.clear();
     for (const auto& [name, count] : counts) {
+        if (count.followed + count.followedBroken > 0) {
+            FC_WARN(
+                "Document '" << name << "': " << count.followed + count.followedBroken
+                             << " element references solved again after a naming change: "
+                             << count.followed << " followed by name, " << count.followedBroken
+                             << " broken (their features name them)"
+            );
+        }
+        if (count.kept + count.moved + count.broken == 0) {
+            continue;
+        }
         FC_WARN(
             "Document '" << name << "': " << count.kept + count.moved + count.broken
                          << " element references re-derived from their geometry after a "
@@ -1689,7 +1708,8 @@ bool fingerprintsAgree(const Data::ElementFingerprint& saved,
 bool solveElementReferences(DocumentObject* feature,
                             const std::vector<PropertyLinkBase*>& props,
                             bool reverse,
-                            bool notify)
+                            bool notify,
+                            bool crossing)
 {
     auto geo = freecad_cast<GeoFeature*>(feature);
     if (!geo || !feature->isAttachedToDocument()) {
@@ -1711,6 +1731,7 @@ bool solveElementReferences(DocumentObject* feature,
     batch.feature = feature;
     batch.reverse = reverse;
     batch.notify = notify;
+    batch.crossing = crossing && !reverse;
     std::optional<SolverSiteTimer> pass1Timer(std::in_place, SolverSite::Pass1);
     for (auto prop : props) {
         try {
@@ -2270,6 +2291,12 @@ bool solveElementReferences(DocumentObject* feature,
             item.oldName = entry.oldName.empty() ? entry.exactName : entry.oldName;
             item.oldIndex = entry.oldIndex;
             item.target = targetName;
+            if (batch.crossing) {
+                countReferenceMigration(entry.owner,
+                                        item.status == ReferenceReport::Status::Broken
+                                            ? MigrationOutcome::FollowedBroken
+                                            : MigrationOutcome::Followed);
+            }
             reports[entry.prop].push_back(std::move(item));
         };
 
@@ -2826,6 +2853,15 @@ bool solveElementReferences(DocumentObject* feature,
         // Nothing is guessed against a failed feature passing its input through (N2's N10), nor
         // under rule PT's veto (PT3, ops#549: tier 3 and XP picks stand only by PT1)
         input.targetFailed = feature->isError() || ownerPassThrough;
+        // Across a local naming step (ops#1188) a bump may have removed an unchanged element's
+        // name (24's bottom cap), and then only its place speaks: after an edit that is decision
+        // 217's slide, so geometry alone takes nothing. Another document's edits aren't seen.
+        if (batch.crossing) {
+            const auto* ownerObj = entries.empty() ? nullptr : entries.front()->owner;
+            input.geometryNeedsName = featureEdited()
+                || (ownerObj && ownerObj->getDocument() != feature->getDocument());
+            input.localStepOnly = !input.geometryNeedsName;
+        }
         input.fingerprintOf = fingerprintOf;
         input.hintOf = hintOf;
         // The solver's only topology: the faces an edge bounds, for the continuation.
@@ -3331,6 +3367,23 @@ bool solveElementReferences(DocumentObject* feature,
                 );
             }
             report(entry, std::move(item));
+        }
+    }
+
+    // Picks of the pieces a local naming step joined (ops#1188, case 4: R1 and R2 of one rim)
+    // resolve to the join each: a dress-up keeps it once, as Onshape has one edge there
+    if (batch.crossing) {
+        for (auto& [prop, list] : resolutions) {
+            if (!prop || !prop->isDerivedFrom<PropertyLinkSub>()) {
+                continue;
+            }
+            std::set<std::string> seen;
+            for (auto& resolution : list) {
+                if (resolution.status == SolverResolution::Status::Resolved
+                    && !seen.insert(resolution.sub).second) {
+                    resolution.status = SolverResolution::Status::Removed;
+                }
+            }
         }
     }
 

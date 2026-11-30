@@ -7098,7 +7098,17 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             state.listed = rejoins;
             state.rejoined = true;
             state.geometryEvidence = "joined again on one curve";
-            if (guessing) {
+            // Across a local naming step with no edit (ops#1188), the join is the build's own when
+            // the old element's centre still lies on it: Onshape has only the joined element
+            const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+            const bool buildsJoin = input.localStepOnly && saved && saved->center && input.holdsPoint
+                && input.holdsPoint(pool.elements[rejoins.front()].index,
+                                    *saved->center,
+                                    (saved->size ? std::sqrt(*saved->size) / 4.0 : 0.0) + eps);
+            if (buildsJoin) {
+                state.geometryEvidence = "joined on one curve by a naming change";
+            }
+            else if (guessing) {
                 state.guessKind = "rejoin";
                 state.guessRole = "rejoin";
             }
@@ -7694,7 +7704,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 sameSource = sameSource && standing == 1;
             }
             bool evidenced = k >= 0
-                && (state.geometric || sameSource
+                && (state.geometric || sameSource || state.rejoined
                     || (state.indexed && state.fromIndex.count(k) > 0)
                     || (derivedPartner
                             ? state.geometryTier == 3
@@ -7709,6 +7719,18 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                                 || related(n));
                                     }
                                 )));
+            // Across a local naming step with no edit (ops#1188), a bump may have changed an
+            // unchanged element's name (24's bottom cap, 26's rim edge), and then only its place
+            // speaks: a partner where the element was is evidence, as for the place migration
+            // (the review of ops#1188 round 1, T2)
+            if (!evidenced && k >= 0 && input.localStepOnly && state.saved && !sibling
+                && atSamePlace(*state.saved,
+                               fingerprintOf(state.pool->elements[k]),
+                               input.diagonal,
+                               input.tolerances,
+                               input.continuationDistance)) {
+                evidenced = true;
+            }
             // A partner that tier 1 alone found must not contradict the saved geometry (ops#87:
             // a thread's B-spline edge resolved to a circle with which it shares sources). The
             // geometric tiers, the IDX source and pieces checked or need no check.
@@ -7722,7 +7744,25 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         && now.kind == state.saved->kind)
                     : !intrinsicAgrees(*state.saved, now, input.tolerances);
             }
-            if (status == MatchStatus::Resolved && sibling) {
+            if (status == MatchStatus::Resolved && input.geometryNeedsName && state.geometric && k >= 0
+                && !sibling) {
+                state.outcome.evidence = state.pool->elements[k].index
+                    + " sits where it was, but only its geometry gives it after a naming change "
+                      "and an edit";
+                listCandidates(state, state.listed, "place");
+            }
+            else if (status == MatchStatus::Resolved && input.localStepOnly && k >= 0 && state.saved
+                     && !state.rejoined && state.expanded.empty() && !sibling
+                     && !atSamePlace(*state.saved,
+                                     fingerprintOf(state.pool->elements[k]),
+                                     input.diagonal,
+                                     input.tolerances,
+                                     input.continuationDistance)) {
+                state.outcome.evidence = state.pool->elements[k].index
+                    + " is not where the element was, and only a naming change came between";
+                listCandidates(state, state.listed);
+            }
+            else if (status == MatchStatus::Resolved && sibling) {
                 state.outcome.evidence = "pattern sibling";
                 listCandidates(state, state.listed, state.geometric ? "geometric" : nullptr);
             }

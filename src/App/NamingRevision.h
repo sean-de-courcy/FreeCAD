@@ -2,12 +2,15 @@
 
 #pragma once
 
+#include <string>
+
 #include "FCGlobal.h"
 
 namespace App
 {
 
 class Document;
+class DocumentObject;
 
 /** The naming revision of a document's references (ops#116).
  *
@@ -24,6 +27,23 @@ class Document;
 /// This build's naming revision, raised by the rehearsal test aid
 /// FREECAD_TEST_NAMING_REVISION_OFFSET (Document.cpp).
 AppExport int forkNamingRevision();
+
+/// The rename floor (ops#1188, Document.cpp): a solver document saved at it or above follows its
+/// references by name after a bump; raised with forkNamingRevision() by the rehearsal test aid.
+AppExport int forkNamingRenameFloor();
+
+/// Whether the element map version \a saved differs from this build's \a correct only in a fork
+/// revision `.F<n>` at the rename floor or above and below the build's (ops#1188).
+AppExport bool isLocalNamingStep(const std::string& saved, const std::string& correct);
+
+/// Whether \a doc's references into a producer of another document, current there, follow their
+/// names (ops#1188): \a doc's revision is at the rename floor or above.
+bool followsNamesAcrossRevisions(const Document* doc);
+
+/// PropertyLinkBase::updateElementReferences(\a feature, true) after a local naming step
+/// (isLocalNamingStep(), ops#1188): the references of solver documents are solved forward, by
+/// name, with the edit veto; the others in reverse. Defined in PropertyLinks.cpp.
+AppExport void updateElementReferencesAcrossLocalStep(DocumentObject* feature);
 
 /// The revision \a doc's references were last resolved under: the file's when it was opened, the
 /// one its last save wrote, or this build's for a new document.
