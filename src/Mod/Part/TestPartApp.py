@@ -89,6 +89,7 @@ from parttests.FilletFallbackTest import (
     KinkedContourTest,
     LostStepTest,
     NotchEndFilletTest,  # ops#962
+    FootEllipseNotchEndTest,  # ops#1045 B
     OpeningEndFilletTest,  # ops#1157
     GrooveFlareFilletTest,  # ops#1157
     FlareRollOnFilletTest,  # ops#1040 E2
