@@ -601,6 +601,41 @@ class TestFilletPartial(unittest.TestCase):
         self.assertEqual(sorted(after[42]), sorted(before[18]))
         self.assertFalse(set(before[42]) & set(before[18]))
 
+    def testStopNameListsStaySets(self):
+        """The stops' edges and vertices list the renamed faces; each list stays a set in
+        finish()'s order, sorted by the bytes of the expansions (ops#19), with the document's
+        InternNames off and on. Tier F's V2si oracle found the PFS1 face left where its old name
+        sorted (ff1088 3): the name then can't be masked and differs between the two settings."""
+        from PartDesignTests.Scenarios.harness import Masker
+
+        for interned in (False, True):
+            with self.subTest(interned=interned):
+                if interned:  # a document of its own
+                    App.closeDocument(self.doc.Name)
+                    self.doc = models.newDocument("PartDesignTestFilletPartialInterned")
+                    self.body = models.body(self.doc)
+                self.doc.InternNames = interned
+                pad = self.block()
+                fillet = self.partial(
+                    pad,
+                    [self.topEdge(pad.Shape)],
+                    V(0, 0, 10),
+                    PartialFirstFraction=0.7,
+                    PartialSecond=True,
+                    PartialSecondFraction=0.3,
+                )
+                self.assertBuilt(fillet)
+                shape = fillet.Shape
+                flagged = 0
+                for kind, items in (("Edge", shape.Edges), ("Vertex", shape.Vertexes)):
+                    for i in range(len(items)):
+                        name = App.expandMappedName(
+                            shape.getElementMappedName("%s%d" % (kind, i + 1))
+                        )
+                        self.assertIsNone(Masker.unsortedList(name), (kind, i + 1, name))
+                        flagged += "PFS" in name
+                self.assertGreater(flagged, 0)
+
     def testStopBesideAConsumedFaceFails(self):
         """The top exactly R wide (or the front exactly R high): the round cuts that face in two,
         one piece beyond each stop, and the pieces are named by the ends they keep, not by the

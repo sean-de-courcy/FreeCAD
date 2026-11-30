@@ -165,6 +165,7 @@
 #include "FilletFallback.h"
 #include "KernelBudget.h"
 #include "MassProperties.h"
+#include "NameSetOrder.h"
 #include "RollingBallBlend.h"
 #include "TopoShapeMapper.h"
 
@@ -25962,11 +25963,19 @@ bool buildPartial(
                         }
                         bool replaced = false;
                         for (auto* list : {&decoded.back().linkedNames, &decoded.back().connectedElements}) {
+                            bool listChanged = false;
                             for (auto& entry : *list) {
                                 if (const auto given = newFaceName(entry)) {
                                     entry = *given;
-                                    replaced = true;
+                                    listChanged = true;
                                 }
+                            }
+                            if (listChanged) {
+                                // The list is a set in finish()'s order, by the bytes of the
+                                // expansions (ops#19): a new name sorts where its bytes put it,
+                                // whether the document interns names or not
+                                Part::sortNameSet(*list);
+                                replaced = true;
                             }
                         }
                         if (!replaced) {
