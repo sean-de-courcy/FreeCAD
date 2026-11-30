@@ -25057,7 +25057,7 @@ TopoDS_Shape constructNotchMouth(
             refuse("a notch mouth's cylinder section of no span or of half a turn");
         }
         side.span = span;
-        // The flank line's farEnd end free: three faces there, the line leaving the material through the third
+        // The flank line's outer end free: three faces there, the line leaving the material through the third
         TopTools_IndexedMapOfShape faces;
         for (const auto& face : vertexFaces.FindFromKey(farVertex)) {
             faces.Add(face);
@@ -25186,7 +25186,7 @@ TopoDS_Shape constructNotchMouth(
                 const gp_Vec toWall = -gp_Vec(radialAt(side, phi));
                 const double half = 0.5 * toFront.Angle(toWall);
                 if (half < 1e-3 || half > 0.5 * pi - 1e-3 || std::cos(half) < 0.5) {
-                    refuse("a notch mouth's ball whose contacts are too farEnd apart or too close");
+                    refuse("a notch mouth's ball whose contacts are too wide apart or too close");
                 }
                 const double w = std::cos(half);
                 const gp_Vec bisector = (toFront + toWall).Normalized();
