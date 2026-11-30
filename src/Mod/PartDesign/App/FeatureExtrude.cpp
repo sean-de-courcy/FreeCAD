@@ -2230,10 +2230,12 @@ int solidCount(const TopoDS_Shape& shape)
 std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const TopoDS_Shape& profile)
 {
     if (tool.IsNull() || solidCount(tool) != 1) {
+        return std::nullopt;
     }
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(tool, TopAbs_FACE, faces);
     if (faces.Extent() != 3) {
+        return std::nullopt;
     }
     TopoDS_Face wall;
     std::vector<gp_Pln> caps;
@@ -2247,9 +2249,11 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
             caps.push_back(surface.Plane());
         }
         else {
+            return std::nullopt;
         }
     }
     if (wall.IsNull() || caps.size() != 2) {
+        return std::nullopt;
     }
     const gp_Cylinder cylinder = BRepAdaptor_Surface(wall).Cylinder();
     double u0 = 0.0;
@@ -2258,16 +2262,19 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
     double v1 = 0.0;
     BRepTools::UVBounds(wall, u0, u1, v0, v1);
     if (std::abs(u1 - u0 - 2.0 * std::numbers::pi) > Precision::PConfusion()) {
+        return std::nullopt;
     }
     const gp_Ax1 axis = cylinder.Axis();
     std::array<double, 2> along {};
     for (std::size_t k = 0; k < 2; ++k) {
         if (!caps[k].Axis().IsParallel(axis, Precision::Angular())) {
+            return std::nullopt;
         }
         along[k] = gp_Vec(axis.Location(), caps[k].Location()).Dot(gp_Vec(axis.Direction()));
     }
     const double height = std::abs(along[1] - along[0]);
     if (height < Precision::Confusion()) {
+        return std::nullopt;
     }
     if (profile.IsNull()) {
         // ops#1208, a pattern's copy (notes/pattern-column-elbow-1208.md, Design 3): the cap the
@@ -2281,6 +2288,7 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
         gp_Vec radial(axis.Location(), ElSLib::Value(u0, 0.0, cylinder));
         radial -= radial.Dot(gp_Vec(axis.Direction())) * gp_Vec(axis.Direction());
         if (radial.Magnitude() < Precision::Confusion()) {
+            return std::nullopt;
         }
         result.seam = gp_Dir(radial);
         result.radius = cylinder.Radius();
@@ -2289,9 +2297,11 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
     }
     TopExp_Explorer profileFace(profile, TopAbs_FACE);
     if (!profileFace.More()) {
+        return std::nullopt;
     }
     BRepAdaptor_Surface profileSurface(TopoDS::Face(profileFace.Current()));
     if (profileSurface.GetType() != GeomAbs_Plane) {
+        return std::nullopt;
     }
     const gp_Pln profilePlane = profileSurface.Plane();
     int nearCap = -1;
@@ -2299,11 +2309,13 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
         if (caps[k].Axis().IsParallel(profilePlane.Axis(), Precision::Angular())
             && profilePlane.Distance(caps[k].Location()) < 10 * Precision::Confusion()) {
             if (nearCap >= 0) {
+                return std::nullopt;
             }
             nearCap = static_cast<int>(k);
         }
     }
     if (nearCap < 0) {
+        return std::nullopt;
     }
     const std::size_t farCap = 1 - static_cast<std::size_t>(nearCap);
     PlainCylinder result;
@@ -2312,6 +2324,7 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
     gp_Vec radial(axis.Location(), ElSLib::Value(u0, 0.0, cylinder));
     radial -= radial.Dot(gp_Vec(axis.Direction())) * gp_Vec(axis.Direction());
     if (radial.Magnitude() < Precision::Confusion()) {
+        return std::nullopt;
     }
     result.seam = gp_Dir(radial);
     result.radius = cylinder.Radius();
