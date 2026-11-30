@@ -42,10 +42,12 @@ step: the consumer's references take the reverse solve).
 
 import importlib.util
 import os
+import re as _re
 import sys
 
 import FreeCAD as App
 
+import PartDesignTests.Scenarios.harness as _harness
 from PartDesignTests.Scenarios.harness import X, Y, Z, ScenarioError, edge, face, vertex
 
 
@@ -382,6 +384,193 @@ class FloorCrossDocRenamed(FloorCrossDoc):
 
     def newShadowName(self):
         renamed = mr.re.sub(r";[A-Z,]+;_$", ";RNM;_", self.rightName)
+        if renamed == self.rightName:
+            raise ScenarioError("can't rename %r" % self.rightName)
+        return renamed
+
+
+# The fix review of round 1's fixes (pr1188pre-r2): a producer document partly migrated.
+#
+# A consumer document saved below the rename floor (21) holds one App::PropertyXLinkSub into a
+# producer document B, through B's App::Part, with one sub into a current feature (a Part::Box,
+# stamped with the build's revision) and one into a feature not yet migrated (a Pad, stamped with
+# the build's previous revision, at the floor or above: a local step). The one property is
+# registered with both leaf features (_registerElementReference). The open's consumer pass
+# re-derives its sub into the Box and marks the property passed for B's document (markPassed()
+# keys on the document name); namingRevisionToSave() at da8f2be3ec then found it passed into the
+# Pad too, and the consumer's revision rose to the Pad's, at the floor or above: B's recompute
+# followed the consumer's rev-21 name into the Pad forward (round 1's T1 again).
+
+
+def _r2CurrentRevision():
+    doc = App.newDocument("ReviewRevision1188r2")
+    try:
+        doc.HistoryAlgorithm = "V2"
+        box = doc.addObject("Part::Box", "Box")
+        return int(_re.search(r"\.F([0-9]+)", box.getCorrectElementMapVersion()).group(1))
+    finally:
+        App.closeDocument(doc.Name)
+
+
+def _r2AgeStamps(xml, revision, keep=()):
+    """Every shape stamp aged to `revision`, except in the ObjectData sections of `keep`."""
+    head, sep, data = xml.partition("<ObjectData")
+    if not sep:
+        raise ScenarioError("no ObjectData")
+    out = []
+    for part in _re.split(r'(?=<Object name=")', data):
+        found = _re.match(r'<Object name="([^"]+)"', part)
+        if not (found and found.group(1) in keep):
+            part = _re.sub(
+                r'ElementMap="[^"]*"',
+                lambda e: _re.sub(r"\.F[0-9]+", ".F%d" % revision, e.group(0)),
+                part,
+            )
+        out.append(part)
+    return head + sep + "".join(out)
+
+
+class MixedProducer(mr.Scenario):
+    """Model: B, an App::Part holding a Part::Box 2 x 2 x 2 at (20, 0, 0) and a Body with a
+    10 x 6 rectangle padded 4; A, a holder with Ref = (Part, [Box.Face1, Body.Pad.<right face>]).
+    The Pad sub's saved shadow is changed by a rename. Nothing is edited: the right face (x = 10).
+    Only the Pad's sub is scored."""
+
+    abstract = True
+    area = "local_step_names"
+    CLASSES = ("E",)
+    AXES = ("gen", "E9", "X4:10")
+    ISSUE = "ops#1188"
+    FOUND_BY = "review pr1188pre-r2"
+    TIER = "F"
+    REFS = ("right_face",)
+    steps = ("migrate",)
+    consumerRevision = 21
+    withBox = True
+    prefix = "Body.Pad."
+
+    def rightFace(self):
+        return face("plane", normal=X, through=(10, 1, 1))
+
+    def backFace(self):
+        return face("plane", normal=Y, through=(1, 6, 1))
+
+    def path(self, doc):
+        return os.path.join(self.folder, doc.Name + ".FCStd")
+
+    def newDocument(self, suffix="", interned=None):
+        # The shadow is edited as text: InternNames stays off (as FloorCrossDoc)
+        return super().newDocument(suffix, False if interned is None else interned)
+
+    def newShadowName(self):
+        return self.backName
+
+    def judge(self, ref, step):
+        # Score the Pad's sub of the container link, on the Pad
+        original = _harness.storedLinks
+        scenario = self
+
+        def padLinks(obj, prop):
+            container, subs = getattr(obj, prop) or (None, [])
+            subs = [subs] if isinstance(subs, str) else list(subs)
+            target = App.getDocument(scenario.targetName).getObject(scenario.padName)
+            return target, [
+                s[len(scenario.prefix) :] for s in subs if s.startswith(scenario.prefix)
+            ]
+
+        _harness.storedLinks = padLinks
+        try:
+            return super().judge(ref, step)
+        finally:
+            _harness.storedLinks = original
+
+    def build(self, doc):
+        self.folder = os.path.realpath(mr.tempfile.mkdtemp(prefix="NamingScenario"))
+        target = self.newDocument("B")
+        target.saveAs(self.path(target))
+        part = target.addObject("App::Part", "Part")
+        box = target.addObject("Part::Box", "Box")
+        box.Length = box.Width = box.Height = 2
+        box.Placement.Base = App.Vector(20, 0, 0)
+        part.addObject(box)
+        body = mr.m.body(target)
+        part.addObject(body)
+        profile = mr.m.sketch(target, "Profile", mr.m.rectangle(0, 0, 10, 6), body)
+        pad = mr.m.pad(body, profile, 4)
+        target.recompute()
+        target.save()
+        if body.Name != "Body" or pad.Name != "Pad":
+            raise ScenarioError("names %s %s" % (body.Name, pad.Name))
+        self.targetName = target.Name
+        self.padName = pad.Name
+        self.boxName = box.Name
+        self.rightIndex = self.names(pad, self.rightFace())[0]
+        self.rightName = pad.Shape.getElementMappedName(self.rightIndex)
+        self.backName = pad.Shape.getElementMappedName(self.names(pad, self.backFace())[0])
+        doc.saveAs(self.path(doc))
+        holder = doc.addObject("App::FeaturePython", "Holder")
+        holder.addProperty("App::PropertyXLinkSub", "Ref")
+        subs = [self.prefix + self.rightIndex]
+        if self.withBox:
+            subs.insert(0, "Box.Face1")
+        holder.Ref = (part, subs)
+        self.ref("right_face", holder, "Ref", self.rightFace)
+        doc.recompute()
+        doc.save()
+
+    def migrate(self, doc):
+        target = App.getDocument(self.targetName)
+        doc.save()
+        target.save()
+        pathA, pathB = self.path(doc), self.path(target)
+        App.closeDocument(doc.Name)
+        App.closeDocument(target.Name)
+        previous = _r2CurrentRevision() - 1
+        if previous < App.getNamingRenameFloor():
+            raise ScenarioError("no local step to model")
+        files = mr.readFile(pathB)
+        xml = _r2AgeStamps(files["Document.xml"].decode("utf-8"), previous, keep=(self.boxName,))
+        files["Document.xml"] = xml.encode("utf-8")
+        mr.writeFile(pathB, files)
+        files = mr.readFile(pathA)
+        xml = files["Document.xml"].decode("utf-8")
+        xml = _re.sub(
+            r'NamingRevision="[0-9]+"', 'NamingRevision="%d"' % self.consumerRevision, xml, count=1
+        )
+        xml = _r2AgeStamps(xml, self.consumerRevision)
+        shadows = [s for s in _re.findall(r'shadow="[^"]*"', xml) if self.rightName in s]
+        if len(shadows) != 1:
+            raise ScenarioError("%d shadows of %r: %r" % (len(shadows), self.rightName, shadows))
+        xml = xml.replace(shadows[0], shadows[0].replace(self.rightName, self.newShadowName()))
+        files["Document.xml"] = xml.encode("utf-8")
+        mr.writeFile(pathA, files)
+        self.doc = self.openDocument(pathA)  # opens B too
+        target = App.getDocument(self.targetName)
+        for obj in target.Objects:
+            obj.touch()
+        target.recompute()
+
+    def cleanup(self):
+        super().cleanup()
+        mr.shutil.rmtree(getattr(self, "folder", ""), ignore_errors=True)
+
+
+class MixedProducerMovedName(MixedProducer):
+    """The Pad sub's shadow holds the name the build gives the back face; the link also holds the
+    current Box, whose pass marks B passed for the whole property."""
+
+
+class MixedProducerControl(MixedProducer):
+    """The same without the Box sub: nothing marks B passed."""
+
+    withBox = False
+
+
+class MixedProducerRenamed(MixedProducer):
+    """The Pad sub's shadow holds a name no rebuild makes, with the Box sub."""
+
+    def newShadowName(self):
+        renamed = _re.sub(r";[A-Z,]+;_$", ";RNM;_", self.rightName)
         if renamed == self.rightName:
             raise ScenarioError("can't rename %r" % self.rightName)
         return renamed
