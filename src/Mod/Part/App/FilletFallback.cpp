@@ -24798,6 +24798,741 @@ TopoDS_Shape constructThroughWedge(
     return shape;
 }
 
+/** ops#1202 A (RB164, RB175; notes/fillet-notch-mouth-1202-design.md, "Construction: option (b)"): a round
+ * of radius R along a notch's mouth on a plane face F, over the concave rounds Q_1, Q_2 of the notch's floor,
+ * where the strip of floor between them is too narrow for a ball of its own. The chain is five convex edges
+ * on F: a flank line, F's section of Q_1 (an ellipse), the floor line on the strip, F's section of Q_2 and
+ * the other flank line, the mouth mirror-symmetric about the plane Pi through the floor line's middle, square
+ * to it. Onshape's option (b): on each side the ball touching F and Q_i rolls on its centre curve c_i (F
+ * offset by R cut by Q_i's cylinder offset by R, in closed form), tangent to Q_i until its contact there
+ * reaches the groove G = Q_1 n Q_2 on Pi (T), then touching F only, to where c_i crosses Pi (M). The two
+ * pipes meet in a concave crease on Pi from T to M; the strip and the floor line's round vanish.
+ *
+ * Per side the removal is the sector between the centre curve and both faces (ruled faces from c through
+ * points past both contacts and past the edge) minus the ball's wedge (the pipe between the contacts), cut
+ * to the side's half of Pi; per flank line, the prism of the corner minus the cylinder. All rows of the
+ * ruled faces and the pipe are interpolated on one set of stations, so that their shared edges are one
+ * curve. Only where OCCT failed and everything before refused (Request::widerScope): nothing that built
+ * changes. Refusals keep the caller's reason.
+ */
+TopoDS_Shape constructNotchMouth(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    ShapeMapper& mapper
+)
+{
+    if (request.kind != Kind::Fillet || !request.widerScope) {
+        refuse("not a round where OCCT failed");
+    }
+    const double radius = request.size1;
+    if (!(radius > linearTolerance)
+        || (request.size2 > 0.0 && std::abs(request.size2 - radius) > linearTolerance)) {
+        refuse("a notch mouth's round of varying radius");
+    }
+    if (countSolids(baseShape) != 1) {
+        refuse("the base is not one solid");
+    }
+    TopTools_IndexedMapOfShape selected;
+    for (const auto& edge : edges) {
+        if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
+            refuse("not an edge");
+        }
+        selected.Add(edge);
+    }
+    for (const auto& edge : request.contour) {
+        if (!selected.Contains(edge)) {
+            refuse(tangentChainRefusal);
+        }
+    }
+    if (selected.Extent() != 5) {
+        refuse("not a notch mouth's chain of five edges");
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
+    TopExp::MapShapesAndAncestors(baseShape, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
+    auto facesOf = [&](const TopoDS_Shape& edge) {
+        std::vector<TopoDS_Face> out;
+        if (!edgeFaces.Contains(edge)) {
+            return out;
+        }
+        for (const auto& face : edgeFaces.FindFromKey(edge)) {
+            if (std::none_of(out.begin(), out.end(), [&](const TopoDS_Face& f) { return f.IsSame(face); })) {
+                out.push_back(TopoDS::Face(face));
+            }
+        }
+        return out;
+    };
+    // F: the plane face all five lie on
+    TopoDS_Face front;
+    {
+        auto first = facesOf(selected(1));
+        for (const auto& candidate : first) {
+            bool all = true;
+            for (int i = 2; i <= selected.Extent() && all; ++i) {
+                auto faces = facesOf(selected(i));
+                all = std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& f) {
+                    return f.IsSame(candidate);
+                });
+            }
+            if (all) {
+                if (!front.IsNull()) {
+                    refuse("a notch mouth's chain on two faces");
+                }
+                front = candidate;
+            }
+        }
+    }
+    if (front.IsNull() || BRepAdaptor_Surface(front, Standard_False).GetType() != GeomAbs_Plane) {
+        refuse("a notch mouth's chain not on one plane face");
+    }
+    struct Link
+    {
+        TopoDS_Edge edge;
+        TopoDS_Face other;
+        bool ellipse = false;
+        TopoDS_Vertex v[2];
+    };
+    std::vector<Link> links;
+    for (int i = 1; i <= selected.Extent(); ++i) {
+        Link link;
+        link.edge = TopoDS::Edge(selected(i));
+        auto faces = facesOf(link.edge);
+        if (faces.size() != 2) {
+            refuse("a notch mouth's edge not between two faces");
+        }
+        link.other = faces[0].IsSame(front) ? faces[1] : faces[0];
+        BRepAdaptor_Curve curve(link.edge);
+        const GeomAbs_SurfaceType otherType = BRepAdaptor_Surface(link.other, Standard_False).GetType();
+        if (curve.GetType() == GeomAbs_Line && otherType == GeomAbs_Plane) {
+            link.ellipse = false;
+        }
+        else if (curve.GetType() != GeomAbs_Line && otherType == GeomAbs_Cylinder) {
+            link.ellipse = true;
+        }
+        else {
+            refuse("a notch mouth's edge that is neither a line between planes nor a cylinder's section");
+        }
+        TopExp::Vertices(link.edge, link.v[0], link.v[1]);
+        if (link.v[0].IsNull() || link.v[1].IsNull() || link.v[0].IsSame(link.v[1])) {
+            refuse("a notch mouth's edge that is closed");
+        }
+        links.push_back(link);
+    }
+    auto touches = [](const Link& a, const Link& b) {
+        for (const auto& x : a.v) {
+            for (const auto& y : b.v) {
+                if (x.IsSame(y)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto shared = [](const Link& a, const Link& b) {
+        for (const auto& x : a.v) {
+            for (const auto& y : b.v) {
+                if (x.IsSame(y)) {
+                    return x;
+                }
+            }
+        }
+        return TopoDS_Vertex();
+    };
+    std::vector<int> ellipses;
+    for (int i = 0; i < 5; ++i) {
+        if (links[i].ellipse) {
+            ellipses.push_back(i);
+        }
+    }
+    if (ellipses.size() != 2) {
+        refuse("a notch mouth's chain without two cylinder sections");
+    }
+    int middle = -1;
+    for (int i = 0; i < 5; ++i) {
+        if (!links[i].ellipse && touches(links[i], links[ellipses[0]])
+            && touches(links[i], links[ellipses[1]])) {
+            middle = i;
+        }
+    }
+    if (middle < 0) {
+        refuse("a notch mouth's chain without a floor line between its cylinder sections");
+    }
+    const Link& floorLine = links[middle];
+    const TopoDS_Face strip = floorLine.other;
+    // Pi: through the floor line's middle, square to it
+    const gp_Pnt floorStart = BRep_Tool::Pnt(floorLine.v[0]);
+    const gp_Pnt floorEnd = BRep_Tool::Pnt(floorLine.v[1]);
+    if (floorStart.Distance(floorEnd) < linearTolerance) {
+        refuse("a notch mouth's floor line of no length");
+    }
+    const gp_Pnt mirrorPoint((floorStart.XYZ() + floorEnd.XYZ()) / 2);
+    const gp_Dir mirrorNormal(gp_Vec(floorStart, floorEnd));
+    auto across = [&](const gp_Pnt& p) { return gp_Vec(mirrorPoint, p).Dot(gp_Vec(mirrorNormal)); };
+    gp_Trsf mirror;
+    mirror.SetMirror(gp_Ax2(mirrorPoint, mirrorNormal));
+    const gp_Pnt frontPoint = BRep_Tool::Pnt(floorLine.v[0]);
+    const gp_Dir inward = outwardNormal(front, frontPoint).Reversed();
+    if (std::abs(gp_Vec(inward).Dot(gp_Vec(mirrorNormal))) > 1e-9) {
+        refuse("a notch mouth's front face not square to its floor line");
+    }
+    const double scale = std::max(1.0, radius);
+    const double tolerance = 1e-7 * scale;
+    // One side of the mouth: its flank line, its cylinder section and the closed-form stations
+    struct MouthSide
+    {
+        int sign = 0;
+        Link flank;
+        Link section;
+        gp_Pnt origin;
+        gp_Dir axis;
+        double rho = 0.0;
+        gp_Dir u0;
+        gp_Dir e2;
+        double span = 0.0;
+        gp_Pnt junction;
+        gp_Pnt farEnd;
+        TopoDS_Face endFace;
+    };
+    std::array<MouthSide, 2> sides;
+    for (int k = 0; k < 2; ++k) {
+        MouthSide& side = sides[k];
+        side.section = links[ellipses[k]];
+        int flank = -1;
+        for (int i = 0; i < 5; ++i) {
+            if (i != middle && !links[i].ellipse && touches(links[i], side.section)) {
+                flank = i;
+            }
+        }
+        if (flank < 0) {
+            refuse("a notch mouth's cylinder section without a flank line");
+        }
+        side.flank = links[flank];
+        const TopoDS_Vertex junction = shared(side.flank, side.section);
+        const TopoDS_Vertex foot = shared(floorLine, side.section);
+        if (junction.IsNull() || foot.IsNull() || junction.IsSame(foot)) {
+            refuse("a notch mouth's chain out of order");
+        }
+        side.junction = BRep_Tool::Pnt(junction);
+        const TopoDS_Vertex farVertex = side.flank.v[0].IsSame(junction) ? side.flank.v[1] : side.flank.v[0];
+        side.farEnd = BRep_Tool::Pnt(farVertex);
+        side.sign = across(side.junction) > 0 ? 1 : -1;
+        if (std::abs(across(side.junction)) < 1e3 * tolerance) {
+            refuse("a notch mouth's flank on its mirror plane");
+        }
+        const gp_Cylinder cylinder = BRepAdaptor_Surface(side.section.other, Standard_False).Cylinder();
+        side.origin = cylinder.Location();
+        side.axis = cylinder.Axis().Direction();
+        side.rho = cylinder.Radius();
+        auto radial = [&](const gp_Pnt& p) {
+            gp_Vec r(side.origin, p);
+            r -= gp_Vec(side.axis) * r.Dot(gp_Vec(side.axis));
+            return r;
+        };
+        const gp_Vec r0 = radial(side.junction);
+        if (std::abs(r0.Magnitude() - side.rho) > tolerance) {
+            refuse("a notch mouth's cylinder section off its cylinder");
+        }
+        side.u0 = gp_Dir(r0);
+        // Q_i concave: the material outside the cylinder (its outward normal towards the axis)
+        if (gp_Vec(outwardNormal(side.section.other, side.junction)).Dot(gp_Vec(side.u0)) > -1 + 1e-6) {
+            refuse("a notch mouth's floor round that is not concave");
+        }
+        // The flank plane tangent to Q_i along the generator at the junction, facing the axis
+        if (gp_Vec(outwardNormal(side.flank.other, side.junction)).Dot(gp_Vec(side.u0)) > -1 + 1e-6) {
+            refuse("a notch mouth's flank not tangent to its floor round");
+        }
+        if (std::abs(gp_Vec(inward).Dot(gp_Vec(side.axis))) < 1e-3) {
+            refuse("a notch mouth's floor round along its front face");
+        }
+        side.e2 = side.axis.Crossed(side.u0);
+        const gp_Vec r1 = radial(BRep_Tool::Pnt(foot));
+        double span = std::atan2(r1.Dot(gp_Vec(side.e2)), r1.Dot(gp_Vec(side.u0)));
+        if (span < 0) {
+            side.e2.Reverse();
+            span = -span;
+        }
+        if (span < 1e-3 || span > pi - 1e-3) {
+            refuse("a notch mouth's cylinder section of no span or of half a turn");
+        }
+        side.span = span;
+        // The flank line's farEnd end free: three faces there, the line leaving the material through the third
+        TopTools_IndexedMapOfShape faces;
+        for (const auto& face : vertexFaces.FindFromKey(farVertex)) {
+            faces.Add(face);
+        }
+        int others = 0;
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            if (!faces(i).IsSame(front) && !faces(i).IsSame(side.flank.other)) {
+                side.endFace = TopoDS::Face(faces(i));
+                ++others;
+            }
+        }
+        if (faces.Extent() != 3 || others != 1) {
+            refuse("a notch mouth's flank line with more than one end face");
+        }
+        if (gp_Vec(outwardNormalAny(side.endFace, side.farEnd)).Dot(gp_Vec(side.junction, side.farEnd).Normalized())
+            < 1e-3) {
+            refuse("a notch mouth's flank line whose end is not free");
+        }
+    }
+    if (sides[0].sign == sides[1].sign) {
+        refuse("a notch mouth's flanks on one side of its floor line");
+    }
+    // Mirror-symmetric: the crease is then on Pi (an asymmetric mouth's crease is the pipes' intersection: debt)
+    {
+        const MouthSide& a = sides[0];
+        const MouthSide& b = sides[1];
+        gp_Vec axisMirrored = gp_Vec(a.axis).Transformed(mirror);
+        gp_Pnt originMirrored = a.origin.Transformed(mirror);
+        gp_Vec offAxis(b.origin, originMirrored);
+        offAxis -= gp_Vec(b.axis) * offAxis.Dot(gp_Vec(b.axis));
+        if (std::abs(a.rho - b.rho) > tolerance || offAxis.Magnitude() > tolerance
+            || axisMirrored.Crossed(gp_Vec(b.axis)).Magnitude() > 1e-9
+            || a.junction.Transformed(mirror).Distance(b.junction) > tolerance
+            || a.farEnd.Transformed(mirror).Distance(b.farEnd) > tolerance) {
+            refuse("a notch mouth that is not mirror-symmetric");
+        }
+    }
+    // G: the edge Q_1 and Q_2 share
+    TopoDS_Edge groove;
+    for (TopExp_Explorer it(sides[0].section.other, TopAbs_EDGE); it.More(); it.Next()) {
+        for (TopExp_Explorer jt(sides[1].section.other, TopAbs_EDGE); jt.More(); jt.Next()) {
+            if (it.Current().IsSame(jt.Current())) {
+                groove = TopoDS::Edge(it.Current());
+            }
+        }
+    }
+    if (groove.IsNull()) {
+        refuse("a notch mouth whose floor rounds do not meet in a groove");
+    }
+    const double frontOffset = gp_Vec(inward).Dot(gp_Vec(frontPoint.XYZ())) + radius;
+    auto centreAt = [&](const MouthSide& side, double phi) {
+        const gp_Vec u = gp_Vec(side.u0) * std::cos(phi) + gp_Vec(side.e2) * std::sin(phi);
+        const double length = side.rho + radius;
+        const double s = (frontOffset - gp_Vec(inward).Dot(gp_Vec(side.origin.XYZ()))
+                          - length * gp_Vec(inward).Dot(u))
+            / gp_Vec(inward).Dot(gp_Vec(side.axis));
+        return gp_Pnt(side.origin.XYZ() + side.axis.XYZ() * s + u.XYZ() * length);
+    };
+    auto radialAt = [&](const MouthSide& side, double phi) {
+        return gp_Dir(gp_Vec(side.u0) * std::cos(phi) + gp_Vec(side.e2) * std::sin(phi));
+    };
+    auto crossing = [&](const MouthSide& side, const std::function<double(double)>& f, double to) {
+        double a = 0.0;
+        double b = to;
+        const bool positive = f(a) > 0;
+        for (int i = 0; i < 200; ++i) {
+            const double m = 0.5 * (a + b);
+            if ((f(m) > 0) == positive) {
+                a = m;
+            }
+            else {
+                b = m;
+            }
+        }
+        (void)side;
+        return 0.5 * (a + b);
+    };
+    struct Rows
+    {
+        std::vector<double> phi;
+        std::vector<gp_Pnt> centre, foot0, foot1, weighted, weight, frontPast, wallPast, behind;
+    };
+    const double size = 4 * (radius + sides[0].rho) + 2 * sides[0].origin.Distance(sides[0].junction)
+        + 2 * sides[0].junction.Distance(sides[0].farEnd) + 10.0;
+    std::vector<TopoDS_Shape> tools;
+    for (const MouthSide& side : sides) {
+        // c_i at the junction is the flank's centre line: at R from the flank plane
+        const gp_Pnt start = centreAt(side, 0.0);
+        if (std::abs(gp_Vec(side.junction, start).Dot(gp_Vec(side.u0)) - radius) > tolerance) {
+            refuse("a notch mouth's centre curve that does not continue its flank's");
+        }
+        // M: c_i crosses Pi strictly inside the section's span; otherwise the floor line has a ball of its own
+        auto centreAcross = [&](double phi) { return across(centreAt(side, phi)) * side.sign; };
+        if (centreAcross(0.0) <= tolerance || centreAcross(side.span) >= -1e-6 * scale) {
+            refuse("a notch mouth whose rounds do not meet over the strip");
+        }
+        const double phiM = crossing(side, centreAcross, side.span);
+        // T: the contact on Q_i crosses Pi before M, on G
+        auto footAcross = [&](double phi) {
+            return across(centreAt(side, phi).Translated(-gp_Vec(radialAt(side, phi)) * radius)) * side.sign;
+        };
+        if (footAcross(0.0) <= tolerance || footAcross(phiM) >= -1e-6 * scale) {
+            refuse("a notch mouth whose round leaves its floor round only at the strip");
+        }
+        const double phiT = crossing(side, footAcross, phiM);
+        {
+            const gp_Pnt t = centreAt(side, phiT).Translated(-gp_Vec(radialAt(side, phiT)) * radius);
+            BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(t).Vertex(), groove);
+            if (!distance.IsDone() || distance.Value() > 1e-6 * scale) {
+                refuse("a notch mouth whose round leaves its floor round off the groove");
+            }
+        }
+        // Stations from the junction to past M; the rows interpolated on one parameter set
+        const double phiEnd = phiM + 0.05;
+        const double wallReach = radius + std::min(0.6 * radius, side.rho);
+        Handle(Geom_BSplineSurface) pipe;
+        std::array<Handle(Geom_BSplineCurve), 8> curves;
+        Rows rows;
+        double worst = 0.0;
+        for (int count : {33, 65, 129}) {
+            rows = Rows();
+            for (int k = 0; k < count; ++k) {
+                const double phi = phiEnd * k / (count - 1);
+                const gp_Pnt c = centreAt(side, phi);
+                const gp_Vec toFront = -gp_Vec(inward);
+                const gp_Vec toWall = -gp_Vec(radialAt(side, phi));
+                const double half = 0.5 * toFront.Angle(toWall);
+                if (half < 1e-3 || half > 0.5 * pi - 1e-3 || std::cos(half) < 0.5) {
+                    refuse("a notch mouth's ball whose contacts are too farEnd apart or too close");
+                }
+                const double w = std::cos(half);
+                const gp_Vec bisector = (toFront + toWall).Normalized();
+                rows.phi.push_back(phi);
+                rows.centre.push_back(c);
+                rows.foot0.push_back(c.Translated(toFront * radius));
+                rows.foot1.push_back(c.Translated(toWall * radius));
+                rows.weighted.push_back(gp_Pnt(c.Translated(bisector * (radius / w)).XYZ() * w));
+                rows.weight.push_back(gp_Pnt(w, phi, 0.0));
+                rows.frontPast.push_back(c.Translated(toFront * (1.6 * radius)));
+                rows.wallPast.push_back(c.Translated(toWall * wallReach));
+                rows.behind.push_back(c.Translated(bisector * (2.5 * radius)));
+            }
+            Handle(TColStd_HArray1OfReal) parameters = new TColStd_HArray1OfReal(1, count);
+            for (int k = 0; k < count; ++k) {
+                parameters->SetValue(k + 1, rows.phi[k]);
+            }
+            const std::array<const std::vector<gp_Pnt>*, 8> all = {
+                &rows.centre, &rows.foot0, &rows.foot1, &rows.weighted,
+                &rows.weight, &rows.frontPast, &rows.wallPast, &rows.behind};
+            for (int i = 0; i < 8; ++i) {
+                Handle(TColgp_HArray1OfPnt) points = new TColgp_HArray1OfPnt(1, count);
+                for (int k = 0; k < count; ++k) {
+                    points->SetValue(k + 1, (*all[i])[k]);
+                }
+                GeomAPI_Interpolate interpolate(points, parameters, Standard_False, 1e-12);
+                interpolate.Perform();
+                if (!interpolate.IsDone()) {
+                    refuse("a notch mouth's rows could not be interpolated");
+                }
+                curves[i] = interpolate.Curve();
+                if (curves[i]->NbPoles() != curves[0]->NbPoles() || curves[i]->NbKnots() != curves[0]->NbKnots()) {
+                    refuse("a notch mouth's rows on different knots");
+                }
+            }
+            const int poleCount = curves[0]->NbPoles();
+            TColgp_Array2OfPnt poles(1, 3, 1, poleCount);
+            TColStd_Array2OfReal weights(1, 3, 1, poleCount);
+            for (int j = 1; j <= poleCount; ++j) {
+                const double w = curves[4]->Pole(j).X();
+                if (w < 1e-6) {
+                    refuse("a notch mouth's pipe with a weight that is not positive");
+                }
+                poles(1, j) = curves[1]->Pole(j);
+                poles(2, j) = gp_Pnt(curves[3]->Pole(j).XYZ() / w);
+                poles(3, j) = curves[2]->Pole(j);
+                weights(1, j) = 1.0;
+                weights(2, j) = w;
+                weights(3, j) = 1.0;
+            }
+            TColStd_Array1OfReal acrossKnots(1, 2);
+            acrossKnots(1) = 0.0;
+            acrossKnots(2) = 1.0;
+            TColStd_Array1OfInteger acrossMults(1, 2);
+            acrossMults(1) = 3;
+            acrossMults(2) = 3;
+            TColStd_Array1OfReal knots(1, curves[0]->NbKnots());
+            TColStd_Array1OfInteger mults(1, curves[0]->NbKnots());
+            curves[0]->Knots(knots);
+            curves[0]->Multiplicities(mults);
+            pipe = new Geom_BSplineSurface(poles, weights, acrossKnots, knots, acrossMults, mults, 2,
+                                           curves[0]->Degree());
+            // Between the stations: the pipe on the ball, its contacts on F and Q_i
+            worst = 0.0;
+            for (int k = 0; k + 1 < count; ++k) {
+                const double phi = 0.5 * (rows.phi[k] + rows.phi[k + 1]);
+                const gp_Pnt c = centreAt(side, phi);
+                for (double u : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+                    worst = std::max(worst, std::abs(pipe->Value(u, phi).Distance(c) - radius));
+                }
+                worst = std::max(worst, pipe->Value(0.0, phi).Distance(c.Translated(-gp_Vec(inward) * radius)));
+                worst = std::max(worst,
+                                 pipe->Value(1.0, phi).Distance(c.Translated(-gp_Vec(radialAt(side, phi)) * radius)));
+            }
+            if (worst < 1e-7 * scale) {
+                break;
+            }
+        }
+        if (worst >= 1e-7 * scale) {
+            refuse("a notch mouth's pipe off the ball by " + describe(worst));
+        }
+        auto ruled = [&](const Handle(Geom_BSplineCurve)& a, const Handle(Geom_BSplineCurve)& b) {
+            const int n = a->NbPoles();
+            TColgp_Array2OfPnt poles(1, 2, 1, n);
+            for (int j = 1; j <= n; ++j) {
+                poles(1, j) = a->Pole(j);
+                poles(2, j) = b->Pole(j);
+            }
+            TColStd_Array1OfReal uKnots(1, 2);
+            uKnots(1) = 0.0;
+            uKnots(2) = 1.0;
+            TColStd_Array1OfInteger uMults(1, 2);
+            uMults(1) = 2;
+            uMults(2) = 2;
+            TColStd_Array1OfReal knots(1, a->NbKnots());
+            TColStd_Array1OfInteger mults(1, a->NbKnots());
+            a->Knots(knots);
+            a->Multiplicities(mults);
+            Handle(Geom_BSplineSurface) surface
+                = new Geom_BSplineSurface(poles, uKnots, knots, uMults, mults, 1, a->Degree());
+            BRepBuilderAPI_MakeFace face(surface, Precision::Confusion());
+            if (!face.IsDone()) {
+                refuse("a notch mouth's ruled face could not be made");
+            }
+            return face.Face();
+        };
+        auto polygonFace = [&](const std::vector<gp_Pnt>& points) {
+            BRepBuilderAPI_MakePolygon polygon;
+            for (const auto& p : points) {
+                polygon.Add(p);
+            }
+            polygon.Close();
+            BRepBuilderAPI_MakeFace face(polygon.Wire(), Standard_True);
+            if (!face.IsDone()) {
+                refuse("a notch mouth's cap could not be made");
+            }
+            return face.Face();
+        };
+        auto wedgeCap = [&](size_t k) {
+            BRepBuilderAPI_MakeWire wire;
+            wire.Add(BRepBuilderAPI_MakeEdge(rows.centre[k], rows.foot0[k]).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(pipe->VIso(rows.phi[k])).Edge());
+            wire.Add(BRepBuilderAPI_MakeEdge(rows.foot1[k], rows.centre[k]).Edge());
+            if (!wire.IsDone()) {
+                refuse("a notch mouth's wedge cap could not be made");
+            }
+            BRepBuilderAPI_MakeFace face(wire.Wire(), Standard_True);
+            if (!face.IsDone()) {
+                refuse("a notch mouth's wedge cap could not be made");
+            }
+            return face.Face();
+        };
+        auto solidOfFaces = [&](const std::vector<TopoDS_Face>& faces, const char* what) {
+            BRepBuilderAPI_Sewing sewing(1e-6);
+            for (const auto& face : faces) {
+                sewing.Add(face);
+            }
+            sewing.Perform();
+            TopoDS_Shell shell;
+            for (TopExp_Explorer it(sewing.SewedShape(), TopAbs_SHELL); it.More(); it.Next()) {
+                if (!shell.IsNull()) {
+                    refuse(std::string("a notch mouth's ") + what + " is not one shell");
+                }
+                shell = TopoDS::Shell(it.Current());
+            }
+            if (shell.IsNull() || !BRep_Tool::IsClosed(shell)) {
+                refuse(std::string("a notch mouth's ") + what + " is not closed");
+            }
+            BRepBuilderAPI_MakeSolid makeSolid(shell);
+            if (!makeSolid.IsDone()) {
+                refuse(std::string("a notch mouth's ") + what + " is not a solid");
+            }
+            TopoDS_Solid solid = makeSolid.Solid();
+            BRepLib::OrientClosedSolid(solid);
+            return solid;
+        };
+        const size_t last = rows.phi.size() - 1;
+        auto sectorCap = [&](size_t k) {
+            return polygonFace({rows.centre[k], rows.frontPast[k], rows.behind[k], rows.wallPast[k]});
+        };
+        const TopoDS_Solid sector = solidOfFaces(
+            {ruled(curves[0], curves[5]), ruled(curves[5], curves[7]), ruled(curves[7], curves[6]),
+             ruled(curves[6], curves[0]), sectorCap(0), sectorCap(last)},
+            "sector"
+        );
+        BRepBuilderAPI_MakeFace pipeFace(pipe, Precision::Confusion());
+        if (!pipeFace.IsDone()) {
+            refuse("a notch mouth's pipe face could not be made");
+        }
+        const TopoDS_Solid wedge = solidOfFaces(
+            {ruled(curves[0], curves[1]), pipeFace.Face(), ruled(curves[2], curves[0]), wedgeCap(0),
+             wedgeCap(last)},
+            "ball's wedge"
+        );
+        BRepAlgoAPI_Cut cut;
+        {
+            TopTools_ListOfShape arguments;
+            arguments.Append(sector);
+            TopTools_ListOfShape cutTools;
+            cutTools.Append(wedge);
+            cut.SetArguments(arguments);
+            cut.SetTools(cutTools);
+            cut.SetNonDestructive(Standard_True);
+            cut.SetRunParallel(Standard_False);
+            cut.Build();
+        }
+        if (!cut.IsDone() || cut.HasErrors() || countSolids(cut.Shape()) != 1) {
+            refuse("a notch mouth's sector less its ball's wedge is not one solid");
+        }
+        TopoDS_Shape removal
+            = commonOf(cut.Shape(), halfSpaceBeyond({mirrorPoint, side.sign > 0 ? mirrorNormal : mirrorNormal.Reversed()}, size));
+        if (countSolids(removal) != 1) {
+            refuse("a notch mouth's removal on its side is not one solid");
+        }
+        tools.push_back(removal);
+        // The flank line's: the corner's prism from the junction's section past the free end, less the cylinder
+        const gp_Dir along(gp_Vec(side.junction, side.farEnd));
+        const gp_Pnt c0 = start;
+        const gp_Pnt corner = side.junction.Translated(gp_Vec(along) * gp_Vec(side.junction, c0).Dot(gp_Vec(along)));
+        const double length = gp_Vec(c0, side.farEnd).Dot(gp_Vec(along)) + 2 * radius + 1.0;
+        const TopoDS_Face section = polygonFace(
+            {c0, c0.Translated(-gp_Vec(inward) * radius), corner, c0.Translated(-gp_Vec(side.u0) * radius)}
+        );
+        const TopoDS_Shape prism = BRepPrimAPI_MakePrism(section, gp_Vec(along) * length, Standard_True).Shape();
+        const TopoDS_Shape cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(c0, along), radius, length).Shape();
+        BRepAlgoAPI_Cut flankCut;
+        {
+            TopTools_ListOfShape arguments;
+            arguments.Append(prism);
+            TopTools_ListOfShape cutTools;
+            cutTools.Append(cylinder);
+            flankCut.SetArguments(arguments);
+            flankCut.SetTools(cutTools);
+            flankCut.SetNonDestructive(Standard_True);
+            flankCut.SetRunParallel(Standard_False);
+            flankCut.Build();
+        }
+        if (!flankCut.IsDone() || flankCut.HasErrors() || countSolids(flankCut.Shape()) != 1) {
+            refuse("a notch mouth's flank tool is not one solid");
+        }
+        tools.push_back(flankCut.Shape());
+    }
+    // The tools meet only on faces (the two sides on Pi, each flank's on its junction's section)
+    BRepAlgoAPI_Fuse fuse;
+    {
+        TopTools_ListOfShape arguments;
+        arguments.Append(tools[0]);
+        TopTools_ListOfShape others;
+        for (size_t i = 1; i < tools.size(); ++i) {
+            others.Append(tools[i]);
+        }
+        fuse.SetArguments(arguments);
+        fuse.SetTools(others);
+        fuse.SetNonDestructive(Standard_True);
+        fuse.SetRunParallel(Standard_False);
+        fuse.Build();
+    }
+    if (!fuse.IsDone() || fuse.HasErrors() || countSolids(fuse.Shape()) != 1) {
+        refuse("a notch mouth's tools do not fuse into one solid");
+    }
+    const TopoDS_Shape removal = fuse.Shape();
+    const double toolVolume = volumeOf(commonOf(baseShape, removal));
+    BRepAlgoAPI_Cut whole;
+    {
+        TopTools_ListOfShape arguments;
+        arguments.Append(baseShape);
+        TopTools_ListOfShape wholeTools;
+        wholeTools.Append(removal);
+        whole.SetArguments(arguments);
+        whole.SetTools(wholeTools);
+        whole.SetNonDestructive(Standard_True);
+        whole.SetRunParallel(Standard_False);
+        whole.Build();
+    }
+    if (!whole.IsDone() || whole.HasErrors()) {
+        refuse("cutting a notch mouth's round failed");
+    }
+    TopoDS_Shape shape = whole.Shape();
+    std::vector<Stage> stages;
+    stages.emplace_back(whole.History(), shape);
+    if (countSolids(shape) != 1) {
+        refuse("the result is not one solid");
+    }
+    if (!BRepCheck_Analyzer(shape).IsValid()) {
+        refuse("the result is not valid");
+    }
+    if (!thinFace(shape, baseShape).IsNull()) {
+        refuse("the result has a face of zero width");
+    }
+    const double baseVolume = volumeOf(baseShape);
+    const double change = baseVolume - volumeOf(shape);
+    if (std::abs(change - toolVolume) > volumeTolerance * (baseVolume + toolVolume)) {
+        refuse("the cut removed " + describe(change) + " instead of " + describe(toolVolume));
+    }
+    // The strip and the floor line go; no face changes but the chain's, the strip and the flanks' end faces
+    if (!imagesThrough(stages, 0, strip).empty()) {
+        refuse("a notch mouth's strip is left");
+    }
+    std::vector<TopoDS_Face> allowed {front, strip};
+    for (const auto& side : sides) {
+        allowed.push_back(side.section.other);
+        allowed.push_back(side.flank.other);
+        allowed.push_back(side.endFace);
+    }
+    int baseFaces = 0;
+    TopTools_IndexedMapOfShape baseImages;
+    for (TopExp_Explorer it(baseShape, TopAbs_FACE); it.More(); it.Next()) {
+        ++baseFaces;
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        auto images = imagesThrough(stages, 0, face);
+        if (images.size() == 1 && images.front().IsSame(face)) {
+            continue;
+        }
+        if (std::none_of(allowed.begin(), allowed.end(), [&](const TopoDS_Face& f) { return f.IsSame(face); })) {
+            refuse("a notch mouth's round reaches a face beyond its chain's");
+        }
+    }
+    // The history: the base's elements are modified into their images; each new face is generated by its edge
+    for (auto type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+        for (TopExp_Explorer it(baseShape, type); it.More(); it.Next()) {
+            const TopoDS_Shape& element = it.Current();
+            auto images = imagesThrough(stages, 0, element);
+            for (const auto& image : images) {
+                baseImages.Add(image);
+            }
+            if (images.size() == 1 && images.front().IsSame(element)) {
+                continue;
+            }
+            for (const auto& image : images) {
+                mapper.insert(MappingStatus::Modified, element, image);
+            }
+        }
+    }
+    int pipes = 0;
+    int cylinders = 0;
+    int faces = 0;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        ++faces;
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        if (baseImages.Contains(face)) {
+            continue;
+        }
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, Standard_False).GetType();
+        Bnd_Box box;
+        BRepBndLib::Add(face, box);
+        const gp_Pnt boxCentre((box.CornerMin().XYZ() + box.CornerMax().XYZ()) / 2);
+        const MouthSide& side = across(boxCentre) * sides[0].sign > 0 ? sides[0] : sides[1];
+        if (type == GeomAbs_BSplineSurface) {
+            ++pipes;
+            mapper.insert(MappingStatus::Generated, side.section.edge, face);
+        }
+        else if (type == GeomAbs_Cylinder) {
+            ++cylinders;
+            mapper.insert(MappingStatus::Generated, side.flank.edge, face);
+        }
+        else {
+            refuse("a notch mouth's round left a face that is neither its pipe nor its cylinder");
+        }
+    }
+    if (pipes != 2 || cylinders != 2 || faces != baseFaces + 3) {
+        refuse("a notch mouth's round with " + std::to_string(pipes) + " pipes, " + std::to_string(cylinders)
+               + " cylinders and " + std::to_string(faces - baseFaces) + " faces more");
+    }
+    return shape;
+}
+
 bool constructSolid(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
@@ -25124,6 +25859,35 @@ bool constructSolid(
         }
         // The refusal above stands as it was; this pass's own reason only in the log
         FC_LOG("chamfer bounded by its end faces' surfaces not built: " << surfaceWhy);
+    }
+    // A round along a notch's mouth whose two rounds over the floor's rounds meet over the strip
+    // between them (ops#1202 A, RB175): only where every route above refused; a new rule
+    if (request.kind == Kind::Fillet && request.widerScope) {
+        std::string mouthWhy;
+        try {
+            auto mapper = std::make_shared<ShapeMapper>();
+            TopoDS_Shape shape = constructNotchMouth(base, edges, request, *mapper);
+            TopTools_IndexedMapOfShape selected;
+            for (const auto& edge : edges) {
+                selected.Add(edge);
+            }
+            out.shape = shape;
+            out.mapper = mapper;
+            out.edges = selected.Extent();
+            out.corners = 0;
+            out.newRule = true;
+            return true;
+        }
+        catch (const Refusal& refusal) {
+            mouthWhy = refusal.reason;
+        }
+        catch (const Standard_Failure& e) {
+            mouthWhy = std::string("OCCT: ") + e.GetMessageString();
+        }
+        catch (const std::exception& e) {
+            mouthWhy = e.what();
+        }
+        FC_LOG("notch mouth not built: " << mouthWhy);
     }
     // The cause the user can act on first, where there is one (ops#640)
     std::string strip;
