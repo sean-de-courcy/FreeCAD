@@ -25761,6 +25761,17 @@ bool buildPartial(
                             normal.Reverse();
                         }
                     }
+                    // A stop on a chain of more than one edge: its face, arc, lines and vertices
+                    // are named from the edge it lies on, so when the bounds trade edges (the
+                    // start at the other end, or Opposite) the other bound's stop takes their
+                    // place under other names (pre-push review r3, the third find in this naming
+                    // path). Version 1 refuses it; one edge, or a chain rounded whole, builds
+                    if (n > 1) {
+                        refuse(
+                            "a partial fillet's bound on a chain of more than one edge (version 2: "
+                            "ops#1204): the stop's names would follow the edge, not the bound"
+                        );
+                    }
                     request.stops.push_back({index, point, normal});
                     // The face it leaves: the section's area, over the cosine of an oblique plane
                     const int at2 = edgeFaces.FindIndex(link.pick);

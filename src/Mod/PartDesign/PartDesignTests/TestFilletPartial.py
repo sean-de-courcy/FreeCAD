@@ -356,8 +356,10 @@ class TestFilletPartial(unittest.TestCase):
         return pad
 
     def testChainFraction(self):
-        """Fraction 0.25 of the chain (edge, arc, edge): the stop at x 19.1416 on the first edge,
-        whichever edge of the chain is picked."""
+        """Fraction 0.25 of the chain (edge, arc, edge) would stop at x 19.1416 on the first edge,
+        whichever edge of the chain is picked. Version 1 refuses a bound on a chain of more than
+        one edge (review pre-push-ff1088 r3: the stop's names follow its edge, so bounds that trade
+        edges trade names; version 2 is ops#1204); the whole chain still rounds."""
         length = 64 + 4 * math.pi
         for picked in ("first", "last"):
             pad = self.chain()
@@ -378,9 +380,11 @@ class TestFilletPartial(unittest.TestCase):
                     and abs(e.BoundBox.XMin - 60) < 1e-6,
                 )
             fillet = self.partial(pad, [edge], V(0, 0, 10), PartialFirstFraction=0.25)
-            stop = 0.25 * length
-            self.assertAlmostEqual(stop, 19.1416, delta=1e-4)
-            self.assertRound(fillet, pad, [(0, stop)], stops=[(stop, V(1, 0, 0), S)])
+            self.assertAlmostEqual(0.25 * length, 19.1416, delta=1e-4)
+            self.assertFails(fillet, "bound on a chain of more than one edge")
+            fillet.PartialFirstFraction = 1.0
+            self.doc.recompute()
+            self.assertBuilt(fillet)
             for obj in (fillet, pad, pad.Profile[0]):
                 self.body.removeObject(obj)
                 self.doc.removeObject(obj.Name)
