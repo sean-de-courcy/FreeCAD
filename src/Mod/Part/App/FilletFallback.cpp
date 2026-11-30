@@ -25796,6 +25796,66 @@ bool buildPartial(
         if (const std::string wrong = checkStopFaces(construction->shape, faces); !wrong.empty()) {
             refuse(wrong);
         }
+        // A stop beside a face the round cuts in two (a face as wide as the radius): the pieces
+        // are named by the ends of the edge they keep, not by the bounds, so a stop's lines would
+        // change names when the bounds trade places (pre-push review r2: the start moved to the
+        // other end). Version 1 refuses it, as section 5 says for what it cannot name
+        if (!faces.empty() && construction->mapper) {
+            TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+            TopExp::MapShapesAndAncestors(construction->shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+            auto isStop = [&](const TopoDS_Face& face) {
+                BRepAdaptor_Surface surface(face, Standard_False);
+                if (surface.GetType() != GeomAbs_Plane) {
+                    return false;
+                }
+                const gp_Pln plane = surface.Plane();
+                for (const auto& stop : faces) {
+                    if (plane.Axis().Direction().IsParallel(stop.normal, 1e-7)
+                        && plane.Distance(stop.point) <= 1e-6) {
+                        BRepClass_FaceClassifier classifier(face, stop.point, 1e-6);
+                        if (classifier.State() == TopAbs_IN || classifier.State() == TopAbs_ON) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            TopTools_IndexedMapOfShape split;
+            for (TopExp_Explorer it(input.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                int pieces = 0;
+                for (const auto& piece : construction->mapper->modified(it.Current())) {
+                    pieces += piece.ShapeType() == TopAbs_FACE ? 1 : 0;
+                }
+                if (pieces > 1) {
+                    for (const auto& piece : construction->mapper->modified(it.Current())) {
+                        if (piece.ShapeType() == TopAbs_FACE) {
+                            split.Add(piece);
+                        }
+                    }
+                }
+            }
+            for (TopExp_Explorer it(construction->shape, TopAbs_FACE); split.Extent() > 0 && it.More();
+                 it.Next()) {
+                const TopoDS_Face& face = TopoDS::Face(it.Current());
+                if (!isStop(face)) {
+                    continue;
+                }
+                for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+                    if (!facesOf.Contains(e.Current())) {
+                        continue;
+                    }
+                    for (const auto& other : facesOf.FindFromKey(e.Current())) {
+                        if (split.Contains(other)) {
+                            refuse(
+                                "The partial fillet's round cuts a face beside a stop in two (the "
+                                "face is no wider than the radius): version 1 cannot name the "
+                                "stop's edges by its bound, so it is not built"
+                            );
+                        }
+                    }
+                }
+            }
+        }
         TopoShape named(result);
         finish(named, *construction, input, op);
         // The names (notes/partial-fillet-1088.md section 4): a stretch's round face and its stop

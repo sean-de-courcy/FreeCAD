@@ -597,6 +597,42 @@ class TestFilletPartial(unittest.TestCase):
         self.assertEqual(sorted(after[42]), sorted(before[18]))
         self.assertFalse(set(before[42]) & set(before[18]))
 
+    def testStopBesideAConsumedFaceFails(self):
+        """The top exactly R wide (or the front exactly R high): the round cuts that face in two,
+        one piece beyond each stop, and the pieces are named by the ends they keep, not by the
+        bounds (review pre-push-ff1088 r2). Version 1 refuses it aloud; 1.05 R builds."""
+        for width, height, builds in ((R, 10, False), (60, R, False), (1.05 * R, 10, True)):
+            sketch = models.sketch(
+                self.doc, "Bar", models.rectangle(0, 0, 60, width), self.body
+            )
+            pad = models.pad(self.body, sketch, height)
+            self.doc.recompute()
+            edge = self.edgeName(
+                pad.Shape,
+                lambda e: isinstance(e.Curve, Part.Line)
+                and abs(e.BoundBox.ZMin - height) < 1e-6
+                and abs(e.BoundBox.ZMax - height) < 1e-6
+                and abs(e.BoundBox.YMax) < 1e-6
+                and abs(e.BoundBox.XLength - 60) < 1e-6,
+            )
+            fillet = self.partial(
+                pad,
+                [edge],
+                V(0, 0, height),
+                PartialFirstFraction=0.7,
+                PartialSecond=True,
+                PartialSecondFraction=0.3,
+            )
+            if builds:
+                self.assertBuilt(fillet)
+                self.assertAlmostEqual(
+                    fillet.Shape.Volume, pad.Shape.Volume - S * 24, delta=1e-6 * pad.Shape.Volume
+                )
+            else:
+                self.assertFails(fillet, "cuts a face beside a stop in two")
+            for obj in (fillet, pad, sketch):
+                self.doc.removeObject(obj.Name)
+
     def testSaveAndReload(self):
         import os
         import tempfile
