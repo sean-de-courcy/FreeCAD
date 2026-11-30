@@ -533,6 +533,13 @@ public:
             "and `text`, the whole as one line. None without a kernelSampleBegin()."
         );
         add_varargs_method(
+            "refineCounters",
+            &Module::refineCounters,
+            "refineCounters() -- The refine's counts since the start, as a dict: directPlaneFaces "
+            "(merged plane faces built directly and put in place) and sewnFaces (merged faces "
+            "sewn). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
+        );
+        add_varargs_method(
             "kernelCheck",
             &Module::kernelCheck,
             "kernelCheck(shape) -- Whether the shape passes the shape check (FreeCAD-CH kernel "
@@ -1180,6 +1187,19 @@ private:
         }
         result.setItem("phases", phases);
         result.setItem("text", Py::String(KernelBudget::describe(report)));
+        return result;
+    }
+    Py::Object refineCounters(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        unsigned long direct = 0;
+        unsigned long sewn = 0;
+        ModelRefine::refineCounters(direct, sewn);
+        Py::Dict result;
+        result.setItem("directPlaneFaces", Py::Long(direct));
+        result.setItem("sewnFaces", Py::Long(sewn));
         return result;
     }
     Py::Object kernelCheck(const Py::Tuple& args)
