@@ -22,6 +22,7 @@
  *                                                                            *
  ******************************************************************************/
 
+#include <functional>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Cut.h>
@@ -94,6 +95,7 @@
 #include "FeatureBoolean.h"
 #include "FeatureChamfer.h"
 #include "FeatureExtrude.h"
+#include "FeaturePad.h"
 #include "FeatureFillet.h"
 #include "FeatureHelix.h"
 #include "FeatureHole.h"
@@ -1420,6 +1422,54 @@ PartDesignExport Part::TopoShape reapplyDressUp(
 );
 // FeatureDressUp.cpp (ops#942): the move the next reapplyDressUp() maps a chamfer's points by
 PartDesignExport void setDressUpReapplyMove(const gp_Trsf* move);
+
+// FeatureExtrude.cpp (FreeCAD-CH ops#1208; declared where used): the Pad's fuse in sectors of one
+// plain-cylinder tool (ops#1086), why a fuse of several copies needs it, and whether a tool is a
+// plain cylinder. The reasons are FeatureExtrude.cpp's
+namespace SectorRetry
+{
+constexpr int None = 0;
+constexpr int Shell = 1;
+constexpr int Shrank = 2;
+constexpr int Lost = 3;
+constexpr int Unverified = 4;
+}  // namespace SectorRetry
+PartDesignExport int fuseInSectors(
+    const PartDesign::Feature& owner,
+    const Part::TopoShape& base,
+    const Part::TopoShape& tool,
+    const Part::TopoShape& profile,
+    bool firstSolidOnly,
+    bool verifyPlain,
+    const std::function<Part::TopoShape(const std::vector<Part::TopoShape>&, bool&)>& fuse,
+    Part::TopoShape& result,
+    bool& inputsValid,
+    int& kept
+);
+PartDesignExport int sectorRetryReason(
+    const PartDesign::Feature& owner,
+    const Part::TopoShape& base,
+    const Part::TopoShape& result,
+    const std::vector<Part::TopoShape>& tools,
+    bool firstSolidOnly,
+    bool needCylinder
+);
+PartDesignExport bool isPlainCylinderTool(const Part::TopoShape& tool);
+// ops#1208: the message of a fuse that stays refused in sectors where checkResult() may not see it
+// (a lost column; a shrink, which a pattern that also removes isn't checked for); empty for a bad
+// shell, which checkResult() refuses with its own message
+static std::string sectorRetryRefusal(int reason)
+{
+    if (reason == SectorRetry::Lost || reason == SectorRetry::Unverified) {
+        return "the geometry kernel's fusion lost part of the added material: the feature is not "
+               "built";
+    }
+    if (reason == SectorRetry::Shrank) {
+        return "the geometry kernel's result is wrong: adding material made the part smaller: the "
+               "feature is not built";
+    }
+    return {};
+}
 
 extern bool getPDRefineModelParameter();
 
@@ -2937,6 +2987,28 @@ App::DocumentObjectExecReturn* Transformed::execute()
     supportShape.locate(TopLoc_Location());
     // The support, then this feature's own result after each original
     auto inputCheck = booleanInputCheck();
+    // FreeCAD-CH ops#1208 (notes/pattern-column-elbow-1208.md, Design): a Pad's copy whose adding fuse
+    // checkResult() would refuse, or that lost part of the column, is fused again in sectors as the
+    // Pad's own fuse is (ops#1086, ops#1101). After one that stays refused, none is retried: its bad
+    // shell is in every later base (skeptic P2)
+    bool sectorRetryGivenUp = false;
+    const bool sectorFirstSolidOnly =
+        singleSolidRuleMode() == SingleSolidRuleMode::Enforced && !StudioList::holding(this);
+    auto fuseShapes = [&](const std::vector<Part::TopoShape>& shapes, bool& valid) -> Part::TopoShape {
+        return makeResultShape(shapes.front())
+            .makeElementBoolean(
+                Part::OpCodes::Fuse,
+                shapes,
+                nullptr,
+                -1.0,
+                Part::ElementMapPolicy::Propagate,
+                inputCheck,
+                &valid
+            );
+    };
+    auto isPadSeed = [](const App::DocumentObject* seed) {
+        return seed && seed->isDerivedFrom<PartDesign::Pad>();
+    };
 
     // V2 names each instance by content (ops#55): each copy gets a section with this feature's ID
     // and its instance number appended to every name, one number per step (instanceNumbers(),
@@ -3355,6 +3427,35 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     inputCheck,
                                     &booleanInputsValid
                                 );
+                                // ops#1208: the Pad's fuse in sectors for this copy. One that stays
+                                // refused for its volume, or lost material, fails here: a pattern
+                                // that also removes has no volume rule, and a later copy can hide
+                                // the shrink in the total (skeptic P1)
+                                if (item.additive && !sectorRetryGivenUp
+                                    && isPadSeed(item.rerun ? item.rerun : item.seed)) {
+                                    int kept = 0;
+                                    const int reason = fuseInSectors(
+                                        *this,
+                                        supportShape,
+                                        placed,
+                                        Part::TopoShape(),
+                                        sectorFirstSolidOnly,
+                                        false,
+                                        fuseShapes,
+                                        result,
+                                        booleanInputsValid,
+                                        kept
+                                    );
+                                    if (reason != SectorRetry::None && kept == 0) {
+                                        if (std::string why = sectorRetryRefusal(reason); !why.empty()) {
+                                            return new App::DocumentObjectExecReturn(
+                                                quoted(item.named) + " at " + instance + ": " + why,
+                                                this
+                                            );
+                                        }
+                                        sectorRetryGivenUp = true;
+                                    }
+                                }
                                 // An instance that removes nothing does nothing (Onshape P1); one
                                 // that adds a solid apart from the part is a new part in Onshape.
                                 // With Reapply off such a copy is dropped with no message, as the
@@ -3487,6 +3588,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                         &booleanInputsValid
                     );
                     copiesTried += shapes.size() - 1;
+                    // the copies the fuse holds: all, or those left after the floating ones
+                    std::vector<Part::TopoShape> fusedShapes = shapes;
                     // FreeCAD-CH (ops#640, B3-3b): a copy entirely off the part is dropped, with
                     // no message and no lump: the fuse is made again without it. The others keep
                     // their instance numbers
@@ -3512,6 +3615,7 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                 kept.push_back(shapes[i]);
                             }
                         }
+                        fusedShapes = kept;
                         if (kept.size() > 1) {
                             fused = makeResultShape(supportShape).makeElementBoolean(
                                 Part::OpCodes::Fuse,
@@ -3530,6 +3634,113 @@ App::DocumentObjectExecReturn* Transformed::execute()
                     }
                     else {
                         copiesMade += shapes.size() - 1;
+                    }
+                    // ops#1208: a Pad's copies whose one fuse checkResult() would refuse, or that
+                    // lost part of a column: the copies that are no plain cylinder in one fuse,
+                    // then each cylinder alone, each with the Pad's fuse in sectors (a step that
+                    // fires nothing must pass the design's checks, as rung 0: skeptic P3). Kept
+                    // only if every step is; otherwise the one fuse stays and is loud
+                    if (!sectorRetryGivenUp && fusedShapes.size() > 1 && isPadSeed(feature)) {
+                        const std::vector<Part::TopoShape> copies(
+                            fusedShapes.begin() + 1,
+                            fusedShapes.end()
+                        );
+                        const int reason = sectorRetryReason(
+                            *this,
+                            supportShape,
+                            fused,
+                            copies,
+                            sectorFirstSolidOnly,
+                            true
+                        );
+                        if (reason != SectorRetry::None) {
+                            std::vector<Part::TopoShape> others {supportShape};
+                            std::vector<Part::TopoShape> cylinders;
+                            for (const Part::TopoShape& copy : copies) {
+                                (isPlainCylinderTool(copy) ? cylinders : others).push_back(copy);
+                            }
+                            const auto oneFuseCheck = inputCheck;
+                            Part::TopoShape step = supportShape;
+                            bool stepsValid = true;
+                            int failed = SectorRetry::None;
+                            try {
+                                if (others.size() > 1) {
+                                    bool valid = false;
+                                    Part::TopoShape next = fuseShapes(others, valid);
+                                    const int why = sectorRetryReason(
+                                        *this,
+                                        step,
+                                        next,
+                                        std::vector<Part::TopoShape>(others.begin() + 1, others.end()),
+                                        sectorFirstSolidOnly,
+                                        false
+                                    );
+                                    if (why != SectorRetry::None) {
+                                        failed = why;
+                                    }
+                                    else {
+                                        step = next;
+                                        stepsValid = stepsValid && valid;
+                                        inputCheck = ownResultCheck();
+                                    }
+                                }
+                                for (const Part::TopoShape& copy : cylinders) {
+                                    if (failed != SectorRetry::None) {
+                                        break;
+                                    }
+                                    bool valid = false;
+                                    Part::TopoShape next = fuseShapes({step, copy}, valid);
+                                    int kept = 0;
+                                    const int why = fuseInSectors(
+                                        *this,
+                                        step,
+                                        copy,
+                                        Part::TopoShape(),
+                                        sectorFirstSolidOnly,
+                                        true,
+                                        fuseShapes,
+                                        next,
+                                        valid,
+                                        kept
+                                    );
+                                    if (why != SectorRetry::None && kept == 0) {
+                                        failed = why;
+                                        break;
+                                    }
+                                    step = next;
+                                    stepsValid = stepsValid && valid;
+                                    inputCheck = ownResultCheck();
+                                }
+                            }
+                            catch (const Standard_Failure&) {
+                                failed = SectorRetry::Shell;
+                            }
+                            inputCheck = oneFuseCheck;
+                            // Counted by Tier F: none on a result that builds without it
+                            Base::Console().log(
+                                "%s: fused copy by copy, %s (ops#1208)\n",
+                                getFullName().c_str(),
+                                failed == SectorRetry::None ? "kept" : "refused"
+                            );
+                            if (failed == SectorRetry::None) {
+                                fused = step;
+                                booleanInputsValid = stepsValid;
+                            }
+                            else {
+                                const int loud = reason == SectorRetry::Lost || failed == SectorRetry::Lost
+                                    ? SectorRetry::Lost
+                                    : reason == SectorRetry::Shrank || failed == SectorRetry::Shrank
+                                    ? SectorRetry::Shrank
+                                    : SectorRetry::Shell;
+                                if (std::string why = sectorRetryRefusal(loud); !why.empty()) {
+                                    return new App::DocumentObjectExecReturn(
+                                        "An instance of " + quoted(feature) + ": " + why,
+                                        this
+                                    );
+                                }
+                                sectorRetryGivenUp = true;
+                            }
+                        }
                     }
                     if (std::string why = gapsWrong(supportShape, fused); !why.empty()) {
                         return new App::DocumentObjectExecReturn(why, this);
