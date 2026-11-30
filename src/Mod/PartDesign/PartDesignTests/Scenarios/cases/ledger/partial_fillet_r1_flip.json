@@ -1,0 +1,12 @@
+{
+"entries": {
+"PartialCentredStartFlipped|stop1_arc|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop1_face|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop1_top|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop1_vertex|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop2_arc|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop2_face|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop2_top|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"},
+"PartialCentredStartFlipped|stop2_vertex|V2s": {"axes": ["M1", "E5", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prff1088-r1", "issue": "ops#1088", "tier": "F"}
+}
+}
