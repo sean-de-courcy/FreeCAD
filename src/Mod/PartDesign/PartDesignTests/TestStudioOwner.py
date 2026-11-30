@@ -493,6 +493,237 @@ class TestStudioOwner(unittest.TestCase):
         self.assertWholeFails(doc, f1, ["Up to next", "meets 'A' and 'B'"], {"A": 500, "B": 1000})
         self.assertEqual(self.tolerances(held), before)
 
+    # ------------------------------------------------------------------------------- join check (ops#1195)
+    # notes/join-check-1195.md section 4. A profile whose side lies g inside a part's face (g from
+    # ~3e-7 up to the Up to next tool's own tolerance, ~2.2e-6 x the scope's size) was refused,
+    # "touches no part of the merge scope", where the tool lies on the part's face (Onshape M1,
+    # O9: one part). Volumes to 1e-6 relative: the built geometry is exact to 1e-12
+
+    def assertJoined(self, doc, owner, part, expected, msg):
+        self.assertTrue(owner.isValid(), msg + ": " + owner.getStatusString())
+        shape = doc.getObject(part).Shape
+        self.assertEqual(len(shape.Solids), 1, msg)
+        self.assertAlmostEqual(shape.Volume, expected, delta=1e-6 * expected, msg=msg)
+
+    def assertToolAtProfileTolerance(self, owner, msg):
+        # The profile's 1e-7 (option D), plus what the join check's raw fuse raises in place when
+        # the tool lies within tolerance of the part (g + 1e-7 in the band; defect 1 of
+        # notes/join-check-1195.md, left for A's redesign). Without D it follows the size: 2.2e-5
+        # at 10 mm, 8.8e-3 at 4 m
+        self.assertLess(max(self.tolerances(owner.AddSubShape)), 1e-6, msg)
+
+    @staticmethod
+    def scaledA(name, size, more=()):
+        """A box A (x, y 0..size, z size/2..3 size/2), plus boxes more = ((name, x0, z0, height),
+        ...) size x size in plan, or ((name, (x0, y0, x1, y1), z0, height), ...)."""
+        doc = App.newDocument(name)
+        doc.UndoMode = 1
+        studio = doc.addObject("App::Part", "S")
+        for p, x, z0, height in (("A", 0, 0.5 * size, size),) + tuple(more):
+            body = doc.addObject("PartDesign::Body", p)
+            studio.addObject(body)
+            r = x if isinstance(x, tuple) else (x, 0, x + size, size)
+            profile = sketch(body, p + "Sk", xyPlane(body), r, z=z0)
+            pad(body, p + "Pad", profile, height)
+        doc.recompute()
+        studioList(doc)
+        return doc, studio
+
+    def aPad1(self, name, size, g, more=(), scope=("A",), **values):
+        """Test 3's owner: a Pad from z 0 under A, rectangle (size/5, size/5)-(size - g, size - g),
+        its two sides g inside A's side faces; by default up to next (A's bottom)."""
+        doc, studio = self.scaledA(name, size, more)
+        held = doc.getObject("APad").Shape
+        before = self.tolerances(held)
+        lo = 0.2 * size
+        sk = studioSketch(doc, studio, "F1Sk", ((lo, lo, size - g, size - g),), z=0)
+        values = values or {"Type": "UpToFirst"}
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, scope, **values)
+        doc.recompute()
+        return doc, f1, held, before
+
+    def testJoinPlainPlateInTheBand(self):
+        """Test 1 (and 5): plate P (x 0..40, y 0..20, z 0..5), an owner Pad from z -5 up to next,
+        rectangle (g, g)-(10, 10). At every g P is one solid of 4000 + 5 (10 - g)^2, its held
+        the tool is at the profile's 1e-7 (D). (Before: refused at
+        g 1e-6, 1e-5, 5e-5)"""
+        from PartDesignTests import TestStudioPatterns as TP
+
+        for g in (0.0, 3e-7, 1e-6, 1e-5, 5e-5, 1e-4, 1e-3):
+            msg = "g %g" % g
+            doc, studio = TP.newStudio("O8JPlate", (("P", (0, 0, 40, 20), 5),))
+            sk = studioSketch(doc, studio, "F2Sk", ((g, g, 10, 10),), z=-5)
+            f2 = makeOwner(doc, studio, "Pad", "F2", sk, ("P",), Type="UpToFirst")
+            doc.recompute()
+            self.assertJoined(doc, f2, "P", 4000 + 5 * (10 - g) ** 2, msg)
+            self.assertToolAtProfileTolerance(f2, msg)
+            App.closeDocument(doc.Name)
+
+    def testJoinReapplyPlateInTheBand(self):
+        """Test 2: the plate after an Up to next seed (1e-7, 1e-7)-(10, 10) from z 10 down,
+        patterned +z 10 x 2 with Reapply, then test 1's owner: one solid of v0 + 5 (10 - g)^2,
+        v0 the plate before the owner. (Before: refused at
+        g 1e-6, 1e-5, 5e-5)"""
+        from PartDesignTests import TestStudioPatterns as TP
+
+        for g in (1e-6, 1e-5, 5e-5, 1e-4):
+            msg = "g %g" % g
+            doc, studio = TP.newStudio("O8JReapply", (("P", (0, 0, 40, 20), 5),))
+            p = doc.getObject("P")
+            sk = studioSketch(doc, studio, "SeedSk", rects=((1e-7, 1e-7, 10, 10),), z=10)
+            seed = makeOwner(doc, studio, "Pad", "Seed", sk, ("P",), Type="UpToFirst",
+                             Reversed=True)
+            lp = TP.linear(p, "LP", [seed], TP.Z_AXIS, 10, 2)
+            lp.Reapply = True
+            doc.recompute()
+            self.assertTrue(lp.isValid(), msg + ": " + lp.getStatusString())
+            v0 = p.Shape.Volume
+            sk2 = studioSketch(doc, studio, "F2Sk", ((g, g, 10, 10),), z=-5)
+            f2 = makeOwner(doc, studio, "Pad", "F2", sk2, ("P",), Type="UpToFirst")
+            doc.recompute()
+            self.assertJoined(doc, f2, "P", v0 + 5 * (10 - g) ** 2, msg)
+            App.closeDocument(doc.Name)
+
+    def testJoinAPad1InTheBand(self):
+        """Test 3 (and 5): A (x, y 0..10, z 5..15), an owner Pad from z 0 up to next, rectangle
+        (2, 2)-(10 - g, 10 - g): one solid of 1000 + 5 (8 - g)^2. (Before: refused at g 4e-7 .. 1e-5)"""
+        for g in (0.0, 4e-7, 5e-7, 1e-6, 1e-5, 1e-3):
+            msg = "g %g" % g
+            doc, f1, held, before = self.aPad1("O8JA", 10.0, g)
+            self.assertJoined(doc, f1, "A", 1000 + 5 * (8 - g) ** 2, msg)
+            self.assertToolAtProfileTolerance(f1, msg)
+            App.closeDocument(doc.Name)
+
+    def testJoinAPad1AtBuildingSize(self):
+        """Test 3 at size 4000 (every length x 400): the tool's tolerance was 8.8e-3 there, and
+        the owner was refused at g 1e-4 .. 5e-3. One solid of the scaled volume at every g."""
+        size = 4000.0
+        for g in (3e-7, 1e-5, 1e-4, 1e-3, 5e-3):
+            msg = "g %g" % g
+            doc, f1, held, before = self.aPad1("O8JA4000", size, g)
+            self.assertJoined(doc, f1, "A", size ** 3 + 0.5 * size * (0.8 * size - g) ** 2, msg)
+            self.assertToolAtProfileTolerance(f1, msg)
+            App.closeDocument(doc.Name)
+
+    def testJoinToolBetweenTwoPartsOnTheLowerOnesTop(self):
+        """Test 4: B (z 0..5) and A (z 10..20); a Pad on B's top, rectangle (2, 2)-(10 - g, 8), up
+        to next (A's bottom), scope (A, B). The tool lies on B's top over 6 x (8 - g) and under A
+        (Onshape M1 and O9 by analogy: one part, assumed, no Onshape row)."""
+        for g in (0.0, 3e-7, 4e-7, 1e-6, 1e-5, 1e-3):
+            msg = "g %g" % g
+            doc, studio = self.scaledA("O8JCase1", 10.0, (("B", 0, 0, 5),))
+            doc.getObject("ASk").AttachmentOffset = App.Placement(V(0, 0, 10), App.Rotation())
+            doc.recompute()
+            sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 10 - g, 8),), z=5)
+            f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A", "B"), Type="UpToFirst")
+            doc.recompute()
+            self.assertTrue(f1.isValid(), msg + ": " + f1.getStatusString())
+            self.assertCase1(doc, g, msg)
+            App.closeDocument(doc.Name)
+
+    def assertCase1(self, doc, g, msg):
+        """Test 4's result (set from what the merge measures: see the test)."""
+        self.assertJoined(doc, doc.getObject("F1"), "A", 1500 + 30 * (8 - g), msg)
+
+    def testJoinLengthAndUpToLastInTheBand(self):
+        """Test 6: A of test 3, owner Pads from z 0, Length 15 and Up to last, rectangle
+        (2, 2)-(10 - g, 10 - g): the tool (z 0..15) lies inside A from z 5 up, so A is one solid
+        of the union, 1000 + 5 (8 - g)^2, the tool is at 1e-7."""
+        for values in ({"Type": "Length", "Length": 15}, {"Type": "UpToLast"}):
+            for g in (1.5e-7, 3e-7, 4e-7, 1e-6, 1e-5):
+                msg = "%s g %g" % (values["Type"], g)
+                doc, f1, held, before = self.aPad1("O8JA", 10.0, g, **values)
+                self.assertJoined(doc, f1, "A", 1000 + 5 * (8 - g) ** 2, msg)
+                self.assertToolAtProfileTolerance(f1, msg)
+                App.closeDocument(doc.Name)
+
+    def testJoinNoNewJoinAcrossAGap(self):
+        """Test 7b: plate P (z 0..5), an owner Pad Length 5 - 5e-5 from z -5: its top lies 5e-5
+        under P's bottom, so it touches no part of the scope and is refused; P is unchanged."""
+        from PartDesignTests import TestStudioPatterns as TP
+
+        doc, studio = TP.newStudio("O8JGap", (("P", (0, 0, 40, 20), 5),))
+        sk = studioSketch(doc, studio, "F2Sk", ((2, 2, 10, 10),), z=-5)
+        f2 = makeOwner(doc, studio, "Pad", "F2", sk, ("P",), Length=5 - 5e-5)
+        doc.recompute()
+        self.assertFalse(f2.isValid())
+        self.assertIn("touches no part of the merge scope", f2.getStatusString())
+        self.assertVolume("P", 4000, doc)
+        self.assertOneSolid("P", doc)
+
+    def testJoinNoNewJoinByAnEdgeAndAWedge(self):
+        """Test 7c (Onshape M2: an edge in common is no join): a Union Boolean of A (x 0..10,
+        y -10..10, z 0..10) and a tool part W, a wedge under A whose top touches A's bottom along
+        the line x 2 and falls away at 1e-5 rad (8e-5 under A at x 10). Refused; A unchanged."""
+        from PartDesignTests import TestStudioPatterns as TP
+        from PartDesignTests.TestBooleanScope import booleanOwner
+
+        doc, studio = TP.newStudio("O8JWedge", (("A", (0, -10, 10, 10), 10),))
+        w = doc.addObject("PartDesign::Body", "W")
+        studio.addObject(w)
+        prof = TP.polygonSketch(w, "WSk", [(w.Origin.OriginFeatures[TP.XZ_PLANE], "")],
+                                ((2, 0), (10, -8e-5), (10, -3)))
+        wp = pad(w, "WPad", prof, 5)
+        wp.Midplane = True
+        doc.recompute()
+        studioList(doc)
+        self.assertTrue(wp.isValid(), wp.getStatusString())
+        self.assertLess(w.Shape.BoundBox.ZMax, 1e-9)
+        b = booleanOwner(doc, studio, "U", "Fuse", ("A",), ("W",))
+        doc.recompute()
+        self.assertFalse(b.isValid(), "an edge contact joined")
+        self.assertVolume("A", 2000, doc)
+        self.assertOneSolid("A", doc)
+
+    def testJoinOtherPathsInTheBand(self):
+        """Test 8 at g 1e-6: (a) A (x 0..20, y 0..10, z 5..15) and an owner Pad from z 0 up to
+        next, rectangle (2, 2)-(8, 10 - g), repeated +x by 12 - g by a feature pattern: the
+        instance (14 - g..20 - g) has two sides g inside A's faces. One solid of
+        2000 + 2 x 5 x 6 (8 - g). (b) A Union Boolean of test 3's A and a tool part T of test 3's
+        tool (z 0..5 under A): one solid of 1000 + 5 (8 - g)^2."""
+        from PartDesignTests import TestStudioPatterns as TP
+        from PartDesignTests.TestBooleanScope import booleanOwner
+
+        g = 1e-6
+        doc, studio = TP.newStudio("O8JPattern", (("A", (0, 0, 20, 10), 10),))
+        a = doc.getObject("A")
+        doc.getObject("ASk").AttachmentOffset = App.Placement(V(0, 0, 5), App.Rotation())
+        doc.recompute()
+        sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 8, 10 - g),), z=0)
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A",), Type="UpToFirst")
+        doc.recompute()
+        lp = TP.linear(a, "LP", [f1], TP.X_AXIS, 12 - g, 2)
+        doc.recompute()
+        self.assertTrue(lp.isValid(), lp.getStatusString())
+        self.assertJoined(doc, f1, "A", 2000 + 2 * 30 * (8 - g), "pattern")
+        App.closeDocument(doc.Name)
+
+        doc, studio = self.scaledA("O8JBool", 10.0, (("T", (2, 2, 10 - g, 10 - g), 0, 5),))
+        b = booleanOwner(doc, studio, "U", "Fuse", ("A",), ("T",))
+        doc.recompute()
+        self.assertJoined(doc, b, "A", 1000 + 5 * (8 - g) ** 2, "boolean")
+        App.closeDocument(doc.Name)
+
+    def testJoinScopeOrderAndReopen(self):
+        """Test 9: test 3 at g 1e-6 with a far box C (x 40..50) in scope (A, C) and (C, A): the
+        same result, and again after save, close, reopen and recompute."""
+        g = 1e-6
+        expected = 1000 + 5 * (8 - g) ** 2
+        self.dir = tempfile.mkdtemp()
+        for scope in (("A", "C"), ("C", "A")):
+            msg = "scope %s" % (scope,)
+            doc, f1, held, before = self.aPad1("O8JOrder", 10.0, g, (("C", 40, 5, 10),), scope)
+            self.assertJoined(doc, f1, "A", expected, msg)
+            self.assertVolume("C", 1000, doc)
+            path = os.path.join(self.dir, "O8JOrder.FCStd")
+            doc.saveAs(path)
+            App.closeDocument(doc.Name)
+            doc = App.openDocument(path)
+            doc.recompute()
+            self.assertJoined(doc, doc.getObject("F1"), "A", expected, msg + " reopened")
+            self.assertVolume("C", 1000, doc)
+            App.closeDocument(doc.Name)
+
     def testAddRegionTouchingNoScopePartFailsLoudly(self):
         """Onshape H1a makes the second region a new part; until pieces become parts (P6p) a
         Blind Add of two regions, one on A's top and one beside every part, fails the whole
