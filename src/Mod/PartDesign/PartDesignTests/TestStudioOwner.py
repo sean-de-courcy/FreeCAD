@@ -426,6 +426,73 @@ class TestStudioOwner(unittest.TestCase):
         self.assertWholeFails(doc, f1, ["Up to next", "part of it meets nothing ahead"],
                               {"A": 2000})
 
+    # ------------------------------------------------------------------------------- inputs kept (ops#1195)
+    GAP = 1.5e-7  # the profile's corner this far inside A's vertical edge x 10, y 10
+
+    @staticmethod
+    def tolerances(shape):
+        return [e.Tolerance for e in shape.Edges] + [v.Tolerance for v in shape.Vertexes]
+
+    def heldA(self, name):
+        """A floating box A (x 0..10, y 0..10, z 5..15) and its Pad's stored shape, held: the
+        shape the owner's probe reads as the part (it shares the Pad's TShapes)."""
+        doc, studio = floatingStudio(name, (("A", 0, 5, 10),))
+        held = doc.getObject("APad").Shape
+        before = self.tolerances(held)
+        self.assertLess(max(before), 1.01e-7)  # a Pad's own, up to a ULP
+        return doc, studio, held, before
+
+    def testUpToNextProbeKeepsThePartsStoredShape(self):
+        """ops#1195 site 1: the probe that finds the part ahead of each region is a Common of the
+        region's sweep and the part. Its corner 1.5e-7 inside A's vertical edge is within the two
+        shapes' tolerances, so OCCT's default Boolean raised the tolerances of A's edges and
+        vertices in place (1e-7 to 3.1e-7) in the Pad's stored shape. The probe leaves its inputs
+        as they are: every tolerance of the held shape is unchanged, and A gains the region swept
+        from z 0 to its bottom. (Up to last runs the same probe, but its tool then lies along A's
+        side, and the step's contact test raised the same tolerances: ops#1195, Pieces.cpp)"""
+        g = self.GAP
+        doc, studio, held, before = self.heldA("O8Keep")
+        sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 10 - g, 10 - g),), z=0)
+        doc.recompute()
+        skHeld = sk.Shape  # the probe's region and the step's sketch are built from it, raw
+        skBefore = self.tolerances(skHeld)
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A",), Type="UpToFirst")
+        doc.recompute()
+        self.assertIsOwner(f1)
+        self.assertEqual(self.tolerances(held), before)
+        self.assertEqual(self.tolerances(skHeld), skBefore)
+        expected = box(0, 0, 5, 10, 10, 15).fuse(box(2, 2, 0, 10 - g, 10 - g, 5))
+        self.assertAlmostEqual(self.volume("A", doc), expected.Volume, places=5)
+        self.assertOneSolid("A", doc)
+
+    def testUpToNextProbeKeepsThePartsStoredShapeWhenItFails(self):
+        """ops#1195 site 1, the failing case: the region overhangs A (y -2..8), so part of it meets
+        nothing ahead and the feature fails; the probe has run all the same and leaves the held
+        shape's tolerances unchanged (before: 1e-7 to 2.5e-7), and A is unchanged."""
+        g = self.GAP
+        doc, studio, held, before = self.heldA("O8KeepFails")
+        sk = studioSketch(doc, studio, "F1Sk", ((2, -2, 10 - g, 8),), z=0)
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A",), Type="UpToFirst")
+        doc.recompute()
+        self.assertWholeFails(doc, f1, ["Up to next", "part of it meets nothing ahead"],
+                              {"A": 1000})
+        self.assertEqual(self.tolerances(held), before)
+
+    def testUpToNextProbeStillMeetsAPartAtANearGap(self):
+        """ops#1195 review r1 M: the region's side 4e-7 inside A's side face x 10, under A
+        (z 5..10) and B above it (x 1..11, z 20..30). The probe meets both, so the region goes up
+        to two parts and the feature fails as before; a non-destructive Common met only B here
+        and built a tool through A silently. A's held shape keeps its tolerances."""
+        g = 4e-7
+        doc, studio = floatingStudio("O8KeepNear", (("A", 0, 5, 5), ("B", 1, 20, 10)))
+        held = doc.getObject("APad").Shape
+        before = self.tolerances(held)
+        sk = studioSketch(doc, studio, "F1Sk", ((2, 2, 10 - g, 8),), z=0)
+        f1 = makeOwner(doc, studio, "Pad", "F1", sk, ("A", "B"), Type="UpToFirst")
+        doc.recompute()
+        self.assertWholeFails(doc, f1, ["Up to next", "meets 'A' and 'B'"], {"A": 500, "B": 1000})
+        self.assertEqual(self.tolerances(held), before)
+
     def testAddRegionTouchingNoScopePartFailsLoudly(self):
         """Onshape H1a makes the second region a new part; until pieces become parts (P6p) a
         Blind Add of two regions, one on A's top and one beside every part, fails the whole
