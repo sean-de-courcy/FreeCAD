@@ -356,6 +356,9 @@ App::DocumentObjectExecReturn* FeatureApply::execute()
 
         Part::TopoShape base = getBaseTopoShape(/*silent=*/true);
         Part::TopoShape result;
+        // ops#1195: this step fuses a component the merge joined (its part, the tool's solids and
+        // parts merged into it), so its fuse must be one solid
+        bool fusesComponent = false;
         if (piece) {
             AddSubShape.setValue(Part::TopoShape());
             if (!base.isNull()) {
@@ -417,6 +420,7 @@ App::DocumentObjectExecReturn* FeatureApply::execute()
                     Shape.setValue(getSolid(base));
                     return App::DocumentObject::StdReturn;
                 }
+                fusesComponent = true;
                 if (kept.size() < tool.countSubShapes(TopAbs_SOLID)) {
                     Part::TopoShape some = tool;  // its Tag, hasher and history algorithm
                     some.makeElementCompound(kept);
@@ -503,6 +507,15 @@ App::DocumentObjectExecReturn* FeatureApply::execute()
         if (solids == 0) {
             return new App::DocumentObjectExecReturn(
                 "Applying '" + std::string(owner->Label.getValue()) + "' leaves nothing of " + part,
+                this
+            );
+        }
+        if (solids > 1 && fusesComponent) {
+            // The merge's check (studioSolidsJoin) said these join, so this is the check and the
+            // step's fuse disagreeing: loud, never a split of parts it said were one
+            return new App::DocumentObjectExecReturn(
+                "'" + std::string(owner->Label.getValue()) + "' joins " + part
+                    + " but their fuse left " + std::to_string(solids) + " solids",
                 this
             );
         }

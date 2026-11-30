@@ -86,6 +86,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Trsf.hxx>
 #include <TopLoc_Location.hxx>
@@ -2071,6 +2072,26 @@ TopoShape ownerUpToNext(
  * fused. A region that meets no part ahead, or two (touching ones too, O8e), fails the whole
  * feature: no partial result, one error naming the region. Shapes are in the owner's own frame
  * (invObjLoc applied), as its profile is */
+/// FreeCAD-CH ops#1195 (notes/join-check-1195.md 2 D): \a tool with its tolerances at the
+/// profile's (Precision::Confusion()), on a copy of its topology with its names, kept only if
+/// valid; else \a tool as built. An Up to next or Up to last tool is cut from a prism of reach,
+/// twice the scope's diagonal, and comes out at ~2.2e-6 x that size (2.2e-5 at 10 mm, 8.8e-3 at
+/// 4 m) though its geometry is exact: so large a tolerance makes the join check's fuse
+/// (studioSolidsJoin) leave a tool lying on a part's face, its side g inside that face (g from
+/// ~3e-7 up to it), a solid apart, and the owner is refused as touching no part
+TopoShape atProfileTolerance(const TopoShape& tool)
+{
+    if (tool.isNull()) {
+        return tool;
+    }
+    TopoShape limited = Part::FilletFallback::makerInputs({tool}).front();
+    ShapeFix_ShapeTolerance().SetTolerance(limited.getShape(), Precision::Confusion());
+    if (!Part::KernelBudget::checkValid(limited.getShape())) {
+        return tool;
+    }
+    return limited;
+}
+
 template<typename Side>
 TopoShape ownerUpToPerRegion(
     const FeatureExtrude& owner,
@@ -2160,7 +2181,7 @@ TopoShape ownerUpToPerRegion(
                 + ": a region goes up to one part"
             );
         }
-        prisms.push_back(side(region, probed[met.front()], reach, which));
+        prisms.push_back(atProfileTolerance(side(region, probed[met.front()], reach, which)));
     }
     if (prisms.empty()) {
         throw Base::ValueError(mode + ": the profile has no region");
@@ -2170,7 +2191,7 @@ TopoShape ownerUpToPerRegion(
     }
     TopoShape tool = owner.makeTopoShape();
     tool.makeElementFuse(prisms, Part::OpCodes::Extrude);
-    return tool;
+    return atProfileTolerance(tool);
 }
 
 /** FreeCAD-CH ops#1086 (notes/column-elbow-1086-design.md): a tool that is a plain right circular

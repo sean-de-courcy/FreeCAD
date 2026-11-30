@@ -584,7 +584,8 @@ names it.
 | `fix/i1146-upto-reached` | fix | ops#1146 | - | open | `f1d09d26b2` (fork PR 588), 2026-11-29 | never (fork speed-up): the up-to-face equivalence probe uses the same box test before the distance search; answers unchanged |
 | `fix/i1190-foot-arc-forms` | fix | ops#1190 | - | open | `1ef6ff4a82` (fork PR 587), 2026-11-29 | never (fork fix): a foot arc ending at its floor's rim is cause P's cusp end, not ops#1040 B's touch: built again as Onshape's |
 | `fix/i1144-direct-planes` | fix | ops#1144 | - | open | `6fc27ad3df` (fork PR 579), 2026-11-29 | drop if upstream's refine builds merged planes without ShapeFix and whole-shell sewing |
-| `fix/i1195-studio-common` | fix | ops#1195 | - | open | (fork PR 589) | fork-only (the studio-owner route) |
+| `fix/i1195-studio-common` | fix | ops#1195 | - | open | `c4a2457117` (fork PR 589), 2026-11-29 | fork-only (the studio-owner route) |
+| `fix/i1195-join-check` | fix | ops#1195 | - | open | (fork PR 590) | fork-only (the studio-owner route) |
 
 ## Fork-only commits in carried topics
 
