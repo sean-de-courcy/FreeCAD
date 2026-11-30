@@ -1,0 +1,26 @@
+{
+"entries": {
+"FloorCrossDocMovedName|right_face|V2s": {"axes": ["gen", "E9", "X4:10"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"FloorCrossDocRenamed|right_face|V2s": {"axes": ["gen", "E9", "X4:10"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepIndexShift|back_edge|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepIndexShift|corner|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepIndexShift|right_face|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepMovedSides|back_edge|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepMovedSides|corner|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepMovedSides|right_face|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "fx1188", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedCylinder|side|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedCylinder|top_rim|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare4000|corner_edge|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare4000|side_face|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare4000|top_vertex|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare600|corner_edge|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare600|side_face|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare600|top_vertex|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare60|corner_edge|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare60|side_face|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"LocalStepRenamedSquare60|top_vertex|V2s": {"axes": ["gen", "E9"], "classes": ["E"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr1188pre-r1", "issue": "ops#1188", "tier": "F"},
+"MixedProducerControl|right_face|V2s": {"axes": ["gen", "E9", "X4:10"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1188pre-r2", "issue": "ops#1188", "tier": "F"},
+"MixedProducerMovedName|right_face|V2s": {"axes": ["gen", "E9", "X4:10"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1188pre-r2", "issue": "ops#1188", "tier": "F"},
+"MixedProducerRenamed|right_face|V2s": {"axes": ["gen", "E9", "X4:10"], "classes": ["E"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr1188pre-r2", "issue": "ops#1188", "tier": "F"}
+}
+}
