@@ -67,6 +67,7 @@
 #include <Geom2d_Curve.hxx>
 #include <Extrema_ExtPC.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
+#include <GeomAPI_IntCS.hxx>
 #include <GeomAPI_IntSS.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
@@ -1192,6 +1193,9 @@ enum class VertexClass
     /// trimmed by the surface of the face beyond: the tool turns on a quarter turn past the
     /// vertex, into the material behind the wall, and keeps the material's side of that surface
     Overflow,
+    /// A partial fillet's stop part-way along a straight edge (ops#1088, Request::stops): the tool
+    /// ends flat in the stop's plane, its one trim. Nothing caps it there: the stop face stays
+    Stop,
     /// Outside the scope
     Refuse
 };
@@ -14212,6 +14216,46 @@ TopoDS_Shape constructShape(
     bool notchEnds = false;
     for (const auto& edgeData : data) {
         VertexEnd ends[2];
+        // ops#1088: a partial fillet's stops on this edge replace the ends they face; the tool
+        // ends flat in each stop's plane (lineTool), which must cross the section's hull inside
+        // the edge, so that the prism never runs on past the edge's own vertex
+        const EdgeStop* stopAt[2] = {nullptr, nullptr};
+        for (const auto& stop : request.stops) {
+            if (stop.edge >= edges.size() || !edges[stop.edge].IsSame(edgeData.edge)) {
+                continue;
+            }
+            const bool planes = std::all_of(
+                std::begin(edgeData.faces),
+                std::end(edgeData.faces),
+                [](const TopoDS_Face& face) {
+                    return BRepAdaptor_Surface(face, Standard_False).GetType() == GeomAbs_Plane;
+                }
+            );
+            if (edgeData.closed || !edgeData.line || edgeData.ruled || edgeData.extruded
+                || edgeData.tip || !planes) {
+                refuse("a partial fillet's stop on an edge that is not a straight edge between "
+                       "two planes");
+            }
+            const gp_Vec along(edgeData.start, edgeData.end);
+            const int slot = gp_Vec(stop.normal).Dot(along) < 0 ? 0 : 1;
+            if (stopAt[slot]) {
+                refuse("two stops of a partial fillet at one end of an edge");
+            }
+            const double length = along.Magnitude();
+            const gp_Dir direction(along);
+            if (std::abs(gp_Vec(stop.normal).Dot(gp_Vec(direction))) < 1e-6) {
+                refuse("a partial fillet's stop plane parallel to its edge");
+            }
+            const Section section = sectionAt(ctx, edgeData, edgeData.first);
+            for (const auto& p : {section.corner, section.ends[0], section.ends[1]}) {
+                const double s = crossing({stop.point, stop.normal}, p, direction);
+                if (s <= linearTolerance || s >= length - linearTolerance) {
+                    refuse("a partial fillet's stop plane leaves its round's section outside the "
+                           "edge");
+                }
+            }
+            stopAt[slot] = &stop;
+        }
         if (!edgeData.closed) {
             TopoDS_Vertex vertices[2];
             TopExp::Vertices(edgeData.edge, vertices[0], vertices[1]);
@@ -14227,6 +14271,11 @@ TopoDS_Shape constructShape(
                     refuse("the ends of a selected edge could not be told apart");
                 }
                 classified[slot] = true;
+                if (stopAt[slot]) {
+                    ends[slot].kind = VertexClass::Stop;
+                    ends[slot].trims = {{stopAt[slot]->point, stopAt[slot]->normal}};
+                    continue;
+                }
                 ends[slot] = classify(ctx, data, edgeData, vertices[i]);
                 notchEnds = notchEnds || ends[slot].bound.has_value();
                 VertexClass kind = ends[slot].kind;
@@ -14658,6 +14707,15 @@ TopoDS_Shape constructShape(
                              overlapPairs
                          )
         || unionCorners;
+    // ops#1088: a partial fillet's tools are its closed forms between their ends: one trimmed past
+    // the limit (a strip off its face, tools overlapping) could run on past its stop
+    if (trimmed && !request.stops.empty()) {
+        refuse("a partial fillet whose round runs off its face or into another");
+    }
+    if (!request.stops.empty() && (!fusedOff.empty() || !pastLoop.empty() || !walled.empty()
+                                   || !surfaceWalls.empty() || !fusedRuns.empty())) {
+        refuse("a partial fillet whose round runs off its face");
+    }
     // A tool whose strip on a face runs into walls straight back from it and into walls that are
     // not, all their feet on one line (RB35 2a and 2c: W 1 beside W 11 or W -4): one wall's
     // continuation cuts the whole edge there, as for leaning walls alone, so the walls straight
@@ -23692,6 +23750,56 @@ bool constructSolid(
     out.morePoints = false;
     out.fuzzy = false;
     out.merged = MergedNames();
+    // ops#1088: a partial fillet's stops are known to the plain construction only (an allowlist:
+    // no rim route, no route under an overhang, no wedge run through)
+    if (!request.stops.empty()) {
+        try {
+            if (request.kind != Kind::Fillet) {
+                refuse("a partial chamfer");
+            }
+            auto mapper = std::make_shared<ShapeMapper>();
+            int corners = 0;
+            bool rolledOn = false;
+            MergedNames merged;
+            TopoDS_Shape shape
+                = constructShape(base, edges, request, *mapper, corners, rolledOn, nullptr, &merged);
+            if (rolledOn) {
+                refuse("a partial fillet that rolls on over a tangent edge");
+            }
+            TopTools_IndexedMapOfShape selected;
+            for (const auto& edge : edges) {
+                selected.Add(edge);
+            }
+            out.shape = shape;
+            out.mapper = mapper;
+            out.merged = std::move(merged);
+            out.edges = selected.Extent();
+            out.corners = corners;
+            out.rolledOn = false;
+            return true;
+        }
+        catch (const Refusal& refusal) {
+            if (reason) {
+                *reason = refusal.reason;
+            }
+        }
+        catch (const Standard_Failure& e) {
+            if (reason) {
+                *reason = std::string("OCCT: ") + e.GetMessageString();
+            }
+        }
+        catch (const Base::Exception& e) {
+            if (reason) {
+                *reason = e.what();
+            }
+        }
+        catch (const std::exception& e) {
+            if (reason) {
+                *reason = e.what();
+            }
+        }
+        return false;
+    }
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that
     // refuses, or fails a check of its result, goes to the construction by Booleans below. The
     // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone
@@ -25228,6 +25336,563 @@ bool buildAcrossRecess(
     if (reason) {
         *reason = alone->reason;
     }
+    return false;
+}
+
+std::vector<PartialStretch> partialStretches(
+    double length,
+    double s1,
+    const double* s2,
+    bool opposite,
+    double tolerance
+)
+{
+    std::vector<PartialStretch> all;
+    if (!s2) {
+        all.push_back(opposite ? PartialStretch {s1, length, 1, 0} : PartialStretch {0.0, s1, 0, 1});
+    }
+    else if (!opposite) {
+        if (*s2 < s1) {
+            all.push_back({*s2, s1, 2, 1});
+        }
+        else {
+            all.push_back({0.0, s1, 0, 1});
+            all.push_back({*s2, length, 2, 0});
+        }
+    }
+    else if (*s2 > s1) {
+        all.push_back({s1, *s2, 1, 2});
+    }
+    else {
+        all.push_back({s1, length, 1, 0});
+        all.push_back({0.0, *s2, 0, 2});
+    }
+    std::vector<PartialStretch> kept;
+    for (const auto& stretch : all) {
+        if (stretch.to - stretch.from > tolerance) {
+            kept.push_back(stretch);
+        }
+    }
+    return kept;
+}
+
+std::string checkStopFaces(const TopoDS_Shape& result, const std::vector<StopFace>& stops)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    auto inPlane = [](const TopoDS_Face& face, const StopFace& stop) {
+        BRepAdaptor_Surface surface(face, Standard_False);
+        if (surface.GetType() != GeomAbs_Plane) {
+            return false;
+        }
+        const gp_Pln plane = surface.Plane();
+        return plane.Axis().Direction().IsParallel(stop.normal, 1e-7)
+            && plane.Distance(stop.point) <= 1e-6;
+    };
+    for (const auto& stop : stops) {
+        std::vector<TopoDS_Face> found;
+        for (TopExp_Explorer it(result, TopAbs_FACE); it.More(); it.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(it.Current());
+            if (!inPlane(face, stop)) {
+                continue;
+            }
+            BRepClass_FaceClassifier classifier(face, stop.point, 1e-6);
+            if (classifier.State() == TopAbs_IN || classifier.State() == TopAbs_ON) {
+                found.push_back(face);
+            }
+        }
+        if (found.size() != 1) {
+            return "the partial fillet's stop has " + std::to_string(found.size())
+                + " faces in its plane where it should have one";
+        }
+        const double area = areaOf(found.front());
+        if (std::abs(area - stop.area) > 1e-6 * std::max(1.0, stop.area)) {
+            return "the partial fillet's stop face has the area " + describe(area) + " where its "
+                + "round's section is " + describe(stop.area);
+        }
+        // A face beside it in its plane: a refine would merge the two (oracle question 12)
+        for (TopExp_Explorer it(found.front(), TopAbs_EDGE); it.More(); it.Next()) {
+            const int index = edgeFaces.FindIndex(it.Current());
+            if (index == 0) {
+                continue;
+            }
+            for (const auto& other : edgeFaces.FindFromIndex(index)) {
+                if (!other.IsSame(found.front()) && inPlane(TopoDS::Face(other), stop)) {
+                    return "the partial fillet's stop face lies in one plane with a face beside it";
+                }
+            }
+        }
+    }
+    return {};
+}
+
+namespace
+{
+/// The chain of a partial fillet, ordered from its start: each edge, where it begins and ends
+/// along the chain, and whether it runs from its first parameter
+struct ChainEdge
+{
+    TopoDS_Edge edge;
+    TopoDS_Shape pick;  // the edge of the input passed to the construction
+    bool forward = true;
+    double from = 0.0;
+    double to = 0.0;
+};
+
+/// The point and the forward direction at the position along one edge of the chain
+void chainPointAt(const ChainEdge& link, double position, gp_Pnt& point, gp_Vec& tangent)
+{
+    BRepAdaptor_Curve curve(link.edge);
+    const double along = link.forward ? position - link.from : link.to - position;
+    GCPnts_AbscissaPoint abscissa(curve, along, curve.FirstParameter());
+    if (!abscissa.IsDone()) {
+        refuse("a position along the partial fillet's chain");
+    }
+    curve.D1(abscissa.Parameter(), point, tangent);
+    if (tangent.Magnitude() <= gp::Resolution()) {
+        refuse("a partial fillet's stop where its edge has no direction");
+    }
+    tangent.Normalize();
+    if (!link.forward) {
+        tangent.Reverse();
+    }
+}
+
+/// The position along the chain of a point on one of its edges, at that curve's parameter
+double chainPosition(const ChainEdge& link, double parameter)
+{
+    BRepAdaptor_Curve curve(link.edge);
+    const double from = GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(), parameter);
+    return link.forward ? link.from + from : link.to - from;
+}
+}  // namespace
+
+bool buildPartial(
+    TopoShape& result,
+    const TopoShape& base,
+    const std::vector<TopoShape>& edges,
+    double radius,
+    const Partial& partial,
+    const char* op,
+    std::vector<StopFace>* stopFaces,
+    std::string* reason
+)
+{
+    try {
+        if (edges.empty()) {
+            refuse("nothing to round");
+        }
+        if (radius <= 0) {
+            refuse("zero size");
+        }
+        std::vector<TopoShape> inputEdges = edges;
+        const TopoShape input = makerInput(base, inputEdges);
+        // The chain is OCCT's contour of the picks, read from a maker that is never built: the
+        // picks alone would be only the picked edges (notes/partial-fillet-1088.md 3.1)
+        std::vector<ChainEdge> chain;
+        {
+            BRepFilletAPI_MakeFillet maker(input.getShape());
+            for (const auto& edge : inputEdges) {
+                maker.Add(radius, TopoDS::Edge(edge.getShape()));
+            }
+            if (maker.NbContours() != 1) {
+                refuse(maker.NbContours() == 0 ? std::string("nothing to round")
+                                               : "the picks of a partial fillet are "
+                           + std::to_string(maker.NbContours()) + " tangent chains, not one");
+            }
+            if (maker.Closed(1)) {
+                refuse("a partial fillet of a closed chain (version 2: ops#1204)");
+            }
+            for (int j = 1; j <= maker.NbEdges(1); ++j) {
+                chain.push_back({maker.Edge(1, j), maker.Edge(1, j)});
+            }
+        }
+        // In order, each edge's sense along the chain from its vertex shared with the one before
+        const std::size_t n = chain.size();
+        auto ends = [](const TopoDS_Edge& edge, gp_Pnt& first, gp_Pnt& last) {
+            BRepAdaptor_Curve curve(edge);
+            first = curve.Value(curve.FirstParameter());
+            last = curve.Value(curve.LastParameter());
+        };
+        constexpr double joint = 1e-5;
+        for (std::size_t j = 0; j < n; ++j) {
+            gp_Pnt first;
+            gp_Pnt last;
+            ends(chain[j].edge, first, last);
+            if (j + 1 < n) {
+                gp_Pnt nextFirst;
+                gp_Pnt nextLast;
+                ends(chain[j + 1].edge, nextFirst, nextLast);
+                const bool lastJoins = last.Distance(nextFirst) <= joint || last.Distance(nextLast) <= joint;
+                const bool firstJoins
+                    = first.Distance(nextFirst) <= joint || first.Distance(nextLast) <= joint;
+                if (!lastJoins && !firstJoins) {
+                    refuse("the partial fillet's chain is not in order");
+                }
+                chain[j].forward = lastJoins;
+            }
+            else if (j > 0) {
+                gp_Pnt prevFirst;
+                gp_Pnt prevLast;
+                ends(chain[j - 1].edge, prevFirst, prevLast);
+                const gp_Pnt joined = chain[j - 1].forward ? prevLast : prevFirst;
+                chain[j].forward = first.Distance(joined) <= joint;
+            }
+            BRepAdaptor_Curve curve(chain[j].edge);
+            const double length
+                = GCPnts_AbscissaPoint::Length(curve, curve.FirstParameter(), curve.LastParameter());
+            chain[j].from = j == 0 ? 0.0 : chain[j - 1].to;
+            chain[j].to = chain[j].from + length;
+        }
+        // From the start the user named: an end of the chain, never a guess
+        gp_Pnt head;
+        gp_Pnt tail;
+        {
+            gp_Pnt first;
+            gp_Pnt last;
+            ends(chain.front().edge, first, last);
+            head = chain.front().forward ? first : last;
+            ends(chain.back().edge, first, last);
+            tail = chain.back().forward ? last : first;
+        }
+        if (partial.start.Distance(tail) <= joint && partial.start.Distance(head) > joint) {
+            std::reverse(chain.begin(), chain.end());
+            const double total = chain.front().to;
+            for (auto& link : chain) {
+                link.forward = !link.forward;
+                const double from = total - link.to;
+                link.to = total - link.from;
+                link.from = from;
+            }
+        }
+        else if (partial.start.Distance(head) > joint) {
+            refuse("the partial fillet's start is no end of its chain");
+        }
+        const double total = chain.back().to;
+        const double tolerance = std::max(linearTolerance, 1e-9 * total);
+        // Each bound's position, and its plane where it names one
+        struct Placed
+        {
+            double at = 0.0;
+            std::optional<TrimPlane> plane;
+        };
+        auto place = [&](const PartialBound& bound, bool second) {
+            Placed placed;
+            switch (bound.type) {
+                case PartialBound::Type::fraction:
+                    if (bound.value < 0.0 || bound.value > 1.0) {
+                        refuse("a partial fillet's fraction outside 0 to 1");
+                    }
+                    placed.at = bound.value * total;
+                    break;
+                case PartialBound::Type::offset:
+                    if (bound.value < 0.0) {
+                        refuse("a partial fillet's negative offset");
+                    }
+                    if (bound.value > total + tolerance) {
+                        refuse("a partial fillet's offset past its chain's length "
+                               + describe(total));
+                    }
+                    placed.at = second ? total - bound.value : bound.value;
+                    break;
+                case PartialBound::Type::plane: {
+                    Handle(Geom_Plane) surface = new Geom_Plane(bound.point, bound.normal);
+                    std::vector<std::pair<double, gp_Pnt>> crossings;
+                    for (const auto& link : chain) {
+                        double first = 0.0;
+                        double last = 0.0;
+                        Handle(Geom_Curve) curve = BRep_Tool::Curve(link.edge, first, last);
+                        if (curve.IsNull()) {
+                            refuse("an edge of the partial fillet's chain without a curve");
+                        }
+                        GeomAPI_IntCS intersection(curve, surface);
+                        if (!intersection.IsDone()) {
+                            refuse("the partial fillet's reference plane against its chain");
+                        }
+                        if (intersection.NbSegments() > 0) {
+                            refuse("the partial fillet's reference plane holds an edge of its chain");
+                        }
+                        for (int k = 1; k <= intersection.NbPoints(); ++k) {
+                            double u = 0.0;
+                            double v = 0.0;
+                            double w = 0.0;
+                            intersection.Parameters(k, u, v, w);
+                            if (w < first - 1e-9 || w > last + 1e-9) {
+                                continue;
+                            }
+                            const gp_Pnt p = intersection.Point(k);
+                            const bool known = std::any_of(
+                                crossings.begin(),
+                                crossings.end(),
+                                [&](const auto& c) { return c.second.Distance(p) <= joint; }
+                            );
+                            if (!known) {
+                                crossings.emplace_back(chainPosition(link, w), p);
+                            }
+                        }
+                    }
+                    if (crossings.size() != 1) {
+                        refuse(crossings.empty()
+                                   ? "the partial fillet's reference plane does not cross its chain"
+                                   : "the partial fillet's reference plane crosses its chain "
+                                       + std::to_string(crossings.size()) + " times");
+                    }
+                    placed.at = crossings.front().first;
+                    placed.plane = TrimPlane {bound.point, bound.normal};
+                    break;
+                }
+                case PartialBound::Type::point: {
+                    // Its foot on the chain: the nearest point of its edges
+                    const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(bound.point).Vertex();
+                    double best = std::numeric_limits<double>::infinity();
+                    for (const auto& link : chain) {
+                        BRepExtrema_DistShapeShape distance(vertex, link.edge);
+                        if (!distance.IsDone()) {
+                            refuse("the partial fillet's reference point against its chain");
+                        }
+                        for (int k = 1; k <= distance.NbSolution(); ++k) {
+                            if (distance.Value() >= best - linearTolerance) {
+                                continue;
+                            }
+                            double w = 0.0;
+                            if (distance.SupportTypeShape2(k) == BRepExtrema_IsOnEdge) {
+                                distance.ParOnEdgeS2(k, w);
+                            }
+                            else {
+                                BRepAdaptor_Curve curve(link.edge);
+                                const gp_Pnt at = distance.PointOnShape2(k);
+                                w = at.Distance(curve.Value(curve.FirstParameter()))
+                                        < at.Distance(curve.Value(curve.LastParameter()))
+                                    ? curve.FirstParameter()
+                                    : curve.LastParameter();
+                            }
+                            best = distance.Value();
+                            placed.at = chainPosition(link, w);
+                        }
+                    }
+                    if (!std::isfinite(best)) {
+                        refuse("the partial fillet's reference point has no foot on its chain");
+                    }
+                    break;
+                }
+            }
+            return placed;
+        };
+        const Placed first = place(partial.first, false);
+        std::optional<Placed> second;
+        if (partial.hasSecond) {
+            second = place(partial.second, true);
+            if (std::abs(second->at - first.at) <= tolerance) {
+                refuse("the partial fillet's two bounds meet");
+            }
+        }
+        const std::vector<PartialStretch> stretches = partialStretches(
+            total,
+            first.at,
+            second ? &second->at : nullptr,
+            partial.opposite,
+            tolerance
+        );
+        if (stretches.empty()) {
+            // One bound at the stretch's own end (1 off, 0 on, OFFSET 0 off, OFFSET L on): Onshape
+            // builds, rounding nothing (RB181; ruling c857, ops#1088 7269532344). Two bounds whose
+            // stretches are both empty fail (RB58's 0 / 1, FILLET_FAILED)
+            if (partial.hasSecond) {
+                refuse("a partial fillet with nothing to round");
+            }
+            result = base;
+            if (stopFaces) {
+                stopFaces->clear();
+            }
+            if (reason) {
+                *reason = "the partial fillet's stretch has no length: nothing is rounded";
+            }
+            return true;
+        }
+        // Each stretch onto the edges: wholly inside, or ended by its stops
+        std::vector<TopoDS_Shape> selection;
+        Request request;
+        request.kind = Kind::Fillet;
+        request.size1 = radius;
+        request.size2 = radius;
+        request.limitOnly = false;
+        request.faceTolerances = faceTolerances(input.getShape());
+        std::vector<StopFace> faces;
+        std::vector<int> taken(n, -1);
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndUniqueAncestors(input.getShape(), TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        for (std::size_t k = 0; k < stretches.size(); ++k) {
+            const PartialStretch& stretch = stretches[k];
+            for (std::size_t j = 0; j < n; ++j) {
+                const ChainEdge& link = chain[j];
+                if (std::min(stretch.to, link.to) - std::max(stretch.from, link.from) <= tolerance) {
+                    continue;
+                }
+                if (taken[j] >= 0) {
+                    refuse("two stretches of a partial fillet on one edge (version 2: ops#1204)");
+                }
+                taken[j] = static_cast<int>(k);
+                const std::size_t index = selection.size();
+                selection.push_back(link.pick);
+                for (int side = 0; side < 2; ++side) {
+                    const double at = side == 0 ? stretch.from : stretch.to;
+                    const int bound = side == 0 ? stretch.fromBound : stretch.toBound;
+                    const double edgeEnd = side == 0 ? link.from : link.to;
+                    const bool chainEnd = side == 0 ? j == 0 : j + 1 == n;
+                    if (std::abs(at - edgeEnd) <= tolerance) {
+                        if (!chainEnd) {
+                            refuse("a partial fillet's stop on a vertex of its chain");
+                        }
+                        continue;
+                    }
+                    if (side == 0 ? at < link.from : at > link.to) {
+                        continue;  // the stretch goes on into the next edge
+                    }
+                    gp_Pnt point;
+                    gp_Vec tangent;
+                    chainPointAt(link, at, point, tangent);
+                    // Away from the stretch: back at its start, on at its end
+                    gp_Dir normal = side == 0 ? gp_Dir(-tangent) : gp_Dir(tangent);
+                    const Placed* placed = bound == 1 ? &first : bound == 2 && second ? &*second : nullptr;
+                    if (placed && placed->plane) {
+                        normal = placed->plane->normal;
+                        if (gp_Vec(normal).Dot(tangent) * (side == 0 ? -1.0 : 1.0) < 0) {
+                            normal.Reverse();
+                        }
+                    }
+                    request.stops.push_back({index, point, normal});
+                    // The face it leaves: the section's area, over the cosine of an oblique plane
+                    const int at2 = edgeFaces.FindIndex(link.pick);
+                    if (at2 == 0 || edgeFaces.FindFromIndex(at2).Extent() != 2) {
+                        refuse("a partial fillet's edge without two faces");
+                    }
+                    const TopoDS_Face face0 = TopoDS::Face(edgeFaces.FindFromIndex(at2).First());
+                    const TopoDS_Face face1 = TopoDS::Face(edgeFaces.FindFromIndex(at2).Last());
+                    BRepAdaptor_Curve curve(link.edge);
+                    const double parameter = (curve.FirstParameter() + curve.LastParameter()) / 2;
+                    const Section section = makeSection(
+                        point,
+                        inwardIn(face0, link.edge, parameter),
+                        inwardIn(face1, link.edge, parameter),
+                        request
+                    );
+                    const double cosine = std::abs(gp_Vec(normal).Dot(tangent));
+                    faces.push_back({point, normal, section.area / cosine, bound});
+                }
+            }
+        }
+        auto built = std::make_shared<std::pair<bool, std::string>>(false, std::string());
+        auto construction = std::make_shared<Construction>();
+        KernelBudget::run(
+            "The partial fillet",
+            [shape = input.getShape(), selection, request, built, construction](
+                const Message_ProgressRange& /*range*/
+            ) { built->first = construct(shape, selection, request, *construction, &built->second); }
+        );
+        if (!built->first) {
+            refuse(built->second);
+        }
+        if (const std::string wrong = checkStopFaces(construction->shape, faces); !wrong.empty()) {
+            refuse(wrong);
+        }
+        TopoShape named(result);
+        finish(named, *construction, input, op);
+        // The names (notes/partial-fillet-1088.md section 4): a stretch's round face and its stop
+        // faces are generated by one edge, and the map's tie-break (`<k>of<n>`) would decide which
+        // keeps which name. The round face takes the full round's (the lone place, 0); a stop
+        // face the same with a flag for the bound that made it, so that moving a bound keeps it
+        if (named.hasElementMap()) {
+            auto stopOf = [&](const TopoDS_Face& face) {
+                for (const auto& stop : faces) {
+                    BRepAdaptor_Surface surface(face, Standard_False);
+                    if (surface.GetType() != GeomAbs_Plane) {
+                        continue;
+                    }
+                    const gp_Pln plane = surface.Plane();
+                    if (!plane.Axis().Direction().IsParallel(stop.normal, 1e-7)
+                        || plane.Distance(stop.point) > 1e-6) {
+                        continue;
+                    }
+                    BRepClass_FaceClassifier classifier(face, stop.point, 1e-6);
+                    if (classifier.State() == TopAbs_IN || classifier.State() == TopAbs_ON) {
+                        return stop.bound;
+                    }
+                }
+                return 0;
+            };
+            using Names = std::vector<std::pair<Data::MappedName, Data::ElementIDRefs>>;
+            std::vector<std::pair<Data::IndexedName, Names>> renamed;
+            const int count = named.countSubShapes(TopAbs_FACE);
+            for (int i = 1; i <= count; ++i) {
+                const Data::IndexedName index("Face", i);
+                const int bound = stopOf(TopoDS::Face(named.getSubShape(TopAbs_FACE, i)));
+                Names names;
+                bool changed = false;
+                for (auto& [name, sids] : named.getElementMappedNames(index)) {
+                    const std::string text = name.toString();
+                    Data::DecodedMappedName decoded = Data::MappedName::getDecodedMappedName(text);
+                    if (decoded.empty()
+                        || Data::MappedName::fromDecodedMappedName(decoded).toString() != text) {
+                        names.emplace_back(name, sids);
+                        continue;
+                    }
+                    auto& last = decoded.back();
+                    if (last.opCode != op || last.duplicateCount.find("of") == std::string::npos) {
+                        names.emplace_back(name, sids);
+                        continue;
+                    }
+                    last.duplicateCount = "0";
+                    if (bound != 0) {
+                        last.mapperFlags.push_back(bound == 1 ? "PFS1" : "PFS2");
+                    }
+                    names.emplace_back(Data::MappedName::fromDecodedMappedName(decoded), sids);
+                    changed = true;
+                }
+                if (changed) {
+                    renamed.emplace_back(index, std::move(names));
+                }
+            }
+            if (!renamed.empty()) {
+                Data::ElementMapPtr map = named.resetElementMap();
+                map = map->copy();
+                for (const auto& [index, names] : renamed) {
+                    map->erase(index);
+                }
+                for (const auto& [index, names] : renamed) {
+                    for (const auto& [name, sids] : names) {
+                        map->setElementName(index, name, named.Tag, &sids);
+                    }
+                }
+                named.resetElementMap(map);
+            }
+        }
+        result = named;
+        if (stopFaces) {
+            *stopFaces = faces;
+        }
+        return true;
+    }
+    catch (const Refusal& refusal) {
+        if (reason) {
+            *reason = refusal.reason;
+        }
+    }
+    catch (const Standard_Failure& e) {
+        if (reason) {
+            *reason = std::string("OCCT: ") + e.GetMessageString();
+        }
+    }
+    catch (const Base::Exception& e) {
+        if (reason) {
+            *reason = e.what();
+        }
+    }
+    catch (const std::exception& e) {
+        if (reason) {
+            *reason = e.what();
+        }
+    }
+    FC_LOG("partial fillet not built: " << (reason ? *reason : std::string()));
     return false;
 }
 
