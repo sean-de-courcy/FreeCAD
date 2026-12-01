@@ -24,6 +24,7 @@
 
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -98,6 +99,7 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_DataMapOfShapeShape.hxx>
 #include <TopTools_DataMapOfIntegerListOfShape.hxx>
 #include <TopTools_DataMapOfIntegerShape.hxx>
@@ -484,14 +486,198 @@ GeomAbs_SurfaceType FaceTypedPlane::getType() const
     return GeomAbs_Plane;
 }
 
+namespace
+{
+double faceArea(const TopoDS_Shape& shape);
+bool coversGroup(
+    const FaceVectorType& faces,
+    const TopoDS_Face& face,
+    double (*areaOf)(const TopoDS_Shape&) = faceArea
+);
+
+// What processOnce() reads right after buildFace(): whether the plane face was built directly.
+// Per thread, as a refine can run on more than one thread at once
+thread_local bool lastPlaneBuiltDirectly = false;
+
+// Refine counters for the tests (Part.refineCounters())
+std::atomic<unsigned long> directPlaneFacesCount {0};
+std::atomic<unsigned long> sewnFacesCount {0};
+
+// Groups of at most this many wires get the shape check on their direct face; above it the
+// check, whose cost grows with the square of the wires (93-119 s at 5600 wires), is skipped
+// (ops#1144, notes/refine-mesh40-speed.md change 1)
+constexpr std::size_t directCheckWires = 100;
+
+// A merged plane with holes built directly (ops#1144): the group's own boundary edges, chained as
+// boundarySplit() chains them, as the wires of a face on a copy of the first face's plane, with no
+// ShapeFix_Face and no sewing. ShapeFix_Face plus its check cost 200 s on a face of 5700 wires;
+// the direct face takes 1 s. Null when any guard misses: the old path then runs as before.
+// Guards, each cheap and exact:
+// - every group face on the first face's plane (axes parallel to 1e-12, every boundary vertex
+//   within its tolerance of that plane; planesEqual() allows a tilt of 1e-7 rad measured at the
+//   plane's origin) and with the same outward normal (planesEqual() groups opposite ones);
+// - every boundary edge in a closed chain (boundarySplit() drops an open one), none INTERNAL or
+//   EXTERNAL, none used more than twice in the group, and no boundary vertex starting two
+//   boundary edges (touching wires);
+// - every boundary edge with a 3D curve and not degenerated: a curve stored on the input's
+//   surface does not apply on the copy;
+// - the area signed as the group's (coversGroup()), and with few wires the shape check.
+TopoDS_Face directPlaneFace(
+    const FaceVectorType& faces,
+    const std::vector<EdgeVectorType>& chains,
+    const Handle(Geom_Plane) & firstPlane
+)
+{
+    if (faces.empty() || firstPlane.IsNull() || chains.size() < 2) {
+        return {};
+    }
+    const gp_Pln plane = firstPlane->Pln();
+    const gp_Dir axis = plane.Axis().Direction();
+    const bool firstReversed = faces.front().Orientation() == TopAbs_REVERSED;
+    double tolerance = 0.0;
+    TopTools_IndexedDataMapOfShapeListOfShape uses;
+    for (const auto& face : faces) {
+        if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
+            return {};
+        }
+        const Handle(Geom_Plane) own = getGeomPlane(face);
+        if (own.IsNull()) {
+            return {};
+        }
+        const gp_Dir ownAxis = own->Pln().Axis().Direction();
+        if (!ownAxis.IsParallel(axis, 1e-12)) {
+            return {};
+        }
+        // the outward normal: the plane's axis, negated for a REVERSED face
+        const bool sameAxis = ownAxis.Dot(axis) > 0.0;
+        const bool reversed = face.Orientation() == TopAbs_REVERSED;
+        if (sameAxis != (reversed == firstReversed)) {
+            return {};
+        }
+        tolerance = std::max(tolerance, BRep_Tool::Tolerance(face));
+        for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More(); edges.Next()) {
+            const TopoDS_Shape& edge = edges.Current();
+            const int index = uses.FindIndex(edge);
+            if (index == 0) {
+                TopTools_ListOfShape list;
+                list.Append(edge);
+                uses.Add(edge, list);
+            }
+            else {
+                uses.ChangeFromIndex(index).Append(edge);
+            }
+        }
+    }
+    std::size_t boundaryCount = 0;
+    for (int index = 1; index <= uses.Extent(); ++index) {
+        const int count = uses.FindFromIndex(index).Extent();
+        if (count > 2) {
+            return {};
+        }
+        if (count == 1) {
+            ++boundaryCount;
+        }
+    }
+    std::size_t chained = 0;
+    TopTools_IndexedMapOfShape starts;
+    for (const auto& chain : chains) {
+        for (const auto& edge : chain) {
+            ++chained;
+            if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) {
+                return {};
+            }
+            if (BRep_Tool::Degenerated(edge)) {
+                return {};
+            }
+            double first = 0.0;
+            double last = 0.0;
+            if (BRep_Tool::Curve(edge, first, last).IsNull()) {
+                return {};
+            }
+            const TopoDS_Vertex start = TopExp::FirstVertex(edge, Standard_True);
+            const int before = starts.Extent();
+            if (starts.Add(start) <= before) {
+                return {};  // a vertex that starts two boundary edges: touching wires
+            }
+            for (TopExp_Explorer vertices(edge, TopAbs_VERTEX); vertices.More(); vertices.Next()) {
+                const TopoDS_Vertex& vertex = TopoDS::Vertex(vertices.Current());
+                if (plane.Distance(BRep_Tool::Pnt(vertex)) > BRep_Tool::Tolerance(vertex)) {
+                    return {};
+                }
+            }
+        }
+    }
+    if (chained != boundaryCount) {
+        return {};  // an open chain, or an edge used twice in one face left over
+    }
+
+    // the wires as chained, each with its Closed flag (BRep_Builder sets none; BRepLib_MakeWire
+    // may swap vertices or copy edges), largest box first
+    BRep_Builder builder;
+    std::vector<std::pair<double, TopoDS_Wire>> wires;
+    wires.reserve(chains.size());
+    for (const auto& chain : chains) {
+        TopoDS_Wire wire;
+        builder.MakeWire(wire);
+        Bnd_Box box;
+        for (const auto& edge : chain) {
+            builder.Add(wire, edge);
+            BRepBndLib::Add(edge, box);
+        }
+        wire.Closed(Standard_True);
+        wires.emplace_back(box.IsVoid() ? 0.0 : box.SquareExtent(), wire);
+    }
+    std::stable_sort(wires.begin(), wires.end(), [](const auto& one, const auto& two) {
+        return one.first > two.first;
+    });
+    // on a copy of the first face's basis plane (ops#316), FORWARD; a REVERSED group's wires go in
+    // reversed and the face is turned at the end, so its orientation is the first face's
+    TopoDS_Face face;
+    builder.MakeFace(face, copyOfSurface(firstPlane), std::max(tolerance, Precision::Confusion()));
+    for (const auto& wire : wires) {
+        builder.Add(face, firstReversed ? wire.second.Reversed() : TopoDS_Shape(wire.second));
+    }
+    if (firstReversed) {
+        face.Reverse();
+    }
+    if (!coversGroup(faces, face)) {
+        return {};
+    }
+    if (wires.size() <= directCheckWires && !Part::KernelBudget::checkValid(face)) {
+        return {};
+    }
+    return face;
+}
+}  // namespace
+
+bool FaceTypedPlane::builtDirectly() const
+{
+    return lastPlaneBuiltDirectly;
+}
+
 TopoDS_Face FaceTypedPlane::buildFace(const FaceVectorType& faces) const
 {
+    lastPlaneBuiltDirectly = false;
     std::vector<TopoDS_Wire> wires;
 
     std::vector<EdgeVectorType> splitEdges;
     this->boundarySplit(faces, splitEdges);
     if (splitEdges.empty()) {
         return {};
+    }
+    if (splitEdges.size() > 1) {
+        // a plane with holes: built directly when every guard holds (above), else the old path
+        TopoDS_Face direct;
+        try {
+            direct = directPlaneFace(faces, splitEdges, getGeomPlane(faces.front()));
+        }
+        catch (Standard_Failure&) {
+            direct.Nullify();
+        }
+        if (!direct.IsNull()) {
+            lastPlaneBuiltDirectly = true;
+            return direct;
+        }
     }
     std::vector<EdgeVectorType>::iterator splitIt;
     for (splitIt = splitEdges.begin(); splitIt != splitEdges.end(); ++splitIt) {
@@ -1156,11 +1342,7 @@ double boundarySlack(const TopoDS_Face& face, const TopTools_IndexedMapOfShape* 
 // periodic surface is still caught. On the merged face the tolerance test of boundarySlack()
 // cannot refuse (the face fix has already raised its edges' tolerances to cover their curves):
 // there the cap is the guard
-bool coversGroup(
-    const FaceVectorType& faces,
-    const TopoDS_Face& face,
-    double (*areaOf)(const TopoDS_Shape&) = faceArea
-)
+bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*areaOf)(const TopoDS_Shape&))
 {
     double area = 0.0;
     for (const auto& f : faces) {
@@ -2751,6 +2933,9 @@ bool FaceUniter::processOnce()
 
     ModelRefine::FaceVectorType facesToRemove;
     ModelRefine::FaceVectorType facesToSew;
+    // plane faces built directly (FaceTypedPlane::builtDirectly()): they go into the shell in place
+    // of their groups, unsewn (ops#1144)
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>> inPlace;
 
     ModelRefine::FaceAdjacencySplitter adjacencySplitter(workShell);
 
@@ -2783,6 +2968,8 @@ bool FaceUniter::processOnce()
                     continue;
                 }
                 TopoDS_Face newFace = (*typeIt)->buildFace(candidates);
+                const bool direct = !newFace.IsNull() && *typeIt == &getPlaneObject()
+                    && getPlaneObject().builtDirectly();
                 if (!newFace.IsNull() && *typeIt == &getBSplineObject()) {
                     bsplineMerges.emplace_back(candidates, newFace);
                 }
@@ -2792,7 +2979,12 @@ bool FaceUniter::processOnce()
                     if (!faces.empty() && newFace.Orientation() != faces[0].Orientation()) {
                         checkFinalShell = true;
                     }
-                    facesToSew.push_back(newFace);
+                    if (direct) {
+                        inPlace.emplace_back(faces, newFace);
+                    }
+                    else {
+                        facesToSew.push_back(newFace);
+                    }
 
                     // This reserve is probably not actually an improvement over letting
                     // emplace_back allocate as needed. Leaving the code here for study if someone
@@ -2803,7 +2995,9 @@ bool FaceUniter::processOnce()
                     //    adjacencySplitter.getGroup(adjacentIndex).size());
 
                     FaceVectorType temp = adjacencySplitter.getGroup(adjacentIndex);
-                    facesToRemove.insert(facesToRemove.end(), temp.begin(), temp.end());
+                    if (!direct) {
+                        facesToRemove.insert(facesToRemove.end(), temp.begin(), temp.end());
+                    }
                     // the first shape will be marked as modified, i.e. replaced by newFace, all
                     // others are marked as deleted jrheinlaender: IMHO this is not correct because
                     // references to the deleted faces will be broken, whereas they should be
@@ -2820,17 +3014,37 @@ bool FaceUniter::processOnce()
             }
         }
     }
-    if (!facesToSew.empty()) {
+    if (!facesToSew.empty() || !inPlace.empty()) {
         modifiedSignal = true;
-        workShell = ModelRefine::removeFaces(workShell, facesToRemove);
-        TopExp_Explorer xp;
+        // every face of the shell is a merged one: the shell's sense is checked below
         bool emptyShell = true;
-        for (xp.Init(workShell, TopAbs_FACE); xp.More(); xp.Next()) {
-            emptyShell = false;
-            break;
+        if (!inPlace.empty()) {
+            emptyShell = !placeFaces(inPlace, facesToRemove, facesToSew);
+        }
+        bool noFaceLeft = false;
+        if (!facesToSew.empty()) {
+            workShell = ModelRefine::removeFaces(workShell, facesToRemove);
+            noFaceLeft = true;
+            TopExp_Explorer xp;
+            for (xp.Init(workShell, TopAbs_FACE); xp.More(); xp.Next()) {
+                noFaceLeft = false;
+                break;
+            }
+            if (inPlace.empty()) {
+                emptyShell = noFaceLeft;
+            }
+        }
+        sewnFacesCount += facesToSew.size();
+        directPlaneFacesCount += inPlace.size();
+        TopTools_IndexedMapOfShape directFaces;
+        for (const auto& placed : inPlace) {
+            directFaces.Add(placed.second);
         }
 
-        if (!emptyShell || facesToSew.size() > 1) {
+        if (facesToSew.empty()) {
+            // only direct faces: the shell has them in place, and nothing is sewn
+        }
+        else if (!noFaceLeft || facesToSew.size() > 1) {
             BRepBuilderAPI_Sewing sew;
             sew.Add(workShell);
             FaceVectorType::iterator sewIt;
@@ -2964,6 +3178,14 @@ bool FaceUniter::processOnce()
             fuser->Faces(fixedFaces);
             for (mapIt.Initialize(fixedFaces); mapIt.More(); mapIt.Next()) {
                 ShapeFix_Face faceFixer(TopoDS::Face(mapIt.Value()));
+                if (directFaces.Contains(mapIt.Key())) {
+                    // a direct face's wires are its group's own edges, oriented and crossing
+                    // nowhere: the orientation fix classifies every wire against the others (28 s
+                    // of 30 on a face of 5700 wires) and the self-intersection search is quadratic
+                    // too (ops#1144 step 0)
+                    faceFixer.FixOrientationMode() = 0;
+                    faceFixer.FixWireTool()->FixSelfIntersectionMode() = 0;
+                }
                 faceFixer.Perform();
             }
             // After them: no tolerance grew, of a fused edge or of anything the shape had
@@ -3060,6 +3282,80 @@ bool FaceUniter::processOnce()
         }
     }
     return true;
+}
+
+// The direct plane faces go into the shell in place of their groups (ops#1144): the shell's faces
+// in their order, each group's merged face where the group's first face was, none of the group's
+// other faces. Sewing replaced nothing on such a shell (a 22927-face body: every face and edge of
+// the sewn shell was one of this one's) and took 423 s. The faces are the explorer's, with the
+// shell's orientation and location composed, which is the frame the group faces and so the merged
+// faces are in; the new shell is FORWARD with no location, as sewing's output is. A group with a
+// face that occurs twice in the shell is sewn instead. False when no face of the shell is left
+// that is in no group (the old "empty shell": the sense is then checked)
+bool FaceUniter::placeFaces(
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>>& inPlace,
+    FaceVectorType& facesToRemove,
+    FaceVectorType& facesToSew
+)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape occurrences;
+    for (TopExp_Explorer xp(workShell, TopAbs_FACE); xp.More(); xp.Next()) {
+        const int index = occurrences.FindIndex(xp.Current());
+        if (index == 0) {
+            TopTools_ListOfShape list;
+            list.Append(xp.Current());
+            occurrences.Add(xp.Current(), list);
+        }
+        else {
+            occurrences.ChangeFromIndex(index).Append(xp.Current());
+        }
+    }
+    TopTools_DataMapOfShapeShape firstFaces;
+    TopTools_IndexedMapOfShape groupFaces;
+    for (auto it = inPlace.begin(); it != inPlace.end();) {
+        const bool twice = std::any_of(it->first.begin(), it->first.end(), [&](const TopoDS_Face& face) {
+            const int index = occurrences.FindIndex(face);
+            return index == 0 || occurrences.FindFromIndex(index).Extent() != 1;
+        });
+        if (twice) {
+            facesToSew.push_back(it->second);
+            facesToRemove.insert(facesToRemove.end(), it->first.begin(), it->first.end());
+            it = inPlace.erase(it);
+            continue;
+        }
+        firstFaces.Bind(it->first.front(), it->second);
+        for (const auto& face : it->first) {
+            groupFaces.Add(face);
+        }
+        ++it;
+    }
+    TopTools_IndexedMapOfShape sewnFaces;
+    for (const auto& face : facesToRemove) {
+        sewnFaces.Add(face);
+    }
+    BRep_Builder builder;
+    TopoDS_Shell shell;
+    builder.MakeShell(shell);
+    bool unmergedLeft = false;
+    for (TopExp_Explorer xp(workShell, TopAbs_FACE); xp.More(); xp.Next()) {
+        const TopoDS_Shape& face = xp.Current();
+        if (firstFaces.IsBound(face)) {
+            builder.Add(shell, firstFaces(face));
+        }
+        else if (!groupFaces.Contains(face)) {
+            builder.Add(shell, face);
+            unmergedLeft = unmergedLeft || !sewnFaces.Contains(face);
+        }
+    }
+    shell.Closed(BRep_Tool::IsClosed(shell));
+    workShell = shell;
+    return unmergedLeft;
+}
+
+void ModelRefine::refineCounters(unsigned long& directPlaneFaces, unsigned long& sewnFaces)
+{
+    directPlaneFaces = directPlaneFacesCount.load();
+    sewnFaces = sewnFacesCount.load();
 }
 
 void FaceUniter::fixOrientation(const TopoDS_Shell& shell)

@@ -86,6 +86,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Trsf.hxx>
 #include <TopLoc_Location.hxx>
@@ -103,6 +104,7 @@
 #include <Base/Converter.h>
 #include <Base/Tools.h>
 #include <Mod/Part/App/DatumFeature.h>
+#include <Mod/Part/App/FilletFallback.h>
 #include <Mod/Part/App/ExtrusionHelper.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
@@ -133,6 +135,16 @@ void requireOwnOnBase(const TopoDS_Shape& reference, const TopoDS_Shape& base);
 // and whether checkResult() runs on the feature's result
 bool newShellsSound(const TopoDS_Shape& result, const TopoDS_Shape& base, bool firstSolidOnly);
 bool resultWillBeChecked(const PartDesign::Feature& feature);
+// FreeCAD-CH ops#1208: why a fuse is retried in sectors (fuseInSectors, sectorRetryReason below;
+// the same values in FeatureTransformed.cpp)
+namespace SectorRetry
+{
+constexpr int None = 0;        // not retried
+constexpr int Shell = 1;       // checkResult()'s shell test refuses the one fuse
+constexpr int Shrank = 2;      // checkResult()'s volume rule refuses it
+constexpr int Lost = 3;        // a valid solid without part of the column (ops#1101)
+constexpr int Unverified = 4;  // a pattern's copy-by-copy step that fails the design's checks
+}  // namespace SectorRetry
 }  // namespace PartDesign
 
 const char* FeatureExtrude::SideTypesEnums[] = {"One side", "Two sides", "Symmetric", nullptr};
@@ -2070,6 +2082,26 @@ TopoShape ownerUpToNext(
  * fused. A region that meets no part ahead, or two (touching ones too, O8e), fails the whole
  * feature: no partial result, one error naming the region. Shapes are in the owner's own frame
  * (invObjLoc applied), as its profile is */
+/// FreeCAD-CH ops#1195 (notes/join-check-1195.md 2 D): \a tool with its tolerances at the
+/// profile's (Precision::Confusion()), on a copy of its topology with its names, kept only if
+/// valid; else \a tool as built. An Up to next or Up to last tool is cut from a prism of reach,
+/// twice the scope's diagonal, and comes out at ~2.2e-6 x that size (2.2e-5 at 10 mm, 8.8e-3 at
+/// 4 m) though its geometry is exact: so large a tolerance makes the join check's fuse
+/// (studioSolidsJoin) leave a tool lying on a part's face, its side g inside that face (g from
+/// ~3e-7 up to it), a solid apart, and the owner is refused as touching no part
+TopoShape atProfileTolerance(const TopoShape& tool)
+{
+    if (tool.isNull()) {
+        return tool;
+    }
+    TopoShape limited = Part::FilletFallback::makerInputs({tool}).front();
+    ShapeFix_ShapeTolerance().SetTolerance(limited.getShape(), Precision::Confusion());
+    if (!Part::KernelBudget::checkValid(limited.getShape())) {
+        return tool;
+    }
+    return limited;
+}
+
 template<typename Side>
 TopoShape ownerUpToPerRegion(
     const FeatureExtrude& owner,
@@ -2113,6 +2145,13 @@ TopoShape ownerUpToPerRegion(
     all.SetGap(0.0);
     const double reach = 2.02 * std::sqrt(all.SquareExtent());
 
+    // ops#1195: the probe's Common runs with OCCT's default, whose met answers the route keeps (a
+    // non-destructive one finds nothing at a gap of 3e-7..4e-7 where the default meets the part),
+    // but that default raises its arguments' tolerances in place, and a part shares its TShapes
+    // with its last feature's stored Shape. So the probe and the region's tool run on a copy of
+    // the part's topology with its names, made once per part when first needed, as
+    // makeElementPrismUntil() does: they see what they saw before, the stored Shape is kept
+    std::vector<TopoShape> probed(parts.size());
     std::vector<TopoShape> prisms;
     int index = 0;
     for (const TopoShape& region : profile.getSubTopoShapes(TopAbs_FACE)) {
@@ -2129,7 +2168,10 @@ TopoShape ownerUpToPerRegion(
             if (probeBox.IsOut(partBox)) {
                 continue;
             }
-            BRepAlgoAPI_Common common(probe.getShape(), parts[i].second.getShape());
+            if (probed[i].isNull()) {
+                probed[i] = Part::FilletFallback::makerInputs({parts[i].second}).front();
+            }
+            BRepAlgoAPI_Common common(probe.getShape(), probed[i].getShape());
             if (!common.IsDone()) {
                 continue;
             }
@@ -2149,7 +2191,7 @@ TopoShape ownerUpToPerRegion(
                 + ": a region goes up to one part"
             );
         }
-        prisms.push_back(side(region, parts[met.front()].second, reach, which));
+        prisms.push_back(atProfileTolerance(side(region, probed[met.front()], reach, which)));
     }
     if (prisms.empty()) {
         throw Base::ValueError(mode + ": the profile has no region");
@@ -2159,7 +2201,7 @@ TopoShape ownerUpToPerRegion(
     }
     TopoShape tool = owner.makeTopoShape();
     tool.makeElementFuse(prisms, Part::OpCodes::Extrude);
-    return tool;
+    return atProfileTolerance(tool);
 }
 
 /** FreeCAD-CH ops#1086 (notes/column-elbow-1086-design.md): a tool that is a plain right circular
@@ -2187,7 +2229,7 @@ int solidCount(const TopoDS_Shape& shape)
 /// tilted or curved end, a tube, a slot or a two-sided tool is none (section 2, 3)
 std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const TopoDS_Shape& profile)
 {
-    if (tool.IsNull() || profile.IsNull() || solidCount(tool) != 1) {
+    if (tool.IsNull() || solidCount(tool) != 1) {
         return std::nullopt;
     }
     TopTools_IndexedMapOfShape faces;
@@ -2234,6 +2276,25 @@ std::optional<PlainCylinder> plainCylinderTool(const TopoDS_Shape& tool, const T
     if (height < Precision::Confusion()) {
         return std::nullopt;
     }
+    if (profile.IsNull()) {
+        // ops#1208, a pattern's copy (notes/pattern-column-elbow-1208.md, Design 3): the cap the
+        // surface's own axis points to stands for the profile's. Only the rungs' phi sense depends
+        // on it; the wedges span -0.1 H .. 1.1 H either way
+        const std::size_t nearCap = along[1] > along[0] ? 1 : 0;
+        const std::size_t farCap = 1 - nearCap;
+        PlainCylinder result;
+        result.origin = axis.Location().Translated(along[farCap] * gp_Vec(axis.Direction()));
+        result.axis = axis.Direction();
+        gp_Vec radial(axis.Location(), ElSLib::Value(u0, 0.0, cylinder));
+        radial -= radial.Dot(gp_Vec(axis.Direction())) * gp_Vec(axis.Direction());
+        if (radial.Magnitude() < Precision::Confusion()) {
+            return std::nullopt;
+        }
+        result.seam = gp_Dir(radial);
+        result.radius = cylinder.Radius();
+        result.height = height;
+        return result;
+    }
     TopExp_Explorer profileFace(profile, TopAbs_FACE);
     if (!profileFace.More()) {
         return std::nullopt;
@@ -2279,7 +2340,7 @@ struct SectorRung
 };
 
 /// FREECAD_CH_SECTOR_RETRY, for tests only (as ops#901's switch): unset, the ladder (2, 90), (2, 0),
-/// (2, 45), (2, 135); "off", never; "refuse", the ladder with nothing accepted; "n:phi,n:phi..."
+/// (2, 45), (2, 135), then (4, 0), (4, 45), (3, 0), (3, 60) (ops#1208); "off", never; "refuse", the ladder with nothing accepted; "n:phi,n:phi..."
 /// those rungs in that order. ops#1168: "drop" (with the others too, "drop,refuse"): a Pocket's one
 /// cut is replaced by its base before the retry's trigger, the state of a cut OCCT dropped, on a
 /// model it cuts right
@@ -2288,7 +2349,19 @@ struct SectorLadder
     bool off = false;
     bool refuse = false;
     bool drop = false;
-    std::vector<SectorRung> rungs {{2, 90.0}, {2, 0.0}, {2, 45.0}, {2, 135.0}};
+    // ops#1208: four more rungs, tried only where the first four fail (a feature Invalid without
+    // them). A pattern's copies fuse into faces the seed's own sectors changed (the slab's top face
+    // both columns stand on), and three-instance copies failed every (2, *) rung but kept (3, 60)
+    std::vector<SectorRung> rungs {
+        {2, 90.0},
+        {2, 0.0},
+        {2, 45.0},
+        {2, 135.0},
+        {4, 0.0},
+        {4, 45.0},
+        {3, 0.0},
+        {3, 60.0},
+    };
 };
 
 SectorLadder sectorLadder()
@@ -2794,7 +2867,204 @@ bool sectorResultAccepted(
     }
     return true;
 }
+
+/// Why an adding fuse of \a tools onto \a base, giving \a result, needs the retry (ops#1086,
+/// ops#1101): checkResult()'s shell test or volume rule refuses it, or a plain-cylinder tool next to
+/// a curved face of the base lost material. Only the tools in \a cylinders (by index) are looked at
+/// for a loss. ops#1208: several tools (a pattern's copies, which may overlap each other) are gated
+/// by their summed volume: a fuse that added all of it lost nothing anywhere
+int retryReason(
+    const TopoDS_Shape& base,
+    const TopoDS_Shape& result,
+    const std::vector<TopoDS_Shape>& tools,
+    const std::vector<std::pair<std::size_t, PlainCylinder>>& cylinders,
+    bool firstSolidOnly
+)
+{
+    namespace SectorRetry = PartDesign::SectorRetry;
+    if (!PartDesign::newShellsSound(result, base, firstSolidOnly)) {
+        return SectorRetry::Shell;
+    }
+    // checkResult()'s volume rule: an add doesn't shrink the part (1e-5)
+    // (the default integration first; the adaptive one where it would decide)
+    double whole = 0.0;
+    for (const TopoDS_Shape& tool : tools) {
+        whole += std::abs(signedVolume(tool));
+    }
+    double added = addedVolume(base, result, false);
+    if (added < whole * (1.0 - 1e-4)) {
+        added = addedVolume(base, result, true);
+    }
+    if (added < 0.0 && added < -1e-5 * std::abs(signedVolume(base))) {
+        return SectorRetry::Shrank;
+    }
+    // ops#1101: a column that didn't add its whole volume, next to an elbow
+    if (added < whole * (1.0 - 1e-4)) {
+        for (const auto& [index, cylinder] : cylinders) {
+            if (curvedFaceNearTool(base, tools[index], cylinder)
+                && missesToolInterior(result, cylinder)) {
+                return SectorRetry::Lost;
+            }
+        }
+    }
+    return SectorRetry::None;
+}
 }  // namespace
+
+namespace PartDesign
+{
+/** FreeCAD-CH ops#1086, ops#1101, ops#1208 (notes/column-elbow-1086-design.md 2, 3, 5;
+ * notes/pattern-column-elbow-1208.md, Design): the fuse in sectors of one plain-cylinder tool, shared
+ * by the Pad's union and a pattern's adding fuse. \a result is the one fuse of \a base and \a tool
+ * (by \a fuse, the caller's maker); when the trigger fires and a rung passes the design's checks, the
+ * rung's result replaces it and \a inputsValid takes its flag. \a profile null (a pattern's copy):
+ * the cap the cylinder's own axis points to is taken as the profile's. \a verifyPlain (a pattern's
+ * copies fused one at a time): a one fuse that triggers nothing must still pass the checks, as
+ * rung 0. Returns the reason and the rung kept in  kept (0: none, or not tried); logs one line when it tried */
+PartDesignExport int fuseInSectors(
+    const PartDesign::Feature& owner,
+    const TopoShape& base,
+    const TopoShape& tool,
+    const TopoShape& profile,
+    bool firstSolidOnly,
+    bool verifyPlain,
+    const std::function<TopoShape(const std::vector<TopoShape>&, bool&)>& fuse,
+    TopoShape& result,
+    bool& inputsValid,
+    int& kept
+)
+{
+    kept = 0;
+    if (result.isNull() || base.isNull() || solidCount(base.getShape()) != 1) {
+        return SectorRetry::None;
+    }
+    const SectorLadder ladder = sectorLadder();
+    const std::optional<PlainCylinder> cylinder = ladder.off
+        ? std::nullopt
+        : plainCylinderTool(tool.getShape(), profile.getShape());
+    if (!cylinder || !resultWillBeChecked(owner)) {
+        return SectorRetry::None;
+    }
+    int reason = retryReason(
+        base.getShape(),
+        result.getShape(),
+        {tool.getShape()},
+        {{0, *cylinder}},
+        firstSolidOnly
+    );
+    if (reason == SectorRetry::None && verifyPlain
+        && !sectorResultAccepted(base.getShape(), result.getShape(), tool.getShape(), *cylinder)) {
+        reason = SectorRetry::Unverified;
+    }
+    if (reason == SectorRetry::None) {
+        return reason;
+    }
+    const bool oneFuseValid = inputsValid;
+    // One climb of the ladder on (atBase, atTool)
+    auto climb = [&](const TopoShape& atBase,
+                     const TopoShape& atTool,
+                     const PlainCylinder& atCylinder,
+                     int first) {
+        for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
+            // The retry shares the feature's time limit (check d)
+            ResultCheck::stopIfPastTheLimit("The fuse in sectors");
+            try {
+                std::vector<TopoShape> shapes {atBase};
+                for (TopoShape& sector : sectorsOf(owner, atTool, atCylinder, ladder.rungs[i])) {
+                    shapes.push_back(std::move(sector));
+                }
+                bool valid = false;
+                TopoShape again = fuse(shapes, valid);
+                const char* refusedBy = "the switch";
+                if (!ladder.refuse
+                    && sectorResultAccepted(
+                        atBase.getShape(),
+                        again.getShape(),
+                        atTool.getShape(),
+                        atCylinder,
+                        false,
+                        &refusedBy
+                    )) {
+                    result = again;
+                    inputsValid = valid;
+                    kept = first + static_cast<int>(i);
+                }
+                else {
+                    Base::Console().log(
+                        "%s: sector rung %d refused by %s\n",
+                        owner.getFullName().c_str(),
+                        first + static_cast<int>(i),
+                        refusedBy
+                    );
+                }
+            }
+            catch (const Standard_Failure&) {
+                // a rung that throws is a refused rung
+            }
+            catch (const Base::Exception&) {
+                // an empty result, a lost tool: a refused rung
+            }
+        }
+    };
+    climb(base, tool, *cylinder, 1);
+    const char* issue = reason == SectorRetry::Lost ? "ops#1101"
+        : reason == SectorRetry::Unverified        ? "ops#1208"
+                                                    : "ops#1086";
+    if (kept == 0) {
+        inputsValid = oneFuseValid;
+        Base::Console().log(
+            "%s: fused in sectors, refused (%s)\n",
+            owner.getFullName().c_str(),
+            issue
+        );
+    }
+    else {
+        // Counted by Tier F: none on a result that builds without it
+        Base::Console().log(
+            "%s: fused in sectors, rung %d kept (%s)\n",
+            owner.getFullName().c_str(),
+            kept,
+            issue
+        );
+    }
+    return reason;
+}
+
+/// ops#1208: why a pattern's one fuse of several copies (\a tools) needs the retry; None where no
+/// copy is a plain cylinder (\a needCylinder) or the result isn't checked
+PartDesignExport int sectorRetryReason(
+    const PartDesign::Feature& owner,
+    const TopoShape& base,
+    const TopoShape& result,
+    const std::vector<TopoShape>& tools,
+    bool firstSolidOnly,
+    bool needCylinder
+)
+{
+    if (result.isNull() || base.isNull() || solidCount(base.getShape()) != 1
+        || sectorLadder().off || !resultWillBeChecked(owner)) {
+        return SectorRetry::None;
+    }
+    std::vector<TopoDS_Shape> shapes;
+    std::vector<std::pair<std::size_t, PlainCylinder>> cylinders;
+    for (const TopoShape& tool : tools) {
+        if (auto cylinder = plainCylinderTool(tool.getShape(), TopoDS_Shape())) {
+            cylinders.emplace_back(shapes.size(), *cylinder);
+        }
+        shapes.push_back(tool.getShape());
+    }
+    if (needCylinder && cylinders.empty()) {
+        return SectorRetry::None;
+    }
+    return retryReason(base.getShape(), result.getShape(), shapes, cylinders, firstSolidOnly);
+}
+
+/// ops#1208: whether \a tool is a plain cylinder (no profile: either cap)
+PartDesignExport bool isPlainCylinderTool(const TopoShape& tool)
+{
+    return plainCylinderTool(tool.getShape(), TopoDS_Shape()).has_value();
+}
+}  // namespace PartDesign
 
 App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions options)
 {
@@ -3554,112 +3824,41 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // builds today never takes the retry. ops#1101: the same where the one fuse is a valid
             // solid that lost part of the column (adding nothing at all, often); then, with no rung
             // kept, the feature fails instead of passing silently
-            if (booleanOperation == BooleanOperation::Union && !result.isNull()
-                && countSolids(base.getShape()) == 1) {
-                const SectorLadder ladder = sectorLadder();
-                const std::optional<PlainCylinder> cylinder = ladder.off
-                    ? std::nullopt
-                    : plainCylinderTool(prism.getShape(), startSketch.getShape());
+            if (booleanOperation == BooleanOperation::Union) {
                 const bool firstSolidOnly =
                     singleSolidRuleMode() == SingleSolidRuleMode::Enforced
                     && !StudioList::holding(this);
-                enum class Why
-                {
-                    None,
-                    Refused,  // checkResult() refuses the one fuse
-                    Lost,     // the one fuse is a valid solid without part of the column
-                };
-                auto why = [&]() {
-                    if (!newShellsSound(result.getShape(), base.getShape(), firstSolidOnly)) {
-                        return Why::Refused;
-                    }
-                    // checkResult()'s volume rule: an add doesn't shrink the part (1e-5)
-                    // (the default integration first; the adaptive one where it would decide)
-                    const double whole = std::abs(signedVolume(prism.getShape()));
-                    double added = addedVolume(base.getShape(), result.getShape(), false);
-                    if (added < whole * (1.0 - 1e-4)) {
-                        added = addedVolume(base.getShape(), result.getShape(), true);
-                    }
-                    if (added < 0.0
-                        && added < -1e-5 * std::abs(signedVolume(base.getShape()))) {
-                        return Why::Refused;
-                    }
-                    // ops#1101: a column that didn't add its whole volume, next to an elbow
-                    if (added < whole * (1.0 - 1e-4)
-                        && curvedFaceNearTool(base.getShape(), prism.getShape(), *cylinder)
-                        && missesToolInterior(result.getShape(), *cylinder)) {
-                        return Why::Lost;
-                    }
-                    return Why::None;
-                };
-                const Why reason = cylinder && resultWillBeChecked(*this) ? why() : Why::None;
-                if (reason != Why::None) {
-                    const bool oneFuseValid = booleanInputsValid;
-                    std::size_t kept = 0;
-                    for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
-                        // The retry shares the feature's time limit (check d)
-                        ResultCheck::stopIfPastTheLimit("The fuse in sectors");
-                        try {
-                            std::vector<TopoShape> shapes {base};
-                            for (TopoShape& sector :
-                                 sectorsOf(*this, prism, *cylinder, ladder.rungs[i])) {
-                                shapes.push_back(std::move(sector));
-                            }
-                            TopoShape again = makeTopoShape();
-                            bool valid = false;
-                            again.makeElementBoolean(
-                                getBooleanMaker(),
-                                shapes,
-                                nullptr,
-                                FuzzyTolerance.getValue(),
-                                Part::ElementMapPolicy::Propagate,
-                                booleanInputCheck(),
-                                &valid
-                            );
-                            if (!ladder.refuse
-                                && sectorResultAccepted(
-                                    base.getShape(),
-                                    again.getShape(),
-                                    prism.getShape(),
-                                    *cylinder
-                                )) {
-                                result = again;
-                                booleanInputsValid = valid;
-                                kept = i + 1;
-                            }
-                        }
-                        catch (const Standard_Failure&) {
-                            // a rung that throws is a refused rung
-                        }
-                        catch (const Base::Exception&) {
-                            // an empty result, a lost tool: a refused rung
-                        }
-                    }
-                    const char* issue = reason == Why::Lost ? "ops#1101" : "ops#1086";
-                    if (kept == 0) {
-                        booleanInputsValid = oneFuseValid;
-                        Base::Console().log(
-                            "%s: fused in sectors, refused (%s)\n",
-                            getFullName().c_str(),
-                            issue
+                int kept = 0;
+                const int reason = fuseInSectors(
+                    *this,
+                    base,
+                    prism,
+                    startSketch,
+                    firstSolidOnly,
+                    false,
+                    [&](const std::vector<TopoShape>& shapes, bool& valid) {
+                        TopoShape again = makeTopoShape();
+                        again.makeElementBoolean(
+                            getBooleanMaker(),
+                            shapes,
+                            nullptr,
+                            FuzzyTolerance.getValue(),
+                            Part::ElementMapPolicy::Propagate,
+                            booleanInputCheck(),
+                            &valid
                         );
-                        if (reason == Why::Lost) {
-                            return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
-                                "Exception",
-                                "The geometry kernel's fusion lost part of the added material: "
-                                "the feature is not built"
-                            ));
-                        }
-                    }
-                    else {
-                        // Counted by Tier F: none on a result that builds without it
-                        Base::Console().log(
-                            "%s: fused in sectors, rung %d kept (%s)\n",
-                            getFullName().c_str(),
-                            static_cast<int>(kept),
-                            issue
-                        );
-                    }
+                        return again;
+                    },
+                    result,
+                    booleanInputsValid,
+                    kept
+                );
+                if (reason == SectorRetry::Lost && kept == 0) {
+                    return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
+                        "Exception",
+                        "The geometry kernel's fusion lost part of the added material: "
+                        "the feature is not built"
+                    ));
                 }
             }
             // FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md): a plain cylinder's one cut
