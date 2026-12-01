@@ -7,6 +7,10 @@ seams of the walls. The pieces are separately approximated surfaces the refine c
 fillet now puts each group that meets exactly on one joined surface, C1 across the joints, and the
 refine merges it (notes/r-blend-seam-join-1223.md).
 
+Onshape (onshape-facts RB227, RB228): a fillet makes one blend face per picked edge, and a closed
+cone/cylinder loop, one edge there since Onshape's faces have no seams, is one face. The fork's loop
+is that edge cut only at the walls' seams, so it is one face too.
+
 Designed geometry only. What is expected, geometrically:
 - one blend face per loop after the refine, valid;
 - the blend is the rolling ball's: every sampled point of it lies at the radius from a centre that
