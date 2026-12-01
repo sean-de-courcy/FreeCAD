@@ -833,6 +833,50 @@ class TestPocketSectorRetry(unittest.TestCase):
                         )
             self.assertAlmostEqual(len(f.Shape.Faces), faces, delta=2)
 
+    def assertCutByThePrimitives(self, base, f, volume, placement=None):
+        """One valid solid, the plain Pocket's volume, and the material by the primitives: none
+        inside the tool, the block's elsewhere."""
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertNoNote(f)
+        self.assertEqual(len(f.Shape.Solids), 1)
+        self.assertTrue(f.Shape.isValid())
+        self.assertAlmostEqual(f.Shape.Volume, volume, delta=1e-6 * 250 * math.pi + 1e-9 * volume)
+        for x in (-4.5, -2.0, 0.0, 2.0, 4.5):
+            for y in (1.0, 3.0, 5.0, 7.0, 9.0):
+                for z in (-4.0, -1.0, 0.0, 1.0, 4.0):
+                    point = (placement or FreeCAD.Placement()).multVec(FreeCAD.Vector(x, y, z))
+                    inTool = (y - 5) ** 2 + z**2 < 25
+                    expected = not inTool and base.Shape.isInside(point, 1e-7, False)
+                    self.assertEqual(f.Shape.isInside(point, 1e-7, False), expected, (x, y, z))
+
+    # seams where every rung of the dropped cut is right and integration a514119593 refused them
+    # all by check c (a scan of 0 to 355 in steps of 5; fx1193). At 35 the misread point lies
+    # in the base, beside the elbow's face, where OCCT's line intersector misses a crossing too
+    SEAMS = (5.0, 35.0, 50.0, 110.0)
+
+    def testARightRungIsKeptWhereTheClassifierMisreadsAPoint(self):
+        """ops#1193: model T with the tool's seam at SEAMS degrees and the one cut dropped: every
+        rung removes the right material, but OCCT's solid classifier reads a sample point of the
+        result on the wrong side, and check c refused every rung, so the feature failed ("left
+        material inside the tool"; T Connector #26 the same). A point the classifier puts on the
+        wrong side is read again by the parity of three lines: the first rung is kept."""
+        base, plain = self.pocket()
+        volume = plain.Shape.Volume
+        for seam in self.SEAMS:
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
+            base, f = self.pocket("drop", seam=seam)
+            self.assertCutByThePrimitives(base, f, volume)
+
+    def testARungThatLeavesMaterialIsStillRefused(self):
+        """ops#1193: model T with the seam at 75 degrees, the one cut dropped and the ladder
+        (2, 90) alone: that rung is one valid solid that removes about a seventh of the material
+        (a sector's cut lost): many points are wrong on both readings, so it is refused and the
+        feature fails."""
+        base, f = self.pocket("drop,2:90", seam=75.0)
+        self.assertFalse(f.isValid())
+        self.assertIn("left material inside the tool", f.getStatusString())
+
     def testTrueMissesStayAsTheyAre(self):
         """Test 3: cuts that remove nothing: in the arm bore (r 3, r 4 the bore itself): the note,
         the base's volume, with and without the switch off."""

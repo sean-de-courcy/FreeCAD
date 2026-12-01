@@ -63,6 +63,7 @@
 #include <BRepBndLib.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
+#include <BRepGProp_Face.hxx>
 #include <BRepIntCurveSurface_Inter.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <BRepProj_Projection.hxx>
@@ -2426,10 +2427,109 @@ TopoDS_Shape firstSolid(const TopoDS_Shape& shape)
     return it.More() ? it.Current() : TopoDS_Shape();
 }
 
+/// FreeCAD-CH ops#1193: whether \a p lies inside the solid whose faces \a faces holds (a compound
+/// of them), by its side of the nearest face: the exact nearest point (BRepExtrema's extrema, not
+/// the line intersector's polygons) and the face's outward normal there. An answer only where every
+/// nearest point lies inside a face (not on an edge or a vertex), the sides agree, and \a p is
+/// farther than \a slack from the faces; none otherwise
+std::optional<bool> insideByNearestFace(const TopoDS_Shape& faces, const gp_Pnt& p, double slack)
+{
+    try {
+        BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(p).Vertex(), faces);
+        if (!distance.IsDone() || distance.NbSolution() < 1 || distance.Value() <= slack) {
+            return std::nullopt;
+        }
+        std::optional<bool> answer;
+        for (int i = 1; i <= distance.NbSolution(); ++i) {
+            if (distance.SupportTypeShape2(i) != BRepExtrema_IsInFace) {
+                return std::nullopt;
+            }
+            double u = 0.0;
+            double v = 0.0;
+            distance.ParOnFaceS2(i, u, v);
+            BRepGProp_Face face(TopoDS::Face(distance.SupportOnShape2(i)));
+            gp_Pnt q;
+            gp_Vec normal;
+            face.Normal(u, v, q, normal);
+            if (normal.Magnitude() < Precision::Confusion()) {
+                return std::nullopt;
+            }
+            const bool inside = gp_Vec(q, p).Dot(normal) < 0.0;
+            if (answer && *answer != inside) {
+                return std::nullopt;
+            }
+            answer = inside;
+        }
+        return answer;
+    }
+    catch (const Standard_Failure&) {
+        return std::nullopt;
+    }
+}
+
+/// FreeCAD-CH ops#1193: whether \a p lies inside the solid \a lines holds, by the parity of the
+/// crossings beyond \a p on lines through it in \a directions. A line is safe when each crossing
+/// lies inside a face (not on its boundary), none is tangent and none lies within \a slack of \a p.
+/// An answer only where at least two lines are safe and every safe line gives the same parity;
+/// none otherwise
+std::optional<bool> insideByLines(
+    IntCurvesFace_ShapeIntersector& lines,
+    const gp_Pnt& p,
+    const std::array<gp_Dir, 3>& directions,
+    double slack
+)
+{
+    int safeLines = 0;
+    std::optional<bool> answer;
+    for (const gp_Dir& direction : directions) {
+        bool safe = true;
+        int beyond = 0;
+        try {
+            lines.Perform(gp_Lin(p, direction), -Precision::Infinite(), Precision::Infinite());
+            safe = lines.IsDone();
+            for (int i = 1; safe && i <= lines.NbPnt(); ++i) {
+                const double w = lines.WParameter(i);
+                safe = lines.State(i) == TopAbs_IN
+                    && lines.Transition(i) != IntCurveSurface_Tangent && std::abs(w) > slack;
+                if (w > 0.0) {
+                    ++beyond;
+                }
+            }
+        }
+        catch (const Standard_Failure&) {
+            safe = false;
+        }
+        if (!safe) {
+            continue;
+        }
+        const bool inside = beyond % 2 == 1;
+        if (answer && *answer != inside) {
+            return std::nullopt;
+        }
+        answer = inside;
+        ++safeLines;
+    }
+    if (safeLines < 2) {
+        return std::nullopt;
+    }
+    return answer;
+}
+
 /// Check c of section 3: the material at 2178 points in and around the tool (18 heights; the axis
 /// and 24 angles on 5 radii) is in \a result exactly where it is in \a base or in the cylinder (a
 /// cut's, ops#1168: in \a base and not in the cylinder). A point on the base's boundary is skipped;
-/// one on the result's boundary alone fails
+/// one on the result's boundary alone fails.
+///
+/// ops#1193: a point the solid classifier finds on the wrong side is read a second time, in base
+/// and result alike, by its side of the nearest face (insideByNearestFace()) or, where that gives
+/// no answer, by the parity of three lines in general directions (insideByLines()), and fails only
+/// if that reading also puts it on the wrong side or gives no answer. The classifier casts one ray
+/// through OCCT's line intersector, whose polygons of a free-form face can miss a crossing near
+/// the point (model T's elbow, a surface of revolution: the lines missed it too, so the nearest
+/// face comes first), and can misread a point: on T Connector #26 the right rung
+/// (2, 90) had one point in its hole, half a radius from every face, read IN, and the feature
+/// failed. Wrong
+/// material (a rung that left part of it, 30 points and more) reads wrong both ways
 bool samplesAgree(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
@@ -2450,6 +2550,51 @@ bool samplesAgree(
     const gp_Vec up(cylinder.axis);
     const double r = cylinder.radius;
     const double h = cylinder.height;
+    // ops#1193: the second reading's lines, loaded only where a point disagrees
+    const std::array<gp_Dir, 3> directions {
+        gp_Dir(0.60 * x + 0.48 * y + 0.64 * up),
+        gp_Dir(-0.70 * x + 0.50 * y - 0.51 * up),
+        gp_Dir(0.13 * x - 0.80 * y + 0.58 * up),
+    };
+    const double slack = 1e-6 * std::max(1.0, r);
+    std::unique_ptr<IntCurvesFace_ShapeIntersector> baseLines;
+    std::unique_ptr<IntCurvesFace_ShapeIntersector> resultLines;
+    auto facesOf = [](const TopoDS_Shape& solid) {
+        BRep_Builder builder;
+        TopoDS_Compound faces;
+        builder.MakeCompound(faces);
+        for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
+            builder.Add(faces, it.Current());
+        }
+        return faces;
+    };
+    TopoDS_Compound baseFaces;
+    TopoDS_Compound resultFaces;
+    // the nearest face first; the lines where it gives no answer (the nearest point on an edge)
+    auto secondReading = [&](std::unique_ptr<IntCurvesFace_ShapeIntersector>& lines,
+                             const TopoDS_Shape& solid,
+                             const gp_Pnt& p) -> std::optional<bool> {
+        TopoDS_Compound& faces = &lines == &baseLines ? baseFaces : resultFaces;
+        if (faces.IsNull()) {
+            faces = facesOf(solid);
+        }
+        if (const std::optional<bool> side = insideByNearestFace(faces, p, slack)) {
+            return side;
+        }
+        if (!lines) {
+            lines = std::make_unique<IntCurvesFace_ShapeIntersector>();
+            try {
+                lines->Load(solid, tolerance);
+            }
+            catch (const Standard_Failure&) {
+                return std::nullopt;
+            }
+        }
+        return insideByLines(*lines, p, directions, slack);
+    };
+    auto expected = [&](bool inBaseMaterial, bool inTool) {
+        return cut ? inBaseMaterial && !inTool : inBaseMaterial || inTool;
+    };
     auto agrees = [&](double z, double rho, double angle) {
         const gp_Pnt p = cylinder.origin.Translated(
             z * up + rho * r * (std::cos(angle) * x + std::sin(angle) * y)
@@ -2465,10 +2610,12 @@ bool samplesAgree(
             return false;
         }
         const bool inTool = rho < 1.0 && z > 0.0 && z < h;
-        if (cut) {
-            return (s == TopAbs_IN) == (b == TopAbs_IN && !inTool);
+        if ((s == TopAbs_IN) == expected(b == TopAbs_IN, inTool)) {
+            return true;
         }
-        return (s == TopAbs_IN) == (b == TopAbs_IN || inTool);
+        const std::optional<bool> base2 = secondReading(baseLines, baseSolid, p);
+        const std::optional<bool> result2 = secondReading(resultLines, resultSolid, p);
+        return base2 && result2 && *result2 == expected(*base2, inTool);
     };
     constexpr std::array<double, 5> radii {0.5, 0.9, 0.99, 1.01, 1.1};
     for (int k = 0; k < 18; ++k) {
