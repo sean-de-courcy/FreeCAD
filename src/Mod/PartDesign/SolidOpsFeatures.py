@@ -962,6 +962,211 @@ def _check_edges(tool):
         raise SolidOpsError("Thicken failed: the result's box can't be computed (an edge's range lies outside its curve)")
 
 
+def _bend_end(face, info, u):
+    """The bend's end circle at u: (its centre, the direction a tube leaves the bend along there)."""
+    merid = face.Surface.uIso(u)
+    centre = (merid.Circle if isinstance(merid, Part.ArcOfCircle) else merid).Center
+    tangent = info["axis"].cross(centre - info["foot"])
+    tangent.normalize()
+    return centre, tangent if u == info["u1"] else -tangent
+
+
+def _tube_at(group, bend, centre, direction, radius):
+    """The face of the group joined to the bend along its end circle (centre, direction), or None."""
+    for g in group:
+        if g.isSame(bend):
+            continue
+        for e in g.Edges:
+            if not any(e.isSame(x) for x in bend.Edges):
+                continue
+            m = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            q = m - centre
+            if abs(q.dot(direction)) <= 1e-7 * max(1.0, radius) and abs(q.Length - radius) <= 1e-7 * max(1.0, radius):
+                return g
+    return None
+
+
+def _leg_end_plan(group, infos, t1, t2):
+    """Onshape's rule for a straight tube between a bend whose thick ring reaches its axis and a free end
+    (ops#1223, notes/otw-ridge-clip-1223.md; RB186, RB202-RB204). With d = r + t_out - R (how far the
+    thick ring crosses the bend's axis) and a the bend's angle, Onshape builds iff the tube's length
+    L >= d tan(a / 2), where the two tubes' outer walls meet (the mitre), and then nothing lies past
+    the tube's end plane; else THICKEN_FAILED. Below 90 degrees the other tube's wall reaches
+    d sin(a) - L past that plane: the clips to make, [(end point, direction, inner and outer radius,
+    depth past the plane, d)]; from 90 degrees on, the rule leaves none. Raises where Onshape
+    refuses, at a bend radius above the bore's at 90 degrees with L up to 2 (RB204), and where a
+    clip is needed but the tube is not a plain cylinder with a plane end normal to it (no row)."""
+    clips = []
+    sheet_free = None
+    for bend, info in zip(group, infos):
+        if info is None or not _reaches_axis(info, t1, t2):
+            continue
+        if sheet_free is None:
+            sheet_free = [e for e in Part.Shell(list(group)).getFreeEdges().Edges if not e.Degenerated]
+        r_in, r_out = _bend_radii(info, t1, t2)
+        d = r_out - info["d"]
+        angle = math.degrees(info["u1"] - info["u0"])
+        r = info["r"]
+        ends = []
+        for u in (info["u0"], info["u1"]):
+            centre, direction = _bend_end(bend, info, u)
+            ends.append((centre, direction, _tube_at(group, bend, centre, direction, r)))
+        if all(tube is None for _, _, tube in ends):
+            continue  # a lone bend: no tube's wall to meet at a mitre (TestThickenPipe's lone bends build)
+        for centre, direction, tube in ends:
+            if tube is not None:
+                # the sheet's free edges on the tube (a seam is no free edge)
+                free = [e for e in sheet_free if any(e.isSame(x) for x in tube.Edges)]
+                if not free:
+                    continue  # the tube runs on into the sheet: no free end here
+                points = [p for e in free for p in e.discretize(16)]
+                along = [(p - centre).dot(direction) for p in points]
+                length, far = min(along), max(along)
+            else:
+                length, far, points = 0.0, 0.0, []
+            if angle >= 180.0 - 1e-9:
+                raise SolidOpsError("Thicken failed: a bend of half a turn or more reaches its axis next to a tube's end")
+            mitre = d * math.tan(math.radians(angle) / 2.0)
+            if abs(angle - 90.0) <= 1e-6 and info["d"] - r > TOL and length <= 2.0 + TOL:
+                # RB204: refused at every L tried, 0.2 to 2 (cause unknown); longer tubes build (TestThickenBend)
+                raise SolidOpsError(
+                    "Thicken failed: at a right-angle bend whose radius exceeds the bore's, the tube's end is too close"
+                )
+            if length < mitre - TOL:
+                raise SolidOpsError(
+                    "Thicken failed: the tube's end is %.4g from the bend, closer than its wall's mitre (%.4g)"
+                    % (length, mitre)
+                )
+            depth = (d * math.sin(math.radians(angle)) if angle < 90.0 else d) - length
+            if depth <= TOL:
+                continue
+            axis_ok = tube is not None and tube.Surface.__class__.__name__ == "Cylinder" and abs(
+                abs(App.Vector(tube.Surface.Axis).normalize().dot(direction)) - 1.0) <= 1e-9
+            plain = (axis_ok and abs(tube.Surface.Radius - r) <= 1e-7 * max(1.0, r) and far - length <= 1e-7
+                     and all(abs(((p - centre) - direction * (p - centre).dot(direction)).Length - r) <= 1e-7
+                             for p in points))
+            if not plain:
+                raise SolidOpsError(
+                    "Thicken failed: the bend's wall reaches past a tube's end that is not a plain end"
+                )
+            clips.append((centre + direction * length, direction, r_in, r_out, depth, d))
+    return clips
+
+
+def _clip_leg_ends(piece, clips):
+    """The piece with the lip past each tube's end plane cut off (_leg_end_plan). The cut is the end's
+    ring (the free circle offset to the thick wall's two radii) swept past the plane, bounded by d plus as
+    much again; everything of the piece past the plane near the end must lie in it, else this refuses.
+    Then the cut face and the tube's end cap become one plane face (_merge_end_plane)."""
+    for point, direction, r_in, r_out, depth, d in clips:
+        reach = 2.0 * d
+        ring = _end_ring(piece, point, direction, r_in, r_out, reach)
+        slab = Part.makeCylinder(r_out + 2.0 * d, reach, point, direction)
+        lip = piece.common(ring).Volume
+        near = piece.common(slab).Volume
+        if near - lip > 1e-6 * max(1.0, near):
+            raise SolidOpsError("Thicken failed: material past a tube's end that is not the bend's wall")
+        if lip <= 1e-9:
+            continue
+        res = piece.cut(ring)
+        if res.isNull() or not res.isValid() or len(res.Solids) != 1 \
+                or abs(res.Volume - (piece.Volume - lip)) > 1e-6 * max(1.0, piece.Volume):
+            raise SolidOpsError("Thicken failed: the bend's wall past a tube's end could not be cut off")
+        piece = res
+        piece = _merge_end_plane(piece, point, direction, r_out)
+    return piece
+
+
+def _end_ring(piece, point, direction, r_in, r_out, reach):
+    """The ring r_in..r_out swept `reach` past the end plane, its seam in the half-plane of the tube's own seam
+    vertex on the end circle (else the cut splits the end's circles at the ring's seam: two edges and two
+    vertices Onshape doesn't have, RB186 8 9 3)."""
+    def radial(q):
+        w = q - point
+        return w - direction * w.dot(direction)
+
+    seam = [v.Point for v in piece.Vertexes
+            if abs((v.Point - point).dot(direction)) <= 1e-7 and abs(radial(v.Point).Length - r_out) <= 1e-6]
+    if seam:
+        x = radial(seam[0])
+        x.normalize()
+        corners = [point + x * r_in, point + x * r_out, point + x * r_out + direction * reach,
+                   point + x * r_in + direction * reach, point + x * r_in]
+        ring = Part.Face(Part.makePolygon(corners)).revolve(point, direction, 360)
+        if ring.isValid() and len(ring.Solids) == 1:
+            return ring.Solids[0]
+    return Part.makeCylinder(r_out, reach, point, direction).cut(Part.makeCylinder(r_in, reach, point, direction))
+
+
+def _merge_end_plane(piece, point, direction, r_out):
+    """The piece with its faces that lie in the tube's end plane P (through point, normal to direction) and
+    near the end (within r_out of point) rebuilt as one plane face on their outer boundary. The lip's root
+    cuts the tube's end cap across its width before the clip, so the clip leaves the cap a C of OCC's planar
+    B-spline and the cut face the plane notch that closes it: one face in Onshape. Taken only when the result
+    is one valid solid of the same volume with every other face still there; else refused (never a face too
+    many in silence)."""
+    F = piece.Faces
+
+    def in_p(f):
+        pts = [v.Point for v in f.Vertexes] + [q for e in f.Edges if not e.Degenerated for q in e.discretize(8)]
+        try:
+            u0, u1, v0, v1 = f.ParameterRange
+            pts.append(f.valueAt(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
+        except Exception:
+            pass
+        return all(abs((q - point).dot(direction)) <= 1e-7 and (q - point).Length <= r_out + 1e-6 for q in pts)
+
+    group = [k for k, f in enumerate(F) if in_p(f)]
+    if len(group) < 2:
+        return piece
+    edges = []
+    for k in group:
+        for e in F[k].Edges:
+            if e.isSeam(F[k]):
+                continue
+            hit = [x for x in edges if x[0].isSame(e)]
+            if hit:
+                hit[0][1] += 1
+            else:
+                edges.append([e, 1])
+    rim = [e for e, c in edges if c == 1]
+    try:
+        wires = [Part.Wire(es) for es in Part.sortEdges(rim)]
+        if not wires or any(not w.isClosed() for w in wires):
+            raise ValueError("open rim")
+        wires.sort(key=lambda w: -Part.Face(w).Area)
+        first = F[group[0]]
+        n = _oriented_normal(first)
+        axis = App.Vector(direction)
+        if axis.dot(n) < 0:
+            axis = -axis
+        nf = Part.Face(Part.Plane(point, axis), wires[0])
+        if len(wires) > 1:
+            nf.cutHoles(wires[1:])
+        if _oriented_normal(nf).dot(n) < 0:
+            nf.reverse()
+        area = sum(F[k].Area for k in group)
+        if not nf.isValid() or abs(nf.Area - area) > TOL * max(1.0, area):
+            raise ValueError("face")
+        names = [m for m in (piece.getElementMappedName("Face%d" % (k + 1)) for k in group) if m]
+        res = piece.replaceShape([(first, nf)])
+        removed = [F[k] for k in group[1:]]
+        gone = [g for f in removed for g in res.Faces if g.isSame(f) or g.isPartner(f)]
+        if len(gone) != len(removed):
+            raise ValueError("removal")
+        res = res.removeShape(gone)
+        if (res.isNull() or not res.isValid() or len(res.Solids) != 1
+                or len(res.Faces) != len(F) - len(removed)
+                or abs(res.Volume - piece.Volume) > 1e-6 * max(1.0, piece.Volume)):
+            raise ValueError("result")
+        k = next(i for i, g in enumerate(res.Faces) if in_p(g) and abs(g.Area - area) <= TOL * max(1.0, area))
+        for j, name in enumerate(names):
+            res.setElementName(element="Face%d" % (k + 1), name=name, overwrite=(j == 0))
+    except Exception:
+        raise SolidOpsError("Thicken failed: the tube's end could not be made one face after its lip was cut off")
+    return res
+
+
 def thicken_tool(faces, t1, t2):
     """Solid thickened from the faces: t1 along each face's normal, t2 against it."""
     if t1 < 0 or t2 < 0:
@@ -974,7 +1179,8 @@ def thicken_tool(faces, t1, t2):
         if any(i is not None and _reaches_axis(i, t1, t2) for i in infos):
             # a bend's ring reaches its axis: the whole-sheet offset is a spindle torus there, which
             # throws or folds over itself while still passing as valid (Onshape TK1-TK4 fill it to the axis)
-            pieces.append(_thicken_per_face(group, infos, t1, t2))
+            clips = _leg_end_plan(group, infos, t1, t2)
+            pieces.append(_clip_leg_ends(_thicken_per_face(group, infos, t1, t2), clips))
             continue
         surf = _as_surface(group)
         try:
@@ -986,7 +1192,8 @@ def thicken_tool(faces, t1, t2):
             # path refuses too, its own error stands
             if not (_has_full_cylinder(group) and _tangent_joins(group)):  # else the whole-sheet error stands
                 raise
-            pieces.append(_thicken_per_face(group, infos, t1, t2))
+            clips = _leg_end_plan(group, infos, t1, t2)
+            pieces.append(_clip_leg_ends(_thicken_per_face(group, infos, t1, t2), clips))
     tool = pieces[0]
     if len(pieces) > 1:
         tool = pieces[0].fuse(pieces[1:])
