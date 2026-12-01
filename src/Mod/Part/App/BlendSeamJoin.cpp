@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepLib.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_Modification.hxx>
 #include <BRepTools_Modifier.hxx>
@@ -47,10 +48,11 @@ namespace
 constexpr double rowGap = Precision::Confusion();
 // The derivatives across the joint (homogeneous): parallel within this angle (radians), their ratio constant
 // across the section within this relative spread
+// (OCCT's walked pieces meet with a spread of 1e-13 to 2e-4: the deviation check below is the bound that counts)
 constexpr double derivativeAngle = 1e-4;
-constexpr double ratioSpread = 1e-4;
+constexpr double ratioSpread = 1e-3;
 // The knot removal to C1 at the joint: the pole tolerances tried, in order
-constexpr std::array<double, 2> removalTolerances {1e-5, 1e-4};
+constexpr std::array<double, 3> removalTolerances {1e-5, 1e-4, 3e-4};
 // The joined surface against every one of OCCT's faces, at the mapped parameters (so a drift along the surface
 // counts too): within this, or within the tolerance OCCT gave the group's faces where that is larger (its walked
 // blend faces carry 1e-6 to 5e-5; a knot removal at 1e-4 drifts about 2e-5)
@@ -290,7 +292,8 @@ double derivativeRatio(const Net& a, const Net& b)
     }
     const double mean = sum / a.nc();
     if ((high - low) > ratioSpread * mean) {
-        throw Declined {"a joint whose derivative ratio varies across the section"};
+        throw Declined {"a joint whose derivative ratio varies across the section by "
+                        + std::to_string((high - low) / mean)};
     }
     return mean;
 }
@@ -936,10 +939,11 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
                 continue;
             }
             if (group.ring) {
-                // Opened after the failing joint; a ring that failed only at its closing joint leaves out its last piece
+                // Opened at the failing joint, with the piece before it left out: the two pieces on either side of a
+                // joint that isn't joined must not share a surface, or the refine merges across it (review r1, T2)
                 Group open;
-                const int from = failedAt + 1 == n ? 0 : failedAt + 1;
-                const int count = failedAt + 1 == n ? n - 1 : n;
+                const int from = (failedAt + 1) % n;
+                const int count = n - 1;
                 for (int k = 0; k < count; ++k) {
                     open.order.push_back(group.order[(from + k) % n]);
                     open.entries.push_back(group.entries[(from + k) % n]);
@@ -1037,6 +1041,17 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
             return report;
         }
         const TopoDS_Shape result = modifier.ModifiedShape(shape);
+        // The 3D edges stay where they were while the surface moved by up to the deviation: each edge of a joined face
+        // gets the tolerance its curves now need, and its vertices with it (review r1, T3)
+        for (const auto& face : blendFaces) {
+            if (modification->surfaces.count(face.TShape().get()) == 0) {
+                continue;
+            }
+            for (TopExp_Explorer it(modifier.ModifiedShape(face), TopAbs_EDGE); it.More(); it.Next()) {
+                BRepLib::SameParameter(TopoDS::Edge(it.Current()), Precision::Confusion());
+            }
+        }
+        BRepLib::UpdateTolerances(result, Standard_False);
         std::vector<TopoDS_Face> faces;
         for (const auto& face : blendFaces) {
             const TopoDS_Shape modified = modifier.ModifiedShape(face);
