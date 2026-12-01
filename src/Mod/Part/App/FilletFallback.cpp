@@ -15982,7 +15982,10 @@ bool moveWallsOntoCopy(
         const TopoDS_Edge forward = TopoDS::Edge(edge.Oriented(TopAbs_FORWARD));
         // EmptyCopied keeps the edge's curves (its 3D curve and its pcurves on its faces' surfaces)
         TopoDS_Edge copy = TopoDS::Edge(forward.EmptyCopied());
-        for (TopoDS_Iterator vertex(forward, Standard_False, Standard_False); vertex.More(); vertex.Next()) {
+        // BRep_Builder::Add moves what it adds by the parent's inverse location, so the vertices go in
+        // as located in `forward`'s frame (cumulative location), not relative to it: a located edge
+        // (a transformed or placed shape) would otherwise lose its location twice
+        for (TopoDS_Iterator vertex(forward, Standard_False, Standard_True); vertex.More(); vertex.Next()) {
             builder.Add(copy, vertex.Value());
         }
         builder.SameParameter(copy, BRep_Tool::SameParameter(forward));
@@ -15995,7 +15998,9 @@ bool moveWallsOntoCopy(
         TopoDS_Face moved = TopoDS::Face(forward.EmptyCopied());
         builder.UpdateFace(moved, reseat.extended, reseat.location, BRep_Tool::Tolerance(forward));
         builder.NaturalRestriction(moved, Standard_False);
-        for (TopoDS_Iterator wire(forward, Standard_False, Standard_False); wire.More(); wire.Next()) {
+        // As for the edges: the wires as located in the face's frame (and so in the shape's, where the
+        // reshape's keys are)
+        for (TopoDS_Iterator wire(forward, Standard_False, Standard_True); wire.More(); wire.Next()) {
             builder.Add(moved, reshape->Apply(wire.Value()));
         }
         reshape->Replace(forward, moved);
@@ -26816,6 +26821,12 @@ TopoDS_Shape constructNotchMouth(
         TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdges);
         NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> keep;
         int unlocked = 0;
+        auto atOldCorner = [&](const TopoDS_Shape& vertex) {
+            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(vertex));
+            return std::any_of(underEnds.begin(), underEnds.end(), [&](const UnderEnd& end) {
+                return at.Distance(end.farEnd) < 1e3 * linearTolerance;
+            });
+        };
         for (int i = 1; i <= facesOfEdges.Extent(); ++i) {
             bool sliver = false;
             bool image = false;
@@ -26823,7 +26834,15 @@ TopoDS_Shape constructNotchMouth(
                 sliver = sliver || slivers.Contains(face);
                 image = image || endImages.Contains(face);
             }
-            if (sliver && image) {
+            // An edge of E's image or a sliver that ends at an old corner: the two along the flank there
+            // merge into one (below)
+            bool corner = false;
+            if (sliver || image) {
+                for (TopExp_Explorer v(facesOfEdges.FindKey(i), TopAbs_VERTEX); v.More() && !corner; v.Next()) {
+                    corner = atOldCorner(v.Current());
+                }
+            }
+            if ((sliver && image) || corner) {
                 ++unlocked;
             }
             else {
@@ -26835,15 +26854,16 @@ TopoDS_Shape constructNotchMouth(
         TopTools_IndexedMapOfShape vertices;
         TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
         for (int i = 1; i <= vertices.Extent(); ++i) {
-            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
-            if (std::none_of(underEnds.begin(), underEnds.end(), [&](const UnderEnd& end) {
-                    return at.Distance(end.farEnd) < 1e3 * linearTolerance;
-                })) {
+            if (!atOldCorner(vertices(i))) {
                 keep.Add(vertices(i));
             }
         }
         if (unlocked > 0) {
-            ShapeUpgrade_UnifySameDomain unify(shape, true, true, false);
+            // ConcatBSplines: the two edges at an old corner are B-splines where E is one (S: Onshape's
+            // one edge there); every other vertex is kept, so no other edges join. They meet tangent by
+            // construction (the run-on is first order), to about 1e-9 rad, over Precision::Angular
+            ShapeUpgrade_UnifySameDomain unify(shape, true, true, true);
+            unify.SetAngularTolerance(1e-6);
             unify.KeepShapes(keep);
             unify.Build();
             shape = unify.Shape();

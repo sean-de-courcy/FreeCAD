@@ -12237,9 +12237,11 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
             if abs(e.BoundBox.YMin + 20) < 1e-7
             and abs(e.BoundBox.YMax + 20) < 1e-7
             and e.BoundBox.ZMin > 2 - 1e-6
+            and e.BoundBox.ZMin < 10 - 1e-6
             and e.BoundBox.ZMax < 10 + 1e-7
             and abs(e.BoundBox.Center.x - cx) < 3
         ]
+        # (not an edge level at z 10: E's or a ceiling's with the front face)
         self.assertEqual(len(chain), 5)
         return chain
 
@@ -12316,7 +12318,10 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
                 self.assertTrue(result.isValid(), (order, cx))
                 self.assertEqual(len(result.Faces) - len(shape.Faces), 3, (order, cx))
                 shape = result
-            self.assertAlmostEqual(base.Volume - shape.Volume, 2 * control, delta=2e-5, msg=order)
+            # 1e-4: GProp's default integration reads about 2.5e-5 short per mouth here, over E's
+            # boundary with the concatenated corner edges (degree 6); the construction checks the volume
+            # adaptively, and the edges lie on both their faces within their 1e-7 tolerance
+            self.assertAlmostEqual(base.Volume - shape.Volume, 2 * control, delta=1e-4, msg=order)
 
     def refuses(self, base, chain, label):
         try:
@@ -12352,9 +12357,21 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         ]
         ceiling = ceiling.makeFillet(1.0, floor)
         self.refuses(ceiling, self.mouth(ceiling), "flat ceiling")
-        oblique = self.slab("P")
-        oblique = oblique.cut(Part.makeBox(40, 6, 4, V(-20, -26, 8)).rotated(V(0, -20, 10), V(1, 0, 0), -10))
-        obliqueBase = self.base(oblique)
+        # The underside a plane through the edge with F, rising 10 degrees outward: its normal at the
+        # flank line's end leans 10 degrees off the line
+        rise = 4.0 * math.tan(math.radians(10))
+        section = Part.Face(
+            Part.makePolygon(
+                [V(-20, -20, 10), V(-20, -24, 10 + rise), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]
+            )
+        )
+        obliqueBase = self.base(section.extrude(V(40, 0, 0)))
+        under = [
+            f
+            for f in obliqueBase.Faces
+            if f.Surface.TypeId == "Part::GeomPlane" and abs(abs(f.Surface.Axis.z) - math.cos(math.radians(10))) < 1e-9
+        ]
+        self.assertTrue(under)
         self.refuses(obliqueBase, self.mouth(obliqueBase), "oblique")
         short = self.base(self.slab("P", x0=-2.0, x1=2.0))
         self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")
