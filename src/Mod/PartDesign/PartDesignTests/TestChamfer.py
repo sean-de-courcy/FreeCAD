@@ -1796,7 +1796,13 @@ class TestChamfer(unittest.TestCase):
                 narrowest, widest = self._guardChamfer(shape, edges, (0, 1))
                 self.assertTrue(narrowest[0], narrowest[2])
                 self.assertTrue(widest[0], widest[2])
-                self.assertEqual(narrowest[1], widest[1])
+                if name.startswith("dome"):
+                    # ops#1216 PR 2: Widest angle rolls one ball round the rim (128 stations) where
+                    # Narrowest angle keeps OCCT's chamfer: the same chamfer, its faces within the
+                    # stations' 1e-6 of each other over a chamfer face of about 15 mm^2
+                    self.assertAlmostEqual(narrowest[1], widest[1], delta=1e-5)
+                else:
+                    self.assertEqual(narrowest[1], widest[1])
 
     # ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 2 a): a closed rim between a hole's
     # cylinder and a free-form face is chamfered by one ball rolled round it (Onshape's RB221-RB222),

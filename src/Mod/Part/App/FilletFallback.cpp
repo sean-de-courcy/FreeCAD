@@ -167,6 +167,7 @@
 #include "MassProperties.h"
 #include "RollingBallBlend.h"
 #include "TopoShapeMapper.h"
+#include "Tools.h"
 
 FC_LOG_LEVEL_INIT("FilletFallback", true, true)
 
@@ -10167,17 +10168,23 @@ TopoDS_Shape freeFormBeyond(
         || Precision::IsInfinite(v1)) {
         refuse("a free-form face without bounds");
     }
-    // The surface's own normal along the axis, of one sign and not near square to it
-    gp_Pnt point;
-    gp_Vec du;
-    gp_Vec dv;
-    located->D1(u, v, point, du, dv);
-    const double sign = du.Crossed(dv).Dot(gp_Vec(axis)) > 0 ? 1.0 : -1.0;
+    // The surface's own normal along the axis, of one sign and not near square to it. Where
+    // du x dv vanishes (a surface of revolution's pole, which the widened box reaches when the
+    // face's profile starts on the axis: ops#1216, the guard's dome) the normal is its limit there
+    auto normalAt = [&](double pu, double pv, gp_Dir& normal) {
+        Standard_Boolean done = Standard_False;
+        Part::Tools::getNormal(located, pu, pv, Precision::Confusion(), normal, done);
+        return done == Standard_True;
+    };
+    gp_Dir normal;
+    if (!normalAt(u, v, normal)) {
+        refuse("a free-form face that turns along its hole's axis");
+    }
+    const double sign = normal.Dot(axis) > 0 ? 1.0 : -1.0;
     for (int i = 0; i <= 16; ++i) {
         for (int j = 0; j <= 16; ++j) {
-            located->D1(u0 + (u1 - u0) * i / 16, v0 + (v1 - v0) * j / 16, point, du, dv);
-            const gp_Vec n = du.Crossed(dv);
-            if (n.Magnitude() < linearTolerance || n.Dot(gp_Vec(axis)) * sign < 0.05 * n.Magnitude()) {
+            if (!normalAt(u0 + (u1 - u0) * i / 16, v0 + (v1 - v0) * j / 16, normal)
+                || normal.Dot(axis) * sign < 0.05) {
                 refuse("a free-form face that turns along its hole's axis");
             }
         }
@@ -10541,10 +10548,33 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
             GeomAPI_ProjectPointOnSurf projection(centres[i], surface);
             for (int k = 1; k <= projection.NbPoints(); ++k) {
                 const double away = projection.Distance(k);
+                // Any point of the surface: closer than d cuts the ball
                 if (away < d - tolerance) {
                     refuse("a chamfer's ball cuts its free-form face elsewhere");
                 }
-                if (away < 2 * d && projection.Point(k).Distance(conePoints[i]) > d) {
+                if (away >= 2 * d || projection.Point(k).Distance(conePoints[i]) <= d) {
+                    continue;
+                }
+                // A second stretch is a second foot: the centre on the surface's normal there.
+                // The projection also returns extrema bounded by the surface's parameter range
+                // (a surface of revolution's seam, u = 0), which are no foot (ops#1216, the
+                // guard's dome)
+                double pu = 0.0;
+                double pv = 0.0;
+                projection.Parameters(k, pu, pv);
+                gp_Pnt q;
+                gp_Vec qu;
+                gp_Vec qv;
+                surface->D1(pu, pv, q, qu, qv);
+                const gp_Vec r(q, centres[i]);
+                double slip = 0.0;
+                if (qu.Magnitude() > linearTolerance) {
+                    slip = std::max(slip, std::abs(r.Dot(qu)) / qu.Magnitude());
+                }
+                if (qv.Magnitude() > linearTolerance) {
+                    slip = std::max(slip, std::abs(r.Dot(qv)) / qv.Magnitude());
+                }
+                if (slip <= 1e-4 * away + tolerance) {
                     refuse("a chamfer's ball near a second stretch of its free-form face");
                 }
             }
