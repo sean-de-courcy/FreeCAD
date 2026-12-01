@@ -988,9 +988,9 @@ def _tube_at(group, bend, centre, direction, radius):
 
 def _inner_length(tube, centre, direction, info, r):
     """How far the tube's wall runs from the bend (its end circle at centre, leaving along direction) along its
-    inner line, the generatrix on the bend's axis side: the farthest point of the tube face's section by the
-    plane through the tube's axis and that line. None when the tube has no wall on that line (or the bend's
-    axis meets the tube's)."""
+    inner line, the generatrix on the bend's axis side: (the farthest point of the tube face's section by the
+    plane through the tube's axis and that line, whether that section runs unbroken from the bend to there).
+    None when the tube has no wall on that line (or the bend's axis meets the tube's)."""
     scale = max(1.0, r)
     w = info["foot"] - centre
     w = w - direction * w.dot(direction)
@@ -1014,8 +1014,16 @@ def _inner_length(tube, centre, direction, info, r):
     if not spans:
         return None
     # the farthest wall on the line: a window across it is no end (review pr1223otw-r4 T1); a notch into the
-    # end gives its floor
-    return max(b for _, b in spans)
+    # end gives its floor. Whether the wall runs unbroken from the bend to there: a clip is made only then
+    # (r5: a clip on a leg with a window across its inner line left slivers at the window's edge)
+    far = max(b for _, b in spans)
+    reach, grown = 0.0, True
+    while grown:
+        grown = False
+        for a, b in spans:
+            if a <= reach + 1e-6 * scale and b > reach + 1e-9 * scale:
+                reach, grown = b, True
+    return far, far - reach <= 1e-6 * scale
 
 
 def _leg_end_plan(group, infos, t1, t2):
@@ -1056,7 +1064,8 @@ def _leg_end_plan(group, infos, t1, t2):
                 # two walls meet at the mitre and the lip stands): exact, blind to openings and side lines
                 # elsewhere, and a slanted or stepped end is judged at that side (reviews pr1223otw-r1 R1, r2 R4
                 # and R5, r3's slanted-end windows and D3-D5)
-                length = _inner_length(tube, centre, direction, info, r)
+                inner_line = _inner_length(tube, centre, direction, info, r)
+                length, unbroken = inner_line if inner_line is not None else (None, True)
                 if length is None:
                     # no wall on the inner line (another tube's bore takes it, as past 90 degrees at R = r): the
                     # end is the free edges' farthest plane normal to the tube, else (a slanted end) the nearest
@@ -1077,7 +1086,8 @@ def _leg_end_plan(group, infos, t1, t2):
                     if max(al) - min(al) <= tol and abs(min(al) - length) <= tol:
                         rims.append((e, pts))
                 points = [q for _, pts in rims for q in pts]
-                whole = bool(rims) and abs(sum(e.Length for e, _ in rims) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r)
+                whole = (unbroken and bool(rims)
+                         and abs(sum(e.Length for e, _ in rims) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r))
             else:
                 length, far, points, whole = 0.0, 0.0, [], False
             if angle >= 180.0 - 1e-9:

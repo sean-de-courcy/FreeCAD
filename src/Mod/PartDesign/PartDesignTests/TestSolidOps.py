@@ -1631,6 +1631,15 @@ class TestThickenLegEnd(unittest.TestCase):
             self.assertEqual(len(tool.Solids), 1, what)
             self.assertLess(self.past(tool, end), 1e-6, what)
 
+    def testClipNeedsAnUnbrokenInnerLine(self):
+        # review pr1223otw-r5: leg 0.45 at 45 degrees (past the mitre 0.31, short of the wall's reach 0.53: a clip is
+        # due) with a window 0.3..0.43 across its inner line: the clip left plane slivers at the window's edge
+        # that took the end cap's references; refused (no row; integration can't build the leg)
+        box, _ = self.block(45, 0.45, window=(0.3, 0.43), across=True)
+        with self.assertRaises(S.SolidOpsError) as caught:
+            S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+        self.assertIn("not a plain end", str(caught.exception))
+
     def testSlantedEndIsJudgedOnItsInnerLine(self):
         # review pr1223otw-r2 R5 and r3: a leg ending on a slanted plane is judged on its inner line, where the
         # walls meet: leg 0.6 at slant 0.1 has its inner line 0.2 long, short of the mitre 0.31 at 45 degrees:
