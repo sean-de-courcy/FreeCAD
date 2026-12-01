@@ -4,7 +4,10 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include <TopoDS_Vertex.hxx>
 
 #include <Mod/Part/PartGlobal.h>
 
@@ -268,5 +271,74 @@ PartExport SliverHeal healSliverCorners(
  * environment says otherwise: FREECAD_CH_HEAL_SLIVER_CORNERS "1" or "on", "0" or "off". Read at
  * each Boolean. */
 PartExport bool healSliverCornersEnabled();
+
+/// The largest leg of a corner triangle a fuse may leave that is removed: Onshape removes the
+/// triangle at legs up to 2.5e-5 mm and keeps it from 3e-5 mm (RB185, ops#1223 E1)
+constexpr double spotFaceSize = 2.5e-5;
+
+/// What removeSpotFaces() did
+struct SpotFaces
+{
+    int removed = 0;      ///< spot faces removed
+    int kept = 0;         ///< tiny faces read and left as they were
+    bool undone = false;  ///< a removal failed its check and was put back
+    /// Each input's vertex a spot was merged into, and the new vertex that stands in for it: the
+    /// same point, with the tolerance that reaches the merged edges' ends. withSpotCorners() puts
+    /// them in once the result is named; the input keeps its own
+    std::vector<std::pair<TopoDS_Vertex, TopoDS_Vertex>> corners;
+};
+
+/** Removes the corner triangles a fuse leaves where its inputs miss each other by a hair
+ * (FreeCAD-CH, ops#1223 E1; notes/fuzzy-fuse-e1-1223.md): Onshape gives one vertex there.
+ *
+ * A face of the result is removed when it is a plane triangle (one wire of three edges, three
+ * vertices, no seam or degenerated edge, each edge between it and a different face), new (its
+ * TShape is in no input), with at most one vertex of an input, and small: with an old vertex,
+ * the two edges at it at most spotFaceSize and the third at most spotFaceSize * sqrt(2); with
+ * none, every edge at most spotFaceSize. A tiny face that shares a vertex with another is kept.
+ *
+ * In place, on the result's new sub-shapes only, so the maker's history still names what stays:
+ * the face leaves its shell, its edges leave the neighbours' wires, and the two other vertices
+ * are replaced by the kept one (the old vertex, unmoved, else the corner across the longest
+ * edge) in every other edge. No edge's tolerance changes: the kept vertex's covers the edges'
+ * ends, as OCCT's booleans need. A new kept vertex grows in place; an input's is left as it is,
+ * and SpotFaces::corners names the new vertex that takes its place (withSpotCorners(), after
+ * naming). A spot is kept when another vertex lies within that tolerance. Kept only if the
+ * touched faces, with the grown vertex, check (KernelBudget::checkValid(), or \a check for
+ * tests) and each one's area moves by at most spotFaceSize times its perimeter; else that spot
+ * is put back as it was.
+ *
+ * With an entry in SpotFaces::corners, \a result is whole only once withSpotCorners() has
+ * put the stand-in in: until then the input's vertex doesn't reach the merged edges' ends.
+ *
+ * @param result The fuse maker's result, changed in place
+ * @param inputs The fuse's inputs
+ * @param logOnly Only log what would be removed
+ * @param check Stands in for the validity check of the touched faces (tests)
+ */
+PartExport SpotFaces removeSpotFaces(
+    const TopoDS_Shape& result,
+    const std::vector<TopoShape>& inputs,
+    bool logOnly = false,
+    const std::function<bool(const TopoDS_Shape&)>& check = {}
+);
+
+/** The shape with each input's vertex in \a spots.corners replaced by its stand-in. The rebuilt
+ * sub-shapes keep their order, so a TopoShape keeps its element map (setShape(shape, false)).
+ * The shape itself when there is none. */
+PartExport TopoDS_Shape withSpotCorners(const TopoDS_Shape& shape, const SpotFaces& spots);
+
+enum class SpotFaceMode
+{
+    Off,
+    Remove,
+    LogOnly,
+};
+
+/** Whether fuses remove their spot faces: on by default. The parameter
+ * "User parameter:BaseApp/Preferences/Mod/Part/Boolean", "RemoveSpotFaces", unless the
+ * environment says otherwise: FREECAD_CH_REMOVE_SPOT_FACES "1" or "on", "0" or "off", "log".
+ * Read at each fuse. */
+PartExport SpotFaceMode spotFacesMode();
 
 }  // namespace Part

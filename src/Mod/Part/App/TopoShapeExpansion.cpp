@@ -15843,7 +15843,21 @@ TopoShape& TopoShape::makeElementBoolean(
         // on its new sub-shapes: the maker's history still names the same shapes
         healSliverCorners(mk->Shape(), fixedInputs);
     }
+    SpotFaces spots;
+    if (buildShell && strcmp(maker, Part::OpCodes::Fuse) == 0) {
+        // The corner triangles a fuse leaves where its inputs miss by a hair (ops#1223 E1): one
+        // vertex, as in Onshape. In place, on new sub-shapes, as above
+        const SpotFaceMode spotMode = spotFacesMode();
+        if (spotMode != SpotFaceMode::Off) {
+            spots = removeSpotFaces(mk->Shape(), fixedInputs, spotMode == SpotFaceMode::LogOnly);
+        }
+    }
     makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    if (!spots.corners.empty()) {
+        // An input's vertex a spot went into: a new one, the same point with the reach the
+        // merged edges need, takes its place; the input keeps its own. Same order, same names
+        setShape(withSpotCorners(getShape(), spots), false);
+    }
 
     if (buildShell) {
         makeElementShell(true, nullptr, elementMapPolicy);
