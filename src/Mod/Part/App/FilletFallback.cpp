@@ -9052,18 +9052,22 @@ double ballSideAngle(const EdgeData& data, const gp_Pnt& point)
  */
 /// The narrowest or the widest ball-side angle along a closed edge with no closed form for it (the
 /// cylinder-cone kind): sampled, then refined by golden section about the best sample
-double angleExtremum(const EdgeData& data, bool widest)
+double angleExtremum(const EdgeData& data, bool widest, gp_Pnt* at = nullptr)
 {
     BRepAdaptor_Curve curve(data.edge);
     const double span = data.last - data.first;
-    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
-    auto value = [&](double u) {
+    auto wrap = [&](double u) {
         if (u < data.first) {
             u += span;
         }
         else if (u > data.last) {
             u -= span;
         }
+        return u;
+    };
+    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
+    auto value = [&](double u) {
+        u = wrap(u);
         const double angle = ballSideAngle(data, curve.Value(u));
         return widest ? angle : -angle;
     };
@@ -9102,16 +9106,22 @@ double angleExtremum(const EdgeData& data, bool widest)
         }
     }
     const double v = std::max(bestValue, std::max(fa, fb));
+    if (at) {
+        // The extremum's station on the edge
+        *at = curve.Value(wrap(v == bestValue ? best : (v == fa ? a : b)));
+    }
     return widest ? v : -v;
 }
 
-double referenceAngle(const Context& ctx, const EdgeData& data)
+/// The reference angle of a varying edge, and (`at`, for the kinds whose angle has no closed form)
+/// its station on the edge
+double referenceAngle(const Context& ctx, const EdgeData& data, gp_Pnt* at = nullptr)
 {
     switch (ctx.request.widthAt) {
         case WidthAt::narrowest:
-            return data.numericAngle() ? angleExtremum(data, false) : pi / 2 - data.tilt;
+            return data.numericAngle() ? angleExtremum(data, false, at) : pi / 2 - data.tilt;
         case WidthAt::widest:
-            return data.numericAngle() ? angleExtremum(data, true) : pi / 2 + data.tilt;
+            return data.numericAngle() ? angleExtremum(data, true, at) : pi / 2 + data.tilt;
         case WidthAt::atPoint:
             break;
     }
@@ -9182,6 +9192,9 @@ double referenceAngle(const Context& ctx, const EdgeData& data)
             refuse("Chamfer: the reference point for edge " + std::to_string(index)
                    + " is nearer another picked edge; set WidthPoints again");
         }
+    }
+    if (at) {
+        *at = foot;
     }
     return ballSideAngle(data, foot);
 }
@@ -10389,15 +10402,12 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                              > 0
         ? 1.0
         : -1.0;
-    const double angle = referenceAngle(ctx, data);
+    gp_Pnt referenceAt = vertex;
+    const double angle = referenceAngle(ctx, data, &referenceAt);
     if (angle <= 1e-3 || angle >= pi - 1e-3) {
         refuse("a chamfer's reference angle near 0 or 180 deg");
     }
-    const double d = width * std::tan(angle / 2);
-    const double ballRadius = radius + sCylinder * d;
-    if (ballRadius <= linearTolerance) {
-        refuse("a chamfer's ball as large as the cylinder it rolls in");
-    }
+    double d = width * std::tan(angle / 2);
     // The point on the ruling at angle phi and radius r whose distance from the cone is target,
     // by Newton along the ruling from height z
     auto onRuling = [&](double phi, double r, double target, double z, Foot& surfaceFoot) {
@@ -10426,11 +10436,72 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                 return z;
             }
         }
-        refuse("a chamfer's ball centre on a cone could not be found");
+        refuse(freeForm ? "a chamfer's ball centre on its free-form face could not be found"
+                        : "a chamfer's ball centre on a cone could not be found");
         return z;
     };
     const int count = 128;
     const double span = 2 * pi / count;
+    if (freeForm) {
+        // ops#1216 (RB221, review r1 F1): Onshape sizes the ball so that its leg is w at the
+        // reference station. w tan(a / 2) is that leg only where the face is flat across the rim
+        // (on a revolved dome it is 1.5 % off), so d is solved for the wall leg |E - W| = w there,
+        // the feet tracked from the edge's vertex round to the station
+        gp_Vec toReference(origin, referenceAt);
+        double phiReference = std::atan2(toReference.Dot(gp_Vec(y0)), toReference.Dot(gp_Vec(x0)));
+        if (phiReference < 0) {
+            phiReference += 2 * pi;
+        }
+        const double vertexHeight = gp_Vec(origin, vertex).Dot(gp_Vec(axis));
+        const int steps = std::max(1, static_cast<int>(std::ceil(phiReference / span)));
+        auto wallLeg = [&](double trial) {
+            const double r = radius + sCylinder * trial;
+            if (trial <= 0 || r <= linearTolerance) {
+                refuse("a chamfer's ball as large as the cylinder it rolls in");
+            }
+            double zEdge = vertexHeight;
+            double zCentre = vertexHeight;
+            Foot edgeFoot = vertexFoot;
+            Foot centreFoot = vertexFoot;
+            for (int k = 0; k <= steps; ++k) {
+                const double phi = phiReference * k / steps;
+                zEdge = onRuling(phi, radius, 0.0, zEdge, edgeFoot);
+                zCentre = onRuling(phi, r, sCone * trial, zCentre, centreFoot);
+            }
+            return std::abs(zCentre - zEdge) - width;
+        };
+        // Secant from w tan(a / 2): the leg grows with d, nearly in proportion
+        double d0 = d;
+        double g0 = wallLeg(d0);
+        double d1 = d0 * (1 - g0 / width);
+        bool solved = false;
+        for (int k = 0; k < 40; ++k) {
+            const double g1 = wallLeg(d1);
+            if (std::abs(g1) < 1e-12 * scale) {
+                solved = true;
+                break;
+            }
+            if (g1 == g0) {
+                break;
+            }
+            const double next = d1 - g1 * (d1 - d0) / (g1 - g0);
+            d0 = d1;
+            g0 = g1;
+            d1 = std::clamp(next, d1 / 2, d1 * 2);
+            if (std::abs(d1 - d0) < 1e-13 * scale) {
+                solved = std::abs(wallLeg(d1)) < 1e-9 * scale;
+                break;
+            }
+        }
+        if (!solved) {
+            refuse("a chamfer's ball whose leg is its width could not be found");
+        }
+        d = d1;
+    }
+    const double ballRadius = radius + sCylinder * d;
+    if (ballRadius <= linearTolerance) {
+        refuse("a chamfer's ball as large as the cylinder it rolls in");
+    }
     // E, W, L and the centre at each station
     std::vector<gp_Pnt> edgePoints;
     std::vector<gp_Pnt> wallPoints;
@@ -10457,7 +10528,8 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         l = gp_Pnt(c.XYZ() - centreNormal.XYZ() * (sCone * d));
         if (std::abs(offCone(l, lFoot)) > 1e-7 * std::max(1.0, radius)
             || coneNormal(l, lFoot).Angle(centreNormal) > 1e-7) {
-            refuse("a chamfer's ball offset past its cone's apex");
+            refuse(freeForm ? "a chamfer's ball has no single foot on its free-form face"
+                            : "a chamfer's ball offset past its cone's apex");
         }
     };
     {
