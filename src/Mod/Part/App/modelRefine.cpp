@@ -1544,6 +1544,42 @@ double boundarySlack(const TopoDS_Face& face, const TopTools_IndexedMapOfShape* 
     return slack;
 }
 
+// Each edge of the face whose curve on the face lies off its 3D curve by more than its tolerance
+// gets that gap as its tolerance (its vertices at least as much), by boundarySlack()'s measure.
+// Tolerances only grow; an unreadable gap is left for coversGroup() to refuse
+void raiseToGaps(const TopoDS_Face& face)
+{
+    TopLoc_Location where;
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, where);
+    if (surface.IsNull()) {
+        return;
+    }
+    BRep_Builder builder;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        TopLoc_Location location;
+        double first = 0.0, last = 0.0;
+        const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, location, first, last);
+        double first2d = 0.0, last2d = 0.0;
+        const Handle(Geom2d_Curve) curve2d = BRep_Tool::CurveOnSurface(edge, face, first2d, last2d);
+        if (curve.IsNull() || curve2d.IsNull()) {
+            continue;
+        }
+        const double gap
+            = curveOnSurfaceGap(curve, location, first, last, curve2d, surface, where, first2d, last2d);
+        if (gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
+            continue;
+        }
+        builder.UpdateEdge(edge, gap);
+        for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
+            builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
+        }
+    }
+}
+
 // The merged face covers the group: the same area, within 1e-7 of it plus the slack of the
 // group's boundary edges on their own faces and on the merged face (ops#1044). Exact edges add
 // nothing. The slack is capped at 1e-4 of the area, so a face built on the complement of a
@@ -1793,13 +1829,22 @@ bool withinPeriods(const TopoDS_Face& face, Revolved kind)
     return u1 - u0 <= period && (kind != Revolved::Torus || v1 - v0 <= period);
 }
 
-TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+// `surface`: the surface to build on, or null for a copy of the first face's
+TopoDS_Face buildRevolvedFaceOn(
+    Revolved kind,
+    const FaceVectorType& faces,
+    const std::vector<EdgeVectorType>& boundaries,
+    const Handle(Geom_ElementarySurface) & surface
+)
 {
-    Handle(Geom_ElementarySurface) basis = elementarySurface(faces.at(0));
+    Handle(Geom_ElementarySurface) basis = surface;
     if (basis.IsNull()) {
-        return {};
+        basis = elementarySurface(faces.at(0));
+        if (basis.IsNull()) {
+            return {};
+        }
+        basis = copyOfSurface(basis);
     }
-    basis = copyOfSurface(basis);
 
     // The group's boundary without its degenerated edges (a cone's apex, a sphere's poles)
     std::vector<EdgeVectorType> kept;
@@ -1966,6 +2011,13 @@ TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const 
                 }
             }
             TopoDS_Face built = fixFace(maker.Face());
+            if (!built.IsNull() && !surface.IsNull()) {
+                // on a surface of its own (reframedSphereFace()) every pcurve is a new projection,
+                // off its circle by more than the edge's tolerance (1.5e-6 against 1e-7 on a
+                // fillet corner's octant): each edge's tolerance is raised to its measured gap, so
+                // coversGroup() reads the true slack; the caller refuses growth past growthAllowed()
+                raiseToGaps(built);
+            }
             if (built.IsNull() || !withinPeriods(built, kind)
                 || !BRepCheck_Analyzer(built).IsValid() || !coversGroup(faces, built)) {
                 return {};
@@ -2018,6 +2070,96 @@ TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const 
     }
     if (!coversGroup(faces, face)) {
         return {};
+    }
+    return face;
+}
+
+// A sphere patch in pieces whose frame puts a pole on its boundary or its seam across it (ops#1223,
+// class R): a fillet's corner sphere revolved about an axis through a corner of the patch, in two
+// faces split along a quarter circle (Runner Clamp #10: three such corners, where Onshape has one
+// face each). On the first face's frame the group is refused (a boundary running into a pole, a
+// pole of another face's frame, a wire round the axis). A patch lying within 80 degrees of the
+// direction w from the centre to the group's centre of mass is built instead on the same sphere
+// framed with its axis square to w and its seam opposite w, as FilletFallback's cornerTool frames
+// a corner, so neither pole nor seam touches it; the degenerated edges at the old poles are
+// dropped from its boundary. Hemispheres and larger stay refused, and every check of the normal
+// path applies; a face whose fix raised a tolerance of the group's past growthAllowed() is refused
+TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+{
+    auto sphere = Handle(Geom_SphericalSurface)::DownCast(elementarySurface(faces.at(0)));
+    if (sphere.IsNull()) {
+        return {};
+    }
+    GProp_GProps group;
+    for (const auto& f : faces) {
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(f, props);
+        group.Add(props);
+    }
+    const gp_Pnt centre = sphere->Location();
+    if (group.Mass() <= 0.0) {
+        return {};
+    }
+    const gp_Vec toMass(centre, group.CentreOfMass());
+    if (toMass.Magnitude() < 1e-3 * sphere->Radius()) {
+        return {};
+    }
+    const gp_Dir w(toMass);
+    const double limit = std::cos(80.0 * std::numbers::pi / 180.0);
+    std::vector<EdgeVectorType> kept;
+    for (const auto& boundary : boundaries) {
+        EdgeVectorType edges;
+        for (const auto& edge : boundary) {
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            BRepAdaptor_Curve curve(edge);
+            const double first = curve.FirstParameter();
+            const double last = curve.LastParameter();
+            constexpr int samples = 8;
+            for (int i = 0; i <= samples; ++i) {
+                const gp_Vec d(centre, curve.Value(first + i * (last - first) / samples));
+                if (d.Magnitude() < Precision::Confusion()
+                    || d.Normalized().Dot(gp_Vec(w)) < limit) {
+                    return {};
+                }
+            }
+            edges.push_back(edge);
+        }
+        if (!edges.empty()) {
+            kept.push_back(edges);
+        }
+    }
+    if (kept.empty()) {
+        return {};
+    }
+    const gp_Dir axis = w.IsParallel(gp::DZ(), 0.1) ? gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DX())))
+                                                     : gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DZ())));
+    Handle(Geom_SphericalSurface) framed
+        = new Geom_SphericalSurface(gp_Ax3(centre, axis, w.Reversed()), sphere->Radius());
+
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (const auto& f : faces) {
+        builder.Add(compound, f);
+    }
+    const Tolerances before(compound);
+    TopoDS_Face face = buildRevolvedFaceOn(Revolved::Sphere, faces, kept, framed);
+    if (!face.IsNull() && before.grew()) {
+        face.Nullify();
+    }
+    if (face.IsNull()) {
+        before.putBack();
+    }
+    return face;
+}
+
+TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+{
+    TopoDS_Face face = buildRevolvedFaceOn(kind, faces, boundaries, {});
+    if (face.IsNull() && kind == Revolved::Sphere) {
+        face = reframedSphereFace(faces, boundaries);
     }
     return face;
 }
