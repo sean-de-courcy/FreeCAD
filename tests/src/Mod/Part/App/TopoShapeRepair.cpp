@@ -2154,6 +2154,59 @@ TEST_F(SliverMergeTest, theJointKeepsTheKeptEdgesName)
     EXPECT_EQ(nameAt(merged), before);
 }
 
+TEST_F(SliverMergeTest, aRemovedOldSideKeepsItsSiblingsNames)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // RB111 at d 0.005: the Boolean splits the disc's bottom circle at the two crossings (and its
+    // seam). The cap's arc goes; every other piece keeps the name it has without the merge, and the
+    // arc's name is nowhere in the merged shape (review fx1082 r1, F1)
+    const auto model = capModel(0.005);
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    // Pieces of the circle r 5 at z 10, by their middle point
+    auto pieces = [](const Part::TopoShape& shape) {
+        std::vector<std::pair<gp_Pnt, std::string>> found;
+        const int count = static_cast<int>(shape.countSubShapes(TopAbs_EDGE));
+        for (int i = 1; i <= count; ++i) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(shape.getSubShape(TopAbs_EDGE, i)));
+            if (curve.GetType() != GeomAbs_Circle || std::abs(curve.Circle().Radius() - 5) > 1e-6
+                || std::abs(curve.Circle().Location().Z() - 10) > 1e-6) {
+                continue;
+            }
+            const auto mapped = shape.getMappedName(Data::IndexedName::fromConst("Edge", i));
+            found.emplace_back(
+                curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2),
+                mapped ? mapped.toString() : std::string("(none)")
+            );
+        }
+        return found;
+    };
+    const auto before = pieces(off);
+    const auto after = pieces(merged);
+    ASSERT_GE(before.size(), 3U);
+    EXPECT_EQ(after.size(), before.size() - 1);
+    std::string arc;
+    for (const auto& [point, name] : before) {
+        const auto same = std::find_if(after.begin(), after.end(), [&](const auto& piece) {
+            return piece.first.Distance(point) < 1e-6;
+        });
+        if (same == after.end()) {
+            arc = name;
+            continue;
+        }
+        EXPECT_EQ(same->second, name);
+    }
+    ASSERT_FALSE(arc.empty());
+    const int edges = static_cast<int>(merged.countSubShapes(TopAbs_EDGE));
+    for (int i = 1; i <= edges; ++i) {
+        const auto mapped = merged.getMappedName(Data::IndexedName::fromConst("Edge", i));
+        EXPECT_NE(mapped ? mapped.toString() : std::string(), arc) << "Edge" << i;
+    }
+}
+
 TEST_F(SliverMergeTest, aCapBesideAShortWallIsLeftAlone)
 {
     if (environmentDecides()) {

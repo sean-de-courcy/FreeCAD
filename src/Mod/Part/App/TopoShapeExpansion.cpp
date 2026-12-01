@@ -15729,52 +15729,30 @@ bool TopoShape::fixSolidOrientation()
 
 namespace
 {
-/** The Boolean maker's history followed by the sliver merge's (ops#1082): an image the merge
- * replaced is what replaced it, one it removed is gone, the rest are the maker's own. A sub-shape
- * the Boolean passed through unchanged and the merge replaced is modified into its replacement */
-struct MapperSliverMerge: MapperMaker
+/** The sliver merge's history (ops#1082), from the Boolean's result as it is with the merge off
+ * to the merged shape: a sub-shape the merge replaced is modified into what replaced it, one it
+ * removed is gone, and the rest pass unchanged (mapSubElement copies their names). A one-to-one
+ * replacement takes its source's names as they are, so the merged shape's elements keep the names
+ * they have with the merge off, ordinals included: removing the old side never renames the other
+ * pieces of its input edge (review fx1082 r1, F1) */
+struct MapperSliverMerge: TopoShape::Mapper
 {
     const TopTools_DataMapOfShapeListOfShape& images;
-    MapperSliverMerge(BRepBuilderAPI_MakeShape& maker, const TopTools_DataMapOfShapeListOfShape& images)
-        : MapperMaker(maker)
-        , images(images)
+    explicit MapperSliverMerge(const TopTools_DataMapOfShapeListOfShape& images)
+        : images(images)
     {}
-
-    const std::vector<TopoDS_Shape>& through(const std::vector<TopoDS_Shape>& made) const
-    {
-        _res.clear();
-        for (const TopoDS_Shape& shape : made) {
-            if (const TopTools_ListOfShape* now = images.Seek(shape)) {
-                for (const TopoDS_Shape& image : *now) {
-                    _res.push_back(image);
-                }
-            }
-            else {
-                _res.push_back(shape);
-            }
-        }
-        return _res;
-    }
 
     const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
     {
-        std::vector<TopoDS_Shape> made = MapperMaker::modified(s);
-        if (made.empty()) {
-            _res.clear();
-            if (const TopTools_ListOfShape* now = images.Seek(s)) {
-                for (const TopoDS_Shape& image : *now) {
+        _res.clear();
+        if (const TopTools_ListOfShape* now = images.Seek(s)) {
+            for (const TopoDS_Shape& image : *now) {
+                if (!image.IsSame(s)) {
                     _res.push_back(image);
                 }
             }
-            return _res;
         }
-        return through(made);
-    }
-
-    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override
-    {
-        std::vector<TopoDS_Shape> made = MapperMaker::generated(s);
-        return through(made);
+        return _res;
     }
 };
 }  // namespace
@@ -16120,10 +16098,14 @@ TopoShape& TopoShape::makeElementBoolean(
         sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
     }
     if (!sliverMerged.shape.IsNull()) {
+        // Named as with the merge off, then carried through the merge: every element the merge
+        // leaves or replaces one to one keeps that name (review fx1082 r1, F1)
+        TopoShape unmerged(Tag, Hasher);
+        unmerged.makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
         makeShapeWithElementMap(
             sliverMerged.shape,
-            MapperSliverMerge(*mk, sliverMerged.images),
-            fixedInputs,
+            MapperSliverMerge(sliverMerged.images),
+            {unmerged},
             op,
             elementMapPolicy
         );
