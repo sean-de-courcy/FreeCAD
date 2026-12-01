@@ -1124,16 +1124,21 @@ def _merge_end_plane(piece, point, direction, r_out):
     many in silence)."""
     F = piece.Faces
 
-    def in_p(f):
+    def in_p(f, tol=1e-7):
         pts = [v.Point for v in f.Vertexes] + [q for e in f.Edges if not e.Degenerated for q in e.discretize(8)]
         try:
             u0, u1, v0, v1 = f.ParameterRange
             pts.append(f.valueAt(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
         except Exception:
             pass
-        return all(abs((q - point).dot(direction)) <= 1e-7 and (q - point).Length <= r_out + 1e-6 for q in pts)
+        return all(abs((q - point).dot(direction)) <= tol and (q - point).Length <= r_out + 1e-6 for q in pts)
 
     group = [k for k, f in enumerate(F) if in_p(f)]
+    loose = [k for k, f in enumerate(F) if in_p(f, 1e-4 * max(1.0, r_out))]
+    if loose != group:
+        # a face nearly in P that the exact test misses would stay a face too many in silence (review
+        # pr1223otw-r1, I-S1)
+        raise SolidOpsError("Thicken failed: a tube's end cap could not be made one face after the cut")
     if len(group) < 2:
         return piece
     edges = []
