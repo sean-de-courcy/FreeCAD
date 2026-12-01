@@ -77,6 +77,7 @@
 #include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_Line.hxx>
 #include <Geom_ElementarySurface.hxx>
+#include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Line.hxx>
 #include <Geom_ToroidalSurface.hxx>
@@ -27183,6 +27184,53 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
     return false;
 }
 
+bool angleRange(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    double& lowest,
+    double& highest
+)
+{
+    lowest = 2 * pi;
+    highest = -1.0;
+    try {
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        for (const auto& shape : edges) {
+            if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
+                || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
+                continue;
+            }
+            const auto& faces = edgeFaces.FindFromKey(shape);
+            if (faces.Extent() != 2) {
+                continue;
+            }
+            EdgeData data;
+            data.faces[0] = TopoDS::Face(faces.First());
+            data.faces[1] = TopoDS::Face(faces.Last());
+            BRepAdaptor_Curve curve(TopoDS::Edge(shape));
+            const int stations = 9;  // anglesVary()'s
+            for (int k = 0; k < stations; ++k) {
+                double u = curve.FirstParameter()
+                    + (curve.LastParameter() - curve.FirstParameter()) * (k + 0.5) / stations;
+                double angle = ballSideAngle(data, curve.Value(u));
+                lowest = std::min(lowest, angle);
+                highest = std::max(highest, angle);
+            }
+        }
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    catch (const Base::Exception&) {
+        return false;
+    }
+    catch (const Refusal&) {
+        return false;
+    }
+    return highest >= 0.0;
+}
+
 namespace
 {
 /// The analysed edges of a chamfer variesAlongLoneEdge() takes, or none where it doesn't
@@ -28181,6 +28229,764 @@ std::optional<gp_Pnt> materialIn(const TopoDS_Shape& result, const TopoDS_Shape&
         }
     }
     return std::nullopt;
+}
+
+namespace
+{
+/// Not this construction's case: the caller goes on as before
+struct NotRimOverRound
+{
+    std::string reason;
+};
+
+[[noreturn]] void notRimOverRound(const std::string& reason)
+{
+    throw NotRimOverRound {reason};
+}
+
+/** The geometry of a hole's rim over a round (ops#1051 class C; notes/class-c-chamfer-round-1051.md
+ * 8.2): the hole wall, a cylinder whose axis is the plane's normal; the plane; the round, a convex
+ * cylinder along the plane or a convex torus about the plane's normal, tangent to the plane.
+ * Heights are along the plane's outward normal from the plane, angles about the hole's axis.
+ */
+struct RimGeometry
+{
+    gp_Pnt origin;  // the hole's axis on the plane
+    gp_Dir n;
+    gp_Dir x;
+    gp_Dir y;
+    double rh = 0.0;
+    double R = 0.0;
+    bool torus = false;
+    gp_Pnt centre;  // the cylinder round's axis point, or the torus's centre
+    gp_Dir along;   // the cylinder round's axis
+    gp_Dir across;  // the cylinder round's horizontal direction towards its free side
+    double major = 0.0;
+
+    gp_Pnt at(double th, double radius, double height) const
+    {
+        return origin.Translated(
+            gp_Vec(x) * (radius * std::cos(th)) + gp_Vec(y) * (radius * std::sin(th))
+            + gp_Vec(n) * height
+        );
+    }
+    gp_Vec horizontal(const gp_Vec& v) const
+    {
+        return v - gp_Vec(n) * v.Dot(gp_Vec(n));
+    }
+    /// How far past the round's tangent line with the plane, towards its free side
+    double q(const gp_Pnt& p) const
+    {
+        const gp_Vec v(centre, p);
+        if (!torus) {
+            return v.Dot(gp_Vec(across));
+        }
+        return horizontal(v).Magnitude() - major;
+    }
+    /// The centre of the round's section through a point
+    gp_Pnt sectionCentre(const gp_Pnt& p) const
+    {
+        const gp_Vec v(centre, p);
+        if (!torus) {
+            return centre.Translated(gp_Vec(along) * v.Dot(gp_Vec(along)));
+        }
+        gp_Vec h = horizontal(v);
+        if (h.Magnitude() < Precision::Confusion()) {
+            notRimOverRound("a point on the torus round's axis");
+        }
+        return centre.Translated(h.Normalized() * major);
+    }
+};
+
+/// The two angles where f changes sign over the turn, f > 0 between first and second (second >
+/// first); false unless there are exactly two
+bool signChanges(const std::function<double(double)>& f, double& first, double& second)
+{
+    const int samples = 1440;
+    const double turn = 2 * pi;
+    std::vector<double> up;
+    std::vector<double> down;
+    double previous = f(0.0);
+    for (int k = 1; k <= samples; ++k) {
+        const double th = turn * k / samples;
+        const double value = f(th);
+        if ((previous <= 0.0) != (value <= 0.0)) {
+            double lo = turn * (k - 1) / samples;
+            double hi = th;
+            const bool rising = value > 0.0;
+            for (int i = 0; i < 80; ++i) {
+                const double mid = (lo + hi) / 2;
+                if ((f(mid) > 0.0) == rising) {
+                    hi = mid;
+                }
+                else {
+                    lo = mid;
+                }
+            }
+            (rising ? up : down).push_back((lo + hi) / 2);
+        }
+        previous = value;
+    }
+    if (up.size() != 1 || down.size() != 1) {
+        return false;
+    }
+    first = up.front();
+    second = down.front();
+    if (second <= first) {
+        second += turn;
+    }
+    return true;
+}
+
+bool pointOnFaces(const std::vector<TopoDS_Face>& faces, const gp_Pnt& point)
+{
+    for (const auto& face : faces) {
+        BRepClass_FaceClassifier classifier(face, point, 1e-6);
+        if (classifier.State() == TopAbs_IN || classifier.State() == TopAbs_ON) {
+            return true;
+        }
+    }
+    return false;
+}
+
+TopoDS_Shape constructRimOverRound(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& contour,
+    const std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>>& listed,
+    double size1,
+    double size2,
+    ShapeMapper& mapper
+)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    // The faces: every contour edge between the hole wall and the plane or the round
+    std::vector<TopoDS_Face> walls;
+    std::vector<TopoDS_Face> planes;
+    std::vector<TopoDS_Face> rounds;
+    auto addFace = [](std::vector<TopoDS_Face>& list, const TopoDS_Face& face) {
+        if (std::none_of(list.begin(), list.end(), [&](const TopoDS_Face& f) {
+                return f.IsSame(face);
+            })) {
+            list.push_back(face);
+        }
+    };
+    std::optional<gp_Cylinder> wall;
+    std::optional<gp_Pln> plane;
+    for (const auto& shape : contour) {
+        if (!edgeFaces.Contains(shape) || edgeFaces.FindFromKey(shape).Extent() != 2) {
+            notRimOverRound("a contour edge without two faces");
+        }
+        const auto& faces = edgeFaces.FindFromKey(shape);
+        TopoDS_Face pair[2] = {TopoDS::Face(faces.First()), TopoDS::Face(faces.Last())};
+        int wallSide = -1;
+        for (int i = 0; i < 2; ++i) {
+            BRepAdaptor_Surface surface(pair[i]);
+            if (surface.GetType() != GeomAbs_Cylinder) {
+                continue;
+            }
+            const gp_Cylinder c = surface.Cylinder();
+            if (!wall) {
+                // The wall is the cylinder on every edge: try it on the next edge's faces too
+                bool everywhere = true;
+                for (const auto& other : contour) {
+                    if (!edgeFaces.Contains(other)) {
+                        everywhere = false;
+                        break;
+                    }
+                    bool found = false;
+                    for (const auto& f : edgeFaces.FindFromKey(other)) {
+                        BRepAdaptor_Surface s(TopoDS::Face(f));
+                        if (s.GetType() == GeomAbs_Cylinder
+                            && std::abs(s.Cylinder().Radius() - c.Radius()) < 1e-7
+                            && s.Cylinder().Axis().IsCoaxial(c.Axis(), 1e-9, 1e-7)) {
+                            found = true;
+                        }
+                    }
+                    everywhere = everywhere && found;
+                }
+                if (!everywhere) {
+                    continue;
+                }
+                wall = c;
+            }
+            if (std::abs(c.Radius() - wall->Radius()) < 1e-7
+                && c.Axis().IsCoaxial(wall->Axis(), 1e-9, 1e-7)) {
+                wallSide = i;
+                break;
+            }
+        }
+        if (wallSide < 0) {
+            notRimOverRound("a contour edge not on one hole wall");
+        }
+        addFace(walls, pair[wallSide]);
+        const TopoDS_Face& other = pair[1 - wallSide];
+        BRepAdaptor_Surface surface(other);
+        if (surface.GetType() == GeomAbs_Plane) {
+            if (plane && !plane->Position().IsCoplanar(surface.Plane().Position(), 1e-7, 1e-9)) {
+                notRimOverRound("the rim on two planes");
+            }
+            plane = surface.Plane();
+            addFace(planes, other);
+        }
+        else if (surface.GetType() == GeomAbs_Cylinder || surface.GetType() == GeomAbs_Torus) {
+            addFace(rounds, other);
+        }
+        else {
+            notRimOverRound("a rim face that is neither a plane nor a cylinder or torus round");
+        }
+    }
+    if (!wall || !plane || rounds.size() != 1) {
+        notRimOverRound("not a rim over one plane and one round");
+    }
+    const TopoDS_Face& round = rounds.front();
+    RimGeometry g;
+    // The plane's outward normal, from its face's orientation
+    {
+        gp_Dir normal = plane->Axis().Direction();
+        if (planes.front().Orientation() == TopAbs_REVERSED) {
+            normal.Reverse();
+        }
+        if (!plane->Position().Direct()) {
+            normal.Reverse();
+        }
+        g.n = normal;
+    }
+    if (!wall->Axis().Direction().IsParallel(g.n, 1e-9)) {
+        notRimOverRound("the hole's axis is not the plane's normal");
+    }
+    {
+        const gp_Pnt p = wall->Location();
+        const double h = gp_Vec(plane->Location(), p).Dot(gp_Vec(g.n));
+        g.origin = p.Translated(gp_Vec(g.n) * -h);
+    }
+    g.x = wall->Position().XDirection();
+    g.x = gp_Dir(g.horizontal(gp_Vec(g.x)));
+    g.y = g.n.Crossed(g.x);
+    g.rh = wall->Radius();
+    // A hole: the wall's outward normal points to its axis
+    {
+        BRepAdaptor_Surface surface(walls.front());
+        const double u = (surface.FirstUParameter() + surface.LastUParameter()) / 2;
+        const double v = (surface.FirstVParameter() + surface.LastVParameter()) / 2;
+        gp_Pnt p;
+        gp_Vec du;
+        gp_Vec dv;
+        surface.D1(u, v, p, du, dv);
+        gp_Vec normal = du.Crossed(dv);
+        if (walls.front().Orientation() == TopAbs_REVERSED) {
+            normal.Reverse();
+        }
+        if (normal.Dot(g.horizontal(gp_Vec(g.origin, p))) >= 0.0) {
+            notRimOverRound("the wall is a boss's, not a hole's");
+        }
+    }
+    // The round: tangent to the plane, convex
+    BRepAdaptor_Surface roundSurface(round);
+    gp_Pnt roundPoint;
+    gp_Vec roundNormal;
+    {
+        const double u = (roundSurface.FirstUParameter() + roundSurface.LastUParameter()) / 2;
+        const double v = (roundSurface.FirstVParameter() + roundSurface.LastVParameter()) / 2;
+        gp_Vec du;
+        gp_Vec dv;
+        roundSurface.D1(u, v, roundPoint, du, dv);
+        roundNormal = du.Crossed(dv);
+        if (round.Orientation() == TopAbs_REVERSED) {
+            roundNormal.Reverse();
+        }
+    }
+    if (roundSurface.GetType() == GeomAbs_Cylinder) {
+        const gp_Cylinder c = roundSurface.Cylinder();
+        if (!c.Axis().Direction().IsNormal(g.n, 1e-9)) {
+            notRimOverRound("a cylinder round not along the plane");
+        }
+        g.R = c.Radius();
+        g.along = c.Axis().Direction();
+        g.centre = c.Location();
+        gp_Vec across = g.horizontal(gp_Vec(g.centre, roundPoint));
+        across -= gp_Vec(g.along) * across.Dot(gp_Vec(g.along));
+        if (across.Magnitude() < 1e-9) {
+            notRimOverRound("a cylinder round whose middle is under its axis");
+        }
+        g.across = gp_Dir(across);
+    }
+    else {
+        const gp_Torus t = roundSurface.Torus();
+        if (!t.Axis().Direction().IsParallel(g.n, 1e-9)) {
+            notRimOverRound("a torus round not about the plane's normal");
+        }
+        g.torus = true;
+        g.R = t.MinorRadius();
+        g.major = t.MajorRadius();
+        g.centre = t.Location();
+        if (g.horizontal(gp_Vec(g.centre, roundPoint)).Magnitude() <= g.major) {
+            notRimOverRound("a torus round on its inner side");
+        }
+    }
+    if (std::abs(gp_Vec(g.origin, g.centre).Dot(gp_Vec(g.n)) + g.R) > 1e-6) {
+        notRimOverRound("a round not tangent to the plane");
+    }
+    if (roundNormal.Dot(gp_Vec(g.sectionCentre(roundPoint), roundPoint)) <= 0.0) {
+        notRimOverRound("a concave round");
+    }
+    const double R = g.R;
+    const double rh = g.rh;
+    // The listed edges: one on the round at least (a flat arc picked goes to the stop: RB190)
+    TopoDS_Shape roundEdge;
+    TopoDS_Shape measuredOn;
+    for (const auto& [edge, face] : listed) {
+        const auto& faces = edgeFaces.FindFromKey(edge);
+        if (std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Shape& f) {
+                return f.IsSame(round);
+            })) {
+            roundEdge = edge;
+            measuredOn = face;
+            break;
+        }
+    }
+    if (roundEdge.IsNull()) {
+        notRimOverRound("no picked edge on the round");
+    }
+    // The rim's stretch over the round, and its middle
+    double rimIn = 0.0;
+    double rimOut = 0.0;
+    if (!signChanges([&](double th) { return g.q(g.at(th, rh, 0.0)); }, rimIn, rimOut)) {
+        notRimOverRound("the rim does not cross the round's tangent line twice");
+    }
+    const double middle = (rimIn + rimOut) / 2;
+    const gp_Pnt rimMiddle = g.at(middle, rh, 0.0);
+    // Mirror-symmetric: the round's section at the middle is the plane through the hole's axis
+    {
+        const gp_Vec d = g.horizontal(gp_Vec(g.origin, rimMiddle)).Normalized();
+        if (!g.torus) {
+            if (d.Crossed(gp_Vec(g.across)).Magnitude() > 1e-7 || d.Dot(gp_Vec(g.across)) <= 0.0) {
+                notRimOverRound("a stretch that is not mirror-symmetric");
+            }
+        }
+        else {
+            const gp_Vec radial = g.horizontal(gp_Vec(g.centre, rimMiddle));
+            if (radial.Normalized().Crossed(d).Magnitude() > 1e-7 || radial.Dot(d) <= 0.0) {
+                notRimOverRound("a stretch that is not mirror-symmetric");
+            }
+        }
+    }
+    // The ranges (8.2 point 4): the wall leg and the chord on the round at the middle
+    double depth = size1;
+    double chord = size1;
+    if (size2 != size1) {
+        const bool onWall = std::any_of(walls.begin(), walls.end(), [&](const TopoDS_Face& f) {
+            return f.IsSame(measuredOn);
+        });
+        depth = onWall ? size1 : size2;
+        chord = onWall ? size2 : size1;
+    }
+    const double q0 = g.q(rimMiddle);
+    if (q0 <= 0.0 || q0 >= R) {
+        notRimOverRound("the rim's middle is not over the round");
+    }
+    const double z0 = std::sqrt(R * R - q0 * q0);
+    auto chordAt = [&](double a, double& rr) {
+        rr = std::hypot(q0 + a, z0 - depth);
+        return std::hypot((q0 + a) / rr * R - q0, (z0 - depth) / rr * R - z0);
+    };
+    const char* const refusal = "the chamfer cannot be built with this width over the round "
+                                "(Onshape refuses it as well)";
+    double a = 0.0;
+    double rr = 0.0;
+    {
+        const int steps = 2000;
+        const double lo = -R - q0;
+        const double hi = R + 2 * std::max(depth, chord);
+        double prevA = lo;
+        double prev = chordAt(lo, rr) - chord;
+        bool found = false;
+        for (int k = 1; k <= steps && !found; ++k) {
+            const double at = lo + (hi - lo) * k / steps;
+            const double value = chordAt(at, rr) - chord;
+            if (prev < 0.0 && value >= 0.0) {
+                double l = prevA;
+                double h = at;
+                for (int i = 0; i < 100; ++i) {
+                    const double mid = (l + h) / 2;
+                    if (chordAt(mid, rr) < chord) {
+                        l = mid;
+                    }
+                    else {
+                        h = mid;
+                    }
+                }
+                a = (l + h) / 2;
+                found = true;
+            }
+            prev = value;
+            prevA = at;
+        }
+        if (!found) {
+            refuse(std::string(refusal) + ": no ranges (R1)");
+        }
+        chordAt(a, rr);
+    }
+    const double b = R - rr;
+    FC_LOG("rim over a round (ops#1051): ranges a " << a << " b " << b << ", depth " << depth
+                                                    << " chord " << chord);
+    if (a <= Precision::Confusion() || b <= Precision::Confusion()) {
+        refuse(std::string(refusal) + ": a range is not positive (R1)");
+    }
+    // The footprint over the round: where the spine lies past the tangent line
+    double footIn = 0.0;
+    double footOut = 0.0;
+    if (!signChanges([&](double th) { return g.q(g.at(th, rh + a, 0.0)); }, footIn, footOut)) {
+        notRimOverRound("the spine does not cross the round's tangent line twice");
+    }
+    struct Station
+    {
+        gp_Pnt wall;
+        gp_Pnt foot;
+        bool onRound = false;
+    };
+    auto stationAt = [&](double th) {
+        Station s;
+        const gp_Pnt over = g.at(th, rh + a, 0.0);
+        const double qq = g.q(over);
+        if (qq <= 0.0) {
+            s.wall = g.at(th, rh, -b);
+            s.foot = over;
+            return s;
+        }
+        if (qq >= R - b) {
+            refuse(std::string(refusal) + ": the spine does not close (R3)");
+        }
+        const double zs = -R + std::sqrt((R - b) * (R - b) - qq * qq);
+        const gp_Pnt spine = g.at(th, rh + a, zs);
+        const gp_Pnt c = g.sectionCentre(spine);
+        s.foot = c.Translated(gp_Vec(c, spine) * (R / (R - b)));
+        s.wall = g.at(th, rh, zs);
+        s.onRound = true;
+        return s;
+    };
+    // Every station: the feet on their faces
+    {
+        const int samples = 720;
+        for (int k = 0; k < samples; ++k) {
+            const double th = 2 * pi * (k + 0.5) / samples;
+            const Station s = stationAt(th);
+            if (s.onRound && !pointOnFaces({round}, s.foot)) {
+                refuse(std::string(refusal) + ": the chamfer leaves the round's face sideways (R2)");
+            }
+            if (!s.onRound && !pointOnFaces(planes, s.foot)) {
+                notRimOverRound("the chamfer's edge on the plane leaves the plane's face");
+            }
+            if (!pointOnFaces(walls, s.wall)) {
+                notRimOverRound("the chamfer's edge on the wall leaves the wall's face");
+            }
+        }
+        // The feet's farthest reach to either side along the round (the torus's meridian angle,
+        // the cylinder's axis), refined: a footprint that only grazes a side edge (RB187 phi
+        // 215-216) passes between stations
+        const gp_Vec reference = g.horizontal(gp_Vec(g.centre, rimMiddle));
+        auto sideways = [&](double th) {
+            const gp_Pnt foot = stationAt(th).foot;
+            if (!g.torus) {
+                return gp_Vec(g.centre, foot).Dot(gp_Vec(g.along));
+            }
+            const gp_Vec h = g.horizontal(gp_Vec(g.centre, foot));
+            return std::atan2(reference.Crossed(h).Dot(gp_Vec(g.n)), reference.Dot(h));
+        };
+        for (double sign : {1.0, -1.0}) {
+            const int count = 400;
+            int best = 0;
+            double bestValue = -1e300;
+            for (int k = 0; k <= count; ++k) {
+                const double value = sign * sideways(footIn + (footOut - footIn) * k / count);
+                if (value > bestValue) {
+                    bestValue = value;
+                    best = k;
+                }
+            }
+            double lo = footIn + (footOut - footIn) * std::max(0, best - 1) / count;
+            double hi = footIn + (footOut - footIn) * std::min(count, best + 1) / count;
+            const double golden = (std::sqrt(5.0) - 1) / 2;
+            for (int i = 0; i < 80; ++i) {
+                const double m1 = hi - golden * (hi - lo);
+                const double m2 = lo + golden * (hi - lo);
+                if (sign * sideways(m1) > sign * sideways(m2)) {
+                    hi = m2;
+                }
+                else {
+                    lo = m1;
+                }
+            }
+            const Station s = stationAt((lo + hi) / 2);
+            if (s.onRound && !pointOnFaces({round}, s.foot)) {
+                refuse(std::string(refusal) + ": the chamfer leaves the round's face sideways (R2)");
+            }
+        }
+    }
+    // The faces: a cone on the flat (legs b down the wall, a on the plane), a ruled face over the
+    // round, both run on past their feet into the air
+    const double run = std::min(0.25, 0.5 * rh / a);
+    auto extended = [&](const Station& s, bool atFoot) {
+        const gp_Vec ruling(s.wall, s.foot);
+        return atFoot ? s.foot.Translated(ruling * run) : s.wall.Translated(ruling * -run);
+    };
+    const double length = std::hypot(a, b);
+    gp_Ax3 coneAxes(g.at(0.0, 0.0, -b), g.n, g.x);
+    Handle(Geom_ConicalSurface) coneSurface
+        = new Geom_ConicalSurface(gp_Cone(coneAxes, std::atan2(a, b), rh));
+    BRepBuilderAPI_MakeFace coneFace(
+        coneSurface,
+        footOut,
+        footIn + 2 * pi,
+        -run * length,
+        (1 + run) * length,
+        Precision::Confusion()
+    );
+    if (!coneFace.IsDone()) {
+        refuse("rim over a round: the cone face could not be made");
+    }
+    Handle(Geom_BSplineCurve) rows[2];
+    bool fitted = false;
+    for (int count = 65; count <= 1025 && !fitted; count = 2 * count - 1) {
+        Handle(TColgp_HArray1OfPnt) points[2] = {
+            new TColgp_HArray1OfPnt(1, count),
+            new TColgp_HArray1OfPnt(1, count)
+        };
+        Handle(TColStd_HArray1OfReal) parameters = new TColStd_HArray1OfReal(1, count);
+        for (int i = 1; i <= count; ++i) {
+            const double th = footIn + (footOut - footIn) * (i - 1) / (count - 1);
+            const Station s = stationAt(th);
+            parameters->SetValue(i, th);
+            points[0]->SetValue(i, extended(s, false));
+            points[1]->SetValue(i, extended(s, true));
+        }
+        for (int k = 0; k < 2; ++k) {
+            GeomAPI_Interpolate interpolate(points[k], parameters, Standard_False, 1e-9);
+            interpolate.Perform();
+            if (!interpolate.IsDone()) {
+                refuse("rim over a round: the feet could not be interpolated");
+            }
+            rows[k] = interpolate.Curve();
+        }
+        double worst = 0.0;
+        for (int i = 1; i < count; ++i) {
+            const double th = footIn + (footOut - footIn) * (i - 0.5) / (count - 1);
+            const Station s = stationAt(th);
+            worst = std::max(
+                {worst,
+                 rows[0]->Value(th).Distance(extended(s, false)),
+                 rows[1]->Value(th).Distance(extended(s, true))}
+            );
+        }
+        fitted = worst <= 1e-7;
+    }
+    if (!fitted) {
+        refuse("rim over a round: the feet could not be fitted to 1e-7");
+    }
+    if (rows[0]->NbPoles() != rows[1]->NbPoles() || rows[0]->NbKnots() != rows[1]->NbKnots()
+        || rows[0]->Degree() != rows[1]->Degree()) {
+        refuse("rim over a round: the feet's rows differ in their knots");
+    }
+    const int poles = rows[0]->NbPoles();
+    TColgp_Array2OfPnt net(1, poles, 1, 2);
+    for (int i = 1; i <= poles; ++i) {
+        net(i, 1) = rows[0]->Pole(i);
+        net(i, 2) = rows[1]->Pole(i);
+    }
+    TColStd_Array1OfReal uKnots(1, rows[0]->NbKnots());
+    TColStd_Array1OfInteger uMults(1, rows[0]->NbKnots());
+    rows[0]->Knots(uKnots);
+    rows[0]->Multiplicities(uMults);
+    TColStd_Array1OfReal vKnots(1, 2);
+    TColStd_Array1OfInteger vMults(1, 2);
+    vKnots(1) = 0.0;
+    vKnots(2) = 1.0;
+    vMults(1) = 2;
+    vMults(2) = 2;
+    Handle(Geom_BSplineSurface) ruled
+        = new Geom_BSplineSurface(net, uKnots, vKnots, uMults, vMults, rows[0]->Degree(), 1);
+    BRepBuilderAPI_MakeFace ruledFace(ruled, footIn, footOut, 0.0, 1.0, Precision::Confusion());
+    if (!ruledFace.IsDone()) {
+        refuse("rim over a round: the ruled face could not be made");
+    }
+    BRepBuilderAPI_Sewing sewing(1e-6);
+    sewing.Add(coneFace.Face());
+    sewing.Add(ruledFace.Face());
+    sewing.Perform();
+    const TopoDS_Shape sewn = sewing.SewedShape();
+    if (sewn.ShapeType() != TopAbs_SHELL) {
+        refuse("rim over a round: the chamfer's faces do not sew into one band");
+    }
+    Bnd_Box box;
+    BRepBndLib::Add(baseShape, box);
+    const double height = 2 * std::sqrt(box.SquareExtent()) + 1.0;
+    BRepPrimAPI_MakePrism prism(sewn, gp_Vec(g.n) * height);
+    if (!prism.IsDone()) {
+        refuse("rim over a round: the tool could not be made");
+    }
+    TopTools_ListOfShape tools;
+    for (TopExp_Explorer it(prism.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+        tools.Append(it.Current());
+    }
+    if (tools.IsEmpty()) {
+        refuse("rim over a round: the tool has no solid");
+    }
+    TopTools_ListOfShape arguments;
+    arguments.Append(baseShape);
+    BRepAlgoAPI_Cut cut;
+    cut.SetArguments(arguments);
+    cut.SetTools(tools);
+    cut.Build();
+    if (!cut.IsDone() || cut.HasErrors()) {
+        refuse("rim over a round: the cut failed");
+    }
+    TopoDS_Shape shape = cut.Shape();
+    int solids = 0;
+    TopoDS_Shape solid;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        solid = it.Current();
+        ++solids;
+    }
+    if (solids != 1) {
+        notRimOverRound("the cut leaves " + std::to_string(solids) + " solids");
+    }
+    if (!BRepCheck_Analyzer(shape).IsValid()) {
+        refuse("rim over a round: the result is not valid");
+    }
+    const double removed = volumeOf(baseShape) - volumeOf(shape);
+    if (removed <= 0.0) {
+        refuse("rim over a round: the cut removed nothing");
+    }
+    std::vector<Stage> stages;
+    stages.emplace_back(cut.History(), shape);
+    // Only the wall, the plane and the round change
+    for (TopExp_Explorer it(baseShape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        auto images = imagesThrough(stages, 0, face);
+        if (images.size() == 1 && images.front().IsSame(face)) {
+            continue;
+        }
+        auto own = [&](const std::vector<TopoDS_Face>& list) {
+            return std::any_of(list.begin(), list.end(), [&](const TopoDS_Face& f) {
+                return f.IsSame(face);
+            });
+        };
+        if (!own(walls) && !own(planes) && !face.IsSame(round)) {
+            notRimOverRound("the chamfer reaches a face beyond the wall, the plane and the round");
+        }
+    }
+    // The history: the base's elements modified into their images; the cone generated by an edge on
+    // the plane, the ruled face by the picked edge on the round
+    TopTools_IndexedMapOfShape baseImages;
+    for (auto type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+        for (TopExp_Explorer it(baseShape, type); it.More(); it.Next()) {
+            const TopoDS_Shape& element = it.Current();
+            auto images = imagesThrough(stages, 0, element);
+            for (const auto& image : images) {
+                baseImages.Add(image);
+            }
+            if (images.size() == 1 && images.front().IsSame(element)) {
+                continue;
+            }
+            for (const auto& image : images) {
+                mapper.insert(MappingStatus::Modified, element, image);
+            }
+        }
+    }
+    TopoDS_Shape planeEdge;
+    for (const auto& [edge, face] : listed) {
+        const auto& faces = edgeFaces.FindFromKey(edge);
+        for (const auto& f : faces) {
+            if (planeEdge.IsNull()
+                && std::any_of(planes.begin(), planes.end(), [&](const TopoDS_Face& p) {
+                       return p.IsSame(f);
+                   })) {
+                planeEdge = edge;
+            }
+        }
+    }
+    for (const auto& edge : contour) {
+        for (const auto& f : edgeFaces.FindFromKey(edge)) {
+            if (planeEdge.IsNull()
+                && std::any_of(planes.begin(), planes.end(), [&](const TopoDS_Face& p) {
+                       return p.IsSame(f);
+                   })) {
+                planeEdge = edge;
+            }
+        }
+    }
+    int cones = 0;
+    int ruledFaces = 0;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Shape& face = it.Current();
+        if (baseImages.Contains(face)) {
+            continue;
+        }
+        BRepAdaptor_Surface surface(TopoDS::Face(face));
+        if (surface.GetType() == GeomAbs_Cone) {
+            ++cones;
+            mapper.insert(MappingStatus::Generated, planeEdge, face);
+        }
+        else if (surface.GetType() == GeomAbs_BSplineSurface) {
+            ++ruledFaces;
+            mapper.insert(MappingStatus::Generated, roundEdge, face);
+        }
+        else {
+            notRimOverRound("the cut left a face of the tool's sides");
+        }
+    }
+    if (cones != 1 || ruledFaces != 1) {
+        notRimOverRound(
+            "the chamfer's faces came out as " + std::to_string(cones) + " cones and "
+            + std::to_string(ruledFaces) + " ruled faces"
+        );
+    }
+    FC_LOG("rim over a round (ops#1051): built, removed " << removed);
+    return shape;
+}
+}  // namespace
+
+RimOverRound rimOverRound(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& contour,
+    const std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>>& listed,
+    double size1,
+    double size2,
+    Construction& out,
+    std::string& reason
+)
+{
+    try {
+        auto mapper = std::make_shared<ShapeMapper>();
+        TopoDS_Shape shape = constructRimOverRound(base, contour, listed, size1, size2, *mapper);
+        out.shape = shape;
+        out.mapper = mapper;
+        out.edges = static_cast<int>(listed.size());
+        out.corners = 0;
+        return RimOverRound::built;
+    }
+    catch (const NotRimOverRound& not_) {
+        reason = not_.reason;
+        return RimOverRound::outOfScope;
+    }
+    catch (const Refusal& refusal) {
+        reason = refusal.reason;
+        // Only where Onshape refuses as well (8.2 R1-R3); any other failure leaves the chamfer
+        // as before
+        if (reason.rfind("the chamfer cannot be built", 0) == 0) {
+            return RimOverRound::refused;
+        }
+    }
+    catch (const Standard_Failure& e) {
+        reason = std::string("OCCT: ") + e.GetMessageString();
+    }
+    catch (const Base::Exception& e) {
+        reason = e.what();
+    }
+    catch (const std::exception& e) {
+        reason = e.what();
+    }
+    return RimOverRound::failed;
 }
 
 }  // namespace Part::FilletFallback
