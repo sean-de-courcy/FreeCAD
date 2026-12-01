@@ -8844,6 +8844,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             }
             out.failed = buildDressUpFailed(*maker, out.occtError, request.contour, out.nullRead);
             if (out.nullRead != KernelBudget::NullRead::None) {
+                // Its failure even where an OCCT catch inside the build took the read and carried
+                // on to a result: that result was never what OCCT builds unfaulted (review r1 T1)
+                out.failed = true;
                 Base::Console().message(
                     "%s: OCCT's maker read a null pointer while it built: taken as its failure\n",
                     name.c_str()
