@@ -96,6 +96,7 @@
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopExp.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -998,6 +999,121 @@ static TopoDS_Face withinOnePeriod(const TopoDS_Face& face)
     return face;
 }
 
+namespace
+{
+// What a tolerance may become through a fuse of edges, or a merged face's build (ops#1051)
+static double growthAllowed(double tolerance)
+{
+    return 10.0 * std::max(tolerance, 1e-6);
+}
+
+// The tolerances of a shape's edges and vertices: read before a fuse of edges, compared and put
+// back after one that is undone (the face fix writes into what the fused shape shares with it)
+struct Tolerances
+{
+    TopTools_IndexedMapOfShape shapes;
+    std::vector<double> values;
+
+    explicit Tolerances(const TopoDS_Shape& shape)
+    {
+        TopExp::MapShapes(shape, TopAbs_EDGE, shapes);
+        TopExp::MapShapes(shape, TopAbs_VERTEX, shapes);
+        values.reserve(shapes.Extent());
+        for (int index = 1; index <= shapes.Extent(); ++index) {
+            values.push_back(now(shapes(index)));
+        }
+    }
+    static double now(const TopoDS_Shape& shape)
+    {
+        return shape.ShapeType() == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(shape))
+                                                : BRep_Tool::Tolerance(TopoDS::Vertex(shape));
+    }
+    bool grew() const
+    {
+        for (int index = 1; index <= shapes.Extent(); ++index) {
+            if (now(shapes(index)) > growthAllowed(values[index - 1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void putBack() const
+    {
+        for (int index = 1; index <= shapes.Extent(); ++index) {
+            const TopoDS_Shape& shape = shapes(index);
+            if (now(shape) == values[index - 1]) {
+                continue;
+            }
+            if (shape.ShapeType() == TopAbs_EDGE) {
+                Handle(BRep_TEdge)::DownCast(shape.TShape())->Tolerance(values[index - 1]);
+            }
+            else {
+                Handle(BRep_TVertex)::DownCast(shape.TShape())->Tolerance(values[index - 1]);
+            }
+        }
+    }
+};
+}  // namespace
+
+// Two wires round the axis that touch at one vertex bound one face (ops#1223, class T): a band
+// whose one end is a full circle and whose other end is notched up to that circle, so the notch's
+// two sides meet on it (RCA Logo and FM Case Vial Well #92: a leg's lateral cut by a pocket). As two
+// wires of a band the face comes out with no area; in the cylinder's (u, v) the boundary is one loop
+// without a seam, running through the shared vertex twice. The edges of both wires in one wire, each
+// wire's own from that vertex round to it again. Null unless they share exactly one vertex
+static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two)
+{
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(one, TopAbs_VERTEX, vertices);
+    TopoDS_Vertex shared;
+    int count = 0;
+    for (TopExp_Explorer xp(two, TopAbs_VERTEX); xp.More(); xp.Next()) {
+        if (vertices.Contains(xp.Current()) && !xp.Current().IsSame(shared)) {
+            shared = TopoDS::Vertex(xp.Current());
+            ++count;
+        }
+    }
+    if (count != 1) {
+        return {};
+    }
+    // a wire's edges in their order, starting at the shared vertex
+    auto fromShared = [&shared](const TopoDS_Wire& wire, std::vector<TopoDS_Edge>& edges) {
+        std::vector<TopoDS_Edge> ordered;
+        std::size_t start = 0;
+        bool found = false;
+        for (BRepTools_WireExplorer xp(wire); xp.More(); xp.Next()) {
+            if (!found && xp.CurrentVertex().IsSame(shared)) {
+                start = ordered.size();
+                found = true;
+            }
+            ordered.push_back(xp.Current());
+        }
+        // the explorer, with no face, can stop short of a wire's last edges: every edge or none
+        int count = 0;
+        for (TopExp_Explorer xp(wire, TopAbs_EDGE); xp.More(); xp.Next()) {
+            ++count;
+        }
+        if (!found || ordered.size() != static_cast<std::size_t>(count)) {
+            return false;
+        }
+        std::rotate(ordered.begin(), ordered.begin() + static_cast<std::ptrdiff_t>(start), ordered.end());
+        edges.insert(edges.end(), ordered.begin(), ordered.end());
+        return true;
+    };
+    std::vector<TopoDS_Edge> edges;
+    if (!fromShared(one, edges) || !fromShared(two, edges)) {
+        return {};
+    }
+    TopoDS_Wire wire;
+    BRep_Builder builder;
+    builder.MakeWire(wire);
+    for (const auto& edge : edges) {
+        builder.Add(wire, edge);
+    }
+    wire.Closed(Standard_True);
+    return wire;
+}
+
 TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 {
     static TopoDS_Face dummy;
@@ -1067,6 +1183,38 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     else {
         if (encirclingWires.size() != 2) {
             return dummy;
+        }
+
+        const TopoDS_Wire joined = joinedAtVertex(encirclingWires.front(), encirclingWires.back());
+        if (!joined.IsNull()) {
+            // one loop: the outer wire, the inner wires as holes in it. Kept only when valid,
+            // covering the group, and with no tolerance of the group's grown past growthAllowed();
+            // else the group stays as it is, its tolerances put back (the face fix writes into the
+            // group's own edges, as for cones)
+            TopoDS_Compound group;
+            BRep_Builder builder;
+            builder.MakeCompound(group);
+            for (const auto& f : faces) {
+                builder.Add(group, f);
+            }
+            const Tolerances before(group);
+            BRepBuilderAPI_MakeFace faceMaker(surface, joined);
+            for (const auto& inner : innerWires) {
+                if (!faceMaker.IsDone()) {
+                    break;
+                }
+                faceMaker.Add(inner);
+            }
+            TopoDS_Face face;
+            if (faceMaker.IsDone()) {
+                face = withinOnePeriod(fixFace(faceMaker.Face()));
+            }
+            if (face.IsNull() || before.grew() || !BRepCheck_Analyzer(face).IsValid()
+                || !coversGroup(faces, face)) {
+                before.putBack();
+                return dummy;
+            }
+            return face;
         }
 
         if (innerWires.empty()) {
@@ -1372,59 +1520,6 @@ bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*
     }
     return difference <= allowed + std::min(slack, 1e-4 * area);
 }
-
-// What a tolerance may become through a fuse of edges, or a merged face's build (ops#1051)
-static double growthAllowed(double tolerance)
-{
-    return 10.0 * std::max(tolerance, 1e-6);
-}
-
-// The tolerances of a shape's edges and vertices: read before a fuse of edges, compared and put
-// back after one that is undone (the face fix writes into what the fused shape shares with it)
-struct Tolerances
-{
-    TopTools_IndexedMapOfShape shapes;
-    std::vector<double> values;
-
-    explicit Tolerances(const TopoDS_Shape& shape)
-    {
-        TopExp::MapShapes(shape, TopAbs_EDGE, shapes);
-        TopExp::MapShapes(shape, TopAbs_VERTEX, shapes);
-        values.reserve(shapes.Extent());
-        for (int index = 1; index <= shapes.Extent(); ++index) {
-            values.push_back(now(shapes(index)));
-        }
-    }
-    static double now(const TopoDS_Shape& shape)
-    {
-        return shape.ShapeType() == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(shape))
-                                                : BRep_Tool::Tolerance(TopoDS::Vertex(shape));
-    }
-    bool grew() const
-    {
-        for (int index = 1; index <= shapes.Extent(); ++index) {
-            if (now(shapes(index)) > growthAllowed(values[index - 1])) {
-                return true;
-            }
-        }
-        return false;
-    }
-    void putBack() const
-    {
-        for (int index = 1; index <= shapes.Extent(); ++index) {
-            const TopoDS_Shape& shape = shapes(index);
-            if (now(shape) == values[index - 1]) {
-                continue;
-            }
-            if (shape.ShapeType() == TopAbs_EDGE) {
-                Handle(BRep_TEdge)::DownCast(shape.TShape())->Tolerance(values[index - 1]);
-            }
-            else {
-                Handle(BRep_TVertex)::DownCast(shape.TShape())->Tolerance(values[index - 1]);
-            }
-        }
-    }
-};
 
 // The face's oriented normal at (u, v), or a null vector where the surface is singular
 gp_Vec orientedNormal(const TopoDS_Face& face, double u, double v, gp_Pnt& point)

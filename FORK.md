@@ -596,7 +596,8 @@ names it.
 | `fix/i1220-f-reseat` | fix | ops#1220 | - | open | `94fadb3b99` (fork PR 600), 2026-12-01 | dropped if upstream's fillet merges a face past a wall's bounds into the wall |
 | `fix/i1223-grade2` | fix | ops#1223 | - | `fix/i1220-f-reseat` `d4a43d5c5f` (fork PR 600) | `ecf942f9ab` (fork PR 601), 2026-12-01 | never (fork feature) |
 | `fix/i898-c-notch-ends` | fix | ops#898 | - | open | `53649a8cc2` (fork PR 602), 2026-12-01 | drop if upstream's fillet builds a round ending at a swept groove's notch and at a flare that runs onto a corner round |
-| `fix/i1051-c-chamfer-round` | fix | ops#1051 | - | open | (fork PR 603) | drop if upstream's chamfer keeps Onshape's two constant ranges along a rim over a round |
+| `fix/i1051-c-chamfer-round` | fix | ops#1051 | - | open | `8aadfe96a7` (fork PR 603), 2026-12-01 | drop if upstream's chamfer keeps Onshape's two constant ranges along a rim over a round |
+| `fix/i1223-refine-t` | fix | ops#1223 | - | `fix/i1223-grade2` `41fbff1477` (fork PR 601) | (fork PR 604) | never (fork feature) |
 
 ## Fork-only commits in carried topics
 
