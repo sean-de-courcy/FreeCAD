@@ -562,22 +562,37 @@ def _fused(pieces, probes, pinched=False, disjoint=False):
 
     total = sum(p.Volume for p in pieces)
     tol = 1e-6 * max(1.0, total)
+
+    def candidates(raw):
+        # ops#1244: OCC's fuse of the tangent pieces can leave an edge whose geometry is exact with a vertex
+        # tolerance of up to the ring's width (6.5 on the horn at phase 315, macOS), which the
+        # self-intersection check then reads as a collision. A copy with its tolerances back at 1e-7 is
+        # tried first, under the same checks (isValid at that tolerance included); then the result as it is
+        if raw.Vertexes and max(v.Tolerance for v in raw.Vertexes) > 1e-3:
+            tight = raw.copy()
+            tight.fixTolerance(1e-7)
+            yield tight
+        yield raw
+
     for build in (lambda ps: ps[0].fuse(ps[1:]), one_by_one, lambda ps: one_by_one(ps[::-1])):
         try:
-            res = build(pieces).removeSplitter()
-            if res.isNull() or not res.isValid() or len(res.Solids) != 1:
+            raw = build(pieces).removeSplitter()
+            if raw.isNull():
                 continue
-            if not max(p.Volume for p in pieces) - tol <= res.Volume <= total + tol:
-                continue
-            # a fuse of tangent pieces loses up to ~1e-6 of the sum (review r6, a B-spline seam leg); a real
-            # overlap is orders larger
-            if disjoint and abs(res.Volume - total) > 1e-5 * max(1.0, total):
-                continue
-            if not all(res.isInside(q, 1e-6, True) for q in probes):
-                continue
-            if _self_intersects(res, pinched):
-                continue
-            return res
+            for res in candidates(raw):
+                if not res.isValid() or len(res.Solids) != 1:
+                    continue
+                if not max(p.Volume for p in pieces) - tol <= res.Volume <= total + tol:
+                    continue
+                # a fuse of tangent pieces loses up to ~1e-6 of the sum (review r6, a B-spline seam leg); a real
+                # overlap is orders larger
+                if disjoint and abs(res.Volume - total) > 1e-5 * max(1.0, total):
+                    continue
+                if not all(res.isInside(q, 1e-6, True) for q in probes):
+                    continue
+                if _self_intersects(res, pinched):
+                    continue
+                return res
         except Exception:
             continue  # past the geometry time limit, the next try stops at once
     raise SolidOpsError("Thicken failed: the thickened bend is not one valid solid")
