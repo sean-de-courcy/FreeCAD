@@ -201,6 +201,51 @@ class BlendSeamJoinTest(unittest.TestCase):
         for name in names:
             self.assertIn("FLT", name)
 
+    def testPartDesignRefineAndReferences(self):
+        """A PartDesign fillet with Refine on: one blend face for the ring, and after two recomputes
+        a reference to the merged face still resolves to it"""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not built")
+        solid = cone_and_cylinder("standing")
+        doc = FreeCAD.newDocument("BlendSeamJoin")
+        try:
+            base = doc.addObject("Part::Feature", "Base")
+            base.Shape = solid
+            body = doc.addObject("PartDesign::Body", "Body")
+            body.BaseFeature = base
+            doc.recompute()
+            names = [
+                "Edge%d" % (i + 1)
+                for i, edge in enumerate(solid.Edges)
+                if any(edge.isSame(e) for e in loop_edges(solid))
+            ]
+            fillet = body.newObject("PartDesign::Fillet", "Fillet")
+            fillet.Base = (body.BaseFeature, names)
+            fillet.Radius = RADIUS
+            fillet.Refine = True
+            doc.recompute()
+            shape = fillet.Shape
+            self.assertTrue(shape.isValid())
+            self.assertEqual(len(blends(shape)), 1)
+            index = next(
+                "Face%d" % (i + 1)
+                for i, face in enumerate(shape.Faces)
+                if surface_kind(face) == "BSplineSurface"
+            )
+            mapped = shape.getElementMappedName(index)
+            self.assertTrue(mapped)
+            for _ in range(2):
+                fillet.touch()
+                doc.recompute()
+            again = fillet.Shape
+            self.assertEqual(len(blends(again)), 1)
+            self.assertEqual(surface_kind(again.getElement(index)), "BSplineSurface")
+            self.assertEqual(again.getElementMappedName(index), mapped)
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
 
 if __name__ == "__main__":
     unittest.main()
