@@ -1435,6 +1435,28 @@ class TestThickenSeamLeg(unittest.TestCase):
                 r = 4 + t2
                 self.assertBox(s, (0, 20 - r, 8 - r), (50 + 4 * math.tan(math.radians(tilt)), 20 + r, 8 + r))  # rulings keep x
 
+    def obliqueCaps(self, s):
+        # the faces at the oblique end: every point of the cap lies in x 50 +- 4 tan(tilt) + the thickness' share,
+        # every lateral reaches back past x 45
+        return [f for f in s.Faces if f.BoundBox.XMin > 45.0]
+
+    def testObliqueEndIsOneCap(self):
+        # ops#1223 K (FM Case Vial Well #90): the leg's oblique end is two ellipse arcs meeting at the seam, and the
+        # rebuilt piece ruled one cap per arc: two cap faces where Onshape has one. Straight bore (whole sheet path:
+        # 2 laterals and 2 caps) and the horn bend (face by face)
+        for major, t1, t2, mid, faces in ((None, 0.75, 0.75, True, 4), (None, 0.0, 1.5, False, 4), (4.0, 0.75, 0.0, False, None)):
+            with self.subTest(major=major, t1=t1, t2=t2):
+                srf, leg = self.sheet(major)
+                self.assertEqual(len([e for e in leg.Edges if not e.isSeam(leg) and e.BoundBox.XMin > 45.0]), 2)
+                s = self.thicken(srf, t1, t2, mid)
+                self.assertEqual(len(self.obliqueCaps(s)), 1)
+                if faces:
+                    self.assertEqual(len(s.Faces), faces)
+        p = S._ruled_cylinder_piece(leg, 0.75, 0.0, S._cylinder_piece_volume(leg, 0.75, 0.0)[1])
+        self.assertEqual(len(self.obliqueCaps(p)), 1)
+        exact = S._cylinder_piece_volume(leg, 0.75, 0.0)[0]
+        self.assertAlmostEqual(p.Volume, exact, delta=1e-6 * exact)  # the rulings are still the face's normals
+
     def testRingBendInward(self):
         # the face-by-face fuse here comes closest to the pieces' sum check (review r6: 9.4e-7 relative)
         srf, _ = self.sheet(8.0)
@@ -1448,6 +1470,93 @@ class TestThickenSeamLeg(unittest.TestCase):
         s = self.thicken(srf, 0.75, 0.75, True)
         self.assertAlmostEqual(s.Volume, 12 * math.pi * (14 + 22 + 4 * math.pi), delta=1e-3)
         self.assertBox(s, (15.25, 15.25, 3.25), (50 + 4 * math.tan(math.radians(30)), 24.75, 30))
+
+
+class TestThickenSplitEndLoops(unittest.TestCase):
+    """One cap per planar end where a sheet's end loop is several edges (ops#1223 K, FM Case Base New Logo #88).
+    TestThickenBend's bore (radius 4, 90 degree bend at major `major`, leg out through x = 40), cut from a box
+    built as two halves y < 15 and y > 15 that are fused and not refined: the walls stay split at y = 15, so the
+    top loop is two half circles and the leg's end three arcs. Each piece's fill gave a cap strip per edge (11
+    faces where the unsplit bore has 8). Expected: the unsplit bore's result: 8 faces, 2 of them Plane caps, one
+    in z = 20 and one in x = 40; volumes TK2, TK3 (horn) and TK4 (ring, whole-sheet path)."""
+
+    def setUp(self):
+        self.doc = App.newDocument("ThickenSplitEndLoops")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def sheet(self, major):
+        V = App.Vector
+        z0 = 6.0 + major
+        ap, ad = V(15 + major, 0, z0), V(0, -1, 0)
+        rot = App.Rotation(ad, 90.0)
+        start, direction = ap + rot.multVec(V(15, 15, z0) - ap), rot.multVec(V(0, 0, -1))
+
+        def disc(c, n):
+            return Part.Face(Part.Wire(Part.makeCircle(4.0, c, n)))
+
+        cut = [disc(V(15, 15, 20), V(0, 0, 1)).extrude(V(0, 0, z0 - 20)),
+               disc(V(15, 15, z0), V(0, 0, 1)).revolve(ap, ad, 90.0),
+               disc(start, direction).extrude(direction * 40)]
+        box = Part.makeBox(40, 15, 20).fuse(Part.makeBox(40, 15, 20, V(0, 15, 0)))
+        a = self.doc.addObject("Part::Feature", "A")
+        a.Shape = box.cut(cut)
+        names = tuple("Face%d" % (k + 1) for k, f in enumerate(a.Shape.Faces) if f.Surface.__class__.__name__ != "Plane")
+        srf = S.make_offset_surface(self.doc.addObject("PartDesign::Body", "S"), [(a, names)], 0.0, name="Srf")
+        self.doc.recompute()
+        free = srf.Shape.Shells[0].getFreeEdges().Edges if srf.Shape.Shells else srf.Shape.getFreeEdges().Edges
+        self.assertEqual(len(free), 5)  # the split end loops
+        return srf
+
+    def thicken(self, srf, t1, t2, midplane=None):
+        t = S.make_thicken(self.doc.addObject("PartDesign::Body", "T"), [(srf, "")], t1, t2, name="Thk")
+        if midplane is not None:
+            t.Midplane, t.Thickness = True, midplane
+        self.doc.recompute()
+        self.assertEqual(t.State, ["Up-to-date"], t.getStatusString())
+        s = t.Shape
+        self.assertTrue(s.isValid())
+        self.assertEqual(len(s.Solids), 1)
+        return s
+
+    def assertOneCapPerEnd(self, s):
+        planes = [f for f in s.Faces if isinstance(f.Surface, Part.Plane)]
+        self.assertEqual(len(planes), 2)
+        self.assertEqual(sorted(round(abs(f.Surface.Axis.x)) for f in planes), [0, 1])  # z = 20 and x = 40
+        self.assertEqual(len(s.Faces), 8)
+
+    def testHornBendTowardTheAxis(self):
+        s = self.thicken(self.sheet(4.0), 0.75, 0.0)
+        self.assertOneCapPerEnd(s)
+        self.assertAlmostEqual(s.Volume, 636.8867, delta=2e-3)  # Onshape TK2
+
+    def testHornBendIntoTheMaterial(self):
+        s = self.thicken(self.sheet(4.0), 0.0, 0.75)
+        self.assertOneCapPerEnd(s)
+        self.assertAlmostEqual(s.Volume, 768.3182, delta=2e-3)  # Onshape TK3
+
+    def testRingBendMidplane(self):
+        s = self.thicken(self.sheet(8.0), 0.0, 0.0, midplane=1.5)
+        self.assertOneCapPerEnd(s)
+        self.assertAlmostEqual(s.Volume, 1340.8206, delta=2e-3)  # Onshape TK4
+
+    def testCapKeepsAName(self):
+        # the merged cap is a named element, and every lateral face keeps a distinct name
+        s = self.thicken(self.sheet(4.0), 0.75, 0.0)
+        names = [s.getElementMappedName("Face%d" % (k + 1)) for k in range(len(s.Faces))]
+        self.assertTrue(all(names))
+        self.assertEqual(len(set(names)), len(names))
+
+    def testMergedCapAnswersEveryStripsName(self):
+        # review pr1223k-r1 (L1-L3): the merged cap holds every strip's name, so a reference to any strip finds it
+        # whichever strip comes first in the fuse's face order (a redrawn end edge reorders them)
+        s = self.thicken(self.sheet(4.0), 0.75, 0.0)
+        caps = ["Face%d" % (k + 1) for k, f in enumerate(s.Faces) if isinstance(f.Surface, Part.Plane)]
+        held = {c: [n for n, e in s.ElementMap.items() if e == c] for c in caps}
+        top = next(c for c in caps if abs(s.getElement(c).Surface.Axis.z) > 0.5)
+        end = next(c for c in caps if c != top)
+        self.assertEqual((len(held[top]), len(held[end])), (2, 3))  # the top loop's two edges, the leg end's three
 
 
 class TestThickenPlanarCaps(unittest.TestCase):
@@ -1720,9 +1829,11 @@ class TestThickenSheetCaps(unittest.TestCase):
 
     def testTwoArcTubeKeepsItsLaterals(self):
         # a circle drawn as two half arcs: the merge would join the half cylinders into full turns, and a rim
-        # fillet that builds today would then fail. The piece stays as before: split caps, 4 half cylinders
+        # fillet that builds today would then fail. The laterals stay 4 half cylinders; the caps are merged on
+        # their own, one per end (ops#1223 K, _merge_split_caps)
         s = self.thicken(self.sheet(Part.Wire(_arcs([(0, 0, 10, 0, 180), (0, 0, 10, 180, 360)]))), 2.0, 0.0)
-        self.assertEqual(self.kinds(s), {"Cylinder": 4, "Plane": 4})
+        self.assertEqual(self.kinds(s), {"Cylinder": 4, "Plane": 2})
+        self.assertOneCapPerEnd(s)
         r = 12 if s.BoundBox.XLength > 20 + 1e-6 else 8
         self.assertAlmostEqual(s.Volume, H * math.pi * abs(r * r - 100), delta=1e-6)
         self.rimFillet(0.5)
@@ -1736,7 +1847,7 @@ class TestThickenSheetCaps(unittest.TestCase):
     def testGuardRefusedKeepsTheSplitPiece(self):
         from unittest import mock
 
-        with mock.patch.object(S, "_laterals_kept", lambda laterals, piece, res: False):
+        with mock.patch.object(S, "_laterals_kept", lambda laterals, piece, res: False),                 mock.patch.object(S, "_merge_split_caps", lambda shape, faces: shape):
             s = self.thicken(self.sheet(rounded_rectangle(40, 20, 5)), 2.0, 0.0)
         # 8 + 8 laterals and one cap strip per boundary edge: the result before ops#889
         self.assertEqual(self.kinds(s), {"Cylinder": 8, "Plane": 24})
@@ -1862,7 +1973,7 @@ class TestThickenSheetCaps(unittest.TestCase):
         from unittest import mock
 
         src = self.sheet(rounded_rectangle(40, 20, 5))
-        with mock.patch.object(S, "_merge_caps", lambda piece, *a: piece):
+        with mock.patch.object(S, "_merge_caps", lambda piece, *a: piece),                 mock.patch.object(S, "_merge_split_caps", lambda shape, faces: shape):
             s0 = self.thicken(src, 2.0, 0.0)
             self.assertEqual(len(s0.Faces), 32)
             z, y = s0.BoundBox.ZMax, s0.BoundBox.YMin

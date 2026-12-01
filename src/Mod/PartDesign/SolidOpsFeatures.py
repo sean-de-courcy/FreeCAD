@@ -434,15 +434,73 @@ def _ruled_cylinder_piece(face, t1, t2, out):
     if pairs is None:  # no exact offsets here: the scaled copies, which _leg_piece checks as any piece
         f_a, f_b = face.transformGeometry(m_a), face.transformGeometry(m_b)
         pairs = [(e.transformGeometry(m_a), e.transformGeometry(m_b)) for e in edges]
-    faces = [f_a, f_b]
-    for ea, eb in pairs:
-        faces.extend(Part.makeRuledSurface(ea, eb).Faces)
-    sewn = Part.Compound(faces)
-    sewn.sewShape(1e-6)
-    solid = Part.Solid(Part.Shell(sewn.Faces))
-    if solid.Volume < 0:
-        solid.reverse()
-    return solid
+    def build(loops):
+        faces = [f_a, f_b]
+        done = set()
+        for chain, flips in loops:
+            ea = _joined_edge([pairs[k][0] for k in chain], flips)
+            eb = _joined_edge([pairs[k][1] for k in chain], flips)
+            faces.extend(Part.makeRuledSurface(ea, eb).Faces)
+            done.update(chain)
+        for k, (ea, eb) in enumerate(pairs):
+            if k not in done:
+                faces.extend(Part.makeRuledSurface(ea, eb).Faces)
+        sewn = Part.Compound(faces)
+        sewn.sewShape(1e-6)
+        solid = Part.Solid(Part.Shell(sewn.Faces))
+        if solid.Volume < 0:
+            solid.reverse()
+        return solid
+
+    loops = _closed_loops(edges)
+    if loops:
+        # one cap per end loop, as Onshape (ops#1223 K): a loop of several edges (an oblique end in two arcs
+        # meeting at the seam) is ruled once, between its images on the two offsets joined into one curve each
+        # (each image runs as its edge: the rulings stay the face's normals, and _leg_piece checks the volume)
+        try:
+            solid = build(loops)
+            if solid.isValid() and len(solid.Faces) == 2 + len(pairs) - sum(len(c) - 1 for c, _ in loops):
+                return solid
+        except Exception:
+            pass
+    return build([])
+
+
+def _joined_edge(edges, flips):
+    """The edges, in order (each reversed where flips says), as one B-spline edge (GeomConvert's join)."""
+    curve = None
+    for e, flip in zip(edges, flips):
+        c = e.Curve.toBSpline(e.FirstParameter, e.LastParameter)
+        if flip:
+            c.reverse()
+        if curve is None:
+            curve = c
+        else:
+            curve.join(c)
+    return Part.Edge(curve)
+
+
+def _closed_loops(edges):
+    """[(indices into edges, reversed flags)], in loop order, for each closed loop of two or more edges whose
+    curves join into one closed curve (exact for conics)."""
+    out = []
+    for group in Part.sortEdges(list(edges)):
+        if len(group) < 2:
+            continue
+        try:
+            wire = Part.Wire(group)
+            if not wire.isClosed():
+                continue
+            ordered = wire.OrderedEdges
+            idx = [next(i for i, x in enumerate(edges) if x.isSame(e)) for e in ordered]
+            flips = [e.Orientation == "Reversed" for e in ordered]
+            joined = _joined_edge([edges[k] for k in idx], flips)
+            if abs(joined.Length - wire.Length) > 1e-6 * max(1.0, wire.Length) or not joined.isClosed():
+                continue
+            out.append((idx, flips))
+        except Exception:
+            continue
+    return out
 
 
 def _offset_piece(face, t1, t2):
@@ -769,6 +827,129 @@ def _plane_caps(shape):
     return res
 
 
+def _sheet_free_edges(faces):
+    """(midpoint, the sheet's normal there) for every free boundary edge of the sheets."""
+    out = []
+    for group in _components(faces):
+        surf = _as_surface(group)
+        for e in surf.getFreeEdges().Edges:
+            if e.Degenerated or e.Length <= TOL:
+                continue
+            p = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            owner = [f for f in group if any(e.isSame(x) for x in f.Edges)]
+            if not owner:
+                owner = sorted(group, key=lambda f: f.distToShape(Part.Vertex(p))[0])[:1]
+            f = owner[0]
+            u, v = f.Surface.parameter(p)
+            out.append((p, f.normalAt(u, v)))
+    return out
+
+
+def _cap_faces(shape, free):
+    """Indices of the shape's plane faces that are end caps: each holds a free boundary point of the sheet and
+    stands square to the sheet there (a lateral face lies along the sheet's offset, its normal along the sheet's)."""
+    caps = []
+    for k, f in enumerate(shape.Faces):
+        if not isinstance(f.Surface, Part.Plane):
+            continue
+        axis = App.Vector(f.Surface.Axis)
+        for p, n in free:
+            if abs(axis.dot(n)) <= 1e-6 and f.distToShape(Part.Vertex(p))[0] <= 1e-6:
+                caps.append(k)
+                break
+    return caps
+
+
+def _same_plane(f, g):
+    a, b = App.Vector(f.Surface.Axis), App.Vector(g.Surface.Axis)
+    return a.cross(b).Length <= 1e-9 and abs((App.Vector(g.Surface.Position) - App.Vector(f.Surface.Position)).dot(a)) <= TOL
+
+
+def _merge_split_caps(shape, faces):
+    """One cap per planar end, on every path (ops#1223 K): where a sheet's end loop is several edges, the
+    pieces' fill gives a cap strip per edge, and on the per-face path (_thicken_per_face) or where the sheet's
+    own faces lie on one surface nothing merges them (_merge_caps needs removeSplitter, which would merge
+    those laterals too). Each group of adjacent cap faces in one plane is rebuilt as one plane face on the
+    group's outer boundary; no other face is touched. Taken only when the result is valid, has the same solids
+    and volume, and every other face is still there with its edge count; else the shape as it was."""
+    try:
+        free = _sheet_free_edges(faces)
+        caps = _cap_faces(shape, free)
+    except Exception:
+        return shape
+    if len(caps) < 2:
+        return shape
+    F = shape.Faces
+    parent = {k: k for k in caps}
+
+    def root(k):
+        while parent[k] != k:
+            k = parent[k]
+        return k
+
+    for i, a in enumerate(caps):
+        for b in caps[i + 1:]:
+            if _same_plane(F[a], F[b]) and any(e.isSame(x) for e in F[a].Edges for x in F[b].Edges):
+                parent[root(b)] = root(a)
+    groups = {}
+    for k in caps:
+        groups.setdefault(root(k), []).append(k)
+    groups = [sorted(g) for g in groups.values() if len(g) > 1]
+    if not groups:
+        return shape
+    pairs, removed, names = [], [], []
+    try:
+        for g in groups:
+            edges = []
+            for k in g:
+                for e in F[k].Edges:
+                    hit = [x for x in edges if x[0].isSame(e)]
+                    if hit:
+                        hit[0][1] += 1
+                    else:
+                        edges.append([e, 1])
+            rim = [e for e, c in edges if c == 1]
+            wires = [Part.Wire(es) for es in Part.sortEdges(rim)]
+            if not wires or any(not w.isClosed() for w in wires):
+                return shape
+            wires.sort(key=lambda w: -Part.Face(w).Area)
+            first = F[g[0]]
+            n = _oriented_normal(first)
+            nf = Part.Face(Part.Plane(App.Vector(first.Surface.Position), App.Vector(first.Surface.Axis)), wires[0])
+            if len(wires) > 1:
+                nf.cutHoles(wires[1:])
+            if _oriented_normal(nf).dot(n) < 0:
+                nf.reverse()
+            area = sum(F[k].Area for k in g)
+            if not nf.isValid() or abs(nf.Area - area) > TOL * max(1.0, area):
+                return shape
+            pairs.append((first, nf))
+            # every strip's name, so a reference to any of them finds the cap whichever strip comes first in the
+            # fuse's face order (a redrawn end edge reorders them; review pr1223k-r1, L1-L3)
+            names.append([n for n in (shape.getElementMappedName("Face%d" % (k + 1)) for k in g) if n])
+            removed.extend(F[k] for k in g[1:])
+        res = shape.replaceShape(pairs)
+        gone = [g for f in removed for g in res.Faces if g.isSame(f) or g.isPartner(f)]
+        if len(gone) != len(removed):
+            return shape
+        res = res.removeShape(gone)
+        if (res.isNull() or not res.isValid() or len(res.Solids) != len(shape.Solids)
+                or len(res.Faces) != len(F) - len(removed)
+                or abs(res.Volume - shape.Volume) > TOL * max(1.0, abs(shape.Volume))):
+            return shape
+        merged = set(k for g in groups for k in g)
+        others = [f for k, f in enumerate(F) if k not in merged]
+        if _lateral_match(others, shape) != _lateral_match(others, res) or _lateral_match(others, res) is None:
+            return shape
+        for (_, nf), group_names in zip(pairs, names):
+            k = next(i for i, g in enumerate(res.Faces) if g.isSame(nf) or g.isPartner(nf))
+            for j, name in enumerate(group_names):
+                res.setElementName(element="Face%d" % (k + 1), name=name, overwrite=(j == 0))
+    except Exception:
+        return shape
+    return res
+
+
 def _check_edges(tool):
     """Every edge of the tool valid, and its box computable from the exact geometry (a copy without
     triangulation). An edge whose range lies outside its curve's, or reversed, makes the box fail
@@ -809,7 +990,7 @@ def thicken_tool(faces, t1, t2):
     tool = pieces[0]
     if len(pieces) > 1:
         tool = pieces[0].fuse(pieces[1:])
-    tool = _plane_caps(tool)
+    tool = _merge_split_caps(_plane_caps(tool), faces)
     _check_edges(tool)
     return tool
 
