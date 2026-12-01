@@ -28,6 +28,7 @@
 #include <set>
 #include <string_view>
 
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_Circle.hxx>
@@ -41,6 +42,7 @@
 
 #include <Base/Exception.h>
 #include <App/Document.h>
+#include <App/ElementSolver.h>
 #include <App/NameTable.h>
 #include <Base/Reader.h>
 #include <Mod/Part/App/Part2DObject.h>
@@ -294,6 +296,67 @@ private:
     };
     std::vector<Entry> chain;
 };
+
+// ops#1223 review pr615-r2 T1: the B-spline blend pieces of one loop, joined onto one surface
+// (Part::BlendSeamJoin), are merged by the refine into one face that holds every piece's name. A
+// reference made on it stored the first piece's, so when an edit stops the join (it is a test
+// within the faces' tolerance) it resolved to that piece alone, silently. The merged face takes the
+// join's own name instead, made from its pieces' names as the profile join's (ops#1149,
+// FeatureExtrude.cpp): when the pieces part again its name is no single piece's, and the solver
+// breaks it with the pieces listed (an unjoined piece) instead of taking one. Only a B-spline face
+// of the refined result merged from two or more of the raw result's faces that the fillet made
+// (no name of the base's)
+void nameJoinedBlends(Part::TopoShape& refined, const Part::TopoShape& raw, const Part::TopoShape& base)
+{
+    if (refined.isNull() || raw.isNull() || refined.getShape().IsSame(raw.getShape())) {
+        return;
+    }
+    const int count = refined.countSubShapes(TopAbs_FACE);
+    for (int i = 1; i <= count; ++i) {
+        const TopoDS_Shape face = refined.getSubShape(TopAbs_FACE, i);
+        if (BRepAdaptor_Surface(TopoDS::Face(face), Standard_False).GetType()
+            != GeomAbs_BSplineSurface) {
+            continue;
+        }
+        const Data::IndexedName element = Data::IndexedName::fromConst("Face", i);
+        auto names = refined.getElementMappedNames(element);
+        if (names.size() < 2) {
+            continue;
+        }
+        std::set<int> pieces;
+        bool made = true;
+        for (const auto& [name, ids] : names) {
+            const Data::IndexedName piece = raw.getIndexedName(name);
+            if (!piece || std::string_view(piece.getType()) != "Face" || base.getIndexedName(name)) {
+                made = false;
+                break;
+            }
+            pieces.insert(piece.getIndex());
+        }
+        if (!made || pieces.size() < 2) {
+            continue;
+        }
+        // The pieces' names sorted by value (I-N1): a list of names is a set
+        std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
+            return a.first.toString() < b.first.toString();
+        });
+        Data::ElementIDRefs sids;
+        Data::DecodedMappedSection section;
+        for (const auto& [name, ids] : names) {
+            section.linkedNames.push_back(name.toString());
+            sids += ids;
+        }
+        section.iterationTag = std::to_string(refined.Tag);
+        section.opCode = Data::NameAncestry::profileJoinOpCode;  // the join's own, as the profile join's
+        section.index = "0";
+        section.elementType = 'F';
+        section.duplicateCount = "0";
+        section.mapperFlags = {Data::MAPPER_FLAG_GENERATED};
+        const Data::MappedName join(Data::MappedName::makeEncodedSection(section));
+        // in place of the pieces' names: the join's is the merged face's only name
+        refined.setElementName(element, join, refined.Tag, &sids, true);
+    }
+}
 }  // namespace
 
 App::DocumentObjectExecReturn* Fillet::build()
@@ -313,6 +376,10 @@ App::DocumentObjectExecReturn* Fillet::build()
         return App::DocumentObject::StdReturn;
     }
     if (!reapplying && onlyHaveRefined()) {
+        // ops#1223: the joined blends take the join's name here too, as in a whole compute
+        Part::TopoShape refined = Shape.getShape();
+        nameJoinedBlends(refined, rawShape, getBaseTopoShape(/*silent=*/true));
+        Shape.setValue(refined);
         return App::DocumentObject::StdReturn;
     }
 
@@ -371,6 +438,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             !reapplying && StudioOwner.getValue() && studioDressUpTake(this, baseShape, edges, raw)) {
             this->rawShape = raw;
             shape = refineShapeIfActive(raw);
+            nameJoinedBlends(shape, raw, baseShape);
             if (!isSingleSolidRuleSatisfied(shape.getShape())) {
                 return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                     "Exception",
@@ -541,15 +609,15 @@ App::DocumentObjectExecReturn* Fillet::build()
                     }
                 }
             }
-            dressUpReappliedFrom(
-                shape,
-                owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape),
-                !recorder.built()
-            );
+            Part::TopoShape refined
+                = owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape);
+            nameJoinedBlends(refined, shape, baseShape);
+            dressUpReappliedFrom(shape, refined, !recorder.built());
             return App::DocumentObject::StdReturn;
         }
         this->rawShape = shape;
         shape = refineShapeIfActive(shape);
+        nameJoinedBlends(shape, this->rawShape, baseShape);
         if (!isSingleSolidRuleSatisfied(shape.getShape())) {
             return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                 "Exception",
