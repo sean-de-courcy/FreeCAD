@@ -585,7 +585,8 @@ names it.
 | `fix/i1190-foot-arc-forms` | fix | ops#1190 | - | open | `1ef6ff4a82` (fork PR 587), 2026-11-29 | never (fork fix): a foot arc ending at its floor's rim is cause P's cusp end, not ops#1040 B's touch: built again as Onshape's |
 | `fix/i1144-direct-planes` | fix | ops#1144 | - | open | `6fc27ad3df` (fork PR 579), 2026-11-29 | drop if upstream's refine builds merged planes without ShapeFix and whole-shell sewing |
 | `fix/i1195-studio-common` | fix | ops#1195 | - | open | `c4a2457117` (fork PR 589), 2026-11-29 | fork-only (the studio-owner route) |
-| `fix/i1195-join-check` | fix | ops#1195 | - | open | (fork PR 590) | fork-only (the studio-owner route) |
+| `fix/i1195-join-check` | fix | ops#1195 | - | open | `a514119593` (fork PR 590), 2026-11-29 | fork-only (the studio-owner route) |
+| `fix/i1157-insert-mini-fillet` | fix | ops#1157 | - | open | (fork PR 585) | drop if upstream's fillet ends a concave round on a wall opening's outline |
 
 ## Fork-only commits in carried topics
 
