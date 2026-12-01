@@ -11690,3 +11690,115 @@ class NotchMouthBallTest(unittest.TestCase):
             self.assertEqual(len(splines), 2, r)
             for f in splines:
                 self.assertLess(self.ballMiss(base, f, r), 1e-6, r)
+
+
+class NotchMouthMeetTest(unittest.TestCase):
+    """ops#1202 A (RB164, RB175): a round along a V notch's mouth, over the rounds of its floor. Block x, y
+    -20..20, z -10..10; the triangle (1.113, -20) (0, -16.247) (-1.113, -20) cut from z 2 up through the
+    face y -20; q 1 on the two slanted floor lines; then R on the mouth chain on y -20 (flank line,
+    ellipse, floor line, ellipse, flank line). The floor between the two q rounds is a strip 0.14 wide
+    at the mouth, so the two ellipse rounds meet over it.
+
+    Expected, geometrically (Onshape's option (b), RB175): each ellipse round is the rolling ball's pipe
+    on c_i, the plane y = -20 + R cut by the cylinder of radius 1 + R about Q_i's axis. It is tangent to
+    the front face and to Q_i until its contact on Q_i reaches the groove G = Q_1 n Q_2 (at x 0), then
+    runs on touching the front face only, to M, where c_i crosses x 0. The two pipes meet in a concave
+    crease in the plane x 0 from T (on G) to M (on the front face). The floor triangle and the floor
+    line's round vanish: F 11 -> 14 (2 swept faces and 2 cylinders). Below R 0.236 c_i's lowest point
+    stays on its own side and the floor line gets a ball of its own: OCCT's case, as before."""
+
+    # RB175 (Onshape): V, the vertices on x 0 (M on the front face, T on G), the crease's z on x 0
+    ONSHAPE = {
+        2.0: (31959.740196, (-20.0, 0.042228), (-18.245526, 2.098018),
+              [(-19.99, 0.244776), (-19.75, 1.02876), (-19.5, 1.39492), (-19.0, 1.824726), (-18.5, 2.045),
+               (-18.3, 2.089771)]),
+        1.0: (31965.914686, (-20.0, 1.011835), (-19.057151, 2.020411),
+              [(-19.99, 1.153729), (-19.75, 1.6785), (-19.5, 1.885799), (-19.25, 1.989729)]),
+    }
+
+    def base(self):
+        pts = [V(1.113, -20.0, 2.0), V(0.0, -16.247, 2.0), V(-1.113, -20.0, 2.0)]
+        d0 = pts[0] - pts[1]
+        d0.normalize()
+        d1 = pts[-1] - pts[-2]
+        d1.normalize()
+        poly = [pts[0] + d0 * (1.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (1.0 / abs(d1.y))]
+        notch = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, 9))
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10)).cut(notch)
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2)
+        q = box.makeFillet(1.0, floor)
+        self.assertEqual(len(q.Faces), 11)
+        return q
+
+    def testRoundsMeetOverTheStrip(self):
+        base = self.base()
+        for r in (2.0, 1.0):
+            volume, m, t, crease = self.ONSHAPE[r]
+            result = base.makeFillet(r, NotchMouthBallTest.mouth(self, base))
+            self.assertTrue(result.isValid(), r)
+            self.assertEqual((len(result.Faces), len(result.Edges), len(result.Vertexes)), (14, 32, 20), r)
+            self.assertAlmostEqual(result.Volume, volume, delta=3e-4)
+            # No face is left on the floor's plane, z 2
+            for f in result.Faces:
+                if f.Surface.TypeId == "Part::GeomPlane":
+                    self.assertFalse(abs(f.BoundBox.ZMin - 2) < 1e-9 and abs(f.BoundBox.ZMax - 2) < 1e-9, r)
+            splines = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+            cylinders = [
+                f
+                for f in result.Faces
+                if f.Surface.TypeId == "Part::GeomCylinder"
+                and abs(f.Surface.Radius - r) < 1e-9
+                and abs(abs(f.Surface.Axis.z) - 1) < 1e-9
+            ]
+            self.assertEqual(len(splines), 2, r)
+            self.assertEqual(len(cylinders), 2, r)
+            for f in splines:
+                self.assertLess(NotchMouthBallTest.ballMiss(self, base, f, r), 1e-6, r)
+                # Each lies on its own side of x 0 (its points; a spline face's box is its poles')
+                xs = [p.x for p in f.tessellate(0.01)[0]]
+                self.assertTrue(min(xs) > -1e-6 or max(xs) < 1e-6, r)
+            onPlane = [v.Point for v in result.Vertexes if abs(v.Point.x) < 1e-7 and v.Point.y < -17]
+            for y, z in (m, t):
+                self.assertTrue(
+                    any(abs(p.y - y) < 1e-5 and abs(p.z - z) < 1e-5 for p in onPlane), (r, y, z, onPlane)
+                )
+            # The crease on x 0: the top of the solid there
+            for y, z in crease:
+                section = result.section(Part.makeLine(V(0, y, 5), V(0, y, -5)))
+                top = max(p.Point.z for p in section.Vertexes)
+                self.assertAlmostEqual(top, z, delta=1e-5, msg=(r, y))
+
+    def testJustAboveTheLimit(self):
+        # c_i's lowest point passes x 0 at R 0.236 and Q_i's contact reaches G before M from there on
+        # (skeptic sk1202b, point 2): R 0.3 is the same case
+        base = self.base()
+        result = base.makeFillet(0.3, NotchMouthBallTest.mouth(self, base))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Faces), 14)
+        self.assertEqual(len([f for f in result.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]), 2)
+
+    def testBelowTheLimitIsNotThisCase(self):
+        # R 0.15: c_i's lowest point stays on its own side, so the floor line gets a ball of its own
+        # between the two ellipse rounds (B's topology). OCCT builds it, and nothing here changes:
+        # the floor triangle stays (one face on z 2), F 16 with 5 cylinders
+        base = self.base()
+        result = base.makeFillet(0.15, NotchMouthBallTest.mouth(self, base))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Faces), 16)
+        floor = [
+            f
+            for f in result.Faces
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(f.BoundBox.ZMin - 2) < 1e-9
+            and abs(f.BoundBox.ZMax - 2) < 1e-9
+        ]
+        self.assertEqual(len(floor), 1)

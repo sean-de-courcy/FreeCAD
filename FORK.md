@@ -588,7 +588,8 @@ names it.
 | `fix/i1195-join-check` | fix | ops#1195 | - | open | `a514119593` (fork PR 590), 2026-11-29 | fork-only (the studio-owner route) |
 | `fix/i1157-insert-mini-fillet` | fix | ops#1157 | - | open | `fa38f2eb69` (fork PR 585), 2026-12-01 | drop if upstream's fillet ends a concave round on a wall opening's outline |
 | `fix/i1040-notch-flare` | fix | ops#1040 | - | open | `adad8cbd6e` (fork PR 591), 2026-12-01 | drop if upstream's fillet ends a concave round on a flared groove's opening |
-| `fix/i1202-notch-mouth` | fix | ops#1202 | - | open | (fork PR 594) | drop if upstream's fillet builds a rolling ball on spline walls |
+| `fix/i1202-notch-mouth` | fix | ops#1202 | - | open | `1fbe12d51d` (fork PR 594), 2026-12-01 | drop if upstream's fillet builds a rolling ball on spline walls |
+| `fix/i1202-notch-mouth-a` | fix | ops#1202 | - | open | (fork PR 595) | drop if upstream's fillet builds a notch mouth's meeting rounds |
 
 ## Fork-only commits in carried topics
 
