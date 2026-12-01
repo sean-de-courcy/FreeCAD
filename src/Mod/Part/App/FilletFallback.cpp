@@ -26071,7 +26071,13 @@ TopoDS_Shape constructNotchMouth(
             {c0, c0.Translated(-gp_Vec(inward) * radius), corner, c0.Translated(-gp_Vec(side.u0) * radius)}
         );
         const TopoDS_Shape prism = BRepPrimAPI_MakePrism(section, gp_Vec(along) * length, Standard_True).Shape();
-        const TopoDS_Shape cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(c0, along), radius, length).Shape();
+        // The seam away from the round's arc (ops#898 E): the contacts lie at -inward and -u0 from c0
+        // and the arc between them is less than half a turn, so X along inward + u0 puts the seam a
+        // quarter turn or more from both. With OCCT's default X (+x for a line along z) a seam inside
+        // the arc split the round's face in two, and the count check refused the mouth
+        const gp_Dir seam(gp_Vec(inward) + gp_Vec(side.u0));
+        const TopoDS_Shape cylinder
+            = BRepPrimAPI_MakeCylinder(gp_Ax2(c0, along, seam), radius, length).Shape();
         BRepAlgoAPI_Cut flankCut;
         {
             TopTools_ListOfShape arguments;

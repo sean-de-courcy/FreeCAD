@@ -12103,6 +12103,26 @@ class NotchMouthMeetTest(unittest.TestCase):
                 top = max(p.Point.z for p in section.Vertexes)
                 self.assertAlmostEqual(top, z, delta=1e-5, msg=(r, y))
 
+    def testTurnedAboutTheFlankLines(self):
+        # ops#898 E, change 1: the same mouth turned about z (the flank lines' direction) in steps of
+        # 15 degrees, so that +x (OCCT's default seam of a cylinder along z) lies inside a flank
+        # round's arc, on one of its contact lines (90: the front face's outward normal along +x), or
+        # outside. The round is the same solid in every position: 14 faces, valid, RB175's volume.
+        # Before the change 7 of the 24 were refused (2 cylinders split at the seam: 4 faces more)
+        base = self.base()
+        chain = NotchMouthBallTest.mouth(self, base)
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in chain)]
+        volume = self.ONSHAPE[2.0][0]
+        for degrees in range(0, 360, 15):
+            turn = FreeCAD.Matrix()
+            turn.rotateZ(math.radians(degrees))
+            turned = base.copy()
+            turned.transformShape(turn, True)
+            result = turned.makeFillet(2.0, [turned.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), degrees)
+            self.assertEqual(len(result.Faces), 14, degrees)
+            self.assertAlmostEqual(result.Volume, volume, delta=3e-4, msg=degrees)
+
     def testJustAboveTheLimit(self):
         # c_i's lowest point passes x 0 at R 0.236 and Q_i's contact reaches G before M from there on
         # (skeptic sk1202b, point 2): R 0.3 is the same case
