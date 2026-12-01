@@ -9046,10 +9046,41 @@ class NotchEndFilletTest(unittest.TestCase):
             )
         )
 
-    def channel(self, cx, h, a, vee=False, seamLow=False, nurbs=False):
+    def channel(self, cx, h, a, vee=False, seamLow=False, nurbs=False, trimmed=False):
         rim = self.profile(cx, 15, h, 12, vee).extrude(V(0, 7, 0))
         rad = math.radians(a)
-        groove = self.profile(cx, 15, h, 40, vee, seamLow).extrude(V(0, -14 * math.cos(rad), 14 * math.sin(rad)))
+        along = V(0, -14 * math.cos(rad), 14 * math.sin(rad))
+        groove = self.profile(cx, 15, h, 40, vee, seamLow).extrude(along)
+        if trimmed:
+            # ops#1045 (NS88 Labyrinth Mini #26): the groove's round face on an extrusion of its arc
+            # trimmed at the floor, which stops short of the strip's far end (no flare); the same
+            # solid as the whole arc's (GrooveFlareFilletTest.tools' way)
+            xs = math.sqrt(self.RC**2 - h * h)
+            circle = Part.Circle(V(cx, 15, 4 + h), V(0, -1, 0), self.RC)
+            circle.XAxis = V(0, 0, 1)
+            start = math.acos(-h / self.RC)
+            arc = Part.ArcOfCircle(circle, start, 2 * math.pi - start)
+            left, right = V(cx - xs, 15, 4), V(cx + xs, 15, 4)
+            face = Part.Face(
+                Part.Wire(
+                    [
+                        arc.toShape(),
+                        Part.makeLine(right, V(right.x, 15, 40)),
+                        Part.makeLine(V(right.x, 15, 40), V(left.x, 15, 40)),
+                        Part.makeLine(V(left.x, 15, 40), left),
+                    ]
+                )
+            )
+            groove = face.extrude(along)
+            round_ = [g for g in groove.Faces if g.Surface.TypeId == "Part::GeomSurfaceOfExtrusion"]
+            self.assertEqual(len(round_), 1)
+            faces = [
+                Part.Face(Part.SurfaceOfExtrusion(arc, along), g.OuterWire) if g.isSame(round_[0]) else g
+                for g in groove.Faces
+            ]
+            groove = Part.Solid(Part.Shell(faces))
+            groove.fix(1e-7, 1e-7, 1e-7)
+            self.assertTrue(groove.isValid())
         if nurbs:
             # the groove a B-spline surface, bounded (as a document's swept channel can be)
             groove = groove.toNurbs()
@@ -9106,9 +9137,9 @@ class NotchEndFilletTest(unittest.TestCase):
                 total += gauss_legendre(over, a0 + (a1 - a0) * g0, a0 + (a1 - a0) * g1)
         return total
 
-    def case(self, centres, h, a, vee=False, mirrored=False):
+    def case(self, centres, h, a, vee=False, mirrored=False, trimmed=False):
         """The base, its edge, the expected solid and the box it is compared in, and the volume added"""
-        tools = [self.channel(cx, h, a, vee) for cx in centres]
+        tools = [self.channel(cx, h, a, vee, trimmed=trimmed) for cx in centres]
         tool = tools[0] if len(tools) == 1 else tools[0].fuse(tools[1:])
         step = self.step()
         lo = -1.0 if len(centres) == 1 else centres[0]
@@ -9120,6 +9151,12 @@ class NotchEndFilletTest(unittest.TestCase):
         reach = math.sqrt(self.RC * self.RC - h * h)
         x0 = 0.0 if len(centres) == 1 else centres[0] + reach
         x1 = centres[-1] - reach
+        if trimmed:
+            # The trimmed groove differs from the whole arc's only in the air in front of the wall,
+            # which the base has either way: the rule's tool is the groove's circle up to the flat
+            # side's plane (notchEnd's sheet), the whole arc's
+            untrimmed = [self.channel(cx, h, a, vee) for cx in centres]
+            tool = untrimmed[0] if len(untrimmed) == 1 else untrimmed[0].fuse(untrimmed[1:])
         expected = step.makeFillet(self.r, [self.edge(step, 0.0, 40.0)]).cut(tool)
         # only between the channels' middles (from the block's end with one): the expected solid is
         # rounded past them too
@@ -9127,9 +9164,9 @@ class NotchEndFilletTest(unittest.TestCase):
         added = (1 - math.pi / 4) * self.r**2 * length + len(centres) * self.past(h, a)
         return base, self.edge(base, x0, x1), expected.common(box), box, added
 
-    def check(self, centres, h, a, mirrored=False, rc=3.0, roundEdges=None):
+    def check(self, centres, h, a, mirrored=False, rc=3.0, roundEdges=None, trimmed=False):
         self.RC = rc
-        base, edge, want, box, added = self.case(centres, h, a, mirrored=mirrored)
+        base, edge, want, box, added = self.case(centres, h, a, mirrored=mirrored, trimmed=trimmed)
         got = base.makeFillet(self.r, [edge])
         self.assertTrue(got.isValid())
         self.assertEqual(len(got.Solids), 1)
@@ -9157,6 +9194,14 @@ class NotchEndFilletTest(unittest.TestCase):
         for h, a, rc in ((0.25, 30.0, 3.0), (1.0, 30.0, 3.0), (0.25, 60.0, 3.0), (0.25, 30.0, 1.8)):
             with self.subTest(h=h, a=a, rc=rc):
                 self.check([20.0], h, a, rc=rc, roundEdges=5)
+
+    def testRoundEndsAtAGrooveTrimmedAtTheFloor(self):
+        # ops#1045 (NS88 Labyrinth Mini #26, rd1045's D1): the groove's arc trimmed at the floor, no
+        # flare; the strip's far end lies past the trim (by no more than a quarter of the round's
+        # extent along the circle). Onshape: fillet(step) - tool (NE1)
+        for h, a in ((0.25, 30.0), (0.0625, 30.0), (0.25, 45.0)):
+            with self.subTest(h=h, a=a):
+                self.check([20.0], h, a, roundEdges=5, trimmed=True)
 
     def testRoundEndsAtAChannelAcrossTheFloor(self):
         # The strip on the edge's other face
@@ -9220,6 +9265,134 @@ class NotchEndFilletTest(unittest.TestCase):
         # At 75 deg the groove leaves the floor 0.74 from the wall, inside the round's 1.5: the
         # round would run on over the floor beside it, not known from Onshape (review of the design)
         self.refused(0.25, 75.0)
+
+
+class FootEllipseNotchEndTest(unittest.TestCase):
+    """ops#1045 B, designed (notes fillet-foot-ellipse-1045-design): NotchEndFilletTest's step whose
+    wall (y 15) runs tangentially into a half ellipse in plan (centre (5, 9), semi-axes 6 along y and
+    4 along x, through (1, 9)) and back out into a second wall (y 3) to the block's end: a pocket,
+    the ball on the ellipse's concave side. The channel crosses the first wall at x 20 (h above the
+    floor, the groove rising at a). The chain line + ellipse + line is rounded, r 1.5: OCCT is not
+    done at the channel, nor does the construction cover an ellipse without its foot tool. Onshape's
+    round is the rolling ball along the chain (RB2), trimmed at the channel as NE1: fillet(step) -
+    tool. The material added, in closed form: the section's area S times the lines' lengths, plus
+    along the ellipse S (L - c k) (Pappus along a planar path; L its length, k = pi its turn toward
+    the ball, c the section's centroid's distance from the edge), plus the groove's part past the
+    channel's flat side (NotchEndFilletTest.past). A boss variant (a tongue whose end is the half
+    ellipse, the channel through it, both lines ending there) turns away from the ball: S (L + c k)."""
+
+    r = 1.5
+
+    def notch(self):
+        return NotchEndFilletTest("testChannelAboveTheRadiusIsOcctsOwn")
+
+    def arc(self):
+        ellipse = Part.Ellipse(V(5, 9, 4), 6, 4)
+        ellipse.XAxis = V(0, 1, 0)
+        return Part.ArcOfEllipse(ellipse, 0, math.pi).toShape()  # (5, 15) over (1, 9) to (5, 3)
+
+    def pocket(self):
+        arc = self.arc()
+        points = [v.Point for v in arc.Vertexes]
+        half = Part.Face(Part.Wire([arc, Part.makeLine(points[-1], points[0])])).extrude(V(0, 0, 6))
+        air = Part.makeBox(35, 12, 6, V(5, 3, 4)).fuse(half).removeSplitter()
+        return Part.makeBox(40, 20, 10).cut(air)
+
+    def tongue(self):
+        # The material between y 3 and 15 ending in the half ellipse, the air all round it (the
+        # floor 7 wide beyond its tip, 13 in front of its sides)
+        arc = self.arc()
+        points = [v.Point for v in arc.Vertexes]
+        half = Part.Face(Part.Wire([arc, Part.makeLine(points[-1], points[0])])).extrude(V(0, 0, 6))
+        tongue = Part.makeBox(35, 12, 6, V(5, 3, 4)).fuse(half).removeSplitter()
+        layer = Part.makeBox(46, 38, 6, V(-6, -10, 4)).cut(tongue)
+        return Part.makeBox(46, 38, 10, V(-6, -10, 0)).cut(layer)
+
+    def chain(self, shape):
+        def foot(e):
+            return all(abs(v.Z - 4) < 1e-7 for v in e.Vertexes)
+
+        lines = [
+            e
+            for e in shape.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and foot(e)
+            and abs(min(v.X for v in e.Vertexes) - 5) < 1e-6
+            and any(all(abs(v.Y - y) < 1e-7 for v in e.Vertexes) for y in (3.0, 15.0))
+        ]
+        arcs = [e for e in shape.Edges if e.Curve.TypeId == "Part::GeomEllipse" and foot(e)]
+        self.assertEqual((len(lines), len(arcs)), (2, 1))
+        return lines + arcs
+
+    def turned(self, pocket):
+        """The ellipse's added volume, S (L -+ c pi): the length by quadrature"""
+        r = self.r
+        area = (1 - math.pi / 4) * r * r
+        centroid = r * (10 - 3 * math.pi) / (3 * (4 - math.pi))
+        length = gauss_legendre(lambda u: math.sqrt(36 * math.sin(u) ** 2 + 16 * math.cos(u) ** 2), 0.0, math.pi, 64)
+        return area * (length - (1 if pocket else -1) * centroid * math.pi)
+
+    def through(self, notch, h, a):
+        """The channel through the tongue at x 20, a groove rising out in front of both its sides"""
+        rad = math.radians(a)
+        rim = notch.profile(20.0, 3, h, 12).extrude(V(0, 12, 0))
+        out = notch.profile(20.0, 3, h, 40).extrude(V(0, -14 * math.cos(rad), 14 * math.sin(rad)))
+        return rim.fuse([out, out.mirror(V(0, 9, 0), V(0, 1, 0))])
+
+    def case(self, h, a, boss=False, trimmed=False):
+        notch = self.notch()
+        tool = notch.channel(20.0, h, a, trimmed=trimmed)
+        whole = notch.channel(20.0, h, a)
+        step = self.tongue() if boss else self.pocket()
+        if boss:
+            # both lines end at the channel, each as NotchEndFilletTest's edge at its wall
+            tool = whole = self.through(notch, h, a)
+        base = step.cut(tool)
+        # The rule's tool is the whole arc's (NotchEndFilletTest.case, trimmed)
+        want = step.makeFillet(self.r, self.chain(step)).cut(whole)
+        area = (1 - math.pi / 4) * self.r**2
+        lines = 2 * (20 - notch.RC - 5) if boss else (20 - notch.RC - 5) + 35
+        added = area * lines + self.turned(not boss) + (2 if boss else 1) * notch.past(h, a)
+        return base, want, added
+
+    def check(self, h, a, boss=False, trimmed=False):
+        base, want, added = self.case(h, a, boss, trimmed)
+        got = base.makeFillet(self.r, self.chain(base))
+        self.assertTrue(got.isValid())
+        self.assertEqual(len(got.Solids), 1)
+        self.assertAlmostEqual(got.cut(base).Volume, added, delta=2e-5)
+        self.assertLess(base.cut(got).Volume, 1e-7)
+        box = Part.makeBox(27, 60, 60, V(-7, -20, -20))
+        part, expected = got.common(box), want.common(box)
+        self.assertLess(part.cut(expected).Volume + expected.cut(part).Volume, 1e-5)
+        # the three rounds' faces (two cylinders, the ellipse's blend)
+        self.assertEqual(len(got.Faces), len(base.Faces) + 3)
+
+    def testChainWithAnEllipseEndsAtAChannel(self):
+        for h, a, trimmed in ((0.25, 30.0, False), (0.0625, 30.0, False), (0.25, 30.0, True), (0.0625, 30.0, True)):
+            with self.subTest(h=h, a=a, trimmed=trimmed):
+                self.check(h, a, trimmed=trimmed)
+
+    def testChainAroundABossEndsAtAChannel(self):
+        self.check(0.25, 30.0, boss=True)
+
+    def testRoundOverTheLeastRadiusOfCurvatureIsRefused(self):
+        # b^2 / a = 16 / 6: a ball of r 2.7 can't roll inside the pocket's ends
+        tool = self.notch().channel(20.0, 0.25, 30.0)
+        base = self.pocket().cut(tool)
+        with self.assertRaisesRegex(Exception, "least radius of curvature"):
+            base.makeFillet(2.7, self.chain(base))
+
+    def testPappusAgainstOnshapeRB2(self):
+        # Onshape's RB2 foot (an ellipse a 10, b 5 extruded 5 on a plate, the whole foot rounded):
+        # the added volumes 10.703343, 43.985629 and 101.687800 at r 1, 2 and 3 against S (L + 2 pi c),
+        # the ball outside the ellipse, its turn a whole turn away from it
+        length = gauss_legendre(lambda u: math.sqrt(100 * math.sin(u) ** 2 + 25 * math.cos(u) ** 2), 0.0, 2 * math.pi, 128)
+        for r, onshape in ((1.0, 10.703343), (2.0, 43.985629), (3.0, 101.687800)):
+            with self.subTest(r=r):
+                area = (1 - math.pi / 4) * r * r
+                centroid = r * (10 - 3 * math.pi) / (3 * (4 - math.pi))
+                self.assertAlmostEqual(area * (length + 2 * math.pi * centroid) / onshape, 1.0, delta=1e-3)
 
 
 class OpeningEndFilletTest(unittest.TestCase):

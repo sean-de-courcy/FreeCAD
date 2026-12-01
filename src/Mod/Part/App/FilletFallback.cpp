@@ -1520,6 +1520,9 @@ struct Tool
     /// The relative tolerance of the volume check: the closed forms' own, or a quadrature's
     /// (a reflex corner's cut tools, Corner2Reflex)
     double relTolerance = volumeTolerance;
+    /// A round along an ellipse's foot (footEllipseTool, ops#1045 B): its strips have no far side
+    /// the checks can read, so a strip off its face is refused until measured (skeptic sk1045b 5)
+    bool footEllipse = false;
 };
 
 /** The common part of the two tools at a two-edge corner with unequal dihedral angles (convex
@@ -1627,6 +1630,11 @@ struct EdgeData
     bool cylinderCone = false;
     int coneFace = 0;
     gp_Cone wallCone;
+    /// ops#1045 B (notes/fillet-foot-ellipse-1045-design.md): an open ellipse arc at the foot of a
+    /// wall extruded square to the floor plane it lies in (faces[planeFace], plane), rounded
+    /// concave by a ball in the air (footEllipseTool): line is false, circle is not set. Its ends
+    /// are tangent continuations only (classify)
+    bool footEllipse = false;
     /// Either kind of edge whose angle varies along it (ellipse or cylinderCone)
     bool varying() const
     {
@@ -2001,6 +2009,45 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
             }
         }
     }
+    else if (curve.GetType() == GeomAbs_Ellipse && ctx.request.kind == Kind::Fillet && !data.closed
+             && ((s0.GetType() == GeomAbs_Plane && s1.GetType() == GeomAbs_SurfaceOfExtrusion)
+                 || (s1.GetType() == GeomAbs_Plane && s0.GetType() == GeomAbs_SurfaceOfExtrusion))) {
+        // ops#1045 B: the foot of a wall extruded square to the floor from an ellipse (a pocket
+        // or a boss sketched on the floor or on a face parallel to it): the edge is the wall's
+        // section by the floor (skeptic sk1045b 4: the profile projected along the extrusion)
+        data.line = false;
+        data.footEllipse = true;
+        data.planeFace = s0.GetType() == GeomAbs_Plane ? 0 : 1;
+        const BRepAdaptor_Surface& floor = data.planeFace == 0 ? s0 : s1;
+        const BRepAdaptor_Surface& wall = data.planeFace == 0 ? s1 : s0;
+        data.plane = floor.Plane();
+        const gp_Dir normal = data.plane.Axis().Direction();
+        const gp_Elips ellipse = curve.Ellipse();
+        if (!parallel(ellipse.Axis().Direction(), normal)
+            || data.plane.Distance(ellipse.Location()) > linearTolerance) {
+            refuse("an ellipse that does not lie in its floor's plane");
+        }
+        if (gp_Vec(wall.Direction()).Crossed(gp_Vec(normal)).Magnitude() > 1e-9) {
+            refuse("a wall along an ellipse that is not extruded square to its floor");
+        }
+        const Handle(Adaptor3d_Curve) basis = wall.BasisCurve();
+        if (basis.IsNull() || basis->GetType() != GeomAbs_Ellipse) {
+            refuse("a wall along an ellipse whose profile is not an ellipse");
+        }
+        const gp_Elips profile = basis->Ellipse();
+        // The profile moved along the extrusion (the floor's normal) into the floor's plane
+        const gp_Pnt centre = profile.Location().Translated(
+            gp_Vec(normal) * gp_Vec(profile.Location(), ellipse.Location()).Dot(gp_Vec(normal))
+        );
+        const bool round = ellipse.MajorRadius() - ellipse.MinorRadius() < linearTolerance;
+        if (!parallel(profile.Axis().Direction(), normal)
+            || centre.Distance(ellipse.Location()) > linearTolerance
+            || std::abs(profile.MajorRadius() - ellipse.MajorRadius()) > linearTolerance
+            || std::abs(profile.MinorRadius() - ellipse.MinorRadius()) > linearTolerance
+            || (!round && !parallel(profile.XAxis().Direction(), ellipse.XAxis().Direction()))) {
+            refuse("an ellipse that is not its wall's section by the floor");
+        }
+    }
     else {
         // OCCT's own round is the one along any other curve (notes/fillet-spline-edge.md): the
         // refusal says that OCCT failed there, not that the edge isn't allowed (NEW-165, ops#640)
@@ -2014,15 +2061,43 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
     double middle = (data.first + data.last) / 2;
     gp_Pnt point = curve.Value(middle);
     // On an extruded wall (ops#1045) the normals on any surface: on planes and cylinders the same
+    const bool anySurface = data.extruded || data.footEllipse;
     auto inwardOf = [&](const TopoDS_Face& face, double at) {
-        return data.extruded ? inwardInAny(face, edge, at) : inwardIn(face, edge, at);
+        return anySurface ? inwardInAny(face, edge, at) : inwardIn(face, edge, at);
     };
     gp_Dir inward1 = inwardOf(data.faces[1], middle);
     data.convex = inward1.Dot(
-                      data.extruded ? outwardNormalAny(data.faces[0], point)
-                                    : outwardNormal(data.faces[0], point)
+                      anySurface ? outwardNormalAny(data.faces[0], point)
+                                 : outwardNormal(data.faces[0], point)
                   )
         < 0;
+    if (data.footEllipse) {
+        // Only the concave round, Onshape's RB2 (a convex one is not measured)
+        if (data.convex) {
+            refuse("a convex round along an ellipse's foot");
+        }
+        // The ball on the ellipse's concave side (a pocket) needs r below the least radius of
+        // curvature over the arc, else its centre's path has a cusp. An arc's least radius lies at
+        // an end or at a major vertex (u = k pi) inside it: (a^2 sin^2 u + b^2 cos^2 u)^1.5 / (a b)
+        const gp_Elips ellipse = curve.Ellipse();
+        const gp_Dir air = outwardNormalAny(data.faces[1 - data.planeFace], point);
+        if (gp_Vec(point, ellipse.Location()).Dot(gp_Vec(air)) > 0) {
+            const double a = ellipse.MajorRadius();
+            const double b = ellipse.MinorRadius();
+            auto rho = [&](double u) {
+                const double s = std::sin(u);
+                const double c = std::cos(u);
+                return std::pow(a * a * s * s + b * b * c * c, 1.5) / (a * b);
+            };
+            double least = std::min(rho(data.first), rho(data.last));
+            for (double u = std::ceil(data.first / pi) * pi; u <= data.last; u += pi) {
+                least = std::min(least, rho(u));
+            }
+            if (ctx.request.size1 >= 0.999 * least) {
+                refuse("a round along an ellipse's foot as big as its least radius of curvature");
+            }
+        }
+    }
     // A smooth edge (its faces tangent along it, as where a Boolean leaves a wall tangent to a
     // corner cylinder): no ball is tangent to both faces at a radius other than the corner's own,
     // and OCCT refuses it ("There are no suitable edges"). The tool would roll on over the next
@@ -2658,6 +2733,10 @@ struct VertexEnd
         double at = 0.0;
         bool keepBelow = true;  // the face lies below the bound in its parameter
         TopoDS_Vertex vertex;   // the edge's end
+        /// The end face's surface on its profile curve's untrimmed basis, where the bound lies past
+        /// the curve's trim (an extrusion of an arc trimmed at the floor, ops#1045); null: its own.
+        /// The same parameters: the sheet is made on it and its faces go back onto the face's own
+        Handle(Geom_Surface) basis;
     };
     std::optional<SurfaceBound> bound;
     /// FreeEnd with surfaceEnd, at an opening through the wall that stops at the wall's plane
@@ -2850,7 +2929,7 @@ std::string mitreCornerRefusal(
 {
     const std::string plain = "a concave fillet at a corner with a circle";
     if (ctx.request.kind != Kind::Fillet || a.convex || b.convex || a.line == b.line || a.ruled
-        || b.ruled || shared.IsNull()) {
+        || b.ruled || a.footEllipse || b.footEllipse || shared.IsNull()) {
         return plain;
     }
     const EdgeData& line = a.line ? a : b;
@@ -3021,12 +3100,19 @@ VertexEnd classifyCorner(
     }
     bool curved = !data.line;
     bool ruled = data.ruled;
+    bool foot = data.footEllipse;
     for (const auto& edge : otherSelected) {
         auto other = std::find_if(all.begin(), all.end(), [&](const EdgeData& d) {
             return d.edge.IsSame(edge);
         });
         curved = curved || (other != all.end() && !other->line);
         ruled = ruled || (other != all.end() && other->ruled);
+        foot = foot || (other != all.end() && other->footEllipse);
+    }
+    // ops#1045 B: a foot ellipse continues tangentially only (classify)
+    if (foot) {
+        end.reason = "a corner with a foot ellipse";
+        return end;
     }
     if (ruled) {
         end.reason = "a corner with a straight edge on a cylinder";
@@ -3129,7 +3215,8 @@ std::optional<VertexEnd> overflowEnd(
     std::string& why
 )
 {
-    if (ctx.request.kind != Kind::Fillet || data.line || data.convex || data.ruled || data.closed) {
+    if (ctx.request.kind != Kind::Fillet || data.line || data.convex || data.ruled || data.closed
+        || data.footEllipse) {
         why = "not a concave fillet's arc";
         return std::nullopt;
     }
@@ -3869,10 +3956,10 @@ std::optional<VertexEnd> notchEnd(
     v1 = Precision::IsInfinite(v1) ? fv1 + reach : v1;
     const gp_Pnt local = top.Transformed(location.Inverted().Transformation());
     const double closeEnough = std::max(1e-6, BRep_Tool::Tolerance(tip));
-    // With a flare (ops#1157, the Y kind): a groove whose profile curve is trimmed short of P (an
-    // extrusion of a trimmed curve, the studio's trimmed at the floor) is projected on with the
-    // curve's untrimmed basis, which keeps its parameters; G's own surface carries the sheet past
-    // its trim (its faces there are valid), so the cap still merges into G
+    // A groove whose profile curve is trimmed short of P (an extrusion of a trimmed curve, the
+    // studios' trimmed at the floor: ops#1157 with a flare, ops#1045 without) is projected on with
+    // the curve's untrimmed basis, which keeps its parameters; the sheet is made on that basis and
+    // its faces go back onto G's own surface (a reseat), so the cap still merges into G
     Handle(Geom_Surface) projected = surface;
     double pb[4] = {u0, u1, v0, v1};  // the bounds projected on within
     double pu = 0.0;
@@ -3889,7 +3976,7 @@ std::optional<VertexEnd> notchEnd(
                 basis = rectangle->BasisSurface();
             }
             auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(basis);
-            if (!flare || extrusion.IsNull()) {
+            if (extrusion.IsNull()) {
                 return std::nullopt;
             }
             Handle(Geom_Curve) profile = extrusion->BasisCurve();
@@ -4022,6 +4109,9 @@ std::optional<VertexEnd> notchEnd(
     end.trims = {{point, normal}};
     end.surfaceEnd = endFace;
     if (!flare) {
+        if (projected != surface) {
+            bound->basis = projected;
+        }
         end.bound = bound;
         return end;
     }
@@ -5152,6 +5242,50 @@ VertexEnd classify(
         ),
         edges.end()
     );
+    if (data.footEllipse) {
+        // ops#1045 B (skeptic sk1045b 2): classified first. A tangent continuation onto a selected
+        // edge whose tool knows its section there (a line, an arc, another foot ellipse), else
+        // refused: corners, free ends and notch ends on the ellipse itself are not measured
+        const char* const outside = "a foot ellipse's end that is not a tangent continuation";
+        if (!(edges.size() == 3 && faces.size() == 3) && !(edges.size() == 2 && faces.size() == 2)) {
+            end.reason = outside;
+            return end;
+        }
+        const gp_Dir away = awayFrom(data.edge, vertex);
+        for (const auto& shape : edges) {
+            const TopoDS_Edge& other = TopoDS::Edge(shape);
+            if (other.IsSame(data.edge)) {
+                continue;
+            }
+            const bool tangent = awayFrom(other, vertex).Dot(away) < -1 + angularTolerance;
+            const bool isSelected = ctx.selected.Contains(other);
+            if (tangent && !isSelected) {
+                end.reason = "a tangent chain onto an unselected edge";
+                return end;
+            }
+            if (!tangent && isSelected) {
+                end.reason = outside;
+                return end;
+            }
+            if (!tangent) {
+                continue;
+            }
+            auto known = std::find_if(all.begin(), all.end(), [&](const EdgeData& d) {
+                return d.edge.IsSame(other);
+            });
+            if (known == all.end() || known->ruled || known->varying() || known->closed) {
+                end.reason = outside;
+                return end;
+            }
+            end.kind = VertexClass::TangentContinuation;
+            end.continuation = other;
+            end.trims = {{BRep_Tool::Pnt(vertex), away.Reversed()}};
+        }
+        if (end.kind != VertexClass::TangentContinuation) {
+            end.reason = outside;
+        }
+        return end;
+    }
     foldSplits(ctx, data, vertex, edges, faces);
     // ops#1040 cause B: a foot arc whose circle touches the floor's rim (OCCT's round there is not
     // Onshape's, touchesRim) folds to a vertex inside the curve, or stays refused: no other branch
@@ -5363,14 +5497,12 @@ double crossing(const TrimPlane& plane, const gp_Pnt& point, const gp_Dir& direc
 Section sectionAt(const Context& ctx, const EdgeData& data, double parameter)
 {
     gp_Pnt point = BRepAdaptor_Curve(data.edge).Value(parameter);
-    return makeSection(
-        point,
-
-        inwardIn(data.faces[0], data.edge, parameter),
-
-        inwardIn(data.faces[1], data.edge, parameter),
-        ctx.request
-    );
+    // A foot ellipse's wall is an extrusion (ops#1045 B, skeptic sk1045b 3)
+    auto inward = [&](const TopoDS_Face& face) {
+        return data.footEllipse ? inwardInAny(face, data.edge, parameter)
+                                : inwardIn(face, data.edge, parameter);
+    };
+    return makeSection(point, inward(data.faces[0]), inward(data.faces[1]), ctx.request);
 }
 
 /// The circle about the axis through the point
@@ -7578,6 +7710,11 @@ TopoDS_Face boundedSheet(
     if (hi - lo <= linearTolerance) {
         refuse("an end face's surface up to its line in the plane past a strip is empty");
     }
+    // Past a trimmed profile curve (ops#1045): on its untrimmed basis, the same parameters (the
+    // own surface's bounds stop at the trim; the bound lies past it)
+    if (!bound.basis.IsNull()) {
+        surface = bound.basis;
+    }
     BRepBuilderAPI_MakeFace make(surface, u0, u1, v0, v1, Precision::Confusion());
     if (!make.IsDone()) {
         refuse("an end face's surface up to its line in the plane past a strip can't be made a face");
@@ -7799,6 +7936,11 @@ double trimBySurface(
         tool.surfaceEnds.push_back(endFace);
         if (!extend) {
             tool.capSurfaces.emplace_back(surface, location);
+        }
+        if (bound && !bound->basis.IsNull()) {
+            // The cap on the untrimmed basis goes back onto G's own surface (as outlineEnd's)
+            TopLoc_Location own;
+            tool.reseats.push_back({bound->basis, BRep_Tool::Surface(endFace, own), location, true});
         }
         return removed;
     }
@@ -8445,6 +8587,9 @@ double arcRunPast(
 /// axial (circleTool); radial: the radial direction there
 Section arcSection(const Context& ctx, const EdgeData& data, double parameter, gp_Dir& radial)
 {
+    if (data.footEllipse) {
+        refuse("an arc's section asked of a foot ellipse");
+    }
     const gp_Circ& circle = data.circle;
     const gp_Dir& z = circle.Axis().Direction();
     Section at = sectionAt(ctx, data, parameter);
@@ -9377,6 +9522,276 @@ Tool ellipseTool(const Context& ctx, const EdgeData& data)
     return result;
 }
 
+/** The concave round along an ellipse's foot (EdgeData::footEllipse; ops#1045 B,
+ * notes/fillet-foot-ellipse-1045-design.md), between tangent continuations at both ends: Onshape's
+ * rolling ball (RB2). With z the floor's outward normal and n(t) the wall's (into the air) at the
+ * edge's point E(t), the ball's centre is E + r n + r z, and each section the quarter circle from
+ * A = E + r n on the floor to B = E + r z on the wall, whose rational control point is E itself,
+ * weight cos 45 deg. The blend is the B-spline surface whose three rows A, E, B are interpolated
+ * through common stations with their exact end tangents (33 to 2049 stations, until every point
+ * between stations lies within 1e-9 of the exact rows: the blend is tangent to the faces); the floor's strip (on its plane,
+ * between E and A), the wall's (on the wall's own surface, between the edge and its copy moved r
+ * along z: exact) and the sections at the ends close it, sewn. Its volume in closed form, Pappus
+ * along the planar path: S (L - c k), S and c the section's area and its centroid's distance
+ * along n, L the arc's length, k its tangent's turn toward n (positive in a pocket)
+ */
+Tool footEllipseTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2])
+{
+    for (int k = 0; k < 2; ++k) {
+        if (ends[k].kind != VertexClass::TangentContinuation) {
+            refuse("a foot ellipse's end that is not a tangent continuation");
+        }
+    }
+    const double r = ctx.request.size1;
+    const TopoDS_Face& floorFace = data.faces[data.planeFace];
+    const TopoDS_Face& wallFace = data.faces[1 - data.planeFace];
+    const BRepAdaptor_Curve curve(data.edge);
+    const double t0 = data.first;
+    const double t1 = data.last;
+    const double middle = (t0 + t1) / 2;
+    gp_Pnt centre;
+    gp_Vec velocity;
+    curve.D1(middle, centre, velocity);
+    const gp_Vec z(outwardNormal(floorFace, centre));
+    // n = side z x T, the wall's outward normal: one side over the arc, the wall's normal being
+    // continuous and square to z and T
+    const double side
+        = z.Crossed(velocity).Dot(gp_Vec(outwardNormalAny(wallFace, centre))) > 0 ? 1.0 : -1.0;
+    struct Station
+    {
+        gp_Pnt e, a, b;
+        gp_Vec de, da;
+        gp_Vec n;
+    };
+    auto stationAt = [&](double t) {
+        gp_Pnt e;
+        gp_Vec d1;
+        gp_Vec d2;
+        curve.D2(t, e, d1, d2);
+        const double speed = d1.Magnitude();
+        if (speed < linearTolerance) {
+            refuse("an ellipse's foot with a degenerate tangent");
+        }
+        const gp_Vec tangent = d1 / speed;
+        const gp_Vec dTangent = (d2 - tangent * tangent.Dot(d2)) / speed;
+        Station s;
+        s.n = z.Crossed(tangent) * side;
+        s.e = e;
+        s.a = e.Translated(s.n * r);
+        s.b = e.Translated(z * r);
+        s.de = d1;
+        s.da = d1 + z.Crossed(dTangent) * (side * r);
+        return s;
+    };
+    // The wall's own normal at the ends agrees with n (the wall square to the floor along the arc)
+    for (double t : {t0, t1}) {
+        const Station s = stationAt(t);
+        if (s.n.Dot(gp_Vec(outwardNormalAny(wallFace, s.e))) < 1 - 1e-9) {
+            refuse("a wall along an ellipse that is not square to its floor");
+        }
+    }
+    Handle(Geom_BSplineCurve) rows[3];  // A, E, B
+    // The blend is tangent to the wall along B and to the floor along A: a row off its face by the
+    // fit's error makes it cross that face along the whole contact line (a boss's convex wall at
+    // 4e-8: the fuse with the base lost the base). Fitted far inside OCCT's 1e-7 it does not
+    constexpr double fitTolerance = 1e-9;
+    bool fitted = false;
+    double worstFit = 0.0;
+    for (int count : {33, 65, 129, 257, 513, 1025, 2049}) {
+        Handle(TColStd_HArray1OfReal) parameters = new TColStd_HArray1OfReal(1, count);
+        Handle(TColgp_HArray1OfPnt) points[3];
+        for (auto& row : points) {
+            row = new TColgp_HArray1OfPnt(1, count);
+        }
+        for (int i = 1; i <= count; ++i) {
+            const double t = i == count ? t1 : t0 + (t1 - t0) * (i - 1) / (count - 1);
+            const Station s = stationAt(t);
+            parameters->SetValue(i, t);
+            points[0]->SetValue(i, s.a);
+            points[1]->SetValue(i, s.e);
+            points[2]->SetValue(i, s.b);
+        }
+        const Station first = stationAt(t0);
+        const Station last = stationAt(t1);
+        const gp_Vec starts[3] = {first.da, first.de, first.de};
+        const gp_Vec finishes[3] = {last.da, last.de, last.de};
+        for (int k = 0; k < 3; ++k) {
+            GeomAPI_Interpolate interpolate(points[k], parameters, Standard_False, 1e-9);
+            interpolate.Load(starts[k], finishes[k], Standard_False);
+            interpolate.Perform();
+            if (!interpolate.IsDone()) {
+                refuse("a round along an ellipse's foot could not be interpolated");
+            }
+            rows[k] = interpolate.Curve();
+        }
+        double worst = 0.0;
+        for (int i = 1; i < count; ++i) {
+            const double t = t0 + (t1 - t0) * (i - 0.5) / (count - 1);
+            const Station s = stationAt(t);
+            worst = std::max({worst,
+                              rows[0]->Value(t).Distance(s.a),
+                              rows[1]->Value(t).Distance(s.e),
+                              rows[2]->Value(t).Distance(s.b)});
+        }
+        worstFit = worst;
+        if (worst <= fitTolerance) {
+            fitted = true;
+            break;
+        }
+    }
+    if (!fitted) {
+        refuse("a round along an ellipse's foot could not be fitted to 1e-9 (" + describe(worstFit) + ")");
+    }
+    const int poles = rows[0]->NbPoles();
+    for (int k = 1; k < 3; ++k) {
+        if (rows[k]->NbPoles() != poles || rows[k]->NbKnots() != rows[0]->NbKnots()
+            || rows[k]->Degree() != rows[0]->Degree()) {
+            refuse("a round along an ellipse's foot whose rows differ in their knots");
+        }
+    }
+    TColgp_Array2OfPnt net(1, poles, 1, 3);
+    TColStd_Array2OfReal weights(1, poles, 1, 3);
+    for (int i = 1; i <= poles; ++i) {
+        for (int k = 0; k < 3; ++k) {
+            net(i, k + 1) = rows[k]->Pole(i);
+            weights(i, k + 1) = k == 1 ? std::sqrt(0.5) : 1.0;
+        }
+    }
+    TColStd_Array1OfReal uKnots(1, rows[0]->NbKnots());
+    TColStd_Array1OfInteger uMults(1, rows[0]->NbKnots());
+    rows[0]->Knots(uKnots);
+    rows[0]->Multiplicities(uMults);
+    TColStd_Array1OfReal vKnots(1, 2);
+    TColStd_Array1OfInteger vMults(1, 2);
+    vKnots(1) = 0.0;
+    vKnots(2) = 1.0;
+    vMults(1) = 3;
+    vMults(2) = 3;
+    Handle(Geom_BSplineSurface) blend
+        = new Geom_BSplineSurface(net, weights, uKnots, vKnots, uMults, vMults, rows[0]->Degree(), 2);
+    BRepBuilderAPI_MakeFace blendFace(blend, t0, t1, 0.0, 1.0, Precision::Confusion());
+    if (!blendFace.IsDone()) {
+        refuse("a round along an ellipse's foot: its blend face could not be made");
+    }
+    // The floor's strip, between the edge's row and A's
+    TopoDS_Face floorStrip;
+    {
+        const TopoDS_Edge e = BRepBuilderAPI_MakeEdge(rows[1]).Edge();
+        const TopoDS_Edge a = BRepBuilderAPI_MakeEdge(rows[0]).Edge();
+        BRepBuilderAPI_MakeWire wire;
+        wire.Add(e);
+        wire.Add(BRepBuilderAPI_MakeEdge(rows[1]->EndPoint(), rows[0]->EndPoint()).Edge());
+        wire.Add(a);
+        wire.Add(BRepBuilderAPI_MakeEdge(rows[0]->StartPoint(), rows[1]->StartPoint()).Edge());
+        if (!wire.IsDone()) {
+            refuse("a round along an ellipse's foot: its floor strip is not closed");
+        }
+        BRepBuilderAPI_MakeFace face(data.plane, wire.Wire(), Standard_True);
+        if (!face.IsDone()) {
+            refuse("a round along an ellipse's foot: its floor strip could not be made");
+        }
+        floorStrip = face.Face();
+    }
+    // The wall's strip, on the wall's own surface (sameDomain: the untrimmed surface and its
+    // location), between the edge and its iso line r along z
+    TopoDS_Face wallStrip;
+    {
+        TopLoc_Location location;
+        Handle(Geom_Surface) own = BRep_Tool::Surface(wallFace, location);
+        if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(own)) {
+            own = trimmed->BasisSurface();
+        }
+        auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(own);
+        if (extrusion.IsNull()) {
+            refuse("a wall along an ellipse that is not a surface of linear extrusion");
+        }
+        double f = 0.0;
+        double l = 0.0;
+        const Handle(Geom2d_Curve) onWall = BRep_Tool::CurveOnSurface(data.edge, wallFace, f, l);
+        if (onWall.IsNull()) {
+            refuse("an ellipse's foot without its curve on the wall");
+        }
+        const gp_Pnt2d from = onWall->Value(f);
+        const gp_Pnt2d to = onWall->Value(l);
+        if (std::abs(from.Y() - to.Y()) > linearTolerance) {
+            refuse("an ellipse's foot that is not an iso line of its wall");
+        }
+        // v is the length along the extrusion's direction, in place
+        gp_Dir along = extrusion->Direction();
+        along.Transform(location.Transformation());
+        const double rise = along.Dot(gp_Dir(z)) > 0 ? r : -r;
+        const double v = from.Y();
+        BRepBuilderAPI_MakeFace face(own,
+                                     std::min(from.X(), to.X()),
+                                     std::max(from.X(), to.X()),
+                                     std::min(v, v + rise),
+                                     std::max(v, v + rise),
+                                     Precision::Confusion());
+        if (!face.IsDone()) {
+            refuse("a round along an ellipse's foot: its wall strip could not be made");
+        }
+        wallStrip = TopoDS::Face(face.Face().Moved(location));
+        // Its far side lies on B's row
+        const gp_Pnt farSide = BRepAdaptor_Surface(wallStrip).Value(
+            (from.X() + to.X()) / 2, v + rise
+        );
+        if (farSide.Distance(rows[2]->Value(middle)) > 1e-6) {
+            refuse("a round along an ellipse's foot: its wall strip is off the wall");
+        }
+    }
+    BRepBuilderAPI_Sewing sewing(1e-6);
+    sewing.Add(blendFace.Face());
+    sewing.Add(floorStrip);
+    sewing.Add(wallStrip);
+    sewing.Add(sectionAt(ctx, data, t0).face());
+    sewing.Add(sectionAt(ctx, data, t1).face());
+    sewing.Perform();
+    TopoDS_Shell shell;
+    for (TopExp_Explorer it(sewing.SewedShape(), TopAbs_SHELL); it.More(); it.Next()) {
+        if (!shell.IsNull()) {
+            refuse("a round along an ellipse's foot is not one shell");
+        }
+        shell = TopoDS::Shell(it.Current());
+    }
+    if (shell.IsNull() || !BRep_Tool::IsClosed(shell)) {
+        refuse("a round along an ellipse's foot is not closed");
+    }
+    BRepBuilderAPI_MakeSolid makeSolid(shell);
+    if (!makeSolid.IsDone()) {
+        refuse("a round along an ellipse's foot is not a solid");
+    }
+    TopoDS_Solid solid = makeSolid.Solid();
+    BRepLib::OrientClosedSolid(solid);
+    if (!BRepCheck_Analyzer(solid).IsValid()) {
+        refuse("a round along an ellipse's foot is not valid");
+    }
+    // Pappus along the planar path: the section's area, its centroid's distance along n, the
+    // arc's length and its tangent's turn toward n (the signed angles between tangents summed)
+    const Section section = sectionAt(ctx, data, middle);
+    const double c = section.centroid.Dot(stationAt(middle).n);
+    const double length = GCPnts_AbscissaPoint::Length(curve, t0, t1);
+    double turn = 0.0;
+    constexpr int steps = 1024;
+    gp_Vec before = stationAt(t0).de;
+    for (int i = 1; i <= steps; ++i) {
+        const gp_Vec now = stationAt(t0 + (t1 - t0) * i / steps).de;
+        turn += std::atan2(before.Crossed(now).Dot(z), before.Dot(now));
+        before = now;
+    }
+    Tool tool;
+    tool.solid = solid;
+    tool.source = data.edge;
+    tool.cut = false;
+    tool.footEllipse = true;
+    tool.volume = section.area * (length - c * side * turn);
+    tool.strips.resize(2);
+    for (int k = 0; k < 2; ++k) {
+        tool.strips[k].face = data.faces[k];
+        tool.strips[k].width = section.length[k];
+    }
+    return tool;
+}
+
 /** The tool of a chamfer by equal distances along a closed edge between a cylinder and a cone it
  * is not coaxial with (a hole through a drafted wall; ops#942, notes/chamfer-varying-angle-942.md
  * section 4 point 12): one ball of radius d = w tan(a / 2) rolled round the edge, as ellipseTool's,
@@ -10305,7 +10720,7 @@ std::optional<PlanWall> planWall(const TightFrame& frame, const EdgeData& data, 
  */
 bool tightArc(const Context& ctx, const EdgeData& data)
 {
-    if (data.line || data.ruled || !data.convex || ctx.request.kind != Kind::Fillet) {
+    if (data.line || data.ruled || data.footEllipse || !data.convex || ctx.request.kind != Kind::Fillet) {
         return false;
     }
     double r = ctx.request.size1;
@@ -10354,7 +10769,7 @@ std::vector<RingChain> ringChains(const Context& ctx, const std::vector<EdgeData
     };
     std::vector<Arc> arcs;
     for (const auto& edgeData : data) {
-        if (edgeData.line || edgeData.ruled || edgeData.closed) {
+        if (edgeData.line || edgeData.ruled || edgeData.closed || edgeData.footEllipse) {
             continue;
         }
         try {
@@ -14229,6 +14644,9 @@ double runOnOf(
     const EdgeData& other
 )
 {
+    if (data.footEllipse || other.footEllipse) {
+        refuse("a reflex corner with a foot ellipse");
+    }
     double r = ctx.request.size1;
     gp_Pnt v = BRep_Tool::Pnt(vertex);
     gp_Dir away = awayFrom(data.edge, vertex);
@@ -14299,6 +14717,9 @@ double runOnOf(
 /// How far from the vertex a run-on tool reaches, in the shared face
 double reachOf(const EdgeData& data, double runOn)
 {
+    if (data.footEllipse) {
+        refuse("a reflex corner with a foot ellipse");
+    }
     if (data.line) {
         return runOn;
     }
@@ -14443,6 +14864,9 @@ void prepareOverlapEnd(
 /// The sweep of a tool built by circleTool or lineTool with these ends
 Sweep sweepOf(const Context& ctx, const EdgeData& data, const VertexEnd ends[2])
 {
+    if (data.footEllipse) {
+        refuse("a sweep along a foot ellipse");
+    }
     Sweep sweep;
     double runBefore = 0.0;
     if (!data.line && ends[0].kind == VertexClass::Corner2Reflex) {
@@ -15453,6 +15877,11 @@ TopoDS_Shape constructShape(
             edgeTools.push_back(cylinderConeTool(ctx, edgeData));
             continue;
         }
+        // ops#1045 B: before tightArc and circleTool, which read a circle (skeptic sk1045b 2)
+        if (edgeData.footEllipse) {
+            edgeTools.push_back(footEllipseTool(ctx, edgeData, ends));
+            continue;
+        }
         bool reflexEnd = false;
         for (int slot = 0; slot < 2 && !edgeData.closed; ++slot) {
             if (ends[slot].kind == VertexClass::Corner2Reflex) {
@@ -15509,6 +15938,10 @@ TopoDS_Shape constructShape(
             });
             if (next == edgeTools.end() || nextData == data.end()) {
                 refuse("the surface of an end face reaches a tangent edge without a tool");
+            }
+            // ops#1045 B: trimContinuation knows a line's or an arc's tool only
+            if (nextData->footEllipse) {
+                refuse("the surface of an end face reaches a foot ellipse's tool");
             }
             if (!next->passOn.empty()) {
                 refuse("the surface of an end face reaches past two edges");
@@ -15776,6 +16209,20 @@ TopoDS_Shape constructShape(
                              overlapPairs
                          )
         || unionCorners;
+    // ops#1045 B (skeptic sk1045b 5): a round along an ellipse's foot whose strip runs off its face
+    // has no far side to trim by: refused until measured
+    for (const auto& tool : tools) {
+        if (!tool.footEllipse) {
+            continue;
+        }
+        const bool off = std::find(fusedOff.begin(), fusedOff.end(), &tool) != fusedOff.end()
+            || std::any_of(tool.strips.begin(), tool.strips.end(), [&](const Strip& strip) {
+                   return std::find(pastLoop.begin(), pastLoop.end(), &strip) != pastLoop.end();
+               });
+        if (off) {
+            refuse("a round along an ellipse's foot whose strip runs off its face");
+        }
+    }
     // A tool whose strip on a face runs into walls straight back from it and into walls that are
     // not, all their feet on one line (RB35 2a and 2c: W 1 beside W 11 or W -4): one wall's
     // continuation cuts the whole edge there, as for leaning walls alone, so the walls straight
@@ -26401,7 +26848,9 @@ std::vector<bool> coveredEdges(
                 continue;
             }
             try {
-                covered[i] = analyse(ctx, TopoDS::Edge(edge)).extruded ? extrudedCovered : true;
+                // A foot ellipse (ops#1045 B) is built only where OCCT failed (skeptic sk1045b 1)
+                const EdgeData data = analyse(ctx, TopoDS::Edge(edge));
+                covered[i] = data.footEllipse ? false : data.extruded ? extrudedCovered : true;
             }
             catch (const Refusal&) {
             }
@@ -26440,7 +26889,7 @@ bool contactOnPartOfAnEdge(
             Section section;
             try {
                 data = analyse(ctx, TopoDS::Edge(shape));
-                if (data.ruled) {
+                if (data.ruled || data.footEllipse) {
                     continue;
                 }
                 section = sectionAt(ctx, data, data.first);
