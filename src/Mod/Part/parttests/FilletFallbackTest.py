@@ -12373,5 +12373,18 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         ]
         self.assertTrue(under)
         self.refuses(obliqueBase, self.mouth(obliqueBase), "oblique")
+        # E square at the line but falling away from F: an arc of radius 4 about (y -20, z 6) (review
+        # pr898e-r1, T1; Onshape's C row rises)
+        a = math.pi / 4
+        falling = Part.Face(
+            Part.Wire(
+                [
+                    Part.Arc(V(-20, -20, 10), V(-20, -20 - 4 * math.sin(a), 6 + 4 * math.cos(a)), V(-20, -24, 6)).toShape(),
+                    *Part.makePolygon([V(-20, -24, 6), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]).Edges,
+                ]
+            )
+        ).extrude(V(40, 0, 0))
+        fallingBase = self.base(falling)
+        self.refuses(fallingBase, self.mouth(fallingBase), "E falling away from F")
         short = self.base(self.slab("P", x0=-2.0, x1=2.0))
         self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")

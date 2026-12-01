@@ -26528,6 +26528,25 @@ TopoDS_Shape constructNotchMouth(
                     refuse("a notch mouth's end face that is not square to its flank line along its edge");
                 }
             }
+            // Onshape's rows have E level (RB199) or rising away from F (RB200, RB201); E falling
+            // away from F below its tangent plane at the flank line's end has no row (review pr898e-r1,
+            // T1): E read across, away from F, over the footprint
+            TopLoc_Location acrossLocation;
+            const Handle(Geom_Surface) acrossSurface = BRep_Tool::Surface(side.endFace, acrossLocation);
+            for (int k = 1; k <= 16 && !acrossSurface.IsNull(); ++k) {
+                const gp_Pnt probe = side.farEnd.Translated(-gp_Vec(inward) * (footprint * k / 16.0));
+                GeomAPI_ProjectPointOnSurf onE(
+                    probe.Transformed(acrossLocation.Inverted().Transformation()),
+                    acrossSurface
+                );
+                if (onE.NbPoints() == 0) {
+                    refuse("a notch mouth's end face could not be read away from the front face");
+                }
+                const gp_Pnt q = onE.NearestPoint().Transformed(acrossLocation.Transformation());
+                if (gp_Vec(side.farEnd, q).Dot(gp_Vec(along)) < -1e-6 * scale) {
+                    refuse("a notch mouth's end face that falls away from the front face (no Onshape row)");
+                }
+            }
         }
         TopLoc_Location endLocation;
         const Handle(Geom_Surface) own = BRep_Tool::Surface(side.endFace, endLocation);
