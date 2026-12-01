@@ -79,6 +79,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestFilletPropagation.py
     PartDesignTests/TestFilletVertexEnds.py
     PartDesignTests/TestFilletFailureText.py
+    PartDesignTests/TestFilletLooseTolerance.py
     PartDesignTests/TestChamfer.py
     PartDesignTests/TestDraft.py
     PartDesignTests/TestThickness.py

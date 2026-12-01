@@ -8746,6 +8746,14 @@ struct DressUpOutcome
     /// OCCT's valid result changes the volume the wrong way (FilletFallback::wrongWay(), ops#762):
     /// the exact construction, or an error with this text
     std::string wrongWay;
+    /// OCCT's corner faces (ops#1136, cornerPatches()): how many, how many of them are missing from
+    /// the result, the largest tolerance of those at a ring vertex and of all of them, and the base's
+    /// own largest. Logged above 1e-3; above cornerBound() a fillet's result is refused as wrongWay is
+    int cornerFaces {0};
+    int cornerMissing {0};
+    double cornerTolerance {0.0};
+    double anyCornerTolerance {0.0};
+    double baseTolerance {0.0};
     std::exception_ptr occtError;
     bool constructed {false};
     /// Constructed before OCCT ran (FilletFallback::preferConstruction()): the maker wasn't built
@@ -8771,6 +8779,90 @@ struct DressUpOutcome
     std::string reason;
 };
 
+/// ops#1136 (notes/ring-fillet-loose-tolerance-gypsum.md 3): the largest tolerance a fillet's
+/// corner face at a ring vertex (cornerPatches()) may carry. OCCT can close a ring of rounds whose
+/// corners it can't build with corner patches of tolerance 0.054-0.14 x the radius (FGH Gypsum #22:
+/// 5 mm on a base of 1.5e-7, valid, its faces and volume not Onshape's); the corners it builds well
+/// at such vertices stay under 0.0103 x r. A floor for micro radii; a base that is itself loose
+/// raises the bound
+double cornerBound(double radius, double baseTolerance)
+{
+    return std::max({0.03 * radius, 1e-3, 10.0 * baseTolerance});
+}
+
+/// The largest tolerance of a vertex, edge or face of \a shape
+double largestTolerance(const TopoDS_Shape& shape)
+{
+    double largest = 0.0;
+    for (const TopAbs_ShapeEnum kind : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
+        TopTools_IndexedMapOfShape shapes;
+        TopExp::MapShapes(shape, kind, shapes);
+        for (int i = 1; i <= shapes.Extent(); ++i) {
+            const TopoDS_Shape& sub = shapes(i);
+            const double tolerance = kind == TopAbs_VERTEX ? BRep_Tool::Tolerance(TopoDS::Vertex(sub))
+                : kind == TopAbs_EDGE                    ? BRep_Tool::Tolerance(TopoDS::Edge(sub))
+                                                         : BRep_Tool::Tolerance(TopoDS::Face(sub));
+            largest = std::max(largest, tolerance);
+        }
+    }
+    return largest;
+}
+
+/// OCCT's corner faces in \a maker's result: the faces it generated from a vertex of \a base
+/// (where rounds meet and it closes the corner with a patch), their count, how many generated
+/// faces are missing from the result, and the largest tolerance of the faces kept, with their
+/// edges and vertices: over every corner, and over those at a ring vertex, where at least 2 of
+/// the \a picked edges meet and at least 2 of the vertex's edges are not picked (FGH Gypsum #22:
+/// two ring edges, the peg's edge and the ridge; OCCT closes the corner across the unpicked
+/// edges' faces). Distinct edges by IsSame (a seam once), degenerated edges not counted
+void cornerPatches(
+    BRepBuilderAPI_MakeShape& maker,
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& picked,
+    DressUpOutcome& out
+)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopExp::MapShapesAndAncestors(base, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopTools_IndexedMapOfShape pickedMap, resultFaces, corners;
+    for (const auto& edge : picked) {
+        pickedMap.Add(edge);
+    }
+    TopExp::MapShapes(maker.Shape(), TopAbs_FACE, resultFaces);
+    for (int i = 1; i <= vertexEdges.Extent(); ++i) {
+        const TopTools_ListOfShape& generated = maker.Generated(vertexEdges.FindKey(i));
+        if (generated.IsEmpty()) {
+            continue;
+        }
+        TopTools_IndexedMapOfShape distinct;
+        int pickedHere = 0;
+        for (const auto& edge : vertexEdges(i)) {
+            if (distinct.Contains(edge) || BRep_Tool::Degenerated(TopoDS::Edge(edge))) {
+                continue;
+            }
+            distinct.Add(edge);
+            pickedHere += pickedMap.Contains(edge) ? 1 : 0;
+        }
+        const bool ringVertex = pickedHere >= 2 && distinct.Extent() - pickedHere >= 2;
+        for (const auto& face : generated) {
+            if (face.ShapeType() != TopAbs_FACE) {
+                continue;
+            }
+            if (!resultFaces.Contains(face)) {
+                ++out.cornerMissing;
+                continue;
+            }
+            const double tolerance = largestTolerance(face);
+            out.anyCornerTolerance = std::max(out.anyCornerTolerance, tolerance);
+            if (ringVertex) {
+                out.cornerTolerance = std::max(out.cornerTolerance, tolerance);
+            }
+            corners.Add(face);
+        }
+    }
+    out.cornerFaces = corners.Extent();
+}
+
 /** Builds a fillet or chamfer maker under the feature's time limit, on a worker thread
  * (KernelBudget::run()): OCCT's build, the checks of its result, and where OCCT failed or built
  * an unusable result, the exact construction. All of it on plain shapes; the caller names the
@@ -8795,6 +8887,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
     for (const auto& edge : inputEdges) {
         edges.push_back(edge.getShape());
     }
+    // ops#1136: the base's largest tolerance, before OCCT's build (which may raise a kept
+    // sub-shape's tolerance on the shared TShape)
+    outcome->baseTolerance = largestTolerance(input.getShape());
     KernelBudget::run(
         what,
         [maker,
@@ -8851,6 +8946,23 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             out.reflexFirst = reflex && !out.failed && !out.thin && !out.invalid && !out.turns;
             if (!out.failed && !out.thin && !out.invalid && !out.cusp && !out.turns && !out.ring) {
                 out.wrongWay = FilletFallback::wrongWay(maker->Shape(), base, edges, request);
+                // ops#1136: OCCT closed the corners where its rounds meet with loose patches (a
+                // ring of rounds it can't meet, FGH Gypsum #22): valid, and not Onshape's. Only at
+                // ring vertices: loose corners elsewhere (an oblique apex) are likely Onshape's
+                // layout. Fillets only: chamfers' corners are as loose where they are kept (note 3,
+                // O7-O9)
+                if (request.kind == FilletFallback::Kind::Fillet) {
+                    cornerPatches(*maker, base, edges, out);
+                    const double radius = std::max(request.size1, request.size2);
+                    const double bound = cornerBound(radius, out.baseTolerance);
+                    if (out.wrongWay.empty() && out.cornerTolerance > bound) {
+                        std::ostringstream how;
+                        how << "closes its corners with patches of tolerance " << out.cornerTolerance
+                            << " mm (" << out.cornerTolerance / radius
+                            << " x the radius), above the bound of " << bound << " mm (ops#1136)";
+                        out.wrongWay = how.str();
+                    }
+                }
             }
             // ops#990: the feature refused OCCT's valid result on an earlier build
             out.refused = refusedScope && !out.failed && !out.thin && !out.invalid;
@@ -8998,6 +9110,23 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             }
         }
     );
+    if (outcome->anyCornerTolerance > 1e-3 || outcome->cornerMissing > 0) {
+        // Counted over the corpus (ops#1136 3): the corner faces' tolerances (at ring vertices,
+        // and at any), and generated corner faces OCCT dropped from its result (which the check
+        // can't read)
+        const double radius = std::max(request.size1, request.size2);
+        Base::Console().log(
+            "%s: OCCT's corner faces have a tolerance of %g at ring vertices, %g x the radius (%g at "
+            "any; %d corner faces, %d not in the result; the base's %g; ops#1136)\n",
+            what,
+            outcome->cornerTolerance,
+            radius > 0.0 ? outcome->cornerTolerance / radius : 0.0,
+            outcome->anyCornerTolerance,
+            outcome->cornerFaces,
+            outcome->cornerMissing,
+            outcome->baseTolerance
+        );
+    }
     return outcome;
 }
 
