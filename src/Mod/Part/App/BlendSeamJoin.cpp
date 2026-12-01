@@ -1019,7 +1019,10 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
         BRepTools_Modifier modifier(shape);
         modifier.Perform(handle);
         if (!modifier.IsDone()) {
-            report = Report {.declined = report.declined + 1, .reason = "the modification failed"};
+            const int declined = report.declined + 1;
+            report = Report {};
+            report.declined = declined;
+            report.reason = "the modification failed";
             report.blendFaces = blendFaces;
             return report;
         }
