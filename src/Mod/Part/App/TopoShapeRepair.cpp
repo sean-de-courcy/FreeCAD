@@ -92,6 +92,9 @@
 #include <BRepBuilderAPI_MakeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepLib.hxx>
+#include <BRepAlgoAPI_BooleanOperation.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepTools_History.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
@@ -4092,6 +4095,9 @@ constexpr double sliverNormalAngle = 0.01;    // rad, the props rule's (hx1)
 constexpr int sliverSamples = 33;             // points per side for the width
 constexpr double sliverWallHeight = 0.02;     // the lowest wall banked beside a merge (RB208)
 constexpr double sliverMargin = 1.05;         // every tolerance: the real deviation times this
+constexpr double stripWidth = 0.0100;         // a strip's width g (RB135; +1e-7)
+constexpr double stripGateWidth = 0.0101;     // area <= 0.0101 x half the perimeter: the strip gate
+constexpr double stripLeastLength = 0.1;      // the shortest strip merged (this note's own, row Q7)
 
 struct ShapeKeyHasher
 {
@@ -4828,7 +4834,7 @@ TopoDS_Face faceWithJoints(
     return rebuilt;
 }
 
-/** Each joint's curve on  face moved by whole periods to meet its neighbours' at their shared
+/** Each joint's curve on \a face moved by whole periods to meet its neighbours' at their shared
  * vertices. A curve projected onto a periodic surface lands in the surface's first period; a wall's
  * own curves may lie in another, and the wire is then open on the surface though closed in space */
 void alignJointCurves(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& jointEdges)
@@ -4967,6 +4973,15 @@ SliverCandidate crossingCandidate(
 )
 {
     SliverCandidate candidate;
+    // The cap gate: narrow on average (the strip gate let wider faces through)
+    double perimeter = 0.0;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        perimeter += edgeLength(TopoDS::Edge(it.Current()));
+    }
+    if (perimeter <= 0.0 || 2.0 * faceArea(face) / perimeter > sliverGateWidth) {
+        why = "wider than a cap";
+        return candidate;
+    }
     const auto owner = faceOwners.find(face);
     if (owner == faceOwners.end() || owner->second.size() != 1) {
         why = "not a piece of one input face";
@@ -5118,6 +5133,237 @@ SliverCandidate crossingCandidate(
     return candidate;
 }
 
+/// A strip of the strip class with square ends (rule 2): the face, its two sides and two ends
+struct StripCandidate
+{
+    TopoDS_Face face;
+    TopoDS_Edge old;       ///< A, the old side
+    TopoDS_Edge imprinted; ///< B, the imprinted side
+    TopoDS_Edge ends[2];   ///< the square end edges
+    TopoDS_Face oldAcross;
+    TopoDS_Face imprintedAcross;
+    double width = 0.0;
+};
+
+/// Why a face is not strip-shaped at all, so the crossing class looks at it instead
+const char* const notAStrip = "not a strip";
+
+bool isLine(const TopoDS_Edge& edge)
+{
+    return BRepAdaptor_Curve(edge).GetType() == GeomAbs_Line;
+}
+
+/** The distance between two straight edges taken as lines, or -1 when they are not parallel to
+ * 1e-7 over their length */
+double lineGap(const TopoDS_Edge& a, const TopoDS_Edge& b)
+{
+    const gp_Lin la = BRepAdaptor_Curve(a).Line();
+    const gp_Lin lb = BRepAdaptor_Curve(b).Line();
+    double least = std::numeric_limits<double>::max();
+    double most = 0.0;
+    for (const auto& [edge, line] : {std::pair {a, lb}, std::pair {b, la}}) {
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        for (const TopoDS_Vertex& vertex : {first, last}) {
+            const double distance = line.Distance(BRep_Tool::Pnt(vertex));
+            least = std::min(least, distance);
+            most = std::max(most, distance);
+        }
+    }
+    return most - least <= 1e-7 ? (least + most) / 2.0 : -1.0;
+}
+
+/** A narrow face of \a result that the strip class with square ends merges (RB135), or the reason
+ * it doesn't: notAStrip when the face is not two parallel lines joined by two short edges */
+StripCandidate stripCandidate(
+    const TopoDS_Face& face,
+    const Owners& faceOwners,
+    const Owners& edgeOwners,
+    const TopTools_IndexedDataMapOfShapeListOfShape& facesOfEdge,
+    bool common,
+    std::string& why
+)
+{
+    StripCandidate candidate;
+    int wires = 0;
+    TopoDS_Wire wire;
+    for (TopoDS_Iterator it(face); it.More(); it.Next()) {
+        if (it.Value().ShapeType() == TopAbs_WIRE) {
+            ++wires;
+            wire = TopoDS::Wire(it.Value());
+        }
+    }
+    std::vector<TopoDS_Edge> ring;
+    if (wires == 1) {
+        for (BRepTools_WireExplorer it(wire, face); it.More(); it.Next()) {
+            ring.push_back(it.Current());
+        }
+    }
+    if (ring.size() != 4) {
+        why = notAStrip;
+        return candidate;
+    }
+    // The long pair: two parallel lines, the other two edges no longer than the width
+    int pair = -1;
+    double gap = -1.0;
+    for (int k = 0; k < 2; ++k) {
+        if (!isLine(ring[k]) || !isLine(ring[k + 2])) {
+            continue;
+        }
+        const double g = lineGap(ring[k], ring[k + 2]);
+        if (g < 0.0) {
+            continue;
+        }
+        if (pair < 0
+            || std::min(edgeLength(ring[k]), edgeLength(ring[k + 2]))
+                > std::min(edgeLength(ring[pair]), edgeLength(ring[pair + 2]))) {
+            pair = k;
+            gap = g;
+        }
+    }
+    if (pair < 0) {
+        why = notAStrip;
+        return candidate;
+    }
+    const TopoDS_Edge& one = ring[pair];
+    const TopoDS_Edge& two = ring[pair + 2];
+    const TopoDS_Edge ends[2] = {ring[pair + 1], ring[(pair + 3) % 4]};
+    if (std::min(edgeLength(one), edgeLength(two)) < gap * 10.0) {
+        why = notAStrip;  // not long and narrow: no strip
+        return candidate;
+    }
+    const auto owner = faceOwners.find(face);
+    if (owner == faceOwners.end() || owner->second.size() != 1) {
+        why = "not a piece of one input face";
+        return candidate;
+    }
+    const int operand = owner->second.front();
+    // One old side, one imprinted side (rule 3)
+    int kinds[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        const auto found = edgeOwners.find(k == 0 ? one : two);
+        if (found == edgeOwners.end()) {
+            why = "section side";
+            return candidate;
+        }
+        const auto& list = found->second;
+        const bool own = std::find(list.begin(), list.end(), operand) != list.end();
+        if (own && list.size() > 1) {
+            why = "an edge of both operands";
+            return candidate;
+        }
+        kinds[k] = own ? 0 : 1;
+    }
+    if (kinds[0] == kinds[1]) {
+        why = "no old and imprinted side";
+        return candidate;
+    }
+    const TopoDS_Edge& old = kinds[0] == 0 ? one : two;
+    const TopoDS_Edge& imprinted = kinds[0] == 0 ? two : one;
+    if (std::min(edgeLength(one), edgeLength(two)) < stripLeastLength) {
+        why = "short strip";
+        return candidate;
+    }
+    if (gap > stripWidth + 1e-7) {
+        why = "strip over its constant";
+        return candidate;
+    }
+    for (const TopoDS_Edge& end : ends) {
+        if (!isLine(end) || edgeLength(end) > stripWidth + 1e-7) {
+            why = "end not square";
+            return candidate;
+        }
+    }
+    if (common) {
+        why = "common strip";
+        return candidate;
+    }
+    const TopoDS_Face oldAcross = faceAcross({old}, face, facesOfEdge);
+    const TopoDS_Face imprintedAcross = faceAcross({imprinted}, face, facesOfEdge);
+    if (oldAcross.IsNull() || imprintedAcross.IsNull() || oldAcross.IsSame(imprintedAcross)
+        || faceAcross({ends[0]}, face, facesOfEdge).IsNull()
+        || faceAcross({ends[1]}, face, facesOfEdge).IsNull()) {
+        why = "not one face across each side";
+        return candidate;
+    }
+    const gp_Dir up = BRepAdaptor_Surface(face, false).Plane().Axis().Direction();
+    if (!isWallOf(oldAcross, up) || !isWallOf(imprintedAcross, up)) {
+        why = "a face across that is not a wall";
+        return candidate;
+    }
+    // The walls agree (parallel planes: the middle is any point); a fin top's face the other way
+    const std::vector<TopoDS_Edge> oldSide {old};
+    const std::vector<TopoDS_Edge> imprintedSide {imprinted};
+    const gp_Pnt middle = middlePoint(
+        edgeLength(old) <= edgeLength(imprinted) ? oldSide : imprintedSide
+    );
+    gp_Dir a;
+    gp_Dir b;
+    double da = 0.0;
+    double db = 0.0;
+    if (!normalNear(oldAcross, middle, a, da) || !normalNear(imprintedAcross, middle, b, db)
+        || a.Angle(b) > sliverNormalAngle) {
+        why = "faces across that do not agree";
+        return candidate;
+    }
+    const std::pair<const std::vector<TopoDS_Edge>*, const TopoDS_Face*> reaches[] = {
+        {&oldSide, &imprintedAcross},
+        {&imprintedSide, &oldAcross}
+    };
+    for (const auto& [side, across] : reaches) {
+        gp_Dir normal;
+        double distance = 0.0;
+        if (!normalNear(*across, middlePoint(*side), normal, distance) || distance > gap + 1e-7) {
+            why = "faces across that do not agree";
+            return candidate;
+        }
+    }
+    const double least = std::max(sliverWallHeight, 2.5 * gap) - 1e-7;
+    if (!risesFrom(oldAcross, middlePoint(oldSide), up, least, facesOfEdge)
+        || !risesFrom(imprintedAcross, middlePoint(imprintedSide), up, least, facesOfEdge)) {
+        why = "a short neighbour";
+        return candidate;
+    }
+    candidate.face = face;
+    candidate.old = old;
+    candidate.imprinted = imprinted;
+    candidate.ends[0] = ends[0];
+    candidate.ends[1] = ends[1];
+    candidate.oldAcross = oldAcross;
+    candidate.imprintedAcross = imprintedAcross;
+    candidate.width = gap;
+    why.clear();
+    return candidate;
+}
+
+/// The four corner vertices of a strip
+std::vector<TopoDS_Vertex> stripCorners(const StripCandidate& strip)
+{
+    std::vector<TopoDS_Vertex> corners;
+    for (const TopoDS_Edge& end : strip.ends) {
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(end, first, last);
+        corners.push_back(first);
+        corners.push_back(last);
+    }
+    return corners;
+}
+
+/// Whether two shapes lists share a shape
+bool shareAny(const std::vector<TopoDS_Shape>& a, const std::vector<TopoDS_Shape>& b)
+{
+    for (const TopoDS_Shape& x : a) {
+        for (const TopoDS_Shape& y : b) {
+            if (x.IsSame(y)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 bool mergeTolerantSliversEnabled()
@@ -5172,7 +5418,7 @@ SliverMerge mergeTolerantSlivers(
             if (edges > 16 || perimeter <= 0.0) {
                 continue;
             }
-            if (2.0 * faceArea(face) / perimeter <= sliverGateWidth) {
+            if (2.0 * faceArea(face) / perimeter <= stripGateWidth) {
                 narrow.push_back(face);
             }
         }
@@ -5193,9 +5439,24 @@ SliverMerge mergeTolerantSlivers(
         TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, facesOfEdge);
         TopExp::MapShapesAndUniqueAncestors(result, TopAbs_VERTEX, TopAbs_FACE, facesOfVertex);
 
+        // A Common takes the crossing class only (RB210: a strip there becomes a plain box)
+        const auto* boolean = dynamic_cast<const BRepAlgoAPI_BooleanOperation*>(&maker);
+        const bool common = boolean && boolean->Operation() == BOPAlgo_COMMON;
         std::vector<SliverCandidate> candidates;
+        std::vector<StripCandidate> strips;
         for (const TopoDS_Face& face : narrow) {
             std::string why;
+            StripCandidate strip
+                = stripCandidate(face, faceOwners, edgeOwners, facesOfEdge, common, why);
+            if (why.empty()) {
+                strips.push_back(strip);
+                continue;
+            }
+            if (why != notAStrip) {
+                ++merge.left[why];
+                continue;
+            }
+            why.clear();
             SliverCandidate candidate = crossingCandidate(
                 face,
                 faceOwners,
@@ -5250,7 +5511,73 @@ SliverMerge mergeTolerantSlivers(
             }
             chosen.push_back(candidate);
         }
-        if (chosen.empty()) {
+        // The strips: no shared corner with another candidate (rule 6), and no face shared with
+        // another candidate's (one merge per face); a crossing candidate beside a strip stays too
+        auto stripShapes = [](const StripCandidate& strip) {
+            return std::vector<TopoDS_Shape> {
+                strip.face,
+                strip.oldAcross,
+                strip.imprintedAcross
+            };
+        };
+        auto crossingShapes = [](const SliverCandidate& candidate) {
+            return std::vector<TopoDS_Shape> {
+                candidate.face,
+                candidate.keptAcross,
+                candidate.otherAcross
+            };
+        };
+        auto corners = [](const StripCandidate& strip) {
+            const std::vector<TopoDS_Vertex> vertices = stripCorners(strip);
+            return std::vector<TopoDS_Shape>(vertices.begin(), vertices.end());
+        };
+        std::vector<StripCandidate> chosenStrips;
+        for (std::size_t k = 0; k < strips.size(); ++k) {
+            bool shared = false;
+            bool clash = false;
+            for (std::size_t j = 0; j < strips.size(); ++j) {
+                if (j != k) {
+                    shared = shared || shareAny(corners(strips[k]), corners(strips[j]));
+                    clash = clash || shareAny(stripShapes(strips[k]), stripShapes(strips[j]));
+                }
+            }
+            for (const SliverCandidate& candidate : candidates) {
+                const std::vector<TopoDS_Shape> ends(candidate.ends.begin(), candidate.ends.end());
+                shared = shared || shareAny(corners(strips[k]), ends);
+                clash = clash || shareAny(stripShapes(strips[k]), crossingShapes(candidate));
+            }
+            if (shared) {
+                ++merge.left["shared end"];
+            }
+            else if (clash) {
+                ++merge.left["a sliver beside another"];
+            }
+            else {
+                chosenStrips.push_back(strips[k]);
+            }
+        }
+        chosen.erase(
+            std::remove_if(
+                chosen.begin(),
+                chosen.end(),
+                [&](const SliverCandidate& candidate) {
+                    const std::vector<TopoDS_Shape> ends(candidate.ends.begin(), candidate.ends.end());
+                    for (const StripCandidate& strip : strips) {
+                        if (shareAny(corners(strip), ends)) {
+                            ++merge.left["shared end"];
+                            return true;
+                        }
+                        if (shareAny(stripShapes(strip), crossingShapes(candidate))) {
+                            ++merge.left["a sliver beside another"];
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            ),
+            chosen.end()
+        );
+        if (chosen.empty() && chosenStrips.empty()) {
             for (const auto& [why, count] : merge.left) {
                 FC_LOG("Boolean: " << count << " narrow faces left: " << why);
             }
@@ -5365,6 +5692,86 @@ SliverMerge mergeTolerantSlivers(
             rebuiltFaces.Add(rebuilt);
             reshape->Replace(face.Oriented(TopAbs_FORWARD), rebuilt);
         }
+        // The strips (RB135's dropped form): the face goes, its ends collapse to a vertex at their
+        // middles, and its two sides become one edge on the midline between the walls. The walls
+        // and the end faces keep their surfaces; every edge ending at a corner ends at the new
+        // vertex, its curve unchanged
+        std::vector<TopoDS_Edge> middles;
+        std::vector<double> middleWidths;
+        std::vector<TopoDS_Vertex> stripVertices;
+        TopTools_IndexedMapOfShape cornerFaces;
+        for (const StripCandidate& strip : chosenStrips) {
+            TopoDS_Vertex merged[2];
+            TopoDS_Vertex corner[2][2];
+            for (int k = 0; k < 2; ++k) {
+                TopExp::Vertices(strip.ends[k], corner[k][0], corner[k][1]);
+                const gp_Pnt p = BRep_Tool::Pnt(corner[k][0]);
+                const gp_Pnt q = BRep_Tool::Pnt(corner[k][1]);
+                const double tolerance = sliverMargin * p.Distance(q) / 2.0
+                    + std::max(BRep_Tool::Tolerance(corner[k][0]), BRep_Tool::Tolerance(corner[k][1]));
+                BRep_Builder().MakeVertex(
+                    merged[k],
+                    gp_Pnt((p.XYZ() + q.XYZ()) / 2.0),
+                    tolerance
+                );
+                TopTools_ListOfShape one;
+                one.Append(merged[k]);
+                for (const TopoDS_Vertex& vertex : corner[k]) {
+                    reshape->Replace(vertex.Oriented(TopAbs_FORWARD), merged[k].Oriented(TopAbs_FORWARD));
+                    images.Bind(vertex, one);
+                    if (const TopTools_ListOfShape* at = facesOfVertex.Seek(vertex)) {
+                        for (const TopoDS_Shape& face : *at) {
+                            if (!face.IsSame(strip.face)) {
+                                cornerFaces.Add(face);
+                            }
+                        }
+                    }
+                }
+                stripVertices.push_back(merged[k]);
+            }
+            auto endOf = [&](const TopoDS_Vertex& vertex) {
+                for (int k = 0; k < 2; ++k) {
+                    if (vertex.IsSame(corner[k][0]) || vertex.IsSame(corner[k][1])) {
+                        return k;
+                    }
+                }
+                return -1;
+            };
+            const TopoDS_Edge old = TopoDS::Edge(strip.old.Oriented(TopAbs_FORWARD));
+            const TopoDS_Edge imprinted = TopoDS::Edge(strip.imprinted.Oriented(TopAbs_FORWARD));
+            const int start = endOf(TopExp::FirstVertex(old));
+            const int imprintedStart = endOf(TopExp::FirstVertex(imprinted));
+            if (start < 0 || imprintedStart < 0) {
+                throw Standard_Failure("a strip side that does not end at its ends");
+            }
+            TopoDS_Edge middle = BRepBuilderAPI_MakeEdge(merged[start], merged[1 - start]).Edge();
+            BRep_Builder().UpdateEdge(middle, sliverMargin * strip.width / 2.0);
+            TopTools_ListOfShape one;
+            one.Append(middle);
+            reshape->Replace(old, middle);
+            reshape->Replace(
+                imprinted,
+                imprintedStart == start ? middle : TopoDS::Edge(middle.Reversed())
+            );
+            images.Bind(strip.old, one);
+            images.Bind(strip.imprinted, one);
+            for (const TopoDS_Edge& end : strip.ends) {
+                reshape->Remove(end.Oriented(TopAbs_FORWARD));
+                images.Bind(end, TopTools_ListOfShape());
+            }
+            reshape->Remove(strip.face);
+            images.Bind(strip.face, TopTools_ListOfShape());
+            removedArea += faceArea(strip.face);
+            jointArea += strip.width * edgeLength(middle);
+            middles.push_back(middle);
+            middleWidths.push_back(strip.width);
+        }
+        for (int i = 1; i <= cornerFaces.Extent(); ++i) {
+            if (!neighbours.Contains(cornerFaces(i))) {
+                neighbours.Add(cornerFaces(i));
+                before += faceArea(cornerFaces(i));
+            }
+        }
         const TopoDS_Shape merged = reshape->Apply(result);
 
         // The faces now beside each joint: its taker and what the kept side's face became
@@ -5373,6 +5780,69 @@ SliverMerge mergeTolerantSlivers(
             TopExp::MapShapesAndUniqueAncestors(merged, TopAbs_EDGE, TopAbs_FACE, facesNow);
         }
         bool valid = !merged.IsNull() && countSolids(merged) == countSolids(result);
+        TopTools_IndexedMapOfShape changedByStrips;
+        if (valid && !middles.empty()) {
+            TopTools_IndexedDataMapOfShapeListOfShape facesOfVertexNow;
+            TopExp::MapShapesAndUniqueAncestors(merged, TopAbs_VERTEX, TopAbs_FACE, facesOfVertexNow);
+            for (std::size_t k = 0; k < middles.size() && valid; ++k) {
+                const TopTools_ListOfShape* beside = facesNow.Seek(middles[k]);
+                if (!beside || beside->Extent() != 2) {
+                    valid = false;
+                    break;
+                }
+                double reach = BRep_Tool::Tolerance(middles[k]);
+                for (const TopoDS_Shape& wall : *beside) {
+                    const TopoDS_Face face = TopoDS::Face(wall);
+                    ShapeFix_Edge().FixAddPCurve(middles[k], face, false, sliverMargin * middleWidths[k]);
+                    for (const gp_Pnt& point : sidePoints({middles[k]}, sliverSamples)) {
+                        gp_Dir normal;
+                        double distance = 0.0;
+                        if (normalNear(face, point, normal, distance)) {
+                            reach = std::max(reach, distance * sliverMargin);
+                        }
+                    }
+                }
+                BRep_Builder().UpdateEdge(middles[k], reach);
+                BRepLib::SameParameter(middles[k], reach);
+                const double edgeTolerance = BRep_Tool::Tolerance(middles[k]);
+                TopoDS_Vertex first;
+                TopoDS_Vertex last;
+                TopExp::Vertices(middles[k], first, last);
+                for (const TopoDS_Vertex& vertex : {first, last}) {
+                    if (BRep_Tool::Tolerance(vertex) < edgeTolerance) {
+                        BRep_Builder().UpdateVertex(vertex, edgeTolerance);
+                    }
+                }
+            }
+            for (const TopoDS_Vertex& vertex : stripVertices) {
+                if (const TopTools_ListOfShape* at = facesOfVertexNow.Seek(vertex)) {
+                    for (const TopoDS_Shape& face : *at) {
+                        changedByStrips.Add(face);
+                    }
+                }
+            }
+        }
+        // What the reshape rebuilt around the strips (an edge or face whose vertex was replaced)
+        // is named as modified by it
+        if (valid && !chosenStrips.empty()) {
+            const Handle(BRepTools_History) history = reshape->History();
+            for (const TopAbs_ShapeEnum type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+                TopTools_IndexedMapOfShape shapes;
+                TopExp::MapShapes(result, type, shapes);
+                for (int i = 1; i <= shapes.Extent(); ++i) {
+                    const TopoDS_Shape& shape = shapes(i);
+                    if (images.IsBound(shape) || (!history->HasModified() && !history->HasRemoved())) {
+                        continue;
+                    }
+                    if (history->IsRemoved(shape)) {
+                        images.Bind(shape, TopTools_ListOfShape());
+                    }
+                    else if (!history->Modified(shape).IsEmpty()) {
+                        images.Bind(shape, history->Modified(shape));
+                    }
+                }
+            }
+        }
         TopTools_IndexedMapOfShape changed;
         for (std::size_t k = 0; k < chosen.size() && valid; ++k) {
             for (const TopoDS_Edge& edge : joints[k]) {
@@ -5391,6 +5861,9 @@ SliverMerge mergeTolerantSlivers(
                 }
             }
         }
+        for (int i = 1; i <= changedByStrips.Extent(); ++i) {
+            changed.Add(changedByStrips(i));
+        }
         double after = 0.0;
         for (int i = 1; i <= changed.Extent() && valid; ++i) {
             after += faceArea(changed(i));
@@ -5405,13 +5878,14 @@ SliverMerge mergeTolerantSlivers(
             merge = SliverMerge();
             merge.undone = true;
             FC_WARN(
-                "Boolean: " << chosen.size() << " tolerant slivers kept: the merge failed its check"
+                "Boolean: " << chosen.size() + chosenStrips.size()
+                            << " tolerant slivers kept: the merge failed its check"
             );
             return merge;
         }
         merge.shape = merged;
         merge.images = images;
-        merge.merged = static_cast<int>(chosen.size());
+        merge.merged = static_cast<int>(chosen.size() + chosenStrips.size());
         FC_LOG("Boolean: " << merge.merged << " tolerant slivers merged");
     }
     catch (const Standard_Failure& e) {
