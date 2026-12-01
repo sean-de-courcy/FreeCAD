@@ -22,6 +22,16 @@
  *                                                                         *
  ***************************************************************************/
 
+// FreeCAD-CH (ops#1221): on macOS and Linux OCCT is built with OCC_CONVERT_SIGNALS (its
+// adm/cmake/occt_defs_flags.cmake), where a signal reaches OCCT's handlers by
+// Standard_ErrorHandler::Abort's jump; its template has that jump only where this is defined.
+// Nothing here uses OCC_CATCH_SIGNALS, Standard_ErrorHandler::Callback or Standard_Mutex (which
+// derives from it, its members inline or OCCT's by this macro), and no other file of Part
+// instantiates Abort<Standard_ProgramError> (SignalException.cpp's, without the macro, are OSD's)
+#if !defined(_WIN32) && !defined(OCC_CONVERT_SIGNALS)
+# define OCC_CONVERT_SIGNALS
+#endif
+
 #include "PreCompiled.h"
 
 #include <algorithm>
@@ -55,6 +65,7 @@
 # endif
 # include <windows.h>
 # include <dbghelp.h>
+# include <eh.h>
 # include <psapi.h>
 # pragma comment(lib, "dbghelp.lib")
 # pragma comment(lib, "psapi.lib")
@@ -76,6 +87,7 @@
 # include <execinfo.h>
 # include <setjmp.h>
 # include <signal.h>
+# include <sys/mman.h>
 #endif
 
 #include <initializer_list>
@@ -97,6 +109,7 @@
 #include <Bnd_Box2d.hxx>
 #include <Geom_Surface.hxx>
 #include <Standard_ErrorHandler.hxx>
+#include <Standard_ProgramError.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -487,6 +500,17 @@ std::string seconds(double value)
     return text.str();
 }
 
+// buildCatchingNullReads() (ops#1221): its guards on this thread, and the null reads it took
+thread_local volatile int nullReadDepth = 0;
+thread_local volatile int nullReadsSeen = 0;
+// Below it an address is the null page's (Windows reserves the first 64 KB; Linux and macOS map
+// nothing there by default)
+constexpr std::uintptr_t nullPageEnd = 0x10000;
+constexpr const char* nullReadText
+    = "OCCT read a null pointer (address below 64 KB) while it built; taken as its failure";
+// faultNextGuardedBuildForTest()
+std::atomic<int> faultNextGuardedBuild {0};
+
 #ifdef _WIN32
 /// The structured exceptions a worker turns into the feature's error (FreeCAD-CH, ops#958): faults
 /// of the kernel's code. Others (a C++ exception, a breakpoint, a stack overflow) are left as they
@@ -550,6 +574,63 @@ std::string faultText(unsigned long code)
     text << "structured exception 0x" << std::hex << code;
     return text.str();
 }
+
+/// An access violation at an address of the null page (buildCatchingNullReads())
+bool isNullRead(const EXCEPTION_RECORD* record)
+{
+    // ExceptionInformation[0]: 0 a read (1 a write, 8 an execution), [1] the address
+    return record != nullptr && record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+        && record->NumberParameters >= 2 && record->ExceptionInformation[0] == 0
+        && record->ExceptionInformation[1] < nullPageEnd;
+}
+
+// The translator that was set on this thread where the outermost guard set its own (the main
+// thread's, Base/SystemHandler.cpp, turns every fault into Base::AccessViolation)
+thread_local _se_translator_function outerTranslator = nullptr;
+
+/// buildCatchingNullReads()'s translator: a null read is OCCT's error, thrown where it was read, so
+/// that OCCT's own catch (compiled /EHa, whose frames call the translator) takes it as any of its
+/// errors; anything else goes to the outer translator, or stays a structured exception
+void nullReadTranslator(unsigned int code, EXCEPTION_POINTERS* pointers)
+{
+    if (pointers != nullptr && isNullRead(pointers->ExceptionRecord)) {
+        nullReadsSeen = nullReadsSeen + 1;
+        throw Standard_ProgramError(nullReadText);
+    }
+    if (outerTranslator != nullptr) {
+        outerTranslator(code, pointers);
+    }
+}
+
+int nullReadFilter(const EXCEPTION_POINTERS* pointers)
+{
+    if (pointers != nullptr && isNullRead(pointers->ExceptionRecord)) {
+        nullReadsSeen = nullReadsSeen + 1;
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/// The build under a handler of null reads alone: true where one reached it (no frame with a
+/// translating catch inside took it; frames compiled /EHsc don't translate). Inside the worker's
+/// guard, so it sees the read first. No object to unwind may live here (C2712)
+# if defined(__clang__)
+#  pragma clang diagnostic push
+#  pragma clang diagnostic ignored "-Wlanguage-extension-token"
+# endif
+bool runNullReadGuarded(const std::function<void()>& body)
+{
+    __try {
+        body();
+        return false;
+    }
+    __except (nullReadFilter(GetExceptionInformation())) {
+        return true;
+    }
+}
+# if defined(__clang__)
+#  pragma clang diagnostic pop
+# endif
 #else
 // FreeCAD-CH (ops#958): on macOS and Linux a fault's signal action is the process's (the crash
 // reporter's, Base/CrashReporter/Writer.cpp, or Linux's SystemHandler), and ends the process from any
@@ -577,6 +658,23 @@ void runWork(const std::shared_ptr<Call>* call)
 
 void faultHandler(int sig, siginfo_t* info, void* context)
 {
+    // ops#1221: a null read inside buildCatchingNullReads() is OCCT's error, raised OCCT's way (as
+    // OSD_signal.cxx's SegvHandler does): a jump to the innermost handler of OCCT's on this thread,
+    // one inside the build or the guard's own, which throws it
+    // (A fault the kernel raises without an address, a non-canonical pointer on x86-64, has
+    // si_addr 0 and si_code SI_KERNEL: not a null read)
+    if (nullReadDepth > 0 && info != nullptr
+        && reinterpret_cast<std::uintptr_t>(info->si_addr) < nullPageEnd
+        && ((sig == SIGSEGV && (info->si_code == SEGV_MAPERR || info->si_code == SEGV_ACCERR))
+            || (sig == SIGBUS && info->si_code == BUS_ADRERR))
+        && Standard_ErrorHandler::IsInTryBlock()) {
+        nullReadsSeen = nullReadsSeen + 1;
+        sigset_t unblock;
+        sigemptyset(&unblock);
+        sigaddset(&unblock, sig);
+        pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
+        Standard_ErrorHandler::Abort(Standard_ProgramError(nullReadText));
+    }
     if (sigjmp_buf* jump = faultJump) {
         faultJump = nullptr;
         faultSignal = sig;
@@ -640,6 +738,22 @@ unsigned long runGuarded(const std::shared_ptr<Call>* call)
 std::string faultText(unsigned long sig)
 {
     return "signal " + std::to_string(sig);
+}
+
+/// The build under a handler of OCCT's own (what OCC_CATCH_SIGNALS declares): true where a null read
+/// jumped back here (faultHandler(): no handler of OCCT's inside the build was active), the build's
+/// frames skipped. Being the innermost handler at the start, every jump lands here or inside
+# if !defined(OCC_CONVERT_SIGNALS)
+#  error "Standard_ErrorHandler::Abort would throw from the signal handler without OCC_CONVERT_SIGNALS"
+# endif
+bool runNullReadGuarded(const std::function<void()>& body)
+{
+    Standard_ErrorHandler handler;
+    if (setjmp(handler.Label()) != 0) {
+        return true;
+    }
+    body();
+    return false;
 }
 
 /// The worker's own stack for the handler, so that a fault near the stack's end reaches it
@@ -1852,6 +1966,114 @@ void run(const char* what, const std::function<void(const Message_ProgressRange&
     if (call->error) {
         std::rethrow_exception(call->error);
     }
+}
+
+namespace
+{
+/// A page reserved without access, read: a fault at a wild address (test only)
+void readReservedPage()
+{
+#ifdef _WIN32
+    void* page = VirtualAlloc(nullptr, 4096, MEM_RESERVE, PAGE_NOACCESS);
+#else
+    void* page = mmap(nullptr, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
+    const int* volatile target = static_cast<const int*>(page);
+    const volatile int value = *target;
+    static_cast<void>(value);
+}
+
+void readNullPage()
+{
+    const int* volatile target = nullptr;
+    const volatile int value = *target;
+    static_cast<void>(value);
+}
+
+/// This thread inside buildCatchingNullReads(): the outermost sets the translator (Windows)
+class NullReadDepth
+{
+public:
+    NullReadDepth()
+    {
+#ifdef _WIN32
+        if (nullReadDepth == 0) {
+# pragma warning(push)
+# pragma warning(disable : 4535)  // the translator takes effect in OCCT's frames, compiled /EHa
+            previous = _set_se_translator(nullReadTranslator);
+# pragma warning(pop)
+            outerTranslator = previous;
+            outermost = true;
+        }
+#endif
+        nullReadDepth = nullReadDepth + 1;
+    }
+    ~NullReadDepth()
+    {
+        nullReadDepth = nullReadDepth - 1;
+#ifdef _WIN32
+        if (outermost) {
+# pragma warning(push)
+# pragma warning(disable : 4535)
+            _set_se_translator(previous);
+# pragma warning(pop)
+            outerTranslator = nullptr;
+        }
+#endif
+    }
+    NullReadDepth(const NullReadDepth&) = delete;
+    NullReadDepth(NullReadDepth&&) = delete;
+    NullReadDepth& operator=(const NullReadDepth&) = delete;
+    NullReadDepth& operator=(NullReadDepth&&) = delete;
+
+private:
+#ifdef _WIN32
+    _se_translator_function previous {nullptr};
+    bool outermost {false};
+#endif
+};
+}  // namespace
+
+void buildCatchingNullReads(const std::function<void()>& build, NullRead& outcome)
+{
+    outcome = NullRead::None;
+#ifndef _WIN32
+    // The handler also where the build runs on the calling thread (no limit)
+    armFaultHandlers();
+#endif
+    const int seenBefore = nullReadsSeen;
+    bool abandoned = false;
+    try {
+        NullReadDepth depth;
+        abandoned = runNullReadGuarded([&build]() {
+            const int inject = faultNextGuardedBuild.exchange(0);
+            if (inject == 1) {
+                readNullPage();
+            }
+            else if (inject == 2) {
+                readReservedPage();
+            }
+            build();
+        });
+    }
+    catch (...) {
+        if (nullReadsSeen != seenBefore) {
+            outcome = NullRead::Caught;
+        }
+        throw;
+    }
+    if (abandoned) {
+        outcome = NullRead::Abandoned;
+        throw Standard_ProgramError(nullReadText);
+    }
+    if (nullReadsSeen != seenBefore) {
+        outcome = NullRead::Caught;
+    }
+}
+
+void faultNextGuardedBuildForTest(int kind)
+{
+    faultNextGuardedBuild.store(kind);
 }
 
 bool runOptional(
