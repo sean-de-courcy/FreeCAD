@@ -592,7 +592,8 @@ names it.
 | `fix/i1202-notch-mouth-a` | fix | ops#1202 | - | open | `863f306816` (fork PR 595), 2026-12-01 | drop if upstream's fillet builds a notch mouth's meeting rounds |
 | `fix/i1045-notch-end-foot-ellipse` | fix | ops#1045 | - | open | `ba9ff5142c` (fork PR 597), 2026-12-01 | drop if upstream's fillet builds a round along an ellipse's foot and a notch end past a trimmed groove |
 | `fix/i1208-pattern-sector-retry` | fix | ops#1208 | - | open | `8cf3a59840` (fork PR 598), 2026-12-01 | dropped if upstream's OCCT fuses a column through an elbow's torus right (with `fix/i1086-pad-retry`) |
-| `fix/i1193-upto-sector-rung` | fix | ops#1193 | - | open | (fork PR 599) | dropped if upstream's OCCT classifier places points beside a revolved face right (with `fix/i1167-uptonext-rule`) |
+| `fix/i1193-upto-sector-rung` | fix | ops#1193 | - | open | `fd8295de5a` (fork PR 599), 2026-12-01 | dropped if upstream's OCCT classifier places points beside a revolved face right (with `fix/i1167-uptonext-rule`) |
+| `fix/i1220-f-reseat` | fix | ops#1220 | - | open | (fork PR 600) | dropped if upstream's fillet merges a face past a wall's bounds into the wall |
 
 ## Fork-only commits in carried topics
 

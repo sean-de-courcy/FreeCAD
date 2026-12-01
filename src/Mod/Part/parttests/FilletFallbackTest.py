@@ -3479,8 +3479,10 @@ class OverflowTest(unittest.TestCase):
         # wall, as by a square one (Q-LEDGE, testPastAConcaveEdgeTheWallGrows); the rule here is that result's,
         # the tilted ledge itself was not asked. The dress-up is trimmed by the ledge's own surface run on
         # under it: the ledge grows, F stays 8. Where the ledge's surface ends at the wall's foot ("short")
-        # it is extended, and the part under the dress-up stays a face of its own: F 9
-        for wall, faces in (("plane", 8), ("nurbs", 8), ("short", 9)):
+        # it is extended, and the part under the dress-up lies past the surface's bounds: the ledge moves
+        # onto the extended surface and grows there, F 8 as with the patch that runs on (ops#1220 class F:
+        # the part stayed a face of its own, F 9, as 4 slivers in Case Base V2 #48)
+        for wall, faces in (("plane", 8), ("nurbs", 8), ("short", 8)):
             for kind in ("Chamfer", "Fillet"):
                 for h, degrees in ((0.5, 5), (0.5, -5), (0.963, 3)):
                     with self.subTest(wall=wall, kind=kind, h=h, degrees=degrees):
