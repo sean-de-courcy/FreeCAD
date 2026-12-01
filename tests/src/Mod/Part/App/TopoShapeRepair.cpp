@@ -1450,6 +1450,56 @@ TEST_F(SpotFacesTest, theConcaveEdgesAtTheMergedCornerRound)
     }
 }
 
+TEST_F(SpotFacesTest, aRimArcEndingAtTheSeamVertexStaysWithOcct)
+{
+    // Review pr1239pf-r1 L-1: a cylinder r 5, h 10, its seam along x = +5 or -5, fused with a
+    // block z 10..13 over y 0..10, x -10..10: the top rim splits at (+-5, 0, 10), one of them the
+    // seam's vertex, where the cylinder face has the seam and two arcs. A seam bounds nothing
+    // there: no pinch, and OCCT's fillet builds each rim arc, 3 faces more (as with the seam
+    // elsewhere, which adds a fourth, the rim's other piece). The pinch check had counted the
+    // seam and sent both to the construction, which refused the concave arc and built the
+    // convex one with 1 face
+    for (double seamX : {1.0, -1.0}) {
+        const TopoDS_Shape cylinder
+            = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(seamX, 0, 0)), 5, 10)
+                  .Shape();
+        const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, 0, 10), 20, 10, 3).Shape();
+        const Part::TopoShape fused(BRepAlgoAPI_Fuse(cylinder, block).Shape(), 1L);
+        // The two rim arcs at z 10: the convex one (y < 0, open) and the concave one (y > 0,
+        // under the block); the volume a round r 0.5 takes or adds, measured with the seam at
+        // y = 5 (on neither rim end): -0.824797 and 0.862179
+        for (bool concave : {false, true}) {
+            std::vector<Part::TopoShape> edges;
+            TopTools_IndexedMapOfShape all;
+            TopExp::MapShapes(fused.getShape(), TopAbs_EDGE, all);
+            for (int i = 1; i <= all.Extent(); ++i) {
+                const TopoDS_Edge& edge = TopoDS::Edge(all(i));
+                const BRepAdaptor_Curve curve(edge);
+                if (curve.GetType() != GeomAbs_Circle
+                    || std::abs(curve.Circle().Location().Z() - 10) > 1e-9) {
+                    continue;
+                }
+                // by its middle point (a circle's bounding box can be loose)
+                const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+                if (concave ? middle.Y() > 1 : middle.Y() < -1) {
+                    edges.emplace_back(edge);
+                }
+            }
+            const std::string what
+                = std::string(concave ? "concave" : "convex") + " seam x " + std::to_string(5 * seamX);
+            ASSERT_EQ(edges.size(), 1U) << what;
+            Part::TopoShape result(4L);
+            ASSERT_NO_THROW(result.makeElementFillet(fused, edges, 0.5, 0.5)) << what;
+            EXPECT_TRUE(BRepCheck_Analyzer(result.getShape()).IsValid()) << what;
+            EXPECT_EQ(countOf(result.getShape(), TopAbs_FACE) - countOf(fused.getShape(), TopAbs_FACE), 3)
+                << what;
+            const double added = Part::MassProperties::volume(result.getShape())
+                - Part::MassProperties::volume(fused.getShape());
+            EXPECT_NEAR(added, concave ? 0.862179 : -0.824797, 2e-3) << what;
+        }
+    }
+}
+
 TEST_F(SpotFacesTest, aPadUpToAPlaneWithItsCornerOnTheConeLeavesNoSpot)
 {
     // The cause (the skeptic's): a cone frustum, radius 10 at z 0 and 5 at z 10; a pad whose end

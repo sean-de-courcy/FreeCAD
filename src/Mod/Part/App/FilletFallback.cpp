@@ -1201,6 +1201,9 @@ struct TrimPlane
 {
     gp_Pnt point;
     gp_Dir normal;
+    /// ops#1239: a pinch-folded free end's, whose merged vertex lies off the plane within its
+    /// own tolerance; only such a cap merges faces whose vertices are off it within theirs
+    bool offPlaneVertex = false;
 };
 
 /** A convex polyhedron, the intersection of the half-spaces the planes keep: its vertices, and
@@ -5615,7 +5618,7 @@ VertexEnd classify(
         const gp_Dir n = plane.Axis().Direction();
         point.Translate(-gp_Vec(n) * gp_Vec(plane.Location(), point).Dot(gp_Vec(n)));
     }
-    end.trims = {{point, normal}};
+    end.trims = {{point, normal, pinchFolded}};
     return end;
 }
 
@@ -18094,10 +18097,11 @@ TopoDS_Shape constructShape(
             if (baseImages.Contains(face)) {
                 continue;
             }
-            // A vertex may lie off the plane within its own tolerance: a merged corner's (ops#1239,
-            // a fuse's corner spot merged, E1), whose cap is cut on the end face's own plane
+            // A vertex may lie off the plane within its own tolerance only at a pinch-folded end's
+            // cap: a merged corner's (ops#1239, a fuse's corner spot merged, E1), cut on the end
+            // face's own plane (review pr1239pf-r1 T-3: no other cap)
             for (const auto& cap : caps) {
-                if (inPlane(face, cap, true)) {
+                if (inPlane(face, cap, cap.offPlaneVertex)) {
                     TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
                     break;
                 }

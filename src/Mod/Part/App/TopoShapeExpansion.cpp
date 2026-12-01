@@ -9082,11 +9082,19 @@ bool pinchedContourEnd(
         return false;
     };
     // Whether a face of the edge has more than 2 different edges at the vertex: its outline
-    // passes there twice (a seam or a closed edge counts once)
+    // passes there twice. A seam of that face, or a degenerated edge, bounds nothing there and
+    // is not counted, as the construction's classify() leaves them out (review pr1239pf-r1 L-1:
+    // a cylinder's rim split at its seam's vertex is no pinch)
     auto sideFacePinched = [&](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
         for (const auto& side : edgeFaces.FindFromKey(edge)) {
             TopTools_IndexedMapOfShape atVertex;
             for (TopExp_Explorer ed(side, TopAbs_EDGE); ed.More(); ed.Next()) {
+                const TopoDS_Edge& other = TopoDS::Edge(ed.Current());
+                if (!other.IsSame(edge)
+                    && (BRep_Tool::Degenerated(other)
+                        || BRep_Tool::IsClosed(other, TopoDS::Face(side)))) {
+                    continue;
+                }
                 if (hasVertex(ed.Current(), vertex)) {
                     atVertex.Add(ed.Current());
                 }
