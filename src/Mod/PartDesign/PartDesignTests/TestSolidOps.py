@@ -837,8 +837,9 @@ class TestThickenBend(unittest.TestCase):
         self.assertEqual(sum(1 for f in faces if f.Surface.__class__.__name__ in ("Toroid", "SurfaceOfRevolution")), 2)
 
     def testHornSkinIsOneFaceWhereverTheCircleStarts(self):
-        # the sheet's horn bend is two faces unless its circle starts where it touches the axis: joined
-        for phase in (90, 180, 315):
+        # the sheet's horn bend is two faces unless its circle starts where it touches the axis: joined. Every
+        # eighth turn (ops#1244: at 315 macOS's fuse leaves an exact edge with a vertex tolerance of 6.5)
+        for phase in range(0, 360, 45):
             with self.subTest(phase=phase):
                 t = self.thicken(self.bore(4.0, phase=phase), midplane=1.5)
                 self.assertOneSolid(t, 1405.2049)  # Onshape TK1
@@ -862,13 +863,32 @@ class TestThickenBend(unittest.TestCase):
                     self.assertOnshapeFaces(t.Shape)
 
     def testFallbackKeepsTodaysHorn(self):
-        # the horn whose circle starts at the axis: OCC's fuse of the pieces with the circles started at the
-        # axis finds no valid union, so the pieces are built as before ops#1043, which give Onshape's faces
+        # the horn whose circle starts at the axis: where OCC's fuse of the pieces with the circles started at
+        # the axis finds no valid union (Windows; macOS's builds it, ops#1244), the pieces are built as before
+        # ops#1043. That union, called directly, gives Onshape's body and faces on every host
+        group, infos = self.sheetGroup(self.bore(4.0))
+        old = S._per_face_union(group, infos, 0.75, 0.75, False)
+        self.assertTrue(old.isValid())
+        self.assertEqual(len(old.Solids), 1)
+        self.assertAlmostEqual(old.Volume, 1405.2049, delta=2e-3)  # Onshape TK1
+        self.assertOnshapeFaces(old)
+        # and the fallback itself, forced: where the new union fails, its result is the old union's
+        new = S._per_face_union
+
+        def failing(group, infos, t1, t2, onshape_skin):
+            if onshape_skin:
+                raise S.SolidOpsError("forced")
+            return new(group, infos, t1, t2, onshape_skin)
+
         before = S._per_face_fallbacks[0]
-        t = self.thicken(self.bore(4.0), midplane=1.5)
-        self.assertOneSolid(t, 1405.2049)
-        self.assertOnshapeFaces(t.Shape)
-        self.assertGreater(S._per_face_fallbacks[0], before)
+        S._per_face_union = failing
+        try:
+            got = S._thicken_per_face(group, infos, 0.75, 0.75)
+        finally:
+            S._per_face_union = new
+        self.assertEqual(S._per_face_fallbacks[0], before + 1)
+        self.assertAlmostEqual(got.Volume, old.Volume, delta=1e-6 * old.Volume)
+        self.assertEqual(len(got.Faces), len(old.Faces))
 
     def sheetGroup(self, srf):
         self.doc.recompute()
