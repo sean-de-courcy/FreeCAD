@@ -63,6 +63,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
+#include <gp_Vec2d.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -2061,6 +2062,61 @@ TEST_F(SliverMergeTest, aCapBetweenPlacedOperandsIsMerged)
             }())),
         2
     );
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1);
+    EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
+}
+
+TEST_F(SliverMergeTest, aCapBesideAWallParametrisedInItsNextPeriodIsMerged)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // RB111 at d 0.005 with the disc's wall's curves moved one period along u, as a wall built
+    // past its surface's first period has them: the joint, projected onto the wall, lands in the
+    // first period and must be moved to meet the wall's own curves
+    std::vector<Part::TopoShape> model = capModel(0.005);
+    const TopoDS_Shape disc = model[1].getShape();
+    const double period = 2 * std::numbers::pi;
+    for (TopExp_Explorer faces(disc, TopAbs_FACE); faces.More(); faces.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(faces.Current());
+        if (!BRep_Tool::Surface(face)->IsUPeriodic()) {
+            continue;
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(face, TopAbs_EDGE, edges);
+        for (int i = 1; i <= edges.Extent(); ++i) {
+            const TopoDS_Edge edge = TopoDS::Edge(edges(i).Oriented(TopAbs_FORWARD));
+            double first = 0.0;
+            double last = 0.0;
+            const Handle(Geom2d_Curve) one = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            const Handle(Geom2d_Curve) oneMoved
+                = Handle(Geom2d_Curve)::DownCast(one->Translated(gp_Vec2d(period, 0)));
+            BRep_Builder builder;
+            if (BRep_Tool::IsClosed(edge, face)) {
+                const Handle(Geom2d_Curve) two = BRep_Tool::CurveOnSurface(
+                    TopoDS::Edge(edge.Reversed()),
+                    face,
+                    first,
+                    last
+                );
+                builder.UpdateEdge(
+                    edge,
+                    oneMoved,
+                    Handle(Geom2d_Curve)::DownCast(two->Translated(gp_Vec2d(period, 0))),
+                    face,
+                    BRep_Tool::Tolerance(edge)
+                );
+            }
+            else {
+                builder.UpdateEdge(edge, oneMoved, face, BRep_Tool::Tolerance(edge));
+            }
+            builder.Range(edge, face, first, last);
+        }
+    }
+    ASSERT_TRUE(BRepCheck_Analyzer(disc).IsValid());
     const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
     const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
     EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1);

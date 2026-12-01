@@ -69,6 +69,7 @@
 #include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
+#include <gp_Vec2d.hxx>
 #include <gp_Vec.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
@@ -4827,6 +4828,99 @@ TopoDS_Face faceWithJoints(
     return rebuilt;
 }
 
+/** Each joint's curve on  face moved by whole periods to meet its neighbours' at their shared
+ * vertices. A curve projected onto a periodic surface lands in the surface's first period; a wall's
+ * own curves may lie in another, and the wire is then open on the surface though closed in space */
+void alignJointCurves(const TopoDS_Face& face, const std::vector<TopoDS_Edge>& jointEdges)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (surface.IsNull() || (!surface->IsUPeriodic() && !surface->IsVPeriodic())) {
+        return;
+    }
+    const double uPeriod = surface->IsUPeriodic() ? surface->UPeriod() : 0.0;
+    const double vPeriod = surface->IsVPeriodic() ? surface->VPeriod() : 0.0;
+    auto jointIndex = [&](const TopoDS_Edge& edge) {
+        for (std::size_t k = 0; k < jointEdges.size(); ++k) {
+            if (jointEdges[k].IsSame(edge)) {
+                return static_cast<int>(k);
+            }
+        }
+        return -1;
+    };
+    // The wall's own edges first, then joints already placed: a run of several joints is placed
+    // from its ends inwards
+    std::vector<bool> placed(jointEdges.size(), false);
+    for (std::size_t pass = 0; pass < jointEdges.size(); ++pass) {
+        bool progress = false;
+        for (std::size_t k = 0; k < jointEdges.size(); ++k) {
+            if (placed[k]) {
+                continue;
+            }
+            const TopoDS_Edge& edge = jointEdges[k];
+            double first = 0.0;
+            double last = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (curve.IsNull()) {
+                placed[k] = progress = true;
+                continue;
+            }
+            TopoDS_Vertex ends[2];
+            TopExp::Vertices(edge, ends[0], ends[1]);
+            bool found = false;
+            gp_Vec2d shift;
+            for (const TopoDS_Vertex& vertex : ends) {
+                for (TopExp_Explorer it(face, TopAbs_EDGE); it.More() && !found; it.Next()) {
+                    const TopoDS_Edge& other = TopoDS::Edge(it.Current());
+                    const int index = jointIndex(other);
+                    if (other.IsSame(edge) || (index >= 0 && !placed[index])
+                        || BRep_Tool::IsClosed(other, face)) {
+                        continue;
+                    }
+                    TopoDS_Vertex a;
+                    TopoDS_Vertex b;
+                    TopExp::Vertices(other, a, b);
+                    if (!a.IsSame(vertex) && !b.IsSame(vertex)) {
+                        continue;
+                    }
+                    double otherFirst = 0.0;
+                    double otherLast = 0.0;
+                    const Handle(Geom2d_Curve) otherCurve
+                        = BRep_Tool::CurveOnSurface(other, face, otherFirst, otherLast);
+                    if (otherCurve.IsNull()) {
+                        continue;
+                    }
+                    const gp_Pnt2d there = otherCurve->Value(BRep_Tool::Parameter(vertex, other, face));
+                    const gp_Pnt2d here = curve->Value(BRep_Tool::Parameter(vertex, edge, face));
+                    const double du = uPeriod > 0.0
+                        ? std::round((there.X() - here.X()) / uPeriod) * uPeriod
+                        : 0.0;
+                    const double dv = vPeriod > 0.0
+                        ? std::round((there.Y() - here.Y()) / vPeriod) * vPeriod
+                        : 0.0;
+                    shift = gp_Vec2d(du, dv);
+                    found = true;
+                }
+                if (found) {
+                    break;
+                }
+            }
+            if (!found) {
+                continue;
+            }
+            if (shift.SquareMagnitude() > 0.0) {
+                const Handle(Geom2d_Curve) moved = Handle(Geom2d_Curve)::DownCast(curve->Translated(shift));
+                BRep_Builder builder;
+                builder.UpdateEdge(edge, moved, face, BRep_Tool::Tolerance(edge));
+                builder.Range(edge, face, first, last);
+            }
+            placed[k] = progress = true;
+        }
+        if (!progress) {
+            break;
+        }
+    }
+}
+
 double faceArea(const TopoDS_Shape& face)
 {
     GProp_GProps props;
@@ -5257,6 +5351,11 @@ SliverMerge mergeTolerantSlivers(
                     }
                 }
             }
+            std::vector<TopoDS_Edge> faceJoints;
+            for (const auto& [run, joint] : runs) {
+                faceJoints.insert(faceJoints.end(), joint.begin(), joint.end());
+            }
+            alignJointCurves(rebuilt, faceJoints);
             TopTools_ListOfShape list;
             list.Append(rebuilt);
             images.Bind(face, list);
