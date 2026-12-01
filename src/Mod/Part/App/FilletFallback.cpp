@@ -178,6 +178,9 @@ namespace
 constexpr double pi = std::numbers::pi;
 /// Lengths: points that are this close coincide
 constexpr double linearTolerance = 1e-7;  // Precision::Confusion()
+/// anglesVary()'s threshold where a face's normal is projected (ops#1216): above the noise of a
+/// constant angle measured that way, far below a variation that moves a leg measurably
+constexpr double freeFormAngleNoise = 1e-6;
 /// Directions whose cross product is this small are parallel
 constexpr double angularTolerance = 1e-9;
 /// Faces whose inward directions at an edge are this close to opposite meet smoothly there
@@ -460,8 +463,13 @@ gp_Dir inwardIn(const TopoDS_Face& face, const TopoDS_Edge& edge, double paramet
     return gp_Dir(left);
 }
 
-/// The face's outward normal at a point on it, on any surface: the point projected on it
-gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
+/// The face's outward normal at a point on it, on any surface: the point projected on it, at most
+/// gap from it (by default 1e-4)
+gp_Dir outwardNormalAny(
+    const TopoDS_Face& face,
+    const gp_Pnt& point,
+    double gap = 1000 * linearTolerance
+)
 {
     BRepAdaptor_Surface adaptor(face, Standard_False);
     // The surfaces outwardNormal knows, in closed form (a cone: the face beyond an overflowing end)
@@ -474,7 +482,7 @@ gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
         refuse("a face without a surface");
     }
     GeomAPI_ProjectPointOnSurf projection(point, surface);
-    if (projection.NbPoints() == 0 || projection.LowerDistance() > 1000 * linearTolerance) {
+    if (projection.NbPoints() == 0 || projection.LowerDistance() > gap) {
         refuse("a point of an edge is not on its face's surface");
     }
     double u = 0.0;
@@ -28082,45 +28090,114 @@ const ChamferWidth& chamferWidth()
     return currentWidth;
 }
 
-bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges)
+namespace
 {
+/// Whether the face is one outwardNormal() measures in closed form
+bool closedFormNormal(const TopoDS_Face& face)
+{
+    const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, Standard_False).GetType();
+    return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone;
+}
+
+/// ballSideAngle(), on any surface (outwardNormalAny(): a point projected on a free-form face, at
+/// most gap from it)
+double ballSideAngleAny(const EdgeData& data, const gp_Pnt& point, double gap)
+{
+    const double cosine = outwardNormalAny(data.faces[0], point, gap)
+                              .Dot(outwardNormalAny(data.faces[1], point, gap));
+    return pi - std::acos(std::max(-1.0, std::min(1.0, cosine)));
+}
+}  // namespace
+
+bool anglesVary(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    AngleSpan* span
+)
+{
+    // FreeCAD-CH ops#1216 (notes/chamfer-rim-freeform-1216.md, the skeptic's PR 1): every edge on
+    // its own, a free-form face's normal by projection, and an edge that can't be measured counts
+    // as varying, so that no WidthAt but Narrowest angle builds the width on both faces all round
+    // where the angle may vary (before, a free-form face's refusal ended the loop as "constant")
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
     try {
-        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
         TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-        for (const auto& shape : edges) {
-            if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
-                || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
-                continue;
-            }
-            const auto& faces = edgeFaces.FindFromKey(shape);
-            if (faces.Extent() != 2) {
-                continue;
-            }
-            EdgeData data;
-            data.faces[0] = TopoDS::Face(faces.First());
-            data.faces[1] = TopoDS::Face(faces.Last());
+    }
+    catch (const Standard_Failure&) {
+        return true;
+    }
+    for (std::size_t index = 0; index < edges.size(); ++index) {
+        const TopoDS_Shape& shape = edges[index];
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
+            || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
+            continue;
+        }
+        const auto& faces = edgeFaces.FindFromKey(shape);
+        if (faces.Extent() != 2) {
+            continue;
+        }
+        EdgeData data;
+        data.faces[0] = TopoDS::Face(faces.First());
+        data.faces[1] = TopoDS::Face(faces.Last());
+        const bool closedForm = closedFormNormal(data.faces[0]) && closedFormNormal(data.faces[1]);
+        double lowest = 2 * pi;
+        double highest = -1.0;
+        std::string unmeasured;
+        bool failed = false;
+        try {
             BRepAdaptor_Curve curve(TopoDS::Edge(shape));
+            // An imported or sewn edge's curve may lie off a free-form face by its tolerance
+            // (review r1 T4): the projection allows ten times that, at least 1e-4
+            const double gap
+                = std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(TopoDS::Edge(shape)));
             const int stations = 9;
-            double lowest = 2 * pi;
-            double highest = -1.0;
             for (int k = 0; k < stations; ++k) {
                 // Inside the parameter range, off its ends
                 double u = curve.FirstParameter()
                     + (curve.LastParameter() - curve.FirstParameter()) * (k + 0.5) / stations;
-                double angle = ballSideAngle(data, curve.Value(u));
+                double angle = ballSideAngleAny(data, curve.Value(u), gap);
                 lowest = std::min(lowest, angle);
                 highest = std::max(highest, angle);
             }
-            if (highest - lowest > 1e-7) {
-                return true;
-            }
         }
-    }
-    catch (const Standard_Failure&) {
-    }
-    catch (const Base::Exception&) {
-    }
-    catch (const Refusal&) {
+        catch (const Standard_Failure& e) {
+            failed = true;
+            unmeasured = e.GetMessageString();
+        }
+        catch (const Base::Exception& e) {
+            failed = true;
+            unmeasured = e.what();
+        }
+        catch (const Refusal& refusal) {
+            failed = true;
+            unmeasured = refusal.reason;
+        }
+        if (failed) {
+            FC_LOG("chamfer: the faces' angle along picked edge "
+                   << index + 1 << " not measured (" << unmeasured << "): counted as varying");
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = false;
+            }
+            return true;
+        }
+        // A projected normal carries the projection's noise: a constant angle on a free-form face
+        // (a coaxial hole in a revolved dome, an extruded spline wall) measures within it
+        const double threshold = closedForm ? 1e-7 : freeFormAngleNoise;
+        if (!closedForm) {
+            FC_LOG("chamfer: the faces' angle along picked edge " << index + 1
+                                                                 << " on a free-form face spans "
+                                                                 << highest - lowest << " rad");
+        }
+        if (highest - lowest > threshold) {
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = true;
+                span->lowest = lowest;
+                span->highest = highest;
+            }
+            return true;
+        }
     }
     return false;
 }
