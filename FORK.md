@@ -594,7 +594,8 @@ names it.
 | `fix/i1208-pattern-sector-retry` | fix | ops#1208 | - | open | `8cf3a59840` (fork PR 598), 2026-12-01 | dropped if upstream's OCCT fuses a column through an elbow's torus right (with `fix/i1086-pad-retry`) |
 | `fix/i1193-upto-sector-rung` | fix | ops#1193 | - | open | `fd8295de5a` (fork PR 599), 2026-12-01 | dropped if upstream's OCCT classifier places points beside a revolved face right (with `fix/i1167-uptonext-rule`) |
 | `fix/i1220-f-reseat` | fix | ops#1220 | - | open | `94fadb3b99` (fork PR 600), 2026-12-01 | dropped if upstream's fillet merges a face past a wall's bounds into the wall |
-| `fix/i1223-grade2` | fix | ops#1223 | - | `fix/i1220-f-reseat` `d4a43d5c5f` (fork PR 600) | (fork PR 601) | never (fork feature) |
+| `fix/i1223-grade2` | fix | ops#1223 | - | `fix/i1220-f-reseat` `d4a43d5c5f` (fork PR 600) | `ecf942f9ab` (fork PR 601), 2026-12-01 | never (fork feature) |
+| `fix/i898-c-notch-ends` | fix | ops#898 | - | open | (fork PR 602) | drop if upstream's fillet builds a round ending at a swept groove's notch and at a flare that runs onto a corner round |
 
 ## Fork-only commits in carried topics
 
