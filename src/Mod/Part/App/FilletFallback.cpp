@@ -2499,7 +2499,9 @@ TopoDS_Edge rimEdge(const std::vector<TopoDS_Edge>& pieces)
             const gp_Pnt p = curve->Value(curve->FirstParameter()
                                           + (curve->LastParameter() - curve->FirstParameter()) * k / 8);
             Extrema_ExtPC extrema(p, onMerged);
-            double nearest = 1e300;
+            // The ends too: the lead's middle is the merged curve's vertex, where Extrema_ExtPC,
+            // which finds interior extrema, may find none (a rim in two ellipse arcs)
+            double nearest = std::min(p.Distance(merged->Value(first)), p.Distance(merged->Value(last)));
             if (extrema.IsDone()) {
                 for (int i = 1; i <= extrema.NbExt(); ++i) {
                     nearest = std::min(nearest, std::sqrt(extrema.SquareDistance(i)));
@@ -9968,6 +9970,23 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
     tool.volume = volumeOf(left);
 }
 
+/** A rim in pieces (EdgeData::pieces): the ruled surface, closed in u round the rim, made periodic
+ * (the same surface: its end poles coincide, and an end knot of multiplicity degree keeps it), so
+ * that the lead piece's tool, which holds the tool's seam (the merged edge's vertex, in the lead),
+ * is one face across it once unified in splitRim (RB226: one face per piece). A closed, not
+ * periodic surface holds no face that crosses its seam
+ */
+void periodicForPieces(const EdgeData& data, const Handle(Geom_BSplineSurface) & surface)
+{
+    if (data.pieces.empty() || surface->IsUPeriodic()) {
+        return;
+    }
+    if (!surface->IsUClosed()) {
+        refuse("a rim's ruled surface is not closed round it");
+    }
+    surface->SetUPeriodic();
+}
+
 /** The tool of a chamfer by equal distances along a closed ellipse between a plane and a cylinder
  * it is not square to (ops#942, notes/chamfer-varying-angle-942.md sections 2 and 3 a): one ball
  * of radius d = w tan(a / 2) rolled round the edge, a the reference angle (referenceAngle()). Its
@@ -10121,6 +10140,7 @@ Tool ellipseTool(const Context& ctx, const EdgeData& data)
         Handle(Geom_BSplineSurface) surface = new Geom_BSplineSurface(
             poles, weights, uKnots, vKnots, uMults, vMults, unit->Degree(), 1
         );
+        periodicForPieces(data, surface);
         BRepBuilderAPI_MakeFace face(surface, Precision::Confusion());
         if (!face.IsDone()) {
             refuse("a chamfer's ruled face could not be made");
@@ -11272,6 +11292,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         vMults(2) = 2;
         Handle(Geom_BSplineSurface) surface
             = new Geom_BSplineSurface(net, uKnots, vKnots, uMults, vMults, from->Degree(), 1);
+        periodicForPieces(data, surface);
         BRepBuilderAPI_MakeFace face(surface, Precision::Confusion());
         if (!face.IsDone()) {
             refuse("a chamfer's ruled face could not be made");
@@ -17328,6 +17349,80 @@ bool moveWallsOntoCopy(
     return true;
 }
 
+/** A rim's tool piece with each of its faces on a periodic B-spline surface (the ruled surfaces,
+ * periodicForPieces) put on its own segment of that surface, over the face's u range: the same
+ * points and parameters, so the face's pcurves stand. The pieces' chamfer faces then lie on
+ * surfaces of their own, as Onshape's one face per piece (RB226), which the feature's refine does
+ * not merge (two faces on one B-spline surface it merges, FaceTypedBSpline::isEqual)
+ */
+TopoDS_Shape ownSegments(const TopoDS_Shape& solid, Handle(BRepTools_History) & history)
+{
+    BRepTools_ReShape reshape;
+    history = new BRepTools_History;
+    BRep_Builder builder;
+    bool any = false;
+    for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current().Oriented(TopAbs_FORWARD));
+        TopLoc_Location location;
+        const Handle(Geom_BSplineSurface) surface
+            = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face, location));
+        if (surface.IsNull() || !surface->IsUPeriodic()) {
+            continue;
+        }
+        if (!location.IsIdentity() || !face.Location().IsIdentity()) {
+            refuse("a rim's tool piece has a located face");
+        }
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        double s0, s1, t0, t1;
+        surface->Bounds(s0, s1, t0, t1);
+        if (u1 - u0 <= angularTolerance || u1 - u0 >= surface->UPeriod() - angularTolerance) {
+            refuse("a rim's tool piece's face does not span part of the rim");
+        }
+        Handle(Geom_BSplineSurface) own = Handle(Geom_BSplineSurface)::DownCast(surface->Copy());
+        own->Segment(u0, u1, t0, t1);
+        double w0, w1;
+        own->Bounds(w0, w1, t0, t1);
+        if (own->IsUPeriodic() || std::abs(w0 - u0) > Precision::PConfusion()
+            || std::abs(w1 - u1) > Precision::PConfusion()) {
+            refuse("a rim's tool piece's face could not be put on its own surface");
+        }
+        TopoDS_Face replacement;
+        builder.MakeFace(replacement, own, BRep_Tool::Tolerance(face));
+        for (TopoDS_Iterator wires(face); wires.More(); wires.Next()) {
+            const TopoDS_Shape& wire = wires.Value();
+            for (TopExp_Explorer edges(wire, TopAbs_EDGE); edges.More(); edges.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(edges.Current());
+                if (BRep_Tool::IsClosed(edge, face)) {
+                    refuse("a rim's tool piece's face holds a seam");
+                }
+                double first, last;
+                const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+                if (pcurve.IsNull()) {
+                    refuse("a rim's tool piece's edge has no curve on its face");
+                }
+                builder.UpdateEdge(edge, pcurve, own, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+                builder.Range(edge, own, TopLoc_Location(), first, last);
+            }
+            builder.Add(replacement, wire);
+        }
+        reshape.Replace(face, replacement);
+        history->AddModified(face, replacement);
+        any = true;
+    }
+    if (!any) {
+        return solid;
+    }
+    TopoDS_Shape result = reshape.Apply(solid);
+    if (countSolids(result) != 1 || !BRepCheck_Analyzer(result).IsValid()) {
+        refuse("a rim's tool piece is not valid with its faces on their own surfaces");
+    }
+    if (result.ShapeType() != TopAbs_SOLID) {
+        result = TopExp_Explorer(result, TopAbs_SOLID).Current();
+    }
+    return result;
+}
+
 /** A tool built round a rim in pieces (EdgeData::pieces) divided into one tool per piece, each named
  * from its piece (notes/chamfer-rim-freeform-1216.md 10; RB226: one ball, one face per piece): split
  * once by the half-planes from the cylinder's axis through the joints. The rim's azimuth about the
@@ -17482,12 +17577,59 @@ std::vector<Tool> splitRim(const EdgeData& data, const Tool& whole)
         refuse("a rim's tool pieces' volumes " + describe(sum) + " differ from the tool's "
                + describe(measured));
     }
+    // Each piece unified: the lead's faces split by the tool's seam (its ruled surfaces periodic,
+    // periodicForPieces; the cylinder's and plane's are) become one face each. The tool's faces it
+    // keeps track of follow the split and the unification into each piece
     std::vector<Tool> pieces;
     for (std::size_t k = 0; k < data.pieces.size(); ++k) {
+        ShapeUpgrade_UnifySameDomain unify(solids[k], true, true, false);
+        unify.Build();
+        TopoDS_Shape solid;
+        for (TopExp_Explorer it(unify.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+            if (!solid.IsNull()) {
+                refuse("a rim's tool piece unified into more than one solid");
+            }
+            solid = it.Current();
+        }
+        if (solid.IsNull() || !BRepCheck_Analyzer(solid).IsValid()) {
+            refuse("a rim's tool piece could not be unified");
+        }
+        const Stage split(splitter.History(), solids[k]);
+        const Stage unified(unify.History(), solid);
+        Handle(BRepTools_History) segmentation;
+        solid = ownSegments(solid, segmentation);
+        const Stage segmented(segmentation, solid);
+        const double before = volumeOf(solids[k]);
+        const double after = volumeOf(solid);
+        if (std::abs(after - before) > whole.relTolerance * before + allowance) {
+            refuse("a rim's tool piece changed its volume when unified");
+        }
+        auto remap = [&](std::vector<TopoDS_Shape>& shapes) {
+            std::vector<TopoDS_Shape> images;
+            TopTools_MapOfShape seen;
+            for (const auto& shape : shapes) {
+                for (const auto& image : split.images(shape)) {
+                    for (const auto& one : unified.images(image)) {
+                        for (const auto& last : segmented.images(one)) {
+                            if (seen.Add(last)) {
+                                images.push_back(last);
+                            }
+                        }
+                    }
+                }
+            }
+            shapes = std::move(images);
+        };
         Tool piece = whole;
-        piece.solid = solids[k];
-        piece.volume = volumeOf(solids[k]);
+        piece.solid = solid;
+        piece.volume = after;
         piece.source = data.pieces[k];
+        remap(piece.contactFaces);
+        remap(piece.capFaces);
+        remap(piece.unionEndFaces);
+        for (auto& strip : piece.strips) {
+            remap(strip.contacts);
+        }
         pieces.push_back(std::move(piece));
     }
     return pieces;
@@ -29442,7 +29584,8 @@ bool variesAlongLoneEdge(
     catch (const Refusal& refusal) {
         FC_LOG("chamfer of varying angle: not taken (" << refusal.reason << ")");
     }
-    catch (const Standard_Failure&) {
+    catch (const Standard_Failure& failure) {
+        FC_LOG("chamfer of varying angle: not taken (OCCT: " << failure.GetMessageString() << ")");
     }
     catch (const Base::Exception&) {
     }
