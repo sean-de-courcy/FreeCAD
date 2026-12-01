@@ -14988,29 +14988,49 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
             }
         }
     }
-    // U3 (notes/overflow-runon-898d.md sections 2 and 5, S3; review pr898d-r1
-    // RunOnPastLowerMaterial): the running-on face bounds the piece to its far end. Material that
-    // goes on past that face's end, lower under the section, is refused
-    double faceExtent = 0.0;
+    // U3, a step down (notes/overflow-runon-898d.md sections 2 and 5, S3; reviews pr898d-r1
+    // RunOnPastLowerMaterial, r2 RunOnPastLowerMaterialBesideARib): a plane face of the piece
+    // square to the edge and facing on, short of its far end, past which the running-on face does
+    // not come back over that face: the material goes on past the running-on face's end, lower
+    // under the section. Refused. A far end rounded or sloped down (U2), a bump higher inside than
+    // on the wall, and a pocket in the running-on face (its face comes back) are not steps
+    const double inward
+        = gp_Vec(vertex, farSide[other]).Dot(gp_Vec(onPlane.normal)) > 0.0 ? 1.0 : -1.0;
     for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face& pieceFace = TopoDS::Face(it.Current());
-        if (std::abs(areaOf(pieceFace)) <= areaTolerance || !inPlane(pieceFace, onPlane)) {
+        BRepAdaptor_Surface surface(pieceFace, Standard_False);
+        if (surface.GetType() != GeomAbs_Plane || std::abs(areaOf(pieceFace)) <= areaTolerance) {
             continue;
         }
-        Bnd_Box faceBox;
-        BRepBndLib::Add(pieceFace, faceBox);
-        double fx0 = 0, fy0 = 0, fz0 = 0, fx1 = 0, fy1 = 0, fz1 = 0;
-        faceBox.Get(fx0, fy0, fz0, fx1, fy1, fz1);
-        for (double x : {fx0, fx1}) {
-            for (double y : {fy0, fy1}) {
-                for (double z : {fz0, fz1}) {
-                    faceExtent = std::max(faceExtent, gp_Vec(vertex, gp_Pnt(x, y, z)).Dot(out));
-                }
-            }
+        gp_Dir facing = surface.Plane().Axis().Direction();
+        if (pieceFace.Orientation() == TopAbs_REVERSED) {
+            facing.Reverse();
         }
-    }
-    if (extent - faceExtent > 1000 * linearTolerance) {
-        refuseRunOn("the material past its end goes on past its face");
+        if (!parallel(facing, at.normal) || gp_Vec(facing).Dot(out) <= 0.0) {
+            continue;
+        }
+        const std::optional<gp_Pnt> point = pointInFace(pieceFace);
+        if (!point) {
+            continue;
+        }
+        const double from = gp_Vec(vertex, *point).Dot(out);
+        if (extent - from <= 1000 * linearTolerance) {
+            continue;  // the piece's far end
+        }
+        // Over the face's point, on the running-on plane just inside the section, along to the far end
+        const gp_Vec normal(onPlane.normal);
+        const gp_Pnt onTop = point->Translated(
+            normal * (gp_Vec(*point, onPlane.point).Dot(normal) + inward * step)
+        );
+        bool comesBack = false;
+        for (int k = 1; k <= 16 && !comesBack; ++k) {
+            const gp_Pnt probe = onTop.Translated(out * ((extent - from) * k / 17.0));
+            BRepClass3d_SolidClassifier classifier(piece, probe, linearTolerance);
+            comesBack = classifier.State() == TopAbs_IN;
+        }
+        if (!comesBack) {
+            refuseRunOn("the material past its end goes on past its face");
+        }
     }
     const double margin = section.length[0] + section.length[1];
     VertexEnd::PastEnd past;

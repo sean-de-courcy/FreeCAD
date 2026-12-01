@@ -8032,6 +8032,11 @@ class RunOnPastEndTest(unittest.TestCase):
         base = base.removeSplitter()
         with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
             base.makeFillet(4, self.tops(base, 10, (0.0,)))
+        # The same with a flush rib at y 3..5 on to the far end (review pr898d-r2): the step
+        # beside the rib is still one
+        base = base.fuse(Part.makeBox(5, 2, 10, V(35, 3, 0))).removeSplitter()
+        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
+            base.makeFillet(4, self.tops(base, 10, (0.0,)))
         # A chamfer keeps today's outcome (RB138 L5 is not built: filed on ops#898)
         base = self.handle()
         with self.assertRaises(Exception):
@@ -8050,6 +8055,27 @@ class RunOnPastEndTest(unittest.TestCase):
             self.assertEqual(len(result.Solids), 1)
             self.assertAlmostEqual(base.cut(result).Volume, self.PLAIN * r * r * 40, delta=2e-5)
             self.assertLess(result.cut(base).Volume, 1e-7)
+
+    def testExitsThroughARoundedEnd(self):
+        # U2 (review pr898d-r2): a box handle flush with the top, its far top edge rounded r 1
+        # first; the front round runs on through the handle and out through that round: the base
+        # less the round's corner prism run straight on
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 20, 10).fuse(Part.makeBox(10, 18, 10, V(30, 1, 0))).removeSplitter()
+        far = [e for e in base.Edges if e.Curve.TypeId == "Part::GeomLine"
+               and all(abs(v.Point.x - 40) < 1e-7 and abs(v.Point.z - 10) < 1e-7 for v in e.Vertexes)]
+        self.assertEqual(len(far), 1)
+        base = base.makeFillet(1, far)
+        r = 4
+        corner = Part.makeBox(60, r, r, V(0, 0, 10 - r)).cut(
+            Part.makeCylinder(r, 60, V(0, r, 10 - r), V(1, 0, 0)))
+        expected = base.cut(corner)
+        result = base.makeFillet(r, self.tops(base, 10, (0.0,)))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertAlmostEqual(base.cut(result).Volume, base.Volume - expected.Volume, delta=2e-5)
+        self.assertLess(result.cut(expected).Volume, 2e-5)
+        self.assertLess(expected.cut(result).Volume, 2e-5)
 
     def testFootRoundedFirst(self):
         # T4 (RB138 L7): the handle's foot arc on the end face rounded r 1 first. Onshape builds
