@@ -12150,3 +12150,211 @@ class NotchMouthMeetTest(unittest.TestCase):
             and abs(f.BoundBox.ZMax - 2) < 1e-9
         ]
         self.assertEqual(len(floor), 1)
+
+
+class NotchMouthUnderFaceTest(unittest.TestCase):
+    """ops#898 E (RB199-RB201): NotchMouthMeetTest's V notch with a slab over its mouth, the notch cut on
+    up through the slab (z 2..17), so that each flank line (x +-1.113, y -20, z 2..10) ends under the
+    slab's underside E: E square to the line, concave with the front face y -20, convex with the
+    flank. The slab: x -20..20, y -24..-10, z up to 16; its underside from (y -20, z 10) to (y -24,
+    z 14) is P a plane z 10 (then up), C an arc of radius 4 about (y -20, z 14), level at the wall,
+    or S a B-spline curve level at the wall, the face a bounded B-spline surface whose bound is
+    the edge with the front face. R 2 on the mouth.
+
+    Expected, geometrically, as Onshape builds the three (RB199-RB201: one new cylinder per flank,
+    E still one face, no face for the end): the control is the same mouth with free ends at z 10
+    (NotchMouthMeetTest's block, the notch through its top), whose removed volume P and S remove
+    too (S's surface runs on first order, in the plane z 10), with the round's upper end vertices
+    at z 10. C runs on its own cylinder: its end vertices lie on the cylinder of radius 4 and the
+    removed volume is larger than the control's. +3 faces each."""
+
+    R = 2.0
+
+    def slab(self, kind, depth=4.0, x0=-20.0, x1=20.0):
+        y0, z0 = -20.0, 10.0
+        if kind == "P":
+            under = Part.LineSegment(V(x0, y0, z0), V(x0, y0 - depth, z0)).toShape()
+            rest = [V(x0, y0 - depth, z0), V(x0, y0 - depth, 16), V(x0, -10, 16), V(x0, -10, z0), V(x0, y0, z0)]
+        else:
+            if kind == "C":
+                a = math.pi / 4
+                under = Part.Arc(
+                    V(x0, y0, z0),
+                    V(x0, y0 - depth * math.sin(a), z0 + depth - depth * math.cos(a)),
+                    V(x0, y0 - depth, z0 + depth),
+                ).toShape()
+            else:
+                curve = Part.BSplineCurve()
+                curve.interpolate(
+                    [V(x0, y0, z0), V(x0, y0 - 2, z0 + 0.6), V(x0, y0 - depth, z0 + depth)],
+                    Tangents=[V(0, -1, 0), V(0, -1, 0.3), V(0, -1, 1)],
+                    TangentFlags=[True, False, False],
+                )
+                under = curve.toShape()
+            rest = [V(x0, y0 - depth, z0 + depth), V(x0, y0 - depth, 16), V(x0, -10, 16), V(x0, -10, z0), V(x0, y0, z0)]
+        solid = Part.Face(Part.Wire([under] + Part.makePolygon(rest).Edges)).extrude(V(x1 - x0, 0, 0))
+        if kind == "S":
+            faces = [
+                f.toNurbs().Faces[0] if f.Surface.TypeId == "Part::GeomSurfaceOfExtrusion" else f
+                for f in solid.Faces
+            ]
+            shell = Part.Shell(faces)
+            shell.sewShape()
+            solid = Part.Solid(shell)
+        return solid
+
+    def base(self, slab=None, top=17.0, centres=(0.0,), slabAfter=False):
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        if slab is not None and not slabAfter:
+            box = box.fuse(slab).removeSplitter()
+        for cx in centres:
+            pts = [V(cx + 1.113, -20.0, 2.0), V(cx, -16.247, 2.0), V(cx - 1.113, -20.0, 2.0)]
+            d0 = pts[0] - pts[1]
+            d0.normalize()
+            d1 = pts[-1] - pts[-2]
+            d1.normalize()
+            poly = [pts[0] + d0 * (5.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (5.0 / abs(d1.y))]
+            box = box.cut(Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, top - 2)))
+        if slab is not None and slabAfter:
+            box = box.fuse(slab)
+        box = box.removeSplitter()
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2 * len(centres))
+        return box.makeFillet(1.0, floor)
+
+    def mouth(self, shape, cx=0.0):
+        chain = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-7
+            and abs(e.BoundBox.YMax + 20) < 1e-7
+            and e.BoundBox.ZMin > 2 - 1e-6
+            and e.BoundBox.ZMax < 10 + 1e-7
+            and abs(e.BoundBox.Center.x - cx) < 3
+        ]
+        self.assertEqual(len(chain), 5)
+        return chain
+
+    def control(self):
+        base = NotchMouthMeetTest.base(self)
+        return base.Volume - base.makeFillet(self.R, NotchMouthBallTest.mouth(self, base)).Volume
+
+    def undersideFaces(self, shape):
+        return [f for f in shape.Faces if f.BoundBox.YMin < -23 and abs(f.BoundBox.ZMin - 10) < 1e-6]
+
+    def endVertices(self, shape):
+        return [
+            v.Point
+            for v in shape.Vertexes
+            if -20 + 1e-6 < v.Point.y < -18 and v.Point.z > 9 and abs(v.Point.x) < 2
+        ]
+
+    def check(self, kind):
+        base = self.base(self.slab(kind))
+        result = base.makeFillet(self.R, self.mouth(base))
+        self.assertTrue(result.isValid(), kind)
+        self.assertEqual(len(result.Faces) - len(base.Faces), 3, kind)
+        self.assertEqual(len(self.undersideFaces(result)), len(self.undersideFaces(base)), kind)
+        ends = self.endVertices(result)
+        self.assertEqual(len(ends), 2, kind)
+        return base.Volume - result.Volume, ends
+
+    def testUnderAPlane(self):
+        removed, ends = self.check("P")
+        self.assertAlmostEqual(removed, self.control(), delta=1e-5)
+        for p in ends:
+            self.assertAlmostEqual(p.z, 10.0, delta=1e-7)
+
+    def testUnderACylinder(self):
+        removed, ends = self.check("C")
+        self.assertGreater(removed, self.control() + 1e-3)
+        for p in ends:
+            self.assertAlmostEqual(math.hypot(p.y + 20, p.z - 14), 4.0, delta=1e-6)
+            self.assertGreater(p.z, 10 + 1e-3)
+
+    def testUnderABSpline(self):
+        removed, ends = self.check("S")
+        self.assertAlmostEqual(removed, self.control(), delta=1e-5)
+        for p in ends:
+            self.assertAlmostEqual(p.z, 10.0, delta=1e-6)
+
+    def testTurnedAndPlaced(self):
+        # Change 1 and change 2 together, the B-spline row in a general orientation: once with the
+        # geometry turned, once as a placed copy (E with a location). The same solid: +3, the volume
+        control = self.control()
+        base = self.base(self.slab("S"))
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in self.mouth(base))]
+        turn = FreeCAD.Placement(V(3, -2, 5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        geometry = base.copy()
+        geometry.transformShape(turn.toMatrix(), True)
+        placed = base.copy()
+        placed.Placement = turn
+        for label, shape in (("geometry", geometry), ("placed", placed)):
+            result = shape.makeFillet(self.R, [shape.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
+            self.assertAlmostEqual(shape.Volume - result.Volume, control, delta=1e-5, msg=label)
+
+    def testTwoMouthsUnderOneFaceInSequence(self):
+        # sk898e guard 4: two notches at x -5 and 5 under one B-spline underside; the piece of E
+        # between them is shared. After the first mouth that piece lies on E's run-on copy, so the
+        # second's sliver is on E's own surface. Both orders: +6, twice the control's volume
+        control = self.control()
+        base = self.base(self.slab("S"), centres=(-5.0, 5.0))
+        for order in ((-5.0, 5.0), (5.0, -5.0)):
+            shape = base
+            for cx in order:
+                result = shape.makeFillet(self.R, self.mouth(shape, cx))
+                self.assertTrue(result.isValid(), (order, cx))
+                self.assertEqual(len(result.Faces) - len(shape.Faces), 3, (order, cx))
+                shape = result
+            self.assertAlmostEqual(base.Volume - shape.Volume, 2 * control, delta=2e-5, msg=order)
+
+    def refuses(self, base, chain, label):
+        try:
+            result = base.makeFillet(self.R, chain)
+        except Part.OCCError:
+            return
+        # Whatever builds must not be this construction's: no result with E grown over the end
+        self.fail("%s built (%d faces more)" % (label, len(result.Faces) - len(base.Faces)))
+
+    def testFormsWithoutAnOnshapeRowRefuse(self):
+        # A plate over both (the notch stops under the slab, E concave to both F and the flank), a
+        # flat ceiling (the notch stops inside the block, F runs on above: E convex to F, concave
+        # to the flank), E oblique to the line, and E's edge with F shorter than the round's
+        # footprint on F: refused, as before (skeptic sk898e, guard 3 and Step 0)
+        plate = self.base(self.slab("P"), top=10.0, slabAfter=True)
+        self.refuses(plate, self.mouth(plate), "plate over both")
+        ceiling = Part.makeBox(40, 40, 26, V(-20, -20, -10))
+        pts = [V(1.113, -20.0, 2.0), V(0.0, -16.247, 2.0), V(-1.113, -20.0, 2.0)]
+        d0 = pts[0] - pts[1]
+        d0.normalize()
+        d1 = pts[-1] - pts[-2]
+        d1.normalize()
+        poly = [pts[0] + d0 * (1.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (1.0 / abs(d1.y))]
+        ceiling = ceiling.cut(Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, 8)))
+        floor = [
+            e
+            for e in ceiling.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        ceiling = ceiling.makeFillet(1.0, floor)
+        self.refuses(ceiling, self.mouth(ceiling), "flat ceiling")
+        oblique = self.slab("P")
+        oblique = oblique.cut(Part.makeBox(40, 6, 4, V(-20, -26, 8)).rotated(V(0, -20, 10), V(1, 0, 0), -10))
+        obliqueBase = self.base(oblique)
+        self.refuses(obliqueBase, self.mouth(obliqueBase), "oblique")
+        short = self.base(self.slab("P", x0=-2.0, x1=2.0))
+        self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")

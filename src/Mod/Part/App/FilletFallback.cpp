@@ -26218,6 +26218,7 @@ TopoDS_Shape constructNotchMouth(
         Handle(Geom_Surface) sheet;
         TopLoc_Location location;
         bool runOn = false;
+        gp_Pnt farEnd;
     };
     std::vector<UnderEnd> underEnds;
     for (const MouthSide& side : sides) {
@@ -26668,7 +26669,7 @@ TopoDS_Shape constructNotchMouth(
         if (!closed) {
             refuse("a notch mouth's end face does not close its flank tool");
         }
-        underEnds.push_back({side.endFace, own, endSurface, endLocation, runOn});
+        underEnds.push_back({side.endFace, own, endSurface, endLocation, runOn, side.farEnd});
         tools.push_back(kept);
     }
     // The tools meet only on faces (the two sides on Pi, each flank's on its junction's section)
@@ -26829,8 +26830,20 @@ TopoDS_Shape constructNotchMouth(
                 keep.Add(facesOfEdges.FindKey(i));
             }
         }
+        // The old corner vertex goes: E's edge with the flank runs on along the sliver's (measurement 4,
+        // Onshape's +3 faces, +6 edges, +3 vertices per mouth). Edges merge there and nowhere else
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+        for (int i = 1; i <= vertices.Extent(); ++i) {
+            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
+            if (std::none_of(underEnds.begin(), underEnds.end(), [&](const UnderEnd& end) {
+                    return at.Distance(end.farEnd) < 1e3 * linearTolerance;
+                })) {
+                keep.Add(vertices(i));
+            }
+        }
         if (unlocked > 0) {
-            ShapeUpgrade_UnifySameDomain unify(shape, false, true, false);
+            ShapeUpgrade_UnifySameDomain unify(shape, true, true, false);
             unify.KeepShapes(keep);
             unify.Build();
             shape = unify.Shape();
