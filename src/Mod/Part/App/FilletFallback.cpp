@@ -14492,7 +14492,8 @@ bool grownToItsEnds(const TopoDS_Edge& edge,
 TopoDS_Edge grownEdge(
     const TopoDS_Shape& result,
     const TopoDS_Shape& base,
-    const TopTools_DataMapOfShapeReal& faceTolerances
+    const TopTools_DataMapOfShapeReal& faceTolerances,
+    const TopTools_IndexedMapOfShape* asBase = nullptr
 )
 {
     TopTools_IndexedMapOfShape baseEdges;
@@ -14501,7 +14502,8 @@ TopoDS_Edge grownEdge(
     TopExp::MapShapesAndAncestors(result, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
     for (int i = 1; i <= edgeFaces.Extent(); ++i) {
         const TopoDS_Edge& edge = TopoDS::Edge(edgeFaces.FindKey(i));
-        if (baseEdges.Contains(edge) || !exactSection(edge, edgeFaces(i))) {
+        if (baseEdges.Contains(edge) || (asBase && asBase->Contains(edge))
+            || !exactSection(edge, edgeFaces(i))) {
             continue;
         }
         double faceTolerance = linearTolerance;
@@ -15590,6 +15592,225 @@ Handle(BRepTools_History) dropInternalWires(TopoDS_Shape& shape, const TopoDS_Sh
 }
 
 std::optional<gp_Pnt> pointInFace(const TopoDS_Face& face);
+/// thinFace, with the faces in `asBase` taken for the base's too (moveWallsOntoCopy's copies)
+TopoDS_Face thinFaceExcept(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    const TopTools_IndexedMapOfShape* asBase
+);
+
+/** ops#1220 class F: a face of the result on a wall's extended copy that does not fit the wall's own
+ * surface (Case Base V2 #48: a sliver past the wall's bounds where it crosses the contact line of two
+ * tangent blends) cannot go back onto that surface; the wall goes onto the copy instead, and the two
+ * merge there. The wall's faces (`walls`: the result's faces on the reseat's own surface, edge-connected
+ * among themselves to the faces on the copy, so that none is left behind on the own surface) are
+ * rebuilt on the copy, which keeps the own surface's parameters and values within its bounds
+ * (GeomLib::ExtendSurfByLength adds spans past them): each must lie within those bounds, where the two
+ * surfaces agree along its edges and over its parameter box. An edge that has no pcurve on the copy
+ * yet is replaced by a copy of it with one (no edge of the shape is changed in place, the base's least
+ * of all), and the faces across it are rebuilt by the reshape. The copies of the base's edges and faces
+ * go into `asBase`: the result's checks take them for the base's (thinFace, grownEdge). Returns whether
+ * the walls moved: then `shape` and `stages` carry the move. Not where a wall face has a closed or
+ * degenerate edge, or the result is not one valid solid of the same volume with every face and edge
+ * accounted for in the reshape's history
+ */
+bool moveWallsOntoCopy(
+    TopoDS_Shape& shape,
+    std::vector<Stage>& stages,
+    const Tool::Reseat& reseat,
+    const std::vector<TopoDS_Face>& onCopy,
+    const TopoDS_Shape& baseShape,
+    TopTools_IndexedMapOfShape& asBase
+)
+{
+    auto declined = [](const char* why) {
+        FC_LOG("a face on a wall's extended surface stays apart: " << why);
+        return false;
+    };
+    double bounds[4] = {0.0, 0.0, 0.0, 0.0};
+    reseat.own->Bounds(bounds[0], bounds[1], bounds[2], bounds[3]);
+    auto onOwn = [&](const TopoDS_Shape& face) {
+        TopLoc_Location location;
+        return BRep_Tool::Surface(TopoDS::Face(face), location) == reseat.own
+            && location.IsEqual(reseat.location);
+    };
+    TopTools_IndexedDataMapOfShapeListOfShape facesOfEdges;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdges);
+    // The wall's faces next to the copy's, and those next to them on the own surface
+    TopTools_IndexedMapOfShape walls;
+    auto neighboursOnOwn = [&](const TopoDS_Shape& face) {
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const int index = facesOfEdges.FindIndex(it.Current());
+            if (index == 0) {
+                continue;
+            }
+            for (const auto& next : facesOfEdges(index)) {
+                if (onOwn(next)) {
+                    walls.Add(next);
+                }
+            }
+        }
+    };
+    for (const auto& face : onCopy) {
+        neighboursOnOwn(face);
+    }
+    for (int i = 1; i <= walls.Extent(); ++i) {
+        neighboursOnOwn(walls(i));
+    }
+    if (walls.IsEmpty()) {
+        return declined("no face of the wall's beside it");
+    }
+    // Each wall face within the own surface's bounds, where the copy agrees with it: along its edges
+    // and over its parameter box; and the pcurve on the copy each edge gets (none where it has one
+    // already, the same in space)
+    std::vector<std::pair<TopoDS_Edge, Handle(Geom2d_Curve)>> pcurves;
+    TopTools_IndexedMapOfShape added;
+    for (int i = 1; i <= walls.Extent(); ++i) {
+        const TopoDS_Face& wall = TopoDS::Face(walls(i));
+        double allowed = BRep_Tool::Tolerance(wall);
+        for (TopExp_Explorer sub(wall, TopAbs_EDGE); sub.More(); sub.Next()) {
+            allowed = std::max(allowed, BRep_Tool::Tolerance(TopoDS::Edge(sub.Current())));
+        }
+        for (TopExp_Explorer sub(wall, TopAbs_VERTEX); sub.More(); sub.Next()) {
+            allowed = std::max(allowed, BRep_Tool::Tolerance(TopoDS::Vertex(sub.Current())));
+        }
+        allowed = std::min(allowed, 1e-3);
+        auto agrees = [&](const gp_Pnt2d& uv) {
+            const gp_Pnt on = reseat.own->Value(uv.X(), uv.Y());
+            const gp_Pnt inside = reseat.own->Value(
+                std::clamp(uv.X(), bounds[0], bounds[1]),
+                std::clamp(uv.Y(), bounds[2], bounds[3])
+            );
+            return on.Distance(inside) <= allowed
+                && on.Distance(reseat.extended->Value(uv.X(), uv.Y())) <= 1e-6;
+        };
+        {
+            double u0 = 0.0;
+            double u1 = 0.0;
+            double v0 = 0.0;
+            double v1 = 0.0;
+            BRepTools::UVBounds(wall, u0, u1, v0, v1);
+            for (int a = 0; a <= 4; ++a) {
+                for (int b = 0; b <= 4; ++b) {
+                    const gp_Pnt2d uv(
+                        std::clamp(u0 + (u1 - u0) * a / 4.0, bounds[0], bounds[1]),
+                        std::clamp(v0 + (v1 - v0) * b / 4.0, bounds[2], bounds[3])
+                    );
+                    if (!agrees(uv)) {
+                        return declined("the extended surface differs from the wall's inside it");
+                    }
+                }
+            }
+        }
+        for (TopExp_Explorer sub(wall, TopAbs_EDGE); sub.More(); sub.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(sub.Current());
+            if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, wall)) {
+                return declined("the wall has a closed or degenerate edge");
+            }
+            double first = 0.0;
+            double last = 0.0;
+            const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(edge, wall, first, last);
+            if (pcurve.IsNull()) {
+                return declined("a wall's edge has no pcurve");
+            }
+            double copyFirst = 0.0;
+            double copyLast = 0.0;
+            const Handle(Geom2d_Curve) onCopyAlready = BRep_Tool::CurveOnSurface(
+                edge,
+                reseat.extended,
+                reseat.location,
+                copyFirst,
+                copyLast
+            );
+            const double edgeTolerance = BRep_Tool::Tolerance(edge);
+            for (int k = 0; k <= 16; ++k) {
+                const double at = first + (last - first) * k / 16.0;
+                const gp_Pnt2d uv = pcurve->Value(at);
+                if (!agrees(uv)) {
+                    return declined("a wall's edge leaves the wall's surface's bounds");
+                }
+                if (!onCopyAlready.IsNull()) {
+                    const gp_Pnt on = reseat.own->Value(uv.X(), uv.Y());
+                    const gp_Pnt2d copyUv = onCopyAlready->Value(at);
+                    if (on.Distance(reseat.extended->Value(copyUv.X(), copyUv.Y())) > edgeTolerance) {
+                        return declined("an edge's pcurves on the two surfaces differ");
+                    }
+                }
+            }
+            if (onCopyAlready.IsNull() && !added.Contains(edge)) {
+                added.Add(edge);
+                pcurves.emplace_back(edge, pcurve);
+            }
+        }
+    }
+    BRep_Builder builder;
+    Handle(BRepTools_ReShape) reshape = new BRepTools_ReShape;
+    for (const auto& [edge, pcurve] : pcurves) {
+        const TopoDS_Edge forward = TopoDS::Edge(edge.Oriented(TopAbs_FORWARD));
+        // EmptyCopied keeps the edge's curves (its 3D curve and its pcurves on its faces' surfaces)
+        TopoDS_Edge copy = TopoDS::Edge(forward.EmptyCopied());
+        for (TopoDS_Iterator vertex(forward, Standard_False, Standard_False); vertex.More(); vertex.Next()) {
+            builder.Add(copy, vertex.Value());
+        }
+        builder.SameParameter(copy, BRep_Tool::SameParameter(forward));
+        builder.SameRange(copy, BRep_Tool::SameRange(forward));
+        builder.UpdateEdge(copy, pcurve, reseat.extended, reseat.location, BRep_Tool::Tolerance(forward));
+        reshape->Replace(forward, copy);
+    }
+    for (int i = 1; i <= walls.Extent(); ++i) {
+        const TopoDS_Face forward = TopoDS::Face(walls(i).Oriented(TopAbs_FORWARD));
+        TopoDS_Face moved = TopoDS::Face(forward.EmptyCopied());
+        builder.UpdateFace(moved, reseat.extended, reseat.location, BRep_Tool::Tolerance(forward));
+        builder.NaturalRestriction(moved, Standard_False);
+        for (TopoDS_Iterator wire(forward, Standard_False, Standard_False); wire.More(); wire.Next()) {
+            builder.Add(moved, reshape->Apply(wire.Value()));
+        }
+        reshape->Replace(forward, moved);
+    }
+    const TopoDS_Shape result = reshape->Apply(shape);
+    if (result.IsNull() || countSolids(result) != 1 || !BRepCheck_Analyzer(result).IsValid()) {
+        return declined("the wall on the extended surface is not valid");
+    }
+    const double volume = volumeOf(shape);
+    if (std::abs(volumeOf(result) - volume) > 1e-6 * std::max(1.0, std::abs(volume))) {
+        return declined("the wall on the extended surface changes the volume");
+    }
+    // Every face and edge is in the result, or the reshape's history names its images there (the
+    // faces across a replaced edge are rebuilt)
+    Handle(BRepTools_History) history = reshape->History();
+    TopTools_IndexedMapOfShape present;
+    TopExp::MapShapes(result, TopAbs_EDGE, present);
+    TopExp::MapShapes(result, TopAbs_FACE, present);
+    TopTools_IndexedMapOfShape inBase;
+    TopExp::MapShapes(baseShape, TopAbs_EDGE, inBase);
+    TopExp::MapShapes(baseShape, TopAbs_FACE, inBase);
+    TopTools_IndexedMapOfShape copies;
+    for (auto type : {TopAbs_FACE, TopAbs_EDGE}) {
+        for (TopExp_Explorer it(shape, type); it.More(); it.Next()) {
+            if (present.Contains(it.Current())) {
+                continue;
+            }
+            const TopTools_ListOfShape& images = history->Modified(it.Current());
+            if (images.IsEmpty()
+                || std::any_of(images.begin(), images.end(), [&](const TopoDS_Shape& image) {
+                       return !present.Contains(image);
+                   })) {
+                return declined("the reshape's history misses a face or an edge");
+            }
+            if (inBase.Contains(it.Current()) || asBase.Contains(it.Current())) {
+                for (const auto& image : images) {
+                    copies.Add(image);
+                }
+            }
+        }
+    }
+    for (int i = 1; i <= copies.Extent(); ++i) {
+        asBase.Add(copies(i));
+    }
+    shape = result;
+    stages.emplace_back(history, shape);
+    return true;
+}
 
 TopoDS_Shape constructShape(
     const TopoDS_Shape& baseShape,
@@ -17515,20 +17736,33 @@ TopoDS_Shape constructShape(
     // 1e-3), and there the two surfaces must agree (past its bounds a B-spline is evaluated on its
     // last span). An edge it shares with the wall keeps the wall's pcurve, which must be the face's
     // own within that tolerance; an edge of the base's shape itself is never given a pcurve (the
-    // base's shape is another feature's); else the face stays where it is
+    // base's shape is another feature's). Where a face on the copy does not fit (ops#1220 class F),
+    // the wall's faces next to the copy's go onto the copy instead and merge there
+    // (moveWallsOntoCopy); else the faces that fit go back, and the others stay where they are
     TopTools_IndexedMapOfShape baseEdges;
     if (!reseats.empty()) {
         TopExp::MapShapes(base.getShape(), TopAbs_EDGE, baseEdges);
     }
-    for (const auto& reseat : reseats) {
+    // The faces on a reseat's copy, and those that fit `target` (the wall's own surface, or the copy
+    // its faces went onto) with the pcurves their edges get there. `outside` is whether every face
+    // that does not fit failed only where it leaves the own surface's bounds or the two surfaces
+    // differ there (class F), not for a missing or closed pcurve or a base edge
+    using Pcurves = std::vector<std::pair<TopoDS_Edge, Handle(Geom2d_Curve)>>;
+    auto evaluate = [&](const Tool::Reseat& reseat,
+                        const Handle(Geom_Surface)& target,
+                        std::vector<TopoDS_Face>& onCopy,
+                        std::vector<std::pair<TopoDS_Face, Pcurves>>& fitting,
+                        bool& outside) {
         double bounds[4] = {0.0, 0.0, 0.0, 0.0};
         reseat.own->Bounds(bounds[0], bounds[1], bounds[2], bounds[3]);
+        outside = true;
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face face = TopoDS::Face(it.Current());
             TopLoc_Location location;
             if (BRep_Tool::Surface(face, location) != reseat.extended || !location.IsEqual(reseat.location)) {
                 continue;
             }
+            onCopy.push_back(face);
             double allowed = BRep_Tool::Tolerance(face);
             for (TopExp_Explorer sub(face, TopAbs_EDGE); sub.More(); sub.Next()) {
                 allowed = std::max(allowed, BRep_Tool::Tolerance(TopoDS::Edge(sub.Current())));
@@ -17538,7 +17772,8 @@ TopoDS_Shape constructShape(
             }
             allowed = std::min(allowed, 1e-3);
             bool fits = true;
-            std::vector<std::pair<TopoDS_Edge, Handle(Geom2d_Curve)>> pcurves;
+            bool structural = false;
+            Pcurves pcurves;
             for (TopExp_Explorer sub(face, TopAbs_EDGE); sub.More() && fits; sub.Next()) {
                 const TopoDS_Edge edge = TopoDS::Edge(sub.Current());
                 double first = 0.0;
@@ -17546,22 +17781,24 @@ TopoDS_Shape constructShape(
                 const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(edge, face, first, last);
                 if (pcurve.IsNull() || BRep_Tool::IsClosed(edge, face)) {
                     fits = false;
+                    structural = true;
                     break;
                 }
-                // The wall's own pcurve of an edge the face shares with it
+                // The wall's pcurve of an edge the face shares with it
                 double ownFirst = 0.0;
                 double ownLast = 0.0;
                 const Handle(Geom2d_Curve) onOwn
-                    = BRep_Tool::CurveOnSurface(edge, reseat.own, reseat.location, ownFirst, ownLast);
+                    = BRep_Tool::CurveOnSurface(edge, target, reseat.location, ownFirst, ownLast);
                 if (onOwn.IsNull() && baseEdges.Contains(edge)) {
                     fits = false;
+                    structural = true;
                     break;
                 }
                 for (int k = 0; k <= 16 && fits; ++k) {
                     const double at = first + (last - first) * k / 16.0;
                     const gp_Pnt2d uv = pcurve->Value(at);
-                    const gp_Pnt on = reseat.own->Value(uv.X(), uv.Y());
-                    const gp_Pnt inside = reseat.own->Value(
+                    const gp_Pnt on = target->Value(uv.X(), uv.Y());
+                    const gp_Pnt inside = target->Value(
                         std::clamp(uv.X(), bounds[0], bounds[1]),
                         std::clamp(uv.Y(), bounds[2], bounds[3])
                     );
@@ -17569,23 +17806,70 @@ TopoDS_Shape constructShape(
                         && on.Distance(reseat.extended->Value(uv.X(), uv.Y())) <= 1e-6;
                     if (fits && !onOwn.IsNull()) {
                         const gp_Pnt2d ownUv = onOwn->Value(at);
-                        fits = on.Distance(reseat.own->Value(ownUv.X(), ownUv.Y())) <= allowed;
+                        fits = on.Distance(target->Value(ownUv.X(), ownUv.Y())) <= allowed;
+                        structural = !fits;
                     }
                 }
                 if (onOwn.IsNull()) {
                     pcurves.emplace_back(edge, pcurve);
                 }
             }
-            if (!fits) {
-                continue;
+            if (fits) {
+                fitting.emplace_back(face, std::move(pcurves));
             }
-            BRep_Builder builder;
-            for (const auto& [edge, pcurve] : pcurves) {
-                builder.UpdateEdge(edge, pcurve, reseat.own, reseat.location, BRep_Tool::Tolerance(edge));
+            else if (structural) {
+                outside = false;
             }
-            builder.UpdateFace(face, reseat.own, reseat.location, BRep_Tool::Tolerance(face));
-            capSurfaces.emplace_back(reseat.own, reseat.location);
         }
+    };
+    auto putBack = [&](const Tool::Reseat& reseat,
+                       const Handle(Geom_Surface)& target,
+                       const std::vector<std::pair<TopoDS_Face, Pcurves>>& fitting) {
+        BRep_Builder builder;
+        for (const auto& [face, pcurves] : fitting) {
+            for (const auto& [edge, pcurve] : pcurves) {
+                builder.UpdateEdge(edge, pcurve, target, reseat.location, BRep_Tool::Tolerance(edge));
+            }
+            builder.UpdateFace(face, target, reseat.location, BRep_Tool::Tolerance(face));
+            capSurfaces.emplace_back(target, reseat.location);
+        }
+    };
+    // The reseats whose faces all fit first, as before; then the others, so that the faces those
+    // put back on a wall go onto its copy with the wall's own (moveWallsOntoCopy). A wall's faces go
+    // onto one copy: a later reseat's faces on that wall go onto that copy where they fit it
+    std::vector<size_t> unfitted;
+    for (size_t i = 0; i < reseats.size(); ++i) {
+        std::vector<TopoDS_Face> onCopy;
+        std::vector<std::pair<TopoDS_Face, Pcurves>> fitting;
+        bool outside = false;
+        evaluate(reseats[i], reseats[i].own, onCopy, fitting, outside);
+        if (fitting.size() < onCopy.size()) {
+            unfitted.push_back(i);
+            continue;
+        }
+        putBack(reseats[i], reseats[i].own, fitting);
+    }
+    std::vector<std::pair<Tool::Reseat, Handle(Geom_Surface)>> movedWalls;
+    TopTools_IndexedMapOfShape copiedBase;
+    for (size_t i : unfitted) {
+        const auto& reseat = reseats[i];
+        Handle(Geom_Surface) target = reseat.own;
+        for (const auto& [moved, copy] : movedWalls) {
+            if (moved.own == reseat.own && moved.location.IsEqual(reseat.location)) {
+                target = copy;
+            }
+        }
+        std::vector<TopoDS_Face> onCopy;
+        std::vector<std::pair<TopoDS_Face, Pcurves>> fitting;
+        bool outside = false;
+        evaluate(reseat, target, onCopy, fitting, outside);
+        if (target == reseat.own && fitting.size() < onCopy.size() && outside && !reseat.exact
+            && moveWallsOntoCopy(shape, stages, reseat, onCopy, base.getShape(), copiedBase)) {
+            movedWalls.emplace_back(reseat, reseat.extended);
+            capSurfaces.emplace_back(reseat.extended, reseat.location);
+            continue;
+        }
+        putBack(reseat, target, fitting);
     }
     TopTools_IndexedMapOfShape baseImages;
     auto collectBaseImages = [&]() {
@@ -18075,7 +18359,7 @@ TopoDS_Shape constructShape(
         if (!BRepCheck_Analyzer(shape).IsValid()) {
             refuse("the result is not valid");
         }
-        if (!thinFace(shape, base.getShape()).IsNull()) {
+        if (!thinFaceExcept(shape, base.getShape(), &copiedBase).IsNull()) {
             refuse("the result has a face of zero width");
         }
         TopTools_DataMapOfShapeReal faceTolerances;
@@ -18099,7 +18383,7 @@ TopoDS_Shape constructShape(
                 bindImages(toolStage[i], face, tolerance);
             }
         }
-        if (TopoDS_Edge grown = grownEdge(shape, base.getShape(), faceTolerances);
+        if (TopoDS_Edge grown = grownEdge(shape, base.getShape(), faceTolerances, &copiedBase);
             !grown.IsNull()) {
             refuse("an edge's tolerance grew to " + describe(BRep_Tool::Tolerance(grown))
                    + ": a face was merged away");
@@ -19756,8 +20040,26 @@ bool endsInCusp(
 
 TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base)
 {
+    return thinFaceExcept(result, base, nullptr);
+}
+
+namespace
+{
+TopoDS_Face thinFaceExcept(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    const TopTools_IndexedMapOfShape* asBase
+)
+{
     TopTools_IndexedMapOfShape baseFaces;
     TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
+    if (asBase) {
+        for (int i = 1; i <= asBase->Extent(); ++i) {
+            if (asBase->FindKey(i).ShapeType() == TopAbs_FACE) {
+                baseFaces.Add(asBase->FindKey(i));
+            }
+        }
+    }
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(result, TopAbs_FACE, faces);
     for (int i = 1; i <= faces.Extent(); ++i) {
@@ -19800,6 +20102,7 @@ TopoDS_Face thinFace(const TopoDS_Shape& result, const TopoDS_Shape& base)
     }
     return {};
 }
+}  // namespace
 
 TopoDS_Shape withoutPointFaces(
     const TopoDS_Shape& result,
