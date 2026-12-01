@@ -1488,6 +1488,15 @@ struct Tool
     /// A fused tool's volume inside the base's material: none, unless its strip runs off its face
     /// over a concave edge into the material there, which absorbs it (ops#640, #15 past the limit)
     double inBase = 0.0;
+    /// A cut tool run on past an end face (ops#898 D, VertexEnd::pastEnd): its volume past the
+    /// ends that lies in the air, measured (the prism there less the base's pieces), taken off the
+    /// cut's closed form; the ends' planes, past which its strips' contacts are not held to their
+    /// faces (the run-on tests stand in for that); the base's pieces; and the sections swept from
+    /// the ends' planes to the pieces' far extents, which the result must leave empty
+    double inAir = 0.0;
+    std::vector<TrimPlane> pastEnds;
+    std::vector<TopoDS_Shape> pastPieces;
+    std::vector<TopoDS_Shape> pastSweeps;
     /// The faces whose surfaces trim the tool past its overflowing ends (VertexClass::Overflow):
     /// its strips run off both faces there, into the material, and its faces on those surfaces
     /// merge into them. Its volume is then measured, after the revolution's closed form is checked
@@ -1675,6 +1684,9 @@ struct Context
     /// A concave arc's end at a cusp of its floor was built (VertexEnd::stripCusp): a rule new
     /// with ops#898 cause B (Construction::newRule)
     mutable bool cuspLifted = false;
+    /// A round was run on past an end face (VertexEnd::pastEnd): a rule new with ops#898 D
+    /// (Construction::newRule), and a limit
+    mutable bool ranOnPast = false;
     /// A chamfer's ends on a face that is not a plane (Request::chamferSurfaceEnd, ops#1009): at
     /// each, the chamfer's plain wedge from the edge's middle on past the end along the edge's line
     /// through the part, which the result must leave empty
@@ -2766,6 +2778,18 @@ struct VertexEnd
     /// built
     TopoDS_Edge other;
     double runOn = 0.0;
+    /// FreeEnd of a round that runs on past its end face (ops#898 D, K3; prepareRunOnEnd): the end
+    /// face's plane, the base's piece the round runs on through, the section swept from the plane
+    /// to the piece's far extent, and the tool's volume past the plane that lies in the air. trims
+    /// then holds the plane moved out past the piece, which is not a cap
+    struct PastEnd
+    {
+        TrimPlane at;
+        TopoDS_Shape piece;
+        TopoDS_Shape sweep;
+        double inAir = 0.0;
+    };
+    std::optional<PastEnd> pastEnd;
 };
 
 /// The angle between the faces at the edge, through the material, at the parameter
@@ -8238,7 +8262,8 @@ std::optional<Tool> lineTool(const Context& ctx, const EdgeData& data, const Ver
     }
     tool.solid = solid;
     for (int i = 0; i < 2; ++i) {
-        if (ends[i].kind == VertexClass::FreeEnd && ends[i].surfaceEnd.IsNull()) {
+        if (ends[i].kind == VertexClass::FreeEnd && ends[i].surfaceEnd.IsNull()
+            && !ends[i].pastEnd) {
             tool.caps.push_back(ends[i].trims.front());
         }
         else if (ends[i].outline) {
@@ -12187,7 +12212,22 @@ bool checkStrips(
             if (strip->contacts.empty()) {
                 refuse("a tool has no face on a face next to its edge");
             }
-            for (const auto& contact : strip->contacts) {
+            for (const auto& whole : strip->contacts) {
+                // ops#898 D: a round run on past an end face runs off both its faces there, into
+                // the piece it runs through; that stretch is held to the run-on's own tests
+                // (prepareRunOnEnd), as an overflowing end's is, and here only the rest
+                TopoDS_Shape contact = whole;
+                for (const auto& plane : group.owners[k]->pastEnds) {
+                    BRepAlgoAPI_Cut before(
+                        contact,
+                        halfSpaceBeyond(plane, 2 * std::sqrt(squareSize(whole)) + 1.0)
+                    );
+                    if (!before.IsDone() || before.HasErrors()) {
+                        refuse("a round that would run on past its end: its strip could not be "
+                               "cut at its end");
+                    }
+                    contact = before.Shape();
+                }
                 double area = areaOf(contact);
                 double tolerance = areaToleranceOf(contact, *strip);
                 if (group.owners[k]->relTolerance > volumeTolerance) {
@@ -14746,6 +14786,199 @@ void prepareReflexEnd(
     }
 }
 
+/// The refusal of a round that would run on past its end (ops#898 D), naming the test
+[[noreturn]] void refuseRunOn(const std::string& test)
+{
+    refuse("a round that would run on past its end: " + test);
+}
+
+/** ops#898 D (K3; notes/overflow-runon-898d.md section 3): a round on a straight convex edge
+ * between two planes, at a free end on a plane square to the edge, whose section reaches material
+ * past that plane, where exactly one of the edge's faces runs on past the end beside the tool and
+ * the other side is air: Onshape's round runs straight on through that material to where it ends,
+ * leaving no flat in the end plane (RB138 L3, L4, L7; RB139; FGC - ALL Single FG Heat Wire Clip #12,
+ * HNY-DSN Case #261). Decided before the tool is built. Where the end runs on, its plane is moved
+ * out past the base's piece it runs through (VertexEnd::pastEnd) and it returns true. Where the
+ * section reaches no material, or neither face runs on (cause L's flat, K2), or a wall stands
+ * beside it, it returns false and the end is as before. A run-on that fails a test of its own
+ * refuses
+ */
+bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2], int slot)
+{
+    VertexEnd& end = ends[slot];
+    if (ctx.request.kind != Kind::Fillet || !data.line || data.ruled || !data.convex || data.closed
+        || end.kind != VertexClass::FreeEnd || !end.surfaceEnd.IsNull() || end.bound
+        || end.outline || end.stripCusp || end.trims.size() != 1) {
+        return false;
+    }
+    gp_Pln planes[2];
+    for (int k = 0; k < 2; ++k) {
+        BRepAdaptor_Surface surface(data.faces[k], Standard_False);
+        if (surface.GetType() != GeomAbs_Plane) {
+            return false;
+        }
+        planes[k] = surface.Plane();
+    }
+    const TrimPlane at = end.trims.front();  // its normal points away from the tool
+    const gp_Dir along(gp_Vec(data.start, data.end));
+    if (!parallel(at.normal, along)) {
+        return false;
+    }
+    const gp_Vec out(at.normal);
+    const gp_Pnt vertex = slot == 0 ? data.start : data.end;
+    // The section at the vertex, in the end plane
+    Section section = sectionAt(ctx, data, data.first);
+    gp_Trsf toEnd;
+    toEnd.SetTranslation(gp_Vec(data.start, vertex));
+    const TopoDS_Face face = TopoDS::Face(section.face().Moved(TopLoc_Location(toEnd)));
+    const gp_Pnt farSide[2] = {section.ends[0].Transformed(toEnd), section.ends[1].Transformed(toEnd)};
+    const double areaTolerance = areaToleranceOf(face);
+    const TopoDS_Shape& baseShape = ctx.base.getShape();
+    auto facesInPlane = [&](const gp_Pnt& point, const gp_Dir& normal) {
+        BRep_Builder builder;
+        TopoDS_Compound inPlane;
+        builder.MakeCompound(inPlane);
+        for (TopExp_Explorer it(baseShape, TopAbs_FACE); it.More(); it.Next()) {
+            BRepAdaptor_Surface surface(TopoDS::Face(it.Current()), Standard_True);
+            if (surface.GetType() == GeomAbs_Plane
+                && parallel(surface.Plane().Axis().Direction(), normal)
+                && surface.Plane().Distance(point) <= 1000 * linearTolerance) {
+                builder.Add(inPlane, it.Current());
+            }
+        }
+        return inPlane;
+    };
+    auto outside = [&](const gp_Pnt& point) {
+        BRepClass3d_SolidClassifier classifier(baseShape, point, linearTolerance);
+        return classifier.State() == TopAbs_OUT;
+    };
+    const double step = 1e-3;
+    // 1. Uncovered: a piece of the section that the base's faces in the end plane don't cover has
+    // material just beyond it (as endInMaterial reads it)
+    bool reaches = false;
+    {
+        BRepAlgoAPI_Cut off(face, facesInPlane(at.point, at.normal));
+        if (!off.IsDone() || off.HasErrors()) {
+            return false;
+        }
+        for (TopExp_Explorer it(off.Shape(), TopAbs_FACE); it.More() && !reaches; it.Next()) {
+            const TopoDS_Face& piece = TopoDS::Face(it.Current());
+            if (std::abs(areaOf(piece)) <= areaTolerance) {
+                continue;
+            }
+            const std::optional<gp_Pnt> point = pointInFace(piece);
+            reaches = point && !outside(point->Translated(out * step));
+        }
+    }
+    if (!reaches) {
+        return false;
+    }
+    // 2. Running on: the rectangle of a face's plane past the end, from the edge's line to the
+    // strip's far side, shares area with the base's faces on that plane, along a length of the
+    // end plane. Read on the base's surface, so that a seam edge doesn't hide a face that runs on
+    Bnd_Box baseBox;
+    BRepBndLib::Add(baseShape, baseBox);
+    const double reach = std::sqrt(baseBox.SquareExtent()) + 1.0;
+    const gp_Pln endPlane(at.point, at.normal);
+    bool runsOn[2] = {false, false};
+    for (int k = 0; k < 2; ++k) {
+        BRepBuilderAPI_MakePolygon rectangle(
+            vertex,
+            farSide[k],
+            farSide[k].Translated(out * reach),
+            vertex.Translated(out * reach),
+            Standard_True
+        );
+        const TopoDS_Face beyond = BRepBuilderAPI_MakeFace(rectangle.Wire(), Standard_True).Face();
+        const TopoDS_Shape shared
+            = commonOf(beyond, facesInPlane(planes[k].Location(), planes[k].Axis().Direction()));
+        if (std::abs(areaOf(shared)) <= areaTolerance) {
+            continue;
+        }
+        double length = 0.0;
+        for (TopExp_Explorer it(shared, TopAbs_EDGE); it.More(); it.Next()) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+            const gp_Pnt a = curve.Value(curve.FirstParameter());
+            const gp_Pnt b = curve.Value(curve.LastParameter());
+            const gp_Pnt m = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            if (endPlane.Distance(a) <= 10 * linearTolerance
+                && endPlane.Distance(b) <= 10 * linearTolerance
+                && endPlane.Distance(m) <= 10 * linearTolerance) {
+                length += a.Distance(b);
+            }
+        }
+        runsOn[k] = length > 1000 * linearTolerance;
+    }
+    if (!runsOn[0] && !runsOn[1]) {
+        return false;  // K2: cause L's flat
+    }
+    if (runsOn[0] && runsOn[1]) {
+        refuseRunOn("both its faces run on");
+    }
+    const int on = runsOn[0] ? 0 : 1;
+    const int other = 1 - on;
+    // 3. The other side is air: the edge's line and the other face's strip just past the end. An
+    // end against a wall flush with one face stays as it was
+    const gp_Pnt middle((vertex.XYZ() + farSide[other].XYZ()) / 2);
+    if (!outside(vertex.Translated(out * step)) || !outside(middle.Translated(out * step))
+        || !outside(farSide[other].Translated(out * step))) {
+        return false;
+    }
+    // 4. The run-on piece: the section swept on past the base, in common with the base. One solid,
+    // on the section, its faces on the running-on plane covered by the base's faces there (else
+    // the material it runs into is bounded by something else, a wall rising at its far end), and
+    // none on the other face's plane
+    const TopoDS_Shape swept = BRepPrimAPI_MakePrism(face, out * reach, Standard_True).Shape();
+    const TopoDS_Shape piece = commonOf(swept, baseShape);
+    if (countSolids(piece) != 1) {
+        refuseRunOn("the material past its end is not one piece");
+    }
+    const double pieceVolume = volumeOf(piece);
+    if (pieceVolume <= volumeTolerance * section.area * reach || !touch(piece, face)) {
+        refuseRunOn("the material past its end does not meet its section");
+    }
+    const TrimPlane onPlane {planes[on].Location(), planes[on].Axis().Direction()};
+    const TrimPlane otherPlane {planes[other].Location(), planes[other].Axis().Direction()};
+    const TopoDS_Compound baseOn = facesInPlane(onPlane.point, onPlane.normal);
+    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& pieceFace = TopoDS::Face(it.Current());
+        const double area = std::abs(areaOf(pieceFace));
+        if (area <= areaTolerance) {
+            continue;
+        }
+        if (inPlane(pieceFace, otherPlane)) {
+            refuseRunOn("the material past its end lies on its other face's plane");
+        }
+        if (inPlane(pieceFace, onPlane)
+            && area - std::abs(areaOf(commonOf(pieceFace, baseOn))) > areaTolerance) {
+            refuseRunOn("its face does not bound the material past its end");
+        }
+    }
+    // 5. The end's plane moves out past the piece, a margin beyond its far extent
+    Bnd_Box pieceBox;
+    BRepBndLib::Add(piece, pieceBox);
+    double xmin = 0, ymin = 0, zmin = 0, xmax = 0, ymax = 0, zmax = 0;
+    pieceBox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+    double extent = 0.0;
+    for (double x : {xmin, xmax}) {
+        for (double y : {ymin, ymax}) {
+            for (double z : {zmin, zmax}) {
+                extent = std::max(extent, gp_Vec(vertex, gp_Pnt(x, y, z)).Dot(out));
+            }
+        }
+    }
+    const double margin = section.length[0] + section.length[1];
+    VertexEnd::PastEnd past;
+    past.at = at;
+    past.piece = piece;
+    past.sweep = BRepPrimAPI_MakePrism(face, out * extent, Standard_True).Shape();
+    past.inAir = section.area * (extent + margin) - pieceVolume;
+    end.trims = {{vertex.Translated(out * (extent + margin)), at.normal}};
+    end.pastEnd = past;
+    ctx.ranOnPast = true;
+    return true;
+}
+
 /** How far a fused tool runs on past a concave corner reflex in the material (Corner2Overlap;
  * ops#888 A3b): until its section, seen in the shared face (the edge's point and its strip's far
  * side there), lies on the material side of the other edge's wall, and a quarter as far again so
@@ -15600,10 +15833,14 @@ TopoDS_Shape constructShape(
     bool& rolledOn,
     bool* keptOverFace = nullptr,
     MergedNames* mergedNames = nullptr,
-    std::vector<TopoDS_Shape>* runOns = nullptr
+    std::vector<TopoDS_Shape>* runOns = nullptr,
+    bool* ranOnPast = nullptr
 )
 {
     rolledOn = false;
+    if (ranOnPast) {
+        *ranOnPast = false;
+    }
     if (keptOverFace) {
         *keptOverFace = false;
     }
@@ -15906,9 +16143,23 @@ TopoDS_Shape constructShape(
             edgeTools.push_back(ruledTool(ctx, edgeData, ends, request.size1));
         }
         else if (edgeData.line) {
+            // ops#898 D: a round run on past an end face (K3), its end plane moved out past the
+            // base's piece it runs through (after the reflex and overlap ends, which aren't free)
+            bool pastEnd = false;
+            for (int slot = 0; slot < 2 && !edgeData.closed; ++slot) {
+                pastEnd = prepareRunOnEnd(ctx, edgeData, ends, slot) || pastEnd;
+            }
             if (auto tool = lineTool(ctx, edgeData, ends)) {
                 if (reflexEnd) {
                     reflex.add(ctx, data, edgeData, ends, *tool);
+                }
+                for (int slot = 0; slot < 2 && pastEnd; ++slot) {
+                    if (const auto& past = ends[slot].pastEnd) {
+                        tool->inAir += past->inAir;
+                        tool->pastEnds.push_back(past->at);
+                        tool->pastPieces.push_back(past->piece);
+                        tool->pastSweeps.push_back(past->sweep);
+                    }
                 }
                 edgeTools.push_back(std::move(*tool));
             }
@@ -16132,7 +16383,7 @@ TopoDS_Shape constructShape(
     }
     const bool limitOnly = request.limitOnly && !request.mitreOnly
         && !(!data.empty() && std::all_of(data.begin(), data.end(), preferredRound)) && !notchEnds
-        && !endInMaterial;
+        && !endInMaterial && !ctx.ranOnPast;
     std::vector<SurfaceWall> surfaceWalls;
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> overlapPairs;
     for (const auto& corner : overlapCorners) {
@@ -16209,6 +16460,27 @@ TopoDS_Shape constructShape(
                              overlapPairs
                          )
         || unionCorners;
+    // ops#898 D: a run-on's volume in the air is taken off its tool's closed form; the trimmed
+    // regime measures the tools' overlaps instead, which the run-on's measure would count twice
+    // (notes/overflow-runon-898d.md section 3: its refusals are this note's to add). Two run-ons
+    // that share volume past their ends cross: refused; touching along a line they don't
+    if (ctx.ranOnPast) {
+        if (trimmed) {
+            refuseRunOn("its tool overlaps another past its faces");
+        }
+        for (size_t i = 0; i < tools.size(); ++i) {
+            for (size_t j = i + 1; j < tools.size(); ++j) {
+                for (const auto& a : tools[i].pastPieces) {
+                    for (const auto& b : tools[j].pastPieces) {
+                        const double shared = volumeOf(commonOf(a, b));
+                        if (shared > volumeTolerance * std::min(volumeOf(a), volumeOf(b))) {
+                            refuseRunOn("two rounds run on through the same material");
+                        }
+                    }
+                }
+            }
+        }
+    }
     // ops#1045 B (skeptic sk1045b 5): a round along an ellipse's foot whose strip runs off its face
     // has no far side to trim by: refused until measured
     for (const auto& tool : tools) {
@@ -17410,8 +17682,8 @@ TopoDS_Shape constructShape(
                 group.push_back(&tools[i]);
                 toolStage[i] = stages.size();
                 // A fused tool adds only what lies outside the material (inBase: none, or past
-                // its face)
-                expected += tools[i].volume - tools[i].inBase;
+                // its face); a cut tool run on past its end removes nothing of the air (inAir)
+                expected += tools[i].volume - tools[i].inBase - tools[i].inAir;
             }
         }
         if (!cut) {
@@ -18122,7 +18394,7 @@ TopoDS_Shape constructShape(
         double cutVolume = 0.0;
         double fusedVolume = 0.0;
         for (const auto& tool : tools) {
-            (tool.cut ? cutVolume : fusedVolume) += tool.volume;
+            (tool.cut ? cutVolume : fusedVolume) += tool.volume - tool.inAir;
         }
         double scale = cutVolume + fusedVolume;
         for (const auto& tool : tools) {
@@ -18369,8 +18641,43 @@ TopoDS_Shape constructShape(
             mergedNames->sources.insert(mergedNames->sources.end(), ofType.begin(), ofType.end());
         }
     }
+    // ops#898 D: past a run-on end nothing of the result lies in the section swept to the far
+    // extent of the piece the round ran through (no flat is left in the end plane, no piece of the
+    // material), and the round is one face over the run-on and the edge's length (with its
+    // neighbour's, where two rounds are one cylinder)
+    for (const auto& tool : tools) {
+        for (const auto& sweep : tool.pastSweeps) {
+            const double left = volumeOf(commonOf(shape, sweep));
+            if (left > volumeTolerance * volumeOf(sweep)) {
+                refuseRunOn("the result keeps " + describe(left) + " of the material past it");
+            }
+        }
+        if (tool.pastSweeps.empty()) {
+            continue;
+        }
+        for (TopExp_Explorer it(tool.solid, TopAbs_FACE); it.More(); it.Next()) {
+            const TopoDS_Face& round = TopoDS::Face(it.Current());
+            if (BRepAdaptor_Surface(round, Standard_False).GetType() == GeomAbs_Plane) {
+                continue;
+            }
+            int faces = 0;
+            for (TopExp_Explorer in(shape, TopAbs_FACE); in.More(); in.Next()) {
+                faces += sameDomain(TopoDS::Face(in.Current()), round) ? 1 : 0;
+            }
+            if (faces > 1) {
+                refuseRunOn("its round is " + std::to_string(faces) + " faces");
+            }
+        }
+    }
     cornerCount = cornerVertices.Extent();
-    rolledOn = std::any_of(tools.begin(), tools.end(), [](const Tool& t) { return t.rolled; });
+    rolledOn = std::any_of(tools.begin(), tools.end(), [](const Tool& t) { return t.rolled; })
+        // A run-on's result is measured by its construction (the piece it cuts, the swept section
+        // left empty), so the feature's sampling of changed faces near the edges is not asked
+        // (notes/overflow-runon-898d.md section 3)
+        || ctx.ranOnPast;
+    if (ranOnPast) {
+        *ranOnPast = ctx.ranOnPast;
+    }
     // A cusp end is cause B's rule: what built before it still does (review of PR 487, T3)
     if (keptOverFace && ctx.cuspLifted) {
         *keptOverFace = true;
@@ -26084,6 +26391,7 @@ bool constructSolid(
         int corners = 0;
         bool rolledOn = false;
         bool keptOverFace = false;
+        bool ranOnPast = false;
         MergedNames mergedNames;
         TopoDS_Shape shape = constructShape(
             base,
@@ -26093,7 +26401,9 @@ bool constructSolid(
             corners,
             rolledOn,
             &keptOverFace,
-            &mergedNames
+            &mergedNames,
+            nullptr,
+            &ranOnPast
         );
         // A fill kept over its face (ops#898 cause A) is new: where the under-overhang
         // construction below builds the dress-up, it did so before this rule, and its result
@@ -26133,7 +26443,9 @@ bool constructSolid(
         out.edges = selected.Extent();
         out.corners = corners;
         out.rolledOn = rolledOn;
-        out.newRule = keptOverFace;
+        // A round run on past its end (ops#898 D) is new too: OCCT's valid result in the reverse
+        // order, where it builds one, still stands
+        out.newRule = keptOverFace || ranOnPast;
         return true;
     }
     catch (const Refusal& refusal) {

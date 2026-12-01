@@ -11128,6 +11128,10 @@ TopoShape& TopoShape::makeElementFillet(
             );
         }
         if (outcome->invalid) {
+            // ops#898 D: logged too, so that a probe of the one-edge path reads why the
+            // construction refused (the feature's own check names OCCT's shape only)
+            FC_LOG("fillet: OCCT's result is invalid, the exact construction refused: "
+                   << outcome->reason);
             FilletFallback::noteInvalidResult(outcome->reason);
         }
     }

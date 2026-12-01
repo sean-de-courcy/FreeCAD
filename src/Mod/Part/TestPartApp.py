@@ -81,6 +81,7 @@ from parttests.FilletFallbackTest import (
     FillOverARingLedgeTest,
     FillPastANotchTest,
     FillToARimCuspTest,
+    RunOnPastEndTest,
     InvalidDressUpTest,
     KeyholeBossCornerTest,
     DPocketCornerTest,
