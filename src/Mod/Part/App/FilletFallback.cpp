@@ -19262,13 +19262,15 @@ struct NoOverhang
 /// builds none
 constexpr std::array<double, 2> overhangFuzzies {1e-5, 1e-4};
 
-/// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none)
+/// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none). \a copyRound: the
+/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245)
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
-    double fuzzy
+    double fuzzy,
+    bool copyRound = false
 )
 {
     if (request.kind != Kind::Fillet || request.size1 <= 0
@@ -19560,12 +19562,22 @@ TopoDS_Shape constructUnderOverhangWith(
                 }
             }
         }
-        // What the round removes from the piece: the tool
+        // What the round removes from the piece: the tool. OCCT's round shares the piece's faces
+        // and edges it kept; where one of those is degenerated (a scoop's pole inside the piece),
+        // the cut can fail in OCCT's intersection on a projection onto it, by numerical chance
+        // (ops#1245: on macOS). The last tries cut by a copy that shares nothing with the piece
+        BRepBuilderAPI_Copy roundCopy;
+        if (copyRound) {
+            roundCopy.Perform(rounded, Standard_False);
+        }
+        const auto asCut = [&](const TopoDS_Shape& ofRound) {
+            return copyRound ? roundCopy.ModifiedShape(ofRound) : ofRound;
+        };
         BRepAlgoAPI_Cut removal;
         group.tool = boolean(
             removal,
             solid,
-            rounded,
+            copyRound ? roundCopy.Shape() : rounded,
             "finding what a round under an overhang removes failed"
         );
         const Stage removed(removal.History(), group.tool);
@@ -19608,7 +19620,7 @@ TopoDS_Shape constructUnderOverhangWith(
                         now = corrected.second;
                     }
                 }
-                for (const auto& face : removed.images(now)) {
+                for (const auto& face : removed.images(asCut(now))) {
                     group.blends.emplace_back(pair.first, face);
                 }
             }
@@ -19752,24 +19764,38 @@ TopoDS_Shape constructUnderOverhang(
         if (!fuzzyBuilt) {
             throw;
         }
-        for (const double fuzzy : overhangFuzzies) {
-            try {
-                // Each try on a mapper of its own, so that nothing a refused try mapped is kept
-                ShapeMapper attempt;
-                TopoDS_Shape shape
-                    = constructUnderOverhangWith(baseShape, edges, request, attempt, fuzzy);
-                mapper = std::move(attempt);
-                *fuzzyBuilt = true;
-                FC_LOG("under an overhang: built with a fuzzy value of " << fuzzy
-                                                                         << " after: " << refusal.reason);
-                return shape;
-            }
-            catch (const Refusal& again) {
-                FC_LOG("under an overhang: with a fuzzy value of " << fuzzy << " too: " << again.reason);
-            }
-            catch (const Standard_Failure& e) {
-                FC_LOG("under an overhang: with a fuzzy value of " << fuzzy
-                                                                  << " too: OCCT: " << e.GetMessageString());
+        // ops#1245: then the same values with the round copied before the cut (last, so that a
+        // result built today by one of the first tries stays as it is)
+        for (const bool copyRound : {false, true}) {
+            for (const double fuzzy : overhangFuzzies) {
+                try {
+                    // Each try on a mapper of its own, so that nothing a refused try mapped is kept
+                    ShapeMapper attempt;
+                    TopoDS_Shape shape = constructUnderOverhangWith(
+                        baseShape,
+                        edges,
+                        request,
+                        attempt,
+                        fuzzy,
+                        copyRound
+                    );
+                    mapper = std::move(attempt);
+                    *fuzzyBuilt = true;
+                    FC_LOG("under an overhang: built with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "")
+                           << " after: " << refusal.reason);
+                    return shape;
+                }
+                catch (const Refusal& again) {
+                    FC_LOG("under an overhang: with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "") << " too: "
+                           << again.reason);
+                }
+                catch (const Standard_Failure& e) {
+                    FC_LOG("under an overhang: with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "")
+                           << " too: OCCT: " << e.GetMessageString());
+                }
             }
         }
         // The first try's reason stands
