@@ -8026,10 +8026,30 @@ class RunOnPastEndTest(unittest.TestCase):
         base = base.removeSplitter()
         with self.assertRaisesRegex(Exception, "run on past its end: the material past its end is not one piece"):
             base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        # U3: the material goes on past the running-on face's end, lower under the section (a
+        # handle flush for x 30..35, then 0.1 lower to x 40; review pr898d-r1)
+        base = block.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(Part.makeBox(5, 18, 9.9, V(35, 1, 0)))
+        base = base.removeSplitter()
+        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
+            base.makeFillet(4, self.tops(base, 10, (0.0,)))
         # A chamfer keeps today's outcome (RB138 L5 is not built: filed on ops#898)
         base = self.handle()
         with self.assertRaises(Exception):
             base.makeChamfer(2, self.tops(base, 10, (0.0, 20.0)))
+
+    def testPickedEdgeAlongTheRunOnKeepsTheEnd(self):
+        # A box handle x 30..40, 0.5 in from the front, flush with the top; the block's front top
+        # edge and the handle's picked together. The handle's own round takes the corner the run-on
+        # would: each edge's plain round, the same solid, as today (review pr898d-r1)
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 20, 10).fuse(Part.makeBox(10, 19, 10, V(30, 0.5, 0))).removeSplitter()
+        edges = self.tops(base, 10, (0.0,)) + self.tops(base, 10, (0.5,), 30.0, 40.0)
+        for r in (2, 4):
+            result = base.makeFillet(r, edges)
+            self.assertTrue(result.isValid())
+            self.assertEqual(len(result.Solids), 1)
+            self.assertAlmostEqual(base.cut(result).Volume, self.PLAIN * r * r * 40, delta=2e-5)
+            self.assertLess(result.cut(base).Volume, 1e-7)
 
     def testFootRoundedFirst(self):
         # T4 (RB138 L7): the handle's foot arc on the end face rounded r 1 first. Onshape builds

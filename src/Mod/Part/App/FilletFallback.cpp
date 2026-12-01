@@ -14930,6 +14930,27 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
     // none on the other face's plane
     const TopoDS_Shape swept = BRepPrimAPI_MakePrism(face, out * reach, Standard_True).Shape();
     const TopoDS_Shape piece = commonOf(swept, baseShape);
+    // Another selected edge running along the material past the end (review pr898d-r1,
+    // RunOnUnderPickedHandleEdge: a handle's own front edge, picked with the block's): that edge's
+    // tool takes the corner the run-on would, and the plain end is the same solid. The end stays as
+    // it was, which builds today
+    for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+        const TopoDS_Shape& picked = ctx.selected(i);
+        if (picked.ShapeType() != TopAbs_EDGE || picked.IsSame(data.edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(TopoDS::Edge(picked));
+        int onPiece = 0;
+        for (int k = 1; k < 10 && onPiece < 2; ++k) {
+            const double t = curve.FirstParameter()
+                + (curve.LastParameter() - curve.FirstParameter()) * k / 10.0;
+            BRepClass3d_SolidClassifier classifier(piece, curve.Value(t), linearTolerance);
+            onPiece += classifier.State() != TopAbs_OUT ? 1 : 0;
+        }
+        if (onPiece >= 2) {
+            return false;
+        }
+    }
     if (countSolids(piece) != 1) {
         refuseRunOn("the material past its end is not one piece");
     }
@@ -14966,6 +14987,30 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
                 extent = std::max(extent, gp_Vec(vertex, gp_Pnt(x, y, z)).Dot(out));
             }
         }
+    }
+    // U3 (notes/overflow-runon-898d.md sections 2 and 5, S3; review pr898d-r1
+    // RunOnPastLowerMaterial): the running-on face bounds the piece to its far end. Material that
+    // goes on past that face's end, lower under the section, is refused
+    double faceExtent = 0.0;
+    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& pieceFace = TopoDS::Face(it.Current());
+        if (std::abs(areaOf(pieceFace)) <= areaTolerance || !inPlane(pieceFace, onPlane)) {
+            continue;
+        }
+        Bnd_Box faceBox;
+        BRepBndLib::Add(pieceFace, faceBox);
+        double fx0 = 0, fy0 = 0, fz0 = 0, fx1 = 0, fy1 = 0, fz1 = 0;
+        faceBox.Get(fx0, fy0, fz0, fx1, fy1, fz1);
+        for (double x : {fx0, fx1}) {
+            for (double y : {fy0, fy1}) {
+                for (double z : {fz0, fz1}) {
+                    faceExtent = std::max(faceExtent, gp_Vec(vertex, gp_Pnt(x, y, z)).Dot(out));
+                }
+            }
+        }
+    }
+    if (extent - faceExtent > 1000 * linearTolerance) {
+        refuseRunOn("the material past its end goes on past its face");
     }
     const double margin = section.length[0] + section.length[1];
     VertexEnd::PastEnd past;
