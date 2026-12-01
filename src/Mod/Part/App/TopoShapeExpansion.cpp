@@ -190,6 +190,7 @@
 #include "CrossSection.h"
 #include "FilletFallback.h"
 #include "RollingBallBlend.h"
+#include "BlendSeamJoin.h"
 #include "MassProperties.h"
 #include "TopoShape.h"
 #include "TopoShapeOpCode.h"
@@ -10218,22 +10219,51 @@ void makeRoundCanonical(TopoShape& round, const TopoShape& base, double radius)
 // geometry. The topology and its order stay, so the element map (the names) is kept as it is. A
 // recognised chain that cannot be corrected fails the fillet: never OCCT's faces handed back
 // silently (the kernel contract, decision 418).
-void makeFilletRollingBall(
-    TopoShape& fillet,
+/// The faces the maker generated from the edges, in order, each once
+std::vector<TopoDS_Face> filletBlendFaces(
     BRepFilletAPI_MakeFillet& maker,
-    const std::vector<TopoShape>& edges,
-    double radius
+    const std::vector<TopoDS_Shape>& edges
 )
 {
     std::vector<TopoDS_Face> blends;
     for (const auto& edge : edges) {
-        for (TopTools_ListIteratorOfListOfShape it(maker.Generated(edge.getShape())); it.More();
-             it.Next()) {
-            if (it.Value().ShapeType() == TopAbs_FACE) {
+        for (TopTools_ListIteratorOfListOfShape it(maker.Generated(edge)); it.More(); it.Next()) {
+            if (it.Value().ShapeType() == TopAbs_FACE
+                && std::none_of(blends.begin(), blends.end(), [&](const TopoDS_Face& face) {
+                       return face.IsSame(it.Value());
+                   })) {
                 blends.push_back(TopoDS::Face(it.Value()));
             }
         }
     }
+    return blends;
+}
+
+/** FreeCAD-CH (ops#1223, class R): OCCT cuts a walked blend where a wall's seam ends on its contour;
+ * pieces of a curve's blend are B-spline surfaces the refine can't merge. Each group that meets
+ * exactly is put on one joined surface (the topology and the subshape order stay, so the element
+ * map does), and the refine merges it as it merges a torus's halves. `blends` are the maker's
+ * faces; they come back as they are in the result
+ */
+void joinFilletBlendSeams(TopoShape& fillet, std::vector<TopoDS_Face>& blends)
+{
+    const BlendSeamJoin::Report report = BlendSeamJoin::join(fillet.getShape(), blends);
+    if (report.declined > 0) {
+        FC_LOG("fillet blend seams: " << report.declined << " joints or groups not joined, the last: "
+                                      << report.reason);
+    }
+    if (report.shape.IsNull()) {
+        return;
+    }
+    fillet.setShape(report.shape, false);
+    blends = report.blendFaces;
+    FC_LOG("fillet blend seams joined: " << report.groups << " groups (" << report.rings << " rings) of "
+                                         << report.faces << " faces, off OCCT's by "
+                                         << report.deviation << " mm");
+}
+
+void makeFilletRollingBall(TopoShape& fillet, const std::vector<TopoDS_Face>& blends, double radius)
+{
     const RollingBallBlend::Report report
         = RollingBallBlend::correct(fillet.getShape(), blends, radius);
     if (report.outcome == RollingBallBlend::Outcome::Corrected) {
@@ -11351,10 +11381,37 @@ TopoShape& TopoShape::makeElementFillet(
         }
     }
     makeElementShape(*mkFillet, input, op);
-    if (radius1 == radius2 && !outcome->invalid) {
-        // The rolling ball first: it reads the maker's generated faces, which are those of the
-        // result as OCCT built it
-        makeFilletRollingBall(*this, *mkFillet, inputEdges, radius1);
+    {
+        // The selection's blend faces, and the rest of each contour's after them
+        std::vector<TopoDS_Shape> selected;
+        for (const auto& edge : inputEdges) {
+            selected.push_back(edge.getShape());
+        }
+        std::vector<TopoDS_Face> blends = filletBlendFaces(*mkFillet, selected);
+        const std::size_t ofSelection = blends.size();
+        std::vector<TopoDS_Shape> contours;
+        for (int i = 1; i <= mkFillet->NbContours(); ++i) {
+            for (int j = 1; j <= mkFillet->NbEdges(i); ++j) {
+                contours.push_back(mkFillet->Edge(i, j));
+            }
+        }
+        for (const auto& face : filletBlendFaces(*mkFillet, contours)) {
+            if (std::none_of(blends.begin(), blends.end(), [&](const TopoDS_Face& f) {
+                    return f.IsSame(face);
+                })) {
+                blends.push_back(face);
+            }
+        }
+        // Before the rolling ball, whose corrected faces the maker no longer knows
+        if (!outcome->invalid) {
+            joinFilletBlendSeams(*this, blends);
+        }
+        if (radius1 == radius2 && !outcome->invalid) {
+            // The rolling ball first: it reads the maker's generated faces, which are those of the
+            // result as OCCT built it (as the join left them)
+            blends.resize(ofSelection);
+            makeFilletRollingBall(*this, blends, radius1);
+        }
     }
     if (radius2 == radius1) {
         // FreeCAD-CH (Case Base #163): a stretch over a gap in the round's wall, exact

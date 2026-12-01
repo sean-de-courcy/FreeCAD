@@ -587,6 +587,8 @@ SET(Part_SRCS
     PreCompiled.h
     ProgressIndicator.cpp
     ProgressIndicator.h
+    BlendSeamJoin.cpp
+    BlendSeamJoin.h
     RollingBallBlend.cpp
     RollingBallBlend.h
     Services.cpp
