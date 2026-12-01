@@ -5280,8 +5280,11 @@ SliverMerge mergeTolerantSlivers(
                 reshape->Replace(edge.Oriented(TopAbs_FORWARD), joint.back());
                 jointArea += candidate.width * edgeLength(edge);
             }
+            // The old side goes. The joint is named from the kept side alone: with both sides as
+            // its sources, from two operands, it would take neither name and a reference to the
+            // kept edge would break (review r1, T1). A reference to the old side breaks loudly
             for (const TopoDS_Edge& edge : candidate.other) {
-                images.Bind(edge, jointList);
+                images.Bind(edge, TopTools_ListOfShape());
             }
             for (std::size_t k = 0; k + 1 < candidate.other.size(); ++k) {
                 const TopoDS_Vertex inner = commonVertex(candidate.other[k], candidate.other[k + 1]);

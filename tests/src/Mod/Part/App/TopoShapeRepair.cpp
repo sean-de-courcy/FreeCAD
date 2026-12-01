@@ -2123,6 +2123,37 @@ TEST_F(SliverMergeTest, aCapBesideAWallParametrisedInItsNextPeriodIsMerged)
     EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
 }
 
+TEST_F(SliverMergeTest, theJointKeepsTheKeptEdgesName)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // RB111 at d 0.005: the box's edge y 0, z 10 between the crossings (x 9.776 to 10.224) is the
+    // kept side; after the merge it is the joint and keeps its name (review r1, T1)
+    const auto model = capModel(0.005);
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    auto nameAt = [](const Part::TopoShape& shape) {
+        const int count = static_cast<int>(shape.countSubShapes(TopAbs_EDGE));
+        for (int i = 1; i <= count; ++i) {
+            const TopoDS_Edge edge = TopoDS::Edge(shape.getSubShape(TopAbs_EDGE, i));
+            const gp_Pnt a = BRep_Tool::Pnt(TopExp::FirstVertex(edge));
+            const gp_Pnt b = BRep_Tool::Pnt(TopExp::LastVertex(edge));
+            if (std::abs(a.Y()) < 1e-6 && std::abs(b.Y()) < 1e-6 && std::abs(a.Z() - 10) < 1e-6
+                && std::abs(b.Z() - 10) < 1e-6 && std::abs(std::abs(a.X() - b.X()) - 0.447102) < 1e-3) {
+                const auto mapped = shape.getMappedName(Data::IndexedName::fromConst("Edge", i));
+                return mapped ? mapped.toString() : std::string("(none)");
+            }
+        }
+        return std::string("(not found)");
+    };
+    const std::string before = nameAt(off);
+    ASSERT_NE(before, "(not found)");
+    ASSERT_NE(before, "(none)");
+    EXPECT_EQ(nameAt(merged), before);
+}
+
 TEST_F(SliverMergeTest, aCapBesideAShortWallIsLeftAlone)
 {
     if (environmentDecides()) {
