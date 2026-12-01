@@ -23,6 +23,7 @@
 
 import math
 import os
+import sys
 import unittest
 
 import FreeCAD
@@ -773,9 +774,20 @@ class TestPocketSectorRetry(unittest.TestCase):
     # (ops#1243; OCCT gives the base 24116.731565, 2e-4 under its exact value). OCCT's intersection curve
     # of the tool's wall with an elbow tangent to it can stop up to ~4e-4 short of its branch point, a
     # gap within the edge's tolerance: the body is right, but the volume integrated over a face with that
-    # open 2D wire is off by up to ~0.03 (macOS: +0.016 on the plain Pocket at seam 0, ops#1253). A sector lost is 1.5 and more, and the material grid checks the body itself
+    # open 2D wire is off by up to ~0.03 (macOS: +0.016 on the plain Pocket at seam 0, ops#1253). A
+    # (3, *) or (4, *) rung's sector can hold as little as 0.015 of the material, under VOLUME_DELTA:
+    # assertNoMaterialInTheTool checks that none is left there (review r3 F1)
     EXACT = 24066.676307
     VOLUME_DELTA = 0.05
+
+    def assertNoMaterialInTheTool(self, f, placement=None, s=1.0):
+        """No material of the result inside the tool (r 5 s, x -5 s..5 s about (0, 5 s, 0)), less a
+        band of 1e-3 s inside its faces, by a Boolean common: a lost sector leaves 0.015 s^3 and more."""
+        V = FreeCAD.Vector
+        band = 1e-3 * s
+        tool = Part.makeCylinder(5 * s - band, 10 * s - 2 * band, V(-5 * s + band, 5 * s, 0), V(1, 0, 0))
+        tool.Placement = placement or FreeCAD.Placement()
+        self.assertLess(f.Shape.common(tool).Volume, 2e-3 * s**3)
 
     def testSmallRightCutsInALargeBlockAreKept(self):
         """Review r1 L1 and fix review G1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and
@@ -803,15 +815,16 @@ class TestPocketSectorRetry(unittest.TestCase):
 
     def testAnUnforcedDroppedCutFailsLoudly(self):
         """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
-        removes nothing. On Windows no exact rung gives a right result (measured: every rung and
-        14 others are refused); on macOS a rung is kept at seam 45 (ops#1243). So the feature either fails with the new text (before ops#1168: valid, with the
-        false "do not intersect" note and the base unchanged) or is right by the primitives."""
+        removes nothing. On Windows no rung gives a right result (measured: every rung and
+        14 others are refused): the feature fails with the new text (before ops#1168: valid, with
+        the false "do not intersect" note and the base unchanged). On macOS OCCT builds these seams
+        (ops#1243): there the feature is either loud or right by the primitives."""
         for seam in (45.0, 90.0):
             FreeCAD.closeDocument(self.doc.Name)
             self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
             base, f = self.pocket(placement=self.MOVED, seam=seam)
             with self.subTest(seam=seam):
-                if f.isValid():
+                if sys.platform == "darwin" and f.isValid():
                     self.assertCutByThePrimitives(base, f, self.EXACT, self.MOVED)
                 else:
                     self.assertIn("left material inside the tool", f.getStatusString())
@@ -843,6 +856,7 @@ class TestPocketSectorRetry(unittest.TestCase):
                             f.Shape.isInside(point, 1e-7, False), expected, (x, y, z)
                         )
             self.assertAlmostEqual(len(f.Shape.Faces), faces, delta=2)
+            self.assertNoMaterialInTheTool(f, placement)
 
     def assertCutByThePrimitives(self, base, f, volume, placement=None):
         """One valid solid, the Pocket's exact volume (see EXACT), and the material by the
@@ -859,6 +873,7 @@ class TestPocketSectorRetry(unittest.TestCase):
                     inTool = (y - 5) ** 2 + z**2 < 25
                     expected = not inTool and base.Shape.isInside(point, 1e-7, False)
                     self.assertEqual(f.Shape.isInside(point, 1e-7, False), expected, (x, y, z))
+        self.assertNoMaterialInTheTool(f, placement)
 
     # seams where every rung of the dropped cut is right and integration a514119593 refused them
     # all by check c (a scan of 0 to 355 in steps of 5; fx1193). At 35 the misread point lies
@@ -883,8 +898,8 @@ class TestPocketSectorRetry(unittest.TestCase):
     def testAnUnforcedMisreadAtFifteenTimesTheSize(self):
         """ops#1193, review r1: model T built 15 times as large (the tool r 75, Length 150 on
         x = 75), the seam at 275 degrees, no switch: OCCT's one cut removes nothing, the retry's
-        first rung is right (on macOS every rung removes nothing: ops#1243), and before the second reading check c refused it on a misread point
-        (the feature failed, "left material inside the tool"). Now the rung is kept: one valid
+        first rung is right (on macOS every rung removes nothing: ops#1243), and before the second
+        reading check c refused it on a misread point (the feature failed, "left material inside the tool"). Now the rung is kept: one valid
         solid, the material by the primitives. The volume is not compared: at this size the
         revolved faces' volume integration differs from Python's cut by about 2 %."""
         s = 15.0
@@ -902,6 +917,7 @@ class TestPocketSectorRetry(unittest.TestCase):
                     inTool = (y - 5) ** 2 + z**2 < 25
                     expected = not inTool and base.Shape.isInside(point, 1e-7 * s, False)
                     self.assertEqual(f.Shape.isInside(point, 1e-7 * s, False), expected, (x, y, z))
+        self.assertNoMaterialInTheTool(f, s=s)
 
     def testARungThatLeavesMaterialIsStillRefused(self):
         """ops#1193: model T with the seam at 75 degrees, the one cut dropped and the ladder
