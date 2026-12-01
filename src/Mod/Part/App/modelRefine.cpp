@@ -58,16 +58,20 @@
 #include <Geom2d_TrimmedCurve.hxx>
 #include <Geom2dConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Geom_Circle.hxx>
 #include <Geom_Conic.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_Curve.hxx>
 #include <Geom_CylindricalSurface.hxx>
+#include <Geom_Ellipse.hxx>
 #include <Geom_ElementarySurface.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_SphericalSurface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
 #include <Geom_Surface.hxx>
 #include <Geom_ToroidalSurface.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <GeomAdaptor_Surface.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <gp_Ax3.hxx>
@@ -382,11 +386,62 @@ void FaceEqualitySplitter::split(const FaceVectorType& faces, FaceTypedBase* obj
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+// A linear extrusion of a circle, or of an ellipse whose two radii agree, along the curve's own
+// normal is a circular cylinder (ops#1223, class M): a sketch's ellipse with equal radii padded,
+// then mirrored, is two full turns of one wall that Onshape has as one face (Runner #14). OCCT keeps
+// such a wall a Geom_SurfaceOfLinearExtrusion, which the refine has no type for. The cylinder, or
+// null for every other surface: an ellipse with unequal radii, an extrusion off the normal (an
+// elliptic cylinder), any other basis curve. The tolerances are FaceTypedCylinder::isEqual()'s
+static Handle(Geom_CylindricalSurface) circularExtrusion(const Handle(Geom_Surface) & surfaceIn)
+{
+    Handle(Geom_Surface) surface = surfaceIn;
+    const Handle(Geom_RectangularTrimmedSurface) trimmed
+        = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+    if (!trimmed.IsNull()) {
+        surface = trimmed->BasisSurface();
+    }
+    const Handle(Geom_SurfaceOfLinearExtrusion) extrusion
+        = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(surface);
+    if (extrusion.IsNull()) {
+        return {};
+    }
+    Handle(Geom_Curve) basis = extrusion->BasisCurve();
+    const Handle(Geom_TrimmedCurve) trimmedCurve = Handle(Geom_TrimmedCurve)::DownCast(basis);
+    if (!trimmedCurve.IsNull()) {
+        basis = trimmedCurve->BasisCurve();
+    }
+    gp_Ax2 position;
+    double radius = 0.0;
+    const Handle(Geom_Circle) circle = Handle(Geom_Circle)::DownCast(basis);
+    const Handle(Geom_Ellipse) ellipse = Handle(Geom_Ellipse)::DownCast(basis);
+    if (!circle.IsNull()) {
+        position = circle->Position();
+        radius = circle->Radius();
+    }
+    else if (!ellipse.IsNull()
+             && ellipse->MajorRadius() - ellipse->MinorRadius() <= Precision::Confusion()) {
+        position = ellipse->Position();
+        radius = ellipse->MajorRadius();
+    }
+    else {
+        return {};
+    }
+    if (radius <= Precision::Confusion()
+        || !extrusion->Direction().IsParallel(position.Direction(), Precision::Angular())) {
+        return {};
+    }
+    return new Geom_CylindricalSurface(gp_Ax3(position), radius);
+}
+
 GeomAbs_SurfaceType FaceTypedBase::getFaceType(const TopoDS_Face& faceIn)
 {
     Handle(Geom_Surface) surface = BRep_Tool::Surface(faceIn);
     GeomAdaptor_Surface surfaceTest(surface);
-    return surfaceTest.GetType();
+    const GeomAbs_SurfaceType type = surfaceTest.GetType();
+    if (type == GeomAbs_SurfaceOfExtrusion && !circularExtrusion(surface).IsNull()) {
+        return GeomAbs_Cylinder;
+    }
+    return type;
 }
 
 // A merged face is built on a copy of the input faces' surface. Its boundary edges are the
@@ -783,6 +838,11 @@ static Handle(Geom_CylindricalSurface) getGeomCylinder(const TopoDS_Face& faceIn
                     trimmedSurface->BasisSurface()
                 );
             }
+        }
+        if (cylinderSurfaceOut.IsNull()) {
+            // a wall extruded from a circle-like curve (ops#1223, class M): the merged face is
+            // built on this cylinder from the group's 3D edges, as for any cylinder group
+            cylinderSurfaceOut = circularExtrusion(surface);
         }
     }
 

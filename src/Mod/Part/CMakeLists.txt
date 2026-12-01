@@ -89,6 +89,7 @@ set(Part_tests
     parttests/RefineInternalVertexTest.py
     parttests/RefineSplitWallsTest.py
     parttests/RefineNotchedBandTest.py
+    parttests/RefineCircularExtrusionTest.py
     parttests/SplitEdgeNamesTest.py
     parttests/TopoShapeListTest.py
     parttests/ColorPerFaceTest.py

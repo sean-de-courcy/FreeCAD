@@ -129,6 +129,7 @@ from parttests.RefineSplitWallsTest import RefineSplitWallReferenceTest  # ops#1
 from parttests.RefineSplitWallsTest import RefineMergedHoledWallReferenceTest  # ops#1044
 from parttests.RefineSplitWallsTest import RefineMergedWallHoledInEachHalfReferenceTest  # ops#1044
 from parttests.RefineNotchedBandTest import RefineNotchedBandTest  # ops#1223
+from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  # ops#1223, class M
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest
