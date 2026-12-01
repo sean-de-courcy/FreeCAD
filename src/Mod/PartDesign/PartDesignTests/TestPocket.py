@@ -773,8 +773,7 @@ class TestPocketSectorRetry(unittest.TestCase):
     # (ops#1243; OCCT gives the base 24116.731565, 2e-4 under its exact value). OCCT's intersection curve
     # of the tool's wall with an elbow tangent to it can stop up to ~4e-4 short of its branch point, a
     # gap within the edge's tolerance: the body is right, but the volume integrated over a face with that
-    # open 2D wire is off by up to ~0.03 (macOS: +0.016 on the plain Pocket at seam 0, +0.031 on a fuzzy
-    # rung). A sector lost is 1.5 and more, and the material grid checks the body itself
+    # open 2D wire is off by up to ~0.03 (macOS: +0.016 on the plain Pocket at seam 0, ops#1253). A sector lost is 1.5 and more, and the material grid checks the body itself
     EXACT = 24066.676307
     VOLUME_DELTA = 0.05
 
@@ -805,8 +804,7 @@ class TestPocketSectorRetry(unittest.TestCase):
     def testAnUnforcedDroppedCutFailsLoudly(self):
         """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
         removes nothing. On Windows no exact rung gives a right result (measured: every rung and
-        14 others are refused); on macOS an exact rung is kept, and a fuzzy rung (ops#1243) may be
-        on either. So the feature either fails with the new text (before ops#1168: valid, with the
+        14 others are refused); on macOS a rung is kept at seam 45 (ops#1243). So the feature either fails with the new text (before ops#1168: valid, with the
         false "do not intersect" note and the base unchanged) or is right by the primitives."""
         for seam in (45.0, 90.0):
             FreeCAD.closeDocument(self.doc.Name)
@@ -872,8 +870,9 @@ class TestPocketSectorRetry(unittest.TestCase):
         rung removes the right material, but OCCT's solid classifier reads a sample point of the
         result on the wrong side, and check c refused every rung, so the feature failed ("left
         material inside the tool"; T Connector #26 the same). A point the classifier puts on the
-        wrong side is read again by the parity of three lines: the first rung is kept (on macOS,
-        at 5, 50 and 110, the first fuzzy rung: ops#1243)."""
+        wrong side is read again by the parity of three lines: the first rung is kept. On macOS,
+        at seams 5, 50 and 110, every rung removes nothing and the feature fails (OCCT's intersection
+        curve stops short of a branch point: ops#1243, listed in tests/known-failures)."""
         for seam in self.SEAMS:
             FreeCAD.closeDocument(self.doc.Name)
             self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
@@ -884,7 +883,7 @@ class TestPocketSectorRetry(unittest.TestCase):
     def testAnUnforcedMisreadAtFifteenTimesTheSize(self):
         """ops#1193, review r1: model T built 15 times as large (the tool r 75, Length 150 on
         x = 75), the seam at 275 degrees, no switch: OCCT's one cut removes nothing, the retry's
-        first rung is right (on macOS the first fuzzy rung, ops#1243), and before the second reading check c refused it on a misread point
+        first rung is right (on macOS every rung removes nothing: ops#1243), and before the second reading check c refused it on a misread point
         (the feature failed, "left material inside the tool"). Now the rung is kept: one valid
         solid, the material by the primitives. The volume is not compared: at this size the
         revolved faces' volume integration differs from Python's cut by about 2 %."""
@@ -908,38 +907,10 @@ class TestPocketSectorRetry(unittest.TestCase):
         """ops#1193: model T with the seam at 75 degrees, the one cut dropped and the ladder
         (2, 90) alone: that rung is one valid solid that removes about a seventh of the material
         (a sector's cut lost): many points are wrong on both readings, so it is refused and the
-        feature fails. Exact rungs only ("exact"): the fuzzy one cuts it right (below)."""
-        base, f = self.pocket("drop,exact,2:90", seam=75.0)
+        feature fails."""
+        base, f = self.pocket("drop,2:90", seam=75.0)
         self.assertFalse(f.isValid())
         self.assertIn("left material inside the tool", f.getStatusString())
-
-    def testAFuzzyRungIsKeptWhereTheExactOnesFail(self):
-        """ops#1243: the same dropped cut and ladder (2, 90) alone: after the exact rung is refused,
-        the same rung with a fuzzy value of 2e-4 of the radius is kept, right by the primitives
-        (on macOS the fuzzy rungs keep the dropped cut at seams 5, 50, 110 and model T x15 at 275,
-        where every exact rung removes nothing)."""
-        base, f = self.pocket("drop,2:90", seam=75.0)
-        self.assertCutByThePrimitives(base, f, self.EXACT)
-
-    def testAFuzzyRungLeavesNoFilmInsideTheWall(self):
-        """ops#1243 review W4: model T with a bore coaxial with the tool, r 5 - 5e-4, x 0 to 5: the
-        Pocket widens it by 5e-4, less than a fuzzy rung's fuzzy value (1e-3), which merges the bore's
-        face into the tool's wall and kept that film of material (valid, volume +0.1, 0 of the coarse
-        points wrong). With the one cut dropped, the feature is either loud or has no material
-        anywhere in the film (the points half way through it, where the base has material)."""
-        V = FreeCAD.Vector
-        t = 5e-4
-        shape = self.modelT().cut(Part.makeCylinder(5 - t, 5, V(0, 5, 0), V(1, 0, 0)))
-        base, f = self.pocket("drop", seam=75.0, shape=shape)
-        if not f.isValid():
-            self.assertIn("left material inside the tool", f.getStatusString())
-            return
-        for x in (0.5, 1.5, 2.5, 3.5, 4.5):
-            for angle in range(0, 360, 15):
-                a = math.radians(angle)
-                point = V(x, 5 + (5 - t / 2) * math.cos(a), (5 - t / 2) * math.sin(a))
-                if base.Shape.isInside(point, 1e-7, False):
-                    self.assertFalse(f.Shape.isInside(point, 1e-7, False), (x, angle))
 
     def testTrueMissesStayAsTheyAre(self):
         """Test 3: cuts that remove nothing: in the arm bore (r 3, r 4 the bore itself): the note,

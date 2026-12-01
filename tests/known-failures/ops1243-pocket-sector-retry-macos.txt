@@ -1,0 +1,12 @@
+# TestPocketSectorRetry (ops#1168, ops#1193) pins the retry's kept rung at given seams. On macOS, OCCT's
+# intersection curve of the tool's wall with a bore elbow tangent to it stops short of the branch point
+# (3.6e-4 on R 5), and every exact rung removes nothing at model T's seams 5, 50, 110 and model T x15's
+# seam 275: the feature fails loudly ("left material inside the tool"). Windows keeps the first rung.
+# Right -> loud on macOS, accepted for now (c875, ops#673 comment 7325528141). Remove this file when
+# ops#1256 (a fuzzy rung with a check that proves no film is kept) keeps those rungs on macOS.
+
+issue: ops#1243
+
+reason: on macOS every exact rung removes nothing at these seams; the feature fails loudly
+cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testARightRungIsKeptWhereTheClassifierMisreadsAPoint  macos
+cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testAnUnforcedMisreadAtFifteenTimesTheSize           macos

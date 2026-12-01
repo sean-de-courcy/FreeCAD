@@ -2344,14 +2344,12 @@ struct SectorRung
 /// (2, 45), (2, 135), then (4, 0), (4, 45), (3, 0), (3, 60) (ops#1208); "off", never; "refuse", the ladder with nothing accepted; "n:phi,n:phi..."
 /// those rungs in that order. ops#1168: "drop" (with the others too, "drop,refuse"): a Pocket's one
 /// cut is replaced by its base before the retry's trigger, the state of a cut OCCT dropped, on a
-/// model it cuts right. ops#1243: "exact" (with the others too), a Pocket's ladder without its fuzzy
-/// rungs
+/// model it cuts right
 struct SectorLadder
 {
     bool off = false;
     bool refuse = false;
     bool drop = false;
-    bool exact = false;
     // ops#1208: four more rungs, tried only where the first four fail (a feature Invalid without
     // them). A pattern's copies fuse into faces the seed's own sectors changed (the slab's top face
     // both columns stand on), and three-instance copies failed every (2, *) rung but kept (3, 60)
@@ -2391,12 +2389,8 @@ SectorLadder sectorLadder()
     while (start < value.size()) {
         const std::size_t end = std::min(value.find(',', start), value.size());
         const std::string item = value.substr(start, end - start);
-        if (item == "off" || item == "refuse" || item == "drop" || item == "exact") {
-            (item == "off"          ? ladder.off
-                 : item == "refuse" ? ladder.refuse
-                 : item == "drop"   ? ladder.drop
-                                    : ladder.exact)
-                = true;
+        if (item == "off" || item == "refuse" || item == "drop") {
+            (item == "off" ? ladder.off : item == "refuse" ? ladder.refuse : ladder.drop) = true;
             start = end + 1;
             continue;
         }
@@ -2576,18 +2570,12 @@ std::optional<bool> insideByLines(
 /// face comes first), and can misread a point: on T Connector #26 the right rung
 /// (2, 90) had one point in its hole, half a radius from every face, read IN, and the feature
 /// failed. Wrong
-/// material (a rung that left part of it, 30 points and more) reads wrong both ways.
-///
-/// ops#1243: \a band, a fuzzy rung's fuzzy value: five more radii inside the tool's wall, from 2 % to
-/// 90 % of \a band in from it. A fuzzy Boolean merges into the wall any face of the base closer to it
-/// than the fuzzy value, and so can keep a film of material that the other radii never sample (a bore
-/// 5e-4 narrower than the tool, fuzzy 1e-3: review W4)
+/// material (a rung that left part of it, 30 points and more) reads wrong both ways
 bool samplesAgree(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
     const PlainCylinder& cylinder,
-    bool cut = false,
-    double band = 0.0
+    bool cut = false
 )
 {
     const TopoDS_Shape baseSolid = firstSolid(base);
@@ -2670,12 +2658,7 @@ bool samplesAgree(
         const std::optional<bool> result2 = secondReading(resultLines, resultSolid, p);
         return base2 && result2 && *result2 == expected(*base2, inTool);
     };
-    std::vector<double> radii {0.5, 0.9, 0.99, 1.01, 1.1};
-    if (band > 0.0 && r > 0.0) {
-        for (const double part : {0.02, 0.1, 0.3, 0.6, 0.9}) {
-            radii.push_back(1.0 - part * band / r);
-        }
-    }
+    constexpr std::array<double, 5> radii {0.5, 0.9, 0.99, 1.01, 1.1};
     for (int k = 0; k < 18; ++k) {
         const double z = k == 0 ? -0.03 * h : (k == 17 ? 1.03 * h : h * (k - 0.5) / 16.0);
         if (!agrees(z, 0.0, 0.0)) {
@@ -2980,16 +2963,14 @@ bool changedOnlyNearTool(
 
 /// Checks a, b, c and e of section 3 on a rung's \a result; d (the time limit) is the caller's. A
 /// cut's (ops#1168, notes/pocket-sector-retry-1168.md 3): b, the volume shrinks by at most the tool's
-/// and the rung is no miss itself; c, the material outside the tool. \a band: a fuzzy rung's fuzzy
-/// value, sampled by c inside the tool's wall (ops#1243)
+/// and the rung is no miss itself; c, the material outside the tool
 bool sectorResultAccepted(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
     const TopoDS_Shape& tool,
     const PlainCylinder& cylinder,
     bool cut = false,
-    const char** refused = nullptr,
-    double band = 0.0
+    const char** refused = nullptr
 )
 {
     auto no = [&](const char* check) {
@@ -3028,7 +3009,7 @@ bool sectorResultAccepted(
     if (!changedOnlyNearTool(base, result, tool, cylinder)) {
         return no("e: a change away from the tool");
     }
-    if (!samplesAgree(base, result, cylinder, cut, band)) {
+    if (!samplesAgree(base, result, cylinder, cut)) {
         return no("c: the material at the points");
     }
     return true;
@@ -4047,21 +4028,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     ? std::nullopt
                     : plainCylinderTool(prism.getShape(), startSketch.getShape());
                 if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {
-                    // ops#1243: then the same rungs with a fuzzy value of 2e-4 of the radius (the
-                    // feature's own where larger). OCCT's intersection curve of the tool's wall with
-                    // a surface tangent to it along a circle (a bore's elbow) can stop short of the
-                    // branch point by a host- and seam-dependent amount (3.6e-4 on a radius of 5,
-                    // macOS); the sector's wall piece is then not split off and every exact rung
-                    // removes nothing. The fuzzy value bridges that gap; tried last, so that a rung
-                    // kept today is kept as it is
-                    const double exact = FuzzyTolerance.getValue();
-                    const double bridging = std::max(exact, 2e-4 * cylinder->radius);
-                    const std::size_t passes = bridging > exact && !ladder.exact ? 2 : 1;
-                    const std::size_t count = ladder.rungs.size();
                     std::size_t kept = 0;
-                    for (std::size_t k = 0; k < passes * count && kept == 0; ++k) {
-                        const std::size_t i = k % count;
-                        const double fuzzy = k < count ? exact : bridging;
+                    for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
                         // The retry shares the feature's time limit
                         ResultCheck::stopIfPastTheLimit("The cut in sectors");
                         try {
@@ -4076,7 +4044,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                 getBooleanMaker(),
                                 shapes,
                                 nullptr,
-                                fuzzy,
+                                FuzzyTolerance.getValue(),
                                 Part::ElementMapPolicy::Propagate,
                                 booleanInputCheck(),
                                 &valid
@@ -4089,18 +4057,17 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                     prism.getShape(),
                                     *cylinder,
                                     true,
-                                    &refused,
-                                    k < count ? 0.0 : bridging
+                                    &refused
                                 )) {
                                 result = again;
                                 booleanInputsValid = valid;
-                                kept = k + 1;
+                                kept = i + 1;
                             }
                             else {
                                 Base::Console().log(
                                     "%s: cut in sectors, rung %d refused by %s (ops#1168)\n",
                                     getFullName().c_str(),
-                                    static_cast<int>(k + 1),
+                                    static_cast<int>(i + 1),
                                     refused
                                 );
                             }
@@ -4124,8 +4091,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                         ));
                     }
                     keptRung = true;
-                    // Counted by Tier F: none on a cut that builds without it. Rungs past the
-                    // ladder's length are its fuzzy ones (ops#1243)
+                    // Counted by Tier F: none on a cut that builds without it
                     Base::Console().log(
                         "%s: cut in sectors, rung %d kept (ops#1168)\n",
                         getFullName().c_str(),
