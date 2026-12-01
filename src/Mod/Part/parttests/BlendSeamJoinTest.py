@@ -133,6 +133,7 @@ class BlendSeamJoinTest(unittest.TestCase):
         solid, result = self.fillet(kind)
         refined = result.removeSplitter()
         self.assertTrue(refined.isValid())
+        refined.check(True)  # BOP's check too: curves on surfaces within their edges' tolerances
         self.assertEqual(len(refined.Solids), 1)
         # one blend face per loop
         self.assertEqual(len(blends(refined)), loops)
@@ -163,6 +164,22 @@ class BlendSeamJoinTest(unittest.TestCase):
     def testConeStandingInACylinder(self):
         """One loop round the cone's foot, cut by OCCT at the cone's seam and at the cylinder's"""
         self.check("standing", 1)
+
+    def testStandingConeAcrossOffsetsAndRadii(self):
+        """The ring of the standing cone at other offsets and radii (review pr615-r1: at r 1.5 and 2,
+        and 4 off at r 1, a joint whose ratio spread 1e-4..2e-4 was declined, and the opened ring
+        refined to an unorientable shell): one valid face each, passing BOP's check"""
+        for offset, radius in ((1, 1.5), (1, 2), (4, 0.5), (4, 1), (2.5, 1)):
+            other = Part.makeCylinder(30, 60, V(0, -40, -30), V(0, 1, 0))
+            cone = Part.makeCone(8, 3, 25, V(offset, 0, -5), V(0, 0, 1))
+            solid = other.fuse(cone).removeSplitter()
+            solid.Tag = 1
+            result = solid.makeFillet(radius, loop_edges(solid))
+            refined = result.removeSplitter()
+            self.assertTrue(refined.isValid(), (offset, radius))
+            refined.check(True)
+            self.assertEqual(len(blends(refined)), 1, (offset, radius))
+            self.assertAlmostEqual(refined.Volume, result.Volume, delta=1e-9 * result.Volume)
 
     def testPiecesShareOneSurface(self):
         """With Refine off the pieces stay, valid, each on its copy of one surface"""

@@ -47,6 +47,7 @@
 #include <BSplCLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BOPTools_AlgoTools.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepClass_FaceClassifier.hxx>
@@ -2334,6 +2335,41 @@ static bool fusedEdgeFollowsItsFaces(
     return true;
 }
 
+// FreeCAD-CH (ops#1223, review pr615-r1 T3): sewing a merged face back into its shell sets its
+// edges' tolerances from their curves, and can set them under the gap of an edge's curve on a
+// neighbouring face: a wall's contact edge beside a merged fillet blend went from 4.6e-5 to
+// 1.9e-6 where its gap on the wall was 2.05e-6 (BOP's curve-on-surface check). The edge's
+// tolerance is raised to cover its gap on every face it lies on, as BOP's check measures it, up to
+// `allowed`
+static void coverEdgeGap(
+    const TopoDS_Edge& edge,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+    double allowed
+)
+{
+    if (!edgeFaces.Contains(edge)) {
+        return;
+    }
+    // the measure BOP's check makes (BOPAlgo_ArgumentAnalyzer: ComputeTolerance against the edge's)
+    double worst = 0.0;
+    for (TopTools_ListIteratorOfListOfShape it(edgeFaces.FindFromKey(edge)); it.More(); it.Next()) {
+        double distance = 0.0;
+        double parameter = 0.0;
+        try {
+            if (BOPTools_AlgoTools::ComputeTolerance(TopoDS::Face(it.Value()), edge, distance, parameter)) {
+                worst = std::max(worst, distance);
+            }
+        }
+        catch (const Standard_Failure&) {
+            return;
+        }
+    }
+    const double wanted = std::min(1.001 * worst, allowed);
+    if (wanted > BRep_Tool::Tolerance(edge)) {
+        BRep_Builder().UpdateEdge(edge, wanted);
+    }
+}
+
 
 FaceTypedBSpline::FaceTypedBSpline()
     : FaceTypedBase(GeomAbs_BSplineSurface)
@@ -3209,6 +3245,16 @@ bool FaceUniter::processOnce()
             }
             catch (Standard_Failure&) {
                 return false;
+            }
+            // The merged faces' edges cover their gaps on every face again (coverEdgeGap)
+            TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+            TopExp::MapShapesAndAncestors(workShell, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+            for (const auto& sewnFace : facesToSew) {
+                const TopoDS_Shape face = sew.IsModified(sewnFace) ? sew.Modified(sewnFace) : sewnFace;
+                for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More(); edges.Next()) {
+                    const TopoDS_Edge& edge = TopoDS::Edge(edges.Current());
+                    coverEdgeGap(edge, edgeFaces, 10.0 * std::max(BRep_Tool::Tolerance(edge), 1e-5));
+                }
             }
         }
         else {
