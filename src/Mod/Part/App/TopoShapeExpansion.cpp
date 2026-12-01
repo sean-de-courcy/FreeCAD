@@ -15727,6 +15727,58 @@ bool TopoShape::fixSolidOrientation()
     return false;
 }
 
+namespace
+{
+/** The Boolean maker's history followed by the sliver merge's (ops#1082): an image the merge
+ * replaced is what replaced it, one it removed is gone, the rest are the maker's own. A sub-shape
+ * the Boolean passed through unchanged and the merge replaced is modified into its replacement */
+struct MapperSliverMerge: MapperMaker
+{
+    const TopTools_DataMapOfShapeListOfShape& images;
+    MapperSliverMerge(BRepBuilderAPI_MakeShape& maker, const TopTools_DataMapOfShapeListOfShape& images)
+        : MapperMaker(maker)
+        , images(images)
+    {}
+
+    const std::vector<TopoDS_Shape>& through(const std::vector<TopoDS_Shape>& made) const
+    {
+        _res.clear();
+        for (const TopoDS_Shape& shape : made) {
+            if (const TopTools_ListOfShape* now = images.Seek(shape)) {
+                for (const TopoDS_Shape& image : *now) {
+                    _res.push_back(image);
+                }
+            }
+            else {
+                _res.push_back(shape);
+            }
+        }
+        return _res;
+    }
+
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
+    {
+        std::vector<TopoDS_Shape> made = MapperMaker::modified(s);
+        if (made.empty()) {
+            _res.clear();
+            if (const TopTools_ListOfShape* now = images.Seek(s)) {
+                for (const TopoDS_Shape& image : *now) {
+                    _res.push_back(image);
+                }
+            }
+            return _res;
+        }
+        return through(made);
+    }
+
+    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override
+    {
+        std::vector<TopoDS_Shape> made = MapperMaker::generated(s);
+        return through(made);
+    }
+};
+}  // namespace
+
 TopoShape& TopoShape::makeElementBoolean(
     const char* maker,
     const TopoShape& shape,
@@ -15747,7 +15799,8 @@ TopoShape& TopoShape::makeElementBoolean(
     double tolerance,
     ElementMapPolicy elementMapPolicy,
     BooleanInputCheck inputCheck,
-    bool* inputsValid
+    bool* inputsValid,
+    BooleanSliverMerge sliverMerge
 )
 {
     if (inputsValid) {
@@ -16057,7 +16110,26 @@ TopoShape& TopoShape::makeElementBoolean(
             spots = removeSpotFaces(mk->Shape(), fixedInputs, spotMode == SpotFaceMode::LogOnly);
         }
     }
-    makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    // The faces Onshape's Boolean never makes, between two sides crossing within a few micrometres
+    // (ops#1082, off by default): named once, from the Boolean's history and the merge's
+    SliverMerge sliverMerged;
+    if (buildShell && sliverMerge == BooleanSliverMerge::Feature
+        && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0)
+        && mergeTolerantSliversEnabled()) {
+        sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
+    }
+    if (!sliverMerged.shape.IsNull()) {
+        makeShapeWithElementMap(
+            sliverMerged.shape,
+            MapperSliverMerge(*mk, sliverMerged.images),
+            fixedInputs,
+            op,
+            elementMapPolicy
+        );
+    }
+    else {
+        makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    }
     if (!spots.corners.empty()) {
         // An input's vertex a spot went into: a new one, the same point with the reach the
         // merged edges need, takes its place; the input keeps its own. Same order, same names

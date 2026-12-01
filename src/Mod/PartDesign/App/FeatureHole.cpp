@@ -2580,7 +2580,8 @@ App::DocumentObjectExecReturn* Hole::execute()
                     FuzzyTolerance.getValue(),
                     Part::ElementMapPolicy::Propagate,
                     booleanInputCheck(),
-                    &booleanInputsValid
+                    &booleanInputsValid,
+                    Part::BooleanSliverMerge::Feature
                 );
             }
             result = getSolid(result);
@@ -2614,7 +2615,8 @@ App::DocumentObjectExecReturn* Hole::execute()
                         FuzzyTolerance.getValue(),
                         Part::ElementMapPolicy::Propagate,
                         inputCheck,
-                        &booleanInputsValid
+                        &booleanInputsValid,
+                        Part::BooleanSliverMerge::Feature
                     );
                     inputCheck = ownResultCheck();
                 }
