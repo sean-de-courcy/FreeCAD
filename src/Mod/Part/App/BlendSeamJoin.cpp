@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -50,7 +51,9 @@ constexpr double derivativeAngle = 1e-4;
 constexpr double ratioSpread = 1e-4;
 // The knot removal to C1 at the joint: the pole tolerances tried, in order
 constexpr std::array<double, 2> removalTolerances {1e-5, 1e-4};
-// The joined surface against every one of OCCT's faces
+// The joined surface against every one of OCCT's faces, at the mapped parameters (so a drift along the surface
+// counts too): within this, or within the tolerance OCCT gave the group's faces where that is larger (its walked
+// blend faces carry 1e-6 to 5e-5; a knot removal at 1e-4 drifts about 2e-5)
 constexpr double deviationBound = 1e-6;
 constexpr int samples = 9;
 
@@ -963,12 +966,19 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
         Handle(BRepTools_Modification) handle = modification;
         for (auto& [group, surface] : joined) {
             double worst = 0.0;
+            double bound = 1e300;
             for (int k : group.order) {
                 worst = std::max(worst, deviationOf(pieces[k], surface));
+                bound = std::min(bound, BRep_Tool::Tolerance(pieces[k].face));
             }
-            if (worst > deviationBound) {
+            bound = std::max(bound, deviationBound);
+            if (worst > bound) {
                 ++report.declined;
-                report.reason = "a joined surface off OCCT's faces";
+                report.reason = "a joined surface off OCCT's faces by " + std::to_string(worst) + " mm (pieces:";
+                for (int k : group.order) {
+                    report.reason += " " + std::to_string(deviationOf(pieces[k], surface));
+                }
+                report.reason += ")";
                 continue;
             }
             std::map<std::pair<const TopoDS_TShape*, const TopoDS_TShape*>, Handle(Geom2d_Curve)> pcurves;
