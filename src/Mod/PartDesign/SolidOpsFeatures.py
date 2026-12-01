@@ -986,6 +986,42 @@ def _tube_at(group, bend, centre, direction, radius):
     return None
 
 
+def _inner_length(tube, centre, direction, info, r):
+    """How far the tube's wall runs from the bend (its end circle at centre, leaving along direction) along its
+    inner line, the generatrix on the bend's axis side: the length of the unbroken stretch of the tube face's
+    section by the plane through the tube's axis and that line, from the bend on. 0 when the wall is open at
+    the bend there; None when the tube has no wall on that line (or the bend's axis meets the tube's)."""
+    scale = max(1.0, r)
+    w = info["foot"] - centre
+    w = w - direction * w.dot(direction)
+    w = w - info["axis"] * w.dot(info["axis"])
+    if w.Length <= 1e-9 * scale:
+        return None
+    w.normalize()
+    n = w.cross(direction)
+    n.normalize()
+    size = 4.0 * tube.BoundBox.DiagonalLength + 4.0 * r
+    plane = Part.Plane(centre, n).toShape(-size, size, -size, size)
+    line = centre + w * r
+    spans = []
+    for e in tube.section(plane).Edges:
+        if e.Degenerated:
+            continue
+        ends = [e.valueAt(e.FirstParameter), e.valueAt(e.LastParameter)]
+        pts = ends + [e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))]
+        if all(((q - line) - direction * (q - line).dot(direction)).Length <= 1e-6 * scale for q in pts):
+            spans.append(sorted((q - centre).dot(direction) for q in ends))
+    if not spans:
+        return None
+    reach, grown = 0.0, True
+    while grown:
+        grown = False
+        for a, b in spans:
+            if a <= reach + 1e-6 * scale and b > reach + 1e-9 * scale:
+                reach, grown = b, True
+    return reach
+
+
 def _leg_end_plan(group, infos, t1, t2):
     """Onshape's rule for a straight tube between a bend whose thick ring reaches its axis and a free end
     (ops#1223, notes/otw-ridge-clip-1223.md; RB186, RB202-RB204). With d = r + t_out - R (how far the
@@ -1015,33 +1051,37 @@ def _leg_end_plan(group, infos, t1, t2):
             continue  # a lone bend: no tube's wall to meet at a mitre (TestThickenPipe's lone bends build)
         for centre, direction, tube in ends:
             if tube is not None:
-                # the sheet's free edges on the tube (a seam is no free edge); its end is those lying in the plane
-                # normal to the tube farthest from the bend (a channel's or a slotted tube's free side lines run
-                # from the bend, review pr1223otw-r1 R1; a window's arcs lie in nearer planes, r2 R4)
+                # the sheet's free edges on the tube (a seam is no free edge)
                 free = [e for e in sheet_free if any(e.isSame(x) for x in tube.Edges)]
                 if not free:
                     continue  # the tube runs on into the sheet: no free end here
                 tol = 1e-7 * max(1.0, r)
+                # the tube's length is measured along its inner line (the wall on the bend's axis side, where the
+                # two walls meet at the mitre and the lip stands): exact, blind to openings and side lines
+                # elsewhere, and a slanted or stepped end is judged at that side (reviews pr1223otw-r1 R1, r2 R4
+                # and R5, r3's slanted-end windows and D3-D5)
+                length = _inner_length(tube, centre, direction, info, r)
+                if length is None:
+                    # no wall on the inner line (another tube's bore takes it, as past 90 degrees at R = r): the
+                    # end is the free edges' farthest plane normal to the tube, else (a slanted end) the nearest
+                    # point of the free edges that do not start at the bend
+                    spans = [[(q - centre).dot(direction) for q in e.discretize(16)] for e in free]
+                    planar = [min(al) for al in spans if max(al) - min(al) <= tol and min(al) > tol]
+                    if planar:
+                        length = max(planar)
+                    else:
+                        length = min(min(al) for al in ([al for al in spans if min(al) > tol] or spans))
+                far = length
+                # the end's rim: free edges in the plane normal to the tube at that length; a clip is made only on
+                # a whole end circle
                 rims = []
                 for e in free:
                     pts = e.discretize(16)
-                    al = [(p - centre).dot(direction) for p in pts]
-                    if max(al) - min(al) <= tol and min(al) > tol:
-                        rims.append((e, pts, min(al)))
-                if rims:
-                    length = far = max(a for _, _, a in rims)
-                    end = [(e, pts) for e, pts, a in rims if far - a <= tol]
-                    points = [p for _, pts in end for p in pts]
-                    whole = abs(sum(e.Length for e, _ in end) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r)
-                else:
-                    # no end in one plane (a slanted end): judged at its nearest point, so a lip at its short
-                    # side is never left in silence (r2 R5); any lip there is refused (no clip on such an end).
-                    # Free edges that start at the bend (a channel's side lines) are not the end
-                    spans = [[(p - centre).dot(direction) for p in e.discretize(16)] for e in free]
-                    ends = [al for al in spans if min(al) > tol] or spans
-                    length, far = min(min(al) for al in ends), max(max(al) for al in ends)
-                    points = []
-                    whole = False
+                    al = [(q - centre).dot(direction) for q in pts]
+                    if max(al) - min(al) <= tol and abs(min(al) - length) <= tol:
+                        rims.append((e, pts))
+                points = [q for _, pts in rims for q in pts]
+                whole = bool(rims) and abs(sum(e.Length for e, _ in rims) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r)
             else:
                 length, far, points, whole = 0.0, 0.0, [], False
             if angle >= 180.0 - 1e-9:

@@ -1493,7 +1493,8 @@ class TestThickenLegEnd(unittest.TestCase):
         """The box the bore is cut from, and the leg's end: (point, direction). With half, the bore is cut
         only at y <= 15 (the half below the bend's own plane): a channel. With window (a, b), a hole 2 wide
         through the leg's wall on its +y side, a to b from the bend. With slant s, the leg ends on a plane
-        through its end point tilted toward the bend's axis by s (its inner side shorter by about 4 s for s > 0)."""
+        through its end point tilted toward the bend's axis by s: its inner line (the wall on the axis side,
+        where the walls meet at the mitre) shorter by 4 s, its outer line longer by 4 s."""
         V = App.Vector
         z0 = 10.0  # the oracle's model (work/orc1223r/s.fs): the bend's axis at z 10 for every R
         ap, ad = V(15 + major, 0, z0), V(0, -1, 0)
@@ -1512,7 +1513,10 @@ class TestThickenLegEnd(unittest.TestCase):
         inner = inner - direction * inner.dot(direction)
         inner.normalize()
         if slant is not None:
-            n = direction + inner * slant
+            toward = V(15 + major, 15, z0) - start  # to the bend's axis, normal to the leg
+            toward = toward - direction * toward.dot(direction)
+            toward.normalize()
+            n = direction + toward * slant
             n.normalize()
             place = App.Placement(start + direction * leg, App.Rotation(V(0, 0, 1), n))
             below = Part.makeBox(400, 400, 400, V(-200, -200, -400)).transformGeometry(place.toMatrix())
@@ -1610,15 +1614,28 @@ class TestThickenLegEnd(unittest.TestCase):
             self.assertAlmostEqual(tool.Volume, volume, delta=1e-4, msg=what)
             self.assertLess(self.past(tool, end), 1e-6, what)
 
-    def testSlantedEndShortOfTheMitreRefused(self):
-        # review pr1223otw-r2 R5: a leg ending on a slanted plane, one side 0.2 long (short of the mitre 0.31 at
-        # 45 degrees), the other about 1: judged at its nearest point, so refused (no row; integration leaves the
-        # other tube's wall past the short side in silence)
-        for slant in (0.1, -0.1):
-            box, _ = self.block(45, 0.6, slant=slant)
-            with self.assertRaises(S.SolidOpsError, msg="slant %g" % slant) as caught:
-                S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
-            self.assertIn("mitre", str(caught.exception))
+    def testSlantedEndIsJudgedOnItsInnerLine(self):
+        # review pr1223otw-r2 R5 and r3: a leg ending on a slanted plane is judged on its inner line, where the
+        # walls meet: leg 0.6 at slant 0.1 has its inner line 0.2 long, short of the mitre 0.31 at 45 degrees:
+        # refused (no row; integration leaves the other tube's wall past the end in silence). At slant -0.1 the
+        # inner line is 1.0, past the wall's reach 0.53: nothing to cut, it builds (its outer line 0.2 long)
+        box, _ = self.block(45, 0.6, slant=0.1)
+        with self.assertRaises(S.SolidOpsError) as caught:
+            S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+        self.assertIn("mitre", str(caught.exception))
+        box, _ = self.block(45, 0.6, slant=-0.1)
+        tool = S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+        self.assertTrue(tool.isValid())
+        self.assertEqual(len(tool.Solids), 1)
+
+    def testWindowInASlantedLegBuilds(self):
+        # review pr1223otw-r3: leg 1.0 at slant 0.1 (inner line 0.6, past the wall's reach 0.53: no lip) with a
+        # window 0.1..0.25 in its +y wall: the window's arcs are not the leg's end; it builds as integration does
+        for window in (None, (0.1, 0.25)):
+            box, _ = self.block(45, 1.0, slant=0.1, window=window)
+            tool = S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+            self.assertTrue(tool.isValid(), window)
+            self.assertEqual(len(tool.Solids), 1, window)
 
     def testLegPastTheMitreHasNoLip(self):
         # nothing past P before the clip either: 8 faces, as Onshape
