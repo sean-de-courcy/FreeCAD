@@ -14988,32 +14988,10 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
             }
         }
     }
-    // U3, lower material (notes/overflow-runon-898d.md sections 2 and 5, S3; reviews pr898d-r1
-    // to r3: a step down, square, chamfered, undercut, rounded or tiny, beside or under a flush rib):
-    // a plane face of the piece parallel to the running-on plane, facing the way its face does,
-    // off that plane. The material goes on lower under the section: refused. A far end rounded or
-    // sloped down to the end (U2) and a bump higher inside than on the wall have no such face; a
-    // pocket in the running-on face has one, and is refused with them (no row builds it)
-    const double inward
-        = gp_Vec(vertex, farSide[other]).Dot(gp_Vec(onPlane.normal)) > 0.0 ? 1.0 : -1.0;
-    for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
-        const TopoDS_Face& pieceFace = TopoDS::Face(it.Current());
-        BRepAdaptor_Surface surface(pieceFace, Standard_False);
-        if (surface.GetType() != GeomAbs_Plane || std::abs(areaOf(pieceFace)) <= areaTolerance) {
-            continue;
-        }
-        gp_Dir facing = surface.Plane().Axis().Direction();
-        if (pieceFace.Orientation() == TopAbs_REVERSED) {
-            facing.Reverse();
-        }
-        if (!parallel(facing, onPlane.normal)
-            || gp_Vec(facing).Dot(gp_Vec(onPlane.normal)) * inward >= 0.0) {
-            continue;  // not facing out of the material as the running-on face does
-        }
-        if (surface.Plane().Distance(onPlane.point) > 10 * linearTolerance) {
-            refuseRunOn("the material past its end goes on past its face");
-        }
-    }
+    // U3, lower material past the running-on face's end (a step down, tilted, curved, a pocket in
+    // the face, a rib beside it): Onshape runs the round straight on through it to the piece's far
+    // end, one cylinder face (RB192-RB198, oracle orc898d), as it does through T6's ring. No test
+    // here: the run-on is the base less the section carried past the piece
     const double margin = section.length[0] + section.length[1];
     VertexEnd::PastEnd past;
     past.at = at;

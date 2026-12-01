@@ -8026,26 +8026,6 @@ class RunOnPastEndTest(unittest.TestCase):
         base = base.removeSplitter()
         with self.assertRaisesRegex(Exception, "run on past its end: the material past its end is not one piece"):
             base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
-        # U3: the material goes on past the running-on face's end, lower under the section (a
-        # handle flush for x 30..35, then 0.1 lower to x 40; review pr898d-r1)
-        base = block.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(Part.makeBox(5, 18, 9.9, V(35, 1, 0)))
-        base = base.removeSplitter()
-        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
-            base.makeFillet(4, self.tops(base, 10, (0.0,)))
-        # The same with a flush rib at y 3..5 on to the far end (review pr898d-r2): the step
-        # beside the rib is still one
-        base = base.fuse(Part.makeBox(5, 2, 10, V(35, 3, 0))).removeSplitter()
-        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
-            base.makeFillet(4, self.tops(base, 10, (0.0,)))
-        # A step chamfered 45 degrees (x 35..35.1), and a square step with a flush rib starting
-        # past it at x 37 (review pr898d-r3): lower material under the section all the same
-        lower = block.fuse(Part.makeBox(10, 18, 9.9, V(30, 1, 0)))
-        ramp = Part.Face(Part.makePolygon([V(35, 1, 10), V(35.1, 1, 9.9), V(35, 1, 9.9), V(35, 1, 10)]))
-        chamfered = lower.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(ramp.extrude(V(0, 18, 0)))
-        ribbed = lower.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(Part.makeBox(3, 1, 10, V(37, 2, 0)))
-        for base in (chamfered.removeSplitter(), ribbed.removeSplitter()):
-            with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
-                base.makeFillet(4, self.tops(base, 10, (0.0,)))
         # A chamfer keeps today's outcome (RB138 L5 is not built: filed on ops#898)
         base = self.handle()
         with self.assertRaises(Exception):
@@ -8085,6 +8065,68 @@ class RunOnPastEndTest(unittest.TestCase):
         self.assertAlmostEqual(base.cut(result).Volume, base.Volume - expected.Volume, delta=2e-5)
         self.assertLess(result.cut(expected).Volume, 2e-5)
         self.assertLess(expected.cut(result).Volume, 2e-5)
+
+    def lowerForms(self):
+        # U3 (oracle orc898d, RB192-RB198; reviews pr898d-r1 to r4): a box handle on the block's end
+        # face, x 30..40, y 1..19, flush with the top to x 35 and lower past it, in each form. Onshape
+        # runs r 4 on the front top edge straight on to x 40 through the lower material. Each form's
+        # oracle dV where it has a row
+        V = FreeCAD.Vector
+
+        def xz(points):
+            wire = Part.makePolygon([V(x, 1, z) for x, z in points] + [V(points[0][0], 1, points[0][1])])
+            return Part.Face(wire).extrude(V(0, 18, 0))
+
+        def stepped(lower=9.9):
+            return Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(Part.makeBox(5, 18, lower, V(35, 1, 0)))
+
+        high = Part.makeBox(5.5, 18, 10, V(30, 1, 0))
+        edge = [e for e in high.Edges if abs(e.BoundBox.XMin - 35.5) < 1e-7 and abs(e.BoundBox.XMax - 35.5) < 1e-7
+                and abs(e.BoundBox.ZMin - 10) < 1e-7 and abs(e.BoundBox.ZMax - 10) < 1e-7]
+        rounded = high.makeFillet(0.5, edge).fuse(Part.makeBox(4.5, 18, 9.5, V(35.5, 1, 0)))
+        curved = Part.makeBox(5, 18, 10, V(35, 1, 0)).common(Part.makeCylinder(200, 5, V(35, 10, -190.1), V(1, 0, 0)))
+        s = Part.BSplineSurface()
+        poles = [[V(35, 1, 9.9), V(35, 19, 9.9)], [V(40, 1, 9.9), V(40, 19, 9.9)]]
+        s.buildFromPolesMultsKnots(poles, [2, 2], [2, 2], [0, 1], [0, 1], False, False, 1, 1)
+        pocket = Part.makeBox(10, 18, 10, V(30, 1, 0)).cut(Part.makeBox(3, 3, 1, V(34, 2, 9)))
+        return [
+            ("flush (RB192)", Part.makeBox(10, 18, 10, V(30, 1, 0)), 115.477646),
+            ("square step (RB193)", stepped(), 114.274667),
+            ("step beside a flush rib (RB194)", stepped().fuse(Part.makeBox(5, 2, 10, V(35, 3, 0))), 114.477646),
+            ("tilted floor (RB195)", xz([(30, 0), (40, 0), (40, 9.85), (35, 9.9), (35, 10), (30, 10)]), 114.019391),
+            ("curved floor (RB196)", Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(curved), 112.747286),
+            ("pocket in the top (RB197)", pocket, 114.436321),
+            ("chamfered step", xz([(30, 0), (40, 0), (40, 9.9), (35.1, 9.9), (35, 10), (30, 10)]), None),
+            ("undercut step", xz([(30, 0), (40, 0), (40, 9.9), (35, 9.9), (35.05, 10), (30, 10)]), None),
+            ("rounded step", rounded, None),
+            ("step under a later rib", stepped().fuse(Part.makeBox(3, 1, 10, V(37, 2, 0))), None),
+            ("tiny step", stepped(10 - 5e-4), None),
+            ("B-spline floor", Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(Part.Face(s).extrude(V(0, 0, -9.9))), None),
+        ]
+
+    def testRunsOnOverLowerMaterial(self):
+        # U3: each lower form builds the run-on: the base less the round's corner prism carried on
+        # past x 40, with one round face over x 0..40 (RB192-RB197)
+        V = FreeCAD.Vector
+        r = 4
+        corner = Part.makeBox(41, r, r, V(0, 0, 10 - r)).cut(Part.makeCylinder(r, 41, V(0, r, 10 - r), V(1, 0, 0)))
+        for name, handle, oracle in self.lowerForms():
+            with self.subTest(name):
+                base = Part.makeBox(30, 20, 10).fuse(handle).removeSplitter()
+                expected = base.cut(corner)
+                result = base.makeFillet(r, self.tops(base, 10, (0.0,)))
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                removed = base.Volume - result.Volume
+                self.assertAlmostEqual(removed, base.Volume - expected.Volume, delta=2e-5)
+                if oracle is not None:
+                    self.assertAlmostEqual(removed, oracle, delta=2e-5)
+                self.assertLess(result.cut(expected).Volume, 2e-5)
+                self.assertLess(expected.cut(result).Volume, 2e-5)
+                rounds = self.rounds(result, r)
+                self.assertEqual(len(rounds), 1)
+                self.assertAlmostEqual(rounds[0].BoundBox.XMin, 0, delta=1e-7)
+                self.assertAlmostEqual(rounds[0].BoundBox.XMax, 40, delta=1e-7)
 
     def testFootRoundedFirst(self):
         # T4 (RB138 L7): the handle's foot arc on the end face rounded r 1 first. Onshape builds
