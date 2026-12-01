@@ -36,6 +36,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepTools.hxx>
 #include <Geom2d_Curve.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
@@ -1358,6 +1359,95 @@ TEST_F(SpotFacesTest, theBoxEdgeAtTheMergedCornerRounds)
         Part::MassProperties::volume(off),
         spotVolumeSlack(e)
     );
+}
+
+TEST_F(SpotFacesTest, theConcaveEdgesAtTheMergedCornerRound)
+{
+    // The box's top edges under the overhang end at the merged corner, where the overhang face
+    // passes twice and OCCT's fillet and chamfer read a face they never set (ops#1239). Each, and
+    // both, rounded or chamfered: one face per edge, as Onshape (RB218, RB219: 12 faces + 1 or
+    // + 2), the material a concave round adds ((1 - pi/4) r^2 per unit of length; a chamfer
+    // r^2 / 2) over at most the edge's 10 and at least 10 - 2 r, and the same solid as from the
+    // result that kept its spot
+    const gp_Pnt corner(10, 10, 10);
+    struct Case
+    {
+        bool chamfer;
+        double size;
+    };
+    for (double e : {2e-5, 5e-6}) {
+        for (const Case& c : {Case {false, 0.5}, Case {false, 0.1}, Case {true, 0.4}}) {
+            for (int which : {1, 2, 3}) {
+                auto dressed = [&](bool on, double& added, int& faces) {
+                    SpotSwitch sw(on);
+                    const Part::TopoShape fused
+                        = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+                    std::vector<Part::TopoShape> edges;
+                    if (which & 1) {
+                        edges.emplace_back(edgeBetween(fused.getShape(), gp_Pnt(10, 0, 10), corner));
+                    }
+                    if (which & 2) {
+                        edges.emplace_back(edgeBetween(fused.getShape(), gp_Pnt(0, 10, 10), corner));
+                    }
+                    for (const auto& edge : edges) {
+                        EXPECT_FALSE(edge.isNull()) << on << " " << e << " " << c.size << " " << which;
+                    }
+                    Part::TopoShape result(4L);
+                    if (c.chamfer) {
+                        result.makeElementChamfer(fused, edges, Part::ChamferType::equalDistance, c.size, c.size);
+                    }
+                    else {
+                        result.makeElementFillet(fused, edges, c.size, c.size);
+                    }
+                    added = Part::MassProperties::volume(result.getShape())
+                        - Part::MassProperties::volume(fused.getShape());
+                    faces = countOf(result.getShape(), TopAbs_FACE)
+                        - countOf(fused.getShape(), TopAbs_FACE);
+                    return result.getShape();
+                };
+                const std::string what = std::to_string(e) + (c.chamfer ? " chamfer " : " r ")
+                    + std::to_string(c.size) + " edges " + std::to_string(which);
+                double addedOff = 0.0;
+                double addedOn = 0.0;
+                int facesOff = 0;
+                int facesOn = 0;
+                const TopoDS_Shape off = dressed(false, addedOff, facesOff);
+                TopoDS_Shape on;
+                ASSERT_NO_THROW(on = dressed(true, addedOn, facesOn)) << what;
+                ASSERT_FALSE(on.IsNull()) << what;
+                EXPECT_TRUE(BRepCheck_Analyzer(on).IsValid()) << what;
+                EXPECT_EQ(countOf(on, TopAbs_SOLID), 1) << what;
+                const int count = which == 3 ? 2 : 1;
+                EXPECT_EQ(facesOn, count) << what;
+                const double r = c.size;
+                const double perLength = c.chamfer ? r * r / 2 : (1 - std::numbers::pi / 4) * r * r;
+                EXPECT_LE(addedOn, count * perLength * 10 + spotVolumeSlack(e)) << what;
+                EXPECT_GE(addedOn, count * perLength * (10 - 2 * r) - spotVolumeSlack(e)) << what;
+                // The same solid as from the kept spot, point by point round the corner and the
+                // ends (no point within 1e-3 of the corner, where the two differ by the gap)
+                int differ = 0;
+                for (int i = 0; i <= 10; ++i) {
+                    for (int j = 0; j <= 10; ++j) {
+                        for (int k = 0; k <= 4; ++k) {
+                            const gp_Pnt p(8.8 + 1.9 * i / 10, 8.8 + 1.9 * j / 10, 9.4 + 0.7 * k / 4);
+                            if (p.Distance(corner) < 1e-3) {
+                                continue;
+                            }
+                            BRepClass3d_SolidClassifier inOn(on, p, 1e-9);
+                            BRepClass3d_SolidClassifier inOff(off, p, 1e-9);
+                            differ += inOn.State() != inOff.State() ? 1 : 0;
+                        }
+                    }
+                }
+                EXPECT_EQ(differ, 0) << what;
+                // The volume integral, which follows each face's outline in the face's own
+                // parameters, misses the gap at the corner on every face through it (the base's
+                // 2.95 e, theVolumeMovesOnlyByTheGap) and on the new faces there too: measured up
+                // to 15.3 e for one round and 29 e for two, the solids the same by the points
+                EXPECT_NEAR(addedOn, addedOff, count * 2 * spotVolumeSlack(e)) << what;
+            }
+        }
+    }
 }
 
 TEST_F(SpotFacesTest, aPadUpToAPlaneWithItsCornerOnTheConeLeavesNoSpot)

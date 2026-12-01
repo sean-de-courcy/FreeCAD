@@ -9053,15 +9053,22 @@ std::vector<std::vector<TopoDS_Shape>> makerContours(BRepFilletAPI_LocalOperatio
  * 5 faces or more, `ChFi3d_Builder::PerformIntersectionAtEnd` takes its one-corner branch, written
  * for 3 faces, and copies `Edge[2]`, which only 4 faces set (ChFi3d_Builder_C1.cxx 2153-2168,
  * 2575-2579, 2955). Read on the maker's contours before it builds.
+ * Also (ops#1239) a contour end where one of the end edge's own two faces touches itself: there
+ * the builder reads a face it never set (`Face[2]`, ChFi3d_Builder_C1.cxx 2556), at any face count.
  *
  * @param where If not null and the answer is true, receives the vertex, for the error message
+ * @param ownFace If not null, receives whether it is the end edge's own face that touches itself
  */
 bool pinchedContourEnd(
     const TopoDS_Shape& base,
     const std::vector<std::vector<TopoDS_Shape>>& contours,
-    std::string* where
+    std::string* where,
+    bool* ownFace = nullptr
 )
 {
+    if (ownFace) {
+        *ownFace = false;
+    }
     TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
     TopExp::MapShapesAndUniqueAncestors(base, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
@@ -9069,6 +9076,22 @@ bool pinchedContourEnd(
     auto hasVertex = [](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
         for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
             if (it.Current().IsSame(vertex)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Whether a face of the edge has more than 2 different edges at the vertex: its outline
+    // passes there twice (a seam or a closed edge counts once)
+    auto sideFacePinched = [&](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
+        for (const auto& side : edgeFaces.FindFromKey(edge)) {
+            TopTools_IndexedMapOfShape atVertex;
+            for (TopExp_Explorer ed(side, TopAbs_EDGE); ed.More(); ed.Next()) {
+                if (hasVertex(ed.Current(), vertex)) {
+                    atVertex.Add(ed.Current());
+                }
+            }
+            if (atVertex.Extent() > 2) {
                 return true;
             }
         }
@@ -9083,8 +9106,28 @@ bool pinchedContourEnd(
                 for (const auto& edge : contour) {
                     on += hasVertex(edge, vertex) ? 1 : 0;
                 }
-                if (on != 1 || !vertexFaces.Contains(vertex) || !edgeFaces.Contains(end)
-                    || vertexFaces.FindFromKey(vertex).Extent() < 5) {
+                if (on != 1 || !vertexFaces.Contains(vertex) || !edgeFaces.Contains(end)) {
+                    continue;
+                }
+                // FreeCAD-CH (ops#1239): one of the end edge's own faces touches itself at the
+                // vertex (more than 2 of its edges there, as the overhang face where a fuse's
+                // corner spot merged, E1). The walk round the vertex stops at that face and
+                // leaves `Face[2]` unset, and with 5 edges there `PerformIntersectionAtEnd` reads
+                // it (ChFi3d_Builder_C1.cxx 2550-2556), whatever the vertex's face count and
+                // whether another contour reaches the vertex too
+                if (sideFacePinched(end, vertex)) {
+                    if (ownFace) {
+                        *ownFace = true;
+                    }
+                    if (where) {
+                        const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(vertex));
+                        std::ostringstream text;
+                        text << "at (" << at.X() << ", " << at.Y() << ", " << at.Z() << ")";
+                        *where = text.str();
+                    }
+                    return true;
+                }
+                if (vertexFaces.FindFromKey(vertex).Extent() < 5) {
                     continue;
                 }
                 // OCCT's one stripe at the vertex (ChFi3d_Builder::PerformFilletOnVertex, case 1):
@@ -10734,13 +10777,26 @@ TopoShape& TopoShape::makeElementFillet(
                 << "), where OCCT's round leaves a tooth; its exact construction refused: " << reason
         );
     }
-    // FreeCAD-CH (ops#953): a contour ending where a face touches itself at a vertex of 5 faces or
-    // more crashes OCCT's fillet (an access violation): the exact construction alone, or an error
+    // FreeCAD-CH (ops#953, ops#1239): a contour ending where a face touches itself (at a vertex of
+    // 5 faces or more, or one of the end edge's own faces) crashes OCCT's fillet (an access
+    // violation): the exact construction alone, or an error
     std::string pinchedAt;
-    if (pinchedContourEnd(input.getShape(), makerContours(*mkFillet), &pinchedAt)) {
+    bool pinchedOwn = false;
+    if (pinchedContourEnd(input.getShape(), makerContours(*mkFillet), &pinchedAt, &pinchedOwn)) {
         std::string reason;
         if (constructOverKink(
                 *this, input, inputEdges, request, makerContours(*mkFillet), "The fillet", op, reason
+            )) {
+            return *this;
+        }
+        // ops#1239: where the edge's own face touches itself (a fuse's corner spot merged, E1),
+        // the round's contact on that face runs past it by the merge's gap: the wider scope, which
+        // builds only what OCCT fails (Onshape RB218, RB219 build it)
+        FilletFallback::Request wider = request;
+        wider.widerScope = true;
+        if (pinchedOwn
+            && constructOverKink(
+                *this, input, inputEdges, wider, makerContours(*mkFillet), "The fillet", op, reason
             )) {
             return *this;
         }
@@ -11417,15 +11473,24 @@ TopoShape& TopoShape::makeElementChamfer(
                     << reason
             );
         }
-        // FreeCAD-CH (ops#953): a contour ending at a pinched vertex, as the fillet's
+        // FreeCAD-CH (ops#953, ops#1239): a contour ending at a pinched vertex, as the fillet's
         std::string pinchedAt;
-        if (pinchedContourEnd(input.getShape(), makerContours(mkChamfer), &pinchedAt)) {
+        bool pinchedOwn = false;
+        if (pinchedContourEnd(input.getShape(), makerContours(mkChamfer), &pinchedAt, &pinchedOwn)) {
             if (setbacksDiffer && !uniform) {
                 continue;
             }
             std::string reason;
             if (constructOverKink(
                     *this, input, inputEdges, request, makerContours(mkChamfer), "The chamfer", op, reason
+                )) {
+                return *this;
+            }
+            FilletFallback::Request wider = request;
+            wider.widerScope = true;
+            if (pinchedOwn
+                && constructOverKink(
+                    *this, input, inputEdges, wider, makerContours(mkChamfer), "The chamfer", op, reason
                 )) {
                 return *this;
             }
