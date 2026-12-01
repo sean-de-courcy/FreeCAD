@@ -6,6 +6,9 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <set>
+#include <iterator>
+#include <algorithm>
 #include <iostream>
 #include <numbers>
 #include <sstream>
@@ -24,6 +27,8 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRep_Builder.hxx>
@@ -36,6 +41,7 @@
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeUpgrade_RemoveLocations.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Lin.hxx>
@@ -43,6 +49,7 @@
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -814,4 +821,566 @@ TEST_F(SliverCornersTest, aFuseThatLeavesSliverGapsIsClosedOnlyWithTheSwitchOn)
         EXPECT_NEAR(Part::MassProperties::volume(closed, true), expected, 1e-6);
         EXPECT_NEAR(Part::MassProperties::volume(closed), expected, 1e-6);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// removeSpotFaces(): the corner triangle a fuse leaves where its inputs miss by a hair (ops#1223 E1)
+
+namespace
+{
+
+/// The box [0, 10]^3, placed
+TopoDS_Shape spotBase(const gp_Trsf& place = gp_Trsf())
+{
+    return BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape().Moved(TopLoc_Location(place));
+}
+
+/// A prism 5 high on z = 10 over the square [-1, 11]^2 less the corner beyond the line through
+/// (10 - a, 10) and (10, 10 - b): fused into the box, it leaves of the box's top the triangle
+/// (10, 10), (10 - a, 10), (10, 10 - b), whose corner (10, 10, 10) is the box's own vertex
+TopoDS_Shape spotTool(double a, double b, double bottom = 10, const gp_Trsf& place = gp_Trsf())
+{
+    // the line x / a + y / b = 10 / a + 10 / b - 1 meets x = 11 and y = 11
+    const double c = 10 / a + 10 / b - 1;
+    const gp_Pnt right(11, b * (c - 11 / a), bottom);
+    const gp_Pnt top(a * (c - 11 / b), 11, bottom);
+    BRepBuilderAPI_MakePolygon polygon;
+    polygon.Add(gp_Pnt(-1, -1, bottom));
+    polygon.Add(gp_Pnt(11, -1, bottom));
+    polygon.Add(right);
+    polygon.Add(top);
+    polygon.Add(gp_Pnt(-1, 11, bottom));
+    polygon.Close();
+    const TopoDS_Face face = BRepBuilderAPI_MakeFace(polygon.Wire()).Face();
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0, 0, 15 - bottom)).Shape().Moved(
+        TopLoc_Location(place)
+    );
+}
+
+/// Sets the switch for the test's life; whether the environment overrides it is asked per use
+struct SpotSwitch
+{
+    ParameterGrp::handle group = App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/Mod/Part/Boolean"
+    );
+    explicit SpotSwitch(bool on)
+    {
+        group->SetBool("RemoveSpotFaces", on);
+    }
+    ~SpotSwitch()
+    {
+        group->RemoveBool("RemoveSpotFaces");
+    }
+};
+
+Part::TopoShape spotBoolean(const char* op, const TopoDS_Shape& base, const TopoDS_Shape& tool)
+{
+    std::vector<Part::TopoShape> shapes {Part::TopoShape(base, 1L), Part::TopoShape(tool, 2L)};
+    Part::TopoShape result(3L);
+    result.makeElementBoolean(op, shapes, nullptr, 0.0);
+    return result;
+}
+
+int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type)
+{
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(shape, type, map);
+    return map.Extent();
+}
+
+/// Faces whose box is under 1e-3 across
+int tinyFaces(const TopoDS_Shape& shape)
+{
+    int tiny = 0;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        Bnd_Box box;
+        BRepBndLib::Add(it.Current(), box, false);
+        if (std::sqrt(box.SquareExtent()) < 1e-3) {
+            ++tiny;
+        }
+    }
+    return tiny;
+}
+
+/// The vertices within `reach` of the point
+std::vector<TopoDS_Vertex> verticesNear(const TopoDS_Shape& shape, const gp_Pnt& point, double reach)
+{
+    std::vector<TopoDS_Vertex> close;
+    TopTools_IndexedMapOfShape map;
+    TopExp::MapShapes(shape, TopAbs_VERTEX, map);
+    for (int i = 1; i <= map.Extent(); ++i) {
+        const TopoDS_Vertex vertex = TopoDS::Vertex(map(i));
+        if (BRep_Tool::Pnt(vertex).Distance(point) <= reach) {
+            close.push_back(vertex);
+        }
+    }
+    return close;
+}
+
+std::set<std::string> mappedNames(const Part::TopoShape& shape)
+{
+    std::set<std::string> names;
+    for (const auto& element : shape.getElementMap()) {
+        names.insert(element.name.toString());
+    }
+    return names;
+}
+
+/// The farthest an edge's end, in space or on one of its faces, lies outside its vertex's
+/// tolerance (negative: every end inside)
+double worstEnd(const TopoDS_Shape& shape)
+{
+    double worst = -1.0;
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    for (int i = 1; i <= facesOf.Extent(); ++i) {
+        const TopoDS_Edge edge = TopoDS::Edge(facesOf.FindKey(i));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        std::vector<BRepAdaptor_Curve> curves {BRepAdaptor_Curve(edge)};
+        for (const auto& face : facesOf(i)) {
+            curves.emplace_back(edge, TopoDS::Face(face));
+        }
+        for (const auto& curve : curves) {
+            worst = std::max(
+                worst,
+                curve.Value(curve.FirstParameter()).Distance(BRep_Tool::Pnt(first))
+                    - BRep_Tool::Tolerance(first)
+            );
+            worst = std::max(
+                worst,
+                curve.Value(curve.LastParameter()).Distance(BRep_Tool::Pnt(last))
+                    - BRep_Tool::Tolerance(last)
+            );
+        }
+    }
+    return worst;
+}
+
+double largestEdgeTolerance(const TopoDS_Shape& shape)
+{
+    double largest = 0.0;
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        largest = std::max(largest, BRep_Tool::Tolerance(TopoDS::Edge(it.Current())));
+    }
+    return largest;
+}
+
+/// How far a spot's removal may move the computed volume: the tool's slanted face reaches the
+/// kept corner only within tolerance, and the volume integral, which follows each face's outline
+/// in the face's own parameters, misses that gap (about e * sqrt(2)) times the face's size
+/// (measured: 2.95 e for the box's spot, wherever the box is placed)
+double spotVolumeSlack(double e)
+{
+    return 10 * e;
+}
+
+/// The result's edge between the two points, each within 1e-3
+TopoDS_Edge edgeBetween(const TopoDS_Shape& shape, const gp_Pnt& from, const gp_Pnt& to)
+{
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        const gp_Pnt a = BRep_Tool::Pnt(first);
+        const gp_Pnt b = BRep_Tool::Pnt(last);
+        if ((a.Distance(from) < 1e-3 && b.Distance(to) < 1e-3)
+            || (a.Distance(to) < 1e-3 && b.Distance(from) < 1e-3)) {
+            return edge;
+        }
+    }
+    return {};
+}
+
+bool environmentSetsSpots()
+{
+    return Part::spotFacesMode() != Part::SpotFaceMode::Remove
+        || ([] {
+               SpotSwitch off(false);
+               return Part::spotFacesMode() != Part::SpotFaceMode::Off;
+           })();
+}
+
+}  // namespace
+
+class SpotFacesTest: public ::testing::Test
+{
+protected:
+    static void SetUpTestSuite()
+    {
+        tests::initApplication();
+    }
+
+    void SetUp() override
+    {
+        if (environmentSetsSpots()) {
+            GTEST_SKIP() << "FREECAD_CH_REMOVE_SPOT_FACES is set: the switch can't be tested";
+        }
+    }
+};
+
+TEST_F(SpotFacesTest, theSpotAtTheBoxCornerBecomesTheCornerVertex)
+{
+    // Legs 1e-5 and 2e-5, under 2.5e-5: Onshape has 12 faces and one vertex, at the corner
+    // exactly (RB185). The box is the document's: bit for bit as it was
+    for (double e : {1e-5, 2e-5}) {
+        const TopoDS_Shape base = spotBase();
+        const TopoDS_Shape tool = spotTool(e, e);
+        const std::string before = written(base);
+        Part::TopoShape off;
+        {
+            SpotSwitch sw(false);
+            off = spotBoolean(Part::OpCodes::Fuse, base, tool);
+        }
+        SpotSwitch sw(true);
+        const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, base, tool);
+        EXPECT_EQ(written(base), before) << e;
+        EXPECT_EQ(countOf(off.getShape(), TopAbs_FACE), 13) << e;
+        EXPECT_EQ(tinyFaces(off.getShape()), 1) << e;
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_FACE), 12) << e;
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_EDGE), 28) << e;
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_VERTEX), 18) << e;
+        EXPECT_EQ(tinyFaces(on.getShape()), 0) << e;
+        EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid()) << e;
+        const auto corner = verticesNear(on.getShape(), gp_Pnt(10, 10, 10), 1e-3);
+        ASSERT_EQ(corner.size(), 1U) << e;
+        EXPECT_EQ(BRep_Tool::Pnt(corner[0]).Distance(gp_Pnt(10, 10, 10)), 0.0) << e;
+        // A new vertex at the box's corner, whose tolerance reaches the ends the spot's edges
+        // left (the box's own edges there are lengthened to it); the box keeps its own corner,
+        // and no edge's tolerance grows
+        EXPECT_GE(BRep_Tool::Tolerance(corner[0]), e) << e;
+        EXPECT_LE(
+            BRep_Tool::Tolerance(corner[0]),
+            Part::spotFaceSize * std::numbers::sqrt2 * 1.01
+        ) << e;
+        const auto own = verticesNear(base, gp_Pnt(10, 10, 10), 1e-3);
+        ASSERT_EQ(own.size(), 1U) << e;
+        EXPECT_FALSE(own[0].IsSame(corner[0])) << e;
+        EXPECT_LE(BRep_Tool::Tolerance(own[0]), 1e-7) << e;
+        EXPECT_LE(worstEnd(on.getShape()), 0.0) << e;
+        EXPECT_LE(largestEdgeTolerance(on.getShape()), largestEdgeTolerance(off.getShape())) << e;
+    }
+}
+
+TEST_F(SpotFacesTest, theVolumeMovesOnlyByTheGap)
+{
+    for (double e : {1e-5, 2e-5}) {
+        double off = 0.0;
+        {
+            SpotSwitch sw(false);
+            off = Part::MassProperties::volume(
+                spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e)).getShape()
+            );
+        }
+        SpotSwitch sw(true);
+        const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+        ASSERT_EQ(countOf(on.getShape(), TopAbs_FACE), 12) << e;
+        EXPECT_NEAR(Part::MassProperties::volume(on.getShape()), off, spotVolumeSlack(e)) << e;
+    }
+}
+
+TEST_F(SpotFacesTest, aSpotPastOnshapesSizeStaysBitForBit)
+{
+    // Legs 3e-5: Onshape keeps the triangle (RB185); so does a 1e-3 one
+    for (double e : {3e-5, 1e-3}) {
+        const TopoDS_Shape base = spotBase();
+        const TopoDS_Shape tool = spotTool(e, e);
+        std::string off;
+        {
+            SpotSwitch sw(false);
+            off = written(spotBoolean(Part::OpCodes::Fuse, base, tool).getShape());
+        }
+        SpotSwitch sw(true);
+        const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, base, tool);
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_FACE), 13) << e;
+        EXPECT_EQ(written(on.getShape()), off) << e;
+    }
+}
+
+TEST_F(SpotFacesTest, aThreeFourFiveSpotGoes)
+{
+    // Legs 2e-5 and 1.5e-5, the third edge 2.5e-5: under the legs' and the third edge's bounds
+    SpotSwitch sw(true);
+    const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(2e-5, 1.5e-5));
+    EXPECT_EQ(countOf(on.getShape(), TopAbs_FACE), 12);
+    EXPECT_EQ(tinyFaces(on.getShape()), 0);
+    EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid());
+    EXPECT_EQ(verticesNear(on.getShape(), gp_Pnt(10, 10, 10), 1e-3).size(), 1U);
+}
+
+TEST_F(SpotFacesTest, aPlacedSpotGoesToThePlacedCorner)
+{
+    gp_Trsf place;
+    place.SetRotation(gp_Ax1(gp_Pnt(3, -2, 1), gp_Dir(1, 2, 3)), 0.7);
+    place.SetTranslationPart(gp_Vec(5, -7, 11));
+    SpotSwitch sw(true);
+    const Part::TopoShape on
+        = spotBoolean(Part::OpCodes::Fuse, spotBase(place), spotTool(1e-5, 1e-5, 10, place));
+    EXPECT_EQ(countOf(on.getShape(), TopAbs_FACE), 12);
+    EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid());
+    const gp_Pnt corner = gp_Pnt(10, 10, 10).Transformed(place);
+    const auto close = verticesNear(on.getShape(), corner, 1e-3);
+    ASSERT_EQ(close.size(), 1U);
+    EXPECT_LT(BRep_Tool::Pnt(close[0]).Distance(corner), 1e-12);
+}
+
+TEST_F(SpotFacesTest, aRemovalThatFailsTheCheckIsPutBackBitForBit)
+{
+    // OCCT's own fuse, outside makeElementBoolean; the check stood in for says no
+    BRepAlgoAPI_Fuse fuse(spotBase(), spotTool(1e-5, 1e-5));
+    ASSERT_TRUE(fuse.IsDone());
+    const TopoDS_Shape result = fuse.Shape();
+    const std::string before = written(result);
+    int faces = 0;
+    const Part::SpotFaces spots = Part::removeSpotFaces(
+        result,
+        {Part::TopoShape(fuse.Shape1()), Part::TopoShape(fuse.Shape2())},
+        false,
+        [&faces](const TopoDS_Shape& touched) {
+            faces += countOf(touched, TopAbs_FACE);
+            return false;
+        }
+    );
+    EXPECT_TRUE(spots.undone);
+    EXPECT_EQ(spots.removed, 0);
+    EXPECT_GE(faces, 3);
+    EXPECT_EQ(written(result), before);
+
+    // and the same result, checked for real, loses its spot
+    const Part::SpotFaces kept = Part::removeSpotFaces(
+        result,
+        {Part::TopoShape(fuse.Shape1()), Part::TopoShape(fuse.Shape2())}
+    );
+    // the box's corner, an input's, is replaced once the result is named
+    EXPECT_EQ(kept.removed, 1);
+    ASSERT_EQ(kept.corners.size(), 1U);
+    const TopoDS_Shape done = Part::withSpotCorners(result, kept);
+    EXPECT_EQ(countOf(done, TopAbs_FACE), 12);
+    EXPECT_TRUE(BRepCheck_Analyzer(done).IsValid());
+    EXPECT_LE(worstEnd(done), 0.0);
+}
+
+TEST_F(SpotFacesTest, logOnlyChangesNothing)
+{
+    BRepAlgoAPI_Fuse fuse(spotBase(), spotTool(1e-5, 1e-5));
+    const TopoDS_Shape result = fuse.Shape();
+    const std::string before = written(result);
+    const Part::SpotFaces spots = Part::removeSpotFaces(
+        result,
+        {Part::TopoShape(fuse.Shape1()), Part::TopoShape(fuse.Shape2())},
+        true
+    );
+    EXPECT_EQ(spots.removed, 0);
+    EXPECT_EQ(spots.kept, 1);
+    EXPECT_EQ(written(result), before);
+}
+
+TEST_F(SpotFacesTest, everyElementThatStaysKeepsItsName)
+{
+    const TopoDS_Shape base = spotBase();
+    const TopoDS_Shape tool = spotTool(1e-5, 1e-5);
+    std::set<std::string> off;
+    {
+        SpotSwitch sw(false);
+        off = mappedNames(spotBoolean(Part::OpCodes::Fuse, base, tool));
+    }
+    SpotSwitch sw(true);
+    const std::set<std::string> on = mappedNames(spotBoolean(Part::OpCodes::Fuse, base, tool));
+    ASSERT_FALSE(on.empty());
+    std::vector<std::string> lost;
+    std::set_difference(off.begin(), off.end(), on.begin(), on.end(), std::back_inserter(lost));
+    std::vector<std::string> gained;
+    std::set_difference(on.begin(), on.end(), off.begin(), off.end(), std::back_inserter(gained));
+    const auto joined = [](const std::vector<std::string>& names) {
+        std::string text;
+        for (const auto& name : names) {
+            text += name + " ";
+        }
+        return text;
+    };
+    // The face, its three edges and its two new vertices go (6). So do the names of the two box
+    // edges split at the spot, which told each long piece from the short one (2): the piece is
+    // the whole edge now and is named so (2 gained, both edges). The corner keeps its name
+    EXPECT_EQ(gained.size(), 2U) << joined(gained);
+    for (const auto& name : gained) {
+        EXPECT_EQ(name.rfind("Edge", 0), 0U) << name;
+    }
+    EXPECT_EQ(lost.size(), 8U) << joined(lost);
+}
+
+TEST_F(SpotFacesTest, aCutOrACommonKeepsItsSpot)
+{
+    // The same triangle as a cut's pillar top (the tool from z 5 down into the box) and as a
+    // common's: fuse only, until a row of Onshape's says what a cut does
+    const TopoDS_Shape base = spotBase();
+    const TopoDS_Shape tool = spotTool(1e-5, 1e-5, 5);
+    for (const char* op : {Part::OpCodes::Cut, Part::OpCodes::Common}) {
+        std::string off;
+        {
+            SpotSwitch sw(false);
+            off = written(spotBoolean(op, base, tool).getShape());
+        }
+        SpotSwitch sw(true);
+        EXPECT_EQ(written(spotBoolean(op, base, tool).getShape()), off) << op;
+    }
+}
+
+TEST_F(SpotFacesTest, aSquareSpotStays)
+{
+    // The tool's notch a square e x e: four edges, two old vertices (the box's corner and the
+    // tool's notch corner)
+    const double e = 1e-5;
+    BRepBuilderAPI_MakePolygon polygon;
+    for (const gp_Pnt& point :
+         {gp_Pnt(-1, -1, 10),
+          gp_Pnt(11, -1, 10),
+          gp_Pnt(11, 10 - e, 10),
+          gp_Pnt(10 - e, 10 - e, 10),
+          gp_Pnt(10 - e, 11, 10),
+          gp_Pnt(-1, 11, 10)}) {
+        polygon.Add(point);
+    }
+    polygon.Close();
+    const TopoDS_Shape tool
+        = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(0, 0, 5))
+              .Shape();
+    std::string off;
+    {
+        SpotSwitch sw(false);
+        off = written(spotBoolean(Part::OpCodes::Fuse, spotBase(), tool).getShape());
+    }
+    SpotSwitch sw(true);
+    const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, spotBase(), tool);
+    EXPECT_EQ(tinyFaces(on.getShape()), 1);
+    EXPECT_EQ(written(on.getShape()), off);
+}
+
+TEST_F(SpotFacesTest, twoSpotsAtOneVertexStay)
+{
+    // Two boxes side by side, fused first; a tool with a V notch over their shared top edge's
+    // end leaves a triangle on each top, the two sharing the boxes' corner
+    const double e = 1e-5;
+    Part::TopoShape pair(1L);
+    pair.makeElementBoolean(
+        Part::OpCodes::Fuse,
+        {Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape(), 4L),
+         Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(10, 0, 0), 10, 10, 10).Shape(), 5L)},
+        nullptr,
+        0.0
+    );
+    BRepBuilderAPI_MakePolygon polygon;
+    for (const gp_Pnt& point :
+         {gp_Pnt(-1, -1, 10),
+          gp_Pnt(21, -1, 10),
+          gp_Pnt(21, 11, 10),
+          gp_Pnt(11 + e, 11, 10),
+          gp_Pnt(10, 10 - e, 10),
+          gp_Pnt(9 - e, 11, 10),
+          gp_Pnt(-1, 11, 10)}) {
+        polygon.Add(point);
+    }
+    polygon.Close();
+    const TopoDS_Shape tool
+        = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(0, 0, 5))
+              .Shape();
+    std::string off;
+    {
+        SpotSwitch sw(false);
+        off = written(spotBoolean(Part::OpCodes::Fuse, pair.getShape(), tool).getShape());
+    }
+    SpotSwitch sw(true);
+    const Part::TopoShape on = spotBoolean(Part::OpCodes::Fuse, pair.getShape(), tool);
+    EXPECT_EQ(tinyFaces(on.getShape()), 2);
+    EXPECT_EQ(written(on.getShape()), off);
+}
+
+TEST_F(SpotFacesTest, theMergedCornerTakesTheNextBooleans)
+{
+    // A block over the merged corner, fused, cut and common, and a box fused at the far end of a
+    // lengthened edge: each as from the result that kept its spot
+    const double e = 2e-5;
+    const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(9, 9, 0), 3, 3, 12).Shape();
+    const TopoDS_Shape far = BRepPrimAPI_MakeBox(gp_Pnt(-1, 9, 9), 2, 2, 2).Shape();
+    Part::TopoShape plain;
+    {
+        SpotSwitch sw(false);
+        plain = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+    }
+    SpotSwitch sw(true);
+    const Part::TopoShape merged = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+    ASSERT_EQ(countOf(merged.getShape(), TopAbs_FACE), 12);
+    const std::vector<std::pair<const char*, TopoDS_Shape>> next {
+        {Part::OpCodes::Fuse, block},
+        {Part::OpCodes::Cut, block},
+        {Part::OpCodes::Common, block},
+        {Part::OpCodes::Fuse, far},
+    };
+    for (const auto& [op, tool] : next) {
+        const Part::TopoShape after = spotBoolean(op, merged.getShape(), tool);
+        const Part::TopoShape expected = spotBoolean(op, plain.getShape(), tool);
+        EXPECT_TRUE(BRepCheck_Analyzer(after.getShape()).IsValid()) << op;
+        EXPECT_EQ(countOf(after.getShape(), TopAbs_SOLID), 1) << op;
+        EXPECT_NEAR(
+            Part::MassProperties::volume(after.getShape()),
+            Part::MassProperties::volume(expected.getShape()),
+            spotVolumeSlack(e)
+        ) << op;
+    }
+}
+
+TEST_F(SpotFacesTest, theBoxEdgeAtTheMergedCornerRounds)
+{
+    // The box's vertical edge up to the merged corner, rounded 0.5: as from the result that kept
+    // its spot
+    const double e = 2e-5;
+    auto rounded = [&](bool on) {
+        SpotSwitch sw(on);
+        const Part::TopoShape fused = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+        const TopoDS_Edge edge
+            = edgeBetween(fused.getShape(), gp_Pnt(10, 10, 0), gp_Pnt(10, 10, 10));
+        EXPECT_FALSE(edge.IsNull()) << on;
+        Part::TopoShape round(4L);
+        round.makeElementFillet(fused, {Part::TopoShape(edge)}, 0.5, 0.5);
+        return round.getShape();
+    };
+    const TopoDS_Shape off = rounded(false);
+    const TopoDS_Shape on = rounded(true);
+    ASSERT_FALSE(on.IsNull());
+    EXPECT_TRUE(BRepCheck_Analyzer(off).IsValid());
+    EXPECT_TRUE(BRepCheck_Analyzer(on).IsValid());
+    EXPECT_NEAR(
+        Part::MassProperties::volume(on),
+        Part::MassProperties::volume(off),
+        spotVolumeSlack(e)
+    );
+}
+
+TEST_F(SpotFacesTest, aPadUpToAPlaneWithItsCornerOnTheConeLeavesNoSpot)
+{
+    // The cause (the skeptic's): a cone frustum, radius 10 at z 0 and 5 at z 10; a pad whose end
+    // face lies in the plane y = 3, its profile corner exactly on the hyperbola where that plane
+    // meets the cone: at z 4 the cone's radius is 8, so x = sqrt(55). Exact geometry has no
+    // triangle there
+    const double x0 = std::sqrt(55.0);
+    const TopoDS_Shape cone = BRepPrimAPI_MakeCone(10, 5, 10).Shape();
+    BRepBuilderAPI_MakePolygon polygon(
+        gp_Pnt(x0, 3, 4),
+        gp_Pnt(x0 + 3, 3, 4),
+        gp_Pnt(x0 + 3, 3, 7),
+        gp_Pnt(x0, 3, 7),
+        true
+    );
+    const TopoDS_Shape pad
+        = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(polygon.Wire()).Face(), gp_Vec(0, -8, 0))
+              .Shape();
+    SpotSwitch sw(true);
+    const Part::TopoShape fused = spotBoolean(Part::OpCodes::Fuse, cone, pad);
+    EXPECT_TRUE(BRepCheck_Analyzer(fused.getShape()).IsValid());
+    EXPECT_EQ(countOf(fused.getShape(), TopAbs_SOLID), 1);
+    EXPECT_EQ(tinyFaces(fused.getShape()), 0);
 }
