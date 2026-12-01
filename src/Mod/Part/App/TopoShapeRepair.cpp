@@ -4683,7 +4683,9 @@ TopoDS_Edge copiedEdge(const TopoDS_Edge& edge)
     const TopoDS_Edge forward = TopoDS::Edge(edge.Oriented(TopAbs_FORWARD));
     TopoDS_Edge copy = TopoDS::Edge(forward.EmptyCopied());
     BRep_Builder builder;
-    for (TopoDS_Iterator it(forward, false, false); it.More(); it.Next()) {
+    // The vertices as placed by the edge's location: Add stores them relative to the copy's
+    // location, the edge's, so they come back the same (IsSame) through the copy
+    for (TopoDS_Iterator it(forward, false, true); it.More(); it.Next()) {
         builder.Add(copy, it.Value());
     }
     return copy;
