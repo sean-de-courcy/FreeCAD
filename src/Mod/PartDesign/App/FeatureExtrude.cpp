@@ -2344,12 +2344,14 @@ struct SectorRung
 /// (2, 45), (2, 135), then (4, 0), (4, 45), (3, 0), (3, 60) (ops#1208); "off", never; "refuse", the ladder with nothing accepted; "n:phi,n:phi..."
 /// those rungs in that order. ops#1168: "drop" (with the others too, "drop,refuse"): a Pocket's one
 /// cut is replaced by its base before the retry's trigger, the state of a cut OCCT dropped, on a
-/// model it cuts right
+/// model it cuts right. ops#1243: "exact" (with the others too), a Pocket's ladder without its fuzzy
+/// rungs
 struct SectorLadder
 {
     bool off = false;
     bool refuse = false;
     bool drop = false;
+    bool exact = false;
     // ops#1208: four more rungs, tried only where the first four fail (a feature Invalid without
     // them). A pattern's copies fuse into faces the seed's own sectors changed (the slab's top face
     // both columns stand on), and three-instance copies failed every (2, *) rung but kept (3, 60)
@@ -2389,8 +2391,12 @@ SectorLadder sectorLadder()
     while (start < value.size()) {
         const std::size_t end = std::min(value.find(',', start), value.size());
         const std::string item = value.substr(start, end - start);
-        if (item == "off" || item == "refuse" || item == "drop") {
-            (item == "off" ? ladder.off : item == "refuse" ? ladder.refuse : ladder.drop) = true;
+        if (item == "off" || item == "refuse" || item == "drop" || item == "exact") {
+            (item == "off"          ? ladder.off
+                 : item == "refuse" ? ladder.refuse
+                 : item == "drop"   ? ladder.drop
+                                    : ladder.exact)
+                = true;
             start = end + 1;
             continue;
         }
@@ -4028,8 +4034,21 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     ? std::nullopt
                     : plainCylinderTool(prism.getShape(), startSketch.getShape());
                 if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {
+                    // ops#1243: then the same rungs with a fuzzy value of 2e-4 of the radius (the
+                    // feature's own where larger). OCCT's intersection curve of the tool's wall with
+                    // a surface tangent to it along a circle (a bore's elbow) can stop short of the
+                    // branch point by a host- and seam-dependent amount (3.6e-4 on a radius of 5,
+                    // macOS); the sector's wall piece is then not split off and every exact rung
+                    // removes nothing. The fuzzy value bridges that gap; tried last, so that a rung
+                    // kept today is kept as it is
+                    const double exact = FuzzyTolerance.getValue();
+                    const double bridging = std::max(exact, 2e-4 * cylinder->radius);
+                    const std::size_t passes = bridging > exact && !ladder.exact ? 2 : 1;
+                    const std::size_t count = ladder.rungs.size();
                     std::size_t kept = 0;
-                    for (std::size_t i = 0; i < ladder.rungs.size() && kept == 0; ++i) {
+                    for (std::size_t k = 0; k < passes * count && kept == 0; ++k) {
+                        const std::size_t i = k % count;
+                        const double fuzzy = k < count ? exact : bridging;
                         // The retry shares the feature's time limit
                         ResultCheck::stopIfPastTheLimit("The cut in sectors");
                         try {
@@ -4044,7 +4063,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                 getBooleanMaker(),
                                 shapes,
                                 nullptr,
-                                FuzzyTolerance.getValue(),
+                                fuzzy,
                                 Part::ElementMapPolicy::Propagate,
                                 booleanInputCheck(),
                                 &valid
@@ -4061,13 +4080,13 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                 )) {
                                 result = again;
                                 booleanInputsValid = valid;
-                                kept = i + 1;
+                                kept = k + 1;
                             }
                             else {
                                 Base::Console().log(
                                     "%s: cut in sectors, rung %d refused by %s (ops#1168)\n",
                                     getFullName().c_str(),
-                                    static_cast<int>(i + 1),
+                                    static_cast<int>(k + 1),
                                     refused
                                 );
                             }
@@ -4091,7 +4110,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                         ));
                     }
                     keptRung = true;
-                    // Counted by Tier F: none on a cut that builds without it
+                    // Counted by Tier F: none on a cut that builds without it. Rungs past the
+                    // ladder's length are its fuzzy ones (ops#1243)
                     Base::Console().log(
                         "%s: cut in sectors, rung %d kept (ops#1168)\n",
                         getFullName().c_str(),

@@ -769,6 +769,15 @@ class TestPocketSectorRetry(unittest.TestCase):
         ),
     )
 
+    # model T's Pocket (the tool r 5 on x = 5, Length 10): its volume by quadrature from the primitives
+    # (ops#1243; OCCT gives the base 24116.731565, 2e-4 under its exact value). OCCT's intersection curve
+    # of the tool's wall with an elbow tangent to it can stop up to ~4e-4 short of its branch point, a
+    # gap within the edge's tolerance: the body is right, but the volume integrated over a face with that
+    # open 2D wire is off by up to ~0.03 (macOS: +0.016 on the plain Pocket at seam 0, +0.031 on a fuzzy
+    # rung). A sector lost is 1.5 and more, and the material grid checks the body itself
+    EXACT = 24066.676307
+    VOLUME_DELTA = 0.05
+
     def testSmallRightCutsInALargeBlockAreKept(self):
         """Review r1 L1 and fix review G1: a block 4000 x 4000 x 2500 whose face lies on x = 5, and
         a Pocket r 1, Length 10, into solid material, into a bore r 0.98 along the tool (a widening:
@@ -795,22 +804,25 @@ class TestPocketSectorRetry(unittest.TestCase):
 
     def testAnUnforcedDroppedCutFailsLoudly(self):
         """Test 1: model T moved and turned, the tool's seam at 45 or 90 degrees: OCCT's one cut
-        removes nothing, and no rung of the ladder gives a right result (measured: every rung
-        and 14 others are refused). The feature fails with the new text (before ops#1168: valid,
-        with the false "do not intersect" note and the base unchanged)."""
+        removes nothing. On Windows no exact rung gives a right result (measured: every rung and
+        14 others are refused); on macOS an exact rung is kept, and a fuzzy rung (ops#1243) may be
+        on either. So the feature either fails with the new text (before ops#1168: valid, with the
+        false "do not intersect" note and the base unchanged) or is right by the primitives."""
         for seam in (45.0, 90.0):
             FreeCAD.closeDocument(self.doc.Name)
             self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
             base, f = self.pocket(placement=self.MOVED, seam=seam)
-            self.assertFalse(f.isValid(), seam)
-            self.assertIn("left material inside the tool", f.getStatusString())
+            with self.subTest(seam=seam):
+                if f.isValid():
+                    self.assertCutByThePrimitives(base, f, self.EXACT, self.MOVED)
+                else:
+                    self.assertIn("left material inside the tool", f.getStatusString())
 
     def testDroppedCutIsCutInSectors(self):
         """Test 2: with the one cut dropped, a rung is kept: the plain Pocket's body, no note.
         Model T as built and with the seam turned 90 degrees, and model T moved and turned with
         the seam at 180 degrees (where its one cut is right)."""
         base, plain = self.pocket()
-        volume = plain.Shape.Volume
         faces = len(plain.Shape.Faces)
         for placement, seam in ((None, 0.0), (None, 90.0), (self.MOVED, 180.0)):
             FreeCAD.closeDocument(self.doc.Name)
@@ -820,9 +832,7 @@ class TestPocketSectorRetry(unittest.TestCase):
             self.assertNoNote(f)
             self.assertEqual(len(f.Shape.Solids), 1)
             self.assertTrue(f.Shape.isValid())
-            self.assertAlmostEqual(
-                f.Shape.Volume, volume, delta=1e-6 * 250 * math.pi + 1e-9 * volume
-            )
+            self.assertAlmostEqual(f.Shape.Volume, self.EXACT, delta=self.VOLUME_DELTA)
             # the material by the primitives: none inside the tool, the block's elsewhere
             for x in (-4.5, -2.0, 0.0, 2.0, 4.5):
                 for y in (1.0, 3.0, 5.0, 7.0, 9.0):
@@ -837,13 +847,13 @@ class TestPocketSectorRetry(unittest.TestCase):
             self.assertAlmostEqual(len(f.Shape.Faces), faces, delta=2)
 
     def assertCutByThePrimitives(self, base, f, volume, placement=None):
-        """One valid solid, the plain Pocket's volume, and the material by the primitives: none
-        inside the tool, the block's elsewhere."""
+        """One valid solid, the Pocket's exact volume (see EXACT), and the material by the
+        primitives: none inside the tool, the block's elsewhere."""
         self.assertTrue(f.isValid(), f.getStatusString())
         self.assertNoNote(f)
         self.assertEqual(len(f.Shape.Solids), 1)
         self.assertTrue(f.Shape.isValid())
-        self.assertAlmostEqual(f.Shape.Volume, volume, delta=1e-6 * 250 * math.pi + 1e-9 * volume)
+        self.assertAlmostEqual(f.Shape.Volume, volume, delta=self.VOLUME_DELTA)
         for x in (-4.5, -2.0, 0.0, 2.0, 4.5):
             for y in (1.0, 3.0, 5.0, 7.0, 9.0):
                 for z in (-4.0, -1.0, 0.0, 1.0, 4.0):
@@ -862,19 +872,19 @@ class TestPocketSectorRetry(unittest.TestCase):
         rung removes the right material, but OCCT's solid classifier reads a sample point of the
         result on the wrong side, and check c refused every rung, so the feature failed ("left
         material inside the tool"; T Connector #26 the same). A point the classifier puts on the
-        wrong side is read again by the parity of three lines: the first rung is kept."""
-        base, plain = self.pocket()
-        volume = plain.Shape.Volume
+        wrong side is read again by the parity of three lines: the first rung is kept (on macOS,
+        at 5, 50 and 110, the first fuzzy rung: ops#1243)."""
         for seam in self.SEAMS:
             FreeCAD.closeDocument(self.doc.Name)
             self.doc = FreeCAD.newDocument("TestPocketSectorRetry")
             base, f = self.pocket("drop", seam=seam)
-            self.assertCutByThePrimitives(base, f, volume)
+            with self.subTest(seam=seam):
+                self.assertCutByThePrimitives(base, f, self.EXACT)
 
     def testAnUnforcedMisreadAtFifteenTimesTheSize(self):
         """ops#1193, review r1: model T built 15 times as large (the tool r 75, Length 150 on
         x = 75), the seam at 275 degrees, no switch: OCCT's one cut removes nothing, the retry's
-        first rung is right, and before the second reading check c refused it on a misread point
+        first rung is right (on macOS the first fuzzy rung, ops#1243), and before the second reading check c refused it on a misread point
         (the feature failed, "left material inside the tool"). Now the rung is kept: one valid
         solid, the material by the primitives. The volume is not compared: at this size the
         revolved faces' volume integration differs from Python's cut by about 2 %."""
@@ -898,10 +908,18 @@ class TestPocketSectorRetry(unittest.TestCase):
         """ops#1193: model T with the seam at 75 degrees, the one cut dropped and the ladder
         (2, 90) alone: that rung is one valid solid that removes about a seventh of the material
         (a sector's cut lost): many points are wrong on both readings, so it is refused and the
-        feature fails."""
-        base, f = self.pocket("drop,2:90", seam=75.0)
+        feature fails. Exact rungs only ("exact"): the fuzzy one cuts it right (below)."""
+        base, f = self.pocket("drop,exact,2:90", seam=75.0)
         self.assertFalse(f.isValid())
         self.assertIn("left material inside the tool", f.getStatusString())
+
+    def testAFuzzyRungIsKeptWhereTheExactOnesFail(self):
+        """ops#1243: the same dropped cut and ladder (2, 90) alone: after the exact rung is refused,
+        the same rung with a fuzzy value of 2e-4 of the radius is kept, right by the primitives
+        (on macOS the fuzzy rungs keep the dropped cut at seams 5, 50, 110 and model T x15 at 275,
+        where every exact rung removes nothing)."""
+        base, f = self.pocket("drop,2:90", seam=75.0)
+        self.assertCutByThePrimitives(base, f, self.EXACT)
 
     def testTrueMissesStayAsTheyAre(self):
         """Test 3: cuts that remove nothing: in the arm bore (r 3, r 4 the bore itself): the note,
