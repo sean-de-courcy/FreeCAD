@@ -934,33 +934,10 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
                 ++report.declined;
                 report.reason = std::string("a join that failed in OCCT: ") + failure.GetMessageString();
             }
-            const int n = static_cast<int>(group.order.size());
-            if (failedAt < 0) {
-                continue;
-            }
-            if (group.ring) {
-                // Opened at the failing joint, with the piece before it left out: the two pieces on either side of a
-                // joint that isn't joined must not share a surface, or the refine merges across it (review r1, T2)
-                Group open;
-                const int from = (failedAt + 1) % n;
-                const int count = n - 1;
-                for (int k = 0; k < count; ++k) {
-                    open.order.push_back(group.order[(from + k) % n]);
-                    open.entries.push_back(group.entries[(from + k) % n]);
-                }
-                queue.push_back(open);
-            }
-            else {
-                Group front;
-                Group back;
-                for (int k = 0; k < n; ++k) {
-                    Group& part = k <= failedAt ? front : back;
-                    part.order.push_back(group.order[k]);
-                    part.entries.push_back(group.entries[k]);
-                }
-                queue.push_back(front);
-                queue.push_back(back);
-            }
+            // A group is joined whole or not at all: a part-joined loop maps two old pieces onto one merged face, and a
+            // reference to the loop then names that face twice and moves (review r2, T6). The pieces stay as OCCT made
+            // them, as on integration
+            (void)failedAt;
         }
         if (joined.empty()) {
             return report;
