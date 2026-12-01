@@ -11549,7 +11549,7 @@ TopoShape& TopoShape::makeElementChamfer(
                     Base::CADKernelError,
                     "The chamfer's width at the narrowest angle is built only where every picked "
                     "edge is a closed edge of its own, between a plane and a cylinder or a "
-                    "cylinder and a cone"
+                    "cylinder and a cone or a free-form face"
                 );
             }
             logNarrowestException(
@@ -11592,8 +11592,8 @@ TopoShape& TopoShape::makeElementChamfer(
                                     ? "at the widest angle"
                                     : "at a reference point")
                             << " is built only where every picked edge is a closed edge of its "
-                               "own, between a plane and a cylinder or a cylinder and a cone: "
-                               "choose Narrowest angle"
+                               "own, between a plane and a cylinder or a cylinder and a cone "
+                               "or a free-form face: choose Narrowest angle"
                     );
                 }
             }
