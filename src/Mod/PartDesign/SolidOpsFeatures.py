@@ -1015,15 +1015,32 @@ def _leg_end_plan(group, infos, t1, t2):
             continue  # a lone bend: no tube's wall to meet at a mitre (TestThickenPipe's lone bends build)
         for centre, direction, tube in ends:
             if tube is not None:
-                # the sheet's free edges on the tube (a seam is no free edge)
+                # the sheet's free edges on the tube (a seam is no free edge); its end is those lying in one plane
+                # normal to the tube (a channel's or a slotted tube's free side lines run from the bend: not its
+                # end, review pr1223otw-r1 R1)
                 free = [e for e in sheet_free if any(e.isSame(x) for x in tube.Edges)]
                 if not free:
                     continue  # the tube runs on into the sheet: no free end here
-                points = [p for e in free for p in e.discretize(16)]
-                along = [(p - centre).dot(direction) for p in points]
-                length, far = min(along), max(along)
+                tol = 1e-7 * max(1.0, r)
+                rims = []
+                for e in free:
+                    pts = e.discretize(16)
+                    al = [(p - centre).dot(direction) for p in pts]
+                    if max(al) - min(al) <= tol and min(al) > tol:
+                        rims.append((e, pts, min(al)))
+                if rims:
+                    length = min(a for _, _, a in rims)
+                    end = [(e, pts) for e, pts, a in rims if a - length <= tol]
+                    points = [p for _, pts in end for p in pts]
+                    far = max(a for _, _, a in rims)
+                    whole = abs(sum(e.Length for e, _ in end) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r)
+                else:
+                    # no end in one plane (a slanted end): judged at its farthest point; a lip there is refused
+                    points = [p for e in free for p in e.discretize(16)]
+                    length = far = max((p - centre).dot(direction) for p in points)
+                    whole = False
             else:
-                length, far, points = 0.0, 0.0, []
+                length, far, points, whole = 0.0, 0.0, [], False
             if angle >= 180.0 - 1e-9:
                 raise SolidOpsError("Thicken failed: a bend of half a turn or more reaches its axis next to a tube's end")
             mitre = d * math.tan(math.radians(angle) / 2.0)
@@ -1042,7 +1059,7 @@ def _leg_end_plan(group, infos, t1, t2):
                 continue
             axis_ok = tube is not None and tube.Surface.__class__.__name__ == "Cylinder" and abs(
                 abs(App.Vector(tube.Surface.Axis).normalize().dot(direction)) - 1.0) <= 1e-9
-            plain = (axis_ok and abs(tube.Surface.Radius - r) <= 1e-7 * max(1.0, r) and far - length <= 1e-7
+            plain = (axis_ok and whole and abs(tube.Surface.Radius - r) <= 1e-7 * max(1.0, r) and far - length <= 1e-7
                      and all(abs(((p - centre) - direction * (p - centre).dot(direction)).Length - r) <= 1e-7
                              for p in points))
             if not plain:

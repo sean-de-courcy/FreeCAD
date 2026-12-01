@@ -1489,8 +1489,9 @@ class TestThickenLegEnd(unittest.TestCase):
         box, end = self.block(angle, leg, major)
         return [f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], end
 
-    def block(self, angle, leg, major=4.0):
-        """The box the bore is cut from, and the leg's end: (point, direction)."""
+    def block(self, angle, leg, major=4.0, half=False):
+        """The box the bore is cut from, and the leg's end: (point, direction). With half, the bore is cut
+        only at y <= 15 (the half below the bend's own plane): a channel."""
         V = App.Vector
         z0 = 10.0  # the oracle's model (work/orc1223r/s.fs): the bend's axis at z 10 for every R
         ap, ad = V(15 + major, 0, z0), V(0, -1, 0)
@@ -1505,6 +1506,8 @@ class TestThickenLegEnd(unittest.TestCase):
                disc(V(15, 15, z0), V(0, 0, 1)).revolve(ap, ad, angle)]
         if leg > 0:
             cut.append(disc(start, direction).extrude(direction * leg))
+        if half:
+            cut = [cut[0].fuse(cut[1:]).common(Part.makeBox(100, 15, 100, V(-30, 0, -30)))]
         box = Part.makeBox(40, 30, 20).cut(cut).removeSplitter()
         return box, (start + direction * leg, direction)
 
@@ -1545,6 +1548,34 @@ class TestThickenLegEnd(unittest.TestCase):
             tool = self.assertBuilds(angle, leg, volume)
             fs, _ = self.bore(angle, 1.0)
             self.assertEqual(self.topology(tool), self.topology(S.thicken_tool(fs, 0.0, 0.75)), (angle, leg))
+
+    def channel(self, angle, leg):
+        """The bore's faces cut by the bend's own plane (y 15, through the bore's centre line), the half at y <= 15
+        kept: a channel. Its free side lines run from the bend to the leg's end. The plane is a plane of symmetry
+        of the bore and its thickening, so the channel's part is exactly half the bore's."""
+        box, end = self.block(angle, leg, half=True)
+        return [f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], end
+
+    def testChannelLegBuilds(self):
+        # review pr1223otw-r1 R1: the leg's length was taken over every free edge of the tube, a channel's side
+        # lines (from the bend, at 0) included, so every channel whose ring reaches its axis was refused
+        for angle, leg in ((45, 1.0), (45, 5.0), (90, 1.0), (90, 5.0), (30, 3.0)):
+            what = "a %g L %g" % (angle, leg)
+            fs, end = self.channel(angle, leg)
+            tool = S.thicken_tool(fs, 0.0, 0.75)
+            full, _ = self.bore(angle, leg)
+            self.assertTrue(tool.isValid(), what)
+            self.assertEqual(len(tool.Solids), 1, what)
+            self.assertAlmostEqual(tool.Volume, S.thicken_tool(full, 0.0, 0.75).Volume / 2.0, delta=1e-4, msg=what)
+            self.assertLess(self.past(tool, end), 1e-6, what)
+
+    def testChannelLegWithALipRefused(self):
+        # a channel's leg short of the other wall's reach: the clip is made only on a whole end circle, so this
+        # refuses (loud) where integration leaves the lip (no row for a channel)
+        fs, _ = self.channel(45, 0.5)
+        with self.assertRaises(S.SolidOpsError) as caught:
+            S.thicken_tool(fs, 0.0, 0.75)
+        self.assertIn("not a plain end", str(caught.exception))
 
     def testLegPastTheMitreHasNoLip(self):
         # nothing past P before the clip either: 8 faces, as Onshape
