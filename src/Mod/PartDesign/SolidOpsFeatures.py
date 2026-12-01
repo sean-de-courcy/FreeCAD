@@ -988,9 +988,9 @@ def _tube_at(group, bend, centre, direction, radius):
 
 def _inner_length(tube, centre, direction, info, r):
     """How far the tube's wall runs from the bend (its end circle at centre, leaving along direction) along its
-    inner line, the generatrix on the bend's axis side: the length of the unbroken stretch of the tube face's
-    section by the plane through the tube's axis and that line, from the bend on. 0 when the wall is open at
-    the bend there; None when the tube has no wall on that line (or the bend's axis meets the tube's)."""
+    inner line, the generatrix on the bend's axis side: the farthest point of the tube face's section by the
+    plane through the tube's axis and that line. None when the tube has no wall on that line (or the bend's
+    axis meets the tube's)."""
     scale = max(1.0, r)
     w = info["foot"] - centre
     w = w - direction * w.dot(direction)
@@ -1013,13 +1013,9 @@ def _inner_length(tube, centre, direction, info, r):
             spans.append(sorted((q - centre).dot(direction) for q in ends))
     if not spans:
         return None
-    reach, grown = 0.0, True
-    while grown:
-        grown = False
-        for a, b in spans:
-            if a <= reach + 1e-6 * scale and b > reach + 1e-9 * scale:
-                reach, grown = b, True
-    return reach
+    # the farthest wall on the line: a window across it is no end (review pr1223otw-r4 T1); a notch into the
+    # end gives its floor
+    return max(b for _, b in spans)
 
 
 def _leg_end_plan(group, infos, t1, t2):

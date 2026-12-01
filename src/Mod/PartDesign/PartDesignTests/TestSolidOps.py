@@ -1489,10 +1489,11 @@ class TestThickenLegEnd(unittest.TestCase):
         box, end = self.block(angle, leg, major)
         return [f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], end
 
-    def block(self, angle, leg, major=4.0, half=False, window=None, slant=None):
+    def block(self, angle, leg, major=4.0, half=False, window=None, slant=None, across=False):
         """The box the bore is cut from, and the leg's end: (point, direction). With half, the bore is cut
         only at y <= 15 (the half below the bend's own plane): a channel. With window (a, b), a hole 2 wide
-        through the leg's wall on its +y side, a to b from the bend. With slant s, the leg ends on a plane
+        through the leg's wall on its +y side, a to b from the bend (with across, on the side toward the bend's
+        axis, across the leg's inner line). With slant s, the leg ends on a plane
         through its end point tilted toward the bend's axis by s: its inner line (the wall on the axis side,
         where the walls meet at the mitre) shorter by 4 s, its outer line longer by 4 s."""
         V = App.Vector
@@ -1524,6 +1525,11 @@ class TestThickenLegEnd(unittest.TestCase):
         if window is not None:
             a, b = window
             side = V(0, 1, 0)
+            if across:
+                side = V(15 + major, 15, z0) - start
+                side = side - direction * side.dot(direction)
+                side.normalize()
+                inner = direction.cross(side)
             m = App.Matrix(inner.x, side.x, direction.x, 0, inner.y, side.y, direction.y, 0,
                            inner.z, side.z, direction.z, 0)
             hole = Part.makeBox(2.0, 4.0, b - a).transformGeometry(m)
@@ -1612,6 +1618,17 @@ class TestThickenLegEnd(unittest.TestCase):
             self.assertTrue(tool.isValid(), what)
             self.assertEqual(len(tool.Solids), 1, what)
             self.assertAlmostEqual(tool.Volume, volume, delta=1e-4, msg=what)
+            self.assertLess(self.past(tool, end), 1e-6, what)
+
+    def testWindowAcrossTheInnerLineBuilds(self):
+        # review pr1223otw-r4 T1: a window across the leg's inner line (the wall on the bend's axis side) is no end:
+        # the length is the farthest wall on that line; it builds with nothing past the leg's end
+        for angle, leg, window in ((45, 1.0, (0.1, 0.25)), (45, 1.0, (0.35, 0.45)), (90, 2.0, (0.1, 0.25))):
+            what = "a %g L %g window %s" % (angle, leg, window)
+            box, end = self.block(angle, leg, window=window, across=True)
+            tool = S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+            self.assertTrue(tool.isValid(), what)
+            self.assertEqual(len(tool.Solids), 1, what)
             self.assertLess(self.past(tool, end), 1e-6, what)
 
     def testSlantedEndIsJudgedOnItsInnerLine(self):
