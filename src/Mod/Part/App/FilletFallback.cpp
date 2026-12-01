@@ -1202,6 +1202,9 @@ struct TrimPlane
 {
     gp_Pnt point;
     gp_Dir normal;
+    /// ops#1239: a pinch-folded free end's, whose merged vertex lies off the plane within its
+    /// own tolerance; only such a cap merges faces whose vertices are off it within theirs
+    bool offPlaneVertex = false;
 };
 
 /** A convex polyhedron, the intersection of the half-spaces the planes keep: its vertices, and
@@ -5450,6 +5453,129 @@ void foldAtRimTouch(const Context& ctx,
     faces = {data.faces[0], data.faces[1]};
 }
 
+/** ops#1239 (a fuse's corner spot merged into the box's corner, ops#1223 E1; Onshape RB217-RB219):
+ * one of the selected edge's own faces passes the vertex twice (5 edges, 4 faces: the overhang
+ * face under a lid whose slanted side runs through the box's corner). The face's passage that holds
+ * the selected edge, with the edge's other face and the face beyond the passage's other edge, is
+ * the corner the round ends in, as where the spot is kept (3 edges and 3 faces there, the end face
+ * the slanted side's plane): the face's other passage, its two edges and the face reached only
+ * through them are left out. Taken only when exactly that leaves 3 edges and 3 faces, the other
+ * own face passing the vertex once; anything else stays refused.
+ *
+ * @return Whether it folded: the end plane is then the end face's own plane (classify())
+ */
+bool foldPinchedOwnFace(const Context& ctx,
+                        const EdgeData& data,
+                        const TopoDS_Vertex& vertex,
+                        std::vector<TopoDS_Shape>& edges,
+                        std::vector<TopoDS_Shape>& faces)
+{
+    if (edges.size() != 5 || faces.size() != 4) {
+        return false;
+    }
+    auto atVertex = [&](const TopoDS_Face& face) {
+        std::vector<TopoDS_Edge> found;
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            const bool has = first.IsSame(vertex) || last.IsSame(vertex);
+            const bool known = std::any_of(found.begin(), found.end(), [&](const TopoDS_Edge& e) {
+                return e.IsSame(edge);
+            });
+            if (has && !known) {
+                found.push_back(edge);
+            }
+        }
+        return found;
+    };
+    int pinched = -1;
+    for (int k = 0; k < 2; ++k) {
+        const std::size_t count = atVertex(data.faces[k]).size();
+        if (count == 4) {
+            if (pinched != -1) {
+                return false;
+            }
+            pinched = k;
+        }
+        else if (count != 2) {
+            return false;
+        }
+    }
+    if (pinched == -1) {
+        return false;
+    }
+    const TopoDS_Face& own = data.faces[pinched];
+    const TopoDS_Face& other = data.faces[1 - pinched];
+    // The pinched face's edge next to the selected one at the vertex, in its wire's order
+    TopoDS_Edge partner;
+    for (TopExp_Explorer wx(own, TopAbs_WIRE); wx.More(); wx.Next()) {
+        std::vector<TopoDS_Edge> order;
+        for (BRepTools_WireExplorer it(TopoDS::Wire(wx.Current()), own); it.More(); it.Next()) {
+            order.push_back(it.Current());
+        }
+        const std::size_t n = order.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!order[i].IsSame(data.edge)) {
+                continue;
+            }
+            for (const TopoDS_Edge& next : {order[(i + 1) % n], order[(i + n - 1) % n]}) {
+                if (next.IsSame(data.edge)) {
+                    continue;
+                }
+                TopoDS_Vertex shared;
+                if (TopExp::CommonVertex(data.edge, next, shared) && shared.IsSame(vertex)) {
+                    if (!partner.IsNull() && !partner.IsSame(next)) {
+                        return false;
+                    }
+                    partner = next;
+                }
+            }
+        }
+    }
+    if (partner.IsNull()) {
+        return false;
+    }
+    TopoDS_Edge otherEdge;
+    for (const TopoDS_Edge& edge : atVertex(other)) {
+        if (!edge.IsSame(data.edge)) {
+            otherEdge = edge;
+        }
+    }
+    TopoDS_Face beyond;
+    for (const auto& shape : ctx.list(ctx.edgeFaces, partner)) {
+        if (!shape.IsSame(own)) {
+            if (!beyond.IsNull()) {
+                return false;
+            }
+            beyond = TopoDS::Face(shape);
+        }
+    }
+    if (otherEdge.IsNull() || beyond.IsNull() || beyond.IsSame(other)) {
+        return false;
+    }
+    const std::vector<TopoDS_Shape> keptEdges {data.edge, otherEdge, partner};
+    const std::vector<TopoDS_Shape> keptFaces {other, own, beyond};
+    for (const auto& shape : keptEdges) {
+        if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Shape& e) {
+                return e.IsSame(shape);
+            })) {
+            return false;
+        }
+    }
+    for (const auto& shape : keptFaces) {
+        if (std::none_of(faces.begin(), faces.end(), [&](const TopoDS_Shape& f) {
+                return f.IsSame(shape);
+            })) {
+            return false;
+        }
+    }
+    edges = keptEdges;
+    faces = keptFaces;
+    return true;
+}
+
 /// 5.6, interface point 1: how the selected edge ends at the vertex
 VertexEnd classify(
     const Context& ctx,
@@ -5541,6 +5667,7 @@ VertexEnd classify(
             return end;
         }
     }
+    const bool pinchFolded = foldPinchedOwnFace(ctx, data, vertex, edges, faces);
     if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)) {
         foldFarFaces(ctx, data, vertex, edges, faces);
         if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)
@@ -5740,7 +5867,15 @@ VertexEnd classify(
         normal.Reverse();
     }
     end.kind = VertexClass::FreeEnd;
-    end.trims = {{point, normal}};
+    if (pinchFolded) {
+        // ops#1239: the merged vertex lies off the end face's plane within its tolerance; the
+        // round ends on the plane itself, so that its face on the pinched face ends on that
+        // face's edge and its cap merges with the end face
+        const gp_Pln plane = surface.Plane();
+        const gp_Dir n = plane.Axis().Direction();
+        point.Translate(-gp_Vec(n) * gp_Vec(plane.Location(), point).Dot(gp_Vec(n)));
+    }
+    end.trims = {{point, normal, pinchFolded}};
     return end;
 }
 
@@ -7102,7 +7237,9 @@ Tool ruledTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2]
     return tool;
 }
 
-bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane);
+/// Whether every vertex of the shape lies in the plane (a face: also a plane parallel to it), within
+/// linearTolerance, or with withinVertexTolerance within the vertex's own tolerance where larger
+bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane, bool withinVertexTolerance = false);
 TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other);
 /** The construction's sheets on this thread (ops#999; construct()): centred in its second try, and
  * whether its first made one that the second would centre */
@@ -11632,11 +11769,15 @@ Tool tightTool(
     return tool;
 }
 
-bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane)
+bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane, bool withinVertexTolerance)
 {
     gp_Pln pln(plane.point, plane.normal);
     for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
-        if (pln.Distance(BRep_Tool::Pnt(TopoDS::Vertex(it.Current()))) > linearTolerance) {
+        const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+        const double within = withinVertexTolerance
+            ? std::max(linearTolerance, BRep_Tool::Tolerance(vertex))
+            : linearTolerance;
+        if (pln.Distance(BRep_Tool::Pnt(vertex)) > within) {
             return false;
         }
     }
@@ -18491,8 +18632,11 @@ TopoDS_Shape constructShape(
             if (baseImages.Contains(face)) {
                 continue;
             }
+            // A vertex may lie off the plane within its own tolerance only at a pinch-folded end's
+            // cap: a merged corner's (ops#1239, a fuse's corner spot merged, E1), cut on the end
+            // face's own plane (review pr1239pf-r1 T-3: no other cap)
             for (const auto& cap : caps) {
-                if (inPlane(face, cap)) {
+                if (inPlane(face, cap, cap.offPlaneVertex)) {
                     TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
                     break;
                 }

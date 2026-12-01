@@ -36,6 +36,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepTools.hxx>
 #include <Geom2d_Curve.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
@@ -1358,6 +1359,145 @@ TEST_F(SpotFacesTest, theBoxEdgeAtTheMergedCornerRounds)
         Part::MassProperties::volume(off),
         spotVolumeSlack(e)
     );
+}
+
+TEST_F(SpotFacesTest, theConcaveEdgesAtTheMergedCornerRound)
+{
+    // The box's top edges under the overhang end at the merged corner, where the overhang face
+    // passes twice and OCCT's fillet and chamfer read a face they never set (ops#1239). Each, and
+    // both, rounded or chamfered: one face per edge, as Onshape (RB218, RB219: 12 faces + 1 or
+    // + 2), the material a concave round adds ((1 - pi/4) r^2 per unit of length; a chamfer
+    // r^2 / 2) over at most the edge's 10 and at least 10 - 2 r, and the same solid as from the
+    // result that kept its spot
+    const gp_Pnt corner(10, 10, 10);
+    struct Case
+    {
+        bool chamfer;
+        double size;
+    };
+    for (double e : {2e-5, 5e-6}) {
+        for (const Case& c : {Case {false, 0.5}, Case {false, 0.1}, Case {true, 0.4}}) {
+            for (int which : {1, 2, 3}) {
+                auto dressed = [&](bool on, double& added, int& faces) {
+                    SpotSwitch sw(on);
+                    const Part::TopoShape fused
+                        = spotBoolean(Part::OpCodes::Fuse, spotBase(), spotTool(e, e));
+                    std::vector<Part::TopoShape> edges;
+                    if (which & 1) {
+                        edges.emplace_back(edgeBetween(fused.getShape(), gp_Pnt(10, 0, 10), corner));
+                    }
+                    if (which & 2) {
+                        edges.emplace_back(edgeBetween(fused.getShape(), gp_Pnt(0, 10, 10), corner));
+                    }
+                    for (const auto& edge : edges) {
+                        EXPECT_FALSE(edge.isNull()) << on << " " << e << " " << c.size << " " << which;
+                    }
+                    Part::TopoShape result(4L);
+                    if (c.chamfer) {
+                        result.makeElementChamfer(fused, edges, Part::ChamferType::equalDistance, c.size, c.size);
+                    }
+                    else {
+                        result.makeElementFillet(fused, edges, c.size, c.size);
+                    }
+                    added = Part::MassProperties::volume(result.getShape())
+                        - Part::MassProperties::volume(fused.getShape());
+                    faces = countOf(result.getShape(), TopAbs_FACE)
+                        - countOf(fused.getShape(), TopAbs_FACE);
+                    return result.getShape();
+                };
+                const std::string what = std::to_string(e) + (c.chamfer ? " chamfer " : " r ")
+                    + std::to_string(c.size) + " edges " + std::to_string(which);
+                double addedOff = 0.0;
+                double addedOn = 0.0;
+                int facesOff = 0;
+                int facesOn = 0;
+                const TopoDS_Shape off = dressed(false, addedOff, facesOff);
+                TopoDS_Shape on;
+                ASSERT_NO_THROW(on = dressed(true, addedOn, facesOn)) << what;
+                ASSERT_FALSE(on.IsNull()) << what;
+                EXPECT_TRUE(BRepCheck_Analyzer(on).IsValid()) << what;
+                EXPECT_EQ(countOf(on, TopAbs_SOLID), 1) << what;
+                const int count = which == 3 ? 2 : 1;
+                EXPECT_EQ(facesOn, count) << what;
+                const double r = c.size;
+                const double perLength = c.chamfer ? r * r / 2 : (1 - std::numbers::pi / 4) * r * r;
+                EXPECT_LE(addedOn, count * perLength * 10 + spotVolumeSlack(e)) << what;
+                EXPECT_GE(addedOn, count * perLength * (10 - 2 * r) - spotVolumeSlack(e)) << what;
+                // The same solid as from the kept spot, point by point round the corner and the
+                // ends (no point within 1e-3 of the corner, where the two differ by the gap)
+                int differ = 0;
+                for (int i = 0; i <= 10; ++i) {
+                    for (int j = 0; j <= 10; ++j) {
+                        for (int k = 0; k <= 4; ++k) {
+                            const gp_Pnt p(8.8 + 1.9 * i / 10, 8.8 + 1.9 * j / 10, 9.4 + 0.7 * k / 4);
+                            if (p.Distance(corner) < 1e-3) {
+                                continue;
+                            }
+                            BRepClass3d_SolidClassifier inOn(on, p, 1e-9);
+                            BRepClass3d_SolidClassifier inOff(off, p, 1e-9);
+                            differ += inOn.State() != inOff.State() ? 1 : 0;
+                        }
+                    }
+                }
+                EXPECT_EQ(differ, 0) << what;
+                // The volume integral, which follows each face's outline in the face's own
+                // parameters, misses the gap at the corner on every face through it (the base's
+                // 2.95 e, theVolumeMovesOnlyByTheGap) and on the new faces there too: measured up
+                // to 15.3 e for one round and 29 e for two, the solids the same by the points
+                EXPECT_NEAR(addedOn, addedOff, count * 2 * spotVolumeSlack(e)) << what;
+            }
+        }
+    }
+}
+
+TEST_F(SpotFacesTest, aRimArcEndingAtTheSeamVertexStaysWithOcct)
+{
+    // Review pr1239pf-r1 L-1: a cylinder r 5, h 10, its seam along x = +5 or -5, fused with a
+    // block z 10..13 over y 0..10, x -10..10: the top rim splits at (+-5, 0, 10), one of them the
+    // seam's vertex, where the cylinder face has the seam and two arcs. A seam bounds nothing
+    // there: no pinch, and OCCT's fillet builds each rim arc, 3 faces more (as with the seam
+    // elsewhere, which adds a fourth, the rim's other piece). The pinch check had counted the
+    // seam and sent both to the construction, which refused the concave arc and built the
+    // convex one with 1 face
+    for (double seamX : {1.0, -1.0}) {
+        const TopoDS_Shape cylinder
+            = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(seamX, 0, 0)), 5, 10)
+                  .Shape();
+        const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-10, 0, 10), 20, 10, 3).Shape();
+        const Part::TopoShape fused(BRepAlgoAPI_Fuse(cylinder, block).Shape(), 1L);
+        // The two rim arcs at z 10: the convex one (y < 0, open) and the concave one (y > 0,
+        // under the block); the volume a round r 0.5 takes or adds, measured with the seam at
+        // y = 5 (on neither rim end): -0.824797 and 0.862179
+        for (bool concave : {false, true}) {
+            std::vector<Part::TopoShape> edges;
+            TopTools_IndexedMapOfShape all;
+            TopExp::MapShapes(fused.getShape(), TopAbs_EDGE, all);
+            for (int i = 1; i <= all.Extent(); ++i) {
+                const TopoDS_Edge& edge = TopoDS::Edge(all(i));
+                const BRepAdaptor_Curve curve(edge);
+                if (curve.GetType() != GeomAbs_Circle
+                    || std::abs(curve.Circle().Location().Z() - 10) > 1e-9) {
+                    continue;
+                }
+                // by its middle point (a circle's bounding box can be loose)
+                const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+                if (concave ? middle.Y() > 1 : middle.Y() < -1) {
+                    edges.emplace_back(edge);
+                }
+            }
+            const std::string what
+                = std::string(concave ? "concave" : "convex") + " seam x " + std::to_string(5 * seamX);
+            ASSERT_EQ(edges.size(), 1U) << what;
+            Part::TopoShape result(4L);
+            ASSERT_NO_THROW(result.makeElementFillet(fused, edges, 0.5, 0.5)) << what;
+            EXPECT_TRUE(BRepCheck_Analyzer(result.getShape()).IsValid()) << what;
+            EXPECT_EQ(countOf(result.getShape(), TopAbs_FACE) - countOf(fused.getShape(), TopAbs_FACE), 3)
+                << what;
+            const double added = Part::MassProperties::volume(result.getShape())
+                - Part::MassProperties::volume(fused.getShape());
+            EXPECT_NEAR(added, concave ? 0.862179 : -0.824797, 2e-3) << what;
+        }
+    }
 }
 
 TEST_F(SpotFacesTest, aPadUpToAPlaneWithItsCornerOnTheConeLeavesNoSpot)
