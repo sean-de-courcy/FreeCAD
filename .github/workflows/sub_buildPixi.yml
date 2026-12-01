@@ -59,6 +59,12 @@ on:
         default: "0"
         type: string
         required: false
+      # The ref to check out (ops#1235): CI_macos.yml's dispatch passes refs/pull/<n>/merge;
+      # empty checks out the event's own ref.
+      checkoutRef:
+        default: ""
+        type: string
+        required: false
     outputs:
       reportFile:
         value: ${{ jobs.Build.outputs.reportFile }}
@@ -126,6 +132,8 @@ jobs:
     - name: Checkout
       if: "!inputs.skipBuild"
       uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      with:
+        ref: ${{ inputs.checkoutRef }}
 
     - name: Add GCC Problem Matcher
       if: runner.os == 'Linux' && !inputs.skipBuild
