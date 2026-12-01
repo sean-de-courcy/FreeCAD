@@ -586,7 +586,8 @@ names it.
 | `fix/i1144-direct-planes` | fix | ops#1144 | - | open | `6fc27ad3df` (fork PR 579), 2026-11-29 | drop if upstream's refine builds merged planes without ShapeFix and whole-shell sewing |
 | `fix/i1195-studio-common` | fix | ops#1195 | - | open | `c4a2457117` (fork PR 589), 2026-11-29 | fork-only (the studio-owner route) |
 | `fix/i1195-join-check` | fix | ops#1195 | - | open | `a514119593` (fork PR 590), 2026-11-29 | fork-only (the studio-owner route) |
-| `fix/i1157-insert-mini-fillet` | fix | ops#1157 | - | open | (fork PR 585) | drop if upstream's fillet ends a concave round on a wall opening's outline |
+| `fix/i1157-insert-mini-fillet` | fix | ops#1157 | - | open | `fa38f2eb69` (fork PR 585), 2026-12-01 | drop if upstream's fillet ends a concave round on a wall opening's outline |
+| `fix/i1040-notch-flare` | fix | ops#1040 | - | open | (fork PR 591) | drop if upstream's fillet ends a concave round on a flared groove's opening |
 
 ## Fork-only commits in carried topics
 

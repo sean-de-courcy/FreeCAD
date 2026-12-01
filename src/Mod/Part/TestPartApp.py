@@ -89,6 +89,7 @@ from parttests.FilletFallbackTest import (
     NotchEndFilletTest,  # ops#962
     OpeningEndFilletTest,  # ops#1157
     GrooveFlareFilletTest,  # ops#1157
+    FlareRollOnFilletTest,  # ops#1040 E2
     OpeningEndLimitsTest,  # ops#1157
     OverflowTest,
     RoundBetweenCylindersTest,
