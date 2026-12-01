@@ -2576,12 +2576,18 @@ std::optional<bool> insideByLines(
 /// face comes first), and can misread a point: on T Connector #26 the right rung
 /// (2, 90) had one point in its hole, half a radius from every face, read IN, and the feature
 /// failed. Wrong
-/// material (a rung that left part of it, 30 points and more) reads wrong both ways
+/// material (a rung that left part of it, 30 points and more) reads wrong both ways.
+///
+/// ops#1243: \a band, a fuzzy rung's fuzzy value: five more radii inside the tool's wall, from 2 % to
+/// 90 % of \a band in from it. A fuzzy Boolean merges into the wall any face of the base closer to it
+/// than the fuzzy value, and so can keep a film of material that the other radii never sample (a bore
+/// 5e-4 narrower than the tool, fuzzy 1e-3: review W4)
 bool samplesAgree(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
     const PlainCylinder& cylinder,
-    bool cut = false
+    bool cut = false,
+    double band = 0.0
 )
 {
     const TopoDS_Shape baseSolid = firstSolid(base);
@@ -2664,7 +2670,12 @@ bool samplesAgree(
         const std::optional<bool> result2 = secondReading(resultLines, resultSolid, p);
         return base2 && result2 && *result2 == expected(*base2, inTool);
     };
-    constexpr std::array<double, 5> radii {0.5, 0.9, 0.99, 1.01, 1.1};
+    std::vector<double> radii {0.5, 0.9, 0.99, 1.01, 1.1};
+    if (band > 0.0 && r > 0.0) {
+        for (const double part : {0.02, 0.1, 0.3, 0.6, 0.9}) {
+            radii.push_back(1.0 - part * band / r);
+        }
+    }
     for (int k = 0; k < 18; ++k) {
         const double z = k == 0 ? -0.03 * h : (k == 17 ? 1.03 * h : h * (k - 0.5) / 16.0);
         if (!agrees(z, 0.0, 0.0)) {
@@ -2969,14 +2980,16 @@ bool changedOnlyNearTool(
 
 /// Checks a, b, c and e of section 3 on a rung's \a result; d (the time limit) is the caller's. A
 /// cut's (ops#1168, notes/pocket-sector-retry-1168.md 3): b, the volume shrinks by at most the tool's
-/// and the rung is no miss itself; c, the material outside the tool
+/// and the rung is no miss itself; c, the material outside the tool. \a band: a fuzzy rung's fuzzy
+/// value, sampled by c inside the tool's wall (ops#1243)
 bool sectorResultAccepted(
     const TopoDS_Shape& base,
     const TopoDS_Shape& result,
     const TopoDS_Shape& tool,
     const PlainCylinder& cylinder,
     bool cut = false,
-    const char** refused = nullptr
+    const char** refused = nullptr,
+    double band = 0.0
 )
 {
     auto no = [&](const char* check) {
@@ -3015,7 +3028,7 @@ bool sectorResultAccepted(
     if (!changedOnlyNearTool(base, result, tool, cylinder)) {
         return no("e: a change away from the tool");
     }
-    if (!samplesAgree(base, result, cylinder, cut)) {
+    if (!samplesAgree(base, result, cylinder, cut, band)) {
         return no("c: the material at the points");
     }
     return true;
@@ -4076,7 +4089,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                     prism.getShape(),
                                     *cylinder,
                                     true,
-                                    &refused
+                                    &refused,
+                                    k < count ? 0.0 : bridging
                                 )) {
                                 result = again;
                                 booleanInputsValid = valid;

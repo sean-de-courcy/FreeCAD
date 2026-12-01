@@ -921,6 +921,26 @@ class TestPocketSectorRetry(unittest.TestCase):
         base, f = self.pocket("drop,2:90", seam=75.0)
         self.assertCutByThePrimitives(base, f, self.EXACT)
 
+    def testAFuzzyRungLeavesNoFilmInsideTheWall(self):
+        """ops#1243 review W4: model T with a bore coaxial with the tool, r 5 - 5e-4, x 0 to 5: the
+        Pocket widens it by 5e-4, less than a fuzzy rung's fuzzy value (1e-3), which merges the bore's
+        face into the tool's wall and kept that film of material (valid, volume +0.1, 0 of the coarse
+        points wrong). With the one cut dropped, the feature is either loud or has no material
+        anywhere in the film (the points half way through it, where the base has material)."""
+        V = FreeCAD.Vector
+        t = 5e-4
+        shape = self.modelT().cut(Part.makeCylinder(5 - t, 5, V(0, 5, 0), V(1, 0, 0)))
+        base, f = self.pocket("drop", seam=75.0, shape=shape)
+        if not f.isValid():
+            self.assertIn("left material inside the tool", f.getStatusString())
+            return
+        for x in (0.5, 1.5, 2.5, 3.5, 4.5):
+            for angle in range(0, 360, 15):
+                a = math.radians(angle)
+                point = V(x, 5 + (5 - t / 2) * math.cos(a), (5 - t / 2) * math.sin(a))
+                if base.Shape.isInside(point, 1e-7, False):
+                    self.assertFalse(f.Shape.isInside(point, 1e-7, False), (x, angle))
+
     def testTrueMissesStayAsTheyAre(self):
         """Test 3: cuts that remove nothing: in the arm bore (r 3, r 4 the bore itself): the note,
         the base's volume, with and without the switch off."""
