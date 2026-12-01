@@ -56,6 +56,7 @@ from parttests.FilletFallbackTest import (
     StraightBSplineWallTest,  # ops#950
     LoneRoundCylinderTest,  # ops#1051
     OverrunOntoTangentRoundTest,  # ops#1139
+    NotchMouthBallTest,  # ops#1202
     InvalidResultWiderScopeTest,  # ops#989
     RuledChamferTest,  # ops#987
     MitreRunOnTest,  # ops#918
