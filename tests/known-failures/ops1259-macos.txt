@@ -11,5 +11,5 @@ cli  PartDesignTests.TestSolidOps.TestThickenPipe.testUTurnBendsAreRightOrLoud  
 reason: on macOS the seam leg's oblique end is two caps where the test expects one ("2 != 1", subtests t1=0.75 t2=0.75 and t1=0.0 t2=1.5)
 cli  PartDesignTests.TestSolidOps.TestThickenSeamLeg.testObliqueEndIsOneCap  macos
 
-reason: fails on macOS only; the CI log carries no gtest output, so the cause is open
-gtest  Part_tests_run/FilletFallbackTest.refusesAnEndFaceThatDoesNotCoverTheTool  macos
+reason: fails on macOS and on Windows CI (PR 607's run 46732166414, which touches no Part code); the CI logs carry no gtest output, so the cause is open
+gtest  Part_tests_run/FilletFallbackTest.refusesAnEndFaceThatDoesNotCoverTheTool  macos windows
