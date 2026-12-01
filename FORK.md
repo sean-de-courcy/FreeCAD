@@ -599,7 +599,8 @@ names it.
 | `fix/i1051-c-chamfer-round` | fix | ops#1051 | - | open | `8aadfe96a7` (fork PR 603), 2026-12-01 | drop if upstream's chamfer keeps Onshape's two constant ranges along a rim over a round |
 | `fix/i1223-refine-t` | fix | ops#1223 | - | `fix/i1223-grade2` `41fbff1477` (fork PR 601) | `e8a55b63ea` (fork PR 604), 2026-12-01 | never (fork feature) |
 | `fix/i898-d-runon` | fix | ops#898 | - | open | `cc90f8bbc8` (fork PR 605), 2026-12-01 | drop if upstream's fillet runs a round on past its end face along a face that runs on |
-| `fix/i898-e-mouth-end` | fix | ops#898 | - | open | (fork PR 606) | drop if upstream's fillet builds a V-notch mouth whose sides end under an overhanging face (E) |
+| `fix/i898-e-mouth-end` | fix | ops#898 | - | open | `6d25318d53` (fork PR 606), 2026-12-01 | drop if upstream's fillet builds a V-notch mouth whose sides end under an overhanging face (E) |
+| `fix/i1242-macos-known` | fix | ops#1242 | - | `integration` `94fadb3b99` | (fork PR 610) | never (test list only) |
 
 ## Fork-only commits in carried topics
 
