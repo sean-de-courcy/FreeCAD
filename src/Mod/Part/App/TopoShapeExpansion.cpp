@@ -11377,6 +11377,56 @@ TopoShape& TopoShape::makeElementFillet(
     return *this;
 }
 
+namespace
+{
+// FreeCAD-CH ops#1216, decision A (c875, 12-01; notes/chamfer-rim-freeform-1216.md): with WidthAt
+// Narrowest angle, an edge whose faces' angle varies and which the construction doesn't take keeps
+// OCCT's chamfer, the width on both faces all round (Onshape rolls one ball there: legs from w at
+// the narrowest station down), logged. False makes it fail like the other WidthAt values
+constexpr bool narrowestKeepsOcctChamfer = true;
+
+/// The FC_LOG of Narrowest angle's exception: the edge, OCCT's legs and the legs of Onshape's ball
+/// (w at the narrowest station, w tan(a_lo / 2) / tan(a_hi / 2) at the widest)
+void logNarrowestException(
+    const TopoShape& shape,
+    const std::vector<TopoShape>& edges,
+    const FilletFallback::AngleSpan& span,
+    double width,
+    const std::string& why
+)
+{
+    std::ostringstream edge;
+    if (span.edge >= 0 && span.edge < static_cast<int>(edges.size())) {
+        const TopoDS_Shape& picked = edges[span.edge].getShape();
+        edge << "picked edge " << span.edge + 1;
+        if (const int index = shape.findShape(picked); index > 0) {
+            edge << " (Edge" << index << ")";
+        }
+        try {
+            BRepAdaptor_Curve curve(TopoDS::Edge(picked));
+            const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            edge << " through (" << middle.X() << ", " << middle.Y() << ", " << middle.Z() << ")";
+        }
+        catch (const Standard_Failure&) {
+        }
+    }
+    if (span.measured) {
+        FC_LOG("chamfer, Narrowest angle, "
+               << why << ": " << edge.str() << ", the faces' angle "
+               << Base::toDegrees(span.lowest) << " to " << Base::toDegrees(span.highest)
+               << " deg; OCCT's legs " << width << " all round kept (Onshape's ball: legs " << width
+               << " at the narrowest station down to "
+               << width * std::tan(span.lowest / 2) / std::tan(span.highest / 2)
+               << " at the widest; ops#1216 decision A)");
+    }
+    else {
+        FC_LOG("chamfer, Narrowest angle, " << why << ": " << edge.str()
+                                            << ", the faces' angle not measured; OCCT's legs "
+                                            << width << " all round kept (ops#1216 decision A)");
+    }
+}
+}  // namespace
+
 TopoShape& TopoShape::makeElementChamfer(
     const TopoShape& shape,
     const std::vector<TopoShape>& edges,
@@ -11497,20 +11547,31 @@ TopoShape& TopoShape::makeElementChamfer(
                 varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
             }
             // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
-            // with no WidthAt (the skeptic's silent path 4)
-            if (!varying && width.at != FilletFallback::WidthAt::narrowest
-                && FilletFallback::anglesVary(input.getShape(), plain)) {
-                // Never a silent width on both faces all round for the other values (section 4
-                // point 10)
-                FC_THROWM(
-                    Base::CADKernelError,
-                    "The chamfer's width "
-                        << (width.at == FilletFallback::WidthAt::widest ? "at the widest angle"
-                                                                         : "at a reference point")
-                        << " is built only where every picked edge is a closed edge of its own, "
-                           "between a plane and a cylinder or a cylinder and a cone: choose "
-                           "Narrowest angle"
-                );
+            // with no WidthAt (the skeptic's silent path 4). Never a silent width on both faces
+            // all round for the other values (section 4 point 10); Narrowest angle's exception is
+            // narrowestKeepsOcctChamfer, logged with what Onshape's ball would give
+            FilletFallback::AngleSpan span;
+            const bool narrowest = width.at == FilletFallback::WidthAt::narrowest;
+            if (!varying
+                && (!narrowest || !narrowestKeepsOcctChamfer
+                    || FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG))
+                && FilletFallback::anglesVary(input.getShape(), plain, &span)) {
+                if (narrowest && narrowestKeepsOcctChamfer) {
+                    logNarrowestException(shape, edges, span, radius1, "not taken by the construction");
+                }
+                else {
+                    FC_THROWM(
+                        Base::CADKernelError,
+                        "The chamfer's width "
+                            << (narrowest ? "at the narrowest angle"
+                                : width.at == FilletFallback::WidthAt::widest
+                                ? "at the widest angle"
+                                : "at a reference point")
+                            << " is built only where every picked edge is a closed edge of its own, "
+                               "between a plane and a cylinder or a cylinder and a cone"
+                            << (narrowest ? "" : ": choose Narrowest angle")
+                    );
+                }
             }
             if (varying) {
                 request.varyingAngle = true;
@@ -11603,21 +11664,37 @@ TopoShape& TopoShape::makeElementChamfer(
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
                 return *this;
             }
-            if (width.at != FilletFallback::WidthAt::narrowest) {
+            if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "
                     "its width "
                         << (width.at == FilletFallback::WidthAt::widest ? "at the widest angle"
-                                                                         : "at a reference point")
+                            : width.at == FilletFallback::WidthAt::narrowest
+                            ? "at the narrowest angle"
+                            : "at a reference point")
                         << ": " << (outcome->preferred ? "naming its result failed" : outcome->reason)
                 );
             }
             // The narrowest angle: OCCT's chamfer, the width on both faces all round, stands where
             // it builds, as before (a chamfer that builds today never starts failing)
-            FC_LOG("chamfer along an edge of varying angle: the construction refused ("
-                   << (outcome->preferred ? "naming its result failed" : outcome->reason)
-                   << "); OCCT's chamfer, the width on both faces, as before");
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                std::vector<TopoDS_Shape> plain;
+                for (const auto& edge : inputEdges) {
+                    plain.push_back(edge.getShape());
+                }
+                FilletFallback::AngleSpan span;
+                if (FilletFallback::anglesVary(input.getShape(), plain, &span)) {
+                    logNarrowestException(
+                        shape,
+                        edges,
+                        span,
+                        radius1,
+                        std::string("the construction refused: ")
+                            + (outcome->preferred ? "naming its result failed" : outcome->reason)
+                    );
+                }
+            }
             if (outcome->preferred) {
                 request.varyingAngle = false;
                 request.limitOnly = true;

@@ -27933,7 +27933,7 @@ double ballSideAngleAny(const EdgeData& data, const gp_Pnt& point)
 }
 }  // namespace
 
-bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges)
+bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges, AngleSpan* span)
 {
     // FreeCAD-CH ops#1216 (notes/chamfer-rim-freeform-1216.md, the skeptic's PR 1): every edge on
     // its own, a free-form face's normal by projection, and an edge that can't be measured counts
@@ -27946,7 +27946,8 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
     catch (const Standard_Failure&) {
         return true;
     }
-    for (const auto& shape : edges) {
+    for (std::size_t index = 0; index < edges.size(); ++index) {
+        const TopoDS_Shape& shape = edges[index];
         if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
             || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
             continue;
@@ -27961,6 +27962,8 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
         const bool closedForm = closedFormNormal(data.faces[0]) && closedFormNormal(data.faces[1]);
         double lowest = 2 * pi;
         double highest = -1.0;
+        std::string unmeasured;
+        bool failed = false;
         try {
             BRepAdaptor_Curve curve(TopoDS::Edge(shape));
             const int stations = 9;
@@ -27974,28 +27977,41 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
             }
         }
         catch (const Standard_Failure& e) {
-            FC_LOG("chamfer: the faces' angle along a picked edge not measured ("
-                   << e.GetMessageString() << "): counted as varying");
-            return true;
+            failed = true;
+            unmeasured = e.GetMessageString();
         }
         catch (const Base::Exception& e) {
-            FC_LOG("chamfer: the faces' angle along a picked edge not measured (" << e.what()
-                                                                                 << "): counted as varying");
-            return true;
+            failed = true;
+            unmeasured = e.what();
         }
         catch (const Refusal& refusal) {
-            FC_LOG("chamfer: the faces' angle along a picked edge not measured (" << refusal.reason
-                                                                                 << "): counted as varying");
+            failed = true;
+            unmeasured = refusal.reason;
+        }
+        if (failed) {
+            FC_LOG("chamfer: the faces' angle along picked edge " << index + 1 << " not measured ("
+                                                                 << unmeasured << "): counted as varying");
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = false;
+            }
             return true;
         }
         // A projected normal carries the projection's noise: a constant angle on a free-form face
         // (a coaxial hole in a revolved dome, an extruded spline wall) measures within it
         const double threshold = closedForm ? 1e-7 : freeFormAngleNoise;
         if (!closedForm) {
-            FC_LOG("chamfer: the faces' angle along a picked edge on a free-form face spans "
-                   << highest - lowest << " rad");
+            FC_LOG("chamfer: the faces' angle along picked edge " << index + 1
+                                                                 << " on a free-form face spans "
+                                                                 << highest - lowest << " rad");
         }
         if (highest - lowest > threshold) {
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = true;
+                span->lowest = lowest;
+                span->highest = highest;
+            }
             return true;
         }
     }
