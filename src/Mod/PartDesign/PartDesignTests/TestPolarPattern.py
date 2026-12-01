@@ -21,6 +21,7 @@
 # *                                                                         *
 # ***************************************************************************
 
+import math
 import os
 import unittest
 
@@ -430,3 +431,238 @@ class TestPolarPatternOverlappingCuts(unittest.TestCase):
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         self.assertUnionChanged(result, self.changedByEachCopy(cut=False), overlaps=True)
+
+
+class TestPolarPatternColumnUnderElbow(unittest.TestCase):
+    """FreeCAD-CH ops#1208 (notes/pattern-column-elbow-1208.md): a polar pattern of a Pad that
+    takes a bent tube's cap down to the slab through the tube's elbow (ops#1086's model), on a
+    base that carries the same tube at each of the pattern's places. The seed Pad builds by
+    ops#1086's fuse in sectors; the pattern's own fuse of the copy failed OCCT's fuse the same way
+    (fork 1.0.x: Invalid, "a shell's faces are not oriented consistently"; the horn elbow: "adding
+    material made the part smaller"). Onshape builds the pattern (FGF-FF1010 Case #38's class).
+    Expected: the pattern adds, at each instance, what the seed added; the copied column is
+    material. All geometry is chosen here: a slab 160 x 160 x 6 (top z = 0), tubes of radius 5
+    (a straight piece z1..z1 + 3 on the column's axis, an elbow of bend radius Rb turning 45
+    degrees, a leg into the slab), turned about the vertical line through (40, -15)"""
+
+    r = 5.0
+    top = 3.0
+    centre = FreeCAD.Vector(40, -15, 0)
+
+    def setUp(self):
+        self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+        self.switch = os.environ.get("FREECAD_CH_SECTOR_RETRY")
+        os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+
+    def tearDown(self):
+        if self.switch is None:
+            os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+        else:
+            os.environ["FREECAD_CH_SECTOR_RETRY"] = self.switch
+        FreeCAD.closeDocument(self.Doc.Name)
+
+    def tube(self, rb, z1):
+        V = FreeCAD.Vector
+        r = self.r
+        straight = Part.makeCylinder(r, self.top, V(0, 0, z1), V(0, 0, 1))
+        c = V(0, -rb, z1)
+        disc = Part.Face(Part.Wire(Part.makeCircle(r, V(0, 0, z1), V(0, 0, 1))))
+        elbow = disc.revolve(c, V(1, 0, 0), -45)
+        s45 = math.sqrt(0.5)
+        leg = Part.makeCylinder(r, 60, c + V(0, rb * s45, -rb * s45), V(0, -s45, -s45))
+        tube = straight.fuse([elbow, leg]).removeSplitter()
+        return tube.common(Part.makeBox(400, 400, 100, V(-200, -200, -6)))
+
+    def model(self, rb, z1, turns, length, tubes=None, reapply=True, occurrences=None):
+        """The base (a tube at each of \\a turns, or at \\a tubes where given; none = a plain
+        slab), the seed Pad of the column at (0, 0) reversed by \\a length from z1 + 3, and a
+        polar pattern of it at \\a turns"""
+        V = FreeCAD.Vector
+        slab = Part.makeBox(160, 160, 6, V(-40, -95, -6))
+        tube = self.tube(rb, z1)
+        parts = []
+        for turn in turns if tubes is None else tubes:
+            copy = tube.copy()
+            copy.rotate(self.centre, V(0, 0, 1), turn)
+            parts.append(copy)
+        # none: a plain slab, the columns standing on it
+        self.base = slab.fuse(parts).removeSplitter() if parts else slab
+        feature = self.Doc.addObject("Part::Feature", "Base")
+        feature.Shape = self.base
+        self.body = self.Doc.addObject("PartDesign::Body", "Body")
+        self.body.BaseFeature = feature
+        self.Doc.recompute()
+        bf = self.body.Group[0]
+        cap = None if parts else "Face0"
+        for i, face in enumerate(self.base.Faces):
+            if face.Surface.__class__.__name__ != "Plane":
+                continue
+            if face.CenterOfMass.distanceToPoint(V(0, 0, z1 + self.top)) < 1e-6:
+                cap = "Face%d" % (i + 1)
+        self.assertIsNotNone(cap)
+        pad = self.body.newObject("PartDesign::Pad", "Column")
+        if parts:
+            pad.Profile = (bf, [cap])
+        else:
+            sketch = self.body.newObject("Sketcher::SketchObject", "Disc")
+            sketch.Placement = FreeCAD.Placement(V(0, 0, z1 + self.top), FreeCAD.Rotation())
+            sketch.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), self.r))
+            pad.Profile = sketch
+        pad.Type = "Length"
+        pad.Length = length
+        pad.Reversed = True
+        self.Doc.recompute()
+        self.pad = pad
+        self.height = length
+        self.z1 = z1
+        axis = self.body.newObject("PartDesign::Line", "PatternAxis")
+        axis.Placement = FreeCAD.Placement(self.centre, FreeCAD.Rotation())
+        self.Doc.recompute()
+        pattern = self.body.newObject("PartDesign::PolarPattern", "Pattern")
+        pattern.Axis = (axis, [""])
+        pattern.Mode = "Spacing"
+        pattern.Offset = turns[1]
+        pattern.Occurrences = occurrences or len(turns)
+        pattern.Refine = True
+        pattern.Reapply = reapply
+        pattern.Originals = [pad]
+        self.body.Tip = pattern
+        self.Doc.recompute()
+        self.turns = turns
+        return pattern
+
+    def columnAxis(self, turn):
+        """The copied column's axis point at the floor"""
+        return self.centre + FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), turn).multVec(
+            FreeCAD.Vector(0, 0, 0) - self.centre
+        )
+
+    def assertColumnsMade(self, pattern, loudAllowed=False):
+        """\\a pattern is Valid, one valid solid, adding at each instance what the seed Pad added,
+        each copied column material inside (axis and 24 angles at 0.5 and 0.9 R, 16 heights); or,
+        where \\a loudAllowed, Invalid with a message. Never Valid with another body"""
+        self.assertTrue(self.pad.isValid(), self.pad.getStatusString())
+        if loudAllowed and not pattern.isValid():
+            self.assertNotEqual(pattern.getStatusString().strip(), "")
+            return False
+        self.assertTrue(pattern.isValid(), pattern.getStatusString())
+        shape = pattern.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertTrue(shape.isValid())
+        added = self.pad.Shape.Volume - self.base.Volume
+        self.assertGreater(added, 1.0)
+        self.assertAlmostEqual(
+            shape.Volume - self.pad.Shape.Volume,
+            added * (len(self.turns) - 1),
+            delta=1e-6 * self.base.Volume,
+        )
+        V = FreeCAD.Vector
+        bottom = self.z1 + self.top - self.height
+        for turn in self.turns[1:]:
+            foot = self.columnAxis(turn)
+            for k in range(16):
+                z = bottom + self.height * (k + 0.5) / 16
+                points = [V(foot.x, foot.y, z)]
+                for rho in (0.5, 0.9):
+                    for j in range(24):
+                        a = math.radians(7.5 + 15.0 * j)
+                        points.append(
+                            V(foot.x + rho * self.r * math.cos(a), foot.y + rho * self.r * math.sin(a), z)
+                        )
+                for p in points:
+                    self.assertTrue(shape.isInside(p, 1e-7, False), "turn %s point %s" % (turn, p))
+        return True
+
+    # --- must build ---------------------------------------------------------------------------
+
+    def testTorusElbowHalfTurnReapply(self):
+        # The rd38 model (RB129's tube, Rb 12), Reapply on: the original re-run at the instance
+        self.assertColumnsMade(self.model(12.0, 14.0, [0, 180], 17.0, reapply=True))
+
+    def testTorusElbowHalfTurnCopies(self):
+        # The same, Reapply off: the copy path's one fuse of the copies
+        self.assertColumnsMade(self.model(12.0, 14.0, [0, 180], 17.0, reapply=False))
+
+    def testTorusElbowQuarterTurn(self):
+        for reapply in (True, False):
+            with self.subTest(reapply=reapply):
+                self.assertColumnsMade(self.model(12.0, 14.0, [0, 90], 17.0, reapply=reapply))
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+
+    def testHornElbowHalfTurn(self):
+        # RB144's horn elbow (Rb = r). The copy fuses into the slab's top face the seed's own sectors
+        # changed, and no rung was found to build it (n = 2, 3, 4, 6, 8 at several phi; fx1208,
+        # 11-30): it stays loud, Invalid with today's message; it must never be Valid with
+        # another body
+        for reapply in (True, False):
+            with self.subTest(reapply=reapply):
+                self.assertColumnsMade(
+                    self.model(5.0, 9.0, [0, 180], 12.0, reapply=reapply), loudAllowed=True
+                )
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+
+    def testThreeInstances(self):
+        # Three tubes, a third of a turn apart: two copies, each under an elbow
+        for reapply in (True, False):
+            with self.subTest(reapply=reapply):
+                self.assertColumnsMade(
+                    self.model(12.0, 14.0, [0, 120, 240], 17.0, reapply=reapply)
+                )
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+
+    def testHornColumnIntoTheSlab(self):
+        # ops#1101's class at a copy: Length 15 ends inside the slab (the seed's one fuse adds
+        # nothing, ops#1086 note C4). The copy adds the seed's volume, or the pattern is loud
+        for reapply in (True, False):
+            with self.subTest(reapply=reapply):
+                self.assertColumnsMade(
+                    self.model(5.0, 9.0, [0, 180], 15.0, reapply=reapply), loudAllowed=True
+                )
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+
+    # --- must stay loud, must not fire ---------------------------------------------------------
+
+    def testSwitchOffAndRefuseStayLoud(self):
+        # The retry off, or run with nothing accepted: the pattern is refused as before, with
+        # checkResult's message (the seed Pad too, so the pattern's base is its one fuse's)
+        messages = {}
+        for value in ("off", "refuse"):
+            for reapply in (True, False):
+                os.environ["FREECAD_CH_SECTOR_RETRY"] = value
+                pattern = self.model(12.0, 14.0, [0, 180], 17.0, reapply=reapply)
+                self.assertFalse(pattern.isValid(), (value, reapply))
+                messages[(value, reapply)] = pattern.getStatusString()
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+        for reapply in (True, False):
+            self.assertNotEqual(messages[("off", reapply)].strip(), "")
+            self.assertEqual(messages[("off", reapply)], messages[("refuse", reapply)])
+
+    def testPlainBossesUnchanged(self):
+        # No elbow: a column pattern standing on a plain slab builds the same body
+        # with the retry on and off (the retry never fires where the one fuse is right)
+        volumes = {}
+        for value in (None, "off"):
+            for reapply in (True, False):
+                if value:
+                    os.environ["FREECAD_CH_SECTOR_RETRY"] = value
+                else:
+                    os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+                pattern = self.model(12.0, 14.0, [0, 180], 17.0, tubes=[], reapply=reapply)
+                self.assertTrue(pattern.isValid(), pattern.getStatusString())
+                volumes[(value, reapply)] = (
+                    pattern.Shape.Volume,
+                    len(pattern.Shape.Faces),
+                    len(pattern.Shape.Edges),
+                )
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternColumnUnderElbow")
+        for reapply in (True, False):
+            self.assertEqual(volumes[(None, reapply)][1:], volumes[("off", reapply)][1:])
+            self.assertAlmostEqual(
+                volumes[(None, reapply)][0], volumes[("off", reapply)][0], places=9
+            )

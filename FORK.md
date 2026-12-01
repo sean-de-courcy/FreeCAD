@@ -590,7 +590,8 @@ names it.
 | `fix/i1040-notch-flare` | fix | ops#1040 | - | open | `adad8cbd6e` (fork PR 591), 2026-12-01 | drop if upstream's fillet ends a concave round on a flared groove's opening |
 | `fix/i1202-notch-mouth` | fix | ops#1202 | - | open | `1fbe12d51d` (fork PR 594), 2026-12-01 | drop if upstream's fillet builds a rolling ball on spline walls |
 | `fix/i1202-notch-mouth-a` | fix | ops#1202 | - | open | `863f306816` (fork PR 595), 2026-12-01 | drop if upstream's fillet builds a notch mouth's meeting rounds |
-| `fix/i1045-notch-end-foot-ellipse` | fix | ops#1045 | - | open | (fork PR 597) | drop if upstream's fillet builds a round along an ellipse's foot and a notch end past a trimmed groove |
+| `fix/i1045-notch-end-foot-ellipse` | fix | ops#1045 | - | open | `ba9ff5142c` (fork PR 597), 2026-12-01 | drop if upstream's fillet builds a round along an ellipse's foot and a notch end past a trimmed groove |
+| `fix/i1208-pattern-sector-retry` | fix | ops#1208 | - | open | (fork PR 598) | dropped if upstream's OCCT fuses a column through an elbow's torus right (with `fix/i1086-pad-retry`) |
 
 ## Fork-only commits in carried topics
 
