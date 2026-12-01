@@ -58,6 +58,7 @@ from parttests.FilletFallbackTest import (
     OverrunOntoTangentRoundTest,  # ops#1139
     NotchMouthBallTest,  # ops#1202
     NotchMouthMeetTest,  # ops#1202
+    NotchMouthUnderFaceTest,  # ops#898 E
     InvalidResultWiderScopeTest,  # ops#989
     RuledChamferTest,  # ops#987
     MitreRunOnTest,  # ops#918
