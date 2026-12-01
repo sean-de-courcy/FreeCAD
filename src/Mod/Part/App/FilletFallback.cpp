@@ -8718,7 +8718,8 @@ double arcRunPast(
     bool forward,
     double& back,
     bool* tangent,
-    bool tangentIsRing
+    bool tangentIsRing,
+    bool consumedIsRing = false
 )
 {
     const gp_Dir& z = axis.Direction();
@@ -8785,6 +8786,14 @@ double arcRunPast(
                 *tangent = true;
             }
             refuse("an arc's tool run on past its end only touches the end plane");
+        }
+        // A corner's circle wholly beyond the plane (its radius under the plane's distance from the
+        // axis): on a minor arc whose two ends are on one plane (a D-shaped boss's top, the chamfer
+        // wider than the segment's sagitta) the tool consumes the face, as Onshape's does
+        // (FGF-FF1010 Case #48, ops#1246): the ring cut by the plane, the mirror of the major arc's
+        // (k > 1). -2 tells it from the major arc's -1 (circleTool)
+        if (k < -1 + 1e-9 && consumedIsRing) {
+            return -2.0;
         }
         if (k < -1 + 1e-9) {
             refuse("an arc's tool before its end stays beyond the end plane all the way round");
@@ -10487,7 +10496,8 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
             i == 1,
             backEnd[i],
             nullptr,
-            onePlane
+            onePlane,
+            onePlane && span < pi
         );
         endTrim[i] = true;
     }
@@ -10497,6 +10507,8 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
     // dress-up's surface carried on to the end face is
     bool ring = false;
     bool twoPlanes = false;  // a ring cut by both end planes (oracle 888b, DU4)
+    // The face between the arc and the plane consumed (arcRunPast's -2, ops#1246)
+    const bool consumed = pastEnd[0] < -1.5 || pastEnd[1] < -1.5;
     if (endTrim[0] && endTrim[1]
         && (pastEnd[0] < 0.0 || pastEnd[1] < 0.0 || span + pastEnd[0] + pastEnd[1] > 2 * pi - 0.15)) {
         const TrimPlane& a = ends[0].trims.front();
@@ -10781,10 +10793,19 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
         }
         solid = TopExp_Explorer(solid, TopAbs_SOLID).Current();
         if (ring) {
-            // The tool is kept beside the arc, at its middle and near each end
+            // The tool is kept beside the arc, at its middle and near each end. On a consumed
+            // minor segment a point inward across the face lies beyond the plane near the ends
+            // (the segment is shallow there): the point is taken down the arc's side wall instead,
+            // just inside the arc's own circle, which the plane crosses only at the ends
+            gp_Vec inward = gp_Vec(section.inward[0]) + gp_Vec(section.inward[1]);
+            if (consumed) {
+                const bool firstDown
+                    = std::abs(section.inward[0].Dot(z)) > std::abs(section.inward[1].Dot(z));
+                inward = gp_Vec(section.inward[firstDown ? 0 : 1])
+                    + gp_Vec(section.inward[firstDown ? 1 : 0]) * 0.04;
+            }
             gp_Pnt inSection = section.corner.Translated(
-                (gp_Vec(section.inward[0]) + gp_Vec(section.inward[1]))
-                * (0.05 * std::min(section.length[0], section.length[1]))
+                inward * (0.05 * std::min(section.length[0], section.length[1]))
             );
             BRepClass3d_SolidClassifier kept(solid);
             for (double at : {0.01, 0.5, 0.99}) {
