@@ -11485,15 +11485,19 @@ TopoShape& TopoShape::makeElementChamfer(
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
-        if (chamferType == ChamferType::equalDistance && !setbacksDiffer) {
-            request.widthAt = width.at;
-            request.widthPoints = width.points;
+        if (chamferType == ChamferType::equalDistance) {
             std::vector<TopoDS_Shape> plain;
             plain.reserve(inputEdges.size());
             for (const auto& edge : inputEdges) {
                 plain.push_back(edge.getShape());
             }
-            varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
+            if (!setbacksDiffer) {
+                request.widthAt = width.at;
+                request.widthPoints = width.points;
+                varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
+            }
+            // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
+            // with no WidthAt (the skeptic's silent path 4)
             if (!varying && width.at != FilletFallback::WidthAt::narrowest
                 && FilletFallback::anglesVary(input.getShape(), plain)) {
                 // Never a silent width on both faces all round for the other values (section 4

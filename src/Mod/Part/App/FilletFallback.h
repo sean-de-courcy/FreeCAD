@@ -508,8 +508,9 @@ PartExport bool variesAlongLoneEdge(
 );
 
 /** Whether the angle between the faces of some edge varies along it, sampled at stations along
- * each edge (by more than 1e-7 rad): the edges where WidthAt matters. Edges without two faces
- * count as not varying.
+ * each edge (by more than 1e-7 rad; 1e-6 rad where a face is free-form, its normal projected):
+ * the edges where WidthAt matters. Edges without two faces count as not varying; an edge whose
+ * angle can't be measured counts as varying (ops#1216).
  */
 PartExport bool anglesVary(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
