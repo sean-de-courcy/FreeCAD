@@ -8577,13 +8577,18 @@ namespace
 /** Builds a fillet or chamfer maker: true when OCCT fails with StdFail_NotDone (ops#300) or another
  * of its errors (ops#999: Standard_ProgramError from TopOpeBRepDS where a round ends on a wall tangent
  * to its end plane), the failures the exact construction may build instead. Out of memory propagates.
+ * A read of the null page inside OCCT's build is one of its errors (ops#1221,
+ * KernelBudget::buildCatchingNullReads()): Standard_ProgramError, or "not done" where OCCT's own
+ * handler took it.
  * @param error Receives what OCCT threw, if it threw
  * @param contour Receives the edges of the maker's contours, read before the build
+ * @param nullRead Receives whether OCCT read the null page, and where that left the maker
  */
 bool buildDressUpFailed(
     BRepFilletAPI_LocalOperation& maker,
     std::exception_ptr& error,
-    std::vector<TopoDS_Shape>& contour
+    std::vector<TopoDS_Shape>& contour,
+    KernelBudget::NullRead& nullRead
 )
 {
     for (int i = 1; i <= maker.NbContours(); ++i) {
@@ -8592,7 +8597,7 @@ bool buildDressUpFailed(
         }
     }
     try {
-        maker.Build();
+        KernelBudget::buildCatchingNullReads([&maker]() { maker.Build(); }, nullRead);
     }
     catch (const Standard_OutOfMemory&) {
         throw;
@@ -8747,6 +8752,8 @@ struct DressUpOutcome
     /// the exact construction, or an error with this text
     std::string wrongWay;
     std::exception_ptr occtError;
+    /// OCCT's maker read the null page while it built (ops#1221): its failure
+    KernelBudget::NullRead nullRead {KernelBudget::NullRead::None};
     bool constructed {false};
     /// Constructed before OCCT ran (FilletFallback::preferConstruction()): the maker wasn't built
     bool preferred {false};
@@ -8804,7 +8811,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          outcome,
          prefer,
          reflex,
-         refusedScope](const Message_ProgressRange& /*range*/) mutable {
+         refusedScope,
+         name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
             if (prefer) {
                 // OCCT's result would be valid but wrong (a tight wall arc): the construction
@@ -8834,7 +8842,20 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // below analyse the edges as before
                 request.varyingAngle = false;
             }
-            out.failed = buildDressUpFailed(*maker, out.occtError, request.contour);
+            out.failed = buildDressUpFailed(*maker, out.occtError, request.contour, out.nullRead);
+            if (out.nullRead != KernelBudget::NullRead::None) {
+                Base::Console().message(
+                    "%s: OCCT's maker read a null pointer while it built: taken as its failure\n",
+                    name.c_str()
+                );
+                // Left where it read, or its build ended by the error: kept, never destroyed or
+                // read again (as runWorker() keeps a faulted work's captures). Where OCCT's own
+                // handler took the read, its build ended "not done" as after any of its errors
+                if (out.nullRead == KernelBudget::NullRead::Abandoned || out.occtError) {
+                    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+                    static_cast<void>(new std::shared_ptr<BRepFilletAPI_LocalOperation>(maker));
+                }
+            }
             // A face of zero width (ops#298): the exact construction builds it at the limit
             out.thin = !out.failed && !FilletFallback::thinFace(maker->Shape(), base).IsNull();
             out.invalid = !out.failed && !out.thin && builtInvalid(*maker, base);

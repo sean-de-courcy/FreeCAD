@@ -60,6 +60,7 @@
 #include <GeomAPI_Interpolate.hxx>
 #include <GProp_GProps.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <Standard_ProgramError.hxx>
 #include <StdFail_NotDone.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -4774,6 +4775,106 @@ TEST_F(FilletFallbackTest, workerFaultFailsTheFeatureWhenSwallowed)
         // swallowed, as FeatureTransformed's reapply does
     }
     EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+}
+
+// ops#1221: a read of the null page inside OCCT's fillet maker (ChFi3d reads a null pcurve where it
+// repairs a twisted surface) is OCCT's failure, so the exact construction builds the round where
+// it fails the feature before. No designed model reaches ChFi3d's read: the read is injected inside
+// the guard (KernelBudget::faultNextGuardedBuildForTest()), which proves the guard, not OCCT's frames
+
+TEST_F(FilletFallbackTest, makerNullReadIsOcctFailure)
+{
+    // A round as wide as its face (filletAsWideAsItsFace), which the construction builds where OCCT
+    // fails: a null read is that failure
+    TopoShape base(box(30, 4, 20), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 20}, {30, 0, 20})};
+    Part::KernelBudget::Scope scope(true);
+    Part::KernelBudget::faultNextGuardedBuildForTest(1);
+    TopoShape result;
+    EXPECT_NO_THROW(result = dressUp(base, edges, fillet(4)));
+    Part::KernelBudget::faultNextGuardedBuildForTest(0);
+    EXPECT_TRUE(scope.fired().empty()) << scope.fired();
+    ASSERT_FALSE(result.isNull());
+    EXPECT_TRUE(exact(result, 2400 - filletSection(4) * 30));
+}
+
+TEST_F(FilletFallbackTest, makerNullReadAwayFromTheLimitFailsLoudly)
+{
+    // Where the construction refuses (a round away from any limit), the feature fails with OCCT's
+    // error and the construction's reason, never with the fault's
+    TopoShape base(box(10, 10, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {10, 0, 10})};
+    Part::KernelBudget::Scope scope(true);
+    Part::KernelBudget::faultNextGuardedBuildForTest(1);
+    try {
+        dressUp(base, edges, fillet(2));
+        ADD_FAILURE() << "built";
+    }
+    catch (const Standard_Failure& e) {
+        const std::string text = e.GetMessageString() ? e.GetMessageString() : "";
+        EXPECT_NE(text.find("null pointer"), std::string::npos) << text;
+        EXPECT_NE(text.find("exact construction refused"), std::string::npos) << text;
+    }
+    Part::KernelBudget::faultNextGuardedBuildForTest(0);
+    EXPECT_EQ(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+}
+
+TEST_F(FilletFallbackTest, makerWildFaultFailsTheFeature)
+{
+    // A fault at any other address (here a page reserved without access) is not a missing object:
+    // as before (ops#958), the feature fails
+    TopoShape base(box(10, 10, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {10, 0, 10})};
+    Part::KernelBudget::Scope scope(true);
+    Part::KernelBudget::faultNextGuardedBuildForTest(2);
+    EXPECT_ANY_THROW(dressUp(base, edges, fillet(2)));
+    Part::KernelBudget::faultNextGuardedBuildForTest(0);
+    EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+}
+
+TEST_F(FilletFallbackTest, nullReadGuardAloneAndAfter)
+{
+    using Part::KernelBudget::NullRead;
+    // On this thread: the build left where it read, OCCT's error thrown
+    NullRead outcome = NullRead::None;
+    bool built = false;
+    Part::KernelBudget::faultNextGuardedBuildForTest(1);
+    EXPECT_THROW(
+        Part::KernelBudget::buildCatchingNullReads([&built]() { built = true; }, outcome),
+        Standard_ProgramError
+    );
+    EXPECT_EQ(outcome, NullRead::Abandoned);
+    EXPECT_FALSE(built);
+    // On a worker: the same, its error raised on the calling thread
+    outcome = NullRead::None;
+    Part::KernelBudget::faultNextGuardedBuildForTest(1);
+    EXPECT_THROW(
+        Part::KernelBudget::run(
+            "A null read",
+            [&outcome](const Message_ProgressRange& /*range*/) {
+                Part::KernelBudget::buildCatchingNullReads([]() {}, outcome);
+            }
+        ),
+        Standard_ProgramError
+    );
+    EXPECT_EQ(outcome, NullRead::Abandoned);
+    // Nothing read: None, the build run once
+    Part::KernelBudget::buildCatchingNullReads([&built]() { built = true; }, outcome);
+    EXPECT_EQ(outcome, NullRead::None);
+    EXPECT_TRUE(built);
+    // A plain fault on a worker still fails the call (ops#958), and OCCT's own fillet still builds
+    auto fault = [](const Message_ProgressRange& /*range*/) {
+        int* volatile target = nullptr;
+        *target = 1;
+    };
+    EXPECT_THROW(Part::KernelBudget::run("A fault", fault), Base::AccessViolation);
+    TopoShape base(box(10, 10, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {10, 0, 10})};
+    Part::KernelBudget::Scope scope(true);
+    TopoShape result = dressUp(base, edges, fillet(2));
+    EXPECT_TRUE(scope.fired().empty()) << scope.fired();
+    EXPECT_EQ(result.countSubElements("Face"), 7);
+    EXPECT_NEAR(volume(result.getShape()), 1000 - filletSection(2) * 10, 1e-9 * 1000);
 }
 
 TEST_F(FilletFallbackTest, optionalRunStopsAtItsOwnLimit)
