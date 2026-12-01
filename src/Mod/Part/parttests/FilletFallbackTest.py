@@ -8037,6 +8037,15 @@ class RunOnPastEndTest(unittest.TestCase):
         base = base.fuse(Part.makeBox(5, 2, 10, V(35, 3, 0))).removeSplitter()
         with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
             base.makeFillet(4, self.tops(base, 10, (0.0,)))
+        # A step chamfered 45 degrees (x 35..35.1), and a square step with a flush rib starting
+        # past it at x 37 (review pr898d-r3): lower material under the section all the same
+        lower = block.fuse(Part.makeBox(10, 18, 9.9, V(30, 1, 0)))
+        ramp = Part.Face(Part.makePolygon([V(35, 1, 10), V(35.1, 1, 9.9), V(35, 1, 9.9), V(35, 1, 10)]))
+        chamfered = lower.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(ramp.extrude(V(0, 18, 0)))
+        ribbed = lower.fuse(Part.makeBox(5, 18, 10, V(30, 1, 0))).fuse(Part.makeBox(3, 1, 10, V(37, 2, 0)))
+        for base in (chamfered.removeSplitter(), ribbed.removeSplitter()):
+            with self.assertRaisesRegex(Exception, "run on past its end: the material past its end goes on past its face"):
+                base.makeFillet(4, self.tops(base, 10, (0.0,)))
         # A chamfer keeps today's outcome (RB138 L5 is not built: filed on ops#898)
         base = self.handle()
         with self.assertRaises(Exception):

@@ -14988,12 +14988,12 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
             }
         }
     }
-    // U3, a step down (notes/overflow-runon-898d.md sections 2 and 5, S3; reviews pr898d-r1
-    // RunOnPastLowerMaterial, r2 RunOnPastLowerMaterialBesideARib): a plane face of the piece
-    // square to the edge and facing on, short of its far end, past which the running-on face does
-    // not come back over that face: the material goes on past the running-on face's end, lower
-    // under the section. Refused. A far end rounded or sloped down (U2), a bump higher inside than
-    // on the wall, and a pocket in the running-on face (its face comes back) are not steps
+    // U3, lower material (notes/overflow-runon-898d.md sections 2 and 5, S3; reviews pr898d-r1
+    // to r3: a step down, square, chamfered, undercut, rounded or tiny, beside or under a flush rib):
+    // a plane face of the piece parallel to the running-on plane, facing the way its face does,
+    // off that plane. The material goes on lower under the section: refused. A far end rounded or
+    // sloped down to the end (U2) and a bump higher inside than on the wall have no such face; a
+    // pocket in the running-on face has one, and is refused with them (no row builds it)
     const double inward
         = gp_Vec(vertex, farSide[other]).Dot(gp_Vec(onPlane.normal)) > 0.0 ? 1.0 : -1.0;
     for (TopExp_Explorer it(piece, TopAbs_FACE); it.More(); it.Next()) {
@@ -15006,29 +15006,11 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
         if (pieceFace.Orientation() == TopAbs_REVERSED) {
             facing.Reverse();
         }
-        if (!parallel(facing, at.normal) || gp_Vec(facing).Dot(out) <= 0.0) {
-            continue;
+        if (!parallel(facing, onPlane.normal)
+            || gp_Vec(facing).Dot(gp_Vec(onPlane.normal)) * inward >= 0.0) {
+            continue;  // not facing out of the material as the running-on face does
         }
-        const std::optional<gp_Pnt> point = pointInFace(pieceFace);
-        if (!point) {
-            continue;
-        }
-        const double from = gp_Vec(vertex, *point).Dot(out);
-        if (extent - from <= 1000 * linearTolerance) {
-            continue;  // the piece's far end
-        }
-        // Over the face's point, on the running-on plane just inside the section, along to the far end
-        const gp_Vec normal(onPlane.normal);
-        const gp_Pnt onTop = point->Translated(
-            normal * (gp_Vec(*point, onPlane.point).Dot(normal) + inward * step)
-        );
-        bool comesBack = false;
-        for (int k = 1; k <= 16 && !comesBack; ++k) {
-            const gp_Pnt probe = onTop.Translated(out * ((extent - from) * k / 17.0));
-            BRepClass3d_SolidClassifier classifier(piece, probe, linearTolerance);
-            comesBack = classifier.State() == TopAbs_IN;
-        }
-        if (!comesBack) {
+        if (surface.Plane().Distance(onPlane.point) > 10 * linearTolerance) {
             refuseRunOn("the material past its end goes on past its face");
         }
     }
