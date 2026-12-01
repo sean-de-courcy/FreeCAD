@@ -1489,9 +1489,11 @@ class TestThickenLegEnd(unittest.TestCase):
         box, end = self.block(angle, leg, major)
         return [f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], end
 
-    def block(self, angle, leg, major=4.0, half=False):
+    def block(self, angle, leg, major=4.0, half=False, window=None, slant=None):
         """The box the bore is cut from, and the leg's end: (point, direction). With half, the bore is cut
-        only at y <= 15 (the half below the bend's own plane): a channel."""
+        only at y <= 15 (the half below the bend's own plane): a channel. With window (a, b), a hole 2 wide
+        through the leg's wall on its +y side, a to b from the bend. With slant s, the leg ends on a plane
+        through its end point tilted toward the bend's axis by s (its inner side shorter by about 4 s for s > 0)."""
         V = App.Vector
         z0 = 10.0  # the oracle's model (work/orc1223r/s.fs): the bend's axis at z 10 for every R
         ap, ad = V(15 + major, 0, z0), V(0, -1, 0)
@@ -1505,7 +1507,24 @@ class TestThickenLegEnd(unittest.TestCase):
         cut = [disc(V(15, 15, 20), V(0, 0, 1)).extrude(V(0, 0, z0 - 20)),
                disc(V(15, 15, z0), V(0, 0, 1)).revolve(ap, ad, angle)]
         if leg > 0:
-            cut.append(disc(start, direction).extrude(direction * leg))
+            cut.append(disc(start, direction).extrude(direction * (leg if slant is None else leg + 4.0 * slant + 1.0)))
+        inner = ap - start
+        inner = inner - direction * inner.dot(direction)
+        inner.normalize()
+        if slant is not None:
+            n = direction + inner * slant
+            n.normalize()
+            place = App.Placement(start + direction * leg, App.Rotation(V(0, 0, 1), n))
+            below = Part.makeBox(400, 400, 400, V(-200, -200, -400)).transformGeometry(place.toMatrix())
+            cut = [cut[0].fuse(cut[1:]).common(below)]
+        if window is not None:
+            a, b = window
+            side = V(0, 1, 0)
+            m = App.Matrix(inner.x, side.x, direction.x, 0, inner.y, side.y, direction.y, 0,
+                           inner.z, side.z, direction.z, 0)
+            hole = Part.makeBox(2.0, 4.0, b - a).transformGeometry(m)
+            hole.translate(start + direction * a - inner + side * 2.0)
+            cut.append(hole)
         if half:
             cut = [cut[0].fuse(cut[1:]).common(Part.makeBox(100, 15, 100, V(-30, 0, -30)))]
         box = Part.makeBox(40, 30, 20).cut(cut).removeSplitter()
@@ -1559,7 +1578,7 @@ class TestThickenLegEnd(unittest.TestCase):
     def testChannelLegBuilds(self):
         # review pr1223otw-r1 R1: the leg's length was taken over every free edge of the tube, a channel's side
         # lines (from the bend, at 0) included, so every channel whose ring reaches its axis was refused
-        for angle, leg in ((45, 1.0), (45, 5.0), (90, 1.0), (90, 5.0), (30, 3.0)):
+        for angle, leg in ((45, 1.0), (45, 5.0), (45, 20.0), (90, 1.0), (90, 5.0), (30, 3.0)):
             what = "a %g L %g" % (angle, leg)
             fs, end = self.channel(angle, leg)
             tool = S.thicken_tool(fs, 0.0, 0.75)
@@ -1576,6 +1595,30 @@ class TestThickenLegEnd(unittest.TestCase):
         with self.assertRaises(S.SolidOpsError) as caught:
             S.thicken_tool(fs, 0.0, 0.75)
         self.assertIn("not a plain end", str(caught.exception))
+
+    def testWindowedLegBuilds(self):
+        # review pr1223otw-r2 R4: a window's arcs in the leg's wall lie in planes normal to the leg nearer than its
+        # end; taken as the end, they refused a leg 5 long that builds with nothing past its end (integration's
+        # volumes, the same part)
+        for angle, major, window, volume in ((45, 4.0, (0.1, 1.0), 373.605220), (45, 4.0, (0.4, 1.0), 373.732126),
+                                             (90, 4.0, (0.3, 1.0), 438.155152), (90, 4.5, (1.0, 1.5), 454.723563)):
+            what = "a %g R %g window %s" % (angle, major, window)
+            box, end = self.block(angle, 5.0, major, window=window)
+            tool = S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+            self.assertTrue(tool.isValid(), what)
+            self.assertEqual(len(tool.Solids), 1, what)
+            self.assertAlmostEqual(tool.Volume, volume, delta=1e-4, msg=what)
+            self.assertLess(self.past(tool, end), 1e-6, what)
+
+    def testSlantedEndShortOfTheMitreRefused(self):
+        # review pr1223otw-r2 R5: a leg ending on a slanted plane, one side 0.2 long (short of the mitre 0.31 at
+        # 45 degrees), the other about 1: judged at its nearest point, so refused (no row; integration leaves the
+        # other tube's wall past the short side in silence)
+        for slant in (0.1, -0.1):
+            box, _ = self.block(45, 0.6, slant=slant)
+            with self.assertRaises(S.SolidOpsError, msg="slant %g" % slant) as caught:
+                S.thicken_tool([f for f in box.Faces if f.Surface.__class__.__name__ != "Plane"], 0.0, 0.75)
+            self.assertIn("mitre", str(caught.exception))
 
     def testLegPastTheMitreHasNoLip(self):
         # nothing past P before the clip either: 8 faces, as Onshape

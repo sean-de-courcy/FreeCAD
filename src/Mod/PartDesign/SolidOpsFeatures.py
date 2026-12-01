@@ -1015,9 +1015,9 @@ def _leg_end_plan(group, infos, t1, t2):
             continue  # a lone bend: no tube's wall to meet at a mitre (TestThickenPipe's lone bends build)
         for centre, direction, tube in ends:
             if tube is not None:
-                # the sheet's free edges on the tube (a seam is no free edge); its end is those lying in one plane
-                # normal to the tube (a channel's or a slotted tube's free side lines run from the bend: not its
-                # end, review pr1223otw-r1 R1)
+                # the sheet's free edges on the tube (a seam is no free edge); its end is those lying in the plane
+                # normal to the tube farthest from the bend (a channel's or a slotted tube's free side lines run
+                # from the bend, review pr1223otw-r1 R1; a window's arcs lie in nearer planes, r2 R4)
                 free = [e for e in sheet_free if any(e.isSame(x) for x in tube.Edges)]
                 if not free:
                     continue  # the tube runs on into the sheet: no free end here
@@ -1029,15 +1029,18 @@ def _leg_end_plan(group, infos, t1, t2):
                     if max(al) - min(al) <= tol and min(al) > tol:
                         rims.append((e, pts, min(al)))
                 if rims:
-                    length = min(a for _, _, a in rims)
-                    end = [(e, pts) for e, pts, a in rims if a - length <= tol]
+                    length = far = max(a for _, _, a in rims)
+                    end = [(e, pts) for e, pts, a in rims if far - a <= tol]
                     points = [p for _, pts in end for p in pts]
-                    far = max(a for _, _, a in rims)
                     whole = abs(sum(e.Length for e, _ in end) - 2.0 * math.pi * r) <= 1e-6 * max(1.0, r)
                 else:
-                    # no end in one plane (a slanted end): judged at its farthest point; a lip there is refused
-                    points = [p for e in free for p in e.discretize(16)]
-                    length = far = max((p - centre).dot(direction) for p in points)
+                    # no end in one plane (a slanted end): judged at its nearest point, so a lip at its short
+                    # side is never left in silence (r2 R5); any lip there is refused (no clip on such an end).
+                    # Free edges that start at the bend (a channel's side lines) are not the end
+                    spans = [[(p - centre).dot(direction) for p in e.discretize(16)] for e in free]
+                    ends = [al for al in spans if min(al) > tol] or spans
+                    length, far = min(min(al) for al in ends), max(max(al) for al in ends)
+                    points = []
                     whole = False
             else:
                 length, far, points, whole = 0.0, 0.0, [], False
