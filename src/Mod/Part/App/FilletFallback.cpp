@@ -463,8 +463,13 @@ gp_Dir inwardIn(const TopoDS_Face& face, const TopoDS_Edge& edge, double paramet
     return gp_Dir(left);
 }
 
-/// The face's outward normal at a point on it, on any surface: the point projected on it
-gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
+/// The face's outward normal at a point on it, on any surface: the point projected on it, at most
+/// gap from it (by default 1e-4)
+gp_Dir outwardNormalAny(
+    const TopoDS_Face& face,
+    const gp_Pnt& point,
+    double gap = 1000 * linearTolerance
+)
 {
     BRepAdaptor_Surface adaptor(face, Standard_False);
     // The surfaces outwardNormal knows, in closed form (a cone: the face beyond an overflowing end)
@@ -477,7 +482,7 @@ gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
         refuse("a face without a surface");
     }
     GeomAPI_ProjectPointOnSurf projection(point, surface);
-    if (projection.NbPoints() == 0 || projection.LowerDistance() > 1000 * linearTolerance) {
+    if (projection.NbPoints() == 0 || projection.LowerDistance() > gap) {
         refuse("a point of an edge is not on its face's surface");
     }
     double u = 0.0;
@@ -27924,16 +27929,21 @@ bool closedFormNormal(const TopoDS_Face& face)
     return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone;
 }
 
-/// ballSideAngle(), on any surface (outwardNormalAny(): a point projected on a free-form face)
-double ballSideAngleAny(const EdgeData& data, const gp_Pnt& point)
+/// ballSideAngle(), on any surface (outwardNormalAny(): a point projected on a free-form face, at
+/// most gap from it)
+double ballSideAngleAny(const EdgeData& data, const gp_Pnt& point, double gap)
 {
-    const double cosine
-        = outwardNormalAny(data.faces[0], point).Dot(outwardNormalAny(data.faces[1], point));
+    const double cosine = outwardNormalAny(data.faces[0], point, gap)
+                              .Dot(outwardNormalAny(data.faces[1], point, gap));
     return pi - std::acos(std::max(-1.0, std::min(1.0, cosine)));
 }
 }  // namespace
 
-bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges, AngleSpan* span)
+bool anglesVary(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    AngleSpan* span
+)
 {
     // FreeCAD-CH ops#1216 (notes/chamfer-rim-freeform-1216.md, the skeptic's PR 1): every edge on
     // its own, a free-form face's normal by projection, and an edge that can't be measured counts
@@ -27966,12 +27976,16 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
         bool failed = false;
         try {
             BRepAdaptor_Curve curve(TopoDS::Edge(shape));
+            // An imported or sewn edge's curve may lie off a free-form face by its tolerance
+            // (review r1 T4): the projection allows ten times that, at least 1e-4
+            const double gap
+                = std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(TopoDS::Edge(shape)));
             const int stations = 9;
             for (int k = 0; k < stations; ++k) {
                 // Inside the parameter range, off its ends
                 double u = curve.FirstParameter()
                     + (curve.LastParameter() - curve.FirstParameter()) * (k + 0.5) / stations;
-                double angle = ballSideAngleAny(data, curve.Value(u));
+                double angle = ballSideAngleAny(data, curve.Value(u), gap);
                 lowest = std::min(lowest, angle);
                 highest = std::max(highest, angle);
             }
@@ -27989,8 +28003,8 @@ bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& 
             unmeasured = refusal.reason;
         }
         if (failed) {
-            FC_LOG("chamfer: the faces' angle along picked edge " << index + 1 << " not measured ("
-                                                                 << unmeasured << "): counted as varying");
+            FC_LOG("chamfer: the faces' angle along picked edge "
+                   << index + 1 << " not measured (" << unmeasured << "): counted as varying");
             if (span) {
                 span->edge = static_cast<int>(index);
                 span->measured = false;

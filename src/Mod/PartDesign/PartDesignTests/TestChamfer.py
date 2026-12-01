@@ -1778,17 +1778,19 @@ class TestChamfer(unittest.TestCase):
         def domeRim(shape):
             return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
                     if e.isClosed()
-                    and all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5 for p in e.discretize(8))]
+                    and all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5
+                            for p in e.discretize(8))]
 
         def wallTop(shape):
             return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
                     if all(abs(p.z - 6) < 1e-6 for p in e.discretize(8)) and e.Length > 20.2]
 
-        for name, shape, picks in (("dome", dome, domeRim), ("dome nurbs", dome.toNurbs(), domeRim),
-                                   ("wall", wall, wallTop), ("wall nurbs", wall.toNurbs(), wallTop)):
+        cases = (("dome", dome, domeRim), ("dome nurbs", dome.toNurbs(), domeRim),
+                 ("wall", wall, wallTop), ("wall nurbs", wall.toNurbs(), wallTop))
+        for name, shape, picks in cases:
             with self.subTest(name):
-                self.assertTrue(any(f.Surface.TypeId not in ("Part::GeomPlane", "Part::GeomCylinder")
-                                    for f in shape.Faces))
+                closedForm = ("Part::GeomPlane", "Part::GeomCylinder")
+                self.assertTrue(any(f.Surface.TypeId not in closedForm for f in shape.Faces))
                 edges = picks(shape)
                 self.assertEqual(len(edges), 1)
                 narrowest, widest = self._guardChamfer(shape, edges, (0, 1))

@@ -11557,7 +11557,13 @@ TopoShape& TopoShape::makeElementChamfer(
                     || FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG))
                 && FilletFallback::anglesVary(input.getShape(), plain, &span)) {
                 if (narrowest && narrowestKeepsOcctChamfer) {
-                    logNarrowestException(shape, edges, span, radius1, "not taken by the construction");
+                    logNarrowestException(
+                        shape,
+                        edges,
+                        span,
+                        radius1,
+                        "not taken by the construction"
+                    );
                 }
                 else {
                     FC_THROWM(
@@ -11567,8 +11573,8 @@ TopoShape& TopoShape::makeElementChamfer(
                                 : width.at == FilletFallback::WidthAt::widest
                                 ? "at the widest angle"
                                 : "at a reference point")
-                            << " is built only where every picked edge is a closed edge of its own, "
-                               "between a plane and a cylinder or a cylinder and a cone"
+                            << " is built only where every picked edge is a closed edge of its "
+                               "own, between a plane and a cylinder or a cylinder and a cone"
                             << (narrowest ? "" : ": choose Narrowest angle")
                     );
                 }
