@@ -924,7 +924,9 @@ def _merge_split_caps(shape, faces):
             if not nf.isValid() or abs(nf.Area - area) > TOL * max(1.0, area):
                 return shape
             pairs.append((first, nf))
-            names.append(shape.getElementMappedName("Face%d" % (g[0] + 1)))
+            # every strip's name, so a reference to any of them finds the cap whichever strip comes first in the
+            # fuse's face order (a redrawn end edge reorders them; review pr1223k-r1, L1-L3)
+            names.append([n for n in (shape.getElementMappedName("Face%d" % (k + 1)) for k in g) if n])
             removed.extend(F[k] for k in g[1:])
         res = shape.replaceShape(pairs)
         gone = [g for f in removed for g in res.Faces if g.isSame(f) or g.isPartner(f)]
@@ -939,11 +941,10 @@ def _merge_split_caps(shape, faces):
         others = [f for k, f in enumerate(F) if k not in merged]
         if _lateral_match(others, shape) != _lateral_match(others, res) or _lateral_match(others, res) is None:
             return shape
-        for (_, nf), name in zip(pairs, names):
-            if not name:
-                continue
+        for (_, nf), group_names in zip(pairs, names):
             k = next(i for i, g in enumerate(res.Faces) if g.isSame(nf) or g.isPartner(nf))
-            res.setElementName(element="Face%d" % (k + 1), name=name, overwrite=True)
+            for j, name in enumerate(group_names):
+                res.setElementName(element="Face%d" % (k + 1), name=name, overwrite=(j == 0))
     except Exception:
         return shape
     return res

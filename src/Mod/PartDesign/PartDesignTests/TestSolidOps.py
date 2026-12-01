@@ -1548,6 +1548,16 @@ class TestThickenSplitEndLoops(unittest.TestCase):
         self.assertTrue(all(names))
         self.assertEqual(len(set(names)), len(names))
 
+    def testMergedCapAnswersEveryStripsName(self):
+        # review pr1223k-r1 (L1-L3): the merged cap holds every strip's name, so a reference to any strip finds it
+        # whichever strip comes first in the fuse's face order (a redrawn end edge reorders them)
+        s = self.thicken(self.sheet(4.0), 0.75, 0.0)
+        caps = ["Face%d" % (k + 1) for k, f in enumerate(s.Faces) if isinstance(f.Surface, Part.Plane)]
+        held = {c: [n for n, e in s.ElementMap.items() if e == c] for c in caps}
+        top = next(c for c in caps if abs(s.getElement(c).Surface.Axis.z) > 0.5)
+        end = next(c for c in caps if c != top)
+        self.assertEqual((len(held[top]), len(held[end])), (2, 3))  # the top loop's two edges, the leg end's three
+
 
 class TestThickenPlanarCaps(unittest.TestCase):
     """A thickened sheet's end caps that lie in a plane are Plane faces, as in Onshape (ops#640, #69: the
