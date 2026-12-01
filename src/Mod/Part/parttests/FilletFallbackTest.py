@@ -3433,20 +3433,26 @@ class OverflowTest(unittest.TestCase):
                 self.assertIn("the exact construction covers lines and circles", str(refused.exception))
 
     @staticmethod
-    def tiltedLedge(h, t, wall):
+    def tiltedLedge(h, t, wall, second=None):
         # testPastAConcaveEdgeTheWallGrows' step with its ledge tilted about the wall's foot (the line y 4,
         # z 10 - h): z = 10 - h + (y - 4) t, so the ledge is not square to the wall y 4 above it.
         # "plane": the ledge is a plane. "nurbs": the same plane as a bilinear B-spline patch that runs on
         # under the step (to y 6). "short": the patch ends at the wall's foot (y 4). "split": two such
-        # patches, which meet at x 10, the middle of the dressed-up edge
-        zl = lambda y: 10 - h + (y - 4) * t
+        # patches, which meet at x 10, the middle of the dressed-up edge; the second tilted by `second`
+        # (t if None: one plane)
         if wall == "plane":
+            zl = lambda y: 10 - h + (y - 4) * t
             section = [V(-1, -1, zl(-1)), V(-1, 4, 10 - h), V(-1, 4, 11), V(-1, -1, 11)]
             air = Part.Face(Part.makePolygon(section + section[:1])).extrude(V(22, 0, 0))
             return Part.makeBox(20, 10, 10).cut(air)
         y1 = 6 if wall == "nurbs" else 4
         lower = []
-        for x0, x1 in ((-5, 10), (10, 25)) if wall == "split" else ((-5, 25),):
+        if wall == "split":
+            patches = ((-5, 10, t), (10, 25, t if second is None else second))
+        else:
+            patches = ((-5, 25, t),)
+        for x0, x1, tilt in patches:
+            zl = lambda y: 10 - h + (y - 4) * tilt
             patch = Part.BSplineSurface()
             patch.buildFromPolesMultsKnots(
                 [[V(x0, -1, zl(-1)), V(x0, y1, zl(y1))], [V(x1, -1, zl(-1)), V(x1, y1, zl(y1))]],
@@ -3508,22 +3514,48 @@ class OverflowTest(unittest.TestCase):
         # nothing to check the result against. They are refused.
         # S1, two walls on two surfaces along one foot ("split": two patches that meet under the edge's
         # middle): the first patch, run on past its end, would cut the dress-up off in front of the second
-        # too. Here the two are one plane, but the construction can't know it of two B-spline surfaces
-        # (a second patch twisted to -5 degrees came out 0.117 mm3 wrong, built).
+        # too (a second patch twisted to -5 degrees came out 0.117 mm3 wrong, built). The second patch
+        # here meets the first's 5 degrees at a crease: at -5 degrees the two are no tangent neighbours
+        # and refuse wall by wall; at 4.9 they are tangent neighbours within ops#898 T's tolerance (1e-2
+        # rad), and its joint trim (trimByTangentWalls) refuses them for the same reason
         # S2, a steep ledge (30 degrees over a wall 0.3 high): its plane would cut the whole chamfer or
         # round away and narrow the strip on the top face (it built a shape with no dress-up face)
-        for wall, h, degrees, message in (
-            ("split", 0.5, 5, "in front of another wall"),
-            ("plane", 0.3, 30, "on its other face"),
-            ("plane", 0.3, 60, "on its other face"),
+        for wall, h, degrees, second, message in (
+            ("split", 0.5, 5, -5, "in front of another wall"),
+            ("split", 0.5, 5, 4.9, "in front of another wall"),
+            ("plane", 0.3, 30, None, "on its other face"),
+            ("plane", 0.3, 60, None, "on its other face"),
         ):
             for kind in ("Chamfer", "Fillet"):
-                with self.subTest(wall=wall, kind=kind, degrees=degrees):
-                    base = self.tiltedLedge(h, math.tan(math.radians(degrees)), wall)
-                    self.assertEqual(len(base.Faces), 9 if wall == "split" else 8)
+                with self.subTest(wall=wall, kind=kind, degrees=degrees, second=second):
+                    base = self.tiltedLedge(
+                        h,
+                        math.tan(math.radians(degrees)),
+                        wall,
+                        None if second is None else math.tan(math.radians(second)),
+                    )
+                    # the wall above a crease is two faces
+                    self.assertEqual(len(base.Faces), 10 if wall == "split" else 8)
                     with self.assertRaises(Part.OCCError) as refused:
                         self.dressUp(kind, base, 1.0, [edge_between(base, (0, 4, 10), (20, 4, 10))])
                     self.assertIn(message, str(refused.exception))
+
+    def testATiltedWallInTwoTangentPatchesIsTrimmedAsOne(self):
+        # S1's split with both patches on one plane (ops#1240): the two walls are tangent neighbours,
+        # which ops#898 T trims together, each over its own stretch of the foot. The result is the one
+        # plane ledge's, by its closed-form volume and by shape
+        h, t = 0.5, math.tan(math.radians(5))
+        base = self.tiltedLedge(h, t, "split")
+        self.assertEqual(len(base.Faces), 9)
+        plane = self.tiltedLedge(h, t, "plane")
+        for kind in ("Chamfer", "Fillet"):
+            with self.subTest(kind=kind):
+                shape = self.dressUp(kind, base, 1.0, [edge_between(base, (0, 4, 10), (20, 4, 10))])
+                volume, _ = self.tiltedLedgeResult(kind, h, t)
+                self.assertBuilt(shape, volume)
+                self.assertAlmostEqual(shape.Volume, volume, delta=1e-5)
+                one = self.dressUp(kind, plane, 1.0, [edge_between(plane, (0, 4, 10), (20, 4, 10))])
+                self.assertLess(shape.cut(one).Volume + one.cut(shape).Volume, 1e-5)
 
     def testConcavePastItsFaceIsClippedAtTheRibsTop(self):
         # A concave round past its face: r 8 at a rib's foot, the rib 4 high. Onshape clips it at
