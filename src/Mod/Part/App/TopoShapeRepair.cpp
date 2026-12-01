@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <exception>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -4084,11 +4085,12 @@ TopoDS_Shape withSpotCorners(const TopoDS_Shape& shape, const SpotFaces& spots)
 namespace
 {
 
-constexpr double sliverGateWidth = 0.0101;       // 2 x area / perimeter: the cheap gate
-constexpr double sliverCrossingWidth = 0.00625;  // the bulge: RB205 drops 0.0062, keeps 0.0063
-constexpr double sliverNormalAngle = 0.01;       // rad, the props rule's (hx1)
-constexpr int sliverSamples = 33;                // points per side for the width
-constexpr double sliverWallHeight = 0.02;        // the lowest wall banked beside a merge (RB208)
+constexpr double sliverGateWidth = 0.0064;    // area <= 0.0064 x half the perimeter: the cap gate
+constexpr double sliverCrossingWidth = 0.00626;  // the bulge, every radius 0.05 to 20 (RB215, RB216)
+constexpr double sliverNormalAngle = 0.01;    // rad, the props rule's (hx1)
+constexpr int sliverSamples = 33;             // points per side for the width
+constexpr double sliverWallHeight = 0.02;     // the lowest wall banked beside a merge (RB208)
+constexpr double sliverMargin = 1.05;         // every tolerance: the real deviation times this
 
 struct ShapeKeyHasher
 {
@@ -4236,17 +4238,51 @@ double distanceToSide(const gp_Pnt& point, const std::vector<TopoDS_Edge>& side)
     return best;
 }
 
+/** The largest distance from a point of \a from to \a to: sampled, then refined about the widest
+ * sample, since the samples alone miss a cap's apex by up to 6e-6 at radius 5 (rule 4: the
+ * constants are brackets 1e-5 wide) */
+double widestFrom(const std::vector<TopoDS_Edge>& from, const std::vector<TopoDS_Edge>& to)
+{
+    double width = 0.0;
+    const int each = std::max(3, sliverSamples / static_cast<int>(from.size()));
+    for (const TopoDS_Edge& edge : from) {
+        BRepAdaptor_Curve curve(edge);
+        const double f = curve.FirstParameter();
+        const double l = curve.LastParameter();
+        const double step = (l - f) / each;
+        auto at = [&](double t) {
+            return distanceToSide(curve.Value(t), to);
+        };
+        int best = 1;
+        double widest = -1.0;
+        for (int k = 1; k < each; ++k) {
+            const double d = at(f + step * k);
+            if (d > widest) {
+                widest = d;
+                best = k;
+            }
+        }
+        double lo = f + step * (best - 1);
+        double hi = f + step * (best + 1);
+        for (int i = 0; i < 60; ++i) {
+            const double m1 = lo + (hi - lo) / 3.0;
+            const double m2 = hi - (hi - lo) / 3.0;
+            if (at(m1) < at(m2)) {
+                lo = m1;
+            }
+            else {
+                hi = m2;
+            }
+        }
+        width = std::max({width, widest, at(0.5 * (lo + hi))});
+    }
+    return width;
+}
+
 /// The largest distance between two sides, measured both ways
 double sideWidth(const std::vector<TopoDS_Edge>& a, const std::vector<TopoDS_Edge>& b)
 {
-    double width = 0.0;
-    for (const gp_Pnt& point : sidePoints(a, sliverSamples)) {
-        width = std::max(width, distanceToSide(point, b));
-    }
-    for (const gp_Pnt& point : sidePoints(b, sliverSamples)) {
-        width = std::max(width, distanceToSide(point, a));
-    }
-    return width;
+    return std::max(widestFrom(a, b), widestFrom(b, a));
 }
 
 /// The outward normal of a face where a point projects onto its surface, and the distance
@@ -4315,19 +4351,88 @@ bool isWallOf(const TopoDS_Face& face, const gp_Dir& up)
     }
 }
 
-/// Whether a wall rises at least \a height from \a foot, up or down along \a up, inside the face
-bool risesFrom(const TopoDS_Face& wall, const gp_Pnt& foot, const gp_Dir& up, double height)
+/// Whether two faces lie on one surface: one plane, one cylinder, or one surface object
+bool sameSurface(const TopoDS_Face& a, const TopoDS_Face& b)
 {
+    BRepAdaptor_Surface sa(a, false);
+    BRepAdaptor_Surface sb(b, false);
+    if (sa.GetType() != sb.GetType()) {
+        return false;
+    }
+    const double tol = 1e-7;
+    switch (sa.GetType()) {
+        case GeomAbs_Plane: {
+            const gp_Pln pa = sa.Plane();
+            const gp_Pln pb = sb.Plane();
+            return pa.Axis().Direction().IsParallel(pb.Axis().Direction(), 1e-9)
+                && pa.Distance(pb.Location()) < tol;
+        }
+        case GeomAbs_Cylinder: {
+            const gp_Cylinder ca = sa.Cylinder();
+            const gp_Cylinder cb = sb.Cylinder();
+            return std::abs(ca.Radius() - cb.Radius()) < tol
+                && ca.Axis().Direction().IsParallel(cb.Axis().Direction(), 1e-9)
+                && gp_Lin(ca.Axis()).Distance(cb.Location()) < tol;
+        }
+        default: {
+            TopLoc_Location la;
+            TopLoc_Location lb;
+            const Handle(Geom_Surface) ga = BRep_Tool::Surface(a, la);
+            const Handle(Geom_Surface) gb = BRep_Tool::Surface(b, lb);
+            return !ga.IsNull() && ga == gb && la.IsEqual(lb);
+        }
+    }
+}
+
+/** \a wall and the faces that continue it on the same surface across an edge: the wall as its
+ * surface, for the height (rule 5; the Boolean runs before Refine) */
+std::vector<TopoDS_Face> wallFaces(
+    const TopoDS_Face& wall,
+    const TopTools_IndexedDataMapOfShapeListOfShape& facesOfEdge
+)
+{
+    std::vector<TopoDS_Face> found {wall};
+    for (std::size_t k = 0; k < found.size() && found.size() < 64; ++k) {
+        for (TopExp_Explorer it(found[k], TopAbs_EDGE); it.More(); it.Next()) {
+            const TopTools_ListOfShape* faces = facesOfEdge.Seek(it.Current());
+            if (!faces) {
+                continue;
+            }
+            for (const TopoDS_Shape& other : *faces) {
+                const TopoDS_Face& face = TopoDS::Face(other);
+                const bool known = std::any_of(found.begin(), found.end(), [&](const TopoDS_Face& f) {
+                    return f.IsSame(face);
+                });
+                if (!known && sameSurface(wall, face)) {
+                    found.push_back(face);
+                }
+            }
+        }
+    }
+    return found;
+}
+
+/** Whether a wall rises at least \a height from \a foot, up or down along \a up, on its surface:
+ * inside the wall or a face continuing it (rule 5) */
+bool risesFrom(
+    const TopoDS_Face& wall,
+    const gp_Pnt& foot,
+    const gp_Dir& up,
+    double height,
+    const TopTools_IndexedDataMapOfShapeListOfShape& facesOfEdge
+)
+{
+    const std::vector<TopoDS_Face> faces = wallFaces(wall, facesOfEdge);
+    constexpr int steps = 16;
     for (double sign : {1.0, -1.0}) {
         bool inside = true;
-        for (double share : {0.25, 0.5, 0.75, 1.0}) {
-            const gp_Pnt point = foot.Translated(gp_Vec(up) * (sign * share * height));
-            BRepClass_FaceClassifier classifier(wall, point, Precision::Confusion());
-            const TopAbs_State state = classifier.State();
-            if (state != TopAbs_IN && state != TopAbs_ON) {
-                inside = false;
-                break;
-            }
+        for (int k = 1; k <= steps && inside; ++k) {
+            const gp_Pnt point = foot.Translated(gp_Vec(up) * (sign * height * k / steps));
+            inside = std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& face) {
+                BRepClass_FaceClassifier classifier(face, point, Precision::Confusion());
+                const TopAbs_State state = classifier.State();
+                return state == TopAbs_IN || state == TopAbs_ON;
+            });
         }
         if (inside) {
             return true;
@@ -4336,9 +4441,10 @@ bool risesFrom(const TopoDS_Face& wall, const gp_Pnt& foot, const gp_Dir& up, do
     return false;
 }
 
-/** The crossing class's width limit: 0.00625 (RB205), or the parameter MergeSliverCrossingWidth,
- * or FREECAD_CH_SLIVER_CROSSING_WIDTH, so the harness can replay at another value while RB205 and
- * the TEST caps disagree (notes/sliver-merge-1082.md section 2, rule 4) */
+/** The crossing class's width limit: 0.00626, or the parameter MergeSliverCrossingWidth, or
+ * FREECAD_CH_SLIVER_CROSSING_WIDTH, so the harness can replay at another value. One constant for
+ * every radius: RB215 and RB216 show that a table by radius is unsafe between its rows, and
+ * 0.00626 is safe from radius 0.05 to 20 (notes/sliver-merge-1082.md section 2, rule 4) */
 double crossingWidth()
 {
 #ifdef _MSC_VER
@@ -4364,6 +4470,158 @@ double crossingWidth()
               .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
               ->GetFloat("MergeSliverCrossingWidth", sliverCrossingWidth);
     return width > 0.0 ? width : sliverCrossingWidth;
+}
+
+/** The radius the crossing constant is read at: a cap's (one straight side, the other a circle),
+ * or 0 for a lens (no straight side, or a side that is not a circle) */
+double capRadius(const std::vector<TopoDS_Edge>& a, const std::vector<TopoDS_Edge>& b)
+{
+    const GeomAbs_CurveType ta = BRepAdaptor_Curve(a.front()).GetType();
+    const GeomAbs_CurveType tb = BRepAdaptor_Curve(b.front()).GetType();
+    if (ta == GeomAbs_Line && tb == GeomAbs_Circle) {
+        return BRepAdaptor_Curve(b.front()).Circle().Radius();
+    }
+    if (tb == GeomAbs_Line && ta == GeomAbs_Circle) {
+        return BRepAdaptor_Curve(a.front()).Circle().Radius();
+    }
+    return 0.0;
+}
+
+/** Whether rule 4's table by radius is used (the parameter MergeSliverCrossingTable, default
+ * true); off, every cap takes the floor, so the harness can see what rests on the table */
+bool crossingTableUsed()
+{
+    return App::GetApplication()
+        .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+        ->GetBool("MergeSliverCrossingTable", true);
+}
+
+/** The crossing constant c(R) at a cap's radius (0: a lens), or a negative value for a radius
+ * under 0.05, which is not banked and is left alone. Rule 4 and section 17: RB215's scan used as
+ * data, the largest bulge Onshape drops at each banked radius, never interpolated. A radius within
+ * 1e-7 of a table radius takes its value, any other the lower of its two neighbours; under 0.2
+ * and from 4.8 up, and for a lens, the floor (0.00626 or the parameter). The radii are decimal
+ * literals: a grid built as i x 0.05 misses its own entries */
+double crossingConstant(double radius)
+{
+    static constexpr std::pair<double, double> table[] = {
+        {0.2, 0.00626},
+        {0.25, 0.00634},
+        {0.3, 0.00653},
+        {0.35, 0.00678},
+        {0.4, 0.00704},
+        {0.45, 0.00679},
+        {0.5, 0.00661},
+        {0.55, 0.00648},
+        {0.6, 0.00639},
+        {0.65, 0.00633},
+        {0.7, 0.00629},
+        {0.75, 0.00627},
+        {0.8, 0.00626},
+        {0.85, 0.00627},
+        {0.9, 0.00628},
+        {0.95, 0.00631},
+        {0.97, 0.00632},
+        {0.99, 0.00634},
+        {1.0, 0.00634},
+        {1.02, 0.00636},
+        {1.05, 0.00638},
+        {1.1, 0.00643},
+        {1.15, 0.00647},
+        {1.2, 0.00652},
+        {1.25, 0.00647},
+        {1.3, 0.00643},
+        {1.35, 0.00639},
+        {1.4, 0.00636},
+        {1.45, 0.00633},
+        {1.5, 0.00631},
+        {1.55, 0.00630},
+        {1.6, 0.00628},
+        {1.65, 0.00627},
+        {1.7, 0.00627},
+        {1.75, 0.00626},
+        {1.8, 0.00626},
+        {1.85, 0.00626},
+        {1.9, 0.00627},
+        {1.95, 0.00627},
+        {2.0, 0.00628},
+        {2.05, 0.00629},
+        {2.1, 0.00630},
+        {2.15, 0.00631},
+        {2.2, 0.00633},
+        {2.25, 0.00634},
+        {2.3, 0.00636},
+        {2.35, 0.00638},
+        {2.4, 0.00639},
+        {2.45, 0.00637},
+        {2.5, 0.00636},
+        {2.55, 0.00634},
+        {2.6, 0.00633},
+        {2.65, 0.00632},
+        {2.7, 0.00631},
+        {2.75, 0.00630},
+        {2.8, 0.00629},
+        {2.85, 0.00628},
+        {2.9, 0.00628},
+        {2.95, 0.00627},
+        {3.0, 0.00627},
+        {3.05, 0.00626},
+        {3.1, 0.00626},
+        {3.15, 0.00626},
+        {3.2, 0.00626},
+        {3.25, 0.00626},
+        {3.3, 0.00626},
+        {3.35, 0.00627},
+        {3.4, 0.00627},
+        {3.45, 0.00627},
+        {3.5, 0.00628},
+        {3.55, 0.00628},
+        {3.6, 0.00628},
+        {3.65, 0.00629},
+        {3.7, 0.00630},
+        {3.75, 0.00630},
+        {3.8, 0.00631},
+        {3.85, 0.00632},
+        {3.9, 0.00633},
+        {3.95, 0.00633},
+        {4.0, 0.00634},
+        {4.05, 0.00633},
+        {4.1, 0.00632},
+        {4.15, 0.00631},
+        {4.2, 0.00631},
+        {4.25, 0.00630},
+        {4.3, 0.00630},
+        {4.35, 0.00629},
+        {4.4, 0.00629},
+        {4.45, 0.00628},
+        {4.5, 0.00628},
+        {4.55, 0.00627},
+        {4.6, 0.00627},
+        {4.65, 0.00627},
+        {4.7, 0.00627},
+        {4.75, 0.00627}
+    };
+    const double floor = crossingWidth();
+    if (radius <= 0.0) {
+        return floor;
+    }
+    if (radius < 0.05) {
+        return -1.0;
+    }
+    if (radius < 0.2 || radius >= 4.8 || !crossingTableUsed()) {
+        return floor;
+    }
+    const std::size_t count = std::size(table);
+    for (std::size_t k = 0; k < count; ++k) {
+        if (std::abs(radius - table[k].first) <= 1e-7) {
+            return std::max(floor, table[k].second);
+        }
+        if (radius < table[k].first) {
+            const double lower = k == 0 ? table[k].second : std::min(table[k - 1].second, table[k].second);
+            return std::max(floor, lower);
+        }
+    }
+    return floor;
 }
 
 /// The one face other than \a face across every edge of a side; null if there isn't one
@@ -4438,6 +4696,7 @@ struct SliverCandidate
     std::vector<TopoDS_Edge> other;  ///< the side that goes
     TopoDS_Face keptAcross;          ///< the face across the kept side
     TopoDS_Face otherAcross;         ///< the face across the other side: it takes the joint
+    std::vector<TopoDS_Vertex> ends; ///< the end vertices: where the sides cross
     double width = 0.0;
 };
 
@@ -4449,13 +4708,15 @@ using JointRuns = std::vector<std::pair<std::vector<TopoDS_Edge>, std::vector<To
 TopoDS_Face faceWithJoints(
     const TopoDS_Face& face,
     const JointRuns& runs,
-    const TopTools_DataMapOfShapeListOfShape& swaps
+    const TopTools_DataMapOfShapeListOfShape& swaps,
+    std::string& why
 )
 {
     const TopoDS_Face forward = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
     // The runs and joints are placed as the result's explorer gives them: a face placed by a
     // location of its own would take them twice. A Boolean's new faces have none; refuse the rest
     if (!forward.Location().IsIdentity()) {
+        why = "a wall with a location of its own";
         return {};
     }
     TopLoc_Location location;
@@ -4492,6 +4753,7 @@ TopoDS_Face faceWithJoints(
                 continue;
             }
             if (inWire.size() != run.size()) {
+                why = "a side not whole in its wall's wire";
                 return {};
             }
             ++found;
@@ -4509,6 +4771,7 @@ TopoDS_Face faceWithJoints(
                 }
             }
             if (start.IsNull()) {
+                why = "a side with no start in its wall's wire";
                 return {};
             }
             TopoDS_Vertex at = start;
@@ -4534,6 +4797,7 @@ TopoDS_Face faceWithJoints(
                     }
                 }
                 if (!chained) {
+                    why = "a joint that does not chain from the side's start";
                     return {};
                 }
             }
@@ -4555,6 +4819,7 @@ TopoDS_Face faceWithJoints(
         builder.Add(rebuilt, next);
     }
     if (found != static_cast<int>(runs.size())) {
+        why = "a side not found in its wall";
         return {};
     }
     return rebuilt;
@@ -4628,13 +4893,14 @@ SliverCandidate crossingCandidate(
     for (BRepTools_WireExplorer it(wire, face); it.More(); it.Next()) {
         ring.push_back(it.Current());
     }
-    // Old (0): its own operand's edges only; imprinted (1): another's only, or a section edge
+    // Old (0): its own operand's edges only; imprinted (1): another's only. A section edge (an image
+    // of no input edge) is never an imprinted side: no banked merge has one (rule 3, RB206)
     std::vector<int> kind;
     for (const TopoDS_Edge& edge : ring) {
         const auto found = edgeOwners.find(edge);
         if (found == edgeOwners.end()) {
-            kind.push_back(1);
-            continue;
+            why = "section side";
+            return candidate;
         }
         const auto& list = found->second;
         const bool own = std::find(list.begin(), list.end(), operand) != list.end();
@@ -4689,8 +4955,13 @@ SliverCandidate crossingCandidate(
         return candidate;
     }
     const double width = sideWidth(oldSide, newSide);
-    if (width > crossingWidth()) {
-        why = "wider than the crossing constant";
+    const double constant = crossingConstant(capRadius(oldSide, newSide));
+    if (constant < 0.0) {
+        why = "cap radius under 0.05";
+        return candidate;
+    }
+    if (width > constant + 1e-7) {
+        why = "cap over its constant";
         return candidate;
     }
     // The faces across are walls of the face, standing on its plane (rule 5)
@@ -4724,10 +4995,11 @@ SliverCandidate crossingCandidate(
             return candidate;
         }
     }
-    // Each wall rises at least max(0.02, 2.5 w) from its side at the middle (RB208)
-    const double least = std::max(sliverWallHeight, 2.5 * width);
-    if (!risesFrom(oldAcross, middlePoint(oldSide), up, least)
-        || !risesFrom(newAcross, middlePoint(newSide), up, least)) {
+    // Each wall rises at least max(0.02, 2.5 w) from its side at the middle, on its surface (RB208;
+    // less 1e-7, so that RB208's wall of exactly 0.02 passes in doubles)
+    const double least = std::max(sliverWallHeight, 2.5 * width) - 1e-7;
+    if (!risesFrom(oldAcross, middlePoint(oldSide), up, least, facesOfEdge)
+        || !risesFrom(newAcross, middlePoint(newSide), up, least, facesOfEdge)) {
         why = "a short neighbour";
         return candidate;
     }
@@ -4740,6 +5012,7 @@ SliverCandidate crossingCandidate(
     // The imprinted side stays as the joint: Onshape reports the wall's line (RB112, RB205) and the
     // wall's spline (RB212), each the imprinted side
     candidate.face = face;
+    candidate.ends = crossing;
     candidate.width = width;
     candidate.kept = newSide;
     candidate.other = oldSide;
@@ -4778,9 +5051,10 @@ SliverMerge mergeTolerantSlivers(
     }
     // Vertices whose tolerance the merge may raise, with what it was, to put back on an undo
     std::vector<std::pair<TopoDS_Vertex, double>> raised;
+    // Newest first: a vertex two joints share was recorded twice, its first value last
     auto putBack = [&raised]() {
-        for (const auto& [vertex, tolerance] : raised) {
-            Handle(BRep_TVertex)::DownCast(vertex.TShape())->Tolerance(tolerance);
+        for (auto it = raised.rbegin(); it != raised.rend(); ++it) {
+            Handle(BRep_TVertex)::DownCast(it->first.TShape())->Tolerance(it->second);
         }
     };
     try {
@@ -4843,15 +5117,24 @@ SliverMerge mergeTolerantSlivers(
             }
         }
 
-        // One merge per face: a candidate across from another, or sharing its joint, stays
+        // No shared ends: two candidates meeting at an end vertex are both left alone, since the
+        // two merges would move one vertex to two places (rule 6, case 16). One merge per face: a
+        // candidate across from another, or sharing its joint, stays too
         std::vector<SliverCandidate> chosen;
         for (std::size_t k = 0; k < candidates.size(); ++k) {
             const SliverCandidate& candidate = candidates[k];
+            bool shared = false;
             bool clash = false;
             for (std::size_t j = 0; j < candidates.size(); ++j) {
-                if (j != k) {
-                    clash = clash || candidates[j].keptAcross.IsSame(candidate.face)
-                        || candidates[j].otherAcross.IsSame(candidate.face);
+                if (j == k) {
+                    continue;
+                }
+                clash = clash || candidates[j].keptAcross.IsSame(candidate.face)
+                    || candidates[j].otherAcross.IsSame(candidate.face);
+                for (const TopoDS_Vertex& end : candidate.ends) {
+                    for (const TopoDS_Vertex& other : candidates[j].ends) {
+                        shared = shared || end.IsSame(other);
+                    }
                 }
             }
             for (const SliverCandidate& taken : chosen) {
@@ -4860,6 +5143,10 @@ SliverMerge mergeTolerantSlivers(
                         clash = clash || edge.IsSame(other);
                     }
                 }
+            }
+            if (shared) {
+                ++merge.left["shared end"];
+                continue;
             }
             if (clash) {
                 ++merge.left["a sliver beside another"];
@@ -4927,13 +5214,15 @@ SliverMerge mergeTolerantSlivers(
         }
         TopTools_IndexedMapOfShape rebuiltFaces;
         for (const auto& [face, runs] : takers) {
-            const TopoDS_Face rebuilt = faceWithJoints(face, runs, swaps);
+            std::string why;
+            const TopoDS_Face rebuilt = faceWithJoints(face, runs, swaps, why);
             if (rebuilt.IsNull()) {
                 merge = SliverMerge();
                 merge.undone = true;
                 FC_WARN(
                     "Boolean: " << chosen.size()
-                                << " tolerant slivers kept: a joint does not close its face"
+                                << " tolerant slivers kept: a joint does not close its face (" << why
+                                << ")"
                 );
                 return merge;
             }
@@ -4952,11 +5241,18 @@ SliverMerge mergeTolerantSlivers(
                         gp_Dir normal;
                         double distance = 0.0;
                         if (normalNear(rebuilt, point, normal, distance)) {
-                            reach = std::max(reach, distance * 1.01);
+                            reach = std::max(reach, distance * sliverMargin);
                         }
                     }
                     BRep_Builder().UpdateEdge(edge, reach);
                     BRepLib::SameParameter(edge, reach);
+                    // A vertex's tolerance is at least that of every edge ending at it (N3)
+                    const double edgeTolerance = BRep_Tool::Tolerance(edge);
+                    for (const TopoDS_Vertex& vertex : {first, last}) {
+                        if (BRep_Tool::Tolerance(vertex) < edgeTolerance) {
+                            BRep_Builder().UpdateVertex(vertex, edgeTolerance);
+                        }
+                    }
                 }
             }
             TopTools_ListOfShape list;

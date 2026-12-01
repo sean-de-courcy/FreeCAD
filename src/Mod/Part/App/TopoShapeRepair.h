@@ -365,23 +365,29 @@ struct SliverMerge
  * notes/sliver-merge-1082.md: RB111/RB112's caps, RB205's bulge, the gaskets' lenses).
  *
  * A face of \a result is merged away when all of these hold:
- * - it is planar, an image of one input face, with one wire, and narrow (2 x area / perimeter at
- *   most 0.0101);
+ * - it is planar, an image of one input face, with one wire, and narrow (area at most 0.0064 x half
+ *   the perimeter);
  * - its wire is two sides, each pieces of one curve, meeting at two vertices: an old side, whose
  *   edges are images of edges of its own operand only, and an imprinted side, whose edges are
- *   images of another operand's edges only or section edges. An edge of both makes it no candidate;
+ *   images of another operand's edges only. A section edge (an image of no input edge) or an edge
+ *   of both operands makes it no candidate;
  * - no vertex inside a side carries a third face, and one face lies across each side;
- * - the largest distance between the sides (the bulge) is at most 0.00625 (RB205: dropped at
- *   0.0062, kept from 0.0063 at radius 5), or the parameter "MergeSliverCrossingWidth", or the
- *   environment's FREECAD_CH_SLIVER_CROSSING_WIDTH (the TEST caps disagree; row O9 is asked);
+ * - the largest distance between the sides (the bulge) is at most c(R): for a cap of radius R,
+ *   RB215's table of the largest bulge Onshape drops (the lower neighbour off a banked radius; a
+ *   radius under 0.05 is left alone), else the floor 0.00626, safe at every radius, which a lens
+ *   always takes. The floor is the parameter "MergeSliverCrossingWidth" (or the environment's
+ *   FREECAD_CH_SLIVER_CROSSING_WIDTH), and "MergeSliverCrossingTable" false switches the table off;
  * - the faces across the two sides are walls of the face (a plane parallel to its normal, a
  *   cylinder about it, an extrusion along it), each rising at least max(0.02, 2.5 x the width)
- *   from its side at the middle (RB208), with outward normals within 0.01 rad at the middle of
- *   the shorter side (RB205), and each side lies within the width of the other side's wall;
- * - its two crossing vertices are the Boolean's own (no input's).
+ *   less 1e-7 from its side at the middle, on its surface (RB208), with outward normals within
+ *   0.01 rad at the middle of the shorter side (RB205), and each side lies within the width of the
+ *   other side's wall;
+ * - its two crossing vertices are the Boolean's own (no input's), and no other candidate shares
+ *   one (both are left: "shared end").
  * The merge (RB112's form): the face is removed; the imprinted side becomes the edge between the
  * two walls (RB112, RB205, RB212), a new edge with the same curve, with a curve on the other wall
- * by projection and its tolerance raised to its distance from that wall. The old side's edges go.
+ * by projection and its tolerance raised to 1.05 x its distance from that wall (its vertices at
+ * least the edge's). The old side's edges go.
  * The two walls are rebuilt with the same surfaces. Nothing is changed in place: \a result and the
  * inputs stay as they were (a crossing vertex's tolerance may rise, and is put back on an undo).
  * The changed faces must pass the check (KernelBudget::checkValid(), or \a check for tests), the

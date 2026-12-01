@@ -1534,25 +1534,37 @@ TEST_F(SpotFacesTest, aPadUpToAPlaneWithItsCornerOnTheConeLeavesNoSpot)
 namespace
 {
 
-/// RB111: box x 0..20, y 0..10, z 0..10; a disc of radius 5 centred (10, 5 - d) on its top,
-/// 0.2 high, passing the wall y 0 by d
-std::vector<Part::TopoShape> capModel(double d)
+/// RB111 and RB213: box x 0..20, y 0..10, z 0..10; a disc of radius r centred (10, r - d) on its
+/// top, 0.2 high, passing the wall y 0 by d
+std::vector<Part::TopoShape> capModel(double d, double r = 5)
 {
     return {
         Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
         Part::TopoShape(
-            BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 5 - d, 10), gp::DZ()), 5, 0.2).Shape(),
+            BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, r - d, 10), gp::DZ()), r, 0.2).Shape(),
             2
         )
     };
 }
 
-/// A disc of radius 5, 10 high, with a second disc of radius 5 on it moved by s along x: the top
-/// keeps a crescent between the two circles, at most s wide, and the second disc's foot one beyond
-std::vector<Part::TopoShape> crescentModel(double s)
+/** A disc of radius 5, 10 high, and a second disc of radius 5 on its top (z 10..11) moved by s
+ * along x: the top keeps a crescent at most s wide.  foot: the second disc's foot beyond the
+ * first is a crescent too, meeting the first at both ends. Else a box x 1..10 fused to the first
+ * disc backs the foot, as the gaskets' bodies do: the foot is then bounded by an arc and the box's
+ * edge (no candidate), and the top keeps one lens between two circles, both input edges */
+std::vector<Part::TopoShape> crescentModel(double s, bool foot = false)
 {
+    Part::TopoShape disc(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 5, 10).Shape(), 1);
+    if (!foot) {
+        Part::TopoShape base;
+        base.makeElementBoolean(
+            Part::OpCodes::Fuse,
+            {disc, Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(1, -10, 0), 9, 20, 10).Shape(), 3)}
+        );
+        disc = Part::TopoShape(base.getShape(), 1);
+    }
     return {
-        Part::TopoShape(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 5, 10).Shape(), 1),
+        disc,
         Part::TopoShape(
             BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(s, 0, 10), gp::DZ()), 5, 1).Shape(),
             2
@@ -1683,7 +1695,7 @@ TEST_F(SliverMergeTest, aCapUnderTheBulgeIsMergedAsRB112)
         GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
     }
     SliverMergeSwitch on(true);
-    for (double d : {0.003, 0.005, 0.006, 0.0062}) {
+    for (double d : {0.003, 0.005, 0.006, 0.0062, 0.00626}) {
         const auto model = capModel(d);
         const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
         const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
@@ -1701,8 +1713,10 @@ TEST_F(SliverMergeTest, aCapUnderTheBulgeIsMergedAsRB112)
     // RB112 at d 0.005: the cylinder meets the wall y 0 along one line between the crossings
     const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, capModel(0.005));
     int joints = 0;
-    for (TopExp_Explorer it(merged.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
-        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(merged.getShape(), TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
         BRepAdaptor_Curve curve(edge);
         if (curve.GetType() != GeomAbs_Line) {
             continue;
@@ -1729,7 +1743,7 @@ TEST_F(SliverMergeTest, aCapFromTheBulgeUpIsKept)
         GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
     }
     SliverMergeSwitch on(true);
-    for (double d : {0.0063, 0.0065, 0.007, 0.010, 0.020}) {
+    for (double d : {0.00627, 0.0063, 0.0065, 0.007, 0.010, 0.020}) {
         const auto model = capModel(d);
         const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
         const Part::TopoShape kept = booleanOf(Part::OpCodes::Fuse, model);
@@ -1743,21 +1757,28 @@ TEST_F(SliverMergeTest, aCapFromTheBulgeUpIsKept)
     }
 }
 
-TEST_F(SliverMergeTest, aCrescentBetweenTwoArcsIsMergedUnderTheBulgeOnly)
+TEST_F(SliverMergeTest, aLensBetweenTwoArcsIsMergedUnderTheFloorOnly)
 {
     if (environmentDecides()) {
         GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
     }
     SliverMergeSwitch on(true);
-    for (double s : {0.004, 0.006}) {
+    // A lens takes the floor, 0.00626 (rule 4)
+    for (double s : {0.004, 0.006, 0.00626}) {
         const auto model = crescentModel(s);
         const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
         const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
-        // The top's crescent and the second disc's overhanging foot: two faces fewer
-        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 2) << "s " << s;
+        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1) << "s " << s;
         EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << "s " << s;
     }
-    for (double s : {0.0065, 0.01}) {
+    // The top's crescent and the second disc's foot meet at both ends: both left (rule 6)
+    for (double s : {0.004, 0.006}) {
+        const auto model = crescentModel(s, true);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape())) << "s " << s;
+    }
+    for (double s : {0.0063, 0.0065, 0.01}) {
         const auto model = crescentModel(s);
         const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
         const Part::TopoShape kept = booleanOf(Part::OpCodes::Fuse, model);
@@ -1787,14 +1808,15 @@ TEST_F(SliverMergeTest, theLedgeTheRiserAndAnOffCallerAreLeftAlone)
     EXPECT_EQ(capsAt10(notAsked.getShape()), 1);
 }
 
-TEST_F(SliverMergeTest, aCapCutFromTheBoxIsMergedAndAFinTopIsNot)
+TEST_F(SliverMergeTest, aCutCapBesideASectionEdgeAndAFinTopAreLeft)
 {
     if (environmentDecides()) {
         GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
     }
     SliverMergeSwitch on(true);
     // RB111 as a cut: a disc pocket 0.2 deep whose circle enters the box past its wall y 0 by d
-    // leaves a cap of floor between the arc and the wall, both faces across it facing -y
+    // leaves a cap of floor between the arc and the wall. Its line is where the wall cuts the
+    // floor, a section edge: never a side (rule 3, "section side"), so the cap stays
     for (double d : {0.003, 0.006}) {
         const std::vector<Part::TopoShape> model {
             Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
@@ -1804,9 +1826,8 @@ TEST_F(SliverMergeTest, aCapCutFromTheBoxIsMergedAndAFinTopIsNot)
             )
         };
         const Part::TopoShape off = booleanOf(Part::OpCodes::Cut, model, Part::BooleanSliverMerge::Off);
-        const Part::TopoShape merged = booleanOf(Part::OpCodes::Cut, model);
-        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1) << "d " << d;
-        EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << "d " << d;
+        const Part::TopoShape kept = booleanOf(Part::OpCodes::Cut, model);
+        EXPECT_EQ(faceCount(kept.getShape()), faceCount(off.getShape())) << "d " << d;
     }
     // The crescent cut into a disc's top: a fin between two walls facing apart, never merged
     for (double s : {0.004, 0.006}) {
@@ -1905,12 +1926,145 @@ TEST_F(SliverMergeTest, theCrossingWidthIsAParameter)
         ~Restore()
         {
             group->RemoveFloat("MergeSliverCrossingWidth");
+            group->RemoveBool("MergeSliverCrossingTable");
         }
     } restore {group};
-    // At the default 0.00625 a cap of bulge 0.0063 stays (RB205 at radius 5); at 0.0064 it goes
+    // At the default 0.00626 a cap of bulge 0.0063 stays (RB205 at radius 5); at 0.0064 it goes
     EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.0063)).getShape()), 1);
     group->SetFloat("MergeSliverCrossingWidth", 0.0064);
     EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.0063)).getShape()), 0);
+    group->RemoveFloat("MergeSliverCrossingWidth");
+    // The table off: radius 1 takes the floor, and a cap of 0.00634 it drops stays
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.00634, 1)).getShape()), 0);
+    group->SetBool("MergeSliverCrossingTable", false);
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.00634, 1)).getShape()), 1);
+    group->RemoveBool("MergeSliverCrossingTable");
+}
+
+TEST_F(SliverMergeTest, eachRadiusDropsAndKeepsCapsByRB215sTable)
+{
+    if (environmentDecides() || std::getenv("FREECAD_CH_SLIVER_CROSSING_WIDTH")) {
+        GTEST_SKIP() << "the environment sets the switch or the width";
+    }
+    SliverMergeSwitch on(true);
+    // Cases 5 and 6, RB205, RB213 and RB215 (section 17): {radius, bulge, dropped by the rule}.
+    // Floors, peaks, the radius-1 sweep, and two radii between banked ones (the lower neighbour)
+    struct Row
+    {
+        double r;
+        double d;
+        bool dropped;
+    };
+    const Row rows[] = {
+        {20, 0.002, true},       {20, 0.006, true},        {20, 0.00626, true},
+        {20, 0.00627, false},    {20, 0.0065, false},      {0.2, 0.00626, true},
+        {0.8, 0.00626, true},    {1.8, 0.00626, true},     {3.2, 0.00626, true},
+        {0.2, 0.00627, false},   {0.8, 0.00627, false},    {1.8, 0.00627, false},
+        {3.2, 0.00627, false},   {0.4, 0.00704, true},     {1.2, 0.00652, true},
+        {2.4, 0.00639, true},    {4, 0.00634, true},       {0.4, 0.00705, false},
+        {1.2, 0.00653, false},   {2.4, 0.0064, false},     {4, 0.00635, false},
+        {1, 0.001, true},        {1, 0.006, true},         {1, 0.00634, true},
+        {1, 0.00635, false},     {0.99, 0.00634, true},    {0.9, 0.00629, false},
+        {0.975, 0.00632, true},  {0.975, 0.00633, false},  {1.225, 0.00647, true},
+        {1.2000002, 0.0065, false}, {0.1, 0.00626, true},  {0.1, 0.0063, false},
+    };
+    for (const Row& row : rows) {
+        const auto model = capModel(row.d, row.r);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(capsAt10(off.getShape()), 1) << "r " << row.r << " d " << row.d;
+        EXPECT_EQ(capsAt10(on.getShape()), row.dropped ? 0 : 1) << "r " << row.r << " d " << row.d;
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()) - (row.dropped ? 1 : 0))
+            << "r " << row.r << " d " << row.d;
+        EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid()) << "r " << row.r << " d " << row.d;
+    }
+}
+
+TEST_F(SliverMergeTest, theNormalsAreComparedAtTheMiddleOnly)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 28, RB205 at radius 1, d 0.006: the walls differ by about 0.055 rad at the cap's
+    // quarter points, and Onshape drops it
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.006, 1)).getShape()), 0);
+}
+
+TEST_F(SliverMergeTest, aCommonDropsItsCap)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 24, RB210: A = box U slab (-1..21, -1..11, z 10..10.2); B = block (z <= 10) U disc of
+    // radius 5 at (10, 5 - d), z 10..10.3. The Common is RB111's union: the cap's line is A's own
+    // edge and its arc B's. Onshape drops it at d 0.005 and keeps it at 0.0065
+    for (double d : {0.005, 0.0065}) {
+        const Part::TopoShape a = booleanOf(
+            Part::OpCodes::Fuse,
+            {Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
+             Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(-1, -1, 10), 22, 12, 0.2).Shape(), 2)},
+            Part::BooleanSliverMerge::Off
+        );
+        const Part::TopoShape b = booleanOf(
+            Part::OpCodes::Fuse,
+            {Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(-5, -5, -5), 30, 20, 15).Shape(), 3),
+             Part::TopoShape(
+                 BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10, 5 - d, 10), gp::DZ()), 5, 0.3).Shape(),
+                 4
+             )},
+            Part::BooleanSliverMerge::Off
+        );
+        const std::vector<Part::TopoShape> model {a, b};
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Common, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Common, model);
+        EXPECT_EQ(capsAt10(off.getShape()), 1) << "d " << d;
+        EXPECT_EQ(capsAt10(on.getShape()), d < 0.006 ? 0 : 1) << "d " << d;
+        EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid()) << "d " << d;
+    }
+}
+
+TEST_F(SliverMergeTest, aCapBetweenPlacedOperandsIsMerged)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // RB111 at d 0.005 with both operands placed by a location, as PartDesign places a feature's
+    // base and tool: the walls and sides then come with locations of their own
+    gp_Trsf turn;
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), 0.5);
+    gp_Trsf shift;
+    shift.SetTranslation(gp_Vec(100, 50, -20));
+    const TopLoc_Location placed(shift * turn);
+    {
+        std::vector<Part::TopoShape> model = capModel(0.005);
+        for (auto& shape : model) {
+            shape = Part::TopoShape(shape.getShape().Moved(placed), shape.Tag);
+        }
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1);
+        EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
+    }
+    // Each operand placed by its own location: the base turned, the disc moved to match it
+    std::vector<Part::TopoShape> model = capModel(0.005);
+    model[0] = Part::TopoShape(model[0].getShape().Moved(TopLoc_Location(turn)), model[0].Tag);
+    model[1] = Part::TopoShape(
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp::DZ()), 5, 0.2)
+            .Shape()
+            .Moved(TopLoc_Location(turn) * TopLoc_Location([] {
+                gp_Trsf t;
+                t.SetTranslation(gp_Vec(10, 5 - 0.005, 10));
+                return t;
+            }())),
+        2
+    );
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) - 1);
+    EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
 }
 
 TEST_F(SliverMergeTest, aCapBesideAShortWallIsLeftAlone)

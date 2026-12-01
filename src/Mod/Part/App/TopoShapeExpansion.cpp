@@ -16114,7 +16114,8 @@ TopoShape& TopoShape::makeElementBoolean(
     // (ops#1082, off by default): named once, from the Boolean's history and the merge's
     SliverMerge sliverMerged;
     if (buildShell && sliverMerge == BooleanSliverMerge::Feature
-        && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0)
+        && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0
+            || strcmp(maker, Part::OpCodes::Common) == 0)
         && mergeTolerantSliversEnabled()) {
         sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
     }
