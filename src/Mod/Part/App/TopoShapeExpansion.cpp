@@ -11535,6 +11535,31 @@ TopoShape& TopoShape::makeElementChamfer(
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
+        // ops#1216 decision A: Narrowest angle along an edge whose faces' angle varies, where the
+        // width on both faces all round is about to be returned (OCCT's chamfer, or the dress-up's
+        // construction of it): kept and logged, or refused when narrowestKeepsOcctChamfer is false
+        bool narrowestPending = false;
+        FilletFallback::AngleSpan narrowestSpan;
+        const auto keepOcctNarrowest = [&]() {
+            if (!narrowestPending) {
+                return;
+            }
+            if (!narrowestKeepsOcctChamfer) {
+                FC_THROWM(
+                    Base::CADKernelError,
+                    "The chamfer's width at the narrowest angle is built only where every picked "
+                    "edge is a closed edge of its own, between a plane and a cylinder or a "
+                    "cylinder and a cone"
+                );
+            }
+            logNarrowestException(
+                shape,
+                edges,
+                narrowestSpan,
+                radius1,
+                "not taken by the construction"
+            );
+        };
         if (chamferType == ChamferType::equalDistance) {
             std::vector<TopoDS_Shape> plain;
             plain.reserve(inputEdges.size());
@@ -11548,34 +11573,27 @@ TopoShape& TopoShape::makeElementChamfer(
             }
             // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
             // with no WidthAt (the skeptic's silent path 4). Never a silent width on both faces
-            // all round for the other values (section 4 point 10); Narrowest angle's exception is
-            // narrowestKeepsOcctChamfer, logged with what Onshape's ball would give
-            FilletFallback::AngleSpan span;
+            // all round for the other values (section 4 point 10). Narrowest angle is decided
+            // where OCCT's width on both faces is returned (keepOcctNarrowest below), so the
+            // constructions taken before it (a rim over a round, a kink, a pinch) stand
             const bool narrowest = width.at == FilletFallback::WidthAt::narrowest;
             if (!varying
                 && (!narrowest || !narrowestKeepsOcctChamfer
                     || FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG))
-                && FilletFallback::anglesVary(input.getShape(), plain, &span)) {
-                if (narrowest && narrowestKeepsOcctChamfer) {
-                    logNarrowestException(
-                        shape,
-                        edges,
-                        span,
-                        radius1,
-                        "not taken by the construction"
-                    );
+                && FilletFallback::anglesVary(input.getShape(), plain, &narrowestSpan)) {
+                if (narrowest) {
+                    narrowestPending = true;
                 }
                 else {
                     FC_THROWM(
                         Base::CADKernelError,
                         "The chamfer's width "
-                            << (narrowest ? "at the narrowest angle"
-                                : width.at == FilletFallback::WidthAt::widest
-                                ? "at the widest angle"
-                                : "at a reference point")
+                            << (width.at == FilletFallback::WidthAt::widest
+                                    ? "at the widest angle"
+                                    : "at a reference point")
                             << " is built only where every picked edge is a closed edge of its "
-                               "own, between a plane and a cylinder or a cylinder and a cone"
-                            << (narrowest ? "" : ": choose Narrowest angle")
+                               "own, between a plane and a cylinder or a cylinder and a cone: "
+                               "choose Narrowest angle"
                     );
                 }
             }
@@ -11718,9 +11736,11 @@ TopoShape& TopoShape::makeElementChamfer(
                 && !outcome->cusp && !outcome->ring && outcome->wrongWay.empty();
             if (deferred && (outcome->constructed ? outcome->construction.newRule : !invalidOnly)
                 && finishConstruction(*this, *deferred, deferredInput, op)) {
+                keepOcctNarrowest();
                 return *this;
             }
             if (finishConstruction(*this, *outcome, input, op)) {
+                keepOcctNarrowest();
                 return *this;
             }
             if (setbacksDiffer) {
@@ -11760,6 +11780,7 @@ TopoShape& TopoShape::makeElementChamfer(
                 : uniform        ? "uniform-retry"
                                  : "plain"
         );
+        keepOcctNarrowest();
         return makeElementShape(mkChamfer, input, op);
     }
     return *this;  // not reached: the second pass has no setbacks that differ
