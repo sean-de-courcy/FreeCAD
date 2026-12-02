@@ -763,10 +763,20 @@ class TestFilletEndsPastTheEndFace(unittest.TestCase):
                 self.assertAlmostEqual(shape.Area - base.Area, area, delta=1e-5)
                 self.assertEqual(len(shape.Faces), len(base.Faces) + 2)
 
-    def testRoundIntoAFlushHandleOrAChamferStaysRefused(self):
-        """Cause L's limits: the handle flush with the top (Onshape runs the round on past the end, RB138 L3, L4),
-        and a chamfer on handle (b) (no Onshape fact) stay refused."""
-        self.assertTrue(self.refuses(handle_block(flush=True), long_top, 3.0))
+    def testRoundRunsOnOverAFlushHandleAndAChamferStaysRefused(self):
+        """The handle flush with the top: Onshape runs the round on past the end over the handle to its far end
+        (RB138 L3, L4; ops#898 D): the base less each edge's corner prism carried on past x 34. A chamfer on handle
+        (b) (no Onshape fact) stays refused."""
+        base = handle_block(flush=True)
+        r = 3.0
+        expected = base
+        for y, sign in ((0.0, 1), (17.0, -1)):
+            centre = V(0, y + sign * r, 10 - r)
+            square = Part.makeBox(40, r, r, V(0, min(y, y + sign * r), 10 - r))
+            expected = expected.cut(square.cut(Part.makeCylinder(r, 40, centre, V(1, 0, 0))))
+        shape = self.dressUp(base, long_top, r)
+        self.assertLess(shape.cut(expected).Volume, 2e-5)
+        self.assertLess(expected.cut(shape).Volume, 2e-5)
         self.assertTrue(self.refuses(handle_block(), long_top, 3.0, "Chamfer"))
 
     def testFillsOfFootArcsEndingTangentToSidesBelowTheFloor(self):

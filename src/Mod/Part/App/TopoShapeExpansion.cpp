@@ -9046,6 +9046,118 @@ std::vector<std::vector<TopoDS_Shape>> makerContours(BRepFilletAPI_LocalOperatio
     return contours;
 }
 
+/** FreeCAD-CH ops#1051 step 1 (notes/class-c-chamfer-round-1051.md 8.1): a count-only log line
+ * per OCCT contour along which the faces' angle varies, where OCCT's own chamfer is returned. OCCT
+ * keeps both legs at w at every section; Onshape's legs follow the angle, by about
+ * e = w (tan(hi / 2) / tan(lo / 2) - 1) over the contour's lowest and highest angle. Changes
+ * nothing: whether such a contour refuses is decided on the sweep's count.
+ */
+void logVaryingContours(
+    const TopoShape& input,
+    BRepFilletAPI_MakeChamfer& maker,
+    const std::vector<TopoShape>& inputEdges,
+    ChamferType type,
+    double size1,
+    double size2,
+    const char* path
+)
+{
+    auto curveKind = [](GeomAbs_CurveType kind) {
+        switch (kind) {
+            case GeomAbs_Line:
+                return "line";
+            case GeomAbs_Circle:
+                return "circle";
+            case GeomAbs_Ellipse:
+                return "ellipse";
+            case GeomAbs_BSplineCurve:
+                return "bspline";
+            case GeomAbs_BezierCurve:
+                return "bezier";
+            default:
+                return "other";
+        }
+    };
+    auto surfaceKind = [](GeomAbs_SurfaceType kind) {
+        switch (kind) {
+            case GeomAbs_Plane:
+                return "plane";
+            case GeomAbs_Cylinder:
+                return "cylinder";
+            case GeomAbs_Cone:
+                return "cone";
+            case GeomAbs_Sphere:
+                return "sphere";
+            case GeomAbs_Torus:
+                return "torus";
+            case GeomAbs_BSplineSurface:
+                return "bspline";
+            case GeomAbs_SurfaceOfRevolution:
+                return "revolution";
+            case GeomAbs_SurfaceOfExtrusion:
+                return "extrusion";
+            default:
+                return "other";
+        }
+    };
+    try {
+        const auto contours = makerContours(maker);
+        for (std::size_t c = 0; c < contours.size(); ++c) {
+            const auto& contour = contours[c];
+            double lowest = 0.0;
+            double highest = 0.0;
+            if (!FilletFallback::angleRange(input.getShape(), contour, lowest, highest)
+                || highest - lowest <= 1e-7) {
+                continue;
+            }
+            const char* kind = type == ChamferType::equalDistance ? "equal"
+                : type == ChamferType::twoDistances               ? "two-distances"
+                                                                  : "distance-angle";
+            std::ostringstream e;
+            if (type == ChamferType::distanceAngle || lowest <= 0.0 || highest >= std::numbers::pi) {
+                e << "n/a";
+            }
+            else {
+                const double w = type == ChamferType::twoDistances ? std::max(size1, size2) : size1;
+                e << w * (std::tan(highest / 2) / std::tan(lowest / 2) - 1.0);
+            }
+            int listed = 0;
+            std::set<std::string> curves;
+            std::set<std::string> faces;
+            for (const auto& edge : contour) {
+                if (std::any_of(inputEdges.begin(), inputEdges.end(), [&](const TopoShape& in) {
+                        return in.getShape().IsSame(edge);
+                    })) {
+                    ++listed;
+                }
+                curves.insert(curveKind(BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType()));
+                for (const auto& face : input.findAncestorsShapes(edge, TopAbs_FACE)) {
+                    faces.insert(surfaceKind(BRepAdaptor_Surface(TopoDS::Face(face)).GetType()));
+                }
+            }
+            auto join = [](const std::set<std::string>& names) {
+                std::string out;
+                for (const auto& name : names) {
+                    out += (out.empty() ? "" : "+") + name;
+                }
+                return out;
+            };
+            FC_LOG("class C stop: contour " << c + 1 << " spread_deg "
+                                            << Base::toDegrees(highest - lowest) << " lo_deg "
+                                            << Base::toDegrees(lowest) << " hi_deg "
+                                            << Base::toDegrees(highest) << " w " << size1 << " w2 "
+                                            << size2 << " e " << e.str() << " type " << kind
+                                            << " path " << path << " edges " << contour.size()
+                                            << " listed " << listed << " curves " << join(curves)
+                                            << " faces " << join(faces));
+        }
+    }
+    catch (const Standard_Failure&) {
+    }
+    catch (const Base::Exception&) {
+    }
+}
+
 /** FreeCAD-CH (ops#953): whether one of OCCT's contours ends at a vertex where OCCT 8.0.1's fillet
  * and chamfer builder reads an edge it never set, an access violation (notes/fillet-pinched-vertex-953.md).
  * At a contour's end V, the edges at V of the end edge's two faces, other than the end edge, are
@@ -11128,6 +11240,10 @@ TopoShape& TopoShape::makeElementFillet(
             );
         }
         if (outcome->invalid) {
+            // ops#898 D: logged too, so that a probe of the one-edge path reads why the
+            // construction refused (the feature's own check names OCCT's shape only)
+            FC_LOG("fillet: OCCT's result is invalid, the exact construction refused: "
+                   << outcome->reason);
             FilletFallback::noteInvalidResult(outcome->reason);
         }
     }
@@ -11436,6 +11552,46 @@ TopoShape& TopoShape::makeElementChamfer(
                     << reason
             );
         }
+        // FreeCAD-CH ops#1051 class C (notes/class-c-chamfer-round-1051.md 8.2): a hole's rim
+        // over a round, the round's stretch picked: Onshape's two constant ranges, not OCCT's legs
+        if (!varying && !setbacksDiffer && chamferType != ChamferType::distanceAngle
+            && width.at == FilletFallback::WidthAt::narrowest && mkChamfer.NbContours() == 1) {
+            std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> listed;
+            for (const auto& edge : inputEdges) {
+                TopoDS_Shape face;
+                if (flipDirection == Flip::flip) {
+                    const auto faces = input.findAncestorsShapes(edge.getShape(), TopAbs_FACE);
+                    if (!faces.empty()) {
+                        face = faces.back();
+                    }
+                }
+                else {
+                    face = input.findAncestorShape(edge.getShape(), TopAbs_FACE);
+                }
+                listed.emplace_back(edge.getShape(), face);
+            }
+            FilletFallback::Construction construction;
+            std::string reason;
+            const auto rim = FilletFallback::rimOverRound(
+                input.getShape(),
+                makerContours(mkChamfer).front(),
+                listed,
+                radius1,
+                chamferType == ChamferType::twoDistances ? radius2 : radius1,
+                construction,
+                reason
+            );
+            if (rim == FilletFallback::RimOverRound::built) {
+                FilletFallback::finish(*this, construction, input, op);
+                return *this;
+            }
+            if (rim == FilletFallback::RimOverRound::refused) {
+                FC_THROWM(Base::CADKernelError, "The chamfer along the hole's rim: " << reason);
+            }
+            FC_LOG("chamfer: not a rim over a round ("
+                   << (rim == FilletFallback::RimOverRound::failed ? "failed: " : "") << reason
+                   << ")");
+        }
         FilletFallback::takeInvalidResult();
         auto outcome
             = buildDressUp(mkChamferPtr, input, inputEdges, request, "The chamfer", varying);
@@ -11505,6 +11661,18 @@ TopoShape& TopoShape::makeElementChamfer(
                 FilletFallback::noteInvalidResult(outcome->reason);
             }
         }
+        logVaryingContours(
+            input,
+            mkChamfer,
+            inputEdges,
+            chamferType,
+            radius1,
+            radius2,
+            varying           ? "ops942-fallback"
+                : setbacksDiffer ? "chain"
+                : uniform        ? "uniform-retry"
+                                 : "plain"
+        );
         return makeElementShape(mkChamfer, input, op);
     }
     return *this;  // not reached: the second pass has no setbacks that differ

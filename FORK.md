@@ -585,7 +585,22 @@ names it.
 | `fix/i1190-foot-arc-forms` | fix | ops#1190 | - | open | `1ef6ff4a82` (fork PR 587), 2026-11-29 | never (fork fix): a foot arc ending at its floor's rim is cause P's cusp end, not ops#1040 B's touch: built again as Onshape's |
 | `fix/i1144-direct-planes` | fix | ops#1144 | - | open | `6fc27ad3df` (fork PR 579), 2026-11-29 | drop if upstream's refine builds merged planes without ShapeFix and whole-shell sewing |
 | `fix/i1195-studio-common` | fix | ops#1195 | - | open | `c4a2457117` (fork PR 589), 2026-11-29 | fork-only (the studio-owner route) |
-| `fix/i1195-join-check` | fix | ops#1195 | - | open | (fork PR 590) | fork-only (the studio-owner route) |
+| `fix/i1195-join-check` | fix | ops#1195 | - | open | `a514119593` (fork PR 590), 2026-11-29 | fork-only (the studio-owner route) |
+| `fix/i1157-insert-mini-fillet` | fix | ops#1157 | - | open | `fa38f2eb69` (fork PR 585), 2026-12-01 | drop if upstream's fillet ends a concave round on a wall opening's outline |
+| `fix/i1040-notch-flare` | fix | ops#1040 | - | open | `adad8cbd6e` (fork PR 591), 2026-12-01 | drop if upstream's fillet ends a concave round on a flared groove's opening |
+| `fix/i1202-notch-mouth` | fix | ops#1202 | - | open | `1fbe12d51d` (fork PR 594), 2026-12-01 | drop if upstream's fillet builds a rolling ball on spline walls |
+| `fix/i1202-notch-mouth-a` | fix | ops#1202 | - | open | `863f306816` (fork PR 595), 2026-12-01 | drop if upstream's fillet builds a notch mouth's meeting rounds |
+| `fix/i1045-notch-end-foot-ellipse` | fix | ops#1045 | - | open | `ba9ff5142c` (fork PR 597), 2026-12-01 | drop if upstream's fillet builds a round along an ellipse's foot and a notch end past a trimmed groove |
+| `fix/i1208-pattern-sector-retry` | fix | ops#1208 | - | open | `8cf3a59840` (fork PR 598), 2026-12-01 | dropped if upstream's OCCT fuses a column through an elbow's torus right (with `fix/i1086-pad-retry`) |
+| `fix/i1193-upto-sector-rung` | fix | ops#1193 | - | open | `fd8295de5a` (fork PR 599), 2026-12-01 | dropped if upstream's OCCT classifier places points beside a revolved face right (with `fix/i1167-uptonext-rule`) |
+| `fix/i1220-f-reseat` | fix | ops#1220 | - | open | `94fadb3b99` (fork PR 600), 2026-12-01 | dropped if upstream's fillet merges a face past a wall's bounds into the wall |
+| `fix/i1223-grade2` | fix | ops#1223 | - | `fix/i1220-f-reseat` `d4a43d5c5f` (fork PR 600) | `ecf942f9ab` (fork PR 601), 2026-12-01 | never (fork feature) |
+| `fix/i898-c-notch-ends` | fix | ops#898 | - | open | `53649a8cc2` (fork PR 602), 2026-12-01 | drop if upstream's fillet builds a round ending at a swept groove's notch and at a flare that runs onto a corner round |
+| `fix/i1051-c-chamfer-round` | fix | ops#1051 | - | open | `8aadfe96a7` (fork PR 603), 2026-12-01 | drop if upstream's chamfer keeps Onshape's two constant ranges along a rim over a round |
+| `fix/i1223-refine-t` | fix | ops#1223 | - | `fix/i1223-grade2` `41fbff1477` (fork PR 601) | `e8a55b63ea` (fork PR 604), 2026-12-01 | never (fork feature) |
+| `fix/i898-d-runon` | fix | ops#898 | - | open | `cc90f8bbc8` (fork PR 605), 2026-12-01 | drop if upstream's fillet runs a round on past its end face along a face that runs on |
+| `fix/i898-e-mouth-end` | fix | ops#898 | - | open | `6d25318d53` (fork PR 606), 2026-12-01 | drop if upstream's fillet builds a V-notch mouth whose sides end under an overhanging face (E) |
+| `fix/i1242-macos-known` | fix | ops#1242 | - | `integration` `94fadb3b99` | (fork PR 610) | never (test list only) |
 
 ## Fork-only commits in carried topics
 

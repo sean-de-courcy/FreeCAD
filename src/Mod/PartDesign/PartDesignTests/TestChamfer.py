@@ -1462,6 +1462,215 @@ class TestChamfer(unittest.TestCase):
         self.assertEqual(len(arcs), 1)
         self.assertAlmostEqual(arcs[0].Length, pi * R, delta=1e-6)
 
+    # ops#1051 class C (notes/class-c-chamfer-round-1051.md sections 6 and 8.2): a chamfer along a
+    # hole's rim that runs over a round, the round's stretch picked. Onshape's face has two constant
+    # ranges, a from the wall and b from the round and the plane, fixed at the stretch's middle by
+    # the leg on the wall and the chord on the round: a cone on the flat with legs b down the wall
+    # and a on the plane, a ruled face over the round. The expected values are Onshape's (bank rows
+    # RB38, RB55, RB187-RB191); its dV is good to 0.08 only (8.2), its legs to 1e-5.
+
+    @staticmethod
+    def _holeOverRound(R, rh, d, seam=None):
+        """H(R, rh, d): a plate 40 x 30 x 6, a round R along the top edge at y 0, a through hole rh at
+        x 20 whose axis is at y R + d; seam: the hole's seam at that angle (deg) about its axis"""
+        V = FreeCAD.Vector
+        plate = Part.makeBox(40, 30, 6)
+        top = [e for e in plate.Edges
+               if abs(e.CenterOfMass.y) < 1e-6 and abs(e.CenterOfMass.z - 6) < 1e-6]
+        plate = plate.makeFillet(R, top)
+        hole = Part.makeCylinder(rh, 20, V(20, R + d, -5))
+        if seam is not None:
+            hole.rotate(V(20, R + d, 0), V(0, 0, 1), seam)
+        return plate.cut(hole), V(20, R + d, 0)
+
+    @staticmethod
+    def _cornerOverRound(phi, Rc=8.0, R=3.0, rh=2.5, d=1.5):
+        """C2: the plate's vertical corner at the origin rounded by Rc, the top's edges round it
+        rounded by R (cylinder, torus, cylinder); the hole's axis at angle phi about the corner's
+        axis, Rc - R - d from it, so that its rim's stretch lies on the torus"""
+        V = FreeCAD.Vector
+        plate = Part.makeBox(40, 30, 6)
+        plate = plate.makeFillet(Rc, [e for e in plate.Edges if abs(e.CenterOfMass.x) < 1e-6
+                                      and abs(e.CenterOfMass.y) < 1e-6])
+        top = [e for e in plate.Edges if abs(e.BoundBox.ZMin - 6) < 1e-6
+               and (e.BoundBox.YMax < Rc + 1e-6 or e.BoundBox.XMax < Rc + 1e-6)]
+        plate = plate.makeFillet(R, top)
+        r = Rc - R - d
+        axis = V(Rc + r * math.cos(math.radians(phi)), Rc + r * math.sin(math.radians(phi)), 0)
+        return plate.cut(Part.makeCylinder(rh, 20, axis + V(0, 0, -5))), axis
+
+    def _rimChamfer(self, shape, axis, rh, size, size2=None, which="round", widthAt=0):
+        base = self.Doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        self.Doc.recompute()
+        names = []
+        for i, e in enumerate(base.Shape.Edges):
+            if e.BoundBox.ZMin < 1:
+                continue
+            middle = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+            if any(abs(math.hypot(p.x - axis.x, p.y - axis.y) - rh) > 1e-6
+                   for p in (e.valueAt(e.FirstParameter), middle)):
+                continue
+            onPlane = e.BoundBox.ZMin > 6 - 1e-6
+            if which == "all" or (which in ("round", "one")) != onPlane:
+                names.append("Edge%d" % (i + 1))
+        if which == "one":
+            names = names[:1]
+        chamfer = self.Doc.addObject("PartDesign::Chamfer", "Chamfer")
+        body.addObject(chamfer)
+        chamfer.Base = (base, names)
+        chamfer.Size = size
+        if size2 is not None:
+            chamfer.ChamferType = "Two distances"
+            chamfer.Size2 = size2
+        chamfer.WidthAt = widthAt
+        self.Doc.recompute()
+        return base, chamfer
+
+    def _assertRimLaw(self, base, chamfer, axis, rh, flatD, flatH, dV, faces=2):
+        """The law's result: two new faces, a ruled face and a cone of legs flatD / flatH"""
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        shape = chamfer.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), len(base.Shape.Faces) + faces)
+        cones = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomCone"]
+        ruled = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+        self.assertEqual((len(cones), len(ruled)), (1, 1))
+        self.assertAlmostEqual(math.degrees(abs(cones[0].Surface.SemiAngle)),
+                               math.degrees(math.atan2(flatH, flatD)), delta=2e-3)
+        # The cone's arcs: on the wall at depth flatD, on the plane flatH out from the rim
+        legs = {}
+        for e in cones[0].Edges:
+            if e.Curve.TypeId != "Part::GeomCircle":
+                continue
+            if abs(e.Curve.Radius - rh) < 1e-6:
+                legs["D"] = 6 - e.Curve.Center.z
+            else:
+                legs["H"] = e.Curve.Radius - rh
+        self.assertAlmostEqual(legs["D"], flatD, delta=1e-5)
+        self.assertAlmostEqual(legs["H"], flatH, delta=1e-5)
+        # Onshape's dV is good to 0.08 (section 8.2)
+        self.assertAlmostEqual(shape.Volume - base.Shape.Volume, dV, delta=0.08)
+        return cones[0], ruled[0]
+
+    def _assertMiddle(self, ruled, axis, rh, R, d, depth, chord):
+        """At the middle of the stretch (th -90 about the hole's axis): the leg on the wall and the
+        chord from the rim to the round's boundary of the ruled face (section 8.2 point 4)"""
+        V = FreeCAD.Vector
+        y = axis.y - rh
+        rim = V(axis.x, y, 6 - R + math.sqrt(R * R - (R - y) ** 2))
+        cut = Part.Face(Part.makePolygon([V(axis.x, -1, -1), V(axis.x, 31, -1), V(axis.x, 31, 9),
+                                          V(axis.x, -1, 9), V(axis.x, -1, -1)]))
+        points = [v.Point for v in ruled.section(cut).Vertexes]
+        wall = [p for p in points if abs(p.y - y) < 1e-6]
+        round_ = [p for p in points if p.y < y - 1e-6]
+        self.assertEqual((len(wall), len(round_)), (1, 1), points)
+        self.assertAlmostEqual(rim.z - wall[0].z, depth, delta=1e-5)
+        self.assertAlmostEqual((round_[0] - rim).Length, chord, delta=1e-5)
+
+    def testChamferRimOverRoundEqualDistance(self):
+        # Cases 1-4 (RB38 (a), RB55, RB189): flat legs and dV as Onshape's
+        for R, rh, d, w, D, H, dV in ((3, 2.5, 1.5, 1.5, 0.998101, 0.497627, -6.515955),
+                                      (3, 2.5, 1.5, 0.75, 0.497880, 0.393107, -2.152559),
+                                      (3, 2.5, 1.5, 2.0, 1.418370, 0.347316, -8.359267),
+                                      (6, 2.5, 1.5, 1.5, 1.167670, 0.962065, -12.022092),
+                                      (3, 5, 3, 1.5, 0.765680, 0.109590, -4.241985),
+                                      (3, 2.5, 0.5, 1.5, 0.765685, 0.109589, -2.624282)):
+            with self.subTest(R=R, rh=rh, d=d, w=w):
+                shape, axis = self._holeOverRound(R, rh, d)
+                base, chamfer = self._rimChamfer(shape, axis, rh, w)
+                cone, ruled = self._assertRimLaw(base, chamfer, axis, rh, D, H, dV)
+                self._assertMiddle(ruled, axis, rh, R, d, w, w)
+                self.Doc.removeObject("Chamfer")
+                self.Doc.removeObject("Body")
+                self.Doc.removeObject("Base")
+
+    def testChamferRimOverRoundTwoDistances(self):
+        # Cases 5 and 6 (RB188): Size is the chord on the round, Size2 the leg on the wall
+        for w1, w2, D, H, dV in ((1.5, 1.5, 0.998101, 0.497627, -6.515955),
+                                 (1.5, 1.25, 0.621360, 0.779467, -6.199934),
+                                 (1.25, 1.5, 1.168006, 0.261542, -4.546290),
+                                 (1.0, 0.75, 0.338332, 0.662715, -2.737844),
+                                 (0.75, 1.0, 0.798843, 0.225540, -2.236885),
+                                 (1.0, 0.5, 0.018178, 0.862711, -0.977267),
+                                 (0.5, 1.0, 0.908821, 0.014834, -0.743156),
+                                 (0.75, 0.5, 0.196918, 0.560673, -1.343016),
+                                 (0.5, 0.75, 0.622895, 0.153591, -1.154636)):
+            with self.subTest(w1=w1, w2=w2):
+                shape, axis = self._holeOverRound(3, 2.5, 1.5)
+                base, chamfer = self._rimChamfer(shape, axis, 2.5, w1, w2)
+                cone, ruled = self._assertRimLaw(base, chamfer, axis, 2.5, D, H, dV)
+                self._assertMiddle(ruled, axis, 2.5, 3, 1.5, w2, w1)
+                self.Doc.removeObject("Chamfer")
+                self.Doc.removeObject("Body")
+                self.Doc.removeObject("Base")
+
+    def testChamferRimOverRoundRefusedWhereOnshapeRefuses(self):
+        # Cases 7, 8 and 12 (RB188, RB191, RB187; 8.2 R1, R2): no positive ranges; the footprint
+        # leaves the torus over its seam
+        V = FreeCAD.Vector
+        cases = [(self._holeOverRound(3, 2.5, 1.5), 2.5, 1.5, 0.75),
+                 (self._holeOverRound(3, 2.5, 1.5), 2.5, 0.75, 1.5),
+                 (self._holeOverRound(3, 2.5, -0.2), 2.5, 1.5, None)]
+        for phi, w in ((210, 1.5), (210, 1.25), (210, 1.0), (210, 0.75), (215, 1.5)):
+            cases.append((self._cornerOverRound(phi), 2.5, w, None))
+        for (shape, axis), rh, w1, w2 in cases:
+            with self.subTest(axis=axis, w1=w1, w2=w2):
+                base, chamfer = self._rimChamfer(shape, axis, rh, w1, w2)
+                self.assertFalse(chamfer.isValid())
+                self.assertIn("Onshape refuses it as well", chamfer.getStatusString())
+                self.Doc.removeObject("Chamfer")
+                self.Doc.removeObject("Body")
+                self.Doc.removeObject("Base")
+
+    def testChamferRimOverTorusRound(self):
+        # Cases 9-11 (RB187): the stretch on the torus of a rounded corner; case 10 is the studio's
+        # form (the fork's strip passed both seams there: 15 faces)
+        for phi, w, D, H, dV in ((225, 1.5, 0.998101, 0.497625, -7.526189),
+                                 (220, 1.5, 0.998101, 0.497625, -7.548277),
+                                 (225, 1.0, 0.658486, 0.462719, -3.920400)):
+            with self.subTest(phi=phi, w=w):
+                shape, axis = self._cornerOverRound(phi)
+                base, chamfer = self._rimChamfer(shape, axis, 2.5, w)
+                self._assertRimLaw(base, chamfer, axis, 2.5, D, H, dV)
+                self.Doc.removeObject("Chamfer")
+                self.Doc.removeObject("Body")
+                self.Doc.removeObject("Base")
+
+    def testChamferRimOverRoundWhateverTheSeamAndListing(self):
+        # Case 14 (RB189): the hole's seam turned into the round's stretch (two edges on the round,
+        # either or both listed), and the whole rim listed: case 1's solid
+        # The round's stretch runs from th -143.13 to -36.87 deg about the hole's axis
+        for seam, which in ((None, "all"), (0, "round"), (240, "round"), (240, "one"),
+                            (270, "round"), (270, "one"), (300, "all")):
+            with self.subTest(seam=seam, which=which):
+                shape, axis = self._holeOverRound(3, 2.5, 1.5, seam)
+                base, chamfer = self._rimChamfer(shape, axis, 2.5, 1.5, which=which)
+                cone, ruled = self._assertRimLaw(base, chamfer, axis, 2.5, 0.998101, 0.497627,
+                                                 -6.515955)
+                self.Doc.removeObject("Chamfer")
+                self.Doc.removeObject("Body")
+                self.Doc.removeObject("Base")
+
+    def testChamferRimOverRoundKeepsOtherCases(self):
+        # Case 17 (RB38 (d)): the hole on the flat, a 45 deg cone, unchanged. Case 21: WidthAt
+        # Widest still raises along a rim whose faces' angle varies
+        shape, axis = self._holeOverRound(3, 2.5, 6)
+        base, chamfer = self._rimChamfer(shape, axis, 2.5, 1.5, which="flat")
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        self.assertEqual(len(chamfer.Shape.Faces), len(base.Shape.Faces) + 1)
+        self.assertAlmostEqual(chamfer.Shape.Volume - base.Shape.Volume, -pi * 6.75, delta=1e-6)
+        self.Doc.removeObject("Chamfer")
+        self.Doc.removeObject("Body")
+        self.Doc.removeObject("Base")
+        shape, axis = self._holeOverRound(3, 2.5, 1.5)
+        base, chamfer = self._rimChamfer(shape, axis, 2.5, 1.5, widthAt=1)
+        self.assertFalse(chamfer.isValid())
+        self.assertIn("choose Narrowest angle", chamfer.getStatusString())
+
     def tearDown(self):
         # closing doc
         FreeCAD.closeDocument("PartDesignTestChamfer")
