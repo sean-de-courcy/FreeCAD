@@ -2155,9 +2155,9 @@ class TestChamfer(unittest.TestCase):
         # (15, 0)). At w 1 Onshape's legs are 1.000008 / 1.000013 there and 0.274817 / 0.272995 at
         # th 180; the two offsets solve to dWall 0.357875, dFace 0.361005 (one ball of
         # w tan(a / 2) gives legs 1.00379 / 1.00492 at th 0). There the rails between the 128
-        # stations miss the face's normal by 1.3e-5 rad (the check's 1e-5): refused, and Narrowest
-        # keeps OCCT's chamfer (decision A; the stations' debt). At w 0.75 it builds: both legs w at
-        # th 0, the offsets constant, dFace > dWall
+        # stations miss the face's normal by 1.3e-5 rad (the check's 1e-5): refused, and the
+        # feature fails saying why, never OCCT's legs all round (P2; c879's ruling; the stations'
+        # debt). At w 0.75 it builds: both legs w at th 0, the offsets constant, dFace > dWall
         V = FreeCAD.Vector
         # Turned so that the revolution's seam runs clear of the hole (the dome is the same)
         dome = self._rb235Dome().rotated(V(0, 0, 0), V(0, 0, 1), 90)
@@ -2170,8 +2170,8 @@ class TestChamfer(unittest.TestCase):
         self.assertEqual(len(rim), 1)
         edge = shape.Edges[int(rim[0][4:]) - 1]
         base, chamfer = self._varyingChamfer(shape, 0, rim, 1.0)
-        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
-        self.assertAlmostEqual(chamfer.Shape.Volume, shape.makeChamfer(1.0, [edge]).Volume, delta=1e-9)
+        self.assertFalse(chamfer.isValid())
+        self.assertIn("off its ball", chamfer.getStatusString())
         for name in ("Chamfer", "Body", "Base"):
             self.Doc.removeObject(name)
         w = 0.75
