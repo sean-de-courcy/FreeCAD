@@ -6936,6 +6936,35 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.assertValidSolid(pipe)
         self.assertAlmostEqual(pipe.Shape.Volume, 87.229068, delta=1e-5)
 
+    def testAHollowProfileNeverPlugsTheOtherLegsBore(self):
+        """Review r7b, AnnulusInsideIn75BorePlugged and ...Out85: a line of 10 into the arc of R 4,
+        turned "in" 75 or "out" 85; an annulus r 0.5 / bore 0.2 set 0.6 off on the inside of the turn.
+        Where the legs overlap, the arc leg's wall crosses the line leg's bore; the trim leaves that
+        crossing as a piece of about 0.04 past the bisector plane, in the line's bore. It read as
+        loose (no extension, wholly in its plain leg) and was kept: one solid with two shells, the
+        bore sealed (the bisector mitre leaves it open). A loose piece lies wholly on its own leg's
+        side of the plane (RB286's does); this one refuses. "in" 30 makes no such piece: it builds,
+        the bore open (one shell). Onshape unmeasured on hollow profiles here."""
+        c45 = math.cos(math.pi / 4)
+        kink = V(4, 0, 4)
+        for kind, degrees, refused in (("in", 75, True), ("out", 85, True), ("in", 30, False)):
+            with self.subTest(kind=kind, degrees=degrees):
+                self.renew()
+                a = math.radians(degrees)
+                d = V(math.cos(a), 0, math.sin(a) if kind == "out" else -math.sin(a))
+                edges = [
+                    Part.LineSegment(kink + d * 10, kink),
+                    Part.Arc(kink, V(4 - 4 * c45, 0, 4 * c45), V(0, 0, 0)),
+                ]
+                at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
+                x = 0.6 if kind == "out" else -0.6
+                pipe = self.pipe(edges, at=at, geometry=[models.circle(x, 0, 0.5), models.circle(x, 0, 0.2)])
+                if refused:
+                    self.assertRefuses(pipe, "couldn't be trimmed")
+                else:
+                    self.assertValidSolid(pipe)
+                    self.assertEqual(len(pipe.Shape.Shells), 1)
+
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
         of 10 turned 10 degrees in builds; turned 10 degrees oblique (in and +Y at once), the line's

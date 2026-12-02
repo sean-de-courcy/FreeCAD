@@ -4385,9 +4385,10 @@ bool keepsExtension(
 /// What a piece a mitre's trim drops at a kink is to its own leg (ops#1289)
 enum class DroppedPiece
 {
-    /// It holds some of its leg's straight extension: the stub past the seam, which Onshape drops
+    /// It is mostly its leg's straight extension: the stub past the seam, which Onshape drops
     Stub,
-    /// It holds none of it and lies wholly in the plain leg: cut loose by the other leg's extension
+    /// It holds none of it and lies wholly in the plain leg, on its own side of the turn's bisector
+    /// plane: cut loose by the other leg's extension
     Loose,
     /// The readings disagree
     Unsure
@@ -4471,6 +4472,26 @@ DroppedPiece droppedPieceKind(
             return DroppedPiece::Stub;
         }
         if (!past && !extended && !beyondPlain) {
+            // Wholly on its own leg's side of the bisector plane, as RB286's loose piece lies. A
+            // hollow profile inside a sharp turn leaves a piece of one leg's wall in the other
+            // leg's bore past the plane: kept, it sealed the bore (review r7b,
+            // AnnulusInsideIn75BorePlugged). The sixth silent find in this path: refused
+            const gp_Vec bisector = gp_Vec(kink.before) + gp_Vec(kink.after);
+            if (bisector.Magnitude() <= Precision::Confusion()) {
+                return DroppedPiece::Unsure;
+            }
+            const gp_Dir across = before ? gp_Dir(bisector) : gp_Dir(bisector.Reversed());
+            const gp_Ax2 plane(kink.at, across);
+            const gp_Pnt start = kink.at.Translated(
+                gp_Vec(plane.XDirection()) * -size + gp_Vec(plane.YDirection()) * -size
+            );
+            const TopoDS_Shape otherSide
+                = BRepPrimAPI_MakeBox(gp_Ax2(start, across, plane.XDirection()), 2 * size, 2 * size, size)
+                      .Shape();
+            BRepAlgoAPI_Common onOtherSide(piece, otherSide);
+            if (!onOtherSide.IsDone() || volumeOf(onOtherSide.Shape()) > allowed) {
+                return DroppedPiece::Unsure;
+            }
             return DroppedPiece::Loose;
         }
         return DroppedPiece::Unsure;
