@@ -1721,6 +1721,17 @@ enum class UpToNextRefusal
     Joined,        ///< as NothingAhead by the cut's pieces, but the part stops every line of sight
 };
 
+/// A Mixed region's pieces, from the run that refused it (FreeCAD-CH ops#1191,
+/// notes/uptonext-multiregion-1191.md 5): what a Body feature's check of today's route compares
+struct MixedPieces
+{
+    std::vector<TopoShape> gap;       ///< the sweep's pieces outside the part that start on the region
+    std::vector<TopoShape> material;  ///< those inside it
+    bool gapColumnar = false;  ///< every gap piece lies over its own start (nothing runs sideways)
+    bool materialColumnar = false;
+    bool gapReachesFarEnd = false;  ///< the air part meets nothing ahead, by the pieces
+};
+
 /** A studio owner's "Up to next" for one region against the one part it meets (FreeCAD-CH ops#654
  * S2, notes/onshape-facts.md O8h), and a Body feature's (ops#1167, notes/uptonext-onshape-rule-1167.md):
  * the region's sweep ahead (reach long) split by the part, keeping the pieces that start on the
@@ -1738,7 +1749,8 @@ TopoShape ownerUpToNext(
     const gp_Dir& dir,
     double reach,
     const std::string& which,
-    UpToNextRefusal* why = nullptr
+    UpToNextRefusal* why = nullptr,
+    MixedPieces* mixed = nullptr
 )
 {
     auto refuse = [&](UpToNextRefusal reason, const std::string& text) {
@@ -1828,6 +1840,50 @@ TopoShape ownerUpToNext(
         pieces = std::move(material);
     }
     else {
+        if (mixed) {
+            // ops#1191 (notes/uptonext-multiregion-1191.md 5, skeptic 2): a piece certifies a
+            // point-by-point end only where it lies over its own start; one that runs sideways
+            // past it (air over a low step, a slot open to the gap) joins what each point alone
+            // would not reach
+            auto columnar = [&](const std::vector<TopoShape>& set) {
+                try {
+                    for (const TopoShape& piece : set) {
+                        BRep_Builder builder;
+                        TopoDS_Compound starts;
+                        builder.MakeCompound(starts);
+                        for (TopExp_Explorer it(piece.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                            if (areaOnStart(it.Current()) > tol) {
+                                builder.Add(starts, it.Current());
+                            }
+                        }
+                        BRepPrimAPI_MakePrism over(starts, reach * gp_Vec(dir));
+                        if (!over.IsDone()) {
+                            return false;
+                        }
+                        const TopoDS_Shape past =
+                            keepingInputs<BRepAlgoAPI_Cut>(piece.getShape(), over.Shape());
+                        const double size = std::abs(volumeOf(piece));
+                        if (past.IsNull()
+                            || std::abs(volumeOf(TopoShape(past))) > std::max(1e-6, 1e-6 * size)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                catch (const Standard_Failure&) {
+                    return false;
+                }
+            };
+            mixed->gapColumnar = columnar(gap);
+            mixed->materialColumnar = columnar(material);
+            for (const TopoShape& piece : gap) {
+                if (alongMax(piece.getShape()) >= s0 + reach - tol * 100) {
+                    mixed->gapReachesFarEnd = true;
+                }
+            }
+            mixed->gap = gap;
+            mixed->material = material;
+        }
         refuse(
             UpToNextRefusal::Mixed,
             which + " starts partly inside the part and partly outside it"
@@ -4303,6 +4359,16 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         const int regions = sketchshape.countSubShapes(TopAbs_FACE);
         int index = 0;
         bool fusing = false;
+        // ops#1191 (notes/uptonext-multiregion-1191.md 5): with several regions, the built ones
+        // and the Mixed ones, each with its region, for the check of today's route
+        std::vector<std::pair<TopoShape, TopoShape>> built;
+        struct Mixed
+        {
+            int index;
+            TopoShape region;
+            MixedPieces pieces;
+        };
+        std::vector<Mixed> mixedRegions;
         try {
             std::vector<TopoShape> tools;
             std::string joined;
@@ -4310,10 +4376,23 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 ++index;
                 const std::string which = "Up to next: region " + std::to_string(index)
                     + " of the profile";
+                MixedPieces pieces;
+                why = UpToNextRefusal::None;  // each region's own reading (skeptic 2, 8)
                 try {
-                    tools.push_back(ownerUpToNext(*this, region, base, dir, reach, which, &why));
+                    tools.push_back(ownerUpToNext(
+                        *this, region, base, dir, reach, which, &why,
+                        regions > 1 ? &pieces : nullptr
+                    ));
+                    built.emplace_back(region, tools.back());
                 }
                 catch (const Base::ValueError& e) {
+                    if (why == UpToNextRefusal::Mixed && regions > 1) {
+                        // the rule's own Mixed refusal (a kernel failure stops below): checked
+                        // after the loop, the later regions still tested
+                        mixedRegions.push_back({index, region, std::move(pieces)});
+                        why = UpToNextRefusal::None;
+                        continue;
+                    }
                     if (why != UpToNextRefusal::Joined) {
                         throw;
                     }
@@ -4329,7 +4408,10 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 why = UpToNextRefusal::Joined;
                 throw Base::ValueError(joined);
             }
-            if (tools.size() == 1) {
+            if (!mixedRegions.empty()) {
+                tools.clear();  // the check below decides
+            }
+            else if (tools.size() == 1) {
                 rule = tools.front();
             }
             else {
@@ -4355,6 +4437,106 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         if (why == UpToNextRefusal::NothingAhead) {
             // Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION (RB29), also where today builds a blind prism
             throw Base::ValueError(refused);
+        }
+        if (why == UpToNextRefusal::None && !mixedRegions.empty()) {
+            // ops#1191 review r2 (notes/uptonext-multiregion-1191.md 5): a region that starts
+            // partly inside the part (a rib drawn into a wall, a pocket past a roof's edge) beside
+            // others. A single one keeps today's route; here today's tool is kept only where, in
+            // each region's sweep, it does to the base what the rule's pieces do: the built
+            // regions' tools, and the Mixed region's pieces outside the part (a Pad, which adds
+            // nothing inside it) or inside it (a Pocket, which removes nothing in air), each lying
+            // over its own start. Otherwise the feature fails, loud
+            const bool adds = addSubType != FeatureAddSub::Type::Subtractive;
+            auto fails = [&](const Mixed& m, const std::string& reason) {
+                return Base::ValueError(
+                    "Up to next: region " + std::to_string(m.index)
+                    + " of the profile starts partly inside the part and partly outside it, and "
+                    + reason + "; in a profile of several regions its end can't be told (ops#1191)"
+                );
+            };
+            const Mixed& first = mixedRegions.front();
+            for (const Mixed& m : mixedRegions) {
+                if (m.pieces.gapReachesFarEnd) {
+                    throw fails(m, "part of it meets nothing ahead");
+                }
+                if (!(adds ? m.pieces.gapColumnar : m.pieces.materialColumnar)) {
+                    throw fails(m, "its sweep runs past its own start");
+                }
+            }
+            if (std::abs(offsetVal) >= Precision::Confusion()) {
+                throw Base::ValueError(
+                    "Up to next: an offset over a region partly inside the part, in a profile of "
+                    "several regions, is not supported yet (ops#1191)"
+                );
+            }
+            TopoShape plain;
+            try {
+                plain = today(0.0);
+            }
+            catch (const Base::Exception& e) {
+                passStop();
+                throw fails(first, std::string("today's route refuses it (") + e.what() + ")");
+            }
+            catch (const Standard_Failure& e) {
+                passStop();
+                throw fails(first, std::string("today's route refuses it (") + e.GetMessageString() + ")");
+            }
+            // what a tool does to the base within one region's sweep: outside the part for a Pad,
+            // inside it for a Pocket (raw booleans that leave the base as it is, fx1167 4)
+            auto effect = [&](const TopoDS_Shape& tool, const TopoShape& region) -> TopoShape {
+                TopoShape sweep = makeTopoShape();
+                sweep.makeElementPrism(region, reach * gp_Vec(dir));
+                const TopoDS_Shape within = keepingInputs<BRepAlgoAPI_Common>(tool, sweep.getShape());
+                if (within.IsNull()) {
+                    return {};
+                }
+                const TopoDS_Shape done = adds
+                    ? keepingInputs<BRepAlgoAPI_Cut>(within, base.getShape())
+                    : keepingInputs<BRepAlgoAPI_Common>(within, base.getShape());
+                return done.IsNull() ? TopoShape() : TopoShape(done);
+            };
+            auto compound = [](const std::vector<TopoShape>& pieces) {
+                BRep_Builder builder;
+                TopoDS_Compound all;
+                builder.MakeCompound(all);
+                for (const TopoShape& piece : pieces) {
+                    builder.Add(all, piece.getShape());
+                }
+                return TopoDS_Shape(all);
+            };
+            // each region against its own tolerance (skeptic 2, 7: a small region beside a large
+            // one); the regions' sweeps hold all of today's tool, so together they judge it whole
+            const Mixed* wrong = nullptr;
+            try {
+                for (const auto& [region, tool] : built) {
+                    if (!sameSolid(effect(plain.getShape(), region), effect(tool.getShape(), region))) {
+                        wrong = &first;
+                        break;
+                    }
+                }
+                for (const Mixed& m : mixedRegions) {
+                    if (wrong) {
+                        break;
+                    }
+                    const TopoDS_Shape pieces =
+                        compound(adds ? m.pieces.gap : m.pieces.material);
+                    if (!sameSolid(effect(plain.getShape(), m.region), effect(pieces, m.region))) {
+                        wrong = &m;
+                    }
+                }
+            }
+            catch (const Base::Exception&) {
+                passStop();
+                wrong = &first;
+            }
+            catch (const Standard_Failure&) {
+                passStop();
+                wrong = &first;
+            }
+            if (wrong) {
+                throw fails(*wrong, "today's end is not the rule's");
+            }
+            return plain;
         }
         if (why != UpToNextRefusal::None && regions > 1) {
             // ops#1191 (a team studio's two-region Pad, notes/uptonext-multiregion-1191.md): today's

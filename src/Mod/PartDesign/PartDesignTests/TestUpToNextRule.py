@@ -629,3 +629,126 @@ class TestUpToNextRule(unittest.TestCase):
         self.assertEqual(len(sk.Shape.Wires), 2)
         f = self.feature(body, "Pad", sk, V(0, 0, 1))
         self.assertFails(f, self.CANT_TELL)
+
+    # -- T19 a region partly inside the part beside built ones (ops#1191 review r2) ---------------
+
+    PARTLY_INSIDE = "starts partly inside the part and partly outside it"
+
+    @staticmethod
+    def roofBase(floorLength=40, recess=None):
+        """A floor x 0..floorLength, y 0..20, z 0..6; a wall x 0..5 up to z 15; a roof x 0..40,
+        z 12..15, resting on the wall (open on three sides beneath). `recess` (x0, x1): the roof
+        is 2 thick there, its underside at z 13."""
+        roof = box(0, 0, 12, 40, 20, 15)
+        if recess:
+            roof = roof.cut(box(recess[0], -1, 11, recess[1], 21, 13))
+        return union(box(0, 0, 0, floorLength, 20, 6), box(0, 0, 6, 5, 20, 12), roof)
+
+    def rects(self, body, z, normal, *spans):
+        """A sketch on z with one rectangle per (x0, x1), y 4..16"""
+        return self.sketch(
+            body, V(0, 0, z), normal,
+            loops=[[V(x0, 4, z), V(x1, 4, z), V(x1, 16, z), V(x0, 16, z)] for x0, x1 in spans]
+        )
+
+    def testRibPartlyInTheWallBesideAFineOneBuilds(self):
+        """T19a (review r2, PadRibMovedIntoWall): a Pad up to next from the floor (z 6), x 2..14
+        and x 20..30; x 2..5 lies in the wall (the region is partly inside). Both regions fill up
+        to the roof (z 12); the part in the wall adds nothing: +9 x 12 x 6 + 10 x 12 x 6. Today's
+        route gives that solid, and the check finds it the rule's (d9e4509851 failed it)."""
+        body = self.body(self.roofBase())
+        self.assertAlmostEqual(body.Shape.Volume, 7800)
+        f = self.feature(body, "Pad", self.rects(body, 6, V(0, 0, 1), (2, 14), (20, 30)), V(0, 0, 1))
+        self.assertBuilt(f, 7800 + 648 + 720)
+
+    def testRibPartlyInTheWallTwoSidedBuilds(self):
+        """T19b: T19a from z 8, two sides, both up to next: up to the roof (z 12) and down to the
+        floor (z 6), the same solid."""
+        body = self.body(self.roofBase())
+        sk = self.rects(body, 8, V(0, 0, 1), (2, 14), (20, 30))
+        f = body.newObject("PartDesign::Pad", "Pad")
+        f.Profile = sk
+        f.Type = "UpToFirst"
+        f.SideType = "Two sides"
+        f.Type2 = "UpToFirst"
+        self.doc.recompute()
+        self.assertBuilt(f, 7800 + 648 + 720)
+
+    def testPocketPartlyPastTheRoofBesideAFineOneBuilds(self):
+        """T19c (review r2, PocketMovedOverRoofEdge): the floor 60 long; a Pocket up to next from
+        the roof's top (z 15) down, x 10..20 and x 30..50; x 40..50 starts in the air beside the
+        roof, over the floor. Each cuts through the roof (z 12..15); in air it removes nothing:
+        -10 x 12 x 3 twice."""
+        body = self.body(self.roofBase(60))
+        self.assertAlmostEqual(body.Shape.Volume, 10200)
+        f = self.feature(body, "Pocket", self.rects(body, 15, V(0, 0, 1), (10, 20), (30, 50)), V(0, 0, -1))
+        self.assertBuilt(f, 10200 - 720)
+
+    def testPatternInstancePartlyInAPillarBuilds(self):
+        """T19d (review r2, PatternInstanceOverPillar): a floor 120 x 24 x 6, a back wall y 20..24
+        up to the roof z 12..15, a pillar x 44..48, y 4..16 under it; a Pad up to next from z 6,
+        x 8..14 and x 20..26, in a LinearPattern of 3, 36 apart. Instance 2's first rectangle
+        (x 44..50) starts partly inside the pillar. Every rectangle fills up to the roof; the part
+        in the pillar adds nothing: +6 x 432 - 288. d9e4509851 dropped that instance with a warning
+        only."""
+        body = self.body(union(
+            box(0, 0, 0, 120, 24, 6), box(0, 20, 6, 120, 24, 12), box(0, 0, 12, 120, 24, 15),
+            box(44, 4, 6, 48, 16, 12)
+        ))
+        self.assertAlmostEqual(body.Shape.Volume, 29088)
+        sk = self.sketch(
+            body, V(0, 0, 6), V(0, 0, 1),
+            loops=[[V(x0, 4, 6), V(x1, 4, 6), V(x1, 16, 6), V(x0, 16, 6)] for x0, x1 in ((8, 14), (20, 26))]
+        )
+        pad = self.feature(body, "Pad", sk, V(0, 0, 1))
+        self.assertBuilt(pad, 29088 + 864)
+        lp = body.newObject("PartDesign::LinearPattern", "Pattern")
+        lp.Originals = [pad]
+        lp.Direction = (sk, ["H_Axis"])
+        lp.Mode = "Extent"
+        lp.Length = 72
+        lp.Occurrences = 3
+        body.Tip = lp
+        self.doc.recompute()
+        self.assertTrue(lp.isValid(), lp.getStatusString())
+        self.assertAlmostEqual(lp.Shape.Volume, 29088 + 6 * 432 - 288, places=6)
+
+    def testRibPartlyInTheWallUnderARecessFails(self):
+        """T19e: T19a with the roof's underside at z 13 over x 8..12 (a recess). The partly-inside
+        region's air part fills up into the recess by the rule; today's route stops at z 12 (the
+        roof on the profile's centre line), short by 4 x 12 x 1, silently on integration. The
+        check compares the partly-inside region too: the feature fails, loud."""
+        body = self.body(self.roofBase(recess=(8, 12)))
+        f = self.feature(body, "Pad", self.rects(body, 6, V(0, 0, 1), (2, 14), (20, 30)), V(0, 0, 1))
+        self.assertFails(f, self.PARTLY_INSIDE)
+
+    def testRibOverALowStepFails(self):
+        """T19f (skeptic 2, P1): the wall is a step x 0..5 to z 9 only; the roof (z 12..15) is
+        carried by a back wall y 20..24. The rib x 2..14 starts partly on the step: the air over
+        the step joins its gap sideways. Point by point the step's part adds nothing; today's
+        route (and the closing-boundary reading) fills over the step, +3 x 12 x 3 more. The
+        readings disagree, unverified on Onshape: the feature fails, loud."""
+        body = self.body(union(
+            box(0, 0, 0, 40, 24, 6), box(0, 0, 6, 5, 24, 9), box(0, 20, 6, 40, 24, 12),
+            box(0, 0, 12, 40, 24, 15)
+        ))
+        f = self.feature(body, "Pad", self.rects(body, 6, V(0, 0, 1), (2, 14), (20, 30)), V(0, 0, 1))
+        self.assertFails(f, "its sweep runs past its own start")
+
+    def testPocketWhoseMaterialRunsUnderItsAirPartFails(self):
+        """T19g (skeptic 2, K1): a block x 0..40, z 6..15 on a floor x 0..60, z 0..6; a Pocket up
+        to next from z 15 down, x 10..20 and x 30..50. The second's material (the block, then the
+        floor) runs on under its air part x 40..50: today's prism also removes the floor there,
+        point by point it stays. The feature fails, loud."""
+        body = self.body(union(box(0, 0, 0, 60, 20, 6), box(0, 0, 6, 40, 20, 15)))
+        f = self.feature(body, "Pocket", self.rects(body, 15, V(0, 0, 1), (10, 20), (30, 50)), V(0, 0, -1))
+        self.assertFails(f, "its sweep runs past its own start")
+
+    def testRibPartlyInTheWallWithAnOffsetFails(self):
+        """T19h (skeptic 2, 5): T19a with an offset of 1: the check sees no offset, and today's
+        offset face is not the point-by-point end (over the wall). The feature fails, loud."""
+        body = self.body(self.roofBase())
+        f = self.feature(
+            body, "Pad", self.rects(body, 6, V(0, 0, 1), (2, 14), (20, 30)), V(0, 0, 1), offset=1.0
+        )
+        self.assertFails(f, "an offset over a region partly inside the part")
