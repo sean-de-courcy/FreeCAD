@@ -1506,7 +1506,10 @@ void solveStations(const Context& context, Blend& blend, int interior)
 void solveEnd(Blend& blend, int which)
 {
     FaceEnd& end = blend.ends[which];
-    const int count = 32;
+    // The end edge's 3D curve and pcurve are interpolated through these points; their gap, the edge's
+    // tolerance, grows with the radius and falls 16-fold per doubling: 32 gave 3e-6 at r 20, over
+    // resultBound (ops#1136, mac1136d: a Corner2Part loft round's end edge); 128 about 1e-8
+    const int count = 128;
     end.across.clear();
     end.along.clear();
     end.points.clear();

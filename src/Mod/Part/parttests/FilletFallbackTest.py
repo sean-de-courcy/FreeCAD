@@ -14138,8 +14138,9 @@ class RingMitreTest(unittest.TestCase):
         rounds, F38 -> F50; each loft round a rolling ball's surface (its centre r from a plane and
         from the loft's patch extended); every crease on both rounds and in the vertical plane
         through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
-        does not integrate the lofts adaptively). r 20 (3.9 x the edge) is refused today: the
-        rolling ball's correction of a loft's round along its long run-on (ops#1136 hand-off)"""
+        does not integrate the lofts adaptively). r 10 and r 20 (3.9 x the edge) are refused today:
+        the rolling ball's correction of a loft's round diverges along a run-on of 5 or more (ops#1136,
+        mac1136d)"""
         base, picks = rm_ring_h6b()
         eave, ring = rm_h6b_points()
         lofts = []
@@ -14179,13 +14180,14 @@ class RingMitreTest(unittest.TestCase):
                     u0, u1, v0, v1 = f.ParameterRange
                     for a, b in ((0.25, 0.25), (0.5, 0.5), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
                         u, v = u0 + a * (u1 - u0), v0 + b * (v1 - v0)
-                        normal = f.normalAt(u, v)
-                        if f.Orientation == "Reversed":
-                            normal = -normal
-                        centre = f.valueAt(u, v) + normal * r  # the ball's centre is in the air
-                        wall = min(g.distToShape(Part.Vertex(centre))[0] for g in lofts)
+                        # Face.normalAt already follows the face's orientation: out of the
+                        # material, towards the ball's centre in the air
+                        centre = f.valueAt(u, v) + f.normalAt(u, v) * r
+                        # Its own loft: the extended patches of the other lofts pass nearer the
+                        # centre than r, so the nearest is not the round's own wall
+                        wall = min(abs(g.distToShape(Part.Vertex(centre))[0] - r) for g in lofts)
                         plane = min(abs(abs(s.Axis.dot(centre - s.Position)) - r) for s in planes)
-                        self.assertLess(abs(wall - r), 1e-7 * max(1.0, r))
+                        self.assertLess(wall, 1e-7 * max(1.0, r))
                         self.assertLess(plane, 1e-7 * max(1.0, r))
 
     def testUpToNextThroughLoftRounds(self):
@@ -14206,6 +14208,27 @@ class RingMitreTest(unittest.TestCase):
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         self.newFaces(base, result)
+
+    def testCorner2PartUnmeasuredLoftRoundRefused(self):
+        """17b. A loft's round the rolling ball's correction does not measure (here switched off) is
+        refused, not built as if exact: h6b at r 2 does not give Corner2Part's 50 faces (review
+        mac1136d, 1: OCCT's round is 6.7e-6 off a ball, over the 2e-6 bound)"""
+        import os
+
+        base, picks = rm_ring_h6b()
+        old = os.environ.get("FREECAD_CH_ROLLINGBALL")
+        os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
+        try:
+            try:
+                result = base.makeFillet(2.0, picks)
+            except Exception:
+                return
+            self.assertNotEqual(len(result.Faces), 50)
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_ROLLINGBALL"]
+            else:
+                os.environ["FREECAD_CH_ROLLINGBALL"] = old
 
     def testCorner2PartNeutral(self):
         """18. Rings Corner2Part does not take keep section 4's construction: h6 at r 5 and notch D
