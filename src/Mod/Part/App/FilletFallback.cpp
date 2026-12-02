@@ -23726,6 +23726,23 @@ struct C2pRound
     double residual = 0.0;
 };
 
+/// True if every "; "-separated part of a NotMine reason is "a rolling ball already"
+bool onlyAlreadyBall(const std::string& reason)
+{
+    const std::string already = "a rolling ball already";
+    size_t at = 0;
+    for (;;) {
+        const size_t end = reason.find("; ", at);
+        if (reason.compare(at, end == std::string::npos ? std::string::npos : end - at, already) != 0) {
+            return false;
+        }
+        if (end == std::string::npos) {
+            return true;
+        }
+        at = end + 2;
+    }
+}
+
 C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
 {
     if (!edge.loft) {
@@ -23860,8 +23877,9 @@ C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
         faces = ball.blendFaces;
         out.residual = ball.residualAfter;
     }
-    else if (ball.reason == "a rolling ball already") {
-        // RollingBallBlend measured every face below its alreadyBall residual
+    else if (onlyAlreadyBall(ball.reason)) {
+        // RollingBallBlend measured every spline face below its alreadyBall residual (exact forms,
+        // cylinders and tori between exact walls, are a ball by form)
         out.residual = ball.residualBefore;
     }
     else {
@@ -23992,6 +24010,7 @@ bool corner2PartRing(
  * r 1, 5.7e-5 at r 0.5), hence the floor
  */
 constexpr double corner2PartTolerance = 2e-5;
+
 constexpr double corner2PartToleranceFloor = 2e-4;
 
 /** Corner2Part's construction of a ring that corner2PartRing() takes (9.4). Refuses (9.5) where a
@@ -24126,7 +24145,7 @@ TopoDS_Shape constructCorner2Part(
         const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape();
         // The airs over the whole block: the cutting airs' section, 2 (reach + 2 r), is narrower
         // than an oblique fill's axis-aligned block at a small r, and the block's corners outside
-        // it would count as wedge material (review mac1136d, 3: h6u, h6x, h6b at r 0.3)
+        // it would count as wedge material (review mac1136d, 3: h6u, h6b at r 0.3)
         const double diagonal = std::sqrt(box.SquareExtent());
         const double s5 = std::max(2.0 * (reach + 2.0 * radius), 2.0 * diagonal);
         std::vector<TopoDS_Shape> around {airOf(ring[i], reach + 1.5 * radius + diagonal, s5)};

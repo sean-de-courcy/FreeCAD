@@ -14185,15 +14185,20 @@ class RingMitreTest(unittest.TestCase):
                     if f.Surface.TypeId != "Part::GeomBSplineSurface":
                         continue
                     u0, u1, v0, v1 = f.ParameterRange
+                    # Face.normalAt already follows the face's orientation: out of the material,
+                    # towards the ball's centre in the air
+                    ball = lambda a, b: f.valueAt(u0 + a * (u1 - u0), v0 + b * (v1 - v0)) + f.normalAt(
+                        u0 + a * (u1 - u0), v0 + b * (v1 - v0)
+                    ) * r
+                    # Its own loft and plane, chosen once from the middle: the extended patches of
+                    # the other lofts pass nearer the centre than r
+                    mid = ball(0.5, 0.5)
+                    own = min(lofts, key=lambda g: abs(g.distToShape(Part.Vertex(mid))[0] - r))
+                    wall_plane = min(planes, key=lambda s: abs(abs(s.Axis.dot(mid - s.Position)) - r))
                     for a, b in ((0.25, 0.25), (0.5, 0.5), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
-                        u, v = u0 + a * (u1 - u0), v0 + b * (v1 - v0)
-                        # Face.normalAt already follows the face's orientation: out of the
-                        # material, towards the ball's centre in the air
-                        centre = f.valueAt(u, v) + f.normalAt(u, v) * r
-                        # Its own loft: the extended patches of the other lofts pass nearer the
-                        # centre than r, so the nearest is not the round's own wall
-                        wall = min(abs(g.distToShape(Part.Vertex(centre))[0] - r) for g in lofts)
-                        plane = min(abs(abs(s.Axis.dot(centre - s.Position)) - r) for s in planes)
+                        centre = ball(a, b)
+                        wall = abs(own.distToShape(Part.Vertex(centre))[0] - r)
+                        plane = abs(abs(wall_plane.Axis.dot(centre - wall_plane.Position)) - r)
                         self.assertLess(wall, 1e-7 * max(1.0, r))
                         self.assertLess(plane, 1e-7 * max(1.0, r))
 

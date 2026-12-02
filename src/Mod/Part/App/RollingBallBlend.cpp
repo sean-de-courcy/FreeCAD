@@ -2157,6 +2157,8 @@ Report correctNow(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& ble
                     exact += r < alreadyBall ? 1 : 0;
                 }
                 if (before < alreadyBall) {
+                    // Measured: callers that accept "already" read it (Corner2Part's check 6)
+                    report.residualBefore = std::max(report.residualBefore, before);
                     throw NotRecognised {"a rolling ball already"};
                 }
                 if (exact > 0) {
