@@ -529,6 +529,15 @@ PartExport bool anglesVary(
     AngleSpan* span = nullptr
 );
 
+/** Whether some edge is a rim on a free-form face whose angle varies: a closed B-spline, Bezier or
+ * other curve between a cylinder and a face that is not a plane, cylinder or cone, for which
+ * anglesVary() holds. Read from the geometry alone, whether or not the construction takes the
+ * edge or the other edges picked with it (ops#1216, notes/chamfer-rim-freeform-1216.md 2 a, 15):
+ * such a rim is built by the construction or refused loudly, never given OCCT's width on both
+ * faces all round.
+ */
+PartExport bool freeFormRimVaries(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
+
 /// What rimOverRound() did
 enum class RimOverRound
 {
