@@ -77,6 +77,8 @@
 #include <gp_Dir.hxx>
 #include <gp_Lin.hxx>
 #include <GProp_GProps.hxx>
+#include <ShapeAnalysis_Surface.hxx>
+#include <GeomLProp_SLProps.hxx>
 #include <TopoDS.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
@@ -3058,6 +3060,136 @@ int retryReason(
 }
 }  // namespace
 
+namespace
+{
+/// The largest tolerance of a vertex of \a shape (0 for none)
+double largestVertexTolerance(const TopoDS_Shape& shape)
+{
+    double most = 0.0;
+    for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
+        most = std::max(most, BRep_Tool::Tolerance(TopoDS::Vertex(it.Current())));
+    }
+    return most;
+}
+
+/// The edges of \a shape shorter than \a below, degenerate ones aside
+int shortEdgeCount(const TopoDS_Shape& shape, double below)
+{
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    int count = 0;
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        GProp_GProps props;
+        BRepGProp::LinearProperties(edge, props);
+        if (props.Mass() < below) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int faceCount(const TopoDS_Shape& shape)
+{
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    return faces.Extent();
+}
+
+/// FREECAD_CH_SEAM_TURN, for tests only: "off", never turn; "count", log the trigger only;
+/// "refuse", turn with nothing accepted
+std::string seamTurnSwitch()
+{
+    std::string value;
+#ifdef _MSC_VER
+    char* raw = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&raw, &size, "FREECAD_CH_SEAM_TURN") == 0 && raw) {
+        value = raw;
+        std::free(raw);
+    }
+#else
+    if (const char* raw = std::getenv("FREECAD_CH_SEAM_TURN")) {
+        value = raw;
+    }
+#endif
+    return value;
+}
+
+/// Whether a face of \a base other than the tool's own cylinder touches the cylinder, to a higher
+/// order, at a point of its seam line turned by \a phi (section 2): the point lies on the face, the
+/// face's normal there is parallel to the cylinder's, and the face, like the cylinder, has no normal
+/// curvature along the axis. An elbow of the tube's radius is tangent to it along its whole start
+/// circle but touches it so only at two points, and OCCT mishandles a seam through those points
+/// (measured); a plane along the seam line is such a contact too
+bool seamLineTouches(const TopoDS_Shape& base, const PlainCylinder& cylinder, double phi)
+{
+    const gp_Ax1 axis(cylinder.origin, cylinder.axis);
+    const gp_Dir radial = cylinder.seam.Rotated(axis, phi);
+    const gp_Pnt foot = cylinder.origin.Translated(cylinder.radius * gp_Vec(radial));
+    const gp_Pnt head = foot.Translated(cylinder.height * gp_Vec(cylinder.axis));
+    const TopoDS_Edge seamLine = BRepBuilderAPI_MakeEdge(foot, head).Edge();
+    Bnd_Box lineBox;
+    BRepBndLib::Add(seamLine, lineBox);
+    const double close = 10.0 * Precision::Confusion();
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(base, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const TopoDS_Face& face = TopoDS::Face(faces(i));
+        const double reach = close + BRep_Tool::Tolerance(face);
+        Bnd_Box box;
+        BRepBndLib::Add(face, box);
+        box.Enlarge(reach);
+        if (box.IsOut(lineBox)) {
+            continue;
+        }
+        BRepAdaptor_Surface adaptor(face);
+        if (adaptor.GetType() == GeomAbs_Cylinder) {
+            // the tool's own cylinder continued (a tube the Pad extends) is no contact
+            const gp_Cylinder other = adaptor.Cylinder();
+            const gp_Lin otherAxis(other.Axis());
+            if (std::abs(other.Radius() - cylinder.radius) < close
+                && other.Axis().IsParallel(axis, Precision::Angular())
+                && otherAxis.Distance(cylinder.origin) < close) {
+                continue;
+            }
+        }
+        BRepExtrema_DistShapeShape distance(seamLine, face);
+        if (!distance.IsDone() || distance.Value() > reach) {
+            continue;
+        }
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        ShapeAnalysis_Surface analysis(surface);
+        for (int k = 1; k <= distance.NbSolution(); ++k) {
+            const gp_Pnt2d uv = analysis.ValueOfUV(distance.PointOnShape2(k), close);
+            GeomLProp_SLProps props(surface, uv.X(), uv.Y(), 2, Precision::Confusion());
+            if (!props.IsNormalDefined() || !props.Normal().IsParallel(radial, 1e-6)
+                || !props.IsCurvatureDefined()) {
+                continue;
+            }
+            double along = 0.0;
+            if (props.IsUmbilic()) {
+                along = props.MeanCurvature();
+            }
+            else {
+                gp_Dir maxDir;
+                gp_Dir minDir;
+                props.CurvatureDirections(maxDir, minDir);
+                const double c = gp_Vec(maxDir).Dot(gp_Vec(cylinder.axis));
+                along = props.MaxCurvature() * c * c + props.MinCurvature() * (1.0 - c * c);
+            }
+            if (std::abs(along) * cylinder.radius < 0.05) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+}  // namespace
+
 namespace PartDesign
 {
 /** FreeCAD-CH ops#1086, ops#1101, ops#1208 (notes/column-elbow-1086-design.md 2, 3, 5;
@@ -3210,6 +3342,149 @@ PartDesignExport int sectorRetryReason(
 PartDesignExport bool isPlainCylinderTool(const TopoShape& tool)
 {
     return plainCylinderTool(tool.getShape(), TopoDS_Shape()).has_value();
+}
+
+
+/** FreeCAD-CH ops#1310 (notes/pad-seam-turn-1310.md): a plain-cylinder tool whose seam line runs
+ * through a point where a face of \a base touches the cylinder to a higher order (OCCT then widens
+ * a vertex over the contact, or leaves edges of a few micrometres and a sliver face there) is fused again with the
+ * tool turned about its own axis to the first of a fixed list of angles whose seam line touches
+ * nothing so. Its faces keep their names, as in sectorsOf(). The turned fuse replaces \a result only
+ * where it is one valid solid of the same volume, changed only near the tool, and better than the
+ * one fuse: no larger vertex tolerance, no more short edges, no more faces, and less of one of
+ * them; \a inputsValid then takes its flag. Returns the turn kept, in degrees (0: none, or not
+ * tried); logs one line when the trigger fired */
+int turnSeamOffContact(
+    const PartDesign::Feature& owner,
+    const TopoShape& base,
+    const TopoShape& tool,
+    const TopoShape& profile,
+    const std::function<TopoShape(const std::vector<TopoShape>&, bool&)>& fuse,
+    const std::function<TopoShape(const TopoShape&)>& refine,
+    TopoShape& result,
+    bool& inputsValid
+)
+{
+    if (result.isNull() || base.isNull() || solidCount(base.getShape()) != 1
+        || solidCount(result.getShape()) != 1) {
+        return 0;
+    }
+    const std::string turnSwitch = seamTurnSwitch();
+    if (turnSwitch == "off") {
+        return 0;
+    }
+    const std::optional<PlainCylinder> cylinder =
+        plainCylinderTool(tool.getShape(), profile.getShape());
+    if (!cylinder || !seamLineTouches(base.getShape(), *cylinder, 0.0)) {
+        return 0;
+    }
+    const std::string name = owner.getFullName();
+    int degrees = 0;
+    for (const int candidate : {90, 45, 135, 30, 60, 120, 150, 15, 75, 105, 165}) {
+        if (!seamLineTouches(base.getShape(), *cylinder, candidate * std::numbers::pi / 180.0)) {
+            degrees = candidate;
+            break;
+        }
+    }
+    if (turnSwitch == "count" || degrees == 0) {
+        Base::Console().log(
+            "%s: the seam touches the base, %s (ops#1310)\n",
+            name.c_str(),
+            degrees == 0 ? "no free turn" : "counted only"
+        );
+        return 0;
+    }
+    const char* refusedBy = "the switch";
+    try {
+        gp_Trsf turn;
+        turn.SetRotation(
+            gp_Ax1(cylinder->origin, cylinder->axis),
+            degrees * std::numbers::pi / 180.0
+        );
+        TopoShape copy = tool;
+        const TopoShape turned = copy.makeElementTransform(turn);
+        bool valid = false;
+        TopoShape again = fuse({base, turned}, valid);
+        const TopoDS_Shape& one = result.getShape();
+        const TopoDS_Shape& two = again.getShape();
+        const double wasVolume = signedVolume(one);
+        if (turnSwitch == "refuse") {
+            refusedBy = "the switch";
+        }
+        else if (two.IsNull() || solidCount(two) != 1) {
+            refusedBy = "not one solid";
+        }
+        else if (!Part::KernelBudget::checkValid(two)
+                 || !PartDesign::newShellsSound(two, base.getShape(), false)) {
+            refusedBy = "not valid";
+        }
+        else if (std::abs(signedVolume(two) - wasVolume) > 1e-6 * std::abs(wasVolume) + 1e-9) {
+            refusedBy = "the volume";
+        }
+        else if (!changedOnlyNearTool(base.getShape(), two, turned.getShape(), *cylinder)) {
+            refusedBy = "a change away from the tool";
+        }
+        else {
+            // compared as the feature will keep them: refined where Refine is on
+            const TopoDS_Shape oneKept = refine(result).getShape();
+            const TopoDS_Shape twoKept = refine(again).getShape();
+            const double shortEdge = 0.01 * cylinder->radius;
+            const double tolOne = largestVertexTolerance(oneKept);
+            const double tolTwo = largestVertexTolerance(twoKept);
+            const int shortOne = shortEdgeCount(oneKept, shortEdge);
+            const int shortTwo = shortEdgeCount(twoKept, shortEdge);
+            const int facesOne = faceCount(oneKept);
+            const int facesTwo = faceCount(twoKept);
+            // a tolerance counts as no worse within half again (4.80113e-5 -> 4.80122e-5 is noise)
+            const bool noWorse = tolTwo <= 1.5 * tolOne + Precision::Confusion()
+                && shortTwo <= shortOne && facesTwo <= facesOne;
+            const bool better = tolTwo < 0.5 * tolOne || shortTwo < shortOne || facesTwo < facesOne;
+            if (noWorse && better) {
+                result = again;
+                inputsValid = valid;
+                // Counted by Tier F: none on a result that builds without it
+                Base::Console().log(
+                    "%s: fused with the seam turned %d degrees (tolerance %g -> %g, short edges "
+                    "%d -> %d, faces %d -> %d; ops#1310)\n",
+                    name.c_str(),
+                    degrees,
+                    tolOne,
+                    tolTwo,
+                    shortOne,
+                    shortTwo,
+                    facesOne,
+                    facesTwo
+                );
+                return degrees;
+            }
+            refusedBy = noWorse ? "no better" : "worse";
+            Base::Console().log(
+                "%s: seam turn %d: tolerance %g -> %g, short edges %d -> %d, faces %d -> %d "
+                "(ops#1310)\n",
+                name.c_str(),
+                degrees,
+                tolOne,
+                tolTwo,
+                shortOne,
+                shortTwo,
+                facesOne,
+                facesTwo
+            );
+        }
+    }
+    catch (const Standard_Failure&) {
+        refusedBy = "the kernel";
+    }
+    catch (const Base::Exception&) {
+        refusedBy = "an exception";
+    }
+    Base::Console().log(
+        "%s: seam turn %d refused by %s, the one fuse kept (ops#1310)\n",
+        name.c_str(),
+        degrees,
+        refusedBy
+    );
+    return 0;
 }
 }  // namespace PartDesign
 
@@ -4008,6 +4283,34 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                         "The geometry kernel's fusion lost part of the added material: "
                         "the feature is not built"
                     ));
+                }
+                // FreeCAD-CH ops#1310 (notes/pad-seam-turn-1310.md): a cylinder whose seam line
+                // ends on a tangent contact with the base is fused again with the seam turned, kept
+                // only where that fuse is better; not after the sector retry (its trigger fired)
+                if (reason == SectorRetry::None) {
+                    turnSeamOffContact(
+                        *this,
+                        base,
+                        prism,
+                        startSketch,
+                        [&](const std::vector<TopoShape>& shapes, bool& valid) {
+                            TopoShape again = makeTopoShape();
+                            again.makeElementBoolean(
+                                getBooleanMaker(),
+                                shapes,
+                                nullptr,
+                                FuzzyTolerance.getValue(),
+                                Part::ElementMapPolicy::Propagate,
+                                booleanInputCheck(),
+                                &valid,
+                                Part::BooleanSliverMerge::Feature
+                            );
+                            return again;
+                        },
+                        [&](const TopoShape& shape) { return refineShapeIfActive(shape); },
+                        result,
+                        booleanInputsValid
+                    );
                 }
             }
             // FreeCAD-CH ops#1168 (notes/pocket-sector-retry-1168.md): a plain cylinder's one cut
