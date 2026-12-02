@@ -28690,6 +28690,59 @@ bool anglesVary(
     return false;
 }
 
+bool freeFormRimVaries(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges)
+{
+    // FreeCAD-CH ops#1216, c879's ruling (P2, never a silent fallback): read from the geometry
+    // alone, not from analyse(), so that a rim analyse() refuses, or one picked with other edges
+    // (review r4 R1), is found as well
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    try {
+        TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    for (const auto& shape : edges) {
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
+            || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
+            continue;
+        }
+        const TopoDS_Edge& edge = TopoDS::Edge(shape);
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        if (first.IsNull() || !first.IsSame(last)) {
+            continue;  // not closed: a rim in pieces or a chain
+        }
+        const auto& faces = edgeFaces.FindFromKey(shape);
+        if (faces.Extent() != 2) {
+            continue;
+        }
+        try {
+            const GeomAbs_CurveType curve = BRepAdaptor_Curve(edge).GetType();
+            if (curve != GeomAbs_BSplineCurve && curve != GeomAbs_BezierCurve
+                && curve != GeomAbs_OtherCurve) {
+                continue;
+            }
+            const GeomAbs_SurfaceType s0
+                = BRepAdaptor_Surface(TopoDS::Face(faces.First())).GetType();
+            const GeomAbs_SurfaceType s1
+                = BRepAdaptor_Surface(TopoDS::Face(faces.Last())).GetType();
+            if (!(s0 == GeomAbs_Cylinder && !closedFormSurface(s1))
+                && !(s1 == GeomAbs_Cylinder && !closedFormSurface(s0))) {
+                continue;
+            }
+        }
+        catch (const Standard_Failure&) {
+            continue;
+        }
+        if (anglesVary(baseShape, {shape})) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool angleRange(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -28794,8 +28847,7 @@ void selectEdges(Context& ctx, const std::vector<TopoDS_Shape>& edges)
 bool variesAlongLoneEdge(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request,
-    bool* freeFormRim
+    const Request& request
 )
 {
     if (request.kind != Kind::Chamfer || request.chamferType != ChamferType::equalDistance) {
@@ -28821,13 +28873,7 @@ bool variesAlongLoneEdge(
         varying.varyingAngle = true;
         Context ctx(base, varying);
         selectEdges(ctx, edges);
-        const std::vector<EdgeData> taken = varyingEdges(ctx, edges);
-        if (freeFormRim) {
-            for (const auto& data : taken) {
-                *freeFormRim = *freeFormRim || (data.varying() && data.cylinderSurface);
-            }
-        }
-        return !taken.empty();
+        return !varyingEdges(ctx, edges).empty();
     }
     catch (const Refusal& refusal) {
         FC_LOG("chamfer of varying angle: not taken (" << refusal.reason << ")");

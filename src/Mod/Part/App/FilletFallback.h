@@ -499,14 +499,12 @@ PartExport bool constructMitreRunOns(
  * closed contour of its own (no two share a vertex) of a covered kind, a closed ellipse between a
  * plane and a cylinder it is not square to, or a closed circle between a plane and its cylinder,
  * and at least one of them varies in angle (anglesVary()). Reads only plain shapes and runs no
- * Boolean. False for any other chamfer. freeFormRim, if given, is set where one of the varying
- * edges is a rim on a free-form face (notes/chamfer-rim-freeform-1216.md 2 a, 15)
+ * Boolean. False for any other chamfer.
  */
 PartExport bool variesAlongLoneEdge(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request,
-    bool* freeFormRim = nullptr
+    const Request& request
 );
 
 /** Whether the angle between the faces of some edge varies along it, sampled at stations along
@@ -530,6 +528,15 @@ PartExport bool anglesVary(
     const std::vector<TopoDS_Shape>& edges,
     AngleSpan* span = nullptr
 );
+
+/** Whether some edge is a rim on a free-form face whose angle varies: a closed B-spline, Bezier or
+ * other curve between a cylinder and a face that is not a plane, cylinder or cone, for which
+ * anglesVary() holds. Read from the geometry alone, whether or not the construction takes the
+ * edge or the other edges picked with it (ops#1216, notes/chamfer-rim-freeform-1216.md 2 a, 15):
+ * such a rim is built by the construction or refused loudly, never given OCCT's width on both
+ * faces all round.
+ */
+PartExport bool freeFormRimVaries(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
 /// What rimOverRound() did
 enum class RimOverRound

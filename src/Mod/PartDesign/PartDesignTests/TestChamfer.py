@@ -1989,6 +1989,31 @@ class TestChamfer(unittest.TestCase):
         self.assertLess(changes[1], changes[2])
         self.assertLess(changes[2], changes[0])
 
+    def testChamferRimInAFreeFormFaceWithAnOpenEdgeFails(self):
+        # Review r4 R1 (ops#1216, c879's ruling): the loft-top block's rim picked with one of the
+        # block's vertical edges is not the construction's (an open edge), so OCCT's width on both
+        # faces all round came back at Narrowest angle with no error. It fails now at every WidthAt,
+        # saying why; the vertical edge alone still builds
+        shape = self._oneEdgeRims(self._loftTopBlock())
+        (rim,) = self._rims(shape, [(0, 0)], 3)
+        self.assertEqual(len(rim), 1)
+        # A corner of the block (two planes), not the hole's seam
+        vertical = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                    if e.Curve.TypeId == "Part::GeomLine"
+                    and abs(abs(e.tangentAt(e.FirstParameter).z) - 1) < 1e-9
+                    and len(shape.ancestorsOfType(e, Part.Face)) == 2]
+        self.assertTrue(vertical)
+        for widthAt in (0, 1):
+            base, chamfer = self._varyingChamfer(shape, widthAt, rim + vertical[:1], 0.5)
+            self.assertFalse(chamfer.isValid(), widthAt)
+            self.assertIn("chamfer the rim on its own", chamfer.getStatusString(), widthAt)
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+        base, chamfer = self._varyingChamfer(shape, 0, vertical[:1], 0.5)
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+
     def testChamferRimInAFreeFormFaceMatchesPlaneKind(self):
         # Review r1 F1/F2, section 13 (ops#1216): a block whose top is tilted 15 deg about x, hole
         # r 3, w 0.5, built as is (plane kind) and after toNurbs (free-form kind). At the narrowest

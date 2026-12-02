@@ -11535,7 +11535,7 @@ TopoShape& TopoShape::makeElementChamfer(
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
-        bool freeFormRim = false;  // one of the varying edges is a rim on a free-form face
+        bool freeFormRim = false;  // a picked edge is a rim on a free-form face, its angle varying
         // ops#1216 decision A: Narrowest angle along an edge whose faces' angle varies, where the
         // width on both faces all round is about to be returned (OCCT's chamfer, or the dress-up's
         // construction of it): kept and logged, or refused when narrowestKeepsOcctChamfer is false
@@ -11570,11 +11570,19 @@ TopoShape& TopoShape::makeElementChamfer(
             if (!setbacksDiffer) {
                 request.widthAt = width.at;
                 request.widthPoints = width.points;
-                varying = FilletFallback::variesAlongLoneEdge(
-                    input.getShape(),
-                    plain,
-                    request,
-                    &freeFormRim
+                varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
+            }
+            // A rim on a free-form face whose angle varies is the construction's or fails, at
+            // every WidthAt: never OCCT's width all round (P2, no silent fallback; c879's ruling,
+            // ops#1216, relayed by the Mac coordinator). Not taken here (picked with an open edge
+            // or a chain, or refused by its analysis: review r4 R1): it fails now
+            freeFormRim = FilletFallback::freeFormRimVaries(input.getShape(), plain);
+            if (freeFormRim && !varying) {
+                FC_THROWM(
+                    Base::CADKernelError,
+                    "The chamfer along a hole's rim in a free-form face, whose faces' angle "
+                    "varies, is built only where every picked edge is a closed edge of its own "
+                    "that the construction takes: chamfer the rim on its own"
                 );
             }
             // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
@@ -11694,9 +11702,8 @@ TopoShape& TopoShape::makeElementChamfer(
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
                 return *this;
             }
-            // A rim on a free-form face fails at every WidthAt where the construction refuses:
-            // never OCCT's width all round in its place (P2, no silent fallback; c879's ruling,
-            // ops#1216, relayed by the Mac coordinator)
+            // A rim on a free-form face fails at every WidthAt where the construction refuses
+            // (freeFormRim above)
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
                 || freeFormRim) {
                 FC_THROWM(
