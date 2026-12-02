@@ -665,16 +665,35 @@ def tearDownModule():
         shutil.rmtree(_work, ignore_errors=True)
 
 
-def migrationProblems(console, gens):
+def recordedBroken(label):
+    """How many references the generation's delta files record as going broken in the segment
+    `label` ("gen5/Model/ordered/recompute"): exact entries `<ref>.broken` with new true that hold
+    in the segment's pass (ops#1223 E2, coordinator c882: an intended change under R3)."""
+    gen, model, _, passName = label.split("/")[:4]
+    folder = generations().get(gen)
+    if not folder:
+        return 0
+    count = 0
+    for entries in CompatRecord.loadDeltas(folder, model).values():
+        for where, entry in (CompatRecord.deltasFor(entries, passName) or {}).items():
+            if where.endswith(").broken") and entry.get("exact") is True and entry.get("new") is True:
+                count += 1
+    return count
+
+
+def migrationProblems(console, gens, recorded=None):
     """(problems, totals) of the naming migration's console lines in the segments of the
     generations `gens`: a line with broken references is a problem, and so is no migrated
     reference at all (the older path didn't run). totals: (migrated, moved back to their element).
+    `recorded(label)`, if given, is how many broken references the segment's delta files record
+    (`recordedBroken`): exactly that many is no problem.
     """
     problems = []
     migrated = moved = 0
     for label, lines in sorted(console.items()):
         if label.split("/")[0] not in gens:
             continue
+        brokenLines, brokenInSegment = [], 0
         for line in lines:
             found = MIGRATION.search(line)
             if not found:
@@ -683,7 +702,11 @@ def migrationProblems(console, gens):
             migrated += total
             moved += back
             if broken:
-                problems.append(f"{label}: {broken} of {total} references broken: {line}")
+                brokenLines.append(f"{label}: {broken} of {total} references broken: {line}")
+                brokenInSegment += broken
+        # the segment's documents together (each prints its own line) against its delta files
+        if brokenLines and not (recorded and brokenInSegment == recorded(label)):
+            problems += brokenLines
     if not migrated:
         problems.append(f"the migration ran on no reference of {sorted(gens)}")
     return problems, (migrated, moved)
@@ -991,7 +1014,7 @@ class TestCompatCorpus(unittest.TestCase):
         if not older:
             print("COMPAT-OLDER no generation is older than this build's naming revision")
             return
-        problems, (migrated, moved) = migrationProblems(result["console"], older)
+        problems, (migrated, moved) = migrationProblems(result["console"], older, recordedBroken)
         print(f"COMPAT-OLDER {older}: {migrated} references migrated, {moved} moved back")
         self.assertEqual(problems, [], "\n".join(problems))
 
@@ -1014,6 +1037,14 @@ class TestCompatCorpus(unittest.TestCase):
         self.assertIn("gen1/C/ordered/open: 4 of 4 references broken", problems[0])
         problems, totals = migrationProblems({"gen0/A/ordered/open": []}, ["gen0"])
         self.assertEqual((len(problems), totals), (1, (0, 0)))
+        # broken references a delta records (ops#1223 E2): exactly that many are no problem
+        self.assertEqual(migrationProblems(console, ["gen1"], lambda label: 4)[0], [])
+        self.assertEqual(len(migrationProblems(console, ["gen1"], lambda label: 3)[0]), 1)
+        self.assertEqual(len(migrationProblems(console, ["gen1"], lambda label: 0)[0]), 1)
+        # counted over the segment, not per line: two documents' lines of 2 against 2 recorded
+        two = {"gen1/C/ordered/recompute": [line.format(total=4, moved=0, broken=2)] * 2}
+        self.assertEqual(len(migrationProblems(two, ["gen1"], lambda label: 2)[0]), 2)
+        self.assertEqual(migrationProblems(two, ["gen1"], lambda label: 4)[0], [])
 
     def testOlderForm(self):
         """For an older generation a stored guess record must still be there for the same

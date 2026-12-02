@@ -833,8 +833,23 @@ class _Comparison:
         self.used = set()
 
     def differ(self, where, expected, actual):
-        self.lines.append(f"{where}: expected {_short(expected)}, got {_short(actual)}")
+        self.lines.append(f"{where}: expected {_shown(expected)}, got {_shown(actual)}")
         self.found.append((where, expected, actual))
+
+    def exact(self, where, expected, actual, entry):
+        """An intended change of a value that isn't a float (an exact entry, `exactEntry`): the
+        record must hold the entry's old value and the build give its new one, exactly, an
+        absent field matching only an absent side. An entry no exact entry may hold (a string,
+        name or list changed into another) is a difference, as without it."""
+        self.used.add(where)
+        old = entry.get("old", ABSENT)
+        new = entry.get("new", ABSENT)
+        if not exactRecordable(old, new):
+            self.differ(where + " (a delta can't hold this change)", expected, actual)
+        elif not sameValue(expected, old):
+            self.differ(where + " (the delta's old value)", old, expected)
+        elif not sameValue(actual, new):
+            self.differ(where + " (the delta's new value)", new, actual)
 
     def delta(self, where, expected, actual, entry):
         """An intended change of one float (a generation's delta file): the record must hold the
@@ -853,6 +868,12 @@ class _Comparison:
     def value(self, where, expected, actual):
         """Compares two plain values, floats with the tolerance."""
         entry = self.deltas.get(where)
+        if entry is not None and entry.get("exact") is True:
+            self.exact(where, expected, actual, entry)
+            return
+        if expected is ABSENT or actual is ABSENT:
+            self.differ(where, expected, actual)
+            return
         if entry is not None and not isinstance(expected, (bool, list, dict)):
             self.delta(where, expected, actual, entry)
             return
@@ -889,10 +910,8 @@ class _Comparison:
                 if k == "box" and explained:
                     self.box(f"{where}.box", expected["box"], actual["box"], actual)
                     continue
-                if k not in actual:
-                    self.differ(f"{where}.{k}", expected[k], "(missing)")
-                elif k not in expected:
-                    self.differ(f"{where}.{k}", "(missing)", actual[k])
+                if k not in actual or k not in expected:
+                    self.value(f"{where}.{k}", expected.get(k, ABSENT), actual.get(k, ABSENT))
                 else:
                     self.value(f"{where}.{k}", expected[k], actual[k])
             return
@@ -942,6 +961,52 @@ def _short(value, limit=160):
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+# FreeCAD-CH (ops#1223 E2, coordinator c882 under R3): an intended change of a value that isn't a
+# float. A count (an int), a flag (a bool) or a field that appears or goes (a reference that broke
+# and lost its geometry) is recorded as an exact entry {"exact": true, "old": v, "new": v}, a side
+# that is absent leaving its key out. Anything else (a string, name, type or list changed into
+# another) still can't be a delta: make_delta stops on it and the gate stays red.
+class _Absent:
+    def __repr__(self):
+        return "(missing)"
+
+
+ABSENT = _Absent()  # a field one side of a comparison doesn't have
+
+
+def _shown(value):
+    return "(missing)" if value is ABSENT else _short(value)
+
+
+def _exactKind(value):
+    return isinstance(value, (bool, int))  # a bool is an int too
+
+
+def exactRecordable(old, new):
+    """Whether an exact entry may hold the change old -> new: both bools or ints (no float), or one
+    side absent."""
+    if old is ABSENT or new is ABSENT:
+        return old is not new
+    return _exactKind(old) and _exactKind(new) and type(old) is type(new)
+
+
+def exactEntry(old, new):
+    """The exact delta entry of old -> new (an absent side leaves its key out)."""
+    entry = {"exact": True}
+    if old is not ABSENT:
+        entry["old"] = old
+    if new is not ABSENT:
+        entry["new"] = new
+    return entry
+
+
+def sameValue(a, b):
+    """Exact equality, a bool never equal to an int, ABSENT only to ABSENT."""
+    if a is ABSENT or b is ABSENT:
+        return a is b
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
 def compare(expected, actual, stage, tolerance=None, names=None, touched=True, deltas=None,
             allDeltas=True):
     """The differences between two records as lines, and the drift (largest float deviations).
@@ -967,7 +1032,11 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
     for name in sorted(set(eobjs) & set(aobjs)):
         e, a = eobjs[name], aobjs[name]
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
-            if e.get(field) != a.get(field):
+            # an object's validity may be an intended change (an exact entry); its type and id never
+            entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
+            if entry is not None and entry.get("exact") is True:
+                c.exact(f"{name}.{field}", e.get(field, ABSENT), a.get(field, ABSENT), entry)
+            elif e.get(field) != a.get(field):
                 c.differ(f"{name}.{field}", e.get(field), a.get(field))
         eprops, aprops = e.get("props", {}), a.get("props", {})
         for prop in sorted(eprops):
@@ -1008,6 +1077,8 @@ def differences(expected, actual, stage):
     c = _Comparison(TOLERANCE[stage])
     for name in sorted(set(expected.get("objects", {})) & set(actual.get("objects", {}))):
         e, a = expected["objects"][name], actual["objects"][name]
+        if e.get("invalid") != a.get("invalid"):
+            c.differ(f"{name}.invalid", e.get("invalid", ABSENT), a.get("invalid", ABSENT))
         for prop in sorted(set(e.get("props", {})) & set(a.get("props", {}))):
             c.value(f"{name}.{prop}", e["props"][prop][1], a["props"][prop][1])
         # FreeCAD-CH (ops#683): a reference's geometry too, as `compare` walks it (an angle mate
@@ -1030,7 +1101,8 @@ DELTA_TOLERANCE = (1e-9, 1e-12)
 
 
 def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
-    """{where: entry} for every float leaf that differs, old from `expected`, new from `actual`;
+    """{where: entry} for every float leaf that differs, old from `expected`, new from `actual`,
+    and an exact entry (`exactEntry`) for every count, flag or field present on one side only;
     and, as lines, every difference those entries don't cover: whatever `compare` (names, refs,
     guesses, objects, types included) still reports with the entries as the record's deltas. A
     delta can't hold those, and a caller that writes delta files must stop on them (ops#640:
@@ -1045,6 +1117,10 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
                                   "abs": PLACEMENT_TOLERANCE[1]}
             else:
                 entries[where] = {"old": e, "new": float(a), "rel": rel}
+        elif exactRecordable(e, a) and not where.endswith(" (length)"):
+            # FreeCAD-CH (ops#1223 E2, c882): a count, a flag, or a field that appeared or went
+            # (a list's length is a comparison's, not a field: it stays red)
+            entries[where] = exactEntry(e, a)
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
@@ -1114,7 +1190,8 @@ def _namesMoved(expected, actual, name, deltas):
 def loadDeltas(folder, model):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
-    {stem: {where: {"old", "new", "rel", "abs"}}}}."""
+    {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
+    "old", "new"}} (`exactEntry`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
         return {}

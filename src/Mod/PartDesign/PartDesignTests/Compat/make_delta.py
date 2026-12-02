@@ -12,8 +12,10 @@ build's new one.
        src/Mod/Part on PYTHONPATH, or from the build's Mod/Part folder.)
     3. Rerun the gate: it must pass. Review every entry: a delta is a result change the user sees.
 
-A change that isn't a float (a name, a count, a type) can't be a delta: it is printed and the
-script exits 1. An entry found in several passes must agree within its tolerance; the recompute
+A count, a flag (an object's `invalid`, a reference's `broken`) or a field present on one side
+only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). Any other change
+that isn't a float (a name, a type, a string or list changed into another) can't be a delta: it
+is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
 pass's (against the saved record) is kept. Windows and macOS halves: each half's delta takes its
 own old values from its own report, so run the gate over both halves (the corpus holds them) and
 the new values, one build's, hold on the other platform within --rel (CompatRecord.DELTA_TOLERANCE).
@@ -63,6 +65,16 @@ def collect(report, rel):
                 continue
             entry["seen"] |= known["seen"]
             known["seen"] |= entry["seen"]
+            if entry.get("exact") or known.get("exact"):
+                # an exact entry (ops#1223 E2): every pass must see the same change, exactly
+                for key in ("exact", "old", "new"):
+                    a = known.get(key, CompatRecord.ABSENT)
+                    b = entry.get(key, CompatRecord.ABSENT)
+                    if not CompatRecord.sameValue(a, b):
+                        problems.append(f"{fileName}: {where}'s {key} {b!r} differs from {known['pass']}'s {a!r}")
+                if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
+                    held[where] = entry
+                continue
             for key in ("old", "new"):
                 a, b = known[key], entry[key]
                 # FreeCAD-CH (ops#683, c768): an absolute floor beside the relative tolerance, so
@@ -78,7 +90,7 @@ def collect(report, rel):
 def entryOf(e):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
     holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("old", "new", "rel", "abs") if k in e}
+    out = {k: e[k] for k in ("exact", "old", "new", "rel", "abs") if k in e}
     if "open" not in e["seen"]:
         out["passes"] = sorted(e["seen"])
     return out
