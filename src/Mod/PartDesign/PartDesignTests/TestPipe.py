@@ -6518,13 +6518,14 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.tearDown()
         self.setUp()
 
-    def pipe(self, edges, radius=2, centre=0.0, at=None, **properties):
+    def pipe(self, edges, radius=2, centre=0.0, at=None, geometry=None, **properties):
         feature = self.doc.addObject("Part::Feature", "Wire")
         feature.Shape = Part.Wire([e if isinstance(e, Part.Edge) else e.toShape() for e in edges])
         path = self.body.newObject("PartDesign::SubShapeBinder", "Binder")
         path.Support = [(feature, ())]
         path.MakeFace = False
-        profile = models.sketch(self.doc, "Profile", models.circle(centre, 0, radius), self.body)
+        geometry = geometry or models.circle(centre, 0, radius)
+        profile = models.sketch(self.doc, "Profile", geometry, self.body)
         if at:
             profile.Placement = at if isinstance(at, App.Placement) else App.Placement(at, App.Rotation())
         pipe = self.body.newObject("PartDesign::AdditivePipe", "Pipe")
@@ -6773,6 +6774,44 @@ class TestPipeKinkCorner(unittest.TestCase):
         pipe = self.pipe([arc, line], radius=1, centre=1, at=start)
         middle = start + V(4 - 4 * c45, 0, 4 * c45) + V(c45, 0, -c45)
         self.assertRefusesOrHolds(pipe, [middle], 20)
+
+    def testNoWedgeOfTheExtensionPastTheCorner(self):
+        """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
+        of 10 turned 10 degrees in builds; turned 10 degrees oblique (in and +Y at once), the line's
+        tube didn't cut the arc's extension through, and a wedge of 0.04 of it stayed with the arc
+        past the corner, which the sampled tip check missed. Now the part of each main piece in its
+        extension past the bisector plane, outside the other leg's straight tube, is measured: it
+        refuses. Onshape's result there isn't measured; before the fix OCCT's corner was invalid."""
+        c45, a = math.cos(math.pi / 4), math.radians(10)
+        arc = Part.Arc(V(0, 0, 0), V(4 - 4 * c45, 0, 4 * c45), V(4, 0, 4))
+        rectangle = models.rectangle(-0.8, -0.5, 0.8, 0.5)
+        for side, refused in ((V(0, 0, -1), False), (V(0, c45, -c45), True)):
+            with self.subTest(side=side):
+                self.renew()
+                end = V(4, 0, 4) + (V(math.cos(a), 0, 0) + side * math.sin(a)) * 10
+                pipe = self.pipe([arc, Part.LineSegment(V(4, 0, 4), end)], geometry=rectangle)
+                if refused:
+                    self.assertRefuses(pipe, "couldn't be trimmed")
+                else:
+                    self.assertValidSolid(pipe)
+
+    def testThinProfileFindsItsCaps(self):
+        """Review r2, ThinAngleIn45: an L angle 2 x 2 with legs 0.2 thick along an arc of R 6 through
+        60 degrees, then a line of 10 turned 45 degrees in. The cap's points came from a 7 x 7 grid
+        over its parameters, and none fell in a 0.2 leg: refused. Now from its triangulation: the
+        mitre, 12.9825 (the two legs trimmed at the bisector plane, as OCCT's own corner gives)."""
+        span = math.pi / 3
+        start = V(6 - 6 * math.cos(span), 0, 6 * math.sin(span))
+        half = span / 2
+        arc = Part.Arc(V(0, 0, 0), V(6 - 6 * math.cos(half), 0, 6 * math.sin(half)), start)
+        tangent = V(math.sin(span), 0, math.cos(span))
+        inward = (V(6, 0, 0) - start).normalize()
+        a = math.radians(45)
+        line = Part.LineSegment(start, start + (tangent * math.cos(a) + inward * math.sin(a)) * 10)
+        angle = models.polygon([(-1, -1), (1, -1), (1, -0.8), (-0.8, -0.8), (-0.8, 1), (-1, 1)])
+        pipe = self.pipe([arc, line], geometry=angle)
+        self.assertValidSolid(pipe)
+        self.assertAlmostEqual(pipe.Shape.Volume, 12.9825, delta=1e-3)
 
     def testRefusals(self):
         """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter
