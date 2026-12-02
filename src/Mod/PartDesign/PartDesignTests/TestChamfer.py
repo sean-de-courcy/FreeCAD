@@ -2510,6 +2510,35 @@ class TestChamfer(unittest.TestCase):
                 for name in ("Chamfer", "Body", "Base"):
                     self.Doc.removeObject(name)
 
+    def testChamferRimInPiecesRefusedAtNarrowest(self):
+        # RB235's dome (a revolved spline through its five points, hole r 4 at (0, 11), d 1): the cut
+        # leaves the rim in two edges (split at the hole's seam line). The free-form construction
+        # refuses it (its rail's normal is off by 1.2e-5 rad between two of its stations, past
+        # 1e-5); a rim in pieces then fails at Narrowest angle too, saying why, never OCCT's width
+        # all round (the Mac coordinator's ruling, ops#673 7330738649; Onshape's legs run from
+        # 0.27 d to d, RB235)
+        V = FreeCAD.Vector
+        points = [V(0, 0, 20), V(8, 0, 18.5), V(15, 0, 13), V(20, 0, 6), V(22, 0, 0)]
+        lengths = [0.0]
+        for a, b in zip(points, points[1:]):
+            lengths.append(lengths[-1] + (b - a).Length)
+        profile = Part.BSplineCurve()
+        profile.interpolate(Points=points, Parameters=[x / lengths[-1] for x in lengths],
+                            Tangents=[V(29, 0, 0)] + [V(0, 0, 0)] * 4,
+                            TangentFlags=[True] + [False] * 4, Scale=False)
+        half = Part.Face(Part.Wire([profile.toShape(), Part.makeLine(V(22, 0, 0), V(0, 0, 0)),
+                                    Part.makeLine(V(0, 0, 0), V(0, 0, 20))]))
+        dome = half.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+        dome = dome if dome.ShapeType == "Solid" else Part.Solid(Part.Shell(dome.Faces))
+        shape = dome.cut(Part.makeCylinder(4, 40, V(0, 11, -10))).Solids[0]
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated and e.Curve.TypeId != "Part::GeomLine"
+               and all(abs(math.hypot(p.x, p.y - 11) - 4) < 1e-5 and p.z > 1 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 2)
+        (narrowest,) = self._guardChamfer(shape, rim, (0,), 1.0)
+        self.assertFalse(narrowest[0])
+        self.assertIn("could not be built with its width at the narrowest angle", narrowest[2])
+
     def testChamferRimInPiecesWithAPieceUnpicked(self):
         # A rim with one of its pieces left out is no rim: OCCT's contour runs on to the unpicked
         # piece. Widest angle fails as before, saying why; Narrowest angle keeps OCCT's chamfer

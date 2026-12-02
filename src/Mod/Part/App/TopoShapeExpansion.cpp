@@ -11536,6 +11536,7 @@ TopoShape& TopoShape::makeElementChamfer(
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
         bool freeFormRim = false;  // a picked edge is a rim on a free-form face, its angle varying
+        bool rimInPieces = false;  // one of the varying edges is a rim in pieces
         // ops#1216 decision A: Narrowest angle along an edge whose faces' angle varies, where the
         // width on both faces all round is about to be returned (OCCT's chamfer, or the dress-up's
         // construction of it): kept and logged, or refused when narrowestKeepsOcctChamfer is false
@@ -11571,7 +11572,12 @@ TopoShape& TopoShape::makeElementChamfer(
             if (!setbacksDiffer) {
                 request.widthAt = width.at;
                 request.widthPoints = width.points;
-                varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
+                varying = FilletFallback::variesAlongLoneEdge(
+                    input.getShape(),
+                    plain,
+                    request,
+                    &rimInPieces
+                );
             }
             // A rim on a free-form face whose angle varies is the construction's or fails, at
             // every WidthAt: never OCCT's width all round (P2, no silent fallback; c879's ruling,
@@ -11704,10 +11710,12 @@ TopoShape& TopoShape::makeElementChamfer(
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
                 return *this;
             }
-            // A rim on a free-form face fails at every WidthAt where the construction refuses
-            // (freeFormRim above)
+            // A rim on a free-form face (freeFormRim above) or a rim in pieces fails at every WidthAt
+            // where the construction refuses: OCCT's width all round there was never a varying
+            // edge's chamfer before ops#1216 PR 3, and P2 wants no silent fallback (the Mac
+            // coordinator's ruling, ops#673 7330738649; c879's)
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
-                || freeFormRim) {
+                || freeFormRim || rimInPieces) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "

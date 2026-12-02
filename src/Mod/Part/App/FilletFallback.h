@@ -499,12 +499,14 @@ PartExport bool constructMitreRunOns(
  * closed contour of its own (no two share a vertex) of a covered kind, a closed ellipse between a
  * plane and a cylinder it is not square to, or a closed circle between a plane and its cylinder,
  * and at least one of them varies in angle (anglesVary()). Reads only plain shapes and runs no
- * Boolean. False for any other chamfer.
+ * Boolean. False for any other chamfer. rimInPieces, if given, is set where one of the varying
+ * edges is a rim in pieces (notes/chamfer-rim-freeform-1216.md 10)
  */
 PartExport bool variesAlongLoneEdge(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request
+    const Request& request,
+    bool* rimInPieces = nullptr
 );
 
 /** Whether the angle between the faces of some edge varies along it, sampled at stations along

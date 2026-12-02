@@ -29562,9 +29562,13 @@ void selectEdges(Context& ctx, const std::vector<TopoDS_Shape>& edges)
 bool variesAlongLoneEdge(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request
+    const Request& request,
+    bool* rimInPieces
 )
 {
+    if (rimInPieces) {
+        *rimInPieces = false;
+    }
     if (request.kind != Kind::Chamfer || request.chamferType != ChamferType::equalDistance) {
         return false;
     }
@@ -29588,7 +29592,13 @@ bool variesAlongLoneEdge(
         varying.varyingAngle = true;
         Context ctx(base, varying);
         selectEdges(ctx, edges);
-        return !varyingEdges(ctx, edges).empty();
+        const std::vector<EdgeData> found = varyingEdges(ctx, edges);
+        if (rimInPieces) {
+            *rimInPieces = std::any_of(found.begin(), found.end(), [](const EdgeData& data) {
+                return !data.pieces.empty();
+            });
+        }
+        return !found.empty();
     }
     catch (const Refusal& refusal) {
         FC_LOG("chamfer of varying angle: not taken (" << refusal.reason << ")");
