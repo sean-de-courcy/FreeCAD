@@ -1671,6 +1671,133 @@ class TestChamfer(unittest.TestCase):
         self.assertFalse(chamfer.isValid())
         self.assertIn("choose Narrowest angle", chamfer.getStatusString())
 
+    # ops#1216 PR 1, the guard (notes/chamfer-rim-freeform-1216.md in the ops repository, the
+    # skeptic's PR 1): no WidthAt but Narrowest angle builds the width on both faces all round where
+    # the faces' angle may vary, also where a chain's setbacks differ and where a face is free-form
+
+    def _guardChamfer(self, shape, edges, widthAts, size=0.5, points=None):
+        """Per WidthAt index: (valid, volume change, status) of a chamfer of the edges"""
+        results = []
+        for widthAt in widthAts:
+            base, chamfer = self._varyingChamfer(shape, widthAt, edges, size)
+            if points is not None:
+                chamfer.WidthPoints = points
+                self.Doc.recompute()
+            valid = chamfer.isValid()
+            change = chamfer.Shape.Volume - base.Shape.Volume if valid else None
+            results.append((valid, change, chamfer.getStatusString()))
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+        return results
+
+    def _assertGuarded(self, result, words):
+        valid, _, status = result
+        self.assertFalse(valid)
+        self.assertIn(words, status)
+        self.assertIn("closed edge of its own", status)
+        self.assertIn("choose Narrowest angle", status)
+
+    def testChamferGuardChainWithAVaryingRim(self):
+        # Silent path 4: Q-TAPER's chain (its setbacks differ) and, in the same chamfer, the rim of
+        # a hole r 1.5 tilted 20 deg through the block's top, an ellipse of varying angle. Before,
+        # the chain's pass ran with no WidthAt, so Widest angle built OCCT's width all round there
+        V = FreeCAD.Vector
+        t = math.radians(20)
+        axis = V(math.sin(t), 0, math.cos(t))
+        hole = Part.makeCylinder(1.5, 20, V(10, 7, 2.5) - axis * 10, axis)
+        body, base, e = self._taper_body(cut=hole)
+        shape = base.Shape.copy()
+        rim = ["Edge%d" % (i + 1) for i, edge in enumerate(shape.Edges)
+               if edge.isClosed() and all(abs(p.z - 5) < 1e-6 for p in edge.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        self.assertEqual(shape.Edges[int(rim[0][4:]) - 1].Curve.TypeId, "Part::GeomEllipse")
+        chain = [e["end5"], e["side+"], e["end15"], e["side-"]]
+        self.Doc.removeObject(body.Name)
+        self.Doc.removeObject(base.Name)
+        narrowest, widest = self._guardChamfer(shape, chain, (0, 1))
+        # The chain alone has no varying edge: WidthAt changes nothing
+        self.assertTrue(narrowest[0] and widest[0], (narrowest, widest))
+        self.assertEqual(narrowest[1], widest[1])
+        narrowest, widest = self._guardChamfer(shape, chain + rim, (0, 1))
+        self.assertTrue(narrowest[0], narrowest[2])
+        self._assertGuarded(widest, "at the widest angle")
+
+    @staticmethod
+    def _loftTopBlock():
+        """A block 40 x 40 whose top is a B-spline surface, lofted between two spline sections at
+        x = -20 (bulging to 13 at y = 0) and x = 20 (sagging to 8), so its slope varies round a
+        vertical hole r 3 through it"""
+        V = FreeCAD.Vector
+
+        def section(x, mid):
+            top = Part.BSplineCurve()
+            top.interpolate([V(x, 20, 10), V(x, 5, mid + 1), V(x, 0, mid), V(x, -5, mid - 0.5),
+                             V(x, -20, 10)])
+            return Part.Wire([Part.makeLine(V(x, -20, 0), V(x, 20, 0)),
+                              Part.makeLine(V(x, 20, 0), V(x, 20, 10)), top.toShape(),
+                              Part.makeLine(V(x, -20, 10), V(x, -20, 0))])
+
+        loft = Part.makeLoft([section(-20, 13), section(20, 8)], True, False)
+        return loft.cut(Part.makeCylinder(3, 40, V(0, 0, -5))).Solids[0]
+
+    def testChamferGuardRimInAFreeFormFace(self):
+        # The B-spline rims of ops#1216: anglesVary refused a free-form face and counted its edges
+        # as constant, so every WidthAt built OCCT's width all round, silently (Onshape rolls one
+        # ball, RB221-RB228). Now the angle is measured by projection: Widest angle and At a
+        # reference point fail, saying why; Narrowest angle keeps OCCT's chamfer, as before
+        shape = self._loftTopBlock()
+        self.assertTrue(any(f.Surface.TypeId == "Part::GeomBSplineSurface" for f in shape.Faces))
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5 for p in e.discretize(8))]
+        self.assertTrue(rim)
+        narrowest, widest, atPoint = self._guardChamfer(
+            shape, rim, (0, 1, 2), points=[FreeCAD.Vector(3, 0, 10.5)] * len(rim))
+        self.assertTrue(narrowest[0], narrowest[2])
+        self._assertGuarded(widest, "at the widest angle")
+        self._assertGuarded(atPoint, "at a reference point")
+
+    def testChamferGuardConstantAngleOnFreeFormFaces(self):
+        # The skeptic's case 6: a constant angle measured on a free-form face stays constant (the
+        # projection's noise measured 7e-10 rad here, the threshold 1e-6), so Widest angle builds
+        # Narrowest angle's chamfer: the rim of a hole coaxial with a revolved spline dome, and the
+        # top edge of an extruded spline wall, each also as B-spline faces (toNurbs)
+        V = FreeCAD.Vector
+        profile = Part.BSplineCurve()
+        profile.interpolate([V(0, 0, 12), V(5, 0, 11.5), V(10, 0, 9.5), V(15, 0, 6)])
+        half = Part.Face(Part.Wire([Part.makeLine(V(0, 0, 0), V(15, 0, 0)),
+                                    Part.makeLine(V(15, 0, 0), V(15, 0, 6)), profile.toShape(),
+                                    Part.makeLine(V(0, 0, 12), V(0, 0, 0))]))
+        dome = Part.Solid(half.revolve(V(0, 0, 0), V(0, 0, 1), 360).Shells[0])
+        dome = dome.cut(Part.makeCylinder(3, 40, V(0, 0, -5))).Solids[0]
+        spline = Part.BSplineCurve()
+        spline.interpolate([V(0, 0, 0), V(5, 2, 0), V(10, -1, 0), V(15, 1.5, 0), V(20, 0, 0)])
+        wall = Part.Face(Part.Wire([spline.toShape(), Part.makeLine(V(20, 0, 0), V(20, 10, 0)),
+                                    Part.makeLine(V(20, 10, 0), V(0, 10, 0)),
+                                    Part.makeLine(V(0, 10, 0), V(0, 0, 0))])).extrude(V(0, 0, 6))
+
+        def domeRim(shape):
+            return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                    if e.isClosed()
+                    and all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5
+                            for p in e.discretize(8))]
+
+        def wallTop(shape):
+            return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                    if all(abs(p.z - 6) < 1e-6 for p in e.discretize(8)) and e.Length > 20.2]
+
+        cases = (("dome", dome, domeRim), ("dome nurbs", dome.toNurbs(), domeRim),
+                 ("wall", wall, wallTop), ("wall nurbs", wall.toNurbs(), wallTop))
+        for name, shape, picks in cases:
+            with self.subTest(name):
+                closedForm = ("Part::GeomPlane", "Part::GeomCylinder")
+                self.assertTrue(any(f.Surface.TypeId not in closedForm for f in shape.Faces))
+                edges = picks(shape)
+                self.assertEqual(len(edges), 1)
+                narrowest, widest = self._guardChamfer(shape, edges, (0, 1))
+                self.assertTrue(narrowest[0], narrowest[2])
+                self.assertTrue(widest[0], widest[2])
+                self.assertEqual(narrowest[1], widest[1])
+
     def tearDown(self):
         # closing doc
         FreeCAD.closeDocument("PartDesignTestChamfer")

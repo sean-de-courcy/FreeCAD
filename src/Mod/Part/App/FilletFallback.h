@@ -136,6 +136,11 @@ struct Request
     /// refusal before any Boolean unless every selected edge ends at two corners of
     /// mitreCircleCorner() (closed loops of that corner kind)
     bool mitreOnly = false;
+    /// A fillet through a merged joint only (ops#1082 L1, notes/sliver-merge-1082.md sections
+    /// 21-22): asked before OCCT's maker where hasMergedJoint() says so. The construction by
+    /// Booleans alone, with OCCT's contour edges that meet the selection at a merged joint added,
+    /// and taken only where it built through such a joint; else OCCT's result stands as today
+    bool mergedJointOnly = false;
     /// The route under an overhang tries once more with fuzzy Booleans where it refused (ops#1053).
     /// Off where OCCT's result comes after the construction's refusal and stood before: the
     /// preferred construction, tried before OCCT's maker
@@ -215,6 +220,13 @@ PartExport std::vector<double> chainSetbacks(
  * @return The copies, in the order of the shapes
  */
 PartExport std::vector<TopoShape> makerInputs(const std::vector<TopoShape>& shapes);
+
+/** Whether a selected edge ends at a merged joint (ops#1082 L1): a vertex where the sliver merge
+ * closed a step narrower than its tolerance, the edge and a tangent edge of the base apart there
+ * by a distance d normal to them (notes/sliver-merge-1082.md section 21). A cheap test on the
+ * caller's thread: the fillet asks the construction first where it holds (Request::mergedJointOnly)
+ */
+PartExport bool hasMergedJoint(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
 /** Builds the dress-up by the exact construction.
  *
@@ -508,10 +520,26 @@ PartExport bool variesAlongLoneEdge(
 );
 
 /** Whether the angle between the faces of some edge varies along it, sampled at stations along
- * each edge (by more than 1e-7 rad): the edges where WidthAt matters. Edges without two faces
- * count as not varying.
+ * each edge (by more than 1e-7 rad; 1e-6 rad where a face is free-form, its normal projected):
+ * the edges where WidthAt matters. Edges without two faces count as not varying; an edge whose
+ * angle can't be measured counts as varying (ops#1216).
  */
-PartExport bool anglesVary(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
+/// Where anglesVary() found a varying edge
+struct AngleSpan
+{
+    /// The edge's index in the list
+    int edge = -1;
+    /// Whether lowest and highest were measured (false: the edge couldn't be measured)
+    bool measured = false;
+    /// The lowest and highest ball-side angle at its stations (radians)
+    double lowest = 0.0;
+    double highest = 0.0;
+};
+PartExport bool anglesVary(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    AngleSpan* span = nullptr
+);
 
 /// What rimOverRound() did
 enum class RimOverRound

@@ -622,7 +622,8 @@ App::DocumentObjectExecReturn* Boolean::execute()
                              FuzzyTolerance.getValue(),
                              Part::ElementMapPolicy::Propagate,
                              booleanInputCheck(),
-                             &booleanInputsValid
+                             &booleanInputsValid,
+                             Part::BooleanSliverMerge::Feature
                          );
         }
         catch (Standard_Failure& e) {

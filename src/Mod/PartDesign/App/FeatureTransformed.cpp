@@ -3003,7 +3003,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                 -1.0,
                 Part::ElementMapPolicy::Propagate,
                 inputCheck,
-                &valid
+                &valid,
+                Part::BooleanSliverMerge::Feature
             );
     };
     auto isPadSeed = [](const App::DocumentObject* seed) {
@@ -3425,7 +3426,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     -1.0,
                                     Part::ElementMapPolicy::Propagate,
                                     inputCheck,
-                                    &booleanInputsValid
+                                    &booleanInputsValid,
+                                    Part::BooleanSliverMerge::Feature
                                 );
                                 // ops#1208: the Pad's fuse in sectors for this copy. One that stays
                                 // refused for its volume, or lost material, fails here: a pattern
@@ -3585,7 +3587,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                         -1.0,
                         Part::ElementMapPolicy::Propagate,
                         inputCheck,
-                        &booleanInputsValid
+                        &booleanInputsValid,
+                        Part::BooleanSliverMerge::Feature
                     );
                     copiesTried += shapes.size() - 1;
                     // the copies the fuse holds: all, or those left after the floating ones
@@ -3624,7 +3627,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                 -1.0,
                                 Part::ElementMapPolicy::Propagate,
                                 inputCheck,
-                                &booleanInputsValid
+                                &booleanInputsValid,
+                                Part::BooleanSliverMerge::Feature
                             );
                         }
                         else {
@@ -3766,7 +3770,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                             -1.0,
                             Part::ElementMapPolicy::Propagate,
                             inputCheck,
-                            &booleanInputsValid
+                            &booleanInputsValid,
+                            Part::BooleanSliverMerge::Feature
                         );
                     };
                     supportShape = cutCopies();
@@ -3852,7 +3857,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                 -1.0,
                 Part::ElementMapPolicy::Propagate,
                 inputCheck,
-                &booleanInputsValid
+                &booleanInputsValid,
+                Part::BooleanSliverMerge::Feature
             );
             break;
         }

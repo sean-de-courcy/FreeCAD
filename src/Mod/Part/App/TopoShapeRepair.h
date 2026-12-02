@@ -3,12 +3,19 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include <TopoDS_Vertex.hxx>
+
+#include <TopoDS_Shape.hxx>
+#include <TopTools_DataMapOfShapeListOfShape.hxx>
 
 #include <Mod/Part/PartGlobal.h>
 
-class TopoDS_Shape;
+class BRepBuilderAPI_MakeShape;
 
 namespace Part
 {
@@ -268,5 +275,141 @@ PartExport SliverHeal healSliverCorners(
  * environment says otherwise: FREECAD_CH_HEAL_SLIVER_CORNERS "1" or "on", "0" or "off". Read at
  * each Boolean. */
 PartExport bool healSliverCornersEnabled();
+
+/// The largest leg of a corner triangle a fuse may leave that is removed: Onshape removes the
+/// triangle at legs up to 2.5e-5 mm and keeps it from 3e-5 mm (RB185, ops#1223 E1)
+constexpr double spotFaceSize = 2.5e-5;
+
+/// What removeSpotFaces() did
+struct SpotFaces
+{
+    int removed = 0;      ///< spot faces removed
+    int kept = 0;         ///< tiny faces read and left as they were
+    bool undone = false;  ///< a removal failed its check and was put back
+    /// Each input's vertex a spot was merged into, and the new vertex that stands in for it: the
+    /// same point, with the tolerance that reaches the merged edges' ends. withSpotCorners() puts
+    /// them in once the result is named; the input keeps its own
+    std::vector<std::pair<TopoDS_Vertex, TopoDS_Vertex>> corners;
+};
+
+/** Removes the corner triangles a fuse leaves where its inputs miss each other by a hair
+ * (FreeCAD-CH, ops#1223 E1; notes/fuzzy-fuse-e1-1223.md): Onshape gives one vertex there.
+ *
+ * A face of the result is removed when it is a plane triangle (one wire of three edges, three
+ * vertices, no seam or degenerated edge, each edge between it and a different face), new (its
+ * TShape is in no input), with at most one vertex of an input, and small: with an old vertex,
+ * the two edges at it at most spotFaceSize and the third at most spotFaceSize * sqrt(2); with
+ * none, every edge at most spotFaceSize. A tiny face that shares a vertex with another is kept.
+ *
+ * In place, on the result's new sub-shapes only, so the maker's history still names what stays:
+ * the face leaves its shell, its edges leave the neighbours' wires, and the two other vertices
+ * are replaced by the kept one (the old vertex, unmoved, else the corner across the longest
+ * edge) in every other edge. No edge's tolerance changes: the kept vertex's covers the edges'
+ * ends, as OCCT's booleans need. A new kept vertex grows in place; an input's is left as it is,
+ * and SpotFaces::corners names the new vertex that takes its place (withSpotCorners(), after
+ * naming). A spot is kept when another vertex lies within that tolerance. Kept only if the
+ * touched faces, with the grown vertex, check (KernelBudget::checkValid(), or \a check for
+ * tests) and each one's area moves by at most spotFaceSize times its perimeter; else that spot
+ * is put back as it was.
+ *
+ * With an entry in SpotFaces::corners, \a result is whole only once withSpotCorners() has
+ * put the stand-in in: until then the input's vertex doesn't reach the merged edges' ends.
+ *
+ * @param result The fuse maker's result, changed in place
+ * @param inputs The fuse's inputs
+ * @param logOnly Only log what would be removed
+ * @param check Stands in for the validity check of the touched faces (tests)
+ */
+PartExport SpotFaces removeSpotFaces(
+    const TopoDS_Shape& result,
+    const std::vector<TopoShape>& inputs,
+    bool logOnly = false,
+    const std::function<bool(const TopoDS_Shape&)>& check = {}
+);
+
+/** The shape with each input's vertex in \a spots.corners replaced by its stand-in. The rebuilt
+ * sub-shapes keep their order, so a TopoShape keeps its element map (setShape(shape, false)).
+ * The shape itself when there is none. */
+PartExport TopoDS_Shape withSpotCorners(const TopoDS_Shape& shape, const SpotFaces& spots);
+
+enum class SpotFaceMode
+{
+    Off,
+    Remove,
+    LogOnly,
+};
+
+/** Whether fuses remove their spot faces: on by default. The parameter
+ * "User parameter:BaseApp/Preferences/Mod/Part/Boolean", "RemoveSpotFaces", unless the
+ * environment says otherwise: FREECAD_CH_REMOVE_SPOT_FACES "1" or "on", "0" or "off", "log".
+ * Read at each fuse. */
+PartExport SpotFaceMode spotFacesMode();
+
+/// What mergeTolerantSlivers() did
+struct SliverMerge
+{
+    /// The Boolean's result with the slivers merged away; null when nothing was merged (or the
+    /// merge was undone), and the Boolean's own result stands
+    TopoDS_Shape shape;
+    /// Each sub-shape of the Boolean's result that the merge replaced, with what replaced it in
+    /// \a shape; an empty list for one it removed. The rest of the result is in \a shape as it was
+    TopTools_DataMapOfShapeListOfShape images;
+    int merged = 0;       ///< faces merged away
+    bool undone = false;  ///< the changed faces failed the check, and the Boolean's result stands
+    /// Narrow faces left as they are, counted by the condition that held each back
+    std::map<std::string, int> left;
+};
+
+/** Merges away the faces a Boolean leaves between two sides that cross each other within a few
+ * micrometres, as Onshape's Boolean does (FreeCAD-CH, ops#1082, the crossing class of
+ * notes/sliver-merge-1082.md: RB111/RB112's caps, RB205's bulge, the gaskets' lenses).
+ *
+ * A face of \a result is merged away when all of these hold:
+ * - it is planar, an image of one input face, with one wire, and narrow (area at most 0.0064 x half
+ *   the perimeter);
+ * - its wire is two sides, each pieces of one curve, meeting at two vertices: an old side, whose
+ *   edges are images of edges of its own operand only, and an imprinted side, whose edges are
+ *   images of another operand's edges only. A section edge (an image of no input edge) or an edge
+ *   of both operands makes it no candidate;
+ * - no vertex inside a side carries a third face, and one face lies across each side;
+ * - the largest distance between the sides (the bulge) is at most c(R): for a cap of radius R,
+ *   RB215's table of the largest bulge Onshape drops (the lower neighbour off a banked radius; a
+ *   radius under 0.05 is left alone), else the floor 0.00626, safe at every radius, which a lens
+ *   always takes. The floor is the parameter "MergeSliverCrossingWidth" (or the environment's
+ *   FREECAD_CH_SLIVER_CROSSING_WIDTH), and "MergeSliverCrossingTable" false switches the table off;
+ * - the faces across the two sides are walls of the face (a plane parallel to its normal, a
+ *   cylinder about it, an extrusion along it), each rising at least max(0.02, 2.5 x the width)
+ *   less 1e-7 from its side at the middle, on its surface (RB208), with outward normals within
+ *   0.01 rad at the middle of the shorter side (RB205), and each side lies within the width of the
+ *   other side's wall;
+ * - its two crossing vertices are the Boolean's own (no input's), and no other candidate shares
+ *   one (both are left: "shared end").
+ * The merge (RB112's form): the face is removed; the imprinted side becomes the edge between the
+ * two walls (RB112, RB205, RB212), a new edge with the same curve, with a curve on the other wall
+ * by projection and its tolerance raised to 1.05 x its distance from that wall (its vertices at
+ * least the edge's). The old side's edges go.
+ * The two walls are rebuilt with the same surfaces. Nothing is changed in place: \a result and the
+ * inputs stay as they were (a crossing vertex's tolerance may rise, and is put back on an undo).
+ * The changed faces must pass the check (KernelBudget::checkValid(), or \a check for tests), the
+ * solid count must stay, and the area must fall by the removed faces' less or more than the joints'
+ * width times length; else nothing is merged and \a undone is set.
+ *
+ * @param result The Boolean maker's result
+ * @param inputs The Boolean's inputs, each an operand
+ * @param maker The Boolean maker, for its history
+ * @param check Stands in for the validity check of the changed faces (tests)
+ */
+PartExport SliverMerge mergeTolerantSlivers(
+    const TopoDS_Shape& result,
+    const std::vector<TopoShape>& inputs,
+    BRepBuilderAPI_MakeShape& maker,
+    const std::function<bool(const TopoDS_Shape&)>& check = {}
+);
+
+/** Whether a Boolean whose caller asks for it merges its tolerant slivers: off by default. The
+ * parameter "User parameter:BaseApp/Preferences/Mod/Part/Boolean", "MergeTolerantSlivers", unless
+ * the environment says otherwise: FREECAD_CH_MERGE_SLIVERS "1" or "on", "0" or "off". Read at each
+ * Boolean. */
+PartExport bool mergeTolerantSliversEnabled();
 
 }  // namespace Part
