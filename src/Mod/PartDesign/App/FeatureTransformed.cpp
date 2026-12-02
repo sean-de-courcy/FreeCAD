@@ -3367,6 +3367,20 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                         ? reapplyExtrusion(item.rerun, toSeed, base, partName, item.own, why)
                                         : reapplyHole(item.hole, toSeed, base, item.own != 0, why);
                                     if (made.isNull()) {
+                                        if (why.find("(ops#1191)") != std::string::npos) {
+                                            // ops#1191 (notes/uptonext-multiregion-1191.md 5,
+                                            // reviews r2 and r3): up to next refused a profile
+                                            // of several regions because the fork can't tell an
+                                            // end, not because the instance can't be made.
+                                            // Dropping it would leave the pattern short with a
+                                            // warning only, where integration built it: the
+                                            // pattern fails, loud (a second silent find in one
+                                            // path takes the literal rule)
+                                            return new App::DocumentObjectExecReturn(
+                                                quoted(item.named) + " at " + instance + ": " + why,
+                                                this
+                                            );
+                                        }
                                         // An instance that fails contributes nothing, with no
                                         // message (oracle 9, R2)
                                         if (failed[index]++ == 0) {

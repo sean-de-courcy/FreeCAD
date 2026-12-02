@@ -752,3 +752,59 @@ class TestUpToNextRule(unittest.TestCase):
             body, "Pad", self.rects(body, 6, V(0, 0, 1), (2, 14), (20, 30)), V(0, 0, 1), offset=1.0
         )
         self.assertFails(f, "an offset over a region partly inside the part")
+
+    def roofedStrip(self, window=False, hole=False):
+        """A floor 120 x 24 x 6, a back wall y 20..24 up to a roof z 12..15 over it all; `window`
+        cuts the roof at x 47..52, y 0..20; `hole` the floor at x 40..47, y 0..20."""
+        shape = union(box(0, 0, 0, 120, 24, 6), box(0, 20, 6, 120, 24, 12), box(0, 0, 12, 120, 24, 15))
+        if window:
+            shape = shape.cut(box(47, -1, 11, 52, 20, 16)).removeSplitter()
+        if hole:
+            shape = shape.cut(box(40, -1, -1, 47, 20, 7)).removeSplitter()
+        return shape
+
+    def pocketPattern(self, body, offset=0.0):
+        sk = self.rects(body, 15, V(0, 0, 1), (8, 14), (20, 26))
+        pocket = self.feature(body, "Pocket", sk, V(0, 0, -1), offset=offset)
+        lp = body.newObject("PartDesign::LinearPattern", "Pattern")
+        lp.Originals = [pocket]
+        lp.Direction = (sk, ["H_Axis"])
+        lp.Mode = "Extent"
+        lp.Length = 72
+        lp.Occurrences = 3
+        body.Tip = lp
+        self.doc.recompute()
+        return pocket, lp
+
+    def testPatternInstanceTheCheckRefusesFailsThePattern(self):
+        """T19i (review r3, PatternInstancePocketPastRoofEdgeOverHole): a Pocket up to next from
+        the roof's top, x 8..14 and x 20..26, in a LinearPattern of 3, 36 apart; the roof has a
+        window x 47..52 and the floor a hole x 40..47. Instance 2's first rectangle (x 44..50) is
+        partly over the window, and its air joins the air under the roof that runs out through the
+        hole: it reads "meets nothing ahead" (by connectivity; integration builds it, right). A
+        dropped instance would leave the pattern short with a warning only: the pattern fails."""
+        body = self.body(self.roofedStrip(window=True, hole=True))
+        pocket, lp = self.pocketPattern(body)
+        self.assertTrue(pocket.isValid(), pocket.getStatusString())
+        self.assertFalse(lp.isValid())
+        self.assertIn("(ops#1191)", lp.getStatusString())
+
+    def testOffsetPocketPartlyPastTheRoofFails(self):
+        """T19j (review r3, PocketShortOffsetOverRoofEdge): T19c with an offset of 1. Every
+        reading stops 1 short of the roof's underside, so integration's today(1) is right; the
+        check can't see an offset: loud (right -> loud, named in the PR)."""
+        body = self.body(self.roofBase(60))
+        f = self.feature(
+            body, "Pocket", self.rects(body, 15, V(0, 0, 1), (10, 20), (30, 50)), V(0, 0, -1), offset=1.0
+        )
+        self.assertFails(f, "an offset over a region partly inside the part")
+
+    def testOffsetPatternInstanceTheCheckRefusesFailsThePattern(self):
+        """T19k (review r3, PatternInstancePocketShortOffsetOverRoofEdge): T19i's pattern with an
+        offset of 1 and the window only. The original builds (today(1), every reading agrees);
+        instance 2 is refused for its offset: the pattern fails, not short."""
+        body = self.body(self.roofedStrip(window=True))
+        pocket, lp = self.pocketPattern(body, offset=1.0)
+        self.assertTrue(pocket.isValid(), pocket.getStatusString())
+        self.assertFalse(lp.isValid())
+        self.assertIn("(ops#1191)", lp.getStatusString())
