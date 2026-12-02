@@ -569,7 +569,28 @@ double residualOfSurface(
     const Blend* seeds = nullptr
 )
 {
+    // A row's first foot starts from the corrected stations' foot nearest the centre where there
+    // are stations: OCCT's seeds lie on the old face only, and from a run-on's far end (13-45 mm away
+    // on h6b at r 8-20, ops#1136 mac1136d) Newton on an extended loft lands on another stationary
+    // point and reads ~2 r for a true ball. Without stations (the "before" residual), the seeds
     auto first = [&](int side, const gp_Pnt& centre) {
+        if (seeds && !seeds->stations.empty()) {
+            const Station* nearest = nullptr;
+            double least = Precision::Infinite();
+            for (const Station& station : seeds->stations) {
+                const double distance = station.centre.SquareDistance(centre);
+                if (station.ok && station.feet[side].ok && distance < least) {
+                    least = distance;
+                    nearest = &station;
+                }
+            }
+            if (nearest) {
+                const Foot found = foot(walls[side], centre, &nearest->feet[side]);
+                if (found.ok) {
+                    return found;
+                }
+            }
+        }
         return foot(walls[side], centre, seeds ? seeds->seed(side, centre) : nullptr);
     };
     // The side of the ball: once, at the middle
