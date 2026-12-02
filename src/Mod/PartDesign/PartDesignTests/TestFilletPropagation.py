@@ -545,10 +545,12 @@ class TestFilletPropagation(unittest.TestCase):
     # the block. OCCT refuses the eight edges other than the back flares together, though each face's rounds build
     NUB_A, NUB_Y0, FLARE, KNOB, NUB_CUSP = 1.5, 3.0, 1.5, 0.7, math.radians(60)
 
-    def nubPad(self, thickness):
-        a, y0, big, small = self.NUB_A, self.NUB_Y0, self.FLARE, self.KNOB
-        px = a + big - big * math.cos(self.NUB_CUSP)
-        py = y0 + big * math.sin(self.NUB_CUSP)
+    def nubPad(self, thickness, cusp=None, knob=None):
+        cusp = self.NUB_CUSP if cusp is None else cusp
+        knob = self.KNOB if knob is None else knob
+        a, y0, big, small = self.NUB_A, self.NUB_Y0, self.FLARE, knob
+        px = a + big - big * math.cos(cusp)
+        py = y0 + big * math.sin(cusp)
 
         def arc(x, y, radius, first, last):
             return Part.ArcOfCircle(Part.Circle(V(x, y, 0), V(0, 0, 1), radius), first, last)
@@ -556,11 +558,11 @@ class TestFilletPropagation(unittest.TestCase):
         outline = [
             Part.LineSegment(V(-a, 0, 0), V(a, 0, 0)),
             Part.LineSegment(V(a, 0, 0), V(a, y0, 0)),
-            arc(a + big, y0, big, math.pi - self.NUB_CUSP, math.pi),
+            arc(a + big, y0, big, math.pi - cusp, math.pi),
             arc(px - small, py, small, 0, math.pi / 2),
             Part.LineSegment(V(px - small, py + small, 0), V(small - px, py + small, 0)),
             arc(small - px, py, small, math.pi / 2, math.pi),
-            arc(-a - big, y0, big, 0, self.NUB_CUSP),
+            arc(-a - big, y0, big, 0, cusp),
             Part.LineSegment(V(-a, y0, 0), V(-a, 0, 0)),
         ]
         models.pad(self.body, models.sketch(self.doc, "Nub", outline, self.body), thickness)
@@ -635,6 +637,57 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertEqual(len(backFlares), 2)
         for face in backFlares:
             self.assertLess(face.BoundBox.YMin, self.NUB_Y0 - 1e-3)
+
+    def testOffOnANubWithSquareCuspsMergesBothRunOns(self):
+        """ops#1264: the nub 2 thick, its cusps at 90 deg, knobs of 1. Each back flare's round is one torus face
+        with its run-on, on both sides of the mirror plane x = 0: 8 tori, 4 each side, the two back flares of equal
+        area, larger than the front ones by the run-on (Onshape: 8 tori and 2 cylinders, each back flare one face
+        running on down the stem). The right one stayed two faces: the refine's default area integration measured
+        its span piece 1.6e-4 short (ops#1223's adaptive re-check merges it)."""
+        radius = 0.4
+        knob = 1.0
+        pad, front, back = self.nubPad(2.0, cusp=math.pi / 2, knob=knob)
+        removed = 0.0
+        added = 0
+        for edges in (front, back):
+            alone = self.fillet(pad, edges, radius=radius, TangentPropagation=False)
+            self.assertTrue(alone.isValid(), alone.getStatusString())
+            removed += pad.Shape.Volume - alone.Shape.Volume
+            added += len(alone.Shape.Faces) - len(pad.Shape.Faces)
+        fillet = self.fillet(pad, front + back, radius=radius, TangentPropagation=False)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertAlmostEqual(pad.Shape.Volume - shape.Volume, removed, delta=1e-4)
+        # one face per picked edge, as Onshape (no corner patch at a 90 deg cusp)
+        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added)
+        self.assertEqual(added, 10)
+        tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
+        left = [f for f in tori if f.BoundBox.Center.x < 0]
+        right = [f for f in tori if f.BoundBox.Center.x > 0]
+        self.assertEqual((len(tori), len(left), len(right)), (8, 4, 4))
+        flares = [f for f in tori if abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6]
+        knobs = [f for f in tori if abs(f.Surface.MajorRadius - (knob - radius)) < 1e-6]
+        self.assertEqual((len(flares), len(knobs)), (4, 4))
+        backFlares = sorted(
+            (f for f in flares if f.BoundBox.ZMax < 1.0), key=lambda f: f.BoundBox.Center.x
+        )
+        frontFlares = [f for f in flares if f.BoundBox.ZMin > 1.0]
+        self.assertEqual((len(backFlares), len(frontFlares)), (2, 2))
+        self.assertLess(backFlares[0].BoundBox.Center.x, 0)
+        self.assertGreater(backFlares[1].BoundBox.Center.x, 0)
+        self.assertAlmostEqual(backFlares[0].Area, backFlares[1].Area, delta=1e-5)
+        self.assertAlmostEqual(frontFlares[0].Area, frontFlares[1].Area, delta=1e-5)
+        for face in backFlares:
+            self.assertLess(face.BoundBox.YMin, self.NUB_Y0 - 1e-3)
+            self.assertGreater(face.Area, frontFlares[0].Area + 0.1)
+        tops = [
+            f
+            for f in shape.Faces
+            if isinstance(f.Surface, Part.Cylinder) and abs(f.Surface.Radius - radius) < 1e-6
+        ]
+        self.assertEqual(len(tops), 2)
 
     def testOffOnAThinNubsBothFacesStops(self):
         """The nub thinner than 2 r: the front and back rounds meet through the side walls, and a back round
