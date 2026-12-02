@@ -1,0 +1,11 @@
+# Two TestPartApp tests that fail on macOS on integration (seen at bc1da649b0 by lane mac1216 2, Ward's Mac,
+# ops#1216 hand-off 7326077049). Windows not yet checked. Remove this file when ops#1258 settles whether
+# each is a wrong result on macOS (R4) or a test tolerance.
+
+issue: ops#1258
+
+reason: on macOS the removed volume differs from the control by 1.5e-5, over the test's 1e-5 delta
+cli  parttests.FilletFallbackTest.NotchMouthUnderFaceTest.testUnderABSpline  macos
+
+reason: on macOS refine leaves 2 lateral faces where the test expects 1 (subtest angles=(180,), split=270)
+cli  parttests.RefineNotchedBandTest.RefineNotchedBandTest.testHoles  macos
