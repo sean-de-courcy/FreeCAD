@@ -4300,6 +4300,7 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         UpToNextRefusal why = UpToNextRefusal::None;
         std::string refused;
         TopoShape rule;
+        const int regions = sketchshape.countSubShapes(TopAbs_FACE);
         try {
             std::vector<TopoShape> tools;
             int index = 0;
@@ -4352,6 +4353,18 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         if (why == UpToNextRefusal::NothingAhead) {
             // Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION (RB29), also where today builds a blind prism
             throw Base::ValueError(refused);
+        }
+        if (why == UpToNextRefusal::Joined && regions > 1) {
+            // ops#1191 (a team studio's two-region Pad, notes/uptonext-multiregion-1191.md): today's
+            // route takes the one face on the whole profile's centre line, for every region at
+            // once, and nothing checks it against the regions the rule did build: there it built
+            // blind prisms through the part, silently. Onshape ends each region on its own; the
+            // fork can't tell this region's end, so the feature fails, loud
+            throw Base::ValueError(
+                refused.substr(0, refused.find(": part of it meets nothing ahead"))
+                + ": the part closes it only where it touches the sweep's side, or by winding "
+                  "round it; in a profile of several regions its end can't be told (ops#1191)"
+            );
         }
         if (why == UpToNextRefusal::Joined) {
             // the rule's pieces can't tell this region's tool (ops#1167, fx1167 4): today's route

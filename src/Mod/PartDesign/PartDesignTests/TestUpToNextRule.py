@@ -460,3 +460,156 @@ class TestUpToNextRule(unittest.TestCase):
         sk = self.rect(body, 0, "z", 0, 10, 0, 10, V(0, 0, -1))
         f = self.feature(body, "Pad", sk, V(0, 0, 1))
         self.assertBuilt(f, 1720)
+
+    # -- T17 several regions, one of them winding (ops#1191) --------------------------------------
+
+    CANT_TELL = "in a profile of several regions its end can't be told"
+
+    def windingAndFine(self):
+        """T16's two slabs over J = [0, 10]^2 and a wall joining them, widened to x 31; a slab
+        over F = [20, 30] x [0, 10] at z 15; an island over the two regions' centroid (15, 5) at
+        z 25 (ops#1191 skeptic, model W+)."""
+        return union(
+            box(-1, -1, 10, 6, 13, 12),
+            box(4, -1, 20, 13, 13, 22),
+            box(-1, 11, 10, 31, 13, 27),
+            box(19, -1, 15, 31, 11, 17),
+            box(14, 4, 25, 16, 11, 27),
+        )
+
+    def twoSquares(self, body):
+        def square(x0):
+            return [V(x0, 0, 0), V(x0 + 10, 0, 0), V(x0 + 10, 10, 0), V(x0, 10, 0)]
+
+        return self.sketch(body, V(0, 0, 0), V(0, 0, -1), loops=[square(0), square(20)])
+
+    def testWindingRegionBesideAFineOneFailsThePad(self):
+        """T17: J reads Joined (its gap winds round the first slab), F builds by the rule (+1500).
+        Today the whole profile went up to the island on its centre line, blind to z 25 for both
+        regions (+4560, through both slabs), with no error. Onshape: the rule fails J (its gap
+        reaches the far end; unverified). The fork fails the feature, loud."""
+        body = self.body(self.windingAndFine())
+        self.assertAlmostEqual(body.Shape.Volume, 1788)
+        f = self.feature(body, "Pad", self.twoSquares(body), V(0, 0, 1))
+        self.assertFails(f, self.CANT_TELL)
+        self.assertIn("region 1 of the profile", f.getStatusString())
+
+    def testWindingRegionBesideAFineOnePocketFails(self):
+        """T17 as a Pocket from air: today removed the slabs' material up to z 25 (440) with no
+        error; the rule removes nothing over F; J can't be told: the feature fails."""
+        body = self.body(self.windingAndFine())
+        f = self.feature(body, "Pocket", self.twoSquares(body), V(0, 0, 1))
+        self.assertFails(f, self.CANT_TELL)
+
+    def testFineRegionOfT17Alone(self):
+        """T17's control: F alone builds by the rule up to its slab (+1500)."""
+        body = self.body(self.windingAndFine())
+        f = self.feature(body, "Pad", self.rect(body, 0, "z", 20, 30, 0, 10, V(0, 0, -1)), V(0, 0, 1))
+        self.assertBuilt(f, 1788 + 1500)
+
+    # -- T18 regions on a tangent: a post under an elbow (ops#1191) -------------------------------
+
+    def postUnderElbow(self, R=5.0, H=8.0):
+        """A team studio's form, designed: a slab (top z 0); a disc of radius R at z H revolved by
+        45 degrees down about the x-parallel line through (0, -R, H) (an elbow whose bend radius is
+        R); a tube padded from the elbow's end into the slab; a short tube on the disc (H to
+        H + 3); a post of radius R padded from the disc down to the slab's top. Post, elbow and
+        tube all reach x = -R and x = R: the plane x = +-R touches each of them, along a line or
+        a curve. Returns the body, its last feature, and the two regions on z 0 beside the post
+        under the elbow (each bounded by the post's circle, the line x = +-R and the tube's
+        footprint)."""
+        body = self.body(box(-60, -90, -6, 60, 30, 0))
+        disc = self.sketch(body, V(0, 0, H), V(0, 0, 1), circles=[(V(0, 0, H), R)])
+        axis = body.newObject("PartDesign::Line", "ElbowAxis")
+        axis.MapMode = "Deactivated"
+        axis.Placement = App.Placement(V(0, -R, H), App.Rotation(V(0, 0, 1), V(1, 0, 0)))
+        elbow = body.newObject("PartDesign::Revolution", "Elbow")
+        elbow.Profile = disc
+        elbow.ReferenceAxis = (axis, [""])
+        elbow.Angle = 45
+        self.doc.recompute()
+
+        def endFace():
+            for face in elbow.AddSubShape.Faces:
+                if face.Surface.__class__.__name__ == "Plane" and abs(face.CenterOfMass.z - H) > 1e-6:
+                    return face
+            return None
+
+        if endFace().CenterOfMass.z > H:
+            elbow.Reversed = True
+            self.doc.recompute()
+        end = endFace()
+        index = [
+            i + 1 for i, face in enumerate(elbow.Shape.Faces) if face.isSame(end) or (
+                face.Surface.__class__.__name__ == "Plane"
+                and (face.CenterOfMass - end.CenterOfMass).Length < 1e-7
+            )
+        ][0]
+        tube = body.newObject("PartDesign::Pad", "Tube")
+        tube.Profile = (elbow, ["Face%d" % index])
+        tube.Length = 4 * H
+        self.doc.recompute()
+        if tube.AddSubShape.BoundBox.ZMin > end.CenterOfMass.z - 1e-6:
+            tube.Reversed = True
+            self.doc.recompute()
+        top = body.newObject("PartDesign::Pad", "Top")
+        top.Profile = self.sketch(body, V(0, 0, H), V(0, 0, 1), circles=[(V(0, 0, H), R)])
+        top.Length = 3
+        self.doc.recompute()
+        slabTop = [
+            i + 1 for i, face in enumerate(top.Shape.Faces)
+            if face.Surface.__class__.__name__ == "Plane" and abs(face.CenterOfMass.z) < 1e-9
+            and face.Area > 1000
+        ][0]
+        post = body.newObject("PartDesign::Pad", "Post")
+        post.Profile = self.sketch(body, V(0, 0, H), V(0, 0, 1), circles=[(V(0, 0, H), R)])
+        post.Type = "UpToFace"
+        post.UpToFace = (top, ["Face%d" % slabTop])
+        self.doc.recompute()
+        if not post.isValid():
+            post.Reversed = True
+            self.doc.recompute()
+        self.assertTrue(post.isValid(), post.getStatusString())
+        # the regions, from the tube's footprint on z 0
+        cut = tube.AddSubShape.common(box(-100, -100, -0.5e-3, 100, 100, 0.5e-3))
+        footTop = [face for face in cut.Faces if abs(face.Surface.Axis.z) > 0.99 and face.CenterOfMass.z > 0][0]
+        foot = Part.Face(footTop.OuterWire.translated(V(0, 0, -footTop.CenterOfMass.z)))
+        postDisc = Part.Face(Part.Wire(Part.makeCircle(R, V(0, 0, 0), V(0, 0, 1))))
+        regions = []
+        for x0 in (-R, 0.7 * R):
+            strip = Part.makePlane(0.3 * R, 3 * R, V(x0, -3 * R, 0)).cut(postDisc).cut(foot)
+            regions.append([face for face in strip.Faces if face.Area > 1e-6 and face.BoundBox.YMax > -1e-6][0])
+        return body, post, regions
+
+    def regionSketch(self, body, faces):
+        """A sketch on z 0 (normal +z) of the faces' edges: lines, arcs of circles and of ellipses."""
+        sk = body.newObject("Sketcher::SketchObject", "Regions")
+        sk.MapMode = "Deactivated"
+        for face in faces:
+            for edge in face.Edges:
+                curve = edge.Curve
+                if isinstance(curve, Part.Line):
+                    sk.addGeometry(Part.LineSegment(edge.Vertexes[0].Point, edge.Vertexes[-1].Point))
+                elif isinstance(curve, Part.Circle):
+                    sk.addGeometry(Part.ArcOfCircle(curve, edge.FirstParameter, edge.LastParameter))
+                elif isinstance(curve, Part.Ellipse):
+                    sk.addGeometry(Part.ArcOfEllipse(curve, edge.FirstParameter, edge.LastParameter))
+                else:
+                    sk.addGeometry(curve.trim(edge.FirstParameter, edge.LastParameter))
+        self.doc.recompute()
+        return sk
+
+    def testTwoRegionsOnATangentFail(self):
+        """T18 (ops#1191, a team studio's two-region Pad, FF1010 Case #37): each region's sweep,
+        cut by the part, comes out as one piece, the gap under the elbow joined to the air above
+        it along the line where the plane x = +-R touches the part, so each reads Joined. Today
+        the whole profile went blind to the short tube's top (z H + 3: +18.24, through the elbow
+        and the tube), with no error. Onshape ends each region on the elbow and the tube (on the
+        studio 26.72 mm3 each; here about 1.81 each, the limit of the gaps of the region inset by
+        0.04 to 0.0025; unverified on Onshape). The fork can't tell those ends: the feature fails,
+        loud. Each region alone fails as before ("Must not intersect sketch!")."""
+        body, post, regions = self.postUnderElbow()
+        sk = self.regionSketch(body, regions)
+        self.assertEqual(len(sk.Shape.Wires), 2)
+        f = self.feature(body, "Pad", sk, V(0, 0, 1))
+        self.assertFails(f, self.CANT_TELL)
