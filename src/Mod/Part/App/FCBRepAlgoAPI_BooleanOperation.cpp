@@ -414,10 +414,13 @@ NCollection_List<IntSurf_PntOn2S> startPoints(
  * The wrapper has the cylinder's own u, and its v in units of the radius (wrapperOf), so the
  * pcurves found, their v multiplied by the radius, are pcurves on the original face:
  * the faces, edges and history the Boolean builds from them stay on the cylinders. Parallel axes
- * never failed and stay on OCCT's path, as do equal radii with meeting axes (OCCT's exact
- * ellipses, isWrapPair). A pair the wrapper fails on, or finds nothing in where OCCT found curves,
- * keeps OCCT's curves with a console warning. Its numbers (the band, 1e-9 rad below) decide a saved
- * result (R3): they don't change without a compat-change. */
+ * never failed and stay on OCCT's path, as do near-equal radii with meeting axes (isWrapPair).
+ * The backstop checks each curve set's tolerances (wrapCheckBound): a pair the wrapper fails on,
+ * finds nothing in where OCCT found curves, or whose curves fail the check keeps OCCT's curves
+ * with a console warning when those pass the same check; when they don't either, the Boolean
+ * fails with a message naming the pairs (Build), never returning a set that failed. Its numbers
+ * (the band, the near-equal bounds, the check's bound) decide a saved result (R3): they don't
+ * change without a compat-change. */
 /// ops#1082, tests only: every Boolean's pairs in the band and failures, since the start
 /// (Part.__cylinderWrapCounts__)
 std::atomic<int> WrapPairsTotal {0};
@@ -448,24 +451,45 @@ bool wrapFailForced()
     return envValue("FREECAD_CH_WRAP_FAIL") == "on";
 }
 
-constexpr double WrapAngleMin = 1e-9;                // rad: below it, the axes count as parallel
-constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
-/// The wrapped (smaller) cylinder's face must be short: its axial extent at most this many times
-/// its radius. OCCT failed only with such short faces (thin discs); with long large pipes the
-/// wrapper goes wrong where OCCT is right (ops#1082 round 2, coordinator c879's ruling (a))
-constexpr double WrapLengthMax = 1.0;
-
-/// WrapLengthMax, or FREECAD_CH_WRAP_K when set to a number (tests and sweeps only)
-double wrapLengthMax()
+/// ops#1082, sweeps only: FREECAD_CH_WRAP_LOG = "on" prints each wrapped pair's curve tolerances
+/// and the backstop's decision
+bool wrapLog()
 {
-    const std::string value = envValue("FREECAD_CH_WRAP_K");
+    return envValue("FREECAD_CH_WRAP_LOG") == "on";
+}
+
+/// An environment variable's value as a number, or \a fallback when unset or not a number (tests
+/// and sweeps only)
+double envNumber(const char* name, double fallback)
+{
+    const std::string value = envValue(name);
     if (value.empty()) {
-        return WrapLengthMax;
+        return fallback;
     }
     char* end = nullptr;
-    const double k = std::strtod(value.c_str(), &end);
-    return end != value.c_str() ? k : WrapLengthMax;
+    const double number = std::strtod(value.c_str(), &end);
+    return end != value.c_str() ? number : fallback;
 }
+
+constexpr double WrapAngleMin = 1e-9;                // rad: below it, the axes count as parallel
+constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
+/// Near-equal radii with meeting axes stay on OCCT's path (isWrapPair): radius difference and
+/// axis gap each at most this fraction of the larger radius. Measured (ops#1082 V1 PR, r 10-1000,
+/// 0.3-25 deg): the wrapper's walk went wrong near that saddle up to a difference of 3e-4 r (axes
+/// meeting) and a gap of 1e-4 r, where OCCT was right; it was right from 5e-4 r and 1e-3 r.
+/// FREECAD_CH_WRAP_EQUAL_DR and FREECAD_CH_WRAP_EQUAL_GAP override them (tests and sweeps only)
+constexpr double WrapEqualDr = 1e-3;
+constexpr double WrapEqualGap = 1e-3;
+/// The backstop (CrossingFiller::wrapCylinders): a curve set passes when each curve's tolerance is
+/// at most WrapCheckRel x the smaller radius, and at least WrapCheckFloor. Measured (ops#1082 V1
+/// PR): wrong sets carried 6.4e-3 r (OCCT, near-parallel axes) to 0.56 r (OCCT's small-tilt miss),
+/// the wrapper's off-surface chords 1.5e-2 r and more; right sets up to 4e-4 r (near tangency).
+/// It sees off-surface curves only, not missing ones. WrapCheckOn false switches the backstop off
+/// (every set passes).
+/// FREECAD_CH_WRAP_CHECK_REL and FREECAD_CH_WRAP_CHECK_FLOOR override the bound (tests only)
+constexpr bool WrapCheckOn = true;
+constexpr double WrapCheckRel = 1e-3;
+constexpr double WrapCheckFloor = 1e-6;
 
 /// The cylinder under \a surface (itself or a trimmed one), or null
 Handle(Geom_CylindricalSurface) cylinderOf(const Handle(Geom_Surface)& surface)
@@ -486,10 +510,9 @@ bool inWrapBand(const gp_Dir& a, const gp_Dir& b)
 }
 
 /// Whether two cylinders (locations applied) are a pair the wrapper takes: axes in the band, and
-/// not of equal radius with meeting axes, which OCCT intersects exactly in two ellipses (a mitred
-/// or crossing pipe; the wrapper would give B-splines). Equal and meeting within
-/// Precision::Confusion(). OCCT's own test is tighter (at a radius difference of 1e-8 it walks
-/// B-splines), so such near-equal pairs stay on OCCT's walk: measured the same as the wrapper's
+/// not of near-equal radius with meeting axes (WrapEqualDr, WrapEqualGap). Exactly equal and
+/// meeting, OCCT intersects them in two ellipses (a mitred or crossing pipe); near-equal, the
+/// wrapper's walk goes wrong near the saddle where OCCT is right (ops#1082 V1)
 bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_CylindricalSurface)& c2)
 {
     const gp_Ax1& a1 = c1->Axis();
@@ -497,37 +520,31 @@ bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_Cyl
     if (!inWrapBand(a1.Direction(), a2.Direction())) {
         return false;
     }
-    if (std::fabs(c1->Radius() - c2->Radius()) > Precision::Confusion()) {
+    const double larger = std::max(c1->Radius(), c2->Radius());
+    const double dr = std::max(
+        Precision::Confusion(),
+        envNumber("FREECAD_CH_WRAP_EQUAL_DR", WrapEqualDr) * larger
+    );
+    if (std::fabs(c1->Radius() - c2->Radius()) > dr) {
         return true;
     }
+    const double gap = std::max(
+        Precision::Confusion(),
+        envNumber("FREECAD_CH_WRAP_EQUAL_GAP", WrapEqualGap) * larger
+    );
     const gp_Vec normal = gp_Vec(a1.Direction()).Crossed(gp_Vec(a2.Direction()));
     const double axisGap = std::fabs(gp_Vec(a1.Location(), a2.Location()).Dot(normal))
         / normal.Magnitude();
-    return axisGap > Precision::Confusion();
+    return axisGap > gap;
 }
 
-/// Whether \a face, on \a cylinder, is short enough to wrap (WrapLengthMax): its v range is its
-/// axial extent
-bool isShortFace(const TopoDS_Face& face, const Handle(Geom_CylindricalSurface)& cylinder)
+/// The backstop's bound on a curve's tolerance for a pair whose smaller radius is \a radius
+double wrapCheckBound(double radius)
 {
-    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    return v1 - v0 <= wrapLengthMax() * cylinder->Radius();
-}
-
-/// The wrapper's pair test on faces: isWrapPair, and the face to wrap (the smaller radius's, the
-/// first on a tie) short
-bool isWrapFacePair(
-    const TopoDS_Face& f1,
-    const Handle(Geom_CylindricalSurface)& c1,
-    const TopoDS_Face& f2,
-    const Handle(Geom_CylindricalSurface)& c2
-)
-{
-    if (!isWrapPair(c1, c2)) {
-        return false;
-    }
-    return c1->Radius() <= c2->Radius() ? isShortFace(f1, c1) : isShortFace(f2, c2);
+    return std::max(
+        envNumber("FREECAD_CH_WRAP_CHECK_REL", WrapCheckRel) * radius,
+        envNumber("FREECAD_CH_WRAP_CHECK_FLOOR", WrapCheckFloor)
+    );
 }
 
 /// \a pcurve with its v multiplied by \a factor, its parameter kept; null when it can't be done
@@ -721,6 +738,8 @@ public:
     int curves = 0;                 ///< curves added
     int wrapped = 0;                ///< ops#1082: cylinder pairs intersected through the wrapper
     int wrapFailed = 0;             ///< of those, pairs left as OCCT found them
+    int wrapRefused = 0;            ///< of those, pairs where neither curve set passed the check
+    std::string refusedPairs;       ///< the refused pairs, for the message
 
 protected:
     void PerformFF(const Message_ProgressRange& range) override
@@ -747,7 +766,7 @@ protected:
                     done = wrapCylinders(pair, n1, n2);
                 }
                 catch (const Standard_Failure&) {
-                    ++wrapFailed;  // left as OCCT found it
+                    keepOcct(pair, n1, n2, false);  // left as OCCT found it, if it passes
                     done = true;
                 }
                 if (done || !recoverCrossings) {
@@ -780,7 +799,7 @@ private:
         // With the faces' locations applied, for the axes
         const Handle(Geom_CylindricalSurface) c1 = cylinderOf(BRep_Tool::Surface(f1));
         const Handle(Geom_CylindricalSurface) c2 = cylinderOf(BRep_Tool::Surface(f2));
-        if (c1.IsNull() || c2.IsNull() || !isWrapFacePair(f1, c1, f2, c2)) {
+        if (c1.IsNull() || c2.IsNull() || !isWrapPair(c1, c2)) {
             return false;
         }
         ++wrapped;
@@ -797,14 +816,14 @@ private:
         const Handle(Geom_Surface) wrapper =
             wrapperOf(BRep_Tool::Surface(smaller, location), unit, faceV0, faceV1);
         if (wrapper.IsNull()) {
-            ++wrapFailed;
+            keepOcct(pair, n1, n2, false);
             return true;
         }
         Handle(WrapFace) wrapFace = new WrapFace(smaller, wrapper, unit);
         BRepTools_Modifier modifier(smaller, wrapFace);
         if (!modifier.IsDone() || wrapFace->failed
             || modifier.ModifiedShape(smaller).ShapeType() != TopAbs_FACE) {
-            ++wrapFailed;
+            keepOcct(pair, n1, n2, false);
             return true;
         }
         const TopoDS_Face w = TopoDS::Face(modifier.ModifiedShape(smaller));
@@ -831,7 +850,7 @@ private:
         intersector.SetFuzzyValue(myFuzzyValue);
         intersector.Perform(g1, g2, false);
         if (!intersector.IsDone()) {
-            ++wrapFailed;
+            keepOcct(pair, n1, n2, false);
             return true;
         }
         intersector.PrepareLines3D(false);
@@ -843,6 +862,9 @@ private:
                        BRep_Tool::MaxTolerance(f2, TopAbs_VERTEX));
         // Everything that can throw first: a failure leaves OCCT's curves in place
         const gp_Trsf back = toOrigin.Inverted();
+        const double bound = wrapCheckBound(unit);
+        bool passed = true;    // the backstop: every curve's tolerance within the bound
+        double worst = 0.0;    // the largest curve tolerance, for the log
         std::vector<std::pair<IntTools_Curve, Bnd_Box>> newCurves;
         const auto& lines = intersector.Lines();
         for (int i = 1; i <= lines.Length(); ++i) {
@@ -858,8 +880,13 @@ private:
             else {
                 curve.SetSecondCurve2d(vScaled(curve.SecondCurve2d(), unit));
             }
+            worst = std::max(worst, curve.Tolerance());
+            if (WrapCheckOn && !(curve.Tolerance() <= bound)) {
+                passed = false;
+            }
             Bnd_Box box;
             if (!IntTools_Tools::CheckCurve(curve, box)) {
+                // Degenerate (OCCT drops these too); one over the bound has failed above
                 continue;
             }
             box.Enlarge(boxExpand);
@@ -883,11 +910,28 @@ private:
             (wrapFirst ? v1 : v2) *= unit;
             newPoints.push_back({p, gp_Pnt2d(u1, v1), gp_Pnt2d(u2, v2)});
         }
+        if (wrapLog()) {
+            Base::Console().message(
+                "ops#1082 wrap: faces %d %d, r %.17g, wrapper curves %d, worst tolerance/r %.3g, "
+                "%s\n",
+                n1,
+                n2,
+                unit,
+                lines.Length(),
+                worst / unit,
+                passed ? "passed" : "failed"
+            );
+        }
+        if (!passed) {
+            // Off-surface curves: OCCT's when they pass the same check, else a refusal
+            keepOcct(pair, n1, n2, true);
+            return true;
+        }
         if ((newCurves.empty() && pair.Curves().Length() > 0)
             || (newCurves.empty() && newPoints.empty() && pair.Points().Length() > 0)) {
             // The wrapper found no curve where OCCT found curves, or nothing where OCCT found
-            // points: keep OCCT's, and say so
-            ++wrapFailed;
+            // points: keep OCCT's if they pass, and say so
+            keepOcct(pair, n1, n2, false);
             return true;
         }
         auto& curvesOut = pair.ChangeCurves();
@@ -911,6 +955,52 @@ private:
             myDS->AddInterf(n1, n2);
         }
         return true;
+    }
+
+    /// ops#1082: a wrapped pair left with OCCT's curves, when they pass the backstop's check
+    /// (counted in wrapFailed, warned); otherwise counted in wrapRefused and named, and the
+    /// Boolean fails (Build). With \a wrapperFoundCurves, the wrapper found curves that failed the
+    /// check, so OCCT finding none fails too
+    void keepOcct(const BOPDS_InterfFF& pair, int n1, int n2, bool wrapperFoundCurves)
+    {
+        bool passed = true;
+        double worst = 0.0;
+        double radius = 0.0;
+        if (WrapCheckOn) {
+            const Handle(Geom_CylindricalSurface) c1 =
+                cylinderOf(BRep_Tool::Surface(TopoDS::Face(myDS->Shape(n1))));
+            const Handle(Geom_CylindricalSurface) c2 =
+                cylinderOf(BRep_Tool::Surface(TopoDS::Face(myDS->Shape(n2))));
+            radius = (c1.IsNull() || c2.IsNull()) ? 0.0 : std::min(c1->Radius(), c2->Radius());
+            const double bound = wrapCheckBound(radius);
+            const auto& curvesIn = pair.Curves();
+            for (int i = 0; i < curvesIn.Length(); ++i) {
+                worst = std::max(worst, curvesIn(i).Tolerance());
+                if (!(curvesIn(i).Tolerance() <= bound)) {
+                    passed = false;
+                }
+            }
+            if (wrapperFoundCurves && curvesIn.Length() == 0 && pair.Points().Length() == 0) {
+                passed = false;
+            }
+        }
+        if (wrapLog()) {
+            Base::Console().message(
+                "ops#1082 wrap: faces %d %d, OCCT's curves %d, worst tolerance %.3g, %s\n",
+                n1,
+                n2,
+                pair.Curves().Length(),
+                worst,
+                passed ? "kept" : "refused"
+            );
+        }
+        if (passed) {
+            ++wrapFailed;
+            return;
+        }
+        ++wrapRefused;
+        refusedPairs += (refusedPairs.empty() ? "" : ", ") + std::to_string(n1) + "/"
+            + std::to_string(n2) + " (r " + std::to_string(radius) + ")";
     }
 
     void recover(BOPDS_InterfFF& pair, int n1, int n2)
@@ -1388,12 +1478,7 @@ bool hasWrapPair(
         for (std::size_t j = i + 1; j < cylinders.size(); ++j) {
             if (cylinders[i].owner != cylinders[j].owner
                 && !cylinders[i].box.IsOut(cylinders[j].box)
-                && isWrapFacePair(
-                    cylinders[i].face,
-                    cylinders[i].cylinder,
-                    cylinders[j].face,
-                    cylinders[j].cylinder
-                )) {
+                && isWrapPair(cylinders[i].cylinder, cylinders[j].cylinder)) {
                 return true;
             }
         }
@@ -1434,6 +1519,20 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
         catch (...) {
             delete filler;
             throw;
+        }
+        if (filler->wrapRefused > 0) {
+            // ops#1082: neither the wrapper's curves nor OCCT's passed the check on these pairs.
+            // No result: a wrong one would be silent (P2). Not OCCT's own path either, which
+            // would return the very curves refused
+            const std::string message = "Boolean refused: cylinder pairs at a small angle (faces "
+                + filler->refusedPairs
+                + ") could not be intersected reliably, by the wrapper or by OCCT (ops#1082)";
+            WrapPairsTotal += filler->wrapped;
+            WrapFailedTotal += filler->wrapped;
+            delete filler;
+            myDSFiller = nullptr;
+            Base::Console().error("%s\n", message.c_str());
+            throw Standard_Failure(message.c_str());
         }
         if (filler->HasErrors()) {
             if (filler->wrapped > 0 || hasWrapPair(myArguments, myTools, myFuzzyValue)) {

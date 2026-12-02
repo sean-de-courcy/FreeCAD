@@ -105,6 +105,54 @@ class Counts:
         return False
 
 
+def crossingCommon(r1, r2, g, theta):
+    """|A n B| of two long solid cylinders crossing at theta (deg), axes g apart:
+    (1/sin t) integral 4 sqrt(r1^2-x^2) sqrt(r2^2-(x-g)^2) dx, Gauss-Legendre (no OCCT)"""
+    lo, hi = max(-r1, g - r2), min(r1, g + r2)
+    t, w = np.polynomial.legendre.leggauss(4000)
+    t, w = t * math.pi / 2, w * math.pi / 2
+    mid, half = (lo + hi) / 2, (hi - lo) / 2
+    x = mid + half * np.sin(t)
+    f = (
+        4
+        * np.sqrt(np.clip(r1 * r1 - x * x, 0, None))
+        * np.sqrt(np.clip(r2 * r2 - (x - g) ** 2, 0, None))
+    )
+    return float(np.sum(f * half * np.cos(t) * w)) / math.sin(math.radians(theta))
+
+
+def crossingPipes(r1, r2, g, theta):
+    """Two solid cylinders crossing at theta (deg), axes g apart, long enough that the common
+    region clears their ends"""
+    t = math.radians(theta)
+    length = 4.4 * max(r1, r2) / math.sin(t)
+    y = App.Vector(0, 1, 0)
+    d = App.Vector(math.sin(t), math.cos(t), 0)
+    a = Part.makeCylinder(r1, length, y * (-length / 2), y)
+    b = Part.makeCylinder(r2, length, d * (-length / 2) + App.Vector(0, 0, g), d)
+    return a, b
+
+
+class Environment:
+    """Environment variables set over a with block (the wrapper's test switches), then restored"""
+
+    def __init__(self, **values):
+        self.values = values
+
+    def __enter__(self):
+        self.old = {name: os.environ.get(name) for name in self.values}
+        os.environ.update(self.values)
+        return self
+
+    def __exit__(self, *args):
+        for name, value in self.old.items():
+            if value is None:
+                del os.environ[name]
+            else:
+                os.environ[name] = value
+        return False
+
+
 def edgeKinds(shape):
     return sorted(e.Curve.__class__.__name__ for e in shape.Edges)
 
@@ -308,39 +356,31 @@ class CylinderWrapTest(unittest.TestCase):
                 self.assertEqual(edgeKinds(result).count("Ellipse"), 2)
 
     def testLargeCrossingPipes(self):
-        """Long large pipes crossing at a small angle (radii equal up to 1e-6, or axes 0.06 apart):
-        the wrapper went wrong here where OCCT is right, so a long wrapped face stays on OCCT's path
-        (WrapLengthMax). |A n B| = (1/sin t) integral 4 sqrt(r1^2-x^2) sqrt(r2^2-(x-g)^2) dx"""
+        """Long large pipes crossing at a small angle. Radii equal up to 1e-6, or axes 0.06 apart:
+        near-equal with meeting axes, on OCCT's path (WrapEqualDr, WrapEqualGap). Radii 1000 and
+        1010: wrapped, and right since the wrapper's v is in units of the radius (the extrusion of
+        the circle went wrong from a face length of about 13000). |A n B| = (1/sin t) integral
+        4 sqrt(r1^2-x^2) sqrt(r2^2-(x-g)^2) dx"""
 
-        def commonVolume(r1, r2, g, theta):
-            lo, hi = max(-r1, g - r2), min(r1, g + r2)
-            t, w = np.polynomial.legendre.leggauss(4000)
-            t, w = t * math.pi / 2, w * math.pi / 2
-            mid, half = (lo + hi) / 2, (hi - lo) / 2
-            x = mid + half * np.sin(t)
-            f = (
-                4
-                * np.sqrt(np.clip(r1 * r1 - x * x, 0, None))
-                * np.sqrt(np.clip(r2 * r2 - (x - g) ** 2, 0, None))
-            )
-            return float(np.sum(f * half * np.cos(t) * w)) / math.sin(math.radians(theta))
 
         y = App.Vector(0, 1, 0)
-        for r, dr, g, length, theta in (
-            (300.0, 1e-6, 0.0, 6000.0, 15.0),
-            (300.0, 0.0, 0.06, 18000.0, 15.0),
-            (1000.0, 10.0, 0.0, 30000.0, 10.0),
+        for r, dr, g, length, theta, wrapped in (
+            (300.0, 1e-6, 0.0, 6000.0, 15.0, False),
+            (300.0, 0.0, 0.06, 18000.0, 15.0, False),
+            (1000.0, 10.0, 0.0, 30000.0, 10.0, True),
+            (1000.0, 10.0, 0.0, 30000.0, 20.0, True),
         ):
             t = math.radians(theta)
             d = App.Vector(math.sin(t), math.cos(t), 0)
             a = Part.makeCylinder(r, length, y * (-length / 2), y)
             b = Part.makeCylinder(r + dr, length, d * (-length / 2) + App.Vector(0, 0, g), d)
-            common = commonVolume(r, r + dr, g, theta)
+            common = crossingCommon(r, r + dr, g, theta)
             for op in ("common", "fuse", "cut"):
-                with self.subTest(r=r, dr=dr, g=g, op=op):
+                with self.subTest(r=r, dr=dr, g=g, theta=theta, op=op):
                     with Counts() as counts:
                         result = getattr(a, op)(b)
-                    self.assertEqual(counts.pairs, 0)
+                    self.assertEqual(counts.pairs, 1 if wrapped else 0)
+                    self.assertEqual(counts.failed, 0)
                     self.assertTrue(result.isValid())
                     expected = {
                         "common": common,
@@ -350,22 +390,110 @@ class CylinderWrapTest(unittest.TestCase):
                     self.assertAlmostEqual(volume(result), expected, delta=1e-5 * common)
 
     def testWrapperFailureFallsBack(self):
-        """A pair the wrapper fails on keeps OCCT's curves, and is counted (with a console
-        warning): forced with FREECAD_CH_WRAP_FAIL"""
-        disc = discAt(0.75, 10.3, 0.2, 2.0, "r", 2 * math.pi * 0.25 / 8)
-        old = os.environ.get("FREECAD_CH_WRAP_FAIL")
-        os.environ["FREECAD_CH_WRAP_FAIL"] = "on"
-        try:
+        """A pair the wrapper fails on keeps OCCT's curves when they pass the backstop's check,
+        and is counted (with a console warning): forced with FREECAD_CH_WRAP_FAIL. At a tilt of
+        12 deg OCCT is right (curve tolerance 1e-7)"""
+        disc = discAt(0.75, 10.3, 0.2, 12.0, "r", 0.0)
+        with Environment(FREECAD_CH_WRAP_FAIL="on"):
             with Counts() as counts:
                 result = disc.common(tube())
-        finally:
-            if old is None:
-                del os.environ["FREECAD_CH_WRAP_FAIL"]
-            else:
-                os.environ["FREECAD_CH_WRAP_FAIL"] = old
         self.assertGreater(counts.pairs, 0)
         self.assertEqual(counts.failed, counts.pairs)
         self.assertTrue(result.isValid())
+
+    def testBothFailRefused(self):
+        """A pair the wrapper fails on, where OCCT's curves fail the check too, is refused: the
+        Boolean raises, naming the pair, and returns nothing. At a tilt of 2 deg OCCT's curve has a
+        tolerance of about 0.4 (it misses the disc's crossing, the defect the wrapper fixes).
+        Forced with FREECAD_CH_WRAP_FAIL"""
+        disc = discAt(0.75, 10.3, 0.2, 2.0, "r", 0.0)
+        with Environment(FREECAD_CH_WRAP_FAIL="on"):
+            with self.assertRaisesRegex(Part.OCCError, "Boolean refused.*ops#1082"):
+                disc.common(tube())
+        # The same pair without the forced failure: the wrapper's curves pass and are right
+        with Counts() as counts:
+            result = disc.common(tube())
+        self.assertGreater(counts.pairs, 0)
+        self.assertEqual(counts.failed, 0)
+        self.assertTrue(result.isValid())
+
+    def testCheckBound(self):
+        """The backstop's bound: with the check's bound forced to 0 every curve set fails, so a
+        pair OCCT gets right and the wrapper gets right is refused; the default bound refuses no
+        pair of a small disc (r 0.001) and no pair of a large one (r 3000)"""
+        disc = discAt(0.75, 10.3, 0.2, 12.0, "r", 0.0)
+        with Environment(FREECAD_CH_WRAP_CHECK_REL="0", FREECAD_CH_WRAP_CHECK_FLOOR="0"):
+            with self.assertRaises(Part.OCCError):
+                disc.common(tube())
+        for scale in (0.001 / 0.75, 3000.0 / 0.75):
+            # A similarity (Shape.scale), which keeps the cylinders analytic
+            small = disc.copy()
+            small.scale(scale)
+            wall = tube()
+            wall.scale(scale)
+            with self.subTest(scale=scale):
+                with Counts() as counts:
+                    result = small.common(wall)
+                self.assertGreater(counts.pairs, 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertTrue(result.isValid())
+
+    def assertCrossingVolume(self, result, common):
+        """Both volume readouts: Shape.Volume to 1e-5, and toNurbs().Volume to 5e-5, which reads
+        long wrapped crossings up to 1.2e-5 off while Shape.Volume reads them to 6e-7 (each readout
+        misreads some shapes: note section 7.8 item 3, ops#1265)"""
+        self.assertAlmostEqual(result.Volume, common, delta=1e-5 * common)
+        self.assertAlmostEqual(volume(result), common, delta=5e-5 * common)
+
+    def testNearEqualBounds(self):
+        """Near-equal radii with meeting axes take OCCT's path (WrapEqualDr, WrapEqualGap: 1e-3 of
+        the radius each); just past either bound they are wrapped. r 300 at 1 deg, where the
+        wrapper went wrong up to a difference of 3e-4 r and a gap of 1e-4 r"""
+        r, theta = 300.0, 1.0
+        for dr, g, wrapped in (
+            (3e-4 * r, 0.0, False),
+            (0.0, 1e-4 * r, False),
+            (2e-3 * r, 0.0, True),
+            (0.0, 1e-2 * r, True),
+        ):
+            a, b = crossingPipes(r, r + dr, g, theta)
+            common = crossingCommon(r, r + dr, g, theta)
+            with self.subTest(dr=dr, g=g):
+                with Counts() as counts:
+                    result = a.common(b)
+                self.assertEqual(counts.pairs, 1 if wrapped else 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertTrue(result.isValid())
+                self.assertCrossingVolume(result, common)
+
+    def testNearTangentPipes(self):
+        """Radii 100 and 101, axes 0.99 apart at 1 deg (nearly tangent inside): OCCT lost 6e-3 of
+        the common; the wrapper is right"""
+        a, b = crossingPipes(100.0, 101.0, 0.99, 1.0)
+        common = crossingCommon(100.0, 101.0, 0.99, 1.0)
+        with Counts() as counts:
+            result = a.common(b)
+        self.assertEqual(counts.pairs, 1)
+        self.assertEqual(counts.failed, 0)
+        self.assertTrue(result.isValid())
+        self.assertCrossingVolume(result, common)
+
+    def testNearlyParallelAxes(self):
+        """Axes 1e-6 and 1e-5 deg apart (above the band's 1e-9 rad): OCCT went wrong there (to 1e-2
+        of the disc); the wrapper is right"""
+        rd, dist, h = 0.75, 10.3, 0.2
+        vd = math.pi * rd * rd * h
+        for tilt in (1e-6, 1e-5):
+            vout = outsideVolume(rd, dist, h, tilt, "r")
+            for k in range(2):
+                disc = discAt(rd, dist, h, tilt, "r", 2 * math.pi * k / 2)
+                with self.subTest(tilt=tilt, k=k):
+                    with Counts() as counts:
+                        result = disc.common(tube())
+                    self.assertGreater(counts.pairs, 0)
+                    self.assertEqual(counts.failed, 0)
+                    self.assertTrue(result.isValid())
+                    self.assertAlmostEqual(volume(result), vd - vout, delta=1e-4 * vd)
 
     def testPatternFuse(self):
         """23 separate discs fused at once (a polar pattern's fuse): one solid, 23 discs' gain"""
