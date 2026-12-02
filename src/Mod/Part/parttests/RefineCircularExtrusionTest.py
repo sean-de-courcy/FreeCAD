@@ -151,17 +151,18 @@ class RefineCircularExtrusionTest(unittest.TestCase):
         self.assertGreater(face.normalAt(u, v).x, 0.99)
 
     def testNotchedUpToTheCircle(self):
-        # class T's path on the converted surface: the wall in two arcs' faces, notched from the
-        # bottom up to the top circle at (R, 0, H). Not split 90: there the wall stays two faces,
-        # valid. The cut leaves the notch's sides as approximated B-spline edges (5e-6) on the
-        # extrusion surface; which check of T's path refuses was not traced (listed on ops#1223)
-        for split in (270,):
+        # class T on the converted surface: the wall in two arcs' faces, notched from the bottom up
+        # to the top circle at (R, 0, H). It stays two faces on the extrusion surface, as on a
+        # cylinder (ops#1297: as one face its boundary touches itself at the notch's apex, and
+        # OCCT's booleans on it go wrong)
+        for split in (270, 90):
             with self.subTest(split=split):
                 raw = arcsPrism(split).cut(wedge(1.5, 1.0))
                 refined = raw.removeSplitter()
                 self.assertTrue(refined.isValid())
-                self.assertEqual(len(wall(refined)), 1)
-                self.assertEqual(len(refined.Faces), 5)
+                self.assertEqual(len(wall(refined)), 0)
+                curved = [f for f in refined.Faces if not isinstance(f.Surface, Part.Plane)]
+                self.assertEqual(len(curved), 2)
                 self.assertTrue(relativelyEqual(refined.Volume, raw.Volume))
 
     def testFilletAfter(self):

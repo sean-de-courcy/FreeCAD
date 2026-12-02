@@ -138,6 +138,7 @@ from parttests.RefineSplitWallsTest import RefineMergedWallHoledInEachHalfRefere
 from parttests.RefineNotchedBandTest import RefineNotchedBandTest  # ops#1223
 from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  # ops#1223, class M
 from parttests.RefineSphereCornerTest import RefineSphereCornerTest  # ops#1223, class R
+from parttests.RefineSeamPairTest import RefineSeamPairTest  # ops#1223, BACKUP seam pairs
 from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
