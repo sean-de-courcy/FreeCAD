@@ -334,9 +334,10 @@ PartExport bool cuspCorners(
     std::vector<MitreCorner>* corners = nullptr
 );
 
-/// Whether the result has OCCT's lens at one of the corners (cuspCorners()): a free-form face of
-/// exactly two edges with a vertex within 1e-2 r of a corner's top
-PartExport bool cuspLens(
+/// How many of OCCT's lenses the result has at the corners (cuspCorners()), 0 for none: faces
+/// other than planes, cylinders, cones, spheres and tori, of exactly two edges, with a vertex
+/// within 1e-2 r of a corner's top
+PartExport int cuspLens(
     const TopoDS_Shape& result,
     const std::vector<MitreCorner>& corners,
     double radius

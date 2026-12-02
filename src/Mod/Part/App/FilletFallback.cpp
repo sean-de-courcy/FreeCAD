@@ -10577,11 +10577,13 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
     }
     // ops#1263 (Request::cuspLens): past a corner of two arcs, only where the tool runs on nowhere
     // else; the caller keeps it only where what it takes of the base lies in the other arc's tool.
-    // Its seam is placed with the overlap run's (below): the run on is that array's
+    // Its seam is placed with the overlap run's (below): the run on is that array's. Only on an arc
+    // of at most a half turn: the strip check clips by the half-space beyond the plane through the
+    // vertex (pastEnds), which holds the arc's own contact before the vertex on a longer one
     bool unionRan = false;
     bool ranAt[2] = {false, false};
     const bool runsOnElsewhere = ring || pre + post > 0.0 || runBefore + runAfter > 0.0 || endTrim[0]
-        || endTrim[1];
+        || endTrim[1] || turn > pi;
     for (int i = 0; i < 2 && !data.closed && !runsOnElsewhere; ++i) {
         if (ends[i].kind == VertexClass::Corner2Union && ends[i].runOn > 0.0
             && turn + ends[i].runOn + 0.15 <= 2 * pi) {
@@ -20162,8 +20164,9 @@ bool cuspCorners(
     return found;
 }
 
-bool cuspLens(const TopoDS_Shape& result, const std::vector<MitreCorner>& corners, double radius)
+int cuspLens(const TopoDS_Shape& result, const std::vector<MitreCorner>& corners, double radius)
 {
+    int lenses = 0;
     for (TopExp_Explorer it(result, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face& face = TopoDS::Face(it.Current());
         switch (BRepAdaptor_Surface(face, Standard_False).GetType()) {
@@ -20181,16 +20184,16 @@ bool cuspLens(const TopoDS_Shape& result, const std::vector<MitreCorner>& corner
         if (faceEdges.Extent() != 2) {
             continue;
         }
-        for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next()) {
+        bool atTop = false;
+        for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More() && !atTop; v.Next()) {
             const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(v.Current()));
-            for (const auto& corner : corners) {
-                if (p.Distance(corner.top) <= 1e-2 * radius) {
-                    return true;
-                }
-            }
+            atTop = std::any_of(corners.begin(), corners.end(), [&](const MitreCorner& corner) {
+                return p.Distance(corner.top) <= 1e-2 * radius;
+            });
         }
+        lenses += atTop ? 1 : 0;
     }
-    return false;
+    return lenses;
 }
 
 bool cuspMitres(const TopoDS_Shape& result, const std::vector<MitreCorner>& corners, double radius)

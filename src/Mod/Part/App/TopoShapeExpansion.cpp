@@ -11367,16 +11367,29 @@ TopoShape& TopoShape::makeElementFillet(
             return BRepAdaptor_Curve(TopoDS::Edge(e)).GetType() == GeomAbs_Circle;
         });
         std::vector<FilletFallback::MitreCorner> cusps;
-        bool lens = false;
+        int lenses = 0;
         try {
-            lens = arcs >= 2 && FilletFallback::cuspCorners(input.getShape(), askEdges, request, &cusps)
-                && FilletFallback::cuspLens(mkFillet->Shape(), cusps, radius1);
+            const bool corners = arcs >= 2
+                && FilletFallback::cuspCorners(input.getShape(), askEdges, request, &cusps);
+            lenses = corners ? FilletFallback::cuspLens(mkFillet->Shape(), cusps, radius1) : 0;
         }
         catch (const Standard_Failure& e) {
             FC_LOG("fillet cusp: not measured: " << e.GetMessageString());
-            lens = false;
+            lenses = 0;
         }
-        if (lens) {
+        catch (const Base::Exception& e) {
+            FC_LOG("fillet cusp: not measured: " << e.what());
+            lenses = 0;
+        }
+        if (lenses > 0) {
+            // The construction replaces OCCT's result for the whole selection: it stands only with
+            // OCCT's faces less the lenses, so that no other face of the selection changes layout
+            auto faceCount = [](const TopoDS_Shape& shape) {
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(shape, TopAbs_FACE, faces);
+                return faces.Extent();
+            };
+            const int expectedFaces = faceCount(mkFillet->Shape()) - lenses;
             const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
             TopTools_IndexedMapOfShape inputEdgeMap;
             TopTools_IndexedMapOfShape copyEdgeMap;
@@ -11424,6 +11437,10 @@ TopoShape& TopoShape::makeElementFillet(
             }
             else if (!FilletFallback::cuspMitres(ask->construction.shape, cusps, radius1)) {
                 why = "its result has no mitre edge between the two rounds at every corner";
+            }
+            else if (faceCount(ask->construction.shape) != expectedFaces) {
+                why = "its result has " + std::to_string(faceCount(ask->construction.shape))
+                    + " faces, not OCCT's less the lenses (" + std::to_string(expectedFaces) + ")";
             }
             else {
                 // Named against the copy of the base, which carries the input's element map
