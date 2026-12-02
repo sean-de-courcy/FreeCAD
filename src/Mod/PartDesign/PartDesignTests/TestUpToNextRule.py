@@ -600,13 +600,13 @@ class TestUpToNextRule(unittest.TestCase):
         return sk
 
     def testTwoRegionsOnATangentFail(self):
-        """T18 (ops#1191, a team studio's two-region Pad, FF1010 Case #37): each region's sweep,
+        """T18 (ops#1191, the form of a team studio's two-region Pad): each region's sweep,
         cut by the part, comes out as one piece, the gap under the elbow joined to the air above
         it along the line where the plane x = +-R touches the part, so each reads Joined. Today
         the whole profile went blind to the short tube's top (z H + 3: +18.24, through the elbow
-        and the tube), with no error. Onshape ends each region on the elbow and the tube (on the
-        studio 26.72 mm3 each; here about 1.81 each, the limit of the gaps of the region inset by
-        0.04 to 0.0025; unverified on Onshape). The fork can't tell those ends: the feature fails,
+        and the tube), with no error. Onshape ends each region on the elbow and the tube (here
+        about 1.81 each, the limit of the gaps of the region inset by 0.04 to 0.0025; unverified
+        on Onshape for this model). The fork can't tell those ends: the feature fails,
         loud. Each region alone fails as before ("Must not intersect sketch!")."""
         body, post, regions = self.postUnderElbow()
         sk = self.regionSketch(body, regions)
