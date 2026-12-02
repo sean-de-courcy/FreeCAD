@@ -412,4 +412,28 @@ PartExport SliverMerge mergeTolerantSlivers(
  * Boolean. */
 PartExport bool mergeTolerantSliversEnabled();
 
+/** What one merge changed, for a volume check (ops#1082 T2, notes/sliver-merge-1082.md sections
+ * 26-27): the faces of the Boolean's final result the merge made, and the Boolean's own faces they
+ * replace (those merged away included), each as it lies in its solid. OCCT integrates a merged
+ * face short by about the joint's width times its distance from the face's UV bound (its pcurve
+ * wire is open by that width); the originals with the result's other faces close up into the
+ * unmerged Boolean's surface, which integrates exactly about any reference point. */
+struct SliverMergeEvent
+{
+    std::vector<TopoDS_Shape> merged;
+    std::vector<TopoDS_Shape> originals;
+};
+
+/** Records a merge's event, for any thread, among the last few dozen. Called by the Boolean on its
+ * final result: no event where a face the merge made is not in it as made (rebuilt after the merge,
+ * by the spot corners), so that a check reading the events finds them all or none. */
+PartExport void recordSliverMerge(
+    const SliverMerge& merge,
+    const TopoDS_Shape& booleanResult,
+    const TopoDS_Shape& finalResult
+);
+
+/// The last merges' events, newest last
+PartExport std::vector<SliverMergeEvent> recentSliverMerges();
+
 }  // namespace Part
