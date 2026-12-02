@@ -6900,6 +6900,23 @@ class TestPipeKinkCorner(unittest.TestCase):
         expected = 13.837399369 + math.pi * 0.25 * 300
         self.assertAlmostEqual(pipe.Shape.Volume, expected, delta=KINK_JOIN_TOLERANCE * expected)
 
+    def testAPieceOfALegWithASliverOfItsExtensionIsNeverDropped(self):
+        """Review r7, OutsideCircleOut5 and OutsideCircleOut10Far: the circle set off on the outside
+        of the turn (toward the arc's centre). The piece the line's extension cuts loose from the
+        arc leg starts just past the arc's own normal plane, so it holds a sliver of the arc's
+        extension (0.3 % of it at "out" 5, 0.9 off; 4 % at "out" 10, 2.0 off) and read as a stub:
+        dropped, the arc leg lost 0.0066 and 0.044 against the bisector mitre (11.740177,
+        10.596236; Onshape unmeasured). A stub holds at least half extension (the kink tests' stubs
+        67 % or more): such a piece refuses. The control at 0.6 off makes no such piece: the mitre."""
+        for degrees, offset, mitre in ((5, -0.9, 11.740177), (10, -2.0, 10.596236), (5, -0.6, None)):
+            with self.subTest(degrees=degrees, offset=offset):
+                self.renew()
+                pipe = self.kinkPipe(("LA", "out", degrees), [models.circle(offset, 0, 0.5)])
+                if mitre is None:
+                    self.assertValidSolid(pipe)
+                else:
+                    self.assertRefuses(pipe, "couldn't be trimmed")
+
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
         of 10 turned 10 degrees in builds; turned 10 degrees oblique (in and +Y at once), the line's

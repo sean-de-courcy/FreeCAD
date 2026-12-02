@@ -4399,7 +4399,8 @@ enum class DroppedPiece
 /// kink, beyond a slack scaled by \a reach; its common part with the half space past that plane
 /// (within twice \a reach), where the extension lies, has more than mitreVolumeTolerance of its
 /// volume; and its common part with \a plain, the leg alone, falls short of its volume by more
-/// than that. Sampled points alone missed slivers (ops#1289). The loose pieces seen stay 0.04 to
+/// than that; and, for a stub, at least half of it lies past the plane. Sampled points alone missed
+/// slivers (ops#1289). The loose pieces seen stay 0.04 to
 /// 0.07 clear of the plane (notes/pipe-kink-corner-1098.md 12). A boolean that comes back empty
 /// makes the readings disagree, never a loose piece
 DroppedPiece droppedPieceKind(
@@ -4459,9 +4460,14 @@ DroppedPiece droppedPieceKind(
             return DroppedPiece::Unsure;
         }
         const double allowed = mitreVolumeTolerance * pieceVolume;
-        const bool extended = volumeOf(inExtension.Shape()) > allowed;
+        const double extension = volumeOf(inExtension.Shape());
+        const bool extended = extension > allowed;
         const bool beyondPlain = volumeOf(inPlain.Shape()) < pieceVolume - allowed;
-        if (past && extended && beyondPlain) {
+        // A stub is mostly extension: in the kink tests every stub holds 67 % or more of it. A
+        // piece of the plain leg holding a sliver of its extension (a profile outside the turn,
+        // 0.3 % to 4 %) is neither: dropped, the arc leg lost 0.0066 at "out" 5 with the circle
+        // 0.9 off outside (review r7, OutsideCircleOut5)
+        if (past && extended && beyondPlain && extension >= pieceVolume / 2) {
             return DroppedPiece::Stub;
         }
         if (!past && !extended && !beyondPlain) {
