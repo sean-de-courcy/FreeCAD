@@ -126,6 +126,13 @@ FC_LOG_LEVEL_INIT("PartDesign", true, true)
 
 using namespace PartDesign;
 
+namespace Part
+{
+/// FreeCAD-CH ops#1223 class L: a prism's walls on straight splines as planes and its straight
+/// spline edges as lines, the topology, its order and so the names kept (TopoShapeExpansion.cpp)
+PartExport void makePrismCanonical(TopoShape& prism);
+}  // namespace Part
+
 namespace PartDesign
 {
 // FeatureSketchBased.cpp: whether an extrusion along `dir` up to `upToFace` goes the other way
@@ -4527,6 +4534,8 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
             // creates problems with Pocket
             try {
                 prism.makeElementPrism(sketchshape, length * gp_Vec(dir));
+                // walls on straight splines as planes (ops#1223 class L)
+                Part::makePrismCanonical(prism);
             }
             catch (Standard_Failure&) {
                 throw Base::RuntimeError("FeatureExtrusion: Length: Could not extrude the sketch!");

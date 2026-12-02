@@ -38,6 +38,8 @@
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_SphericalSurface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <GeomAPI_IntSS.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom_BoundedCurve.hxx>
@@ -11972,18 +11974,73 @@ namespace
 // B-spline faces that are planar become planes, and the straight B-spline edges whose every face is a
 // plane become lines. The topology and its order stay as they were, so the element map (the names)
 // is kept as it is.
+// The line a B-spline or Bezier curve lies on, by its poles (ops#1223 class L): every pole within
+// Precision::Confusion() of the chord from the first pole to the last, their projections on it in
+// order (equal ones allowed: a doubled end pole), the chord longer than Precision::Confusion(). Not
+// for a periodic curve, whose poles may run out and back. With positive weights the curve then runs
+// along the chord in the order of its parameter. A straight span of a bent curve is not found
+bool straightByPoles(const Handle(Geom_Curve)& curveIn, gp_Lin& lineOut)
+{
+    Handle(Geom_Curve) curve = curveIn;
+    const Handle(Geom_TrimmedCurve) trimmed = Handle(Geom_TrimmedCurve)::DownCast(curve);
+    if (!trimmed.IsNull()) {
+        curve = trimmed->BasisCurve();
+    }
+    TColgp_Array1OfPnt poles(1, 1);
+    if (const Handle(Geom_BSplineCurve) spline = Handle(Geom_BSplineCurve)::DownCast(curve);
+        !spline.IsNull()) {
+        if (spline->IsPeriodic()) {
+            return false;
+        }
+        poles.Resize(1, spline->NbPoles(), false);
+        spline->Poles(poles);
+    }
+    else if (const Handle(Geom_BezierCurve) bezier = Handle(Geom_BezierCurve)::DownCast(curve);
+             !bezier.IsNull()) {
+        poles.Resize(1, bezier->NbPoles(), false);
+        bezier->Poles(poles);
+    }
+    else {
+        return false;
+    }
+    const gp_Pnt start = poles.First();
+    const gp_Vec chord(start, poles.Last());
+    if (chord.Magnitude() <= Precision::Confusion()) {
+        return false;
+    }
+    const gp_Lin line(start, gp_Dir(chord));
+    double previous = 0.0;
+    for (int i = poles.Lower(); i <= poles.Upper(); ++i) {
+        const double along = gp_Vec(start, poles(i)).Dot(gp_Vec(line.Direction()));
+        if (line.Distance(poles(i)) > Precision::Confusion() || along < previous) {
+            return false;
+        }
+        previous = along;
+    }
+    lineOut = line;
+    return true;
+}
+
 class LoftCanonicalModification: public BRepTools_Modification
 {
 public:
-    explicit LoftCanonicalModification(const TopoDS_Shape& shape)
+    // prism: the walls of a prism instead (ops#1223 class L): a linear extrusion of a curve that is
+    // straight by its poles becomes the plane of that line and the direction, and a B-spline edge
+    // becomes a line only when it is straight by its poles too. B-spline surfaces are left alone
+    explicit LoftCanonicalModification(const TopoDS_Shape& shape, bool prism = false)
     {
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Face& face = TopoDS::Face(it.Current());
             TopLoc_Location location;
             const Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
-            if (surface.IsNull()
-                || !(surface->IsKind(STANDARD_TYPE(Geom_BSplineSurface))
-                     || surface->IsKind(STANDARD_TYPE(Geom_BezierSurface)))) {
+            if (surface.IsNull()) {
+                continue;
+            }
+            const Handle(Geom_SurfaceOfLinearExtrusion) extrusion
+                = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(surface);
+            if (prism ? extrusion.IsNull()
+                      : !(surface->IsKind(STANDARD_TYPE(Geom_BSplineSurface))
+                          || surface->IsKind(STANDARD_TYPE(Geom_BezierSurface)))) {
                 continue;
             }
             // A degenerate edge (a loft to a point) has no 3D curve to project a new pcurve from
@@ -11994,14 +12051,37 @@ public:
             if (degenerate) {
                 continue;
             }
-            GeomLib_IsPlanarSurface check(surface, Precision::Confusion());
-            if (!check.IsPlanar()) {
-                continue;
+            gp_Ax3 axes;
+            if (prism) {
+                // the plane of the line and the direction, from the first pole: deterministic,
+                // where a fit of the surface could also take a curve extruded in its own plane
+                gp_Lin line;
+                if (!straightByPoles(extrusion->BasisCurve(), line)) {
+                    continue;
+                }
+                const gp_Vec normal
+                    = gp_Vec(line.Direction()).Crossed(gp_Vec(extrusion->Direction()));
+                if (normal.Magnitude() <= Precision::Confusion()) {
+                    continue;  // extruded along its own line: no wall
+                }
+                axes = gp_Ax3(line.Location(), gp_Dir(normal), line.Direction());
+            }
+            else {
+                GeomLib_IsPlanarSurface check(surface, Precision::Confusion());
+                if (!check.IsPlanar()) {
+                    continue;
+                }
+                axes = check.Plan().Position();
             }
             // The plane's normal points as the surface's did, so the face keeps its side
-            gp_Ax3 axes = check.Plan().Position();
             double u1 {}, u2 {}, v1 {}, v2 {};
-            surface->Bounds(u1, u2, v1, v2);
+            if (prism) {
+                // an extrusion is unbounded along its direction: the face's own range
+                BRepTools::UVBounds(face, u1, u2, v1, v2);
+            }
+            else {
+                surface->Bounds(u1, u2, v1, v2);
+            }
             gp_Pnt point;
             gp_Vec du;
             gp_Vec dv;
@@ -12052,7 +12132,8 @@ public:
                 straight = line.Distance(point) < Precision::Confusion() && along > previous;
                 previous = along;
             }
-            if (straight) {
+            gp_Lin poleLine;
+            if (straight && (!prism || straightByPoles(curve, poleLine))) {
                 lines[edge.TShape().get()] = new Geom_Line(line);
             }
         }
@@ -12205,13 +12286,16 @@ public:
 // valid, has the same topology in the same order (so the names stay), and the same vertices.
 // FreeCAD-CH ops#963 B: also run by PartDesign's loft after its profile conditions rebuild the sides
 // (FeatureLoft.cpp, where it is declared)
-PartExport void makeLoftCanonical(TopoShape& loft)
+namespace
+{
+void makeCanonical(TopoShape& loft, bool prism)
 {
     const TopoDS_Shape& shape = loft.getShape();
     if (shape.IsNull()) {
         return;
     }
-    Handle(LoftCanonicalModification) modification = new LoftCanonicalModification(shape);
+    Handle(LoftCanonicalModification) modification
+        = new LoftCanonicalModification(shape, prism);
     if (modification->isEmpty()) {
         return;
     }
@@ -12243,6 +12327,22 @@ PartExport void makeLoftCanonical(TopoShape& loft)
     catch (const Standard_Failure&) {
         // The loft as OCCT made it
     }
+}
+}  // namespace
+
+PartExport void makeLoftCanonical(TopoShape& loft)
+{
+    makeCanonical(loft, false);
+}
+
+// The same for a prism (ops#1223 class L): its walls on straight splines as planes, and the straight
+// spline edges between planes as lines, as Onshape has one wall and one edge where two straight
+// splines of a profile meet in line (Case Base #82, FGF Case Base #83). The refine then merges such
+// walls and fuses their edges. All or nothing, as for the loft. Run by PartDesign's pad and pocket
+// on a length or through all (FeatureExtrude.cpp, where it is declared)
+PartExport void makePrismCanonical(TopoShape& prism)
+{
+    makeCanonical(prism, true);
 }
 
 TopoShape& TopoShape::makeElementLoft(
