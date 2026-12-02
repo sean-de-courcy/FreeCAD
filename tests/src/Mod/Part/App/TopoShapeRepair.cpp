@@ -1916,6 +1916,87 @@ TEST_F(SliverMergeTest, aLedgeBesideAShortWallIsLeftAndOneHighEnoughIsMerged)
     }
 }
 
+namespace
+{
+/// RB206's block (x, y -20..20, z 0..6) with its recess (x, y -10..10, z 0..2) cut from below
+Part::TopoShape recessedBlock()
+{
+    Part::TopoShape block(BRepPrimAPI_MakeBox(gp_Pnt(-20, -20, 0), 40, 40, 6).Shape(), 1);
+    Part::TopoShape recess(BRepPrimAPI_MakeBox(gp_Pnt(-10, -10, 0), 20, 20, 2).Shape(), 2);
+    return booleanOf(Part::OpCodes::Cut, {block, recess}, Part::BooleanSliverMerge::Off);
+}
+}  // namespace
+
+TEST_F(SliverMergeTest, aSlotLedgeCutIsMergedAsRB206)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 8: a slot x 6..10 + g, y -8..8, z 2..4 cut into the recessed block leaves a ledge at
+    // z 2 between the recess's wall x 10 (old, below) and the slot's wall x 10 + g (imprinted,
+    // above). Dropped up to g 0.0100 (RB206): after Refine F16 E37 V24, one joint between the
+    // walls; kept from 0.01002: F17 E40 V26
+    const Part::TopoShape body = recessedBlock();
+    for (double g : {0.006, 0.0100, 0.01002}) {
+        const Part::TopoShape slot(BRepPrimAPI_MakeBox(gp_Pnt(6, -8, 2), 4 + g, 16, 2).Shape(), 3);
+        const Part::TopoShape cut = booleanOf(Part::OpCodes::Cut, {body, slot});
+        EXPECT_TRUE(BRepCheck_Analyzer(cut.getShape()).IsValid()) << "g " << g;
+        Part::TopoShape refined(cut);
+        refined = refined.makeElementRefine();
+        const bool merged = g <= 0.0100;
+        EXPECT_EQ(countOf(refined.getShape(), TopAbs_FACE), merged ? 16 : 17) << "g " << g;
+        EXPECT_EQ(countOf(refined.getShape(), TopAbs_EDGE), merged ? 37 : 40) << "g " << g;
+        EXPECT_EQ(countOf(refined.getShape(), TopAbs_VERTEX), merged ? 24 : 26) << "g " << g;
+        if (merged) {
+            // The joint: a line along y at z 2, between the walls
+            int joints = 0;
+            TopTools_IndexedMapOfShape edges;
+            TopExp::MapShapes(refined.getShape(), TopAbs_EDGE, edges);
+            for (int i = 1; i <= edges.Extent(); ++i) {
+                const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+                const gp_Pnt a = BRep_Tool::Pnt(TopExp::FirstVertex(edge));
+                const gp_Pnt b = BRep_Tool::Pnt(TopExp::LastVertex(edge));
+                if (std::abs(a.Z() - 2) < 1e-6 && std::abs(b.Z() - 2) < 1e-6
+                    && a.X() > 10 - 1e-7 && a.X() < 10 + g + 1e-7 && b.X() > 10 - 1e-7
+                    && b.X() < 10 + g + 1e-7 && std::abs(std::abs(a.Y() - b.Y()) - 16) < 1e-6) {
+                    ++joints;
+                }
+            }
+            EXPECT_EQ(joints, 1) << "g " << g;
+        }
+    }
+}
+
+TEST_F(SliverMergeTest, aShallowPocketIsLeftAsASectionSide)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 23: RB206's shallow pocket. Box 20 x 10 x 10; a tool x 5..15, y -1..g cut from z
+    // 10 - depth up leaves a floor strip y 0..g whose wall y g is depth high. Its line y 0 is
+    // where the tool's floor crosses the box's wall y 0, a section edge: never a side, so the
+    // strip is untouched ("section side"), equal to the switch-off result, 0.005 deep (Onshape
+    // removes the pocket at 0.006, a known difference) and 0.2 deep (row Q13)
+    for (double depth : {0.005, 0.2}) {
+        for (double g : {0.006, 0.0100, 0.01002}) {
+            const Part::TopoShape block(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1);
+            const Part::TopoShape pocket(
+                BRepPrimAPI_MakeBox(gp_Pnt(5, -1, 10 - depth), 10, 1 + g, 1 + depth).Shape(),
+                2
+            );
+            const Part::TopoShape off
+                = booleanOf(Part::OpCodes::Cut, {block, pocket}, Part::BooleanSliverMerge::Off);
+            const Part::TopoShape cut = booleanOf(Part::OpCodes::Cut, {block, pocket});
+            EXPECT_EQ(countOf(cut.getShape(), TopAbs_FACE), countOf(off.getShape(), TopAbs_FACE))
+                << "depth " << depth << " g " << g;
+            EXPECT_EQ(countOf(cut.getShape(), TopAbs_EDGE), countOf(off.getShape(), TopAbs_EDGE))
+                << "depth " << depth << " g " << g;
+        }
+    }
+}
+
 TEST_F(SliverMergeTest, aStripFinTopIsLeft)
 {
     if (environmentDecides()) {
