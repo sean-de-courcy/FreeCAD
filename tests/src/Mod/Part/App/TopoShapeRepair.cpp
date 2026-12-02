@@ -2920,9 +2920,8 @@ TEST_F(SliverMergeTest, aFilletThroughAMergedJointGivesTwoRoundsAsRB241)
     // ops#1082 L1, Onshape's RB241: the one edge picked rounds the box's edge and the boss's edge
     // beyond the joint, two exact rounds sharing one tolerant arc: F9 E20 V13. Each round's area
     // is its closed form, a quarter turn x r x its length (10s and 0.2s).
-    // WIP (fx1082 9): from MakeBox's boxes (as from PartDesign's additive boxes) the construction
-    // leaves a tool's contact face in its cut at s 3 and removes the wrong volume at s 200, where
-    // PartDesign's pads give F9 E20 V13 (notes/sliver-merge-1082.md section 24): fails until fixed
+    // From MakeBox's boxes, as from PartDesign's pads: one cut by both tools there depended on the
+    // operands' data (notes/sliver-merge-1082.md section 25)
     for (const auto& [s, g] : std::vector<std::pair<double, double>> {
              {1.0, 0.01}, {3.0, 0.01}, {200.0, 0.006}, {200.0, 0.01}
          }) {
@@ -2966,6 +2965,49 @@ TEST_F(SliverMergeTest, aFilletThroughAMergedJointGivesTwoRoundsAsRB241)
         EXPECT_EQ(countOf(read, TopAbs_EDGE), 20) << "s " << s << " g " << g;
         EXPECT_EQ(roundsOf(read, s).size(), 2U) << "s " << s << " g " << g;
     }
+}
+
+TEST_F(SliverMergeTest, aJointWithAnUnrelatedEdgeStaysOccts)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Skeptic 22, 3: the joint's edge picked with an edge that does not end at a joint (the box's
+    // bottom edge at y 10s), below the limit: the construction would rebuild that edge too, so it
+    // refuses and OCCT's result stands, one round along z
+    const double s = 3.0;
+    const double g = 0.01;
+    const std::vector<Part::TopoShape> model {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20 * s, 10 * s, 10 * s).Shape(), 1),
+        Part::TopoShape(
+            BRepPrimAPI_MakeBox(gp_Pnt(0, g, 10 * s), 20 * s, 10 * s - g, 0.2 * s).Shape(),
+            2
+        )
+    };
+    Part::TopoShape fused = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Feature);
+    fused = fused.makeElementRefine();
+    const TopoDS_Edge joint = boxEdge(fused.getShape(), s, g);
+    ASSERT_FALSE(joint.IsNull());
+    TopoDS_Edge bottom;
+    for (TopExp_Explorer it(fused.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        const gp_Pnt a = BRep_Tool::Pnt(first);
+        const gp_Pnt b = BRep_Tool::Pnt(last);
+        if (std::abs(a.Y() - 10 * s) < 1e-7 && std::abs(b.Y() - 10 * s) < 1e-7
+            && std::abs(a.Z()) < 1e-7 && std::abs(b.Z()) < 1e-7) {
+            bottom = edge;
+        }
+    }
+    ASSERT_FALSE(bottom.IsNull());
+    Part::TopoShape rounded(4L);
+    rounded.makeElementFillet(fused, {Part::TopoShape(joint), Part::TopoShape(bottom)}, s, s);
+    ASSERT_FALSE(rounded.isNull());
+    EXPECT_TRUE(BRepCheck_Analyzer(rounded.getShape()).IsValid());
+    EXPECT_EQ(roundsOf(rounded.getShape(), s).size(), 1U);
 }
 
 TEST_F(SliverMergeTest, aFilletWithoutAMergedJointIsOcctsOwn)

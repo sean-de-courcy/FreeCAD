@@ -16823,13 +16823,16 @@ bool takeSharedArc(
  * @param joint The joint (its plane: P1 and the edges' direction)
  * @param stages Receives the merge's stage where taken
  * @param arcs Receives the merged arc where taken (exempt from grownEdge, skeptic 22, 4)
+ * @param baseVertices The base's vertices: a kept end among them is refused, since the merge
+ *        raises the kept ends' tolerances in place and a later refusal would leave the base raised
  * @return Whether it was taken
  */
 bool mergeCrescent(
     TopoDS_Shape& shape,
     const MergedJoint& joint,
     std::vector<Stage>& stages,
-    std::vector<TopoDS_Edge>& arcs
+    std::vector<TopoDS_Edge>& arcs,
+    const TopTools_IndexedMapOfShape& baseVertices
 )
 {
     constexpr double margin = 1.05;  // as the sliver merge's sliverMargin
@@ -17011,6 +17014,12 @@ bool mergeCrescent(
     }
     if (kept.size() + shorts.size() != 2) {
         FC_LOG("the crescent at a merged joint stays: not two ends");
+        return false;
+    }
+    if (std::any_of(kept.begin(), kept.end(), [&](const TopoDS_Vertex& vertex) {
+            return baseVertices.Contains(vertex);
+        })) {
+        FC_LOG("the crescent at a merged joint stays: a kept end is the base's own vertex");
         return false;
     }
     // The ends of the merged arc
@@ -17199,7 +17208,6 @@ bool mergeCrescent(
             matched[k] = true;
             areaOff = std::max(areaOff, std::abs(std::abs(areaOf(face)) - std::abs(areaOf(rounds[k]))));
         }
-        const double areaChange = areaOff;
         if (countSolids(result) != countSolids(shape) || !BRepCheck_Analyzer(result).IsValid()
             || count(result, TopAbs_FACE) != count(shape, TopAbs_FACE) - 1
             || count(result, TopAbs_EDGE) != count(shape, TopAbs_EDGE) - crescentEdges + 1 - outside
@@ -17212,7 +17220,7 @@ bool mergeCrescent(
                    << count(shape, TopAbs_EDGE) << "->" << count(result, TopAbs_EDGE) << " less "
                    << crescentEdges - 1 + outside << " V" << count(shape, TopAbs_VERTEX) << "->"
                    << count(result, TopAbs_VERTEX) << " less " << droppedCount + shortCount
-                   << " rounds' area off " << areaChange << " bound "
+                   << " rounds' area off " << areaOff << " bound "
                    << d * arcLength << ")");
             restore();
             return false;
@@ -19810,8 +19818,12 @@ TopoDS_Shape constructShape(
     // Onshape's (mergeCrescent). Where it is not taken the crescent stays, and the check for faces
     // of zero width refuses: OCCT's result stands as today
     std::vector<TopoDS_Edge> jointArcs;
-    for (const auto& [vertex, joint] : joints) {
-        mergeCrescent(shape, joint, stages, jointArcs);
+    TopTools_IndexedMapOfShape baseVertices;
+    if (!joints.empty()) {
+        TopExp::MapShapes(base.getShape(), TopAbs_VERTEX, baseVertices);
+    }
+    for (const auto& item : joints) {
+        mergeCrescent(shape, item.second, stages, jointArcs, baseVertices);
     }
     const size_t jointArcStages = stages.size();
     const TopoDS_Shape unmerged = shape;
@@ -25806,10 +25818,10 @@ Handle(BRepTools_History) runOnExactArcs(
             double u1 = ElCLib::Parameter(circle, p1);
             double turn = ElCLib::Parameter(circle, p2) - u1;
             while (turn > M_PI) {
-                turn -= 2 * pi;
+                turn -= 2 * M_PI;
             }
             while (turn <= -M_PI) {
-                turn += 2 * pi;
+                turn += 2 * M_PI;
             }
             if (turn < 0) {
                 arc = Handle(Geom_Circle)::DownCast(arc->Reversed());
@@ -28356,10 +28368,22 @@ bool constructSolid(
             int corners = 0;
             bool rolledOn = false;
             int rounded = 0;  // the selection with the edges added at the joints
+            bool keptOverFace = false;
+            bool ranOnPast = false;
+            MergedNames mergedNames;
             TopoDS_Shape shape = constructShape(base, edges, request, *mapper, corners, rolledOn,
-                                                nullptr, nullptr, nullptr, nullptr, &rounded);
+                                                &keptOverFace, &mergedNames, nullptr, &ranOnPast,
+                                                &rounded);
+            // A fill kept over its face or a round run on past its end is a newer rule, which the
+            // general route takes only after OCCT's reverse order: not taken here ahead of
+            // OCCT's valid result (review of L1, finding 1)
+            if (keptOverFace || ranOnPast) {
+                refuse("a fillet through a merged joint that keeps a fill over its face or runs a "
+                       "round on past its end");
+            }
             out.shape = shape;
             out.mapper = mapper;
+            out.merged = std::move(mergedNames);
             out.edges = rounded;
             out.corners = corners;
             out.rolledOn = rolledOn;
