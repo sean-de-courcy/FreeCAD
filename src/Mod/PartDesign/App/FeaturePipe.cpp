@@ -5049,6 +5049,42 @@ Part::TopoShape sweepLegsAndMitre(
             }
         }
     }
+    // Where the legs meet in the bisector plane, the mitre holds each plain leg's part on its own
+    // side of the plane near the kink (Onshape, RB249-RB251). With the circle clear of the turn's
+    // axis the trim dropped 0.008 of the arc leg there, which the volume checks above allow
+    // (review r4, LineArcClearCircleOut). The fifth silent find in this path: refused, not
+    // patched. Measured both ways, so that neither boolean coming back wrong alone lets it through
+    const double allowed = mitreVolumeTolerance * made;
+    for (size_t k = 0; k < kinks.size(); ++k) {
+        if (!byPlane[k]) {
+            continue;
+        }
+        for (const auto& [leg, afterSide] : {std::tuple {k, false}, std::tuple {k + 1, true}}) {
+            try {
+                Part::TopoShape own = make(TopoDS_Shape());
+                own.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(k, afterSide)});
+                const double ownVolume = own.isNull() ? 0 : volume(own);
+                if (ownVolume <= allowed) {
+                    return refuse(MitreRefusal::Reason::Join, kinks[k]);
+                }
+                Part::TopoShape lost = make(TopoDS_Shape());
+                lost.makeElementCut({own, joined});
+                Part::TopoShape held = make(TopoDS_Shape());
+                held.makeElementBoolean(Part::OpCodes::Common, {own, joined});
+                const double lostVolume = lost.isNull() ? 0 : volume(lost);
+                const double heldVolume = held.isNull() ? 0 : volume(held);
+                if (std::abs(lostVolume) > allowed || heldVolume < ownVolume - allowed) {
+                    return refuse(MitreRefusal::Reason::Join, kinks[k]);
+                }
+            }
+            catch (const Base::Exception&) {
+                return refuse(MitreRefusal::Reason::Join, kinks[k]);
+            }
+            catch (const Standard_Failure&) {
+                return refuse(MitreRefusal::Reason::Join, kinks[k]);
+            }
+        }
+    }
     if (joined.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
         std::vector<std::pair<gp_Pnt, std::string>> breaks;
         for (const SpineKink& kink : kinks) {
