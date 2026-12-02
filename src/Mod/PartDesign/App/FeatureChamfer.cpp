@@ -82,6 +82,7 @@ PartDesignExport bool studioDressUpTake(const DressUp* step,
                                         const std::vector<Part::TopoShape>& edges,
                                         Part::TopoShape& raw);
 PartDesignExport const DressUp* dressUpTriedFor(const DressUp* step);
+PartDesignExport void dressUpReappliedNote(const std::string& note);
 // FeatureDressUp.cpp (FreeCAD-CH ops#654 P8a; declared where used)
 PartDesignExport App::DocumentObjectExecReturn* studioDressUpOwnerRun(DressUp* owner);
 PartDesignExport bool studioDressUpStepPassesThrough(DressUp* step);
@@ -366,6 +367,7 @@ App::DocumentObjectExecReturn* Chamfer::build()
             Part::SignalException sig;
 
             Part::FilletFallback::Recorder recorder;
+            Part::FilletFallback::takeCornerBlend();
             // ops#796: a studio step's owner built it already, on this base and these edges,
             // with these parameters, and checked it: the step goes on from the shape before the
             // refine
@@ -476,6 +478,22 @@ App::DocumentObjectExecReturn* Chamfer::build()
             }
             if (reapplying) {
                 auto owner = freecad_cast<Chamfer*>(const_cast<DressUp*>(dressUpTriedFor(this)));
+                // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease, said as
+                // the fillet's notes are
+                const std::string note = Part::FilletFallback::takeCornerBlend();
+                if (!note.empty()) {
+                    if (owner) {
+                        dressUpReappliedNote(note);
+                    }
+                    else if (auto doc = getDocument()) {
+                        const std::string previous = doc->getWarningDescription(this)
+                            ? doc->getWarningDescription(this)
+                            : "";
+                        if (previous.find(note) == std::string::npos) {
+                            doc->setWarning(this, previous.empty() ? note : previous + "\n" + note);
+                        }
+                    }
+                }
                 dressUpReappliedFrom(
                     shape,
                     owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape),
@@ -498,6 +516,16 @@ App::DocumentObjectExecReturn* Chamfer::build()
             // the feature has its result
             recorder.report(Label.getValue());
             this->Shape.setValue(shape);
+            // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
+            if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+                if (auto doc = getDocument()) {
+                    const char* previous = doc->getWarningDescription(this);
+                    doc->setWarning(
+                        this,
+                        previous && *previous ? std::string(previous) + "\n" + note : note
+                    );
+                }
+            }
             return App::DocumentObject::StdReturn;
         }
         // ops#640 F2: Onshape's "Failed to chamfer selections" with the exact construction's

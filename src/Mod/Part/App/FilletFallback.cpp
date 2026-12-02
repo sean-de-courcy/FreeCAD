@@ -1208,6 +1208,19 @@ enum class VertexClass
     /// trimmed by the surface of the face beyond: the tool turns on a quarter turn past the
     /// vertex, into the material behind the wall, and keeps the material's side of that surface
     Overflow,
+    /// Two picked edges, both straight, opposite at a vertex of four plane faces whose two
+    /// unpicked edges have the other convexity (a ring round a peg under a hip roof; ops#1136,
+    /// notes/ring-fillet-loose-tolerance-gypsum.md 4.4), where the faces mirror in the plane
+    /// through the unpicked edges: Onshape's rounds meet in a crease in that plane. Each tool is
+    /// cut by it (VertexEnd::trims), and nothing of either end face may be left. Only under
+    /// Request::vertexMitre
+    Corner2Mitre4,
+    /// Two picked edges, both straight, opposite at a vertex of four plane faces whose unpicked
+    /// edges have their convexity (ops#1136, 4.4): Onshape's result is the union of the two
+    /// tools. Each runs on past the vertex by its reach (VertexEnd::runOn), ending on a plane
+    /// normal to the edge, and the run-on is checked to lie in the air or in the other tool (a
+    /// cut), or in the material or the other tool (a fill). Only under Request::vertexMitre
+    Corner2Meet,
     /// Outside the scope
     Refuse
 };
@@ -1516,6 +1529,10 @@ struct Tool
     std::vector<TrimPlane> pastEnds;
     std::vector<TopoDS_Shape> pastPieces;
     std::vector<TopoDS_Shape> pastSweeps;
+    /// Its ends at Corner2Meet (ops#1136): planes normal to the edge, set back from the vertex
+    /// (VertexEnd::setBack), past which its strips' contacts are not held to their faces, as
+    /// pastEnds'; the run-on's own checks stand in (constructShape())
+    std::vector<TrimPlane> meetEnds;
     /// The faces whose surfaces trim the tool past its overflowing ends (VertexClass::Overflow):
     /// its strips run off both faces there, into the material, and its faces on those surfaces
     /// merge into them. Its volume is then measured, after the revolution's closed form is checked
@@ -3437,6 +3454,10 @@ struct VertexEnd
     /// built
     TopoDS_Edge other;
     double runOn = 0.0;
+    /// Corner2Meet (ops#1136): how far before the vertex the tool's strips may leave their faces
+    /// near the corner (a face's angle at the vertex under 90 degrees), where the run-on's checks
+    /// stand in for checkStrips'. Its other selected edge is other, its reach runOn
+    double setBack = 0.0;
     /// FreeEnd of a round that runs on past its end face (ops#898 D, K3; prepareRunOnEnd): the end
     /// face's plane, the base's piece the round runs on through, the section swept from the plane
     /// to the piece's far extent, and the tool's volume past the plane that lies in the air. trims
@@ -3549,6 +3570,10 @@ const char* const mitreFootRefusal
 
 const char* const mitreMergeRefusal
     = "the mitre corners' rounds did not merge into one face per edge";
+
+const char* const vertexMitreCountRefusal
+    = "the vertex mitres' result does not have one new face per picked edge and every face of the "
+      "base";
 
 /// How far past the arc's end the mitre's foot lies, as an angle about the arc's axis: the foot is
 /// on the plate at R + r (outer arc) or R - r (inner arc), r from the line's wall (section 2)
@@ -6002,6 +6027,324 @@ void foldAtRimTouch(const Context& ctx,
     faces = {data.faces[0], data.faces[1]};
 }
 
+/// A point as "(x, y, z)", for a refusal's or a warning's text
+std::string pointText(const gp_Pnt& point)
+{
+    std::ostringstream ss;
+    ss << "(" << point.X() << ", " << point.Y() << ", " << point.Z() << ")";
+    return ss.str();
+}
+
+/// Whether the edge is convex at the vertex (its second face turns away from the first's outward
+/// normal there), as analyse() reads it in the edge's middle; none where its faces meet smoothly
+std::optional<bool> convexAtVertex(
+    const Context& ctx,
+    const TopoDS_Edge& edge,
+    const TopoDS_Vertex& vertex
+)
+{
+    auto faces = ctx.list(ctx.edgeFaces, edge);
+    if (faces.size() != 2) {
+        return std::nullopt;
+    }
+    double parameter = 0.0;
+    awayFrom(edge, vertex, &parameter);
+    const double turn = inwardInAny(TopoDS::Face(faces[1]), edge, parameter)
+                            .Dot(outwardNormalAny(TopoDS::Face(faces[0]), BRep_Tool::Pnt(vertex)));
+    if (std::abs(turn) < smoothEdgeAngle) {
+        return std::nullopt;
+    }
+    return turn < 0;
+}
+
+/** A vertex where exactly two picked edges meet, not tangent, with one or two unpicked edges
+ * (ops#1136, notes/ring-fillet-loose-tolerance-gypsum.md 4.3-4.4): its kind as mitreVertices()
+ * reports it, and why it is out of scope. None where the vertex is not of that form, or not
+ * reported: a vertex of four edges whose unpicked edges differ in convexity, a vertex of three
+ * edges whose unpicked edge has the picked edges' convexity (a box corner), and a fillet's mitre
+ * corner of a line and an arc (ops#941): OCCT's corner there is already the mitre
+ */
+struct MitreAt
+{
+    MitreKind kind = MitreKind::OutOfScope;
+    std::string reason;
+    TopoDS_Edge picked[2];
+    std::vector<TopoDS_Edge> unpicked;
+};
+
+std::optional<MitreAt> mitreAt(const Context& ctx, const TopoDS_Vertex& vertex)
+{
+    MitreAt at;
+    std::vector<TopoDS_Edge> picked;
+    for (const auto& shape : ctx.list(ctx.vertexEdges, vertex)) {
+        const TopoDS_Edge& edge = TopoDS::Edge(shape);
+        if (ctx.selected.Contains(edge)) {
+            picked.push_back(edge);
+            continue;
+        }
+        // An unselected seam, or a degenerate edge, bounds nothing here (as classify())
+        auto ofEdge = ctx.list(ctx.edgeFaces, edge);
+        if (BRep_Tool::Degenerated(edge)
+            || (ofEdge.size() == 1 && BRep_Tool::IsClosed(edge, TopoDS::Face(ofEdge.front())))) {
+            continue;
+        }
+        at.unpicked.push_back(edge);
+    }
+    if (picked.size() != 2 || at.unpicked.empty() || at.unpicked.size() > 2) {
+        return std::nullopt;
+    }
+    at.picked[0] = picked[0];
+    at.picked[1] = picked[1];
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    bool convex = true;
+    bool meeting = false;
+    try {
+        if (awayFrom(picked[0], vertex).Dot(awayFrom(picked[1], vertex)) < -1 + angularTolerance) {
+            return std::nullopt;  // a tangent continuation
+        }
+        const std::optional<bool> pickedConvex[2]
+            = {convexAtVertex(ctx, picked[0], vertex), convexAtVertex(ctx, picked[1], vertex)};
+        if (!pickedConvex[0] || !pickedConvex[1]) {
+            return std::nullopt;
+        }
+        // A convex and a concave picked edge, at any vertex of three or four edges: Onshape's
+        // corner there is a tangent torus, not a mitre. Reported, so that the vertex mitres are
+        // never asked and today's route stands
+        if (*pickedConvex[0] != *pickedConvex[1]) {
+            at.reason = "a mitre between a convex and a concave round";
+            return at;
+        }
+        std::vector<bool> unpickedConvex;
+        for (const auto& edge : at.unpicked) {
+            const std::optional<bool> c = convexAtVertex(ctx, edge, vertex);
+            if (!c) {
+                return std::nullopt;
+            }
+            unpickedConvex.push_back(*c);
+        }
+        if (unpickedConvex.size() == 2 && unpickedConvex[0] != unpickedConvex[1]) {
+            return std::nullopt;
+        }
+        convex = *pickedConvex[0];
+        meeting = unpickedConvex.front() == convex;
+        if (at.unpicked.size() == 1 && meeting) {
+            return std::nullopt;
+        }
+        if (at.unpicked.size() == 1
+            && (BRepAdaptor_Curve(picked[0]).GetType() != GeomAbs_Line
+                || BRepAdaptor_Curve(picked[1]).GetType() != GeomAbs_Line)) {
+            try {
+                const EdgeData a = analyse(ctx, picked[0]);
+                const EdgeData b = analyse(ctx, picked[1]);
+                TopoDS_Face shared;
+                for (const auto& mine : a.faces) {
+                    for (const auto& theirs : b.faces) {
+                        shared = mine.IsSame(theirs) ? mine : shared;
+                    }
+                }
+                if (!shared.IsNull()
+                    && BRepAdaptor_Surface(shared, Standard_False).GetType() == GeomAbs_Plane
+                    && mitreCornerRefusal(ctx, a, b, vertex, shared).empty()) {
+                    return std::nullopt;
+                }
+            }
+            catch (const Refusal&) {
+            }
+        }
+    }
+    catch (const Refusal&) {
+        return std::nullopt;
+    }
+    catch (const Standard_Failure&) {
+        return std::nullopt;
+    }
+    // Reported: in the construction's scope (4.4), or why not
+    try {
+        for (const auto& edge : picked) {
+            if (BRepAdaptor_Curve(edge).GetType() != GeomAbs_Line) {
+                at.reason = "a mitre at a corner with an edge that is not straight";
+                return at;
+            }
+        }
+        const auto faces = ctx.list(ctx.vertexFaces, vertex);
+        if (faces.size() != at.unpicked.size() + 2) {
+            at.reason = "a mitre at a corner whose faces don't match its edges";
+            return at;
+        }
+        for (const auto& face : faces) {
+            const BRepAdaptor_Surface surface(TopoDS::Face(face), Standard_False);
+            if (surface.GetType() != GeomAbs_Plane) {
+                at.reason = "a mitre at a corner with a face that is not a plane";
+                return at;
+            }
+        }
+        const EdgeData a = analyse(ctx, picked[0]);
+        const EdgeData b = analyse(ctx, picked[1]);
+        bool share = false;
+        for (const auto& mine : a.faces) {
+            for (const auto& theirs : b.faces) {
+                share = share || mine.IsSame(theirs);
+            }
+        }
+        if (at.unpicked.size() == 2 && share) {
+            at.reason = "two picked edges that share a face at a vertex of 4 edges";
+            return at;
+        }
+        if (meeting) {
+            at.kind = MitreKind::Meeting;
+            return at;
+        }
+        bool mirrored = false;
+        if (at.unpicked.size() == 1) {
+            // Three faces: mirrored in the plane through the unpicked edge is equal dihedral angles
+            double here = 0.0;
+            double there = 0.0;
+            awayFrom(a.edge, vertex, &here);
+            awayFrom(b.edge, vertex, &there);
+            mirrored = std::abs(dihedralAt(a, here) - dihedralAt(b, there)) <= angularTolerance;
+        }
+        else {
+            // Pi, through the two unpicked edges: e1's faces mirror in it to e2's
+            const gp_Vec m = gp_Vec(awayFrom(at.unpicked[0], vertex))
+                                 .Crossed(gp_Vec(awayFrom(at.unpicked[1], vertex)));
+            if (m.Magnitude() > angularTolerance) {
+                const gp_Vec unit = m.Normalized();
+                auto image = [&](const TopoDS_Face& face) {
+                    const gp_Vec n(outwardNormal(face, point));
+                    return n - unit * (2 * n.Dot(unit));
+                };
+                auto onto = [&](const TopoDS_Face& face, const TopoDS_Face& other) {
+                    return (image(face) - gp_Vec(outwardNormal(other, point))).Magnitude()
+                        <= angularTolerance;
+                };
+                mirrored = (onto(a.faces[0], b.faces[0]) && onto(a.faces[1], b.faces[1]))
+                    || (onto(a.faces[0], b.faces[1]) && onto(a.faces[1], b.faces[0]));
+            }
+        }
+        if (!mirrored) {
+            at.kind = MitreKind::PartingUnmirrored;
+            at.reason = "a mitre at a vertex whose faces are not mirrored " + pointText(point);
+            return at;
+        }
+        at.kind = MitreKind::PartingMirrored;
+        return at;
+    }
+    catch (const Refusal& refusal) {
+        at.kind = MitreKind::OutOfScope;
+        at.reason = refusal.reason;
+        return at;
+    }
+    catch (const Standard_Failure& e) {
+        at.kind = MitreKind::OutOfScope;
+        at.reason = std::string("OCCT: ") + e.GetMessageString();
+        return at;
+    }
+}
+
+/** How a picked edge ends at a vertex of four edges where it meets one other picked edge, under
+ * Request::vertexMitre (ops#1136, notes/ring-fillet-loose-tolerance-gypsum.md 4.4):
+ * Corner2Mitre4 (parting, mirrored: the tool cut by the plane through the unpicked edges, kept on
+ * its own side), Corner2Meet (meeting: the tool run on past the vertex by its reach, to a plane
+ * normal to the edge, which needs no Boolean), or the refusal
+ */
+VertexEnd mitreEnd(
+    const Context& ctx,
+    const std::vector<EdgeData>& all,
+    const EdgeData& data,
+    const TopoDS_Vertex& vertex,
+    const MitreAt& at
+)
+{
+    VertexEnd end;
+    if (at.kind == MitreKind::OutOfScope || at.kind == MitreKind::PartingUnmirrored) {
+        end.reason = at.reason;
+        return end;
+    }
+    const TopoDS_Edge& otherEdge = at.picked[0].IsSame(data.edge) ? at.picked[1] : at.picked[0];
+    auto other = std::find_if(all.begin(), all.end(), [&](const EdgeData& d) {
+        return d.edge.IsSame(otherEdge);
+    });
+    if (other == all.end() || at.unpicked.size() != 2) {
+        end.reason = "a corner edge that was not analysed";
+        return end;
+    }
+    if (!data.line || !other->line || data.ruled || other->ruled) {
+        end.reason = "a mitre at a corner with an edge that is not straight";
+        return end;
+    }
+    if (ctx.request.kind == Kind::Chamfer && !equalDistances(ctx.request)) {
+        end.reason = "a two-distance or distance-angle chamfer at a corner";
+        return end;
+    }
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    double parameter = 0.0;
+    const gp_Dir away = awayFrom(data.edge, vertex, &parameter);
+    end.other = otherEdge;
+    if (at.kind == MitreKind::PartingMirrored) {
+        const gp_Vec m = gp_Vec(awayFrom(at.unpicked[0], vertex))
+                             .Crossed(gp_Vec(awayFrom(at.unpicked[1], vertex)));
+        const gp_Dir normal(m);
+        const double along = normal.Dot(away);
+        if (std::abs(along) < 1e-6) {
+            end.reason = "a mitre at a corner whose mitre plane holds the edge";
+            return end;
+        }
+        // The tool keeps the side opposite the normal: its own, toward the edge
+        end.kind = VertexClass::Corner2Mitre4;
+        end.trims = {{point, along > 0 ? normal.Reversed() : normal}};
+        return end;
+    }
+    // Meeting: the reach, the largest, over the section's corners, of how far past the vertex
+    // that corner passes the first of the other edge's face planes (out of the material for a
+    // cut, into it for a fill)
+    const Section section = sectionAt(ctx, data, parameter);
+    const gp_Vec past(away.Reversed());
+    const double sense = data.convex ? 1.0 : -1.0;
+    double reach = 0.0;
+    for (const gp_Pnt& corner : {section.corner, section.ends[0], section.ends[1]}) {
+        double first = std::numeric_limits<double>::infinity();
+        for (const auto& face : other->faces) {
+            const gp_Vec normal(outwardNormal(face, point));
+            const double from = sense * gp_Vec(point, corner).Dot(normal);
+            const double rate = sense * past.Dot(normal);
+            if (from >= -linearTolerance && (from > linearTolerance || rate > 0)) {
+                first = 0.0;
+            }
+            else if (rate > 0) {
+                first = std::min(first, -from / rate);
+            }
+        }
+        reach = std::max(reach, first);
+    }
+    const double length = data.start.Distance(data.end);
+    // Where a face's angle at the vertex is under 90 degrees, the strip on it leaves the face
+    // before the vertex, past the face's unpicked edge, by up to its width over the angle's tangent
+    double setBack = 0.0;
+    for (int k = 0; k < 2; ++k) {
+        for (const auto& edge : at.unpicked) {
+            auto ofEdge = ctx.list(ctx.edgeFaces, edge);
+            if (std::none_of(ofEdge.begin(), ofEdge.end(), [&](const TopoDS_Shape& f) {
+                    return f.IsSame(data.faces[k]);
+                })) {
+                continue;
+            }
+            const double angle = away.Angle(awayFrom(edge, vertex));
+            if (angle < pi / 2 - angularTolerance) {
+                setBack = std::max(setBack, section.length[k] / std::tan(angle));
+            }
+        }
+    }
+    if (!(reach <= 16 * ctx.request.size1) || !(setBack < length)) {
+        end.reason = "the corner at " + pointText(point) + " is too sharp for a mitre";
+        return end;
+    }
+    end.kind = VertexClass::Corner2Meet;
+    end.runOn = reach;
+    end.setBack = setBack;
+    end.trims = {{point.Translated(past * reach), away.Reversed()}};
+    return end;
+}
+
 /** ops#1239 (a fuse's corner spot merged into the box's corner, ops#1223 E1; Onshape RB217-RB219):
  * one of the selected edge's own faces passes the vertex twice (5 edges, 4 faces: the overhang
  * face under a lid whose slanted side runs through the box's corner). The face's passage that holds
@@ -6201,6 +6544,14 @@ VertexEnd classify(
             end.reason = outside;
         }
         return end;
+    }
+    // ops#1136: under the vertex mitres' scope, a vertex of four edges where this edge meets one
+    // other picked edge is a mitre's, or refused (read before the folds, as mitreVertices() reads
+    // it). notchEnd, outlineEnd and overflowEnd refuse where another picked edge is at the vertex
+    if (ctx.request.vertexMitre && edges.size() == 4) {
+        if (const auto at = mitreAt(ctx, vertex)) {
+            return mitreEnd(ctx, all, data, vertex, *at);
+        }
     }
     foldSplits(ctx, data, vertex, edges, faces);
     // ops#1040 cause B: a foot arc whose circle touches the floor's rim (OCCT's round there is not
@@ -9219,6 +9570,19 @@ std::optional<Tool> lineTool(const Context& ctx, const EdgeData& data, const Ver
         else if (ends[i].kind == VertexClass::Corner2Overlap) {
             // Its end face run on lies in the base's material: nothing of it may be left
             tool.unionEnds.push_back(ends[i].trims.front());
+        }
+        else if (ends[i].kind == VertexClass::Corner2Mitre4) {
+            // Its end face on the mitre plane meets the other tool's there (ops#1136): nothing of
+            // it may be left
+            tool.unionEnds.push_back(ends[i].trims.front());
+        }
+        else if (ends[i].kind == VertexClass::Corner2Meet) {
+            // Its strips are held to their faces up to the set-back before the vertex (ops#1136)
+            const gp_Pnt vertex = i == 0 ? data.start : data.end;
+            const gp_Dir away = i == 0 ? direction : direction.Reversed();
+            tool.meetEnds.push_back(
+                {vertex.Translated(gp_Vec(away) * ends[i].setBack), away.Reversed()}
+            );
         }
     }
     return tool;
@@ -13917,7 +14281,13 @@ bool checkStrips(
                 // the piece it runs through; that stretch is held to the run-on's own tests
                 // (prepareRunOnEnd), as an overflowing end's is, and here only the rest
                 TopoDS_Shape contact = whole;
-                for (const auto& plane : group.owners[k]->pastEnds) {
+                std::vector<TrimPlane> stops = group.owners[k]->pastEnds;
+                stops.insert(
+                    stops.end(),
+                    group.owners[k]->meetEnds.begin(),
+                    group.owners[k]->meetEnds.end()
+                );
+                for (const auto& plane : stops) {
                     BRepAlgoAPI_Cut before(
                         contact,
                         halfSpaceBeyond(plane, 2 * std::sqrt(squareSize(whole)) + 1.0)
@@ -18955,6 +19325,44 @@ TopoDS_Shape constructShape(
             }
         }
     }
+    // The vertex mitres' scope (Request::vertexMitre, ops#1136): before any Boolean, every end at
+    // a vertex where two picked edges meet is a mitre the construction builds (4.4), else today's
+    // route stands whole
+    if (request.vertexMitre) {
+        for (const auto& edgeData : data) {
+            if (edgeData.closed) {
+                continue;
+            }
+            TopoDS_Vertex vertices[2];
+            TopExp::Vertices(edgeData.edge, vertices[0], vertices[1]);
+            for (const auto& vertex : vertices) {
+                const auto around = ctx.list(ctx.vertexEdges, vertex);
+                const auto picked = std::count_if(around.begin(), around.end(), [&](const auto& e) {
+                    return ctx.selected.Contains(e);
+                });
+                if (picked != 2) {
+                    continue;
+                }
+                const auto at = mitreAt(ctx, vertex);
+                if (at
+                    && (at->kind == MitreKind::OutOfScope
+                        || at->kind == MitreKind::PartingUnmirrored)) {
+                    refuse(at->reason);
+                }
+                const VertexEnd end = classify(ctx, data, edgeData, vertex);
+                const bool mitre = end.kind == VertexClass::Corner2
+                    || end.kind == VertexClass::Corner2Unequal
+                    || end.kind == VertexClass::Corner2Mitre4
+                    || end.kind == VertexClass::Corner2Meet;
+                if (!mitre) {
+                    refuse(
+                        end.reason.empty() ? "a corner the vertex mitres' scope does not build"
+                                           : end.reason
+                    );
+                }
+            }
+        }
+    }
     const AdaptiveMeasures adaptive(
         std::any_of(data.begin(), data.end(), [](const EdgeData& d) { return d.varying(); })
     );
@@ -19015,6 +19423,8 @@ TopoDS_Shape constructShape(
         TopoDS_Shape edges[2];
     };
     std::vector<OverlapCorner> overlapCorners;
+    // The vertex mitres' meeting corners (Corner2Meet, ops#1136), each with its two edges
+    std::vector<OverlapCorner> meetCorners;
     // The two-edge corners of convex edges at a vertex convex in the material (Corner2,
     // Corner2Union), and the selected edges that continue one another tangentially
     std::vector<TopoDS_Vertex> convexCorners;
@@ -19065,8 +19475,15 @@ TopoDS_Shape constructShape(
                 // (a reflex corner's tools are interior-disjoint, with volumes of their own: they
                 // are cut together, not one by one as overlapping tools are)
                 unionCorners = unionCorners || kind == VertexClass::Corner2Union;
-                if (kind == VertexClass::Corner2Reflex) {
+                if (kind == VertexClass::Corner2Reflex || kind == VertexClass::Corner2Mitre4
+                    || kind == VertexClass::Corner2Meet) {
                     cornerVertices.Add(vertices[i]);
+                }
+                if (kind == VertexClass::Corner2Meet
+                    && std::none_of(meetCorners.begin(), meetCorners.end(), [&](const auto& c) {
+                           return c.vertex.IsSame(vertices[i]);
+                       })) {
+                    meetCorners.push_back({vertices[i], {edgeData.edge, ends[slot].other}});
                 }
                 auto known = [&](const TopoDS_Vertex& v) {
                     return v.IsSame(vertices[i]);
@@ -19486,7 +19903,7 @@ TopoDS_Shape constructShape(
     if (request.mergedJointOnly && !throughJoints) {
         refuse(mergedJointRefusal);
     }
-    const bool limitOnly = request.limitOnly && !request.mitreOnly
+    const bool limitOnly = request.limitOnly && !request.mitreOnly && !request.vertexMitre
         && !(!data.empty() && std::all_of(data.begin(), data.end(), preferredRound)) && !notchEnds
         && !endInMaterial && !ctx.ranOnPast && !throughJoints;
     std::vector<SurfaceWall> surfaceWalls;
@@ -20219,6 +20636,82 @@ TopoDS_Shape constructShape(
             }
         }
     }
+    // The vertex mitres' meeting corners (Corner2Meet, ops#1136, 4.4): each tool runs on past
+    // the vertex by its reach. What a cut's run-on removes lies in the other tool; a fill's
+    // run-on, less the base, is one solid at the vertex (else it came out through a wall). The
+    // volumes: each prism's closed form, less what a cut has in the air (inAir) and the two cuts
+    // share in the base (overlapVolume), or what a fill has in the base (inBase, admit()) and
+    // the two fills share in the air (fusedOverlap): measured, as a run-on's are
+    auto edgeText = [](const TopoDS_Shape& edge) {
+        TopoDS_Vertex from;
+        TopoDS_Vertex to;
+        TopExp::Vertices(TopoDS::Edge(edge), from, to);
+        return "the edge from " + pointText(BRep_Tool::Pnt(from)) + " to "
+            + pointText(BRep_Tool::Pnt(to));
+    };
+    for (const auto& corner : meetCorners) {
+        Tool* pair[2] = {nullptr, nullptr};
+        for (int k = 0; k < 2; ++k) {
+            for (auto& tool : tools) {
+                if (tool.source.IsSame(corner.edges[k])) {
+                    pair[k] = &tool;
+                }
+            }
+            if (!pair[k]) {
+                refuse("a tool at a meeting corner has no length");
+            }
+        }
+        if (pair[0]->cut != pair[1]->cut) {
+            refuse("a mitre between a convex and a concave round");
+        }
+        const gp_Pnt point = BRep_Tool::Pnt(corner.vertex);
+        const TopoDS_Shape& material = base.getShape();
+        const double size = 4 * (ctx.scale + 16 * request.size1) + 4;
+        for (int k = 0; k < 2; ++k) {
+            const Tool& tool = *pair[k];
+            const Tool& other = *pair[1 - k];
+            const gp_Dir away = awayFrom(TopoDS::Edge(corner.edges[k]), corner.vertex);
+            const TopoDS_Shape runOn
+                = commonOf(tool.solid, halfSpaceBeyond({point, away.Reversed()}, size));
+            const std::string past = "the round of " + edgeText(corner.edges[k])
+                + " runs past the corner at " + pointText(point);
+            if (tool.cut) {
+                const TopoDS_Shape inBase = commonOf(runOn, material);
+                if (volumeOf(inBase) - volumeOf(commonOf(inBase, other.solid))
+                    > volumeTolerance * tool.volume) {
+                    refuse(past + " into the material");
+                }
+                continue;
+            }
+            const TopoDS_Shape inAir = cutAway(runOn, material);
+            const TopoDS_Vertex at = BRepBuilderAPI_MakeVertex(point).Vertex();
+            int pieces = 0;
+            bool atVertex = true;
+            for (TopExp_Explorer it(inAir, TopAbs_SOLID); it.More(); it.Next()) {
+                if (volumeOf(it.Current()) <= volumeTolerance * tool.volume) {
+                    continue;
+                }
+                ++pieces;
+                BRepExtrema_DistShapeShape distance(it.Current(), at);
+                atVertex = atVertex && distance.IsDone()
+                    && distance.Value() <= 1000 * linearTolerance;
+            }
+            if (pieces > 1 || !atVertex) {
+                refuse(past + " into the open");
+            }
+        }
+        if (pair[0]->cut) {
+            for (Tool* tool : pair) {
+                tool->inAir = tool->volume - volumeOf(commonOf(material, tool->solid));
+            }
+            overlapVolume
+                += volumeOf(commonOf(commonOf(material, pair[0]->solid), pair[1]->solid));
+        }
+        else {
+            const TopoDS_Shape both = commonOf(pair[0]->solid, pair[1]->solid);
+            fusedOverlap += volumeOf(both) - volumeOf(commonOf(both, material));
+        }
+    }
     // The miter beside tools clipped by a plane (ops#888 A3): clipped by the same plane, as
     // Onshape's fills are by the block top (DU3). Both its tools must have been clipped by that
     // plane alone, so that the miter, between them, runs into the same half-space
@@ -20634,8 +21127,9 @@ TopoDS_Shape constructShape(
         if (tool.cut || tool.inBase == 0.0) {
             continue;
         }
+        // (A fill run on past a meeting corner, ops#1136: into the material, checked above)
         bool ranOff = std::find(fusedOff.begin(), fusedOff.end(), &tool) != fusedOff.end()
-            || (tool.miter && !fusedOff.empty());
+            || (tool.miter && !fusedOff.empty()) || !tool.meetEnds.empty();
         if (!ranOff) {
             refuse("a fused tool overlaps the base's material");
         }
@@ -22650,6 +23144,74 @@ bool mitreCircleCorner(
     return found;
 }
 
+bool mitreVertices(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    std::vector<MitreVertex>* vertices
+)
+{
+    // Fillets of one radius and chamfers by equal distances, one width on every edge
+    if (request.size1 <= 0) {
+        return false;
+    }
+    const double same = linearTolerance * std::max(1.0, request.size1);
+    if (request.kind == Kind::Fillet ? std::abs(request.size1 - request.size2) > same
+                                     : !equalDistances(request)) {
+        return false;
+    }
+    if (std::any_of(request.setbacks.begin(), request.setbacks.end(), [&](double setback) {
+            return setback != request.size1;
+        })) {
+        return false;
+    }
+    bool found = false;
+    bool inScope = true;
+    try {
+        const TopoShape base(baseShape);
+        Context ctx(base, request);
+        for (const auto& edge : edges) {
+            if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+                ctx.selected.Add(edge);
+            }
+        }
+        TopTools_IndexedMapOfShape seen;
+        for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+            TopoDS_Vertex ends[2];
+            TopExp::Vertices(TopoDS::Edge(ctx.selected(i)), ends[0], ends[1]);
+            for (const auto& vertex : ends) {
+                if (vertex.IsNull() || seen.Contains(vertex)) {
+                    continue;
+                }
+                seen.Add(vertex);
+                const auto at = mitreAt(ctx, vertex);
+                if (!at) {
+                    continue;
+                }
+                found = true;
+                inScope = inScope && at->kind != MitreKind::OutOfScope
+                    && at->kind != MitreKind::PartingUnmirrored;
+                if (vertices) {
+                    vertices->push_back({BRep_Tool::Pnt(vertex), at->kind, at->reason});
+                }
+            }
+        }
+    }
+    catch (const Refusal&) {
+        return false;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    return found && inScope;
+}
+
+std::string cornerBlendWarning(const gp_Pnt& at)
+{
+    return "the corner at " + pointText(at)
+        + " has OCCT's corner blend; Onshape's rounds meet in a crease there";
+}
+
 double mitreThreshold(double radius)
 {
     // Five times the construction's own worst, 7.5e-7 r, over the lobe model at 1x, 10x, 100x and
@@ -23710,6 +24272,26 @@ std::string takeNamingOrder()
 {
     std::string note;
     note.swap(namingOrderNote);
+    return note;
+}
+
+namespace
+{
+thread_local std::string cornerBlendNote;
+}  // namespace
+
+void noteCornerBlend(const std::string& warning)
+{
+    if (warning.empty() || cornerBlendNote.find(warning) != std::string::npos) {
+        return;
+    }
+    cornerBlendNote += (cornerBlendNote.empty() ? "" : "\n") + warning;
+}
+
+std::string takeCornerBlend()
+{
+    std::string note;
+    note.swap(cornerBlendNote);
     return note;
 }
 
@@ -28620,7 +29202,7 @@ bool constructAll(
     // that comes after the construction's refusal (OCCT in the reverse order, the fuzzy try under
     // an overhang) built the dress-up before it, and its result stands. Where this refuses too,
     // the first reason stands
-    if (!request.widerScope || request.morePoints || request.mitreOnly
+    if (!request.widerScope || request.morePoints || request.mitreOnly || request.vertexMitre
         || why->find(runOffRefusal) == std::string::npos) {
         return false;
     }
@@ -30755,9 +31337,10 @@ bool constructSolid(
     out.merged = MergedNames();
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that
     // refuses, or fails a check of its result, goes to the construction by Booleans below. The
-    // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone, as does a
-    // fillet through merged joints (Request::mergedJointOnly, ops#1082 L1: constructShape refuses
-    // where the selection does not run through them)
+    // mitre corners' scope (Request::mitreOnly) and the vertex mitres' (Request::vertexMitre,
+    // ops#1136) ask the construction by Booleans alone, as does a fillet through merged joints
+    // (Request::mergedJointOnly, ops#1082 L1: constructShape refuses where the selection does not
+    // run through them)
     if (request.mergedJointOnly && !request.mitreOnly) {
         try {
             auto mapper = std::make_shared<ShapeMapper>();
@@ -30807,7 +31390,7 @@ bool constructSolid(
         }
         return false;
     }
-    if (request.mitreOnly) {
+    if (request.mitreOnly || request.vertexMitre) {
         try {
             auto mapper = std::make_shared<ShapeMapper>();
             int corners = 0;
@@ -30827,9 +31410,27 @@ bool constructSolid(
                 return all.Extent();
             };
             const int n = selected.Extent();
-            if (count(shape, TopAbs_FACE) - count(base, TopAbs_FACE) != n
-                || count(shape, TopAbs_EDGE) - count(base, TopAbs_EDGE) != 2 * n
-                || count(shape, TopAbs_VERTEX) - count(base, TopAbs_VERTEX) != n) {
+            if (request.vertexMitre) {
+                // One face per picked edge, none per vertex (4.4), and no face of the base lost:
+                // each is in the result, or an image of it is
+                if (count(shape, TopAbs_FACE) - count(base, TopAbs_FACE) != n) {
+                    refuse(vertexMitreCountRefusal);
+                }
+                TopTools_IndexedMapOfShape resultFaces;
+                TopExp::MapShapes(shape, TopAbs_FACE, resultFaces);
+                for (TopExp_Explorer it(base, TopAbs_FACE); it.More(); it.Next()) {
+                    const auto& images = mapper->modified(it.Current());
+                    if (!resultFaces.Contains(it.Current())
+                        && std::none_of(images.begin(), images.end(), [&](const TopoDS_Shape& f) {
+                               return resultFaces.Contains(f);
+                           })) {
+                        refuse(vertexMitreCountRefusal);
+                    }
+                }
+            }
+            else if (count(shape, TopAbs_FACE) - count(base, TopAbs_FACE) != n
+                     || count(shape, TopAbs_EDGE) - count(base, TopAbs_EDGE) != 2 * n
+                     || count(shape, TopAbs_VERTEX) - count(base, TopAbs_VERTEX) != n) {
                 refuse(mitreMergeRefusal);
             }
             out.shape = shape;
