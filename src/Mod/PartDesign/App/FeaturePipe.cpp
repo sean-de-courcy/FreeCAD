@@ -5208,11 +5208,15 @@ Part::TopoShape sweepLegsAndMitre(
             try {
                 Part::TopoShape own = make(TopoDS_Shape());
                 own.makeElementBoolean(Part::OpCodes::Common, {piece, plains[leg]});
+                // Another corner's half box reaches this kink's pieces (review r6: the leg between
+                // two kinks ran past the far corner's box of twice its reach, and its loss read 0)
                 for (const auto& [j, afterSide] : sides) {
                     if (own.isNull() || own.getSubTopoShapes(TopAbs_SOLID).empty()) {
                         break;
                     }
-                    const double size = 2 * reaches[j];
+                    const double size = j == k
+                        ? 2 * reaches[j]
+                        : std::max(2 * reaches[j], kinks[j].at.Distance(kinks[k].at) + 2 * reaches[k]);
                     Part::TopoShape half = make(TopoDS_Shape());
                     half.makeElementBoolean(Part::OpCodes::Common, {own, halfBox(j, afterSide, size)});
                     own = half;
