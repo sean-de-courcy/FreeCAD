@@ -44,6 +44,7 @@
 #include <BRepClass3d_SolidExplorer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -6095,6 +6096,58 @@ struct MitreAt
     std::vector<TopoDS_Edge> unpicked;
 };
 
+/** Whether the edge is a straight segment: a line, or a B-spline or Bezier curve that lies on the
+ * line through its ends (#22's hips are degree-1 B-splines with 2 poles; an edge between a plane and
+ * a bilinear patch comes out of a Boolean as a B-spline curve)
+ */
+bool straightEdge(const TopoDS_Edge& edge)
+{
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() == GeomAbs_Line) {
+        return true;
+    }
+    if (curve.GetType() != GeomAbs_BSplineCurve && curve.GetType() != GeomAbs_BezierCurve) {
+        return false;
+    }
+    const double first = curve.FirstParameter();
+    const double last = curve.LastParameter();
+    const gp_Pnt a = curve.Value(first);
+    const gp_Pnt b = curve.Value(last);
+    if (a.Distance(b) <= 1e3 * linearTolerance) {
+        return false;
+    }
+    const gp_Lin line(a, gp_Dir(gp_Vec(a, b)));
+    const double tolerance = std::max(10 * linearTolerance, BRep_Tool::Tolerance(edge));
+    for (int k = 1; k < 32; ++k) {
+        if (line.Distance(curve.Value(first + (last - first) * k / 32.0)) > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** The face's surface where it is a bilinear patch (ops#1136 9.3): a B-spline surface of degree
+ * 1 x 1 with 2 x 2 poles, not rational (#22's lofts); else null
+ */
+Handle(Geom_BSplineSurface) bilinearSurface(const TopoDS_Face& face)
+{
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    while (true) {
+        auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+        if (trimmed.IsNull()) {
+            break;
+        }
+        surface = trimmed->BasisSurface();
+    }
+    auto spline = Handle(Geom_BSplineSurface)::DownCast(surface);
+    if (spline.IsNull() || spline->UDegree() != 1 || spline->VDegree() != 1
+        || spline->NbUPoles() != 2 || spline->NbVPoles() != 2 || spline->IsURational()
+        || spline->IsVRational()) {
+        return {};
+    }
+    return spline;
+}
+
 /// The refusal of a mitre at a corner with a face that is not a plane, or empty: each class of the
 /// vertex mitres asks it in its own test (9.4, "How it composes", 3)
 std::string facesNotPlanes(const Context& ctx, const TopoDS_Vertex& vertex)
@@ -6221,7 +6274,7 @@ std::optional<MitreAt> mitreAt(const Context& ctx, const TopoDS_Vertex& vertex)
     // Reported: its kind, or why it is out of scope (4.4)
     try {
         for (const auto& edge : picked) {
-            if (BRepAdaptor_Curve(edge).GetType() != GeomAbs_Line) {
+            if (!straightEdge(edge)) {
                 at.reason = "a mitre at a corner with an edge that is not straight";
                 return at;
             }
@@ -6319,6 +6372,48 @@ bool corner2MeetTakes(
     return why.empty();
 }
 
+/** Corner2Part (ops#1136 9.4): a parting vertex of four edges that Corner2Mitre4 does not take (not
+ * mirrored, or a bilinear loft among its faces): two picked concave edges of a fillet, both unpicked
+ * edges straight, every face a plane or a bilinear patch. Built only on a closed ring whose vertices
+ * are all parting (corner2PartRing()); elsewhere the construction refuses it
+ */
+bool corner2PartTakes(
+    const Context& ctx,
+    const TopoDS_Vertex& vertex,
+    const MitreAt& at,
+    std::string& why
+)
+{
+    if (at.unpicked.size() != 2
+        || (at.kind != MitreKind::PartingMirrored && at.kind != MitreKind::PartingUnmirrored)) {
+        return false;
+    }
+    if (ctx.request.kind != Kind::Fillet) {
+        why = "a chamfer at a parting vertex that is not mirrored or has a loft (no Onshape row)";
+        return false;
+    }
+    const auto convex = convexAtVertex(ctx, at.picked[0], vertex);
+    if (!convex || *convex) {
+        why = "a parting vertex of convex picked edges (Corner2Part builds concave ones)";
+        return false;
+    }
+    for (const auto& edge : at.unpicked) {
+        if (!straightEdge(edge)) {
+            why = "a parting vertex with an unpicked edge that is not straight";
+            return false;
+        }
+    }
+    for (const auto& face : ctx.list(ctx.vertexFaces, vertex)) {
+        if (BRepAdaptor_Surface(TopoDS::Face(face), Standard_False).GetType() != GeomAbs_Plane
+            && bilinearSurface(TopoDS::Face(face)).IsNull()) {
+            why = "a parting vertex with a face that is neither a plane nor a bilinear loft";
+            return false;
+        }
+    }
+    why.clear();
+    return true;
+}
+
 /// The refusal of a parting vertex that no class takes: the last of the classes' order
 std::string notMirroredRefusal(const TopoDS_Vertex& vertex)
 {
@@ -6338,10 +6433,9 @@ std::string mitreClassRefusal(const Context& ctx, const TopoDS_Vertex& vertex, c
     }
     std::string why;
     if (corner2Takes(ctx, vertex, at, why) || corner2Mitre4Takes(ctx, vertex, at, why)
-        || corner2MeetTakes(ctx, vertex, at, why)) {
+        || corner2MeetTakes(ctx, vertex, at, why) || corner2PartTakes(ctx, vertex, at, why)) {
         return {};
     }
-    // [Corner2Part goes here]
     return why.empty() ? notMirroredRefusal(vertex) : why;
 }
 
@@ -23433,6 +23527,696 @@ bool mitreCircleCorner(
     return found;
 }
 
+namespace
+{
+
+// Corner2Part (ops#1136 section 9, 9.4): a closed ring of picked concave edges whose vertices are all
+// parting (the unpicked edges convex and straight), with at least one that Corner2Mitre4 does not
+// take: not mirrored, or a bilinear loft among its faces. Onshape's result is the base's own Boolean
+// of the filleted wedges (9.2): each round G_i runs on past its ends and is cut by its partners'
+// rounded airs, T_i = G_i - (A_j - G_j); the fills are fused with the base in one Boolean
+
+/** One picked edge's geometry: its line X(t) = a + t ab and, on each of its two faces, the direction
+ * w(t) = w0 + t (w1 - w0) into the face, so that the face's surface, extended, is {X(t) + s w(t)}:
+ * a plane (w constant) or a bilinear patch with the edge on one of its straight boundaries (9.3; the
+ * extension is the same bilinear map). Points X(t) + p w_0(t) + q w_1(t), p and q >= 0, are the
+ * concave edge's air
+ */
+struct RuledEdge
+{
+    TopoDS_Edge edge;
+    TopoDS_Face faces[2];
+    gp_Pnt a;
+    gp_Vec ab;
+    gp_Vec w0[2];
+    gp_Vec w1[2];
+    double tStart = 0.0;
+    double tEnd = 1.0;
+    bool loft = false;
+
+    gp_Vec w(int side, double t) const
+    {
+        return w0[side] + (w1[side] - w0[side]) * t;
+    }
+    gp_Pnt point(double t, double p, double q) const
+    {
+        return a.Translated(ab * t + w(0, t) * p + w(1, t) * q);
+    }
+};
+
+RuledEdge ruledEdge(const Context& ctx, const TopoDS_Edge& edge)
+{
+    RuledEdge out;
+    out.edge = edge;
+    const auto faces = ctx.list(ctx.edgeFaces, edge);
+    if (faces.size() != 2) {
+        refuse("Corner2Part: a picked edge without two faces");
+    }
+    TopoDS_Vertex ends[2];
+    TopExp::Vertices(edge, ends[0], ends[1]);
+    const gp_Pnt p0 = BRep_Tool::Pnt(ends[0]);
+    const gp_Pnt p1 = BRep_Tool::Pnt(ends[1]);
+    out.a = p0;
+    out.ab = gp_Vec(p0, p1);
+    BRepAdaptor_Curve curve(edge);
+    const double mid = 0.5 * (curve.FirstParameter() + curve.LastParameter());
+    bool plane[2] = {true, true};
+    for (int k = 0; k < 2; ++k) {
+        out.faces[k] = TopoDS::Face(faces[k]);
+        if (BRepAdaptor_Surface(out.faces[k], Standard_False).GetType() == GeomAbs_Plane) {
+            continue;
+        }
+        const Handle(Geom_BSplineSurface) patch = bilinearSurface(out.faces[k]);
+        if (patch.IsNull()) {
+            refuse("Corner2Part: a face that is neither a plane nor a bilinear loft");
+        }
+        if (out.loft) {
+            refuse("a round between two lofts (Corner2Part builds a plane against a loft)");
+        }
+        plane[k] = false;
+        out.loft = true;
+        const gp_Pnt c00 = patch->Pole(1, 1);
+        const gp_Pnt c10 = patch->Pole(2, 1);
+        const gp_Pnt c01 = patch->Pole(1, 2);
+        const gp_Pnt c11 = patch->Pole(2, 2);
+        // The four straight boundaries, each as (A, B) on the edge's line and (C, D) across from them
+        const gp_Pnt sides[4][4] = {
+            {c00, c10, c01, c11},
+            {c01, c11, c00, c10},
+            {c00, c01, c10, c11},
+            {c10, c11, c00, c01},
+        };
+        bool found = false;
+        for (const auto& side : sides) {
+            const double length = side[0].Distance(side[1]);
+            if (length <= linearTolerance) {
+                continue;
+            }
+            const gp_Lin line(side[0], gp_Dir(gp_Vec(side[0], side[1])));
+            const double tolerance = std::max(1e-6 * length, 10 * BRep_Tool::Tolerance(edge));
+            if (line.Distance(p0) <= tolerance && line.Distance(p1) <= tolerance) {
+                out.a = side[0];
+                out.ab = gp_Vec(side[0], side[1]);
+                out.w0[k] = gp_Vec(side[0], side[2]);
+                out.w1[k] = gp_Vec(side[1], side[3]);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            refuse("a loft whose picked edge is not on one of its straight boundaries");
+        }
+        const double scale = 0.5 * (out.w0[k].Magnitude() + out.w1[k].Magnitude());
+        out.w0[k] /= scale;
+        out.w1[k] /= scale;
+    }
+    for (int k = 0; k < 2; ++k) {
+        if (plane[k]) {
+            out.w0[k] = out.w1[k] = gp_Vec(inwardInAny(out.faces[k], edge, mid));
+        }
+    }
+    const double square = out.ab.SquareMagnitude();
+    out.tStart = gp_Vec(out.a, p0).Dot(out.ab) / square;
+    out.tEnd = gp_Vec(out.a, p1).Dot(out.ab) / square;
+    if (out.tStart > out.tEnd) {
+        std::swap(out.tStart, out.tEnd);
+    }
+    // Each w points into its face, across the edge
+    const double tMid = 0.5 * (out.tStart + out.tEnd);
+    for (int k = 0; k < 2; ++k) {
+        const gp_Vec w = out.w(k, tMid);
+        if (w.Dot(gp_Vec(inwardInAny(out.faces[k], edge, mid))) <= 0.0
+            || w.Crossed(out.ab).Magnitude() <= 1e-6 * w.Magnitude() * out.ab.Magnitude()) {
+            refuse("Corner2Part: a face's direction across its edge is not into it");
+        }
+    }
+    return out;
+}
+
+template<class Operation>
+TopoDS_Shape c2pBoolean(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Shape>& tools,
+    const std::string& what,
+    Handle(BRepTools_History)* history = nullptr
+)
+{
+    Operation operation;
+    TopTools_ListOfShape arguments;
+    TopTools_ListOfShape toolShapes;
+    arguments.Append(shape);
+    for (const auto& tool : tools) {
+        toolShapes.Append(tool);
+    }
+    operation.SetArguments(arguments);
+    operation.SetTools(toolShapes);
+    operation.SetNonDestructive(Standard_True);
+    operation.SetRunParallel(Standard_False);
+    operation.Build();
+    if (!operation.IsDone() || operation.HasErrors()) {
+        refuseBoolean("Corner2Part: " + what + " failed");
+    }
+    if (history) {
+        *history = operation.History();
+    }
+    return operation.Shape();
+}
+
+/// A ruled solid between the edge's section polygons at t0 and t1 (in (p, q)): its sides are planes
+/// where they are flat and bilinear patches where not, so the faces on the edge's two surfaces are
+/// those surfaces exactly
+TopoDS_Shape ruledSolid(
+    const RuledEdge& edge,
+    double t0,
+    double t1,
+    const std::vector<std::pair<double, double>>& section,
+    const char* what
+)
+{
+    BRepOffsetAPI_ThruSections maker(Standard_True, Standard_True, linearTolerance);
+    maker.CheckCompatibility(Standard_False);
+    for (const double t : {t0, t1}) {
+        BRepBuilderAPI_MakePolygon polygon;
+        for (const auto& [p, q] : section) {
+            polygon.Add(edge.point(t, p, q));
+        }
+        polygon.Close();
+        if (!polygon.IsDone()) {
+            refuse(std::string("Corner2Part: ") + what + "'s section failed");
+        }
+        maker.AddWire(polygon.Wire());
+    }
+    maker.Build();
+    if (!maker.IsDone()) {
+        refuse(std::string("Corner2Part: ") + what + " failed");
+    }
+    TopoDS_Shape solid = maker.Shape();
+    if (countSolids(solid) != 1 || !BRepCheck_Analyzer(solid).IsValid() || volumeOf(solid) <= 0.0) {
+        refuse(std::string("Corner2Part: ") + what + " is not a valid solid");
+    }
+    return solid;
+}
+
+/// One round's fill G (9.3, wedgeRound): OCCT's fillet of the wedge of the edge's two surfaces,
+/// extended, between t0 and t1, corrected to a rolling ball, less the wedge
+struct C2pRound
+{
+    TopoDS_Shape fill;
+    std::vector<TopoDS_Face> faces;  // the round's faces in fill
+    double residual = 0.0;
+};
+
+C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
+{
+    if (!edge.loft) {
+        // Between planes the fill is a prism of the round's section (OCCT's blend of the wedge is
+        // a B-spline there, a rolling ball to 0 but not the cylinder): lineTool's form, run on
+        const gp_Dir along(edge.ab);
+        gp_Vec u[2];
+        for (int k = 0; k < 2; ++k) {
+            const gp_Vec w = edge.w(k, t0);
+            u[k] = (w - gp_Vec(along) * w.Dot(gp_Vec(along))).Normalized();
+        }
+        const double angle = u[0].Angle(u[1]);
+        if (angle <= 1e-6 || angle >= M_PI - 1e-6) {
+            refuse("Corner2Part: a round between planes of no opening angle");
+        }
+        const gp_Vec bisector = (u[0] + u[1]).Normalized();
+        const gp_Pnt origin = edge.point(t0, 0.0, 0.0);
+        const double contact = radius / std::tan(angle / 2);
+        const gp_Pnt c0 = origin.Translated(u[0] * contact);
+        const gp_Pnt c1 = origin.Translated(u[1] * contact);
+        const gp_Pnt middle = origin.Translated(bisector * (radius / std::sin(angle / 2) - radius));
+        Handle(Geom_TrimmedCurve) arc = GC_MakeArcOfCircle(c0, middle, c1).Value();
+        BRepBuilderAPI_MakeWire wire;
+        wire.Add(BRepBuilderAPI_MakeEdge(origin, c0).Edge());
+        wire.Add(BRepBuilderAPI_MakeEdge(arc).Edge());
+        wire.Add(BRepBuilderAPI_MakeEdge(c1, origin).Edge());
+        if (!wire.IsDone()) {
+            refuse("Corner2Part: a round's section failed");
+        }
+        BRepBuilderAPI_MakeFace face(wire.Wire(), Standard_True);
+        if (!face.IsDone()) {
+            refuse("Corner2Part: a round's section failed");
+        }
+        C2pRound out;
+        out.fill = BRepPrimAPI_MakePrism(face.Face(), edge.ab * (t1 - t0)).Shape();
+        for (TopExp_Explorer it(out.fill, TopAbs_FACE); it.More(); it.Next()) {
+            if (BRepAdaptor_Surface(TopoDS::Face(it.Current()), Standard_False).GetType()
+                == GeomAbs_Cylinder) {
+                out.faces.push_back(TopoDS::Face(it.Current()));
+            }
+        }
+        if (out.faces.size() != 1 || countSolids(out.fill) != 1) {
+            refuse("Corner2Part: a round's prism is not one solid with one round");
+        }
+        return out;
+    }
+    // The wedge's ruled surfaces run on r / 2 past the round's ends, square-cut there: the rolling
+    // ball's correction marches past a blend's end on its walls' surfaces (onWall()), a few of its
+    // stations. As short and shallow as the round allows: the patch twists along the edge (a loft
+    // between a short ring edge and a long eave edge fans out), and far along it folds
+    // A thin L: the two faces 2.5 r wide (the contact is r cot(a / 2) from the edge, 1.5 r at an
+    // opening of 66 degrees), r / 4 of material behind them; deep sections of a fanning patch
+    // collide with each other along a long run-on
+    const double s = 2.5 * radius;
+    const double h = 0.25 * radius;
+    const double length = edge.ab.Magnitude();
+    const double past = 0.5 * radius / length;
+    const TopoDS_Shape longWedge = ruledSolid(
+        edge,
+        t0 - past,
+        t1 + past,
+        {{0.0, 0.0}, {s, 0.0}, {s, -h}, {-h, -h}, {-h, s}, {0.0, s}},
+        "a round's wedge"
+    );
+    const gp_Dir along(edge.ab);
+    const gp_Ax3 frame(edge.point(t0, 0.0, 0.0), along);
+    double side = 0.0;
+    for (const double t : {t0 - past, t1 + past}) {
+        side = std::max(side, 2.0 * s * (edge.w(0, t).Magnitude() + edge.w(1, t).Magnitude()));
+    }
+    const gp_Pnt corner = edge.point(t0, 0.0, 0.0)
+                              .Translated(gp_Vec(frame.XDirection()) * -side + gp_Vec(frame.YDirection()) * -side);
+    const TopoDS_Face square = BRepBuilderAPI_MakeFace(
+        gp_Pln(gp_Ax3(corner, along, frame.XDirection())), 0.0, 2 * side, 0.0, 2 * side
+    ).Face();
+    const TopoDS_Shape slab = BRepPrimAPI_MakePrism(square, edge.ab * (t1 - t0)).Shape();
+    const TopoDS_Shape wedge = c2pBoolean<BRepAlgoAPI_Common>(longWedge, {slab}, "a round's wedge");
+    if (countSolids(wedge) != 1 || !BRepCheck_Analyzer(wedge).IsValid()) {
+        refuse("Corner2Part: a round's wedge cut square is not a valid solid");
+    }
+    const gp_Pnt from = edge.point(t0, 0.0, 0.0);
+    const gp_Pnt to = edge.point(t1, 0.0, 0.0);
+    TopoDS_Edge spine;
+    for (TopExp_Explorer it(wedge, TopAbs_EDGE); it.More(); it.Next()) {
+        TopoDS_Vertex v0, v1;
+        TopExp::Vertices(TopoDS::Edge(it.Current()), v0, v1);
+        const gp_Pnt q0 = BRep_Tool::Pnt(v0);
+        const gp_Pnt q1 = BRep_Tool::Pnt(v1);
+        const double tolerance = 1e-6 * std::max(1.0, from.Distance(to));
+        if ((q0.Distance(from) <= tolerance && q1.Distance(to) <= tolerance)
+            || (q0.Distance(to) <= tolerance && q1.Distance(from) <= tolerance)) {
+            spine = TopoDS::Edge(it.Current());
+            break;
+        }
+    }
+    if (spine.IsNull()) {
+        refuse("Corner2Part: the wedge's edge is not found");
+    }
+    BRepFilletAPI_MakeFillet maker(wedge);
+    maker.Add(radius, spine);
+    try {
+        maker.Build();
+    }
+    catch (const Standard_Failure&) {
+        refuse("Corner2Part: OCCT's round of a wedge failed");
+    }
+    if (!maker.IsDone()) {
+        refuse("Corner2Part: OCCT's round of a wedge failed");
+    }
+    C2pRound out;
+    TopoDS_Shape rounded = maker.Shape();
+    std::vector<TopoDS_Face> faces;
+    for (const auto& blend : maker.Generated(spine)) {
+        if (blend.ShapeType() == TopAbs_FACE) {
+            faces.push_back(TopoDS::Face(blend));
+        }
+    }
+    if (faces.empty()) {
+        refuse("Corner2Part: OCCT's round of a wedge has no face");
+    }
+    const RollingBallBlend::Report ball = RollingBallBlend::correct(rounded, faces, radius);
+    FC_LOG("Corner2Part: a loft's round: ball " << int(ball.outcome) << " " << ball.reason << ", residual "
+                                                << ball.residualBefore << " -> " << ball.residualAfter);
+    if (ball.outcome == RollingBallBlend::Outcome::Refused) {
+        refuse(
+            "a round on a loft is not the surface of a rolling ball and its correction refused: "
+            + ball.reason
+        );
+    }
+    if (ball.outcome == RollingBallBlend::Outcome::Corrected) {
+        rounded = ball.shape;
+        faces = ball.blendFaces;
+        out.residual = ball.residualAfter;
+    }
+    else {
+        out.residual = ball.residualBefore;
+    }
+    if (countSolids(rounded) != 1 || !BRepCheck_Analyzer(rounded).IsValid()) {
+        refuse("Corner2Part: a round's wedge is not valid after its fillet");
+    }
+    Handle(BRepTools_History) history;
+    out.fill = c2pBoolean<BRepAlgoAPI_Cut>(rounded, {wedge}, "a round's fill", &history);
+    if (countSolids(out.fill) != 1) {
+        refuse("Corner2Part: a round's fill is not one solid");
+    }
+    TopTools_IndexedMapOfShape fillFaces;
+    TopExp::MapShapes(out.fill, TopAbs_FACE, fillFaces);
+    for (const auto& face : faces) {
+        if (fillFaces.Contains(face)) {
+            out.faces.push_back(face);
+        }
+        for (const auto& image : history->Modified(face)) {
+            if (fillFaces.Contains(image)) {
+                out.faces.push_back(TopoDS::Face(image));
+            }
+        }
+    }
+    if (out.faces.empty()) {
+        refuse("Corner2Part: a round's fill lost its round");
+    }
+    return out;
+}
+
+/// Whether a face of a fill lies on the plane of the fill's end cap at t (the run-on not cut away)
+bool onEndCap(const TopoDS_Face& face, const RuledEdge& edge, double t)
+{
+    BRepAdaptor_Surface surface(face, Standard_False);
+    if (surface.GetType() != GeomAbs_Plane) {
+        return false;
+    }
+    const gp_Vec normal = edge.ab;  // (every fill ends square to its edge)
+    if (normal.Magnitude() <= linearTolerance) {
+        return false;
+    }
+    const gp_Pln plane = surface.Plane();
+    const gp_Dir n(normal);
+    return std::abs(std::abs(plane.Axis().Direction().Dot(n)) - 1.0) <= 1e-9
+        && plane.Distance(edge.point(t, 0.0, 0.0)) <= 1e-6 * std::max(1.0, edge.ab.Magnitude());
+}
+
+Bnd_Box boxOf(const TopoDS_Shape& shape)
+{
+    // (optimal: a face trimmed on a ruled surface that runs far past it has poles far outside it)
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(shape, box, Standard_False, Standard_False);
+    return box;
+}
+
+/** Whether the picked edges are closed rings of Corner2Part (9.4): every vertex of them has two
+ * picked edges and four edges, is parting, and is taken by Corner2Mitre4 or Corner2Part, with at
+ * least one Corner2Part. Rings that Corner2Mitre4 takes everywhere keep section 4's construction
+ */
+bool corner2PartRing(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request
+)
+{
+    if (request.kind != Kind::Fillet) {
+        return false;
+    }
+    try {
+        const TopoShape base(baseShape);
+        Context ctx(base, request);
+        for (const auto& edge : edges) {
+            if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+                ctx.selected.Add(edge);
+            }
+        }
+        bool part = false;
+        TopTools_IndexedMapOfShape seen;
+        for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+            TopoDS_Vertex ends[2];
+            TopExp::Vertices(TopoDS::Edge(ctx.selected(i)), ends[0], ends[1]);
+            for (const auto& vertex : ends) {
+                if (vertex.IsNull()) {
+                    return false;
+                }
+                if (seen.Contains(vertex)) {
+                    continue;
+                }
+                seen.Add(vertex);
+                int picked = 0;
+                for (const auto& edge : ctx.list(ctx.vertexEdges, vertex)) {
+                    picked += ctx.selected.Contains(edge) ? 1 : 0;
+                }
+                if (picked != 2) {
+                    return false;
+                }
+                const auto at = mitreAt(ctx, vertex);
+                if (!at) {
+                    return false;
+                }
+                std::string why;
+                if (corner2Mitre4Takes(ctx, vertex, *at, why)) {
+                    continue;
+                }
+                if (!corner2PartTakes(ctx, vertex, *at, why)) {
+                    return false;
+                }
+                part = true;
+            }
+        }
+        return part;
+    }
+    catch (const Refusal&) {
+        return false;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+/** Check 4's bound (9.4), per mm of radius: the creases are general curves, approximated by the
+ * Booleans, and their tolerance grows with the radius. Measured (mac1136c, 12-02): h6u 2.0e-5 at
+ * r 2 and 1.1e-4 at r 20, h6x 3.2e-5 at r 5, h6b 1.9e-5 at r 2 and 3.1e-5 at r 5; #22's loose
+ * corner patches were 5 mm
+ */
+constexpr double corner2PartTolerance = 2e-5;
+
+/** Corner2Part's construction of a ring that corner2PartRing() takes (9.4). Refuses (9.5) where a
+ * check fails, so that today's outcome stands
+ */
+TopoDS_Shape constructCorner2Part(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    ShapeMapper& mapper
+)
+{
+    const TopoShape base(baseShape);
+    Context ctx(base, request);
+    for (const auto& edge : edges) {
+        if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+            ctx.selected.Add(edge);
+        }
+    }
+    const double radius = request.size1;
+    std::vector<RuledEdge> ring;
+    bool lofts = false;
+    for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+        ring.push_back(ruledEdge(ctx, TopoDS::Edge(ctx.selected(i))));
+        lofts = lofts || ring.back().loft;
+    }
+    const size_t n = ring.size();
+    // The reach (9.4): doubled until no fill keeps a face of its end caps, at most 16 r (4 r with a
+    // loft's round: its opening angle drifts along the extended patch)
+    const double cap = (lofts ? 4.0 : 16.0) * radius;
+    std::vector<C2pRound> rounds;
+    std::vector<TopoDS_Shape> airs;
+    std::vector<TopoDS_Shape> fills;
+    std::vector<std::vector<size_t>> partners;
+    // (from r / 4: a parting vertex's crease is near it, and a run-on along a loft's extended patch
+    // is the shorter the better)
+    double reach = 0.25 * radius;
+    for (;; reach *= 2.0) {
+        if (reach > cap * (1.0 + 1e-12)) {
+            refuse("Corner2Part: a round's run-on is not cut away by its partners within "
+                   + describe(cap));
+        }
+        rounds.clear();
+        airs.clear();
+        fills.clear();
+        partners.assign(n, {});
+        std::vector<Bnd_Box> boxes;
+        std::vector<TopoDS_Shape> rounded;
+        std::vector<double> t0(n);
+        std::vector<double> t1(n);
+        for (size_t i = 0; i < n; ++i) {
+            const double length = ring[i].ab.Magnitude();
+            t0[i] = ring[i].tStart - reach / length;
+            t1[i] = ring[i].tEnd + reach / length;
+            rounds.push_back(wedgeRound(ring[i], t0[i], t1[i], radius));
+            boxes.push_back(boxOf(rounds.back().fill));
+            // The air A_i (outside both faces, extended) over the fill and well past it
+            // (a partner's fill lies within its reach and a contact distance of the vertex)
+            const double margin = (reach + 1.5 * radius) / length;
+            const double s = 2.0 * (reach + 2.0 * radius);
+            airs.push_back(ruledSolid(
+                ring[i],
+                ring[i].tStart - margin,
+                ring[i].tEnd + margin,
+                {{0.0, 0.0}, {s, 0.0}, {s, s}, {0.0, s}},
+                "a round's air"
+            ));
+            rounded.push_back(
+                c2pBoolean<BRepAlgoAPI_Cut>(airs.back(), {rounds.back().fill}, "a rounded air")
+            );
+        }
+        bool capLeft = false;
+        for (size_t i = 0; i < n; ++i) {
+            std::vector<TopoDS_Shape> cutters;
+            for (size_t j = 0; j < n; ++j) {
+                if (j != i && !boxes[i].IsOut(boxes[j])) {
+                    partners[i].push_back(j);
+                    cutters.push_back(rounded[j]);
+                }
+            }
+            if (partners[i].empty()) {
+                refuse("Corner2Part: a round with no partner");
+            }
+            Handle(BRepTools_History) history;
+            TopoDS_Shape fill
+                = c2pBoolean<BRepAlgoAPI_Cut>(rounds[i].fill, cutters, "cutting a round by its partners' airs", &history);
+            if (countSolids(fill) != 1) {
+                refuse("Corner2Part: a round's fill cut by its partners is not one solid");
+            }
+            TopTools_IndexedMapOfShape fillFaces;
+            TopExp::MapShapes(fill, TopAbs_FACE, fillFaces);
+            std::vector<TopoDS_Face> faces;
+            for (const auto& face : rounds[i].faces) {
+                if (fillFaces.Contains(face)) {
+                    faces.push_back(face);
+                }
+                for (const auto& image : history->Modified(face)) {
+                    if (fillFaces.Contains(image)) {
+                        faces.push_back(TopoDS::Face(image));
+                    }
+                }
+            }
+            rounds[i].faces = faces;
+            for (TopExp_Explorer it(fill, TopAbs_FACE); it.More() && !capLeft; it.Next()) {
+                const TopoDS_Face& face = TopoDS::Face(it.Current());
+                capLeft = onEndCap(face, ring[i], t0[i]) || onEndCap(face, ring[i], t1[i]);
+            }
+            fills.push_back(fill);
+        }
+        if (!capLeft) {
+            break;
+        }
+        FC_LOG("Corner2Part: an end cap is left at the reach " << reach << ": doubled");
+    }
+    // Checks before the fuse (9.4): 2, each fill in the air; 5, the base near each fill is the
+    // common part of its and its partners' wedges (another wall, a hole or a reflex corner in reach)
+    double residual = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        residual = std::max(residual, rounds[i].residual);
+        const double volume = volumeOf(fills[i]);
+        const double inBase = volumeOf(c2pBoolean<BRepAlgoAPI_Common>(baseShape, {fills[i]}, "a fill's part in the base"));
+        if (inBase > 1e-5 * volume + 1e-9) {
+            refuse("Corner2Part: a round's fill reaches into the base (" + describe(inBase) + ")");
+        }
+        const Bnd_Box box = boxOf(fills[i]);
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape();
+        std::vector<TopoDS_Shape> around {airs[i]};
+        for (const size_t j : partners[i]) {
+            around.push_back(airs[j]);
+        }
+        const double blockVolume = (x1 - x0) * (y1 - y0) * (z1 - z0);
+        const double material = volumeOf(c2pBoolean<BRepAlgoAPI_Common>(baseShape, {block}, "the base near a fill"));
+        const double wedges = volumeOf(c2pBoolean<BRepAlgoAPI_Cut>(block, around, "the wedges near a fill"));
+        if (std::abs(material - wedges) > 1e-5 * blockVolume) {
+            refuse("Corner2Part: the base near a round is not the common part of the rounds' wedges ("
+                   + describe(material) + " for " + describe(wedges) + ")");
+        }
+    }
+    if (residual > 1e-6 * std::max(1.0, radius)) {
+        refuse("Corner2Part: a round is off a rolling ball by " + describe(residual));
+    }
+    // The fuse, and the strips' merge into their faces
+    std::vector<Stage> stages;
+    Handle(BRepTools_History) fuseHistory;
+    TopoDS_Shape shape = c2pBoolean<BRepAlgoAPI_Fuse>(baseShape, fills, "the fuse of the rounds", &fuseHistory);
+    stages.emplace_back(fuseHistory, shape);
+    ShapeUpgrade_UnifySameDomain unify(shape, true, true, false);
+    unify.Build();
+    shape = unify.Shape();
+    stages.emplace_back(unify.History(), shape);
+    // Checks of the result (9.4): 4, soundness; the volume against the fills' union
+    if (countSolids(shape) != 1) {
+        refuseBoolean("Corner2Part: the result is not one solid");
+    }
+    if (!BRepCheck_Analyzer(shape).IsValid()) {
+        refuseBoolean("Corner2Part: the result is not valid");
+    }
+    if (largestTolerance(shape) > corner2PartTolerance * std::max(1.0, radius)) {
+        refuse("Corner2Part: a tolerance of " + describe(largestTolerance(shape)) + " in the result");
+    }
+    {
+        std::vector<TopoDS_Shape> rest(fills.begin() + 1, fills.end());
+        const double added = volumeOf(c2pBoolean<BRepAlgoAPI_Fuse>(fills.front(), rest, "the union of the fills"));
+        const double change = MassProperties::volume(shape, true) - MassProperties::volume(baseShape, true);
+        // (the creases are approximated curves: their tolerance over the rounds' area bounds
+        // what the measure can tell)
+        double area = 0.0;
+        for (const auto& round : rounds) {
+            for (const auto& face : round.faces) {
+                area += areaOf(face);
+            }
+        }
+        if (std::abs(change - added) > 1e-6 * std::max(added, 1.0) + largestTolerance(shape) * area) {
+            refuse("Corner2Part: the fuse added " + describe(change) + " instead of " + describe(added));
+        }
+    }
+    // 3, faces: every base face kept (an image of it), one new face per picked edge, on its round
+    TopTools_IndexedMapOfShape baseImages;
+    for (auto type : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+        for (TopExp_Explorer it(baseShape, type); it.More(); it.Next()) {
+            const TopoDS_Shape& element = it.Current();
+            const auto images = imagesThrough(stages, 0, element);
+            if (type == TopAbs_FACE && images.empty()) {
+                refuse("Corner2Part: a face of the base is lost");
+            }
+            for (const auto& image : images) {
+                baseImages.Add(image);
+            }
+            if (images.size() == 1 && images.front().IsSame(element)) {
+                continue;
+            }
+            for (const auto& image : images) {
+                mapper.insert(MappingStatus::Modified, element, image);
+            }
+        }
+    }
+    TopTools_IndexedMapOfShape resultFaces;
+    TopExp::MapShapes(shape, TopAbs_FACE, resultFaces);
+    TopTools_IndexedMapOfShape named;
+    for (size_t i = 0; i < n; ++i) {
+        int mine = 0;
+        for (const auto& face : rounds[i].faces) {
+            for (const auto& image : imagesThrough(stages, 0, face)) {
+                if (image.ShapeType() == TopAbs_FACE && resultFaces.Contains(image)
+                    && !baseImages.Contains(image) && !named.Contains(image)) {
+                    named.Add(image);
+                    ++mine;
+                    mapper.insert(MappingStatus::Generated, ring[i].edge, image);
+                }
+            }
+        }
+        if (mine != 1) {
+            refuse("Corner2Part: a round is " + std::to_string(mine) + " faces in the result");
+        }
+    }
+    for (int k = 1; k <= resultFaces.Extent(); ++k) {
+        if (!baseImages.Contains(resultFaces(k)) && !named.Contains(resultFaces(k))) {
+            BRepAdaptor_Surface surface(TopoDS::Face(resultFaces(k)), Standard_False);
+            refuse(surface.GetType() == GeomAbs_Plane
+                       ? "Corner2Part: a face of the result that is neither a base face nor a round"
+                       : "Corner2Part: a loft that gains a strip past an unpicked edge is not merged "
+                         "into one face (9.4's grown loft): not built yet");
+        }
+    }
+    FC_LOG("Corner2Part: built " << n << " rounds at the reach " << reach << ", residual "
+                                 << residual << ", tolerance " << largestTolerance(shape));
+    return shape;
+}
+
+}  // namespace
+
 bool mitreVertices(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -31840,7 +32624,11 @@ bool constructSolid(
             auto mapper = std::make_shared<ShapeMapper>();
             int corners = 0;
             bool rolledOn = false;
-            TopoDS_Shape shape = constructShape(base, edges, request, *mapper, corners, rolledOn);
+            // Corner2Part's rings (ops#1136 9.4) are built by their own construction
+            const bool part = request.vertexMitre && corner2PartRing(base, edges, request);
+            TopoDS_Shape shape = part
+                ? constructCorner2Part(base, edges, request, *mapper)
+                : constructShape(base, edges, request, *mapper, corners, rolledOn);
             TopTools_IndexedMapOfShape selected;
             for (const auto& edge : edges) {
                 selected.Add(edge);
@@ -31872,9 +32660,11 @@ bool constructSolid(
                         refuse(vertexMitreCountRefusal);
                     }
                 }
-                // ... and each new face on its own picked edge's round
-                const std::string faces
-                    = vertexMitreFacesRefusal(base, shape, *mapper, selected, request);
+                // ... and each new face on its own picked edge's round (Corner2Part checks its
+                // own: its rounds on lofts are not cylinders)
+                const std::string faces = part
+                    ? std::string()
+                    : vertexMitreFacesRefusal(base, shape, *mapper, selected, request);
                 if (!faces.empty()) {
                     refuse(faces);
                 }
