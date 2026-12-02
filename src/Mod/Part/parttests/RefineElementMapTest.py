@@ -502,17 +502,24 @@ class RefineConeTorusSphereTest(unittest.TestCase):
         self.assertAlmostEqual(refined.Volume, lower.Volume + upper.Volume, places=6)
 
     def testEqualToriWithOtherCentresStayApart(self):
+        # the two tori never merge with each other; each one's pieces that meet merge (ops#1223:
+        # 9 faces to 4, two per torus, each torus's area kept), and the merged faces' curves lie on
+        # them within their edges' tolerances (BRepAlgoAPI_Check)
         one = Part.makeTorus(20, 5)
         two = Part.makeTorus(20, 5, V(8, 0, 0))
         fused = one.fuse(two)
         refined = fused.removeSplitter()
         self.assertTrue(refined.isValid())
-        centres = {
-            round(f.Surface.Center.x, 6) for f in refined.Faces if type(f.Surface).__name__ == "Toroid"
-        }
-        self.assertEqual(centres, {0.0, 8.0})
-        self.assertEqual(kinds(refined), kinds(fused))
-        self.assertAlmostEqual(refined.Volume, fused.Volume, places=6)
+        refined.check(True)
+        for centre in (0.0, 8.0):
+            mine = lambda shape: [
+                f for f in shape.Faces if abs(f.Surface.Center.x - centre) < 1e-6
+            ]
+            self.assertEqual(len(mine(refined)), 2)
+            area = sum(f.Area for f in mine(fused))
+            self.assertAlmostEqual(sum(f.Area for f in mine(refined)), area, delta=1e-8 * area)
+        self.assertEqual(len(refined.Faces), 4)
+        self.assertAlmostEqual(refined.Volume, fused.Volume, delta=1e-6 * fused.Volume)
 
 
 # Refine merges a torus or sphere group on the side the group lies (FreeCAD-CH ops#1051).

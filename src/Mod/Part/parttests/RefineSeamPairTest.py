@@ -96,12 +96,13 @@ class RefineSeamPairTest(unittest.TestCase):
         self.refined(raw, Part.Cone, 2, 1)
 
     def testConeGroovedUpToItsCircle(self):
-        # review pr622-r1 T1: where the joined loop fails, the band of two wires as before (at 135
-        # degrees the join made two faces of what merged as a band)
-        for angle in (-90, 135):
-            with self.subTest(angle=angle):
-                raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), angle))
-                self.refined(raw, Part.Cone, 2, 1)
+        # review pr622-r1 T1: where the joined loop fails, the band of two wires as before. At 135
+        # degrees integration merges the band into a face whose curves lie off its edges past
+        # growthAllowed() (BRepAlgoAPI_Check flags it): it now stays two faces, valid and clean
+        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), -90))
+        self.refined(raw, Part.Cone, 2, 1).check(True)
+        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), 135))
+        self.refined(raw, Part.Cone, 2, 2).check(True)
 
     def testCylinderNotchedUpToItsCircle(self):
         # class T's case, the pin in one piece notched off its seam
