@@ -2831,7 +2831,8 @@ class TestPipeCorners(unittest.TestCase):
         """The hint of an invalid result names the sharpest corner's angle, not "nearly 90" or
         "nearly back on itself" when it isn't. A square, a 50 degree corner, then an arc of radius
         4 turning 20 degrees in a plane tilted 45 degrees: "Transformed" leaves an invalid solid.
-        A 30 degree corner, then a waving B-spline, under "Right corner": OCCT gives no solid.
+        A 30 degree corner, then a waving B-spline, under "Right corner": OCCT gave no solid, and
+        the mitre at a kink beside a curve (ops#1098) refuses its trim.
         Round 4 said "a corner of nearly 90 degrees" and "a corner that turns nearly back on
         itself"."""
         pipe = self.pipe(self.arcAfterACorner(50, 45, 4, 20), Transition="Transformed")
@@ -2850,7 +2851,7 @@ class TestPipeCorners(unittest.TestCase):
             self.doc, "Path", Part.Wire([Part.makeLine(V(0, 0, 0), corner), curve.toShape()])
         )
         pipe = self.pipe(spine, Transition="Right corner", Refine=False)
-        self.assertFails(pipe, "isn't a valid solid", "30 degrees", "(0, 0, 30)", "'Transformed'")
+        self.assertFails(pipe, "can't join the sweep", "30 degrees", "(0, 0, 30)", "'Transformed'")
         self.assertNotIn("back on itself", pipe.getStatusString())
 
     def testSeparateWiresPast90Degrees(self):
@@ -6730,18 +6731,13 @@ class TestPipeKinkCorner(unittest.TestCase):
 
     def testRefusals(self):
         """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter
-        than the mitres at its ends reach; a closed spine."""
+        than the mitres at its ends reach. (A closed spine keeps OCCT's corner, as before.)"""
         line = Part.LineSegment(V(20, 0, 20), V(20, 0, 20) + kinkDirection("in", 120) * 10)
         self.assertRefuses(self.pipe([ARC_R20, line]), "at most 90 degrees")
         self.renew()
         short = Part.LineSegment(V(20, 0, 20), V(20, 1, 20))
         self.assertRefuses(
             self.pipe([ARC_R20, short, Part.LineSegment(V(20, 1, 20), V(30, 1, 20))]), "shorter"
-        )
-        self.renew()
-        top, side = V(0, 0, 10), V(-18.66025, 0, 5)
-        self.assertRefuses(
-            self.pipe([Part.LineSegment(V(), top), Part.Arc(top, side, V())]), "closed spine"
         )
         self.renew()
         line = Part.LineSegment(V(20, 0, 20), V(20, -10, 37.320508075688775))
