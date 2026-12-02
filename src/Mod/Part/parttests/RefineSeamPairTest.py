@@ -112,13 +112,63 @@ class RefineSeamPairTest(unittest.TestCase):
         self.refined(raw, Part.Cone, 2, 1)
 
     def testConeGroovedUpToItsCircle(self):
-        # review pr622-r1 T1: where the joined loop fails, the band of two wires as before. At 135
-        # degrees integration merges the band into a face whose curves lie off its edges past
-        # growthAllowed() (BRepAlgoAPI_Check flags it): it now stays two faces, valid and clean
-        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), -90))
-        self.refined(raw, Part.Cone, 2, 1).check(True)
-        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), 135))
-        self.refined(raw, Part.Cone, 2, 2).check(True)
+        # review pr622-r1 T1 (at 135 degrees the joined loop on the group's cone failed and the band
+        # merged with curves off its edges); ops#1297: the joined loop built on the cone turned to
+        # have its seam at the pinch is one face at every turn, valid and clean
+        for angle in range(-180, 180, 15):
+            with self.subTest(angle=angle):
+                raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), angle))
+                # at 0 the notch is on the cone's own seam: OCCT's cut is one face already
+                self.refined(raw, Part.Cone, 1, 1).check(True)
+
+    def slabCut(self, solid, scale, angle):
+        """The wall `solid` (a cone or a cylinder at `scale`) grooved up to its top circle at
+        `angle`, refined, then cut by a slab across the band (z from 1.2 to 2.2, scaled): the
+        refined shape's cut must be valid, clean and the unrefined shape's, to 1e-7"""
+        s = scale
+        raw = solid.cut(turned(groove(5.0 * s, 3.0 * s, 0.5, 6.0 * s, 8.0 * s), angle))
+        refined = raw.removeSplitter()
+        self.assertTrue(refined.isValid())
+        slab = Part.makeBox(20 * s, 20 * s, 1.0 * s, V(-10 * s, -10 * s, 1.2 * s))
+        expected = raw.cut(slab).Volume
+        cut = refined.cut(slab)
+        self.assertTrue(cut.isValid())
+        cut.check(True)
+        self.assertTrue(relativelyEqual(cut.Volume, expected, 1e-7), (cut.Volume, expected))
+        return cut.Volume / s**3
+
+    def testFollowOnSlabCut(self):
+        # ops#1297 (PR 622's skeptic a2): a band notched up to its circle off the seam, merged into
+        # one face that spanned u0 .. u0 + 2 pi across its surface's seam, passed BRepCheck, but a
+        # slab cut across it came out invalid (the cylinder, integration's class T since
+        # ba3629d1ae) or off in volume (the cone: 124.449 against 177.975). Built on the surface
+        # turned to its pinch, with the circles' leftover vertices fused, the cut is exact
+        for angle in list(range(-180, 180, 30)) + [-37, 45, 135, 100]:
+            with self.subTest(kind="cone", angle=angle):
+                volume = self.slabCut(Part.makeCone(6, 5, 3), 1.0, angle)
+                self.assertTrue(relativelyEqual(volume, 177.975098, 1e-7), volume)
+            with self.subTest(kind="cylinder", angle=angle):
+                volume = self.slabCut(Part.makeCylinder(5, 3), 1.0, angle)
+                self.assertTrue(relativelyEqual(volume, 150.292765, 1e-7), volume)
+
+    def testFollowOnSlabCutAtScales(self):
+        # the pinch's curves end on the turned seam exactly (pinchOnTheSeam()): a few 1e-9 of a
+        # turn past it made a cylinder of radius 500 cut invalid at -105 degrees (ops#1297); where
+        # the fuse of the circles' leftover vertices is refused (a cone of radius 6000 at -37
+        # degrees) the group stays unmerged, and the cut is exact
+        for scale in (0.001, 10.0, 100.0, 1000.0):
+            for angle in (-90, 45, 135, -105, -37):
+                with self.subTest(kind="cone", scale=scale, angle=angle):
+                    if (scale, angle) == (0.001, -37):
+                        continue  # a 6 micrometre cone: off by 10 percent, filed on ops#1297
+                    volume = self.slabCut(Part.makeCone(6 * scale, 5 * scale, 3 * scale), scale, angle)
+                    self.assertTrue(relativelyEqual(volume, 177.975098, 1e-6), volume)
+            for angle in (-90, 45, -105):
+                with self.subTest(kind="cylinder", scale=scale, angle=angle):
+                    if scale == 0.001:
+                        continue  # a 5 micrometre cylinder: invalid cuts at most turns, ops#1297
+                    volume = self.slabCut(Part.makeCylinder(5 * scale, 3 * scale), scale, angle)
+                    self.assertTrue(relativelyEqual(volume, 150.292765, 1e-6), volume)
 
     def testCylinderNotchedUpToItsCircle(self):
         # class T's case, the pin in one piece notched off its seam

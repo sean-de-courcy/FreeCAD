@@ -1262,8 +1262,9 @@ static Handle(Geom_ElementarySurface)
 
 namespace
 {
-void reprojectOnFace(const TopoDS_Face& face);  // below
-bool raiseToGaps(const TopoDS_Face& face);      // below
+void reprojectOnFace(const TopoDS_Face& face);                           // below
+void pinchOnTheSeam(const TopoDS_Face& face, const TopoDS_Vertex& pinch);  // below
+bool raiseToGaps(const TopoDS_Face& face);                               // below
 }  // namespace
 
 // The cylinder under a face, where its own surface is one (directly or trimmed); null for a wall
@@ -1383,7 +1384,9 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     // that BRepAlgoAPI_Check flags and whose cut gives a second shell). They are projected again
     // and the tolerances raised to the exact gap; a face that needs one past growthAllowed() is
     // refused, the group's tolerances put back (the face fix writes into the group's own edges)
-    auto onItsEdges = [&faces](const TopoDS_Face& made) -> TopoDS_Face {
+    // A face on a surface turned to a pinch (turnedToVertex()) gets its curves ended on the seam
+    // there (pinchOnTheSeam(); `pinch` null elsewhere)
+    auto onItsEdges = [&faces](const TopoDS_Face& made, const TopoDS_Vertex& pinch = {}) -> TopoDS_Face {
         TopoDS_Compound group;
         BRep_Builder builder;
         builder.MakeCompound(group);
@@ -1394,6 +1397,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
         TopoDS_Face face = withinOnePeriod(fixFace(made));
         if (!face.IsNull()) {
             reprojectOnFace(face);
+            pinchOnTheSeam(face, pinch);
             if (raiseToGaps(face) && before.grew()) {
                 before.putBack();
                 return TopoDS_Face();
@@ -1432,7 +1436,8 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
         }
         // refused: where the boundary touches itself at a vertex (a notched bore's two loops in
         // one wire), once more on the cylinder turned to have its seam there (turnedToVertex())
-        const Handle(Geom_ElementarySurface) turned = turnedToVertex(surface, pinchOf(allWires));
+        const TopoDS_Vertex pinch = pinchOf(allWires);
+        const Handle(Geom_ElementarySurface) turned = turnedToVertex(surface, pinch);
         if (turned.IsNull()) {
             return dummy;
         }
@@ -1443,7 +1448,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
         if (!again.IsDone()) {
             return dummy;
         }
-        const TopoDS_Face retried = onItsEdges(again.Face());
+        const TopoDS_Face retried = onItsEdges(again.Face(), pinch);
         if (retried.IsNull() || !BRepCheck_Analyzer(retried).IsValid() || !coversGroup(faces, retried)) {
             return dummy;
         }
@@ -1487,8 +1492,10 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
             if (!face.IsNull()) {
                 // the face fix's projections, the pieces' own pcurves being on the group's
-                // cylinder: projected again, the tolerances raised to the exact gaps (onItsEdges())
+                // cylinder: projected again, ended on the seam at the pinch (pinchOnTheSeam()),
+                // the tolerances raised to the exact gaps (onItsEdges())
                 reprojectOnFace(face);
+                pinchOnTheSeam(face, sharedVertex(encirclingWires.front(), encirclingWires.back()));
                 raiseToGaps(face);
             }
             if (face.IsNull() || before.grew() || !BRepCheck_Analyzer(face).IsValid()
@@ -1754,6 +1761,62 @@ void reprojectOnFace(const TopoDS_Face& face)
             builder.UpdateEdge(edge, old2d, face, tolerance);
             builder.Range(edge, face, first2d, last2d);
         }
+    }
+}
+
+// A joined loop's face on a surface turned to have its seam through the pinch (turnedToVertex())
+// spans exactly one turn only when every curve on it that ends at the pinch ends on the seam,
+// u = 0 or 2 pi, where the closed circle through the pinch ends. The notch's edges reach the pinch
+// a few 1e-9 of a turn off the vertex's own point (within its tolerance), so one of them ended
+// past 2 pi, the face spanned a period and a hair, and OCCT's booleans on the refined shape put a
+// new edge on it a whole period over: an invalid result (ops#1297: a cylinder of radius 500
+// notched up to its top circle at -105 degrees, cut by a slab; a cone at -37 degrees). Each such
+// end is moved onto the seam (a B-spline's end pole, else the whole curve); raiseToGaps() then
+// covers the 3D gap. An edge closed at the pinch (the circle itself) is left as it is
+void pinchOnTheSeam(const TopoDS_Face& face, const TopoDS_Vertex& pinch)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (pinch.IsNull() || surface.IsNull() || !surface->IsUPeriodic()) {
+        return;
+    }
+    const double turn = surface->UPeriod();
+    BRep_Builder builder;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) {
+            continue;
+        }
+        TopoDS_Vertex start, end;
+        TopExp::Vertices(edge, start, end);
+        if (start.IsSame(end) || (!start.IsSame(pinch) && !end.IsSame(pinch))) {
+            continue;
+        }
+        double first = 0.0, last = 0.0;
+        const Handle(Geom2d_Curve) old2d = BRep_Tool::CurveOnSurface(edge, face, first, last);
+        if (old2d.IsNull()) {
+            continue;
+        }
+        const TopoDS_Vertex& atPinch = start.IsSame(pinch) ? start : end;
+        const double at = BRep_Tool::Parameter(atPinch, edge, face);
+        const gp_Pnt2d point = old2d->Value(at);
+        const double shift = turn * std::round(point.X() / turn) - point.X();
+        if (shift == 0.0 || std::fabs(shift) > 1e-6) {
+            continue;
+        }
+        Handle(Geom2d_Curve) new2d = Handle(Geom2d_Curve)::DownCast(old2d->Copy());
+        Handle(Geom2d_BSplineCurve) spline = Handle(Geom2d_BSplineCurve)::DownCast(new2d);
+        const double slack = 1e-9 * std::max(1.0, std::fabs(last - first));
+        if (!spline.IsNull() && std::fabs(at - spline->FirstParameter()) <= slack) {
+            spline->SetPole(1, spline->Pole(1).Translated(gp_Vec2d(shift, 0.0)));
+        }
+        else if (!spline.IsNull() && std::fabs(at - spline->LastParameter()) <= slack) {
+            spline->SetPole(spline->NbPoles(), spline->Pole(spline->NbPoles()).Translated(gp_Vec2d(shift, 0.0)));
+        }
+        else {
+            new2d->Translate(gp_Vec2d(shift, 0.0));
+        }
+        builder.UpdateEdge(edge, new2d, face, BRep_Tool::Tolerance(edge));
+        builder.Range(edge, face, first, last);
     }
 }
 
@@ -2287,6 +2350,10 @@ TopoDS_Face buildRevolvedFaceOn(
                 // edge's tolerance is raised to its measured gap, so coversGroup() reads the true
                 // slack; the caller refuses growth past growthAllowed()
                 reprojectOnFace(built);
+                if (!turned.IsNull() && on.get() == turned.get()) {
+                    // on the surface turned to the pinch: the curves end on its seam there
+                    pinchOnTheSeam(built, pinch);
+                }
                 raised = raiseToGaps(built);
             }
             if (built.IsNull() || !withinPeriods(built, kind)
@@ -2609,6 +2676,53 @@ void collectConicEdges(const TopoDS_Shell& shell, TopTools_IndexedMapOfShape& ma
             map.Add(currentEdge);
         }
     }
+}
+
+// A merged face round a whole turn with no seam edge: class T's joined loop (joinedAtVertex(),
+// turnedToVertex()), built on a surface whose seam passes through the loop's pinch
+static bool seamlessWholeTurn(const TopoDS_Face& face)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (surface.IsNull() || !surface->IsUPeriodic()) {
+        return false;
+    }
+    Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    if (std::fabs(u1 - u0 - 2.0 * std::numbers::pi) > 1e-7) {
+        return false;
+    }
+    for (TopExp_Explorer xp(face, TopAbs_EDGE); xp.More(); xp.Next()) {
+        if (BRep_Tool::IsClosed(TopoDS::Edge(xp.Current()), face)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The conic edges of a joined loop's face may be fused (ops#1297, ops#1223 class T). The pieces'
+// split line is gone with the merge, but its ends stay on the face's circles as vertices of degree
+// two, and with them OCCT's booleans on the refined shape came out invalid or off in volume (a
+// cylinder notched up to its circle at -90 degrees, cut by a slab across the band: BOP-invalid;
+// a cone: 124.449 against 177.975). Fused, the face is OCCT's own notched band, and the booleans
+// are exact. Every other conic edge is still avoided (Mantis 1450)
+static void fusableOnJoinedLoops(const std::vector<TopoDS_Face>& merged, TopTools_IndexedMapOfShape& avoided)
+{
+    TopTools_IndexedMapOfShape allowed;
+    for (const auto& face : merged) {
+        if (seamlessWholeTurn(face)) {
+            TopExp::MapShapes(face, TopAbs_EDGE, allowed);
+        }
+    }
+    if (allowed.IsEmpty()) {
+        return;
+    }
+    TopTools_IndexedMapOfShape kept;
+    for (int index = 1; index <= avoided.Extent(); ++index) {
+        if (!allowed.Contains(avoided(index))) {
+            kept.Add(avoided(index));
+        }
+    }
+    avoided = kept;
 }
 #endif
 
@@ -3486,10 +3600,11 @@ bool FaceUniter::process()
     const Tolerances tolerances(input);
     refusedFaces.clear();
     for (int pass = 0;; ++pass) {
+        // before the pass: processOnce() refuses joined loops left split (ops#1297)
+        const std::size_t refused = refusedFaces.size();
         if (!processOnce()) {
             return false;
         }
-        const std::size_t refused = refusedFaces.size();
         for (const auto& merge : bsplineMerges) {
             const FaceVectorType& group = merge.first;
             TopoDS_Shape result = merge.second;
@@ -3556,6 +3671,8 @@ bool FaceUniter::processOnce()
     // plane faces built directly (FaceTypedPlane::builtDirectly()): they go into the shell in place
     // of their groups, unsewn (ops#1144)
     std::vector<std::pair<FaceVectorType, TopoDS_Face>> inPlace;
+    // the groups merged as a joined loop (seamlessWholeTurn()), checked after the fuse of edges
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>> joinedGroups;
 
     ModelRefine::FaceAdjacencySplitter adjacencySplitter(workShell);
 
@@ -3604,6 +3721,11 @@ bool FaceUniter::processOnce()
                     }
                     else {
                         facesToSew.push_back(newFace);
+#if OCC_VERSION_HEX <= 0x7fffff
+                        if (seamlessWholeTurn(newFace)) {
+                            joinedGroups.emplace_back(faces, newFace);
+                        }
+#endif
                     }
 
                     // This reserve is probably not actually an improvement over letting
@@ -3661,6 +3783,8 @@ bool FaceUniter::processOnce()
             directFaces.Add(placed.second);
         }
 
+        // the merged faces as they are in the shell (after sewing, where they are sewn)
+        std::vector<TopoDS_Face> mergedInShell;
         if (facesToSew.empty()) {
             // only direct faces: the shell has them in place, and nothing is sewn
         }
@@ -3682,6 +3806,12 @@ bool FaceUniter::processOnce()
             for (auto& it : modifiedShapes) {
                 if (sew.IsModified(it.second)) {
                     it.second = sew.Modified(it.second);
+                }
+            }
+            for (const auto& merged : facesToSew) {
+                const TopoDS_Shape sewn = sew.IsModified(merged) ? sew.Modified(merged) : merged;
+                if (!sewn.IsNull() && sewn.ShapeType() == TopAbs_FACE) {
+                    mergedInShell.push_back(TopoDS::Face(sewn));
                 }
             }
 
@@ -3754,12 +3884,14 @@ bool FaceUniter::processOnce()
             for (sewIt = facesToSew.begin(); sewIt != facesToSew.end(); ++sewIt) {
                 builder.Add(workShell, *sewIt);
             }
+            mergedInShell = facesToSew;
         }
 
         TopTools_IndexedMapOfShape map;
 // TODO: change this version after occ fix. Freecad Mantis 1450
 #if OCC_VERSION_HEX <= 0x7fffff
         collectConicEdges(workShell, map);
+        fusableOnJoinedLoops(mergedInShell, map);
 #endif
         collectSeamEdges(workShell, map);
         // The fuse, checked (above, "The fuse of edges, checked"): run again without the edges
@@ -3942,6 +4074,52 @@ bool FaceUniter::processOnce()
             }
             // TODO: Handle vertices that have disappeared in the fusion of the edges
         }
+#if OCC_VERSION_HEX <= 0x7fffff
+        // A joined loop's face whose edges are still split where the pieces' split line ended
+        // (the fuse above refused them: a cone of radius 6000 notched up to its circle at -37
+        // degrees, its tolerances 7e-5) is not OCCT's notched band, and booleans on it come out
+        // invalid or off in volume (ops#1297: 20 percent). Its group is refused, and process()
+        // unites the shell again without it. Split: a vertex of the face with exactly two edges
+        // in the shell, neither a seam nor degenerate
+        if (!joinedGroups.empty()) {
+            TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+            TopExp::MapShapesAndUniqueAncestors(workShell, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+            for (const auto& joinedGroup : joinedGroups) {
+                TopoDS_Shape result = joinedGroup.second;
+                for (const auto& pair : modifiedShapes) {
+                    if (pair.first.IsSame(joinedGroup.first.front())) {
+                        result = pair.second;
+                        break;
+                    }
+                }
+                if (result.IsNull() || result.ShapeType() != TopAbs_FACE) {
+                    continue;
+                }
+                const TopoDS_Face& face = TopoDS::Face(result);
+                TopTools_IndexedMapOfShape faceEdges;
+                TopExp::MapShapes(face, TopAbs_EDGE, faceEdges);
+                bool split = false;
+                for (TopExp_Explorer xv(face, TopAbs_VERTEX); xv.More() && !split; xv.Next()) {
+                    const int index = vertexEdges.FindIndex(xv.Current());
+                    if (index == 0 || vertexEdges(index).Extent() != 2) {
+                        continue;
+                    }
+                    // both on the face: a hole's curve on it meets the hole's own seam, which is not
+                    split = true;
+                    for (TopTools_ListIteratorOfListOfShape edge(vertexEdges(index)); edge.More(); edge.Next()) {
+                        const TopoDS_Edge& one = TopoDS::Edge(edge.Value());
+                        if (!faceEdges.Contains(one) || BRep_Tool::Degenerated(one)
+                            || BRep_Tool::IsClosed(one, face)) {
+                            split = false;
+                        }
+                    }
+                }
+                if (split) {
+                    refusedFaces.insert(refusedFaces.end(), joinedGroup.first.begin(), joinedGroup.first.end());
+                }
+            }
+        }
+#endif
     }
     return true;
 }
