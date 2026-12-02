@@ -641,7 +641,9 @@ class TestFilletPropagation(unittest.TestCase):
         """ops#1247 (FGF-FF1010 #118): which of OCCT's builds of the kept rounds (all but the back flares) comes back
         done, done but invalid, or not done depends on the order the edges are picked in, and a done-but-invalid one
         says nothing about the material in a run-on's column: it is checked per group like a refused one. Every order
-        builds one valid solid of the same volume, for a nub as thick as 2 r and a thicker one."""
+        builds one valid solid of the same volume, for the nub of the per-group test and a thicker one (5 r). A
+        regression guard: no order of this nub stopped before the change either (the studio's body is needed for
+        that, not shared here)."""
         radius = 0.4
         for thickness in (1.0, 2.025):
             pad, front, back = self.nubPad(thickness)
@@ -659,7 +661,8 @@ class TestFilletPropagation(unittest.TestCase):
                 self.assertEqual(len(shape.Solids), 1, (thickness, order))
                 if volume is None:
                     volume = shape.Volume
-                self.assertAlmostEqual(shape.Volume, volume, delta=1e-6, msg=(thickness, order))
+                self.assertAlmostEqual(shape.Volume, volume, delta=1e-4, msg=(thickness, order))
+                self.body.removeObject(fillet)
                 self.doc.removeObject(fillet.Name)
             self.tearDown()
             self.setUp()

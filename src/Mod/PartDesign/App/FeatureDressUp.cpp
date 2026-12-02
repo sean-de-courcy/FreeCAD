@@ -2627,8 +2627,19 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                     for (const auto& e : entry.second) {
                         alone.Add(radius, e);
                     }
-                    alone.Build();
-                    if (!alone.IsDone() || alone.Shape().IsNull()) {
+                    // a group's round is not checked for validity: one of #118's is invalid
+                    // alone yet keeps both columns, and the feature's result is checked later
+                    bool built = false;
+                    try {
+                        alone.Build();
+                        built = alone.IsDone() && !alone.Shape().IsNull();
+                    }
+                    catch (const Standard_Failure&) {
+                        if (!jointDone) {
+                            throw;
+                        }
+                    }
+                    if (!built) {
                         rounds.clear();
                         break;
                     }
