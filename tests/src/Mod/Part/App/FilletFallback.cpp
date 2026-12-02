@@ -2390,14 +2390,17 @@ TEST_F(FilletFallbackTest, refusesBelowTheLimit)
     EXPECT_NE(reason.find("not at the limit"), std::string::npos) << reason;
 }
 
-TEST_F(FilletFallbackTest, refusesAnEndFaceThatDoesNotCoverTheTool)
+TEST_F(FilletFallbackTest, runsOnPastAnEndFaceThatDoesNotCoverTheTool)
 {
-    // The front top edge at r = 4: its end face at x = 0 reaches down to z = 17 only, so the
-    // round's end, down to z = 16, would leave a notch in the lower block. OCCT, below the
-    // limit, runs the round on over the block instead
+    // The front top edge at r = 4: its end face at x = 0 reaches down to z = 17 only, and the
+    // round's section down to z = 16. The front face runs on over the lower block and the top
+    // ends, so the round runs on to the block's far end, x = -5, as Onshape's does (RB139;
+    // ops#898 D, Part's RunOnPastEndTest T5): the base less the corner prism over x 0..30 and
+    // the section's sliver below z = 17 over the block's 5
     TopoShape base(boxOnALowerBlock(), 1L);
     TopoShape front = edgeBetween(base, {0, 0, 20}, {30, 0, 20});
-    EXPECT_TRUE(refusedFor(base, {front}, fillet(4), "does not cover"));
+    const double sliver = 4 - (std::sqrt(15.0) + 16 * std::asin(0.25)) / 2;
+    EXPECT_TRUE(exact(dressUp(base, {front}, fillet(4)), 2740 - filletSection(4) * 30 - 5 * sliver));
     // The full round of both top edges ends within the end face
     TopoShape back = edgeBetween(base, {0, 4, 20}, {30, 4, 20});
     EXPECT_TRUE(exact(dressUp(base, {front, back}, fillet(2)), 2740 - 2 * filletSection(2) * 30));
