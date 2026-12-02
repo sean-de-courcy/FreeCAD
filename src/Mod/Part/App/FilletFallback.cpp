@@ -56,6 +56,7 @@
 #include <BRepTools_ReShape.hxx>
 #include <BRep_Builder.hxx>
 #include <ChFi3d.hxx>
+#include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
@@ -2233,6 +2234,165 @@ gp_Dir awayFrom(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex, double* pa
     return gp_Dir(tangent);
 }
 
+/** A merged joint (ops#1082 L1, notes/sliver-merge-1082.md sections 21-22): the vertex where the
+ * sliver merge closed a step narrower than its tolerance, two tangent edges E1, E2 whose own curve
+ * ends P1, P2 lie apart by d = P2 - P1, normal to them. Onshape's round there is two exact rounds,
+ * the second shifted by d. Read on the raw maps (before any fold of classify())
+ */
+struct MergedJoint
+{
+    gp_Pnt ends[2];  // P1 (e1's curve end), P2 (e2's)
+    gp_Vec offset;   // d = P2 - P1
+    gp_Dir along;    // e1's direction away from the vertex
+    TopoDS_Face shared;     // the face both edges lie on, d in it
+    TopoDS_Face walls[2];   // e1's other face, e2's: translates of each other by d
+};
+
+std::optional<MergedJoint> mergedJoint(
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+    const TopTools_IndexedDataMapOfShapeListOfShape& vertexEdges,
+    const TopTools_IndexedDataMapOfShapeListOfShape& vertexFaces,
+    const TopoDS_Vertex& vertex,
+    const TopoDS_Edge& e1,
+    const TopoDS_Edge& e2
+)
+{
+    if (e1.IsNull() || e2.IsNull() || e1.IsSame(e2) || !vertexEdges.Contains(vertex)
+        || !vertexFaces.Contains(vertex) || !edgeFaces.Contains(e1) || !edgeFaces.Contains(e2)) {
+        return std::nullopt;
+    }
+    // Exactly 3 edges and 3 faces at the vertex, seams and degenerate edges left out
+    std::vector<TopoDS_Edge> edges;
+    for (const auto& shape : vertexEdges.FindFromKey(vertex)) {
+        const TopoDS_Edge& edge = TopoDS::Edge(shape);
+        if (BRep_Tool::Degenerated(edge) || !edgeFaces.Contains(edge)) {
+            continue;
+        }
+        const auto& of = edgeFaces.FindFromKey(edge);
+        if (of.Extent() == 1 && BRep_Tool::IsClosed(edge, TopoDS::Face(of.First()))) {
+            continue;
+        }
+        if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Edge& e) { return e.IsSame(edge); })) {
+            edges.push_back(edge);
+        }
+    }
+    if (edges.size() != 3 || vertexFaces.FindFromKey(vertex).Extent() != 3) {
+        return std::nullopt;
+    }
+    TopoDS_Edge third;
+    for (const auto& edge : edges) {
+        if (!edge.IsSame(e1) && !edge.IsSame(e2)) {
+            third = edge;
+        }
+    }
+    if (third.IsNull()) {
+        return std::nullopt;
+    }
+    const double tolerance = BRep_Tool::Tolerance(vertex);
+    MergedJoint joint;
+    double parameters[2] = {0.0, 0.0};
+    gp_Dir aways[2];
+    try {
+        aways[0] = awayFrom(e1, vertex, &parameters[0]);
+        aways[1] = awayFrom(e2, vertex, &parameters[1]);
+    }
+    catch (const Refusal&) {
+        return std::nullopt;
+    }
+    if (aways[0].Dot(aways[1]) >= -1 + angularTolerance) {
+        return std::nullopt;
+    }
+    const TopoDS_Edge* own[2] = {&e1, &e2};
+    for (int k = 0; k < 2; ++k) {
+        BRepAdaptor_Curve curve(*own[k]);
+        joint.ends[k] = curve.Value(parameters[k]);
+        if (GCPnts_AbscissaPoint::Length(curve) <= 2 * tolerance) {
+            return std::nullopt;
+        }
+    }
+    joint.along = aways[0];
+    joint.offset = gp_Vec(joint.ends[0], joint.ends[1]);
+    const double d = joint.offset.Magnitude();
+    if (!(d > linearTolerance && d <= 2 * tolerance)) {
+        return std::nullopt;
+    }
+    const gp_Vec t(joint.along);
+    const gp_Vec atVertex(BRep_Tool::Pnt(vertex).XYZ());
+    if (std::abs(joint.offset.Dot(t)) > linearTolerance
+        || std::abs((atVertex - gp_Vec(joint.ends[0].XYZ())).Dot(t)) > linearTolerance
+        || std::abs((atVertex - gp_Vec(joint.ends[1].XYZ())).Dot(t)) > linearTolerance) {
+        return std::nullopt;
+    }
+    // One face shared by both edges, a plane holding d; the other two planes translates by d
+    const auto& of1 = edgeFaces.FindFromKey(e1);
+    const auto& of2 = edgeFaces.FindFromKey(e2);
+    if (of1.Extent() != 2 || of2.Extent() != 2) {
+        return std::nullopt;
+    }
+    for (const auto& f1 : of1) {
+        for (const auto& f2 : of2) {
+            if (f1.IsSame(f2)) {
+                joint.shared = TopoDS::Face(f1);
+            }
+        }
+    }
+    if (joint.shared.IsNull()) {
+        return std::nullopt;
+    }
+    auto otherOf = [&](const TopTools_ListOfShape& of) {
+        return TopoDS::Face(of.First().IsSame(joint.shared) ? of.Last() : of.First());
+    };
+    joint.walls[0] = otherOf(of1);
+    joint.walls[1] = otherOf(of2);
+    if (joint.walls[0].IsSame(joint.walls[1]) || joint.walls[0].IsSame(joint.shared)
+        || joint.walls[1].IsSame(joint.shared)) {
+        return std::nullopt;
+    }
+    auto planeOf = [](const TopoDS_Face& face) -> std::optional<gp_Pln> {
+        BRepAdaptor_Surface surface(face, Standard_False);
+        if (surface.GetType() != GeomAbs_Plane) {
+            return std::nullopt;
+        }
+        gp_Pln plane = surface.Plane();
+        if (face.Orientation() == TopAbs_REVERSED) {
+            plane.SetAxis(plane.Axis().Reversed());
+        }
+        return plane;
+    };
+    auto shared = planeOf(joint.shared);
+    auto wall1 = planeOf(joint.walls[0]);
+    auto wall2 = planeOf(joint.walls[1]);
+    if (!shared || !wall1 || !wall2
+        || std::abs(joint.offset.Dot(gp_Vec(shared->Axis().Direction()))) > linearTolerance
+        || wall1->Axis().Direction().Dot(wall2->Axis().Direction()) < 1 - angularTolerance) {
+        return std::nullopt;
+    }
+    // wall 2 is wall 1 moved by d: its plane holds P1 + d = P2, and wall 1's holds P1
+    if (wall1->Distance(joint.ends[0]) > linearTolerance + tolerance
+        || std::abs(gp_Vec(wall2->Location(), joint.ends[0].Translated(joint.offset))
+                        .Dot(gp_Vec(wall2->Axis().Direction())))
+            > linearTolerance
+        || std::abs(gp_Vec(wall1->Location(), wall2->Location()).Dot(gp_Vec(wall1->Axis().Direction()))
+                    - joint.offset.Dot(gp_Vec(wall1->Axis().Direction())))
+            > linearTolerance) {
+        return std::nullopt;
+    }
+    // The third edge lies between the two walls
+    if (!edgeFaces.Contains(third)) {
+        return std::nullopt;
+    }
+    const auto& ofThird = edgeFaces.FindFromKey(third);
+    auto has = [&](const TopoDS_Face& face) {
+        return std::any_of(ofThird.begin(), ofThird.end(), [&](const TopoDS_Shape& f) {
+            return f.IsSame(face);
+        });
+    };
+    if (ofThird.Extent() != 2 || !has(joint.walls[0]) || !has(joint.walls[1])) {
+        return std::nullopt;
+    }
+    return joint;
+}
+
 /// Whether two faces through the point are pieces of one surface with the material on the same
 /// side: coplanar planes, or one cylinder. The edge between such faces is a split that a refine
 /// removes and Onshape's bodies never have (ops#640 F1: a wall flush with its base's end)
@@ -3002,6 +3162,9 @@ constexpr double mitreSquareness = 1e-6;
 
 const char* const mitreLoopRefusal
     = "the mitre corners' scope takes only closed loops of a line's and an arc's concave rounds";
+
+/// Request::mergedJointOnly where the selection does not run through merged joints (ops#1082 L1)
+const char* const mergedJointRefusal = "not every selected edge ends at a merged joint";
 
 const char* const mitreFootRefusal
     = "the mitre's foot lies past the end of a round at a concave corner with a circle";
@@ -5751,6 +5914,14 @@ VertexEnd classify(
             end.kind = VertexClass::TangentContinuation;
             end.continuation = other;
             end.trims = {{point, away.Reversed()}};
+            // At a merged joint (ops#1082 L1) the edge's own curve end, not the merged vertex's
+            // point: both tools' planes are then one, d being normal to the edges
+            if (ctx.request.kind == Kind::Fillet && data.convex) {
+                if (auto joint = mergedJoint(ctx.edgeFaces, ctx.vertexEdges, ctx.vertexFaces, vertex,
+                                             data.edge, other)) {
+                    end.trims = {{joint->ends[0], away.Reversed()}};
+                }
+            }
         }
         else if (isSelected) {
             otherSelected.push_back(other);
@@ -16457,6 +16628,382 @@ bool moveWallsOntoCopy(
     return true;
 }
 
+/** The crescent merge at a merged joint (ops#1082 L1, notes/sliver-merge-1082.md sections 21-22
+ * and 23): the two rounds' tools, offset by d, leave on the joint's plane a crescent between the
+ * lower round's arc and the upper round's, of width up to d. Onshape has one tolerant arc there,
+ * shared by both rounds. The crescent face goes, each short edge of it (<= 1.05 d) collapses to a
+ * vertex at its middle, and its arcs on the two cylinders become one arc on the mean circle
+ * (centre between the two, the radius theirs), tolerance its reach x 1.05, shared by both rounds.
+ * Taken only if the result is one valid solid with exactly the counts the reshape implies and
+ * the area the crescent had less; else the shape and its stages stay as they were.
+ *
+ * @param shape The construction's result: replaced where the merge is taken
+ * @param joint The joint (its plane: P1 and the edges' direction)
+ * @param stages Receives the merge's stage where taken
+ * @param arcs Receives the merged arc where taken (exempt from grownEdge, skeptic 22, 4)
+ * @return Whether it was taken
+ */
+bool mergeCrescent(
+    TopoDS_Shape& shape,
+    const MergedJoint& joint,
+    std::vector<Stage>& stages,
+    std::vector<TopoDS_Edge>& arcs
+)
+{
+    constexpr double margin = 1.05;  // as the sliver merge's sliverMargin
+    const double d = joint.offset.Magnitude();
+    const gp_Dir t = joint.along;
+    const gp_Pln plane(joint.ends[0], t);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    auto cylinderOf = [&](const TopoDS_Shape& face) -> std::optional<gp_Cylinder> {
+        BRepAdaptor_Surface surface(TopoDS::Face(face), Standard_False);
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            return std::nullopt;
+        }
+        gp_Cylinder cylinder = surface.Cylinder();
+        if (std::abs(cylinder.Axis().Direction().Dot(t)) < 1 - angularTolerance) {
+            return std::nullopt;
+        }
+        return cylinder;
+    };
+    // The axis's point on the joint's plane
+    auto centreOf = [&](const gp_Cylinder& cylinder) {
+        const gp_Pnt at = cylinder.Location();
+        return at.Translated(gp_Vec(t) * gp_Vec(at, joint.ends[0]).Dot(gp_Vec(t)));
+    };
+    // The crescent: a plane face on the joint's plane, with edges on two cylinders along t whose
+    // axes lie apart by d on that plane, of one radius
+    TopoDS_Face crescent;
+    TopoDS_Face rounds[2];
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surface(face, Standard_False);
+        if (surface.GetType() != GeomAbs_Plane
+            || std::abs(surface.Plane().Axis().Direction().Dot(t)) < 1 - angularTolerance
+            || plane.Distance(surface.Plane().Location()) > linearTolerance) {
+            continue;
+        }
+        std::vector<TopoDS_Face> found;
+        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+            if (!edgeFaces.Contains(e.Current())) {
+                continue;
+            }
+            for (const auto& other : edgeFaces.FindFromKey(e.Current())) {
+                if (!other.IsSame(face) && cylinderOf(other)
+                    && std::none_of(found.begin(), found.end(), [&](const TopoDS_Face& f) {
+                           return f.IsSame(other);
+                       })) {
+                    found.push_back(TopoDS::Face(other));
+                }
+            }
+        }
+        if (found.size() != 2) {
+            continue;
+        }
+        const gp_Cylinder a = *cylinderOf(found[0]);
+        const gp_Cylinder b = *cylinderOf(found[1]);
+        const gp_Vec apart(centreOf(a), centreOf(b));
+        if (std::abs(a.Radius() - b.Radius()) > linearTolerance
+            || std::min((apart - joint.offset).Magnitude(), (apart + joint.offset).Magnitude())
+                > linearTolerance) {
+            continue;
+        }
+        if (!crescent.IsNull()) {
+            FC_LOG("the crescent at a merged joint stays: two candidates");
+            return false;
+        }
+        crescent = face;
+        rounds[0] = found[0];
+        rounds[1] = found[1];
+    }
+    if (crescent.IsNull()) {
+        FC_LOG("the crescent at a merged joint stays: none found");
+        return false;
+    }
+    // Its edges: arcs on either round, and short edges (<= 1.05 d) on other faces
+    std::vector<TopoDS_Edge> onRound[2];
+    std::vector<TopoDS_Edge> shorts;
+    int crescentEdges = 0;
+    for (TopExp_Explorer e(crescent, TopAbs_EDGE); e.More(); e.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(e.Current());
+        ++crescentEdges;
+        int side = -1;
+        for (const auto& other : edgeFaces.FindFromKey(edge)) {
+            for (int k = 0; k < 2; ++k) {
+                if (other.IsSame(rounds[k])) {
+                    side = k;
+                }
+            }
+        }
+        if (side >= 0) {
+            onRound[side].push_back(edge);
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        if (GCPnts_AbscissaPoint::Length(curve) > margin * d) {
+            FC_LOG("the crescent at a merged joint stays: an edge neither on a round nor short");
+            return false;
+        }
+        shorts.push_back(edge);
+    }
+    if (onRound[0].empty() || onRound[1].empty()) {
+        FC_LOG("the crescent at a merged joint stays: no arc on a round");
+        return false;
+    }
+    auto touches = [](const std::vector<TopoDS_Edge>& edges, const TopoDS_Vertex& vertex) {
+        return std::count_if(edges.begin(), edges.end(), [&](const TopoDS_Edge& edge) {
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            return int(first.IsSame(vertex)) + int(last.IsSame(vertex)) > 0;
+        });
+    };
+    // Its vertices: an end where the two rounds' arcs meet stays; a short edge's two collapse to
+    // one at its middle; a vertex between two arcs of one round goes, if nothing else meets there
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(crescent, TopAbs_VERTEX, vertices);
+    std::vector<TopoDS_Vertex> kept;
+    std::vector<TopoDS_Vertex> dropped;
+    for (int i = 1; i <= vertices.Extent(); ++i) {
+        const TopoDS_Vertex& vertex = TopoDS::Vertex(vertices(i));
+        const auto a = touches(onRound[0], vertex);
+        const auto b = touches(onRound[1], vertex);
+        const auto s = touches(shorts, vertex);
+        if (s == 1 && a + b == 1) {
+            continue;  // a short edge's end
+        }
+        if (s == 0 && a == 1 && b == 1) {
+            kept.push_back(vertex);
+            continue;
+        }
+        if (s == 0 && (a == 2 || b == 2) && a + b == 2
+            && vertexEdges.FindFromKey(vertex).Extent() == 2) {
+            dropped.push_back(vertex);
+            continue;
+        }
+        FC_LOG("the crescent at a merged joint stays: a vertex of an unknown kind");
+        return false;
+    }
+    if (kept.size() + shorts.size() != 2) {
+        FC_LOG("the crescent at a merged joint stays: not two ends");
+        return false;
+    }
+    // The ends of the merged arc
+    struct End
+    {
+        TopoDS_Vertex vertex;
+        gp_Pnt point;
+    };
+    std::vector<End> ends;
+    std::vector<std::pair<TopoDS_Vertex, TopoDS_Vertex>> collapsed;  // old, new
+    for (const auto& vertex : kept) {
+        ends.push_back({vertex, BRep_Tool::Pnt(vertex)});
+    }
+    for (const auto& edge : shorts) {
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
+            return false;
+        }
+        const gp_Pnt p = BRep_Tool::Pnt(first);
+        const gp_Pnt q = BRep_Tool::Pnt(last);
+        const gp_Pnt middle((p.XYZ() + q.XYZ()) / 2.0);
+        const double tolerance = margin * p.Distance(q) / 2.0
+            + std::max(BRep_Tool::Tolerance(first), BRep_Tool::Tolerance(last));
+        TopoDS_Vertex merged;
+        BRep_Builder().MakeVertex(merged, middle, tolerance);
+        collapsed.emplace_back(first, merged);
+        collapsed.emplace_back(last, merged);
+        ends.push_back({merged, middle});
+    }
+    // The mean circle on the joint's plane
+    const gp_Cylinder a = *cylinderOf(rounds[0]);
+    const gp_Cylinder b = *cylinderOf(rounds[1]);
+    const gp_Pnt centre((centreOf(a).XYZ() + centreOf(b).XYZ()) / 2.0);
+    const double radius = (a.Radius() + b.Radius()) / 2.0;
+    gp_Dir xAxis(gp_Vec(centre, ends[0].point));
+    if (std::abs(gp_Vec(xAxis).Dot(gp_Vec(t))) > 1 - angularTolerance) {
+        return false;
+    }
+    Handle(Geom_Circle) circle = new Geom_Circle(gp_Ax2(centre, t, xAxis), radius);
+    const gp_Circ circ = circle->Circ();
+    double u0 = ElCLib::Parameter(circ, ends[0].point);
+    double u1 = ElCLib::Parameter(circ, ends[1].point);
+    // The arc that runs through the rounds' arcs: by a point in the middle of one of them
+    BRepAdaptor_Curve probe(onRound[0].front());
+    const gp_Pnt inside = probe.Value((probe.FirstParameter() + probe.LastParameter()) / 2.0);
+    double um = ElCLib::Parameter(circ, inside);
+    auto inRange = [](double from, double to, double u) {
+        to = to < from ? to + 2 * pi : to;
+        u = u < from ? u + 2 * pi : u;
+        return u <= to;
+    };
+    int first = 0;
+    if (!inRange(u0, u1, um)) {
+        std::swap(u0, u1);
+        first = 1;
+    }
+    if (u1 < u0) {
+        u1 += 2 * pi;
+    }
+    BRepBuilderAPI_MakeEdge make(circle, ends[first].vertex, ends[1 - first].vertex, u0, u1);
+    if (!make.IsDone()) {
+        FC_LOG("the crescent at a merged joint stays: the arc could not be made");
+        return false;
+    }
+    TopoDS_Edge arc = make.Edge();
+    BRep_Builder().UpdateEdge(arc, margin * d / 2.0);
+    // The reshape
+    std::map<const TopoDS_TShape*, double> oldTolerances;
+    for (const auto& vertex : kept) {
+        oldTolerances[vertex.TShape().get()] = BRep_Tool::Tolerance(vertex);
+    }
+    auto restore = [&]() {
+        for (const auto& vertex : kept) {
+            const double before = oldTolerances[vertex.TShape().get()];
+            if (BRep_Tool::Tolerance(vertex) != before) {
+                // BRep_Builder raises only; the TShape's tolerance set back directly
+                Handle(BRep_TVertex)::DownCast(vertex.TShape())->Tolerance(before);
+            }
+        }
+    };
+    BRepTools_ReShape reshape;
+    for (const auto& [old, merged] : collapsed) {
+        reshape.Replace(old.Oriented(TopAbs_FORWARD), merged.Oriented(TopAbs_FORWARD));
+    }
+    const gp_Circ along = circle->Circ();
+    for (const auto& side : onRound) {
+        bool isFirst = true;
+        for (const auto& edge : side) {
+            const TopoDS_Edge forward = TopoDS::Edge(edge.Oriented(TopAbs_FORWARD));
+            if (!isFirst) {
+                reshape.Remove(forward);
+                continue;
+            }
+            isFirst = false;
+            // The same way as the old arc: the tangents at its middle
+            BRepAdaptor_Curve old(forward);
+            gp_Pnt p;
+            gp_Vec oldTangent;
+            old.D1((old.FirstParameter() + old.LastParameter()) / 2.0, p, oldTangent);
+            gp_Pnt q;
+            gp_Vec newTangent;
+            circle->D1(ElCLib::Parameter(along, p), q, newTangent);
+            reshape.Replace(forward, oldTangent.Dot(newTangent) >= 0 ? arc : TopoDS::Edge(arc.Reversed()));
+        }
+    }
+    for (const auto& edge : shorts) {
+        reshape.Remove(edge.Oriented(TopAbs_FORWARD));
+    }
+    reshape.Remove(crescent.Oriented(TopAbs_FORWARD));
+    TopoDS_Shape result;
+    try {
+        result = reshape.Apply(shape);
+        TopTools_IndexedDataMapOfShapeListOfShape facesNow;
+        TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, facesNow);
+        const TopTools_ListOfShape* beside = facesNow.Seek(arc);
+        if (!beside || beside->Extent() != 2) {
+            FC_LOG("the crescent at a merged joint stays: the arc is not on two faces");
+            restore();
+            return false;
+        }
+        // Its pcurves on both rounds, and its tolerance its reach
+        double reach = margin * d / 2.0;
+        for (const auto& face : *beside) {
+            ShapeFix_Edge().FixAddPCurve(arc, TopoDS::Face(face), false, margin * d);
+            Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(face));
+            BRepAdaptor_Curve curve(arc);
+            constexpr int samples = 16;
+            for (int i = 0; i <= samples; ++i) {
+                const double u = curve.FirstParameter()
+                    + (curve.LastParameter() - curve.FirstParameter()) * i / samples;
+                GeomAPI_ProjectPointOnSurf projection(curve.Value(u), surface);
+                if (projection.NbPoints() == 0) {
+                    FC_LOG("the crescent at a merged joint stays: the arc does not project");
+                    restore();
+                    return false;
+                }
+                reach = std::max(reach, margin * projection.LowerDistance());
+            }
+        }
+        BRep_Builder().UpdateEdge(arc, reach);
+        BRepLib::SameParameter(arc, reach);
+        reach = std::max(reach, BRep_Tool::Tolerance(arc));
+        TopoDS_Vertex arcEnds[2];
+        TopExp::Vertices(arc, arcEnds[0], arcEnds[1]);
+        for (const auto& vertex : arcEnds) {
+            if (BRep_Tool::Tolerance(vertex) < reach) {
+                BRep_Builder().UpdateVertex(vertex, reach);
+            }
+        }
+        // The checks: one valid solid, the counts the reshape implies, the crescent's area less
+        auto count = [](const TopoDS_Shape& of, TopAbs_ShapeEnum type) {
+            TopTools_IndexedMapOfShape all;
+            TopExp::MapShapes(of, type, all);
+            return all.Extent();
+        };
+        const int shortCount = static_cast<int>(shorts.size());
+        const int droppedCount = static_cast<int>(dropped.size());
+        double arcLength = 0.0;
+        for (const auto& side : onRound) {
+            for (const auto& edge : side) {
+                arcLength = std::max(arcLength, GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)));
+            }
+        }
+        // Each round's area, its closed form: the merged arc's angle x its radius x its length
+        // along t (OCCT's measure of the crescent itself, a sliver with a tolerant edge, is not)
+        double areaOff = 0.0;
+        for (const auto& face : *beside) {
+            auto cylinder = cylinderOf(face);
+            if (!cylinder) {
+                areaOff = std::numeric_limits<double>::infinity();
+                break;
+            }
+            double low = std::numeric_limits<double>::infinity();
+            double high = -low;
+            for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next()) {
+                const double at = gp_Vec(joint.ends[0], BRep_Tool::Pnt(TopoDS::Vertex(v.Current())))
+                                      .Dot(gp_Vec(t));
+                low = std::min(low, at);
+                high = std::max(high, at);
+            }
+            const double expected = (u1 - u0) * cylinder->Radius() * (high - low);
+            areaOff = std::max(areaOff, std::abs(std::abs(areaOf(face)) - expected));
+        }
+        const double areaChange = areaOff;
+        if (countSolids(result) != countSolids(shape) || !BRepCheck_Analyzer(result).IsValid()
+            || count(result, TopAbs_FACE) != count(shape, TopAbs_FACE) - 1
+            || count(result, TopAbs_EDGE) != count(shape, TopAbs_EDGE) - crescentEdges + 1
+            || count(result, TopAbs_VERTEX)
+                != count(shape, TopAbs_VERTEX) - droppedCount - shortCount
+            || !(areaOff <= d * arcLength)) {
+            FC_LOG("the crescent at a merged joint stays: the merged result fails its checks (solids "
+                   << countSolids(result) << " valid " << BRepCheck_Analyzer(result).IsValid() << " F"
+                   << count(shape, TopAbs_FACE) << "->" << count(result, TopAbs_FACE) << " E"
+                   << count(shape, TopAbs_EDGE) << "->" << count(result, TopAbs_EDGE) << " less "
+                   << crescentEdges - 1 << " V" << count(shape, TopAbs_VERTEX) << "->"
+                   << count(result, TopAbs_VERTEX) << " less " << droppedCount + shortCount
+                   << " rounds' area off " << areaChange << " bound "
+                   << d * arcLength << ")");
+            restore();
+            return false;
+        }
+    }
+    catch (const Standard_Failure& e) {
+        FC_LOG("the crescent at a merged joint stays: OCCT: " << e.GetMessageString());
+        restore();
+        return false;
+    }
+    stages.emplace_back(reshape.History(), result);
+    shape = result;
+    arcs.push_back(arc);
+    return true;
+}
+
 TopoDS_Shape constructShape(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -16514,6 +17061,29 @@ TopoDS_Shape constructShape(
         for (double setback : request.setbacks) {
             if (setback != request.size1) {
                 refuse("a corner between chamfer widths that differ");
+            }
+        }
+    }
+    // An edge that meets a selected edge at a merged joint (ops#1082 L1) is rounded too, as
+    // Onshape's two rounds there are; and so on along the chain (the map grows as it is read).
+    // OCCT's contour does not carry on there (its tangency test reads the curve ends, d apart),
+    // so the edges are found at the joints, not in Request::contour
+    if (request.kind == Kind::Fillet) {
+        for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+            const TopoDS_Edge selectedEdge = TopoDS::Edge(ctx.selected(i));
+            TopoDS_Vertex ends[2];
+            TopExp::Vertices(selectedEdge, ends[0], ends[1]);
+            for (const auto& vertex : ends) {
+                if (vertex.IsNull() || !ctx.vertexEdges.Contains(vertex)) {
+                    continue;
+                }
+                for (const auto& other : ctx.vertexEdges.FindFromKey(vertex)) {
+                    if (!ctx.selected.Contains(other)
+                        && mergedJoint(ctx.edgeFaces, ctx.vertexEdges, ctx.vertexFaces, vertex,
+                                       selectedEdge, TopoDS::Edge(other))) {
+                        ctx.selected.Add(other);
+                    }
+                }
             }
         }
     }
@@ -16622,6 +17192,8 @@ TopoDS_Shape constructShape(
     // An end past a low strip (notchEnd, ops#962) or at an opening's outline (outlineEnd,
     // ops#1157) is built below the limit too: OCCT is not done there, and nothing lands on an edge
     bool notchEnds = false;
+    // The merged joints the selection runs through (ops#1082 L1), each with its vertex
+    std::vector<std::pair<TopoDS_Vertex, MergedJoint>> joints;
     for (const auto& edgeData : data) {
         VertexEnd ends[2];
         if (!edgeData.closed) {
@@ -16717,13 +17289,52 @@ TopoDS_Shape constructShape(
                     awayFrom(other->edge, vertices[i], &there);
                     Section mine = sectionAt(ctx, edgeData, here);
                     Section theirs = sectionAt(ctx, *other, there);
-                    double same = mine.ends[0].Distance(theirs.ends[0])
-                        + mine.ends[1].Distance(theirs.ends[1]);
-                    double swapped = mine.ends[0].Distance(theirs.ends[1])
-                        + mine.ends[1].Distance(theirs.ends[0]);
-                    if (other->convex != edgeData.convex
-                        || std::min(same, swapped) > linearTolerance) {
-                        refuse("tangent edges whose sections differ");
+                    std::optional<MergedJoint> joint;
+                    if (request.kind == Kind::Fillet && edgeData.convex && other->convex) {
+                        joint = mergedJoint(ctx.edgeFaces, ctx.vertexEdges, ctx.vertexFaces,
+                                            vertices[i], edgeData.edge, other->edge);
+                    }
+                    if (joint) {
+                        // At a merged joint (ops#1082 L1) the sections differ by d: compared as
+                        // vectors, the ends paired by their faces (the shared face's ends, and
+                        // the two walls' ends, translates by d), each pair apart by d
+                        auto endOn = [](const EdgeData& of, const Section& section,
+                                        const TopoDS_Face& face) -> std::optional<gp_Pnt> {
+                            for (int k = 0; k < 2; ++k) {
+                                if (of.faces[k].IsSame(face)) {
+                                    return section.ends[k];
+                                }
+                            }
+                            return std::nullopt;
+                        };
+                        auto mineShared = endOn(edgeData, mine, joint->shared);
+                        auto theirsShared = endOn(*other, theirs, joint->shared);
+                        auto mineWall = endOn(edgeData, mine, joint->walls[0]);
+                        auto theirsWall = endOn(*other, theirs, joint->walls[1]);
+                        auto apartByD = [&](const std::optional<gp_Pnt>& a,
+                                            const std::optional<gp_Pnt>& b) {
+                            return a && b
+                                && (gp_Vec(*a, *b) - joint->offset).Magnitude() <= linearTolerance;
+                        };
+                        if (!apartByD(mineShared, theirsShared) || !apartByD(mineWall, theirsWall)) {
+                            refuse("tangent edges at a merged joint whose sections differ by more "
+                                   "than the joint's offset");
+                        }
+                        if (std::none_of(joints.begin(), joints.end(), [&](const auto& j) {
+                                return j.first.IsSame(vertices[i]);
+                            })) {
+                            joints.emplace_back(vertices[i], *joint);
+                        }
+                    }
+                    else {
+                        double same = mine.ends[0].Distance(theirs.ends[0])
+                            + mine.ends[1].Distance(theirs.ends[1]);
+                        double swapped = mine.ends[0].Distance(theirs.ends[1])
+                            + mine.ends[1].Distance(theirs.ends[0]);
+                        if (other->convex != edgeData.convex
+                            || std::min(same, swapped) > linearTolerance) {
+                            refuse("tangent edges whose sections differ");
+                        }
                     }
                 }
             }
@@ -17014,9 +17625,24 @@ TopoDS_Shape constructShape(
             }
         }
     }
+    // A fillet through merged joints (ops#1082 L1) is built below the limit too, as Onshape's two
+    // rounds there are, but only where every selected edge ends at one: an unrelated edge of the
+    // selection stays OCCT's below the limit (skeptic 22, 3)
+    const bool throughJoints = !joints.empty()
+        && std::all_of(data.begin(), data.end(), [&](const EdgeData& d) {
+               return std::any_of(joints.begin(), joints.end(), [&](const auto& j) {
+                   TopoDS_Vertex first;
+                   TopoDS_Vertex last;
+                   TopExp::Vertices(d.edge, first, last);
+                   return j.first.IsSame(first) || j.first.IsSame(last);
+               });
+           });
+    if (request.mergedJointOnly && !throughJoints) {
+        refuse(mergedJointRefusal);
+    }
     const bool limitOnly = request.limitOnly && !request.mitreOnly
         && !(!data.empty() && std::all_of(data.begin(), data.end(), preferredRound)) && !notchEnds
-        && !endInMaterial && !ctx.ranOnPast;
+        && !endInMaterial && !ctx.ranOnPast && !throughJoints;
     std::vector<SurfaceWall> surfaceWalls;
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> overlapPairs;
     for (const auto& corner : overlapCorners) {
@@ -18948,6 +19574,14 @@ TopoDS_Shape constructShape(
     // (ops#900). Made on a copy (OwnSeams) and taken only if the result stays one valid solid of
     // the same volume and area with fewer faces, and passes the checks below; else the result
     // and its stages stay as they were
+    // The crescent at each merged joint (ops#1082 L1): one tolerant arc shared by both rounds, as
+    // Onshape's (mergeCrescent). Where it is not taken the crescent stays, and the check for faces
+    // of zero width refuses: OCCT's result stands as today
+    std::vector<TopoDS_Edge> jointArcs;
+    for (const auto& [vertex, joint] : joints) {
+        mergeCrescent(shape, joint, stages, jointArcs);
+    }
+    const size_t jointArcStages = stages.size();
     const TopoDS_Shape unmerged = shape;
     const size_t unmergedStages = stages.size();
     bool merged = false;
@@ -19070,7 +19704,14 @@ TopoDS_Shape constructShape(
                 bindImages(toolStage[i], face, tolerance);
             }
         }
-        if (TopoDS_Edge grown = grownEdge(shape, base.getShape(), faceTolerances, &copiedBase);
+        // The merged arcs at joints are tolerant by design (skeptic 22, 4)
+        TopTools_IndexedMapOfShape notGrown = copiedBase;
+        for (const auto& arc : jointArcs) {
+            for (const auto& image : imagesThrough(stages, jointArcStages, arc)) {
+                notGrown.Add(image);
+            }
+        }
+        if (TopoDS_Edge grown = grownEdge(shape, base.getShape(), faceTolerances, &notGrown);
             !grown.IsNull()) {
             refuse("an edge's tolerance grew to " + describe(BRep_Tool::Tolerance(grown))
                    + ": a face was merged away");
@@ -24933,10 +25574,10 @@ Handle(BRepTools_History) runOnExactArcs(
             double u1 = ElCLib::Parameter(circle, p1);
             double turn = ElCLib::Parameter(circle, p2) - u1;
             while (turn > M_PI) {
-                turn -= 2 * M_PI;
+                turn -= 2 * pi;
             }
             while (turn <= -M_PI) {
-                turn += 2 * M_PI;
+                turn += 2 * pi;
             }
             if (turn < 0) {
                 arc = Handle(Geom_Circle)::DownCast(arc->Reversed());
@@ -27474,7 +28115,56 @@ bool constructSolid(
     out.merged = MergedNames();
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that
     // refuses, or fails a check of its result, goes to the construction by Booleans below. The
-    // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone
+    // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone, as does a
+    // fillet through merged joints (Request::mergedJointOnly, ops#1082 L1: constructShape refuses
+    // where the selection does not run through them)
+    if (request.mergedJointOnly && !request.mitreOnly) {
+        try {
+            auto mapper = std::make_shared<ShapeMapper>();
+            int corners = 0;
+            bool rolledOn = false;
+            TopoDS_Shape shape = constructShape(base, edges, request, *mapper, corners, rolledOn);
+            // The selection with the contour's edges added at the joints
+            TopTools_IndexedMapOfShape rounded;
+            TopTools_IndexedMapOfShape inBase;
+            TopExp::MapShapes(base, TopAbs_EDGE, inBase);
+            for (const auto& edge : edges) {
+                rounded.Add(edge);
+            }
+            for (const auto& edge : request.contour) {
+                if (inBase.Contains(edge)) {
+                    rounded.Add(edge);
+                }
+            }
+            out.shape = shape;
+            out.mapper = mapper;
+            out.edges = rounded.Extent();
+            out.corners = corners;
+            out.rolledOn = rolledOn;
+            return true;
+        }
+        catch (const Refusal& refusal) {
+            if (reason) {
+                *reason = refusal.reason;
+            }
+        }
+        catch (const Standard_Failure& e) {
+            if (reason) {
+                *reason = std::string("OCCT: ") + e.GetMessageString();
+            }
+        }
+        catch (const Base::Exception& e) {
+            if (reason) {
+                *reason = e.what();
+            }
+        }
+        catch (const std::exception& e) {
+            if (reason) {
+                *reason = e.what();
+            }
+        }
+        return false;
+    }
     if (request.mitreOnly) {
         try {
             auto mapper = std::make_shared<ShapeMapper>();
@@ -29031,6 +29721,43 @@ void finish(TopoShape& result, const Construction& construction, const TopoShape
         construction.rolledOn,
         construction.ranThrough
     );
+}
+
+bool hasMergedJoint(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges)
+{
+    if (base.IsNull() || edges.empty()) {
+        return false;
+    }
+    try {
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+        TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
+        TopExp::MapShapesAndUniqueAncestors(base, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        TopExp::MapShapesAndUniqueAncestors(base, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+        TopExp::MapShapesAndUniqueAncestors(base, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
+        for (const auto& shape : edges) {
+            if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE) {
+                continue;
+            }
+            const TopoDS_Edge& edge = TopoDS::Edge(shape);
+            TopoDS_Vertex ends[2];
+            TopExp::Vertices(edge, ends[0], ends[1]);
+            for (const auto& vertex : ends) {
+                if (vertex.IsNull() || !vertexEdges.Contains(vertex)) {
+                    continue;
+                }
+                for (const auto& other : vertexEdges.FindFromKey(vertex)) {
+                    if (mergedJoint(edgeFaces, vertexEdges, vertexFaces, vertex, edge, TopoDS::Edge(other))) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    return false;
 }
 
 bool build(
