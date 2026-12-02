@@ -414,7 +414,8 @@ NCollection_List<IntSurf_PntOn2S> startPoints(
  * The wrapper has the cylinder's own u, and its v in units of the radius (wrapperOf), so the
  * pcurves found, their v multiplied by the radius, are pcurves on the original face:
  * the faces, edges and history the Boolean builds from them stay on the cylinders. Parallel axes
- * never failed and stay on OCCT's path, as do near-equal radii with meeting axes (isWrapPair).
+ * never failed and stay on OCCT's path, as do near-equal radii with meeting axes and pairs near
+ * external tangency (isWrapPair).
  * The backstop checks each curve set's tolerances (wrapCheckBound): a pair the wrapper fails on,
  * finds nothing in where OCCT found curves, or whose curves fail the check keeps OCCT's curves
  * with a console warning when those pass the same check; when they don't either, the Boolean
@@ -480,6 +481,15 @@ constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
 /// FREECAD_CH_WRAP_EQUAL_DR and FREECAD_CH_WRAP_EQUAL_GAP override them (tests and sweeps only)
 constexpr double WrapEqualDr = 1e-3;
 constexpr double WrapEqualGap = 1e-3;
+/// Pairs near external tangency stay on OCCT's path too (isWrapPair): |g - (r1 + r2)| at most this
+/// fraction of the smaller radius, g the axis gap. There the common region is a sliver of depth
+/// r1 + r2 - g, and the wrapper's B-spline curves, well inside the backstop's bound, moved its volume
+/// by 1e-4 to 5e-2 where OCCT's exact quadric path was right (ops#1082 V1 r3 review; c884).
+/// Measured (r 0.75-2000, radii 1:1 to 1:13, 1-25 deg, depth 1e-3 to 0.3 of the smaller radius):
+/// the wrapper went wrong up to a depth of 0.02 r and was right from 0.03 r; OCCT was right there
+/// but for two rows near 1 deg (to 5.9e-4). Internal tangency stays wrapped (OCCT lost 6e-3 there).
+/// FREECAD_CH_WRAP_TANGENT overrides it (tests and sweeps only; 0 switches the gate off)
+constexpr double WrapTangentDepth = 0.05;
 /// The backstop (CrossingFiller::wrapCylinders): a curve set passes when each curve's tolerance is
 /// at most WrapCheckRel x the smaller radius, and at least WrapCheckFloor. Measured (ops#1082 V1
 /// PR): wrong sets carried 6.4e-3 r (OCCT, near-parallel axes) to 0.56 r (OCCT's small-tilt miss),
@@ -510,9 +520,10 @@ bool inWrapBand(const gp_Dir& a, const gp_Dir& b)
 }
 
 /// Whether two cylinders (locations applied) are a pair the wrapper takes: axes in the band, and
-/// not of near-equal radius with meeting axes (WrapEqualDr, WrapEqualGap). Exactly equal and
-/// meeting, OCCT intersects them in two ellipses (a mitred or crossing pipe); near-equal, the
-/// wrapper's walk goes wrong near the saddle where OCCT is right (ops#1082 V1)
+/// not of near-equal radius with meeting axes (WrapEqualDr, WrapEqualGap), and not near external
+/// tangency (WrapTangentDepth). Exactly equal and meeting, OCCT intersects them in two ellipses (a
+/// mitred or crossing pipe); near-equal, the wrapper's walk goes wrong near the saddle where OCCT is
+/// right; near external tangency, the wrapper's curves misplace the thin sliver (ops#1082 V1)
 bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_CylindricalSurface)& c2)
 {
     const gp_Ax1& a1 = c1->Axis();
@@ -520,21 +531,28 @@ bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_Cyl
     if (!inWrapBand(a1.Direction(), a2.Direction())) {
         return false;
     }
-    const double larger = std::max(c1->Radius(), c2->Radius());
+    const double r1 = c1->Radius();
+    const double r2 = c2->Radius();
+    const gp_Vec normal = gp_Vec(a1.Direction()).Crossed(gp_Vec(a2.Direction()));
+    const double axisGap = std::fabs(gp_Vec(a1.Location(), a2.Location()).Dot(normal))
+        / normal.Magnitude();
+    const double tangent = envNumber("FREECAD_CH_WRAP_TANGENT", WrapTangentDepth)
+        * std::min(r1, r2);
+    if (tangent > 0.0 && std::fabs(axisGap - (r1 + r2)) <= tangent) {
+        return false;
+    }
+    const double larger = std::max(r1, r2);
     const double dr = std::max(
         Precision::Confusion(),
         envNumber("FREECAD_CH_WRAP_EQUAL_DR", WrapEqualDr) * larger
     );
-    if (std::fabs(c1->Radius() - c2->Radius()) > dr) {
+    if (std::fabs(r1 - r2) > dr) {
         return true;
     }
     const double gap = std::max(
         Precision::Confusion(),
         envNumber("FREECAD_CH_WRAP_EQUAL_GAP", WrapEqualGap) * larger
     );
-    const gp_Vec normal = gp_Vec(a1.Direction()).Crossed(gp_Vec(a2.Direction()));
-    const double axisGap = std::fabs(gp_Vec(a1.Location(), a2.Location()).Dot(normal))
-        / normal.Magnitude();
     return axisGap > gap;
 }
 

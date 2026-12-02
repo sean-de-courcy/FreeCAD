@@ -466,6 +466,29 @@ class CylinderWrapTest(unittest.TestCase):
                 self.assertTrue(result.isValid())
                 self.assertCrossingVolume(result, common)
 
+    def testNearTangentOutsidePipes(self):
+        """Pipes nearly touching outside (axis gap r1 + r2 - d) take OCCT's path when the depth d is
+        at most WrapTangentDepth (0.05) of the smaller radius: there the common is a sliver, and the
+        wrapper's curves moved its volume by 1e-4 to 5e-2 where OCCT was right (r3 review); deeper
+        they are wrapped"""
+        for r1, r2, theta, f, wrapped in (
+            (30.0, 30.0, 3.0, 1e-3, False),
+            (300.0, 300.0, 25.0, 1e-3, False),
+            (30.0, 30.0, 12.0, 0.05, False),
+            (300.0, 300.0, 3.0, 0.1, True),
+            (300.0, 100.0, 3.0, 0.1, True),
+        ):
+            g = r1 + r2 - f * min(r1, r2)
+            a, b = crossingPipes(r1, r2, g, theta)
+            common = crossingCommon(r1, r2, g, theta)
+            with self.subTest(r1=r1, r2=r2, theta=theta, f=f):
+                with Counts() as counts:
+                    result = a.common(b)
+                self.assertEqual(counts.pairs, 1 if wrapped else 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertTrue(result.isValid())
+                self.assertCrossingVolume(result, common)
+
     def testNearTangentPipes(self):
         """Radii 100 and 101, axes 0.99 apart at 1 deg (nearly tangent inside): OCCT lost 6e-3 of
         the common; the wrapper is right"""
