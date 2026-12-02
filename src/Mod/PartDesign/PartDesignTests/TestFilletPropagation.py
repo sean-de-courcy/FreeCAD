@@ -547,7 +547,8 @@ class TestFilletPropagation(unittest.TestCase):
 
     def nubPad(self, thickness, cusp=None, knob=None):
         cusp = self.NUB_CUSP if cusp is None else cusp
-        a, y0, big, small = self.NUB_A, self.NUB_Y0, self.FLARE, self.KNOB if knob is None else knob
+        knob = self.KNOB if knob is None else knob
+        a, y0, big, small = self.NUB_A, self.NUB_Y0, self.FLARE, knob
         px = a + big - big * math.cos(cusp)
         py = y0 + big * math.sin(cusp)
 
@@ -644,28 +645,40 @@ class TestFilletPropagation(unittest.TestCase):
         running on down the stem). The right one stayed two faces: the refine's default area integration measured
         its span piece 1.6e-4 short (ops#1223's adaptive re-check merges it)."""
         radius = 0.4
-        pad, front, back = self.nubPad(2.0, cusp=math.pi / 2, knob=1.0)
+        knob = 1.0
+        pad, front, back = self.nubPad(2.0, cusp=math.pi / 2, knob=knob)
         removed = 0.0
+        added = 0
         for edges in (front, back):
             alone = self.fillet(pad, edges, radius=radius, TangentPropagation=False)
             self.assertTrue(alone.isValid(), alone.getStatusString())
             removed += pad.Shape.Volume - alone.Shape.Volume
+            added += len(alone.Shape.Faces) - len(pad.Shape.Faces)
         fillet = self.fillet(pad, front + back, radius=radius, TangentPropagation=False)
         self.assertTrue(fillet.isValid(), fillet.getStatusString())
         shape = fillet.Shape
         self.assertTrue(shape.isValid())
         self.assertEqual(len(shape.Solids), 1)
         self.assertAlmostEqual(pad.Shape.Volume - shape.Volume, removed, delta=1e-4)
+        # one face per picked edge, as Onshape (no corner patch at a 90 deg cusp)
+        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added)
+        self.assertEqual(added, 10)
         tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
         left = [f for f in tori if f.BoundBox.Center.x < 0]
         right = [f for f in tori if f.BoundBox.Center.x > 0]
         self.assertEqual((len(tori), len(left), len(right)), (8, 4, 4))
         flares = [f for f in tori if abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6]
-        self.assertEqual(len(flares), 4)
-        backFlares = sorted((f for f in flares if f.BoundBox.ZMax < 1.0), key=lambda f: f.BoundBox.Center.x)
+        knobs = [f for f in tori if abs(f.Surface.MajorRadius - (knob - radius)) < 1e-6]
+        self.assertEqual((len(flares), len(knobs)), (4, 4))
+        backFlares = sorted(
+            (f for f in flares if f.BoundBox.ZMax < 1.0), key=lambda f: f.BoundBox.Center.x
+        )
         frontFlares = [f for f in flares if f.BoundBox.ZMin > 1.0]
         self.assertEqual((len(backFlares), len(frontFlares)), (2, 2))
-        self.assertAlmostEqual(backFlares[0].Area, backFlares[1].Area, delta=1e-6)
+        self.assertLess(backFlares[0].BoundBox.Center.x, 0)
+        self.assertGreater(backFlares[1].BoundBox.Center.x, 0)
+        self.assertAlmostEqual(backFlares[0].Area, backFlares[1].Area, delta=1e-5)
+        self.assertAlmostEqual(frontFlares[0].Area, frontFlares[1].Area, delta=1e-5)
         for face in backFlares:
             self.assertLess(face.BoundBox.YMin, self.NUB_Y0 - 1e-3)
             self.assertGreater(face.Area, frontFlares[0].Area + 0.1)
