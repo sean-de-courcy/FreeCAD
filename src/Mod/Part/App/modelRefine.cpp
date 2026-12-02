@@ -1797,7 +1797,13 @@ void pinchOnTheSeam(const TopoDS_Face& face, const TopoDS_Vertex& pinch)
             continue;
         }
         const TopoDS_Vertex& atPinch = start.IsSame(pinch) ? start : end;
-        const double at = BRep_Tool::Parameter(atPinch, edge, face);
+        double at = 0.0;
+        try {
+            at = BRep_Tool::Parameter(atPinch, edge, face);
+        }
+        catch (Standard_Failure&) {
+            continue;  // no parameter of the vertex on the edge: left as it is
+        }
         const gp_Pnt2d point = old2d->Value(at);
         const double shift = turn * std::round(point.X() / turn) - point.X();
         if (shift == 0.0 || std::fabs(shift) > 1e-6) {
@@ -3756,7 +3762,9 @@ bool FaceUniter::processOnce()
             }
         }
     }
-    if (!facesToSew.empty() || !inPlace.empty()) {
+    // where the sewing or the fuse fails with joined loops among the merged faces, those are
+    // refused and process() unites the shell again without them (below the block)
+    if (!facesToSew.empty() || !inPlace.empty()) try {
         modifiedSignal = true;
         // every face of the shell is a merged one: the shell's sense is checked below
         bool emptyShell = true;
@@ -3863,7 +3871,10 @@ bool FaceUniter::processOnce()
                 workShell = TopoDS::Shell(sewed);
             }
             catch (Standard_Failure&) {
-                return false;
+                if (joinedGroups.empty()) {
+                    return false;
+                }
+                throw;
             }
             // The merged faces' edges cover their gaps on every face again (coverEdgeGap)
             TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
@@ -4120,6 +4131,17 @@ bool FaceUniter::processOnce()
             }
         }
 #endif
+    }
+    catch (Standard_Failure&) {
+        // ops#1297: the joined loops' conic edges are fused (fusableOnJoinedLoops()), which the
+        // rest of the shell never is; on an input already invalid (TestUpToStrayFaces' tee cut by
+        // the tool from primitives) that pass failed where integration's refines
+        if (joinedGroups.empty()) {
+            throw;
+        }
+        for (const auto& joinedGroup : joinedGroups) {
+            refusedFaces.insert(refusedFaces.end(), joinedGroup.first.begin(), joinedGroup.first.end());
+        }
     }
     return true;
 }
