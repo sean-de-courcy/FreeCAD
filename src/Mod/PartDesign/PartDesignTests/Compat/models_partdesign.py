@@ -977,8 +977,10 @@ def RoundUnderLeaningWall(make):
         and e.BoundBox.YMin > -25
         and e.BoundBox.YMax < 35
     ]
-    if len(foot) != 5:
-        raise AssertionError(f"the boss's foot has {len(foot)} edges, expected five")
+    # The stadium's two lines and two arcs. Before ops#1223 E2 the fuse split the wall over the
+    # arc about (20, 0) where its range crosses the ellipse's origin, and the foot had five
+    if len(foot) != 4:
+        raise AssertionError(f"the boss's foot has {len(foot)} edges, expected four")
     fillet = body.newObject("PartDesign::Fillet", "FootRound")
     fillet.Base = (boss, foot)
     fillet.Radius = radius

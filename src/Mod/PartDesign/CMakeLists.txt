@@ -1217,6 +1217,7 @@ set(PartDesign_CompatGen5
     PartDesignTests/Compat/gen5/RoundOnSpline.FCStd
     PartDesignTests/Compat/gen5/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen5/RoundOnSpline.oracle.json
+    PartDesignTests/Compat/gen5/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5/RoundUnderLeaningWall.FCStd
     PartDesignTests/Compat/gen5/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5/RoundUnderLeaningWall.oracle.json
@@ -1325,6 +1326,7 @@ set(PartDesign_CompatGen5Macos
     PartDesignTests/Compat/gen5-macos/RoundOnSpline.FCStd
     PartDesignTests/Compat/gen5-macos/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen5-macos/RoundOnSpline.oracle.json
+    PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.FCStd
     PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.oracle.json
@@ -1446,6 +1448,7 @@ set(PartDesign_CompatGen6
     PartDesignTests/Compat/gen6/RoundOnSpline.FCStd
     PartDesignTests/Compat/gen6/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen6/RoundOnSpline.oracle.json
+    PartDesignTests/Compat/gen6/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6/RoundUnderLeaningWall.FCStd
     PartDesignTests/Compat/gen6/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6/RoundUnderLeaningWall.oracle.json
@@ -1569,6 +1572,7 @@ set(PartDesign_CompatGen6Macos
     PartDesignTests/Compat/gen6-macos/RoundOnSpline.FCStd
     PartDesignTests/Compat/gen6-macos/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen6-macos/RoundOnSpline.oracle.json
+    PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.FCStd
     PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.oracle.json
