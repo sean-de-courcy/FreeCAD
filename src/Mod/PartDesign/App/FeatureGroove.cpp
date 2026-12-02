@@ -93,7 +93,8 @@ TopoShape Groove::makeShape(const TopoShape& base, const TopoShape& revolve) con
         FuzzyTolerance.getValue(),
         Part::ElementMapPolicy::Propagate,
         booleanInputCheck(),
-        &booleanInputsValid
+        &booleanInputsValid,
+        Part::BooleanSliverMerge::Feature
     );
 }
 

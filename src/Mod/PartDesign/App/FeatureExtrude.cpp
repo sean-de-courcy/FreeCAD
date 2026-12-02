@@ -3954,7 +3954,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     FuzzyTolerance.getValue(),
                     Part::ElementMapPolicy::Propagate,
                     booleanInputCheck(),
-                    &booleanInputsValid
+                    &booleanInputsValid,
+                    Part::BooleanSliverMerge::Feature
                 );
             }
             catch (Standard_Failure&) {
@@ -3992,7 +3993,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                             FuzzyTolerance.getValue(),
                             Part::ElementMapPolicy::Propagate,
                             booleanInputCheck(),
-                            &valid
+                            &valid,
+                            Part::BooleanSliverMerge::Feature
                         );
                         return again;
                     },
@@ -4047,7 +4049,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                 FuzzyTolerance.getValue(),
                                 Part::ElementMapPolicy::Propagate,
                                 booleanInputCheck(),
-                                &valid
+                                &valid,
+                                Part::BooleanSliverMerge::Feature
                             );
                             const char* refused = "the switch";
                             if (!ladder.refuse

@@ -82,6 +82,16 @@ enum class BooleanInputCheck
     Tools
 };
 
+/// Whether a Boolean merges away its tolerant slivers (FreeCAD-CH, ops#1082): only a feature's own
+/// Boolean with its body asks, and then only with mergeTolerantSliversEnabled() (TopoShapeRepair.h)
+enum class BooleanSliverMerge
+{
+    /// Never: a Boolean inside a construction, a Part workbench Boolean, a section
+    Off,
+    /// A feature's own Fuse or Cut with its body
+    Feature
+};
+
 /* A special sub-class to indicate null shapes
  */
 // NOLINTNEXTLINE cppcoreguidelines-special-member-functions
@@ -2304,7 +2314,8 @@ public:
         double tol = -1.0,
         ElementMapPolicy elementMapPolicy = ElementMapPolicy::Propagate,
         BooleanInputCheck inputCheck = BooleanInputCheck::All,
-        bool* inputsValid = nullptr
+        bool* inputsValid = nullptr,
+        BooleanSliverMerge sliverMerge = BooleanSliverMerge::Off
     );
     /** Generalized shape making with mapped element name from shape history
      *
