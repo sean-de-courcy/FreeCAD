@@ -93,6 +93,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestNamingSolver.py
     PartDesignTests/TestNameGrowth.py
     PartDesignTests/TestRefineWholeNames.py
+    PartDesignTests/TestPrismStraightSplines.py
     PartDesignTests/TestNamingRewrite.py
     PartDesignTests/TestMaplessNames.py
     PartDesignTests/TestBetaMapless.py
