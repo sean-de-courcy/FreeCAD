@@ -1,0 +1,21 @@
+{
+"entries": {
+"RBlendConeMovedFarther|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendConeMovedFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendConeMovedNear|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendMirroredFilletFarBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendMirroredFilletFarPlainBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendMirroredFilletFarPlain|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendMirroredFilletFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineOffAndRadiusFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineOnAndRadiusFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStandingSwitch600Back|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStandingSwitch600|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStandingSwitchSmall|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStudioStaysFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStudioSwitchFarBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendStudioSwitchFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendTwoLoopsFarBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"},
+"RBlendTwoLoopsFar|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr615-r4", "issue": "ops#1223", "tier": "F"}
+}
+}

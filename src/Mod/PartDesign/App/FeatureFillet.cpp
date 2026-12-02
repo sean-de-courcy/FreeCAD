@@ -348,14 +348,20 @@ void nameJoinedBlends(
         if (!made || pieces.size() < 2) {
             continue;
         }
-        // The pieces' names sorted by value (I-N1): a list of names is a set
-        std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) {
-            return a.first.toString() < b.first.toString();
+        // The pieces' names in full and sorted by value (I-N1): a list of names is a set, and an
+        // interned map (InternNames) gives them as references, whose order and text aren't the
+        // names' (the V2si oracle, Tier F)
+        std::vector<std::pair<std::string, Data::ElementIDRefs>> plain;
+        for (const auto& [name, ids] : names) {
+            plain.emplace_back(Data::NameTable::instance().toPlain(name.toString()), ids);
+        }
+        std::sort(plain.begin(), plain.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
         });
         Data::ElementIDRefs sids;
         Data::DecodedMappedSection section;
-        for (const auto& [name, ids] : names) {
-            section.linkedNames.push_back(name.toString());
+        for (const auto& [name, ids] : plain) {
+            section.linkedNames.push_back(name);
             sids += ids;
         }
         section.iterationTag = std::to_string(refined.Tag);
