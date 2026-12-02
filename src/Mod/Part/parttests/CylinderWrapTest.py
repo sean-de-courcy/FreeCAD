@@ -12,6 +12,7 @@ uses no OCCT (notes/gasket-volume-class-v.md sections 7.4 and 7.8).
 """
 
 import math
+import os
 import unittest
 
 import numpy as np
@@ -35,9 +36,9 @@ def frame(phi, tilt_deg, lean):
     return radial, axis / np.linalg.norm(axis)
 
 
-def outsideVolume(rd, dist, h, tiltDeg, lean, nr=200, nt=400):
+def outsideVolume(rd, dist, h, tiltDeg, lean, nr=200, nt=400, R=R):
     """The volume of the disc (radius rd, height h, centred dist from the y axis) outside the
-    solid cylinder r R about y: over the disc's base, the length of each segment along the disc's
+    solid cylinder of radius R about y: over the disc's base, the length of each segment along the disc's
     axis with x^2 + z^2 > R^2, solved as a quadratic. Gauss-Legendre in the radius, midpoints in
     the angle"""
     radial, n = frame(0.0, tiltDeg, lean)
@@ -81,8 +82,31 @@ def volume(shape):
     return shape.toNurbs().Volume
 
 
-def tube():
-    return Part.makeCylinder(R, LENGTH, App.Vector(0, -LENGTH / 2, 0), App.Vector(0, 1, 0))
+def tube(radius=R):
+    return Part.makeCylinder(radius, LENGTH, App.Vector(0, -LENGTH / 2, 0), App.Vector(0, 1, 0))
+
+
+def wrapCounts():
+    """(pairs intersected through the wrapper, of those left with OCCT's curves), since the start"""
+    return Part.__cylinderWrapCounts__()
+
+
+class Counts:
+    """The wrapper's counts over a with block"""
+
+    def __enter__(self):
+        self.start = wrapCounts()
+        return self
+
+    def __exit__(self, *args):
+        end = wrapCounts()
+        self.pairs = end[0] - self.start[0]
+        self.failed = end[1] - self.start[1]
+        return False
+
+
+def edgeKinds(shape):
+    return sorted(e.Curve.__class__.__name__ for e in shape.Edges)
 
 
 class CylinderWrapTest(unittest.TestCase):
@@ -103,13 +127,20 @@ class CylinderWrapTest(unittest.TestCase):
                 disc = discAt(rd, dist, h, tilt, lean, phi)
                 for op in ops:
                     with self.subTest(rd=rd, h=h, lean=lean, tilt=tilt, k=k, op=op):
-                        if op == "fuse":
-                            result = big.fuse(disc)
-                            self.assertEqual(len(result.Solids), 1)
-                        elif op == "cut":
-                            result = disc.cut(big)
+                        with Counts() as counts:
+                            if op == "fuse":
+                                result = big.fuse(disc)
+                                self.assertEqual(len(result.Solids), 1)
+                            elif op == "cut":
+                                result = disc.cut(big)
+                            else:
+                                result = disc.common(big)
+                        # no pair in the band fell back to OCCT's curves
+                        self.assertEqual(counts.failed, 0)
+                        if 0 < tilt <= 30:
+                            self.assertGreater(counts.pairs, 0)
                         else:
-                            result = disc.common(big)
+                            self.assertEqual(counts.pairs, 0)
                         self.assertTrue(result.isValid())
                         # gross misses were 0.25-1.2 of the disc; the quadrature and the
                         # readout agree to about 5e-5 of it
@@ -130,6 +161,169 @@ class CylinderWrapTest(unittest.TestCase):
     def testParallelAndCrossingAxes(self):
         """Outside the band (parallel axes, 45 and 90 deg): OCCT's own path, right before too"""
         self.checkRow(0.75, 10.3, 0.2, "r", (0.0, 45.0, 90.0), ops=("common",), positions=4)
+
+    def testBandEdge(self):
+        """30 deg is the band's edge: 29.9 deg is in it, 30.1 deg isn't (checkRow reads the counts);
+        right either way"""
+        self.checkRow(0.75, 10.3, 0.2, "r", (29.9, 30.1), ops=("common",), positions=2)
+
+    def testAxesParallelUpToRounding(self):
+        """1e-10 rad apart: parallel for the band, OCCT's own path"""
+        big = tube()
+        a = 1e-10
+        disc = Part.makeCylinder(
+            0.75, 0.2, App.Vector(10.3, -0.1, 0), App.Vector(math.sin(a), math.cos(a), 0)
+        )
+        with Counts() as counts:
+            result = disc.common(big)
+        self.assertEqual(counts.pairs, 0)
+        self.assertAlmostEqual(
+            volume(result),
+            math.pi * 0.75**2 * 0.2 - outsideVolume(0.75, 10.3, 0.2, 0.0, "r"),
+            delta=1e-3 * math.pi * 0.75**2 * 0.2,
+        )
+
+    def testOperandOrders(self):
+        """Fuse and Common in both orders, Cut both ways"""
+        rd, dist, h, tilt = 0.75, 10.3, 0.2, 2.0
+        big = tube()
+        vt = volume(big)
+        vd = math.pi * rd * rd * h
+        vout = outsideVolume(rd, dist, h, tilt, "r")
+        for k in range(4):
+            phi = 2 * math.pi * (k + 0.25) / 4
+            disc = discAt(rd, dist, h, tilt, "r", phi)
+            for name, result, expected in (
+                ("disc+big", disc.fuse(big), vt + vout),
+                ("big&disc", big.common(disc), vd - vout),
+                ("big-disc", big.cut(disc), vt - (vd - vout)),
+                ("disc-big", disc.cut(big), vout),
+            ):
+                with self.subTest(k=k, op=name):
+                    self.assertTrue(result.isValid())
+                    self.assertAlmostEqual(volume(result), expected, delta=1e-3 * vd)
+
+    def testMirroredDiscAndFarFromOrigin(self):
+        """A mirrored disc (a left-handed cylinder) and the whole model 5e4 from the origin (past
+        1e5, where OCCT moves face pairs to the origin, OCCT's path and the wrapper both go wrong:
+        ops#1270)"""
+        rd, dist, h, tilt = 0.75, 10.3, 0.2, 2.0
+        vd = math.pi * rd * rd * h
+        vout = outsideVolume(rd, dist, h, tilt, "r")
+        for k in range(4):
+            phi = 2 * math.pi * (k + 0.25) / 4
+            # mirrored in the plane through the y axis at phi: the same disc, left-handed
+            normal = App.Vector(-math.sin(phi), 0, math.cos(phi))
+            disc = discAt(rd, dist, h, tilt, "r", phi).mirror(App.Vector(), normal)
+            with self.subTest(k=k, case="mirrored"):
+                with Counts() as counts:
+                    result = disc.common(tube())
+                self.assertGreater(counts.pairs, 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertAlmostEqual(volume(result), vd - vout, delta=1e-3 * vd)
+            far = App.Vector(5e4, 0, 0)
+            disc = discAt(rd, dist, h, tilt, "r", phi).translated(far)
+            with self.subTest(k=k, case="far"):
+                with Counts() as counts:
+                    result = disc.common(tube().translated(far))
+                self.assertGreater(counts.pairs, 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertAlmostEqual(volume(result), vd - vout, delta=1e-3 * vd)
+
+    def testTessellatedFirst(self):
+        """The gate reads exact boxes: the same Boolean with or without a tessellation"""
+        rd, dist, h, tilt = 0.75, 10.3, 0.2, 2.0
+        vd = math.pi * rd * rd * h
+        vout = outsideVolume(rd, dist, h, tilt, "r")
+        phi = 2 * math.pi * 0.25 / 8
+        for tessellate in (False, True):
+            big = tube()
+            disc = discAt(rd, dist, h, tilt, "r", phi)
+            if tessellate:
+                big.tessellate(1.0)
+                disc.tessellate(1.0)
+            with self.subTest(tessellate=tessellate):
+                with Counts() as counts:
+                    result = disc.common(big)
+                self.assertGreater(counts.pairs, 0)
+                self.assertAlmostEqual(volume(result), vd - vout, delta=1e-3 * vd)
+
+    def testHollowTubes(self):
+        """A ring (rd 0.75, hole 0.3) through both walls of a hollow tube (r 10, inner 9.3): by
+        linearity, the ring's volume inside the wall is out(9.3) - out(10) of the disc less the
+        hole's"""
+        dist, h, tilt = 9.6, 0.2, 3.0
+        wall = tube().cut(tube(9.3))
+
+        def inWall(rd):
+            return outsideVolume(rd, dist, h, tilt, "r", R=9.3) - outsideVolume(
+                rd, dist, h, tilt, "r"
+            )
+
+        expected = inWall(0.75) - inWall(0.3)
+        vd = math.pi * (0.75**2 - 0.3**2) * h
+        for k in range(4):
+            phi = 2 * math.pi * (k + 0.25) / 4
+            ring = discAt(0.75, dist, h, tilt, "r", phi).cut(discAt(0.3, dist, h, tilt, "r", phi))
+            with self.subTest(k=k):
+                with Counts() as counts:
+                    result = ring.common(wall)
+                self.assertGreater(counts.pairs, 0)
+                self.assertEqual(counts.failed, 0)
+                self.assertTrue(result.isValid())
+                self.assertAlmostEqual(volume(result), expected, delta=1e-3 * vd)
+
+    def testEqualRadiusMeetingAxes(self):
+        """Equal radii with meeting axes (crossing pipes, a mitred bend at 15, 22.5 and 30 deg):
+        OCCT's exact ellipses, not the wrapper. |A n B| = 16 r^3 / (3 sin theta)"""
+        r, length = 5.0, 300.0
+        y = App.Vector(0, 1, 0)
+        for theta in (15.0, 22.5, 30.0):
+            d = App.Vector(math.sin(math.radians(theta)), math.cos(math.radians(theta)), 0)
+            a = Part.makeCylinder(r, length, y * (-length / 2), y)
+            b = Part.makeCylinder(r, length, d * (-length / 2), d)
+            common = 16 * r**3 / (3 * math.sin(math.radians(theta)))
+            with self.subTest(theta=theta, case="crossing"):
+                with Counts() as counts:
+                    result = a.common(b)
+                self.assertEqual(counts.pairs, 0)
+                self.assertAlmostEqual(volume(result), common, delta=1e-7 * common)
+                self.assertEqual(edgeKinds(result).count("Ellipse"), 8)
+            # the bend: two segments of 60 cut at the bisecting plane
+            n = y + d
+            n.normalize()
+            rotation = App.Rotation(App.Vector(0, 0, 1), n)
+            below = Part.makeBox(800, 800, 400, App.Vector(-400, -400, -400))
+            below.Placement = App.Placement(App.Vector(), rotation)
+            above = Part.makeBox(800, 800, 400, App.Vector(-400, -400, 0))
+            above.Placement = App.Placement(App.Vector(), rotation)
+            s1 = Part.makeCylinder(r, 80, y * -60, y).common(below)
+            s2 = Part.makeCylinder(r, 80, d * -20, d).common(above)
+            with self.subTest(theta=theta, case="mitre"):
+                with Counts() as counts:
+                    result = s1.fuse(s2)
+                self.assertEqual(counts.pairs, 0)
+                self.assertEqual(len(result.Solids), 1)
+                self.assertAlmostEqual(volume(result), 120 * math.pi * r * r, delta=1e-6)
+                self.assertEqual(edgeKinds(result).count("Ellipse"), 2)
+
+    def testWrapperFailureFallsBack(self):
+        """A pair the wrapper fails on keeps OCCT's curves, and is counted (with a console
+        warning): forced with FREECAD_CH_WRAP_FAIL"""
+        disc = discAt(0.75, 10.3, 0.2, 2.0, "r", 2 * math.pi * 0.25 / 8)
+        old = os.environ.get("FREECAD_CH_WRAP_FAIL")
+        os.environ["FREECAD_CH_WRAP_FAIL"] = "on"
+        try:
+            with Counts() as counts:
+                result = disc.common(tube())
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_WRAP_FAIL"]
+            else:
+                os.environ["FREECAD_CH_WRAP_FAIL"] = old
+        self.assertGreater(counts.pairs, 0)
+        self.assertEqual(counts.failed, counts.pairs)
+        self.assertTrue(result.isValid())
 
     def testPatternFuse(self):
         """23 separate discs fused at once (a polar pattern's fuse): one solid, 23 discs' gain"""

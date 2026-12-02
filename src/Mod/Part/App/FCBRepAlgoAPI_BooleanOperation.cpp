@@ -85,7 +85,10 @@
 #include <TopoDS_Edge.hxx>
 #include <gp_Pnt2d.hxx>
 
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -398,8 +401,34 @@ NCollection_List<IntSurf_PntOn2S> startPoints(
  * Geom_SurfaceOfLinearExtrusion of its circle, and the curves and points found replace OCCT's.
  * The wrapper has the cylinder's own (u, v), so the pcurves found are pcurves on the original face:
  * the faces, edges and history the Boolean builds from them stay on the cylinders. Parallel axes
- * never failed and stay on OCCT's path. Its numbers (the band, 1e-9 rad below) decide a saved
+ * never failed and stay on OCCT's path, as do equal radii with meeting axes (OCCT's exact
+ * ellipses, isWrapPair). A pair the wrapper fails on, or finds nothing in where OCCT found curves,
+ * keeps OCCT's curves with a console warning. Its numbers (the band, 1e-9 rad below) decide a saved
  * result (R3): they don't change without a compat-change. */
+/// ops#1082, tests only: every Boolean's pairs in the band and failures, since the start
+/// (Part.__cylinderWrapCounts__)
+std::atomic<int> WrapPairsTotal {0};
+std::atomic<int> WrapFailedTotal {0};
+
+/// ops#1082, tests only: FREECAD_CH_WRAP_FAIL = "on" makes every pair in the band fail, to test
+/// the warning and the fallback to OCCT's curves
+bool wrapFailForced()
+{
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_WRAP_FAIL") != 0 || !value) {
+        return false;
+    }
+    const bool on = std::strcmp(value, "on") == 0;
+    std::free(value);
+    return on;
+#else
+    const char* value = std::getenv("FREECAD_CH_WRAP_FAIL");
+    return value && std::strcmp(value, "on") == 0;
+#endif
+}
+
 constexpr double WrapAngleMin = 1e-9;                // rad: below it, the axes count as parallel
 constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
 
@@ -421,6 +450,26 @@ bool inWrapBand(const gp_Dir& a, const gp_Dir& b)
     return angle > WrapAngleMin && angle <= WrapAngleMax;
 }
 
+/// Whether two cylinders (locations applied) are a pair the wrapper takes: axes in the band, and
+/// not of equal radius with meeting axes, which OCCT intersects exactly in two ellipses (a mitred
+/// or crossing pipe; the wrapper would give B-splines). Equal and meeting within
+/// Precision::Confusion(), no more than OCCT's own test, so no pair OCCT walks is left out
+bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_CylindricalSurface)& c2)
+{
+    const gp_Ax1& a1 = c1->Axis();
+    const gp_Ax1& a2 = c2->Axis();
+    if (!inWrapBand(a1.Direction(), a2.Direction())) {
+        return false;
+    }
+    if (std::fabs(c1->Radius() - c2->Radius()) > Precision::Confusion()) {
+        return true;
+    }
+    const gp_Vec normal = gp_Vec(a1.Direction()).Crossed(gp_Vec(a2.Direction()));
+    const double axisGap = std::fabs(gp_Vec(a1.Location(), a2.Location()).Dot(normal))
+        / normal.Magnitude();
+    return axisGap > Precision::Confusion();
+}
+
 /// \a surface (a cylinder or a trimmed one) as the extrusion of its circle along its axis, with
 /// the same (u, v): the circle lies in the cylinder's X and Y directions, so u is the same angle
 /// for a right- or left-handed position, and v runs along the axis from the same origin
@@ -440,7 +489,18 @@ Handle(Geom_Surface) wrapperOf(const Handle(Geom_Surface)& surface)
     if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
         double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
         trimmed->Bounds(u0, u1, v0, v1);
-        wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, v0, v1);
+        // A trim in one direction only leaves the other infinite: trim the wrapper the same way
+        const bool uTrimmed = !Precision::IsInfinite(u0) && !Precision::IsInfinite(u1);
+        const bool vTrimmed = !Precision::IsInfinite(v0) && !Precision::IsInfinite(v1);
+        if (uTrimmed && vTrimmed) {
+            wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, v0, v1);
+        }
+        else if (uTrimmed) {
+            wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, true);
+        }
+        else if (vTrimmed) {
+            wrapper = new Geom_RectangularTrimmedSurface(wrapper, v0, v1, false);
+        }
     }
     return wrapper;
 }
@@ -593,10 +653,13 @@ private:
         // With the faces' locations applied, for the axes
         const Handle(Geom_CylindricalSurface) c1 = cylinderOf(BRep_Tool::Surface(f1));
         const Handle(Geom_CylindricalSurface) c2 = cylinderOf(BRep_Tool::Surface(f2));
-        if (c1.IsNull() || c2.IsNull() || !inWrapBand(c1->Axis().Direction(), c2->Axis().Direction())) {
+        if (c1.IsNull() || c2.IsNull() || !isWrapPair(c1, c2)) {
             return false;
         }
         ++wrapped;
+        if (wrapFailForced()) {
+            throw Standard_Failure("ops#1082: wrapper failure forced (FREECAD_CH_WRAP_FAIL)");
+        }
         const bool wrapFirst = c1->Radius() <= c2->Radius();
         const TopoDS_Face& smaller = wrapFirst ? f1 : f2;
         TopLoc_Location location;
@@ -635,15 +698,14 @@ private:
         }
         intersector.PrepareLines3D(false);
         // OCCT's tolerances for the pair, of the original (analytic) faces
-        const double tolFF = toleranceFF(BRepAdaptor_Surface(f1, false), BRepAdaptor_Surface(f2, false));
+        const double tolFF =
+            toleranceFF(BRepAdaptor_Surface(f1, false), BRepAdaptor_Surface(f2, false));
         const double boxExpand = tolFF
             + std::max(BRep_Tool::MaxTolerance(f1, TopAbs_VERTEX),
                        BRep_Tool::MaxTolerance(f2, TopAbs_VERTEX));
+        // Everything that can throw first: a failure leaves OCCT's curves in place
         const gp_Trsf back = toOrigin.Inverted();
-        auto& curvesOut = pair.ChangeCurves();
-        auto& pointsOut = pair.ChangePoints();
-        curvesOut.Clear();
-        pointsOut.Clear();
+        std::vector<std::pair<IntTools_Curve, Bnd_Box>> newCurves;
         const auto& lines = intersector.Lines();
         for (int i = 1; i <= lines.Length(); ++i) {
             IntTools_Curve curve = lines(i);
@@ -654,12 +716,15 @@ private:
             if (!IntTools_Tools::CheckCurve(curve, box)) {
                 continue;
             }
-            BOPDS_Curve& kept = curvesOut.Appended();
-            kept.SetCurve(curve);
             box.Enlarge(boxExpand);
-            kept.SetBox(box);
-            kept.SetTolerance(std::max(curve.Tolerance(), tolFF));
+            newCurves.emplace_back(curve, box);
         }
+        struct NewPoint
+        {
+            gp_Pnt p;
+            gp_Pnt2d p1, p2;
+        };
+        std::vector<NewPoint> newPoints;
         const auto& points = intersector.Points();
         for (int i = 1; i <= points.Length(); ++i) {
             gp_Pnt p = points(i).P1().Pnt();
@@ -669,10 +734,29 @@ private:
             double u1 = 0, v1 = 0, u2 = 0, v2 = 0;
             points(i).P1().Parameters(u1, v1);
             points(i).P2().Parameters(u2, v2);
+            newPoints.push_back({p, gp_Pnt2d(u1, v1), gp_Pnt2d(u2, v2)});
+        }
+        if (newCurves.empty() && newPoints.empty()
+            && (pair.Curves().Length() > 0 || pair.Points().Length() > 0)) {
+            // The wrapper found nothing where OCCT found something: keep OCCT's, and say so
+            ++wrapFailed;
+            return true;
+        }
+        auto& curvesOut = pair.ChangeCurves();
+        auto& pointsOut = pair.ChangePoints();
+        curvesOut.Clear();
+        pointsOut.Clear();
+        for (const auto& [curve, box] : newCurves) {
+            BOPDS_Curve& kept = curvesOut.Appended();
+            kept.SetCurve(curve);
+            kept.SetBox(box);
+            kept.SetTolerance(std::max(curve.Tolerance(), tolFF));
+        }
+        for (const NewPoint& point : newPoints) {
             BOPDS_Point& kept = pointsOut.Appended();
-            kept.SetPnt(p);
-            kept.SetPnt2D1(gp_Pnt2d(u1, v1));
-            kept.SetPnt2D2(gp_Pnt2d(u2, v2));
+            kept.SetPnt(point.p);
+            kept.SetPnt2D1(point.p1);
+            kept.SetPnt2D2(point.p2);
         }
         pair.SetTangentFaces(intersector.TangentFaces());
         if (curvesOut.Length() > 0 || pointsOut.Length() > 0) {
@@ -1120,12 +1204,16 @@ struct FlagBack
 /// ops#1082: whether two of the operation's shapes (an argument or a tool each, two tools
 /// included) have cylindrical faces whose axes are in the wrapper's band and whose boxes meet: the
 /// pairs CrossingFiller intersects again. A filter only: the filler decides per face pair
-bool hasWrapPair(const TopTools_ListOfShape& arguments, const TopTools_ListOfShape& tools, double gap)
+bool hasWrapPair(
+    const TopTools_ListOfShape& arguments,
+    const TopTools_ListOfShape& tools,
+    double gap
+)
 {
     struct Cylinder
     {
         int owner;
-        gp_Dir axis;
+        Handle(Geom_CylindricalSurface) cylinder;
         Bnd_Box box;
     };
     std::vector<Cylinder> cylinders;
@@ -1134,22 +1222,24 @@ bool hasWrapPair(const TopTools_ListOfShape& arguments, const TopTools_ListOfSha
         for (TopTools_ListOfShape::Iterator it(*list); it.More(); it.Next(), ++owner) {
             for (TopExp_Explorer xp(it.Value(), TopAbs_FACE); xp.More(); xp.Next()) {
                 const TopoDS_Face& face = TopoDS::Face(xp.Current());
-                const Handle(Geom_CylindricalSurface) cylinder = cylinderOf(BRep_Tool::Surface(face));
+                const Handle(Geom_CylindricalSurface) cylinder =
+                    cylinderOf(BRep_Tool::Surface(face));
                 if (cylinder.IsNull()) {
                     continue;
                 }
                 Bnd_Box box;
-                BRepBndLib::Add(face, box);
+                // Not the triangulation: the same gate with or without a tessellation
+                BRepBndLib::Add(face, box, false);
                 box.Enlarge(gap + BRep_Tool::Tolerance(face));
-                cylinders.push_back({owner, cylinder->Axis().Direction(), box});
+                cylinders.push_back({owner, cylinder, box});
             }
         }
     }
     for (std::size_t i = 0; i < cylinders.size(); ++i) {
         for (std::size_t j = i + 1; j < cylinders.size(); ++j) {
             if (cylinders[i].owner != cylinders[j].owner
-                && inWrapBand(cylinders[i].axis, cylinders[j].axis)
-                && !cylinders[i].box.IsOut(cylinders[j].box)) {
+                && !cylinders[i].box.IsOut(cylinders[j].box)
+                && isWrapPair(cylinders[i].cylinder, cylinders[j].cylinder)) {
                 return true;
             }
         }
@@ -1192,6 +1282,15 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
             throw;
         }
         if (filler->HasErrors()) {
+            if (filler->wrapped > 0 || hasWrapPair(myArguments, myTools, myFuzzyValue)) {
+                // ops#1082: OCCT's own path for pairs it may get wrong: said, not silent
+                Base::Console().warning(
+                    "Boolean: the intersection with cylinder pairs at a small angle failed; OCCT's "
+                    "own result may be wrong there (ops#1082)\n"
+                );
+            }
+            WrapPairsTotal += filler->wrapped;
+            WrapFailedTotal += filler->wrapped;
             delete filler;
             myDSFiller = nullptr;
             myIsIntersectionNeeded = Standard_True;
@@ -1206,11 +1305,22 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
                 filler->curves
             );
         }
-        if (filler->wrapped > 0) {
+        WrapPairsTotal += filler->wrapped;
+        WrapFailedTotal += filler->wrapFailed;
+        if (filler->wrapFailed > 0) {
+            // A pair in the band left with OCCT's analytic curves, which may be wrong (not seen in
+            // the designed sweeps): said, not silent
+            Base::Console().warning(
+                "Boolean: %d of %d cylinder pairs at a small angle could not be intersected "
+                "again; the result may be wrong there (ops#1082)\n",
+                filler->wrapFailed,
+                filler->wrapped
+            );
+        }
+        else if (filler->wrapped > 0) {
             Base::Console().log(
-                "Boolean: %d cylinder pairs at a small angle intersected again, %d left (ops#1082)\n",
-                filler->wrapped,
-                filler->wrapFailed
+                "Boolean: %d cylinder pairs at a small angle intersected again (ops#1082)\n",
+                filler->wrapped
             );
         }
         myDSFiller = filler;
@@ -1355,3 +1465,13 @@ void FCBRepAlgoAPI_BooleanOperation::RecursiveCutCompound(
     // result is a compound of individual cuts
     myShape = comp;
 }
+
+namespace Part
+{
+/// ops#1082, tests only: the totals above, for Part.__cylinderWrapCounts__
+void cylinderWrapCounts(int& wrapped, int& failed)
+{
+    wrapped = WrapPairsTotal.load();
+    failed = WrapFailedTotal.load();
+}
+}  // namespace Part
