@@ -2280,6 +2280,40 @@ class TestChamfer(unittest.TestCase):
                 result.append((index, edges[history[1]]))
         return result
 
+    def testChamferRimInPiecesConstantAngleKeepsOcct(self):
+        # Review r1 T1: the rim of a hole coaxial with a revolved spline dome (a constant angle,
+        # testChamferGuardConstantAngleOnFreeFormFaces' dome) split at 1 % of it, the short piece
+        # picked first. Before PR 3 its pieces were open edges and OCCT's chamfer stood at every
+        # WidthAt (legs w on both faces all round, Onshape's at a constant angle); it must not fail
+        # now, and stays OCCT's. The one-edge rim's ball differs by its d rule's leg on a curved
+        # face (notes/chamfer-rim-freeform-1216.md 13)
+        V = FreeCAD.Vector
+        profile = Part.BSplineCurve()
+        profile.interpolate([V(0, 0, 12), V(5, 0, 11.5), V(10, 0, 9.5), V(15, 0, 6)])
+        half = Part.Face(Part.Wire([Part.makeLine(V(0, 0, 0), V(15, 0, 0)),
+                                    Part.makeLine(V(15, 0, 0), V(15, 0, 6)), profile.toShape(),
+                                    Part.makeLine(V(0, 0, 12), V(0, 0, 0))]))
+        dome = Part.Solid(half.revolve(V(0, 0, 0), V(0, 0, 1), 360).Shells[0])
+        dome = dome.cut(Part.makeCylinder(3, 40, V(0, 0, -5))).Solids[0]
+
+        def rim(shape):
+            return sorted(("Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                           if all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5
+                                  for p in e.discretize(8))),
+                          key=lambda name: shape.Edges[int(name[4:]) - 1].Length)
+
+        whole = rim(dome)
+        self.assertEqual(len(whole), 1)
+        split = self._splitRim(dome, dome.Edges[int(whole[0][4:]) - 1], (0.01,))
+        pieces = rim(split)
+        self.assertEqual(len(pieces), 2)
+        occt = split.makeChamfer(0.5, [split.Edges[int(name[4:]) - 1] for name in pieces])
+        self.assertTrue(occt.isValid())
+        points = [self._middle(split.Edges[int(pieces[0][4:]) - 1])] * 2
+        for result in self._guardChamfer(split, pieces, (0, 1, 2), points=points):
+            self.assertTrue(result[0], result[2])
+            self.assertAlmostEqual(result[1], occt.Volume - split.Volume, delta=1e-6)
+
     def testChamferRimInPiecesFollowsTheFirstEdge(self):
         # RB226: the loft's rim, which the cut leaves in two edges, chamfered At a reference point
         # with each piece's own middle: d = w tan(a / 2) at the first picked piece's point, so the

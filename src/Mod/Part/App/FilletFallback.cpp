@@ -29593,6 +29593,18 @@ bool variesAlongLoneEdge(
         Context ctx(base, varying);
         selectEdges(ctx, edges);
         const std::vector<EdgeData> found = varyingEdges(ctx, edges);
+        // A rim in pieces whose faces' angle is constant (review r1 T1): before PR 3 its pieces
+        // were open edges and OCCT's chamfer stood, the ball's own result at a constant angle.
+        // Not taken, so that a refusal of the construction can't make it fail
+        for (const auto& data : found) {
+            if (!data.pieces.empty()) {
+                const std::vector<TopoDS_Shape> pieces(data.pieces.begin(), data.pieces.end());
+                if (!anglesVary(baseShape, pieces, nullptr)) {
+                    FC_LOG("chamfer of varying angle: not taken (a rim in pieces of constant angle)");
+                    return false;
+                }
+            }
+        }
         if (rimInPieces) {
             *rimInPieces = std::any_of(found.begin(), found.end(), [](const EdgeData& data) {
                 return !data.pieces.empty();
