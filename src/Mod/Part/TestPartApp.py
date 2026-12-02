@@ -41,6 +41,8 @@ from parttests.BlendSeamJoinTest import BlendSeamJoinTest  # FreeCAD-CH ops#1223
 from parttests.FilletFallbackTest import (
     ArcEndPlaneTest,
     ArcEndPlaneAt600Test,
+    ArcEndConsumedSegmentTest,  # ops#1246
+    ArcEndConsumedSegmentAt300Test,
     ArcEndRingTest,
     ArcEndTwoWallsTest,
     BaseToleranceTest,

@@ -6591,6 +6591,107 @@ class ArcEndPlaneAt600Test(ArcEndPlaneTest):
     unit = 30.0
 
 
+class ArcEndConsumedSegmentTest(unittest.TestCase):
+    """A D-shaped boss: a cylinder R 10, H 3 cut by the chord plane x = 8 (the material x >= c), so
+    its top face is the minor segment between the top arc and the chord, sagitta s = R - c = 2.
+    The top arc is chamfered or rounded at d. Where d > s the section's inner circle (radius R - d)
+    lies wholly beyond the chord plane: the dress-up surface runs on across the whole segment and
+    consumes the top face, as Onshape's does (FGF-FF1010 Case #48, ops#1246). The result is the
+    boss less the ring of the section revolved about the axis: no top plane left, one cone (or
+    torus) face, the solid's highest point on the cone over the chord's middle, z = H - (d - s).
+    Below s the top face stays (the control)."""
+
+    R, H, c = 10.0, 3.0, 8.0
+    unit = 1.0
+
+    def body(self):
+        R, H, c = self.R, self.H, self.c
+        keep = Part.makeBox(4 * R, 4 * R, 4 * H, V(c, -2 * R, -H))
+        # The cylinder's seam turned to x = -R, away from the segment: one top arc
+        cylinder = Part.makeCylinder(R, H)
+        cylinder.rotate(V(0, 0, 0), V(0, 0, 1), 180)
+        body = cylinder.common(keep).removeSplitter()
+        arcs = [
+            e
+            for e in body.Edges
+            if e.Curve.TypeId == "Part::GeomCircle"
+            and abs(e.Curve.Radius - R) < 1e-9
+            and all(abs(v.Point.z - H) < 1e-9 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(arcs), 1)
+        return body, arcs[0]
+
+    def ring(self, kind, d):
+        """The section at the rim in the half-plane y = 0, x > 0, revolved a whole turn"""
+        R, H = self.R, self.H
+        if kind == "chamfer":
+            section = Part.Face(Part.makePolygon([V(R, 0, H), V(R - d, 0, H), V(R, 0, H - d), V(R, 0, H)]))
+        else:
+            square = Part.makePolygon(
+                [V(R, 0, H), V(R - d, 0, H), V(R - d, 0, H - d), V(R, 0, H - d), V(R, 0, H)]
+            )
+            ball = Part.Face(Part.Wire(Part.makeCircle(d, V(R - d, 0, H - d), V(0, 1, 0))))
+            section = Part.Face(square).cut(ball)
+        return section.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+
+    def check(self, kind, d):
+        d *= self.unit
+        body, arc = self.body()
+        result = body.makeChamfer(d, [arc]) if kind == "chamfer" else body.makeFillet(d, [arc])
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        expected = body.cut(self.ring(kind, d))
+        cube = self.unit**3
+        self.assertLess(result.cut(expected).Volume, 1e-6 * cube)
+        self.assertLess(expected.cut(result).Volume, 1e-6 * cube)
+        tops = [
+            f
+            for f in result.Faces
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(f.normalAt(0, 0).z - 1) < 1e-9
+            and abs(f.CenterOfMass.z - self.H) < 1e-9 * self.unit
+        ]
+        return result, tops
+
+    def testChamferWiderThanTheSagittaConsumesTheTop(self):
+        s = (self.R - self.c) / self.unit
+        for d in (2.1, 2.5, 2.9):
+            with self.subTest(size=d):
+                result, tops = self.check("chamfer", d)
+                self.assertEqual(tops, [])
+                # top face out, cone in: bottom, wall, chord, cone
+                self.assertEqual(len(result.Faces), 4)
+                cones = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomCone"]
+                self.assertEqual(len(cones), 1)
+                self.assertAlmostEqual(
+                    result.optimalBoundingBox().ZMax, self.H - (d - s) * self.unit, delta=1e-6 * self.unit
+                )
+                # The chord wall's top edge is the cone's section, not a line
+                chord = [
+                    f
+                    for f in result.Faces
+                    if f.Surface.TypeId == "Part::GeomPlane" and abs(f.normalAt(0, 0).x + 1) < 1e-9
+                ]
+                self.assertEqual(len(chord), 1)
+                self.assertTrue(any(e.Curve.TypeId != "Part::GeomLine" for e in chord[0].Edges))
+
+    def testRoundWiderThanTheSagittaConsumesTheTop(self):
+        result, tops = self.check("fillet", 2.5)
+        self.assertEqual(tops, [])
+        self.assertEqual(len(result.Faces), 4)
+
+    def testChamferNarrowerThanTheSagittaKeepsTheTop(self):
+        result, tops = self.check("chamfer", 1.5)
+        self.assertEqual(len(tops), 1)
+
+
+class ArcEndConsumedSegmentAt300Test(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    unit = 30.0
+
+
 class ArcEndRingTest(unittest.TestCase):
     """ops#888 A2, where OCCT builds: oracle s8ecd's DU2 (notes/onshape-facts.md), a plate 30 x 30 x 3
     under a boss of radius 10, z 3..9, whose profile is cut by the chord y = 8 (one arc, as a sketch
