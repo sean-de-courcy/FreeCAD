@@ -1804,9 +1804,9 @@ class TestChamfer(unittest.TestCase):
                 else:
                     self.assertEqual(narrowest[1], widest[1])
 
-    # ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 2 a): a closed rim between a hole's
-    # cylinder and a free-form face is chamfered by one ball rolled round it (Onshape's RB221-RB222),
-    # d = w tan(a / 2) at the WidthAt station, as on a cone
+    # ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 2 a, 13): a closed rim between a hole's
+    # cylinder and a free-form face is chamfered by two constant offsets rolled round it (Onshape's
+    # RB221-RB222, RB235), both legs w in the rim's normal plane at the WidthAt station
 
     @staticmethod
     def _oneEdgeRims(shape):
@@ -1825,72 +1825,92 @@ class TestChamfer(unittest.TestCase):
                 for x, y in holes]
 
     @staticmethod
-    def _rimBall(shape, chamfered, centre, r):
-        """Along the chamfer face of a rim on hole (centre, r): the ball radius d at 48 stations of
-        its wall contact (the centre on the wall's normal at d from the top), and the farthest the
-        ball's contact on the top lies from the face's other boundary"""
-        V = FreeCAD.Vector
-        top = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"][0].Surface
-
-        def foot(p):
-            u, v = top.parameter(p)
-            return top.value(u, v)
+    def _chamferFace(chamfered, centre, r, z):
+        """The chamfer face on a closed rim of a hole (vertical axis through centre, radius r), above
+        height z, its rail on the wall and its rail on the other face (not the seam between them)"""
 
         def onWall(p):
-            return abs(math.hypot(p.x - centre.x, p.y - centre.y) - r) < 1e-6
+            return abs(math.hypot(p.x - centre.x, p.y - centre.y) - r) < 1e-5 and p.z > z
 
-        face = [f for f in chamfered.Faces
-                if f.Surface.TypeId == "Part::GeomBSplineSurface"
-                and any(all(onWall(p) for p in e.discretize(6)) for e in f.Edges)]
-        assert len(face) == 1, len(face)
-        wall = [e for e in face[0].Edges if all(onWall(p) for p in e.discretize(6))]
-        rails = [e for e in face[0].Edges if not all(onWall(p) for p in e.discretize(6))]
-        radii = []
-        off = 0.0
-        for p in wall[0].discretize(49)[:-1]:
-            out = V(p.x - centre.x, p.y - centre.y, 0)
-            out.normalize()
-            low, high = 0.01, 3.0
-            for _ in range(70):
-                t = (low + high) / 2
-                low, high = (t, high) if (foot(p + out * t) - (p + out * t)).Length > t else (low, t)
-            radii.append(t)
-            l = Part.Vertex(foot(p + out * t))
-            off = max(off, min(e.distToShape(l)[0] for e in rails))
-        return radii, off
+        faces = [f for f in chamfered.Faces
+                 if f.Surface.TypeId == "Part::GeomBSplineSurface"
+                 and any(all(onWall(p) for p in e.discretize(6)) for e in f.Edges)]
+        assert len(faces) == 1, len(faces)
+        wall = [e for e in faces[0].Edges if all(onWall(p) for p in e.discretize(6))]
+        other = [e for e in faces[0].Edges if not any(onWall(p) for p in e.discretize(6))]
+        assert wall and other, (len(wall), len(other))
+        return faces[0], wall, other
 
     @staticmethod
-    def _wallBall(top, chamfered, r, z=5):
-        """The ball radius d at 24 stations of a chamfer's contact on a vertical hole wall (axis z,
-        radius r) above height z: the centre out from the wall at d from the top surface"""
-        V = FreeCAD.Vector
+    def _crossing(edges, point, tangent):
+        """The distance from point to where the edges cross the plane through it normal to tangent
+        (the crossing nearest the point)"""
+        best = None
+        for e in edges:
+            first, last = e.FirstParameter, e.LastParameter
+            n = 400
+            us = [first + (last - first) * k / n for k in range(n + 1)]
+            g = [(e.valueAt(u) - point).dot(tangent) for u in us]
+            for k in range(n):
+                if g[k] == 0 or g[k] * g[k + 1] < 0:
+                    a, b, ga = us[k], us[k + 1], g[k]
+                    for _ in range(80):
+                        m = (a + b) / 2
+                        gm = (e.valueAt(m) - point).dot(tangent)
+                        a, b, ga = (a, m, ga) if ga * gm <= 0 else (m, b, gm)
+                    d = (e.valueAt((a + b) / 2) - point).Length
+                    best = d if best is None else min(best, d)
+        assert best is not None
+        return best
 
-        def onWall(p):
-            return abs(math.hypot(p.x, p.y) - r) < 1e-6 and p.z > z
+    @classmethod
+    def _legsAt(cls, chamfered, centre, r, edge, point, z=1):
+        """The chamfer's two legs (wall, other face) at the rim's point nearest point: from it to
+        where the chamfer face's rails cross the rim's normal plane there (RB235's reading)"""
+        p = edge.distToShape(Part.Vertex(point))[1][0][0]
+        u = edge.Curve.parameter(p)
+        tangent = edge.tangentAt(u)
+        tangent.normalize()
+        p = edge.valueAt(u)
+        _, wall, other = cls._chamferFace(chamfered, centre, r, z)
+        return cls._crossing(wall, p, tangent), cls._crossing(other, p, tangent)
 
-        def foot(p):
-            u, v = top.parameter(p)
-            return top.value(u, v)
+    @classmethod
+    def _twoOffsets(cls, top, chamfered, centre, r, z=1):
+        """The chamfer's offsets (dWall, dFace) and the spread of dWall along it: a contact L on the
+        top surface, moved dFace along the surface's normal into the material, is the centre at dWall
+        from the hole's wall; dFace is the one that makes dWall the same at every station (48).
+        One ball: dWall = dFace"""
+        _, _, other = cls._chamferFace(chamfered, centre, r, z)
+        contacts = []
+        for e in other:
+            contacts += e.discretize(max(8, int(48 * e.Length / sum(x.Length for x in other))))[:-1]
+        inward = []
+        for p in contacts:
+            n = top.normal(*top.parameter(p))
+            inward.append(-n if n.z > 0 else n)
 
-        def ruling(e):
-            # The wall's seam (a B-spline after toNurbs): one (x, y) all along
-            a, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
-            return math.hypot(a.x - b.x, a.y - b.y) < 1e-9 and not e.isClosed()
+        def walls(dFace):
+            return [math.hypot(c.x - centre.x, c.y - centre.y) - r
+                    for c in (p + n * dFace for p, n in zip(contacts, inward))]
 
-        rails = [e for e in chamfered.Edges
-                 if not ruling(e) and all(onWall(p) for p in e.discretize(6))]
-        radii = []
-        for e in rails:
-            for p in e.discretize(25)[:-1]:
-                out = V(p.x, p.y, 0)
-                out.normalize()
-                low, high = 0.01, 3.0
-                for _ in range(70):
-                    t = (low + high) / 2
-                    q = p + out * t
-                    low, high = (t, high) if (foot(q) - q).Length > t else (low, t)
-                radii.append(t)
-        return radii
+        def spread(dFace):
+            w = walls(dFace)
+            return max(w) - min(w)
+
+        lo, hi = 0.05, 3.0
+        g = (math.sqrt(5) - 1) / 2
+        for _ in range(90):
+            a, b = hi - g * (hi - lo), lo + g * (hi - lo)
+            lo, hi = (lo, b) if spread(a) < spread(b) else (a, hi)
+        dFace = (lo + hi) / 2
+        w = walls(dFace)
+        return sum(w) / len(w), dFace, max(w) - min(w)
+
+    @staticmethod
+    def _rimPoint(edge, x, y):
+        """The rim's point over (x, y)"""
+        return edge.distToShape(Part.makeLine(FreeCAD.Vector(x, y, -50), FreeCAD.Vector(x, y, 50)))[1][0][0]
 
     @classmethod
     def _extremumStation(cls, shape, edge, widest):
@@ -1930,10 +1950,13 @@ class TestChamfer(unittest.TestCase):
         return angles
 
     def testChamferRimInAFreeFormFaceBuildsOneBall(self):
-        # RB221: one ball, d = w tan(a / 2) at the WidthAt station; three different results, none
-        # OCCT's width on both faces all round (which every WidthAt built silently before PR 1)
+        # RB221, RB235 (notes/chamfer-rim-freeform-1216.md 13): two constant offsets, dWall from the
+        # wall and dFace from the top, set so that both legs are w in the rim's normal plane at the
+        # WidthAt station; three different results, none OCCT's width on both faces all round
+        # (which every WidthAt built silently before PR 1)
         V = FreeCAD.Vector
         shape = self._oneEdgeRims(self._loftTopBlock())
+        top = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"][0].Surface
         (rim,) = self._rims(shape, [(0, 0)], 3)
         self.assertEqual(len(rim), 1)
         edge = shape.Edges[int(rim[0][4:]) - 1]
@@ -1953,12 +1976,11 @@ class TestChamfer(unittest.TestCase):
                 self.Doc.recompute()
             self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
             self.assertEqual(len(chamfer.Shape.Faces), len(shape.Faces) + 1)
-            radii, off = self._rimBall(shape, chamfer.Shape, V(0, 0, 0), 3)
-            self.assertLess(max(radii) - min(radii), 1e-6, (widthAt, min(radii), max(radii)))
-            self.assertLess(off, 1e-5, widthAt)
-            # d = w tan(a / 2) at the station
-            (a,) = self._rimAngles(shape, edge, [expected[widthAt]])
-            self.assertAlmostEqual(sum(radii) / len(radii), w * math.tan(a / 2), delta=1e-6)
+            dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(0, 0, 0), 3, z=5)
+            self.assertLess(spread, 1e-6, (widthAt, dWall, dFace))
+            legs = self._legsAt(chamfer.Shape, V(0, 0, 0), 3, edge, expected[widthAt], z=5)
+            self.assertAlmostEqual(legs[0], w, delta=1e-5, msg=(widthAt, legs))
+            self.assertAlmostEqual(legs[1], w, delta=1e-5, msg=(widthAt, legs))
             change = chamfer.Shape.Volume - base.Shape.Volume
             self.assertGreater(abs(change - occt), 0.1, widthAt)
             changes.append(change)
@@ -1968,20 +1990,20 @@ class TestChamfer(unittest.TestCase):
         self.assertLess(changes[2], changes[0])
 
     def testChamferRimInAFreeFormFaceMatchesPlaneKind(self):
-        # Review r1 F1/F2 (ops#1216): the free-form kind sizes its ball as the plane kind does,
-        # d = w tan(a / 2) at the reference station (RB221's rule, the VA rows'), also where the rim
-        # is inclined. A block whose top is tilted 15 deg about x, hole r 3, w 0.5, built as is
-        # (plane kind) and after toNurbs (free-form kind): the same d within 1e-6 at a reference
-        # point where the rim is inclined (3, 0), at one between (-2.30, 1.93), and at the
-        # narrowest and widest angles. (A leg solved to w differs here: 0.4830 at (3, 0) along the
-        # ruling, 0.5957 at (-2.30, 1.93) in the rim's normal plane, against 0.5 and 0.5914)
+        # Review r1 F1/F2, section 13 (ops#1216): a block whose top is tilted 15 deg about x, hole
+        # r 3, w 0.5, built as is (plane kind) and after toNurbs (free-form kind). At the narrowest
+        # and widest angles (stations in the plane of symmetry x = 0, both faces flat across the
+        # rim) the two offsets are the plane kind's one ball, d = w tan(a / 2), within 1e-6. At a
+        # reference point where the rim is inclined (3, 0), at one between (-2.30, 1.93) and at the
+        # rim's vertex, the free-form kind's legs are w in the rim's normal plane (it differs there
+        # from the plane kind, which keeps one ball: plane-kind debt by VA-H)
         V = FreeCAD.Vector
         t = math.tan(math.radians(15))
         block = Part.makeBox(40, 40, 10, V(-20, -20, 0))
         block = block.cut(Part.makeBox(80, 80, 40, V(-40, -40, 8)).rotated(V(0, 0, 8), V(1, 0, 0), 15))
         points = [V(3, 0, 8), V(-3 * math.cos(math.radians(40)), 3 * math.sin(math.radians(40)),
                                 8 + 3 * math.sin(math.radians(40)) * t)]
-        balls = {}
+        offsets = {}
         for nurbs in (False, True):
             shape = (block.toNurbs() if nurbs else block).cut(Part.makeCylinder(3, 40, V(0, 0, -5)))
             # A cut leaves the B-spline rim in two edges: one closed edge, as the studios' are
@@ -1991,44 +2013,148 @@ class TestChamfer(unittest.TestCase):
             top = [f for f in shape.Faces if f.Area > 1000 and f.CenterOfMass.z > 5][0].Surface
             (rim,) = self._rims(shape, [(0, 0)], 3)
             self.assertEqual(len(rim), 1)
-            for widthAt, point in [(0, None), (1, None)] + [(2, p) for p in points]:
+            edge = shape.Edges[int(rim[0][4:]) - 1]
+            cases = [(0, None), (1, None)]
+            if nurbs:
+                cases += [(2, p) for p in points + [edge.Vertexes[0].Point]]
+            for widthAt, point in cases:
                 base, chamfer = self._varyingChamfer(shape, widthAt, rim, 0.5)
                 if point is not None:
                     chamfer.WidthPoints = [point] * len(rim)
                     self.Doc.recompute()
-                self.assertTrue(chamfer.isValid(), (nurbs, widthAt, chamfer.getStatusString()))
-                radii = self._wallBall(top, chamfer.Shape, 3)
-                self.assertTrue(radii)
-                self.assertLess(max(radii) - min(radii), 1e-6, (nurbs, widthAt, point))
-                balls.setdefault((widthAt, str(point)), []).append(sum(radii) / len(radii))
+                self.assertTrue(chamfer.isValid(), (nurbs, widthAt, str(point), chamfer.getStatusString()))
+                dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(0, 0, 0), 3, z=5)
+                self.assertLess(spread, 1e-6, (nurbs, widthAt, point))
+                if point is None:
+                    offsets.setdefault(widthAt, []).append((dWall, dFace))
+                else:
+                    legs = self._legsAt(chamfer.Shape, V(0, 0, 0), 3, edge, point, z=5)
+                    self.assertAlmostEqual(legs[0], 0.5, delta=1e-5, msg=(str(point), legs))
+                    self.assertAlmostEqual(legs[1], 0.5, delta=1e-5, msg=(str(point), legs))
                 for name in ("Chamfer", "Body", "Base"):
                     self.Doc.removeObject(name)
-        for key, (plane, freeForm) in balls.items():
-            self.assertAlmostEqual(freeForm, plane, delta=1e-6, msg=key)
+        for widthAt, ((planeWall, planeFace), (wall, face)) in offsets.items():
+            self.assertAlmostEqual(planeWall, planeFace, delta=1e-6, msg=widthAt)
+            self.assertAlmostEqual(wall, planeWall, delta=1e-6, msg=widthAt)
+            self.assertAlmostEqual(face, planeFace, delta=1e-6, msg=widthAt)
 
     def testChamferRimsInAFreeFormFaceEachTheirOwnBall(self):
-        # RB222: holes in one chamfer each get their own d, one face per rim
+        # RB222: holes in one chamfer each get their own offsets, one face per rim, both legs w at
+        # each rim's own widest station
         V = FreeCAD.Vector
         block = self._loftTopBlock().fuse(Part.makeCylinder(3, 40, V(0, 0, -5))).removeSplitter()
         holes = [(-9, 4), (8, -6)]
         for x, y in holes:
             block = block.cut(Part.makeCylinder(2, 40, V(x, y, -5)))
         shape = self._oneEdgeRims(block.Solids[0])
+        top = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"][0].Surface
         rims = self._rims(shape, holes, 2)
         self.assertEqual([len(r) for r in rims], [1, 1])
         base, chamfer = self._varyingChamfer(shape, 1, rims[0] + rims[1], 0.5)
         self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
         self.assertEqual(len(chamfer.Shape.Faces), len(shape.Faces) + 2)
-        balls = []
+        walls = []
         for (x, y), rim in zip(holes, rims):
-            radii, off = self._rimBall(shape, chamfer.Shape, V(x, y, 0), 2)
-            self.assertLess(max(radii) - min(radii), 1e-6)
-            self.assertLess(off, 1e-5)
+            dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(x, y, 0), 2, z=5)
+            self.assertLess(spread, 1e-6)
             edge = shape.Edges[int(rim[0][4:]) - 1]
-            (a,) = self._rimAngles(shape, edge, [self._extremumStation(shape, edge, True)])
-            self.assertAlmostEqual(radii[0], 0.5 * math.tan(a / 2), delta=1e-6)
-            balls.append(radii[0])
-        self.assertGreater(abs(balls[0] - balls[1]), 1e-3)
+            legs = self._legsAt(chamfer.Shape, V(x, y, 0), 2, edge,
+                                self._extremumStation(shape, edge, True), z=5)
+            self.assertAlmostEqual(legs[0], 0.5, delta=1e-5, msg=legs)
+            self.assertAlmostEqual(legs[1], 0.5, delta=1e-5, msg=legs)
+            walls.append(dWall)
+        self.assertGreater(abs(walls[0] - walls[1]), 1e-3)
+
+    @staticmethod
+    def _rb235Dome():
+        """RB235's dome (notes/chamfer-rim-freeform-1216.md 13): a profile through (0, 20), (8, 18.5),
+        (15, 13), (20, 6), (22, 0) revolved about z, the natural C2 cubic at centripetal parameters
+        on [0, 1] with start derivative (1, 0), as Onshape's fit spline there"""
+        V = FreeCAD.Vector
+        P = [(0.0, 20.0), (8.0, 18.5), (15.0, 13.0), (20.0, 6.0), (22.0, 0.0)]
+        t = [0.0]
+        for a, b in zip(P, P[1:]):
+            t.append(t[-1] + math.sqrt(math.hypot(b[0] - a[0], b[1] - a[1])))
+        t = [x / t[-1] for x in t]
+        n = len(t) - 1
+        h = [t[i + 1] - t[i] for i in range(n)]
+        start = (1.0, 0.0)
+
+        def solve(A, B):
+            M = [row[:] + [b] for row, b in zip(A, B)]
+            for i in range(len(M)):
+                p = max(range(i, len(M)), key=lambda r: abs(M[r][i]))
+                M[i], M[p] = M[p], M[i]
+                for r in range(len(M)):
+                    if r != i:
+                        f = M[r][i] / M[i][i]
+                        M[r] = [x - f * y for x, y in zip(M[r], M[i])]
+            return [M[i][-1] / M[i][i] for i in range(len(M))]
+
+        moments = []
+        for c in range(2):
+            A = [[0.0] * (n + 1) for _ in range(n + 1)]
+            B = [0.0] * (n + 1)
+            A[0][0], A[0][1] = 2 * h[0], h[0]
+            B[0] = 6 * ((P[1][c] - P[0][c]) / h[0] - start[c])
+            for i in range(1, n):
+                A[i][i - 1], A[i][i], A[i][i + 1] = h[i - 1], 2 * (h[i - 1] + h[i]), h[i]
+                B[i] = 6 * ((P[i + 1][c] - P[i][c]) / h[i] - (P[i][c] - P[i - 1][c]) / h[i - 1])
+            A[n][n] = 1.0
+            moments.append(solve(A, B))
+        poles = []
+        for i in range(n):
+            d0 = [(P[i + 1][c] - P[i][c]) / h[i] - h[i] * (2 * moments[c][i] + moments[c][i + 1]) / 6
+                  for c in range(2)]
+            d1 = [(P[i + 1][c] - P[i][c]) / h[i] + h[i] * (moments[c][i] + 2 * moments[c][i + 1]) / 6
+                  for c in range(2)]
+            q = [P[i], [P[i][c] + d0[c] * h[i] / 3 for c in range(2)],
+                 [P[i + 1][c] - d1[c] * h[i] / 3 for c in range(2)], P[i + 1]]
+            poles += q if i == 0 else q[1:]
+        profile = Part.BSplineCurve()
+        profile.buildFromPolesMultsKnots([V(x, 0, z) for x, z in poles], [4] + [3] * (n - 1) + [4],
+                                         t, False, 3)
+        for k in range(n - 1, 0, -1):
+            profile.removeKnot(k + 1, 1, 1e-9)
+        wire = Part.Wire([profile.toShape(), Part.makeLine(V(22, 0, 0), V(0, 0, 0)),
+                          Part.makeLine(V(0, 0, 0), V(0, 0, 20))])
+        revolved = Part.Face(wire).revolve(V(0, 0, 0), V(0, 0, 1), 360)
+        return revolved if revolved.ShapeType == "Solid" else Part.Solid(Part.Shell(revolved.Faces))
+
+    def testChamferRimInAFreeFormFaceRB235Dome(self):
+        # RB235 (section 13): a hole r 4 at (11, 0) in Onshape's dome, Narrowest angle (th 0, over
+        # (15, 0)). At w 1 Onshape's legs are 1.000008 / 1.000013 there and 0.274817 / 0.272995 at
+        # th 180; the two offsets solve to dWall 0.357875, dFace 0.361005 (one ball of
+        # w tan(a / 2) gives legs 1.00379 / 1.00492 at th 0). There the rails between the 128
+        # stations miss the face's normal by 1.3e-5 rad (the check's 1e-5): refused, and Narrowest
+        # keeps OCCT's chamfer (decision A; the stations' debt). At w 0.75 it builds: both legs w at
+        # th 0, the offsets constant, dFace > dWall
+        V = FreeCAD.Vector
+        # Turned so that the revolution's seam runs clear of the hole (the dome is the same)
+        dome = self._rb235Dome().rotated(V(0, 0, 0), V(0, 0, 1), 90)
+        self.assertAlmostEqual(dome.Volume, 18123.5578, delta=1e-3)
+        shape = self._oneEdgeRims(dome.cut(Part.makeCylinder(4, 40, V(11, 0, -10))).Solids[0])
+        top = [f for f in shape.Faces if "Revolution" in f.Surface.TypeId][0].Surface
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated
+               and all(abs(math.hypot(p.x - 11, p.y) - 4) < 1e-5 and p.z > 5 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        edge = shape.Edges[int(rim[0][4:]) - 1]
+        base, chamfer = self._varyingChamfer(shape, 0, rim, 1.0)
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        self.assertAlmostEqual(chamfer.Shape.Volume, shape.makeChamfer(1.0, [edge]).Volume, delta=1e-9)
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        w = 0.75
+        base, chamfer = self._varyingChamfer(shape, 0, rim, w)
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        self.assertGreater(abs(chamfer.Shape.Volume - shape.makeChamfer(w, [edge]).Volume), 1e-3)
+        dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(11, 0, 0), 4, z=1)
+        self.assertLess(spread, 1e-6)
+        self.assertGreater(dFace - dWall, 1e-3)
+        legs = self._legsAt(chamfer.Shape, V(11, 0, 0), 4, edge, self._rimPoint(edge, 15, 0), z=1)
+        self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
+        self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
 
     def testChamferRimInAFreeFormFaceRefusals(self):
         # Refused, never built another way (RB223: Onshape refuses a ball the face can't take):

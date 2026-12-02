@@ -9052,18 +9052,22 @@ double ballSideAngle(const EdgeData& data, const gp_Pnt& point)
  */
 /// The narrowest or the widest ball-side angle along a closed edge with no closed form for it (the
 /// cylinder-cone kind): sampled, then refined by golden section about the best sample
-double angleExtremum(const EdgeData& data, bool widest)
+double angleExtremum(const EdgeData& data, bool widest, gp_Pnt* at = nullptr)
 {
     BRepAdaptor_Curve curve(data.edge);
     const double span = data.last - data.first;
-    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
-    auto value = [&](double u) {
+    auto wrap = [&](double u) {
         if (u < data.first) {
             u += span;
         }
         else if (u > data.last) {
             u -= span;
         }
+        return u;
+    };
+    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
+    auto value = [&](double u) {
+        u = wrap(u);
         const double angle = ballSideAngle(data, curve.Value(u));
         return widest ? angle : -angle;
     };
@@ -9102,16 +9106,23 @@ double angleExtremum(const EdgeData& data, bool widest)
         }
     }
     const double v = std::max(bestValue, std::max(fa, fb));
+    if (at) {
+        // The extremum's station on the edge (ops#1216 PR 2: the free-form kind's legs are solved
+        // there)
+        *at = curve.Value(wrap(v == bestValue ? best : (v == fa ? a : b)));
+    }
     return widest ? v : -v;
 }
 
-double referenceAngle(const Context& ctx, const EdgeData& data)
+/// The reference angle of a varying edge, and (`at`, for the kinds whose angle has no closed form)
+/// its station on the edge
+double referenceAngle(const Context& ctx, const EdgeData& data, gp_Pnt* at = nullptr)
 {
     switch (ctx.request.widthAt) {
         case WidthAt::narrowest:
-            return data.numericAngle() ? angleExtremum(data, false) : pi / 2 - data.tilt;
+            return data.numericAngle() ? angleExtremum(data, false, at) : pi / 2 - data.tilt;
         case WidthAt::widest:
-            return data.numericAngle() ? angleExtremum(data, true) : pi / 2 + data.tilt;
+            return data.numericAngle() ? angleExtremum(data, true, at) : pi / 2 + data.tilt;
         case WidthAt::atPoint:
             break;
     }
@@ -9182,6 +9193,9 @@ double referenceAngle(const Context& ctx, const EdgeData& data)
             refuse("Chamfer: the reference point for edge " + std::to_string(index)
                    + " is nearer another picked edge; set WidthPoints again");
         }
+    }
+    if (at) {
+        *at = foot;
     }
     return ballSideAngle(data, foot);
 }
@@ -10389,17 +10403,21 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                              > 0
         ? 1.0
         : -1.0;
-    const double angle = referenceAngle(ctx, data);
+    gp_Pnt referenceAt = vertex;
+    const double angle = referenceAngle(ctx, data, &referenceAt);
     if (angle <= 1e-3 || angle >= pi - 1e-3) {
         refuse("a chamfer's reference angle near 0 or 180 deg");
     }
-    // ops#1216 (RB221's summary, review r1 F1/F2): the free-form kind keeps the literal rule too,
-    // as the plane and cone kinds do. A leg solved to w (along the ruling, or in the rim's normal
-    // plane) differs from the plane kind's d on an inclined rim, and Onshape's own d on a face that
-    // is curved across the rim is not measured (a revolved dome: w tan(a / 2) gives a leg of
-    // 1.015 w, a debt)
+    // ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 13, RB235, VA-H): Onshape's chamfer is two
+    // constant offsets, dWall from the cylinder and dFace from the other face, set so that both
+    // legs are w at the reference station (a leg: from the edge's point E to where its contact
+    // curve crosses E's normal plane). The plane and cone kinds keep one ball of d = w tan(a / 2),
+    // which that rule gives where both faces are flat across the edge in a plane of symmetry; the
+    // free-form kind solves the two offsets from it below
     const double d = width * std::tan(angle / 2);
-    const double ballRadius = radius + sCylinder * d;
+    double dWall = d;
+    double dFace = d;
+    double ballRadius = radius + sCylinder * dWall;
     if (ballRadius <= linearTolerance) {
         refuse("a chamfer's ball as large as the cylinder it rolls in");
     }
@@ -10448,9 +10466,10 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         const double previousEdge = zEdge;
         const double previousCentre = zCentre;
         zEdge = onRuling(phi, radius, 0.0, zEdge, edgeFoot);
-        zCentre = onRuling(phi, ballRadius, sCone * d, zCentre, centreFoot);
+        zCentre = onRuling(phi, ballRadius, sCone * dFace, zCentre, centreFoot);
         // A jump means a branch of the other crossing of the cone, or the centre curve not closing
-        const double jump = std::max(radius, 4 * d) * 2 * span + 2 * d;
+        const double reachOut = std::max(dWall, dFace);
+        const double jump = std::max(radius, 4 * reachOut) * 2 * span + 2 * reachOut;
         if (std::abs(zEdge - previousEdge) > jump || std::abs(zCentre - previousCentre) > jump) {
             refuse("a chamfer's ball centre curve does not close round its edge");
         }
@@ -10460,13 +10479,221 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         w = gp_Pnt(origin.XYZ() + around * radius + axis.XYZ() * zCentre);
         Foot lFoot = centreFoot;
         const gp_Dir centreNormal = coneNormal(c, lFoot);
-        l = gp_Pnt(c.XYZ() - centreNormal.XYZ() * (sCone * d));
+        l = gp_Pnt(c.XYZ() - centreNormal.XYZ() * (sCone * dFace));
         if (std::abs(offCone(l, lFoot)) > 1e-7 * std::max(1.0, radius)
             || coneNormal(l, lFoot).Angle(centreNormal) > 1e-7) {
             refuse(freeForm ? "a chamfer's ball has no single foot on its free-form face"
                             : "a chamfer's ball offset past its cone's apex");
         }
     };
+    // ops#1216 PR 2 (section 13, skeptic 14): the free-form kind's two offsets, by Newton on the two
+    // legs at the reference station from d for both. The stations are tracked from the vertex the
+    // short way round to the reference, and each contact curve's crossing of E's normal plane is
+    // bracketed on both sides of it. A failed solve keeps d, so that the checks below give their
+    // own refusals first, and then refuses
+    bool legsUnsolved = false;
+    if (freeForm) {
+        gp_Vec toReference(origin, referenceAt);
+        const double phiReference
+            = std::atan2(toReference.Dot(gp_Vec(y0)), toReference.Dot(gp_Vec(x0)));  // (-pi, pi]
+        const double vertexHeight = gp_Vec(origin, vertex).Dot(gp_Vec(axis));
+        struct State
+        {
+            double zEdge;
+            double zCentre;
+            Foot edgeFoot;
+            Foot centreFoot;
+        };
+        // The state at phi, marched from `from` (at phiFrom) in steps of at most half a span
+        auto march = [&](State from, double phiFrom, double phi, gp_Pnt& e, gp_Pnt& w, gp_Pnt& l) {
+            const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(phi - phiFrom) / (span / 2))));
+            gp_Pnt c;
+            for (int k = 1; k <= steps; ++k) {
+                station(phiFrom + (phi - phiFrom) * k / steps, from.zEdge, from.zCentre, from.edgeFoot,
+                        from.centreFoot, e, w, l, c);
+            }
+            return from;
+        };
+        auto legs = [&](double trialWall, double trialFace, double& legWall, double& legFace) {
+            if (trialWall <= 0 || trialFace <= 0 || radius + sCylinder * trialWall <= linearTolerance) {
+                refuse("a chamfer whose legs are its width could not be found");
+            }
+            dWall = trialWall;
+            dFace = trialFace;
+            ballRadius = radius + sCylinder * dWall;
+            gp_Pnt e, w, l;
+            const State start {vertexHeight, vertexHeight, vertexFoot, vertexFoot};
+            const State atReference = march(start, 0.0, phiReference, e, w, l);
+            const gp_Pnt edgeAt = e;
+            // E's tangent from the edge's points a little either side
+            const double h = 1e-4;
+            gp_Pnt ep, em, ignore1, ignore2;
+            march(atReference, phiReference, phiReference + h, ep, ignore1, ignore2);
+            march(atReference, phiReference, phiReference - h, em, ignore1, ignore2);
+            const gp_Vec chord(em, ep);
+            if (chord.Magnitude() < linearTolerance * h) {
+                refuse("a chamfer whose legs are its width could not be found");
+            }
+            const gp_Dir tangent(chord);
+            // One contact (0: W, 1: L): its crossing of E's normal plane, bracketed outward from the
+            // reference on both sides at once, then by regula falsi (Illinois) inside the bracket
+            auto crossing = [&](int which) {
+                auto offPlane = [&](const State& from, double phiFrom, double phi, gp_Pnt& at) {
+                    gp_Pnt ee, ww, ll;
+                    march(from, phiFrom, phi, ee, ww, ll);
+                    at = which == 0 ? ww : ll;
+                    return gp_Vec(edgeAt, at).Dot(gp_Vec(tangent));
+                };
+                gp_Pnt at;
+                const double g0 = offPlane(atReference, phiReference, phiReference, at);
+                if (std::abs(g0) < 1e-14 * scale) {
+                    return at.Distance(edgeAt);
+                }
+                const double step = span / 2;
+                State lower = atReference;
+                State upper = atReference;
+                double phiLower = phiReference;
+                double phiUpper = phiReference;
+                double gLower = g0;
+                double gUpper = g0;
+                State bracketFrom = atReference;
+                double a = phiReference;
+                double b = phiReference;
+                double ga = g0;
+                double gb = g0;
+                bool found = false;
+                for (int k = 0; k < static_cast<int>(pi / 2 / step) && !found; ++k) {
+                    gp_Pnt e2, w2, l2;
+                    const State nextUpper = march(upper, phiUpper, phiUpper + step, e2, w2, l2);
+                    const double gNextUpper = gp_Vec(edgeAt, which == 0 ? w2 : l2).Dot(gp_Vec(tangent));
+                    if (gNextUpper * gUpper <= 0) {
+                        bracketFrom = upper;
+                        a = phiUpper;
+                        ga = gUpper;
+                        b = phiUpper + step;
+                        gb = gNextUpper;
+                        found = true;
+                        break;
+                    }
+                    upper = nextUpper;
+                    phiUpper += step;
+                    gUpper = gNextUpper;
+                    const State nextLower = march(lower, phiLower, phiLower - step, e2, w2, l2);
+                    const double gNextLower = gp_Vec(edgeAt, which == 0 ? w2 : l2).Dot(gp_Vec(tangent));
+                    if (gNextLower * gLower <= 0) {
+                        bracketFrom = nextLower;
+                        a = phiLower - step;
+                        ga = gNextLower;
+                        b = phiLower;
+                        gb = gLower;
+                        found = true;
+                        break;
+                    }
+                    lower = nextLower;
+                    phiLower -= step;
+                    gLower = gNextLower;
+                }
+                if (!found) {
+                    refuse("a chamfer whose legs are its width could not be found");
+                }
+                const double phiFrom = a;
+                int side = 0;
+                for (int k = 0; k < 100; ++k) {
+                    const double m = (a * gb - b * ga) / (gb - ga);
+                    const double gm = offPlane(bracketFrom, phiFrom, m, at);
+                    if (std::abs(gm) < 1e-13 * scale || b - a < 1e-15) {
+                        return at.Distance(edgeAt);
+                    }
+                    if (gm * ga < 0) {
+                        b = m;
+                        gb = gm;
+                        if (side == -1) {
+                            ga /= 2;
+                        }
+                        side = -1;
+                    }
+                    else {
+                        a = m;
+                        ga = gm;
+                        if (side == 1) {
+                            gb /= 2;
+                        }
+                        side = 1;
+                    }
+                }
+                refuse("a chamfer whose legs are its width could not be found");
+                return 0.0;
+            };
+            legWall = crossing(0);
+            legFace = crossing(1);
+        };
+        try {
+            double x = d;
+            double y = d;
+            bool solved = false;
+            for (int k = 0; k < 40 && !solved; ++k) {
+                double lw = 0.0;
+                double lf = 0.0;
+                legs(x, y, lw, lf);
+                const double fx = lw - width;
+                const double fy = lf - width;
+                if (std::abs(fx) < 1e-12 * width && std::abs(fy) < 1e-12 * width) {
+                    solved = true;
+                    break;
+                }
+                const double hx = 1e-7 * x;
+                const double hy = 1e-7 * y;
+                double lwx = 0.0;
+                double lfx = 0.0;
+                double lwy = 0.0;
+                double lfy = 0.0;
+                legs(x + hx, y, lwx, lfx);
+                legs(x, y + hy, lwy, lfy);
+                const double j11 = (lwx - lw) / hx;
+                const double j12 = (lwy - lw) / hy;
+                const double j21 = (lfx - lf) / hx;
+                const double j22 = (lfy - lf) / hy;
+                const double det = j11 * j22 - j12 * j21;
+                if (!(std::abs(det) > 1e-12)) {
+                    break;
+                }
+                double sx = (fx * j22 - j12 * fy) / det;
+                double sy = (j11 * fy - j21 * fx) / det;
+                // A capped step: never more than half of either offset
+                const double cap = std::max(std::abs(sx) / (x / 2), std::abs(sy) / (y / 2));
+                if (cap > 1) {
+                    sx /= cap;
+                    sy /= cap;
+                }
+                x -= sx;
+                y -= sy;
+            }
+            // The final check, whether or not the iteration met its own tolerance
+            {
+                double lw = 0.0;
+                double lf = 0.0;
+                legs(x, y, lw, lf);
+                solved = std::abs(lw - width) <= 1e-9 * width && std::abs(lf - width) <= 1e-9 * width;
+            }
+            if (!solved) {
+                legsUnsolved = true;
+            }
+        }
+        catch (const Refusal& refusal) {
+            FC_LOG("chamfer of varying angle: legs not solved (" << refusal.reason << ")");
+            legsUnsolved = true;
+        }
+        if (legsUnsolved) {
+            dWall = d;
+            dFace = d;
+        }
+        FC_LOG("chamfer of varying angle: d " << d << ", dWall " << dWall << ", dFace " << dFace
+                                              << (legsUnsolved ? " (legs not solved)" : ""));
+        ballRadius = radius + sCylinder * dWall;
+        if (ballRadius <= linearTolerance) {
+            refuse("a chamfer's ball as large as the cylinder it rolls in");
+        }
+    }
     {
         // The first centre from the vertex's height, refined once round so that the start is
         // the one the stations end on
@@ -10507,7 +10734,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     if (freeForm) {
         // ops#1216 (skeptic check 2): each contact L on the face as trimmed (a periodic parameter
         // brought into the face's range first), the face bending toward the ball less than the
-        // ball, and no second stretch of the face within 2 d of the centre
+        // ball, and no second stretch of the face within 2 dFace of the centre
         double fu0 = 0.0;
         double fu1 = 0.0;
         double fv0 = 0.0;
@@ -10549,17 +10776,17 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
             const double root = std::sqrt(std::max(0.0, mean * mean - gauss));
             // A normal curvature k > 0 bends the face toward +n; the ball lies on sCone n
             const double toward = sCone > 0 ? mean + root : -(mean - root);
-            if (toward * d >= 1.0 - 1e-6) {
+            if (toward * dFace >= 1.0 - 1e-6) {
                 refuse("a chamfer's ball larger than its free-form face's curvature toward it");
             }
             GeomAPI_ProjectPointOnSurf projection(centres[i], surface);
             for (int k = 1; k <= projection.NbPoints(); ++k) {
                 const double away = projection.Distance(k);
-                // Any point of the surface: closer than d cuts the ball
-                if (away < d - tolerance) {
+                // Any point of the surface: closer than dFace cuts the ball
+                if (away < dFace - tolerance) {
                     refuse("a chamfer's ball cuts its free-form face elsewhere");
                 }
-                if (away >= 2 * d || projection.Point(k).Distance(conePoints[i]) <= d) {
+                if (away >= 2 * dFace || projection.Point(k).Distance(conePoints[i]) <= dFace) {
                     continue;
                 }
                 // A second stretch is a second foot: the centre on the surface's normal there.
@@ -10586,6 +10813,9 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                 }
             }
         }
+    }
+    if (legsUnsolved) {
+        refuse("a chamfer whose legs are its width could not be found");
     }
     // The edge itself is the stations' E: the analysis is the base's (an intersection edge on a
     // free-form face lies off it by up to its tolerance)
@@ -10653,8 +10883,15 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
             && gp_Vec(wr, c).Angle(radial * sCylinder) < 1e-5
             && gp_Vec(lr, c).Angle(gp_Vec(coneNormal(lr, railFoot)) * sCone) < 1e-5;
         if (onCylinder > tolerance || std::abs(offCone(lr, railFoot)) > tolerance
-            || std::abs(wr.Distance(c) - d) > tolerance || std::abs(lr.Distance(c) - d) > tolerance
+            || std::abs(wr.Distance(c) - dWall) > tolerance || std::abs(lr.Distance(c) - dFace) > tolerance
             || !normalThrough) {
+            FC_LOG("chamfer rail check at phi " << phi << ": on cylinder " << onCylinder << ", off face "
+                                                << offCone(lr, railFoot) << ", wall "
+                                                << wr.Distance(c) - dWall << ", face "
+                                                << lr.Distance(c) - dFace << ", normals "
+                                                << gp_Vec(wr, c).Angle(radial * sCylinder) << " / "
+                                                << gp_Vec(lr, c).Angle(gp_Vec(coneNormal(lr, railFoot)) * sCone)
+                                                << ", tolerance " << tolerance);
             refuse("a chamfer's rail along a cylinder and a cone is off its ball");
         }
     }
@@ -10718,7 +10955,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     Bnd_Box box;
     BRepBndLib::Add(region, box);
     const double reach = std::sqrt(box.SquareExtent()) + 1.0;
-    const double size = 2 * (origin.Distance(vertex) + radius + 6 * d) + 1.0;
+    const double size = 2 * (origin.Distance(vertex) + radius + 6 * std::max(dWall, dFace)) + 1.0;
     const TopoDS_Shape cylinder
         = BRepPrimAPI_MakeCylinder(gp_Ax2(origin.Translated(-gp_Vec(axis) * size), axis, x0),
                                    radius,
@@ -10769,8 +11006,36 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     };
     // The cone's normal points away from its axis: the ball on its side lies outside the frustum.
     // A free-form face's solid lies on the side away from the ball
-    TopoDS_Shape tool = freeForm || sCone > 0 ? cutBy(region, frustum) : commonOf(region, frustum);
-    tool = sCylinder > 0 ? cutBy(tool, cylinder) : commonOf(tool, cylinder);
+    auto byFace = [&](const TopoDS_Shape& shape) {
+        return freeForm || sCone > 0 ? cutBy(shape, frustum) : commonOf(shape, frustum);
+    };
+    auto byCylinder = [&](const TopoDS_Shape& shape) {
+        return sCylinder > 0 ? cutBy(shape, cylinder) : commonOf(shape, cylinder);
+    };
+    auto solids = [](const TopoDS_Shape& shape) {
+        int n = 0;
+        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+            ++n;
+        }
+        return n;
+    };
+    TopoDS_Shape tool = byCylinder(byFace(region));
+    if (freeForm && solids(tool) != 1) {
+        // ops#1216 PR 2: the cut by a free-form face's solid can return the region whole (measured:
+        // a rim's vertex as the reference station, w 0.5 on a B-spline plane tilted 15 deg; the
+        // region's common with that solid is empty to OCCT at fuzzy values 0 to 1e-6, and the piece
+        // beyond the face is left as a second solid). The other order is tried once; the check
+        // below still holds, and a refusal there keeps this one's
+        try {
+            const TopoDS_Shape other = byFace(byCylinder(region));
+            if (solids(other) == 1) {
+                FC_LOG("chamfer of varying angle: tool cut by the cylinder first");
+                tool = other;
+            }
+        }
+        catch (const Refusal&) {
+        }
+    }
     Tool result;
     for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
         if (!result.solid.IsNull()) {
