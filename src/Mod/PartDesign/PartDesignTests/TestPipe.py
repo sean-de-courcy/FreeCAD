@@ -6917,6 +6917,25 @@ class TestPipeKinkCorner(unittest.TestCase):
                 else:
                     self.assertRefuses(pipe, "couldn't be trimmed")
 
+    def testTouchingTheAxisAtTheFloorIsPinned(self):
+        """Review r7, TouchingCircleOut5 (debt, ops#1300; ruling c888 (a)): line of 10 "out"
+        exactly 5 degrees (the mitre's floor) into the arc of R 4, then a tangent line of 10; a
+        circle of r 1 centred 1.0 off, touching the turn's axis. The build is 0.0025 under the
+        bisector mitre (87.231554; 2.9e-5 of the pipe), and no boolean near the kink reads it
+        reliably there. Onshape unmeasured (RB249, r 0.5 touching at 5, is the mitre). Pinned to
+        today's value so a change shows; the oracle row in the issue decides what is right."""
+        kink, a, c45 = V(4, 0, 4), math.radians(5), math.cos(math.pi / 4)
+        d = V(math.cos(a), 0, math.sin(a))
+        edges = [
+            Part.LineSegment(kink + d * 10, kink),
+            Part.Arc(kink, V(4 - 4 * c45, 0, 4 * c45), V(0, 0, 0)),
+            Part.LineSegment(V(0, 0, 0), V(0, 0, -10)),
+        ]
+        at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
+        pipe = self.pipe(edges, radius=1, centre=1.0, at=at)
+        self.assertValidSolid(pipe)
+        self.assertAlmostEqual(pipe.Shape.Volume, 87.229068, delta=1e-5)
+
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
         of 10 turned 10 degrees in builds; turned 10 degrees oblique (in and +Y at once), the line's
