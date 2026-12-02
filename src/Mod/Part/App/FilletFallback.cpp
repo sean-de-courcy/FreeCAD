@@ -7248,7 +7248,7 @@ Tool ruledTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2]
 /// Whether every vertex of the shape lies in the plane (a face: also a plane parallel to it), within
 /// linearTolerance, or with withinVertexTolerance within the vertex's own tolerance where larger
 bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane, bool withinVertexTolerance = false);
-TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other);
+TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other, double fuzzy = 0.0);
 /** The construction's sheets on this thread (ops#999; construct()): centred in its second try, and
  * whether its first made one that the second would centre */
 struct SheetTry
@@ -11839,8 +11839,9 @@ void findContactFaces(Tool& tool)
     }
 }
 
-/// The common part of two shapes (faces, or solids), without changing either
-TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other)
+/// The common part of two shapes (faces, or solids), without changing either; with a fuzzy value
+/// where one is given
+TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other, double fuzzy)
 {
     TopTools_ListOfShape arguments;
     arguments.Append(shape);
@@ -11851,6 +11852,9 @@ TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other)
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
     common.SetRunParallel(Standard_False);
+    if (fuzzy > 0) {
+        common.SetFuzzyValue(fuzzy);
+    }
     common.Build();
     if (!common.IsDone() || common.HasErrors()) {
         refuse("intersecting a tool with the base failed");
@@ -14725,11 +14729,78 @@ void trimByTangentWalls(
     refuse("a wall's surface does not cut off the dress-up that runs into it");
 }
 
+/// For the log, where a stage's cut leaves an image of a tool's contact face (ops#1215): each
+/// image's surface type, area and extent, and how far each of its vertices lies from the nearest
+/// vertex of the stage's argument, with the tolerances of both
+std::string describeLeftContact(
+    const std::vector<TopoDS_Shape>& images,
+    const TopoDS_Shape& argument
+)
+{
+    TopTools_IndexedMapOfShape argumentVertices;
+    TopExp::MapShapes(argument, TopAbs_VERTEX, argumentVertices);
+    std::ostringstream ss;
+    ss.precision(4);
+    for (const auto& image : images) {
+        if (image.ShapeType() != TopAbs_FACE) {
+            continue;
+        }
+        const TopoDS_Face& face = TopoDS::Face(image);
+        Bnd_Box box;
+        BRepBndLib::Add(face, box);
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, Standard_False).GetType();
+        ss << " [surface type " << static_cast<int>(type) << ", area " << areaOf(face)
+           << ", extent " << std::sqrt(box.SquareExtent());
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(face, TopAbs_VERTEX, vertices);
+        for (int i = 1; i <= vertices.Extent(); ++i) {
+            const TopoDS_Vertex& vertex = TopoDS::Vertex(vertices(i));
+            const gp_Pnt point = BRep_Tool::Pnt(vertex);
+            double nearest = std::numeric_limits<double>::infinity();
+            double nearestTolerance = 0.0;
+            for (int j = 1; j <= argumentVertices.Extent(); ++j) {
+                const TopoDS_Vertex& other = TopoDS::Vertex(argumentVertices(j));
+                const double distance = point.Distance(BRep_Tool::Pnt(other));
+                if (distance < nearest) {
+                    nearest = distance;
+                    nearestTolerance = BRep_Tool::Tolerance(other);
+                }
+            }
+            ss << "; vertex (" << point.X() << ", " << point.Y() << ", " << point.Z()
+               << ") tolerance " << BRep_Tool::Tolerance(vertex) << ", " << nearest
+               << " from the argument's nearest vertex, tolerance " << nearestTolerance;
+        }
+        ss << "]";
+    }
+    return ss.str();
+}
+
 /** One Boolean stage, and its checks (5.6, interface point 5). The volume it must remove or add is
  * the caller's: the tools' closed forms less the overlaps at unequal corners, or, for a trimmed
  * tool, its common part with the shape. The tolerance scales with the tools' closed forms, and
  * grows only by what the Booleans' raised tolerances can cost the measurement (raisedTolerance):
  * the stage's own and the caller's (expectedAllowance, for a measured expectation)
+ */
+/// Request::contactFuzzy for the construction on this thread, and how many stages it redid
+thread_local bool contactFuzzyOn = false;
+thread_local int contactFuzzyRedos = 0;
+thread_local double contactFuzzyArea = 0.0;  // the area of the contact faces the redone cuts left
+
+/// The redo of a stage's cut with a fuzzy value (ops#1215): the first try's raised tolerance and
+/// expected allowance, which the redo's do not exceed, and the area of the contact faces it left,
+/// over which the fuzzy value may merge away a sliver as thick as itself at most
+struct FuzzyRedo
+{
+    double fuzzy = 0.0;
+    double firstRaised = 0.0;
+    double firstAllowance = 0.0;
+    double leftArea = 0.0;
+};
+
+/** @param measured The expectation is the measured common part of the shape and the stage's one
+ * tool (a trimmed tool's): a redo with a fuzzy value measures it again with that value, since the
+ * first try's common misses as its cut does (ops#1215). The construction's final volume check
+ * still holds the result to the tools' common parts with the base, measured without
  */
 TopoDS_Shape applyTools(
     const TopoDS_Shape& shape,
@@ -14737,9 +14808,21 @@ TopoDS_Shape applyTools(
     double expected,
     bool cut,
     std::vector<Stage>& stages,
-    double expectedAllowance = 0.0
+    double expectedAllowance = 0.0,
+    bool measured = false,
+    const FuzzyRedo* redo = nullptr
 )
 {
+    if (redo && measured && tools.size() == 1) {
+        const TopoDS_Shape common = commonOf(shape, tools.front()->solid, redo->fuzzy);
+        expected = volumeOf(common);
+        // (The fuzzy value raises the common's tolerances too: the first try's allowance at most)
+        const TopoDS_Shape& solid = tools.front()->solid;
+        expectedAllowance = std::min(
+            redo->firstAllowance,
+            raisedTolerance(common, {shape, solid}) * squareSize(solid)
+        );
+    }
     TopTools_ListOfShape arguments;
     arguments.Append(shape);
     TopTools_ListOfShape toolShapes;
@@ -14764,6 +14847,9 @@ TopoDS_Shape applyTools(
     // cylinder's top rounded at r = R invalid, which the checks refuse)
     operation->SetNonDestructive(Standard_True);
     operation->SetRunParallel(Standard_False);
+    if (redo) {
+        operation->SetFuzzyValue(redo->fuzzy);
+    }
     operation->Build();
     if (!operation->IsDone() || operation->HasErrors()) {
         refuse(cut ? "the cut failed" : "the fuse failed");
@@ -14778,7 +14864,15 @@ TopoDS_Shape applyTools(
         inputs.push_back(tool->solid);
     }
     double raised = raisedTolerance(result, inputs);
+    if (redo) {
+        // The fuzzy value raises the new vertices' tolerances, which would widen the bound to
+        // far more than a strip merged within it (skeptic of ops#1215, case 1): the first try's
+        raised = std::min(raised, redo->firstRaised);
+    }
     double bound = scale + raised * size + expectedAllowance;
+    if (redo) {
+        bound += redo->fuzzy * redo->leftArea;
+    }
     if (std::abs(change - expected) > bound) {
         // OCCT's default integration is not exact on free-form faces, and its error there moves
         // with the shape it integrates (about a point it takes from the shape): the faces the stage
@@ -14804,14 +14898,71 @@ TopoDS_Shape applyTools(
                + " instead of " + describe(expected));
     }
     stages.emplace_back(operation->History(), result);
+    std::vector<TopoDS_Shape> left;
     for (const auto* tool : tools) {
         for (const auto& contact : tool->contactFaces) {
-            if (!stages.back().images(contact).empty()) {
-                refuse("a tool's face on a face next to its edge is left in the result");
+            for (const auto& image : stages.back().images(contact)) {
+                left.push_back(image);
             }
         }
     }
-    return result;
+    if (left.empty()) {
+        return result;
+    }
+    FC_LOG("a stage's " << (cut ? "cut" : "fuse") << " of " << tools.size() << " tool(s)"
+                        << (redo ? ", redone with a fuzzy value," : "")
+                        << " leaves a contact face:" << describeLeftContact(left, shape));
+    // ops#1215: where the tool's far side lands on the base's edges within Parasolid's
+    // resolution (a round as high as its wall), the cut keeps the wall the tool takes: once more
+    // with a fuzzy value of that resolution, every check above run again. Not where a tool has an
+    // edge (other than a degenerate one) shorter than a hundred times that value, which the fuzzy
+    // value could merge away
+    if (cut && !redo && contactFuzzyOn) {
+        double shortest = std::numeric_limits<double>::infinity();
+        for (const auto* tool : tools) {
+            for (TopExp_Explorer it(tool->solid, TopAbs_EDGE); it.More(); it.Next()) {
+                if (BRep_Tool::Degenerated(TopoDS::Edge(it.Current()))) {
+                    continue;  // (a sphere's pole)
+                }
+                GProp_GProps props;
+                BRepGProp::LinearProperties(it.Current(), props);
+                shortest = std::min(shortest, props.Mass());
+            }
+        }
+        if (shortest < 100 * contactFuzzyValue) {
+            FC_LOG("the stage's cut is not redone with a fuzzy value: a tool's edge is "
+                   << shortest << " long");
+        }
+        else {
+            FuzzyRedo again;
+            again.fuzzy = contactFuzzyValue;
+            again.firstRaised = raised;
+            again.firstAllowance = expectedAllowance;
+            for (const auto& image : left) {
+                again.leftArea += areaOf(image);
+            }
+            stages.pop_back();
+            try {
+                TopoDS_Shape fuzzyResult = applyTools(
+                    shape, tools, expected, cut, stages, expectedAllowance, measured, &again
+                );
+                ++contactFuzzyRedos;
+                contactFuzzyArea += again.leftArea;
+                FC_LOG("the stage's cut redone with a fuzzy value of "
+                       << contactFuzzyValue << " leaves no contact face");
+                return fuzzyResult;
+            }
+            catch (const Refusal& refusal) {
+                FC_LOG("the stage's cut redone with a fuzzy value refuses: " << refusal.reason);
+            }
+            catch (const Standard_Failure& e) {
+                FC_LOG("the stage's cut redone with a fuzzy value refuses: OCCT: "
+                       << e.GetMessageString());
+            }
+        }
+    }
+    // The first try's reason stands
+    refuse(contactLeftRefusal);
 }
 
 /// The largest tolerance of the shape and its sub-shapes, at least linearTolerance
@@ -14911,11 +15062,16 @@ bool grownToItsEnds(const TopoDS_Edge& edge,
     return true;
 }
 
+/** @param within An edge whose tolerance is no more than this is not counted (ops#1215: after a
+ * stage's cut redone with a fuzzy value of Parasolid's resolution, a sliver within that resolution
+ * merged away is at the limit in Onshape too; one wider still refuses)
+ */
 TopoDS_Edge grownEdge(
     const TopoDS_Shape& result,
     const TopoDS_Shape& base,
     const TopTools_DataMapOfShapeReal& faceTolerances,
-    const TopTools_IndexedMapOfShape* asBase = nullptr
+    const TopTools_IndexedMapOfShape* asBase = nullptr,
+    double within = 0.0
 )
 {
     TopTools_IndexedMapOfShape baseEdges;
@@ -14936,7 +15092,8 @@ TopoDS_Edge grownEdge(
                 tolerance ? *tolerance : BRep_Tool::Tolerance(TopoDS::Face(face))
             );
         }
-        if (BRep_Tool::Tolerance(edge) > 2 * faceTolerance && !grownToItsEnds(edge, edgeFaces)) {
+        if (BRep_Tool::Tolerance(edge) > std::max(2 * faceTolerance, within)
+            && !grownToItsEnds(edge, edgeFaces)) {
             return edge;
         }
     }
@@ -18172,16 +18329,12 @@ TopoDS_Shape constructShape(
     double trimmedVolume = 0.0;
     double trimmedAllowance = 0.0;  // what raised tolerances can cost trimmedVolume's measurements
     std::vector<TopoDS_Shape> lenses;  // the pairs' common parts in the base: the cut removes them
-    if (trimmed) {
-        if (!overlaps.empty()) {
-            refuse("a dress-up past its face at a corner with unequal angles");
-        }
-        // At a three-edge corner the edge tools end on planes through the corner piece's centre:
-        // run past the vertex (an oblique slab's obtuse corners), they leave the material there
-        // in a way the union doesn't model (5.3)
-        if (!corners.empty()) {
-            refuse("a tangent strip runs off its face at a three-edge corner");
-        }
+    // (A lambda: measured again with a fuzzy value where a stage's cut was redone with one,
+    // ops#1215)
+    auto measureTrimmed = [&](double fuzzy) {
+        trimmedVolume = 0.0;
+        trimmedAllowance = 0.0;
+        lenses.clear();
         std::vector<const Tool*> cutTools;
         std::vector<TopoDS_Shape> inside;
         std::vector<Bnd_Box> boxes;
@@ -18190,7 +18343,7 @@ TopoDS_Shape constructShape(
                 continue;
             }
             cutTools.push_back(&tool);
-            inside.push_back(commonOf(base.getShape(), tool.solid));
+            inside.push_back(commonOf(base.getShape(), tool.solid, fuzzy));
             trimmedVolume += volumeOf(inside.back());
             trimmedAllowance += raisedTolerance(inside.back(), {base.getShape(), tool.solid})
                 * squareSize(tool.solid);
@@ -18210,7 +18363,7 @@ TopoDS_Shape constructShape(
                 if (boxes[i].IsOut(boxes[j])) {
                     continue;
                 }
-                TopoDS_Shape common = commonOf(inside[i], cutTools[j]->solid);
+                TopoDS_Shape common = commonOf(inside[i], cutTools[j]->solid, fuzzy);
                 double both = volumeOf(common);
                 if (both > overlapTolerance(i, j)) {
                     pairs[i][j] = true;
@@ -18241,7 +18394,7 @@ TopoDS_Shape constructShape(
                             refuse("four tools of a dress-up past its faces overlap");
                         }
                     }
-                    TopoDS_Shape triple = commonOf(pairCommons[i][j], cutTools[k]->solid);
+                    TopoDS_Shape triple = commonOf(pairCommons[i][j], cutTools[k]->solid, fuzzy);
                     trimmedVolume += volumeOf(triple);
                     trimmedAllowance += raisedTolerance(triple, {pairCommons[i][j], cutTools[k]->solid})
                         * std::min(
@@ -18252,6 +18405,18 @@ TopoDS_Shape constructShape(
                 }
             }
         }
+    };
+    if (trimmed) {
+        if (!overlaps.empty()) {
+            refuse("a dress-up past its face at a corner with unequal angles");
+        }
+        // At a three-edge corner the edge tools end on planes through the corner piece's centre:
+        // run past the vertex (an oblique slab's obtuse corners), they leave the material there
+        // in a way the union doesn't model (5.3)
+        if (!corners.empty()) {
+            refuse("a tangent strip runs off its face at a three-edge corner");
+        }
+        measureTrimmed(0.0);
     }
 
     // The tools' faces' tolerances before the Booleans, for the check for merged faces: a merge
@@ -18264,6 +18429,8 @@ TopoDS_Shape constructShape(
     }
 
     std::vector<Stage> stages;
+    const int redosBefore = contactFuzzyRedos;  // (this construction's own redos: ops#1215)
+    const double redoAreaBefore = contactFuzzyArea;
     std::vector<size_t> toolStage(tools.size(), 0);
     TopoDS_Shape shape = base.getShape();
     // The measured tools (a tight wall arc's, C4 shape A) first, each on its own: cut after the
@@ -18303,7 +18470,7 @@ TopoDS_Shape constructShape(
                     double allowance = raisedTolerance(common, {shape, tools[i].solid})
                         * squareSize(tools[i].solid);
 
-                    shape = applyTools(shape, {&tools[i]}, expected, true, stages, allowance);
+                    shape = applyTools(shape, {&tools[i]}, expected, true, stages, allowance, true);
                 }
             }
             continue;
@@ -19038,6 +19205,18 @@ TopoDS_Shape constructShape(
         unmerge();
     }
 
+    // ops#1215: where this construction redid a stage's cut with a fuzzy value, the trimmed tools'
+    // common parts with the base miss as that cut did: measured again with the same value. The
+    // allowance is then not the result's raised tolerances, which the fuzzy value raises far past
+    // what it can merge: what the commons' measurements without it allow, and a sliver as thick
+    // as the fuzzy value over the contact faces the first tries left
+    const bool redone = contactFuzzyRedos > redosBefore;
+    const double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore);
+    if (redone && trimmed) {
+        const double plain = trimmedAllowance;
+        measureTrimmed(contactFuzzyValue);
+        trimmedAllowance = plain;
+    }
     auto checkResult = [&]() {
         // The checks of the result
         if (countSolids(shape) != 1) {
@@ -19070,7 +19249,9 @@ TopoDS_Shape constructShape(
                 bindImages(toolStage[i], face, tolerance);
             }
         }
-        if (TopoDS_Edge grown = grownEdge(shape, base.getShape(), faceTolerances, &copiedBase);
+        const double mergedWithin = contactFuzzyRedos > redosBefore ? contactFuzzyValue : 0.0;
+        if (TopoDS_Edge grown
+            = grownEdge(shape, base.getShape(), faceTolerances, &copiedBase, mergedWithin);
             !grown.IsNull()) {
             refuse("an edge's tolerance grew to " + describe(BRep_Tool::Tolerance(grown))
                    + ": a face was merged away");
@@ -19109,8 +19290,8 @@ TopoDS_Shape constructShape(
             inputs.push_back(tool.solid);
             size = std::max(size, squareSize(tool.solid));
         }
-        double allowance =
-            raisedTolerance(shape, inputs) * size + (trimmed ? trimmedAllowance : 0.0);
+        double allowance = (redone ? redoneAllowance : raisedTolerance(shape, inputs) * size)
+            + (trimmed ? trimmedAllowance : 0.0);
         if (std::abs(measured - expected) > volumeTolerance * scale + allowance) {
             // As in applyTools: OCCT's default integration of free-form faces doesn't cancel
             // between the base and the result; both again, adaptively
@@ -26019,7 +26200,60 @@ bool constructTries(
 }
 }  // namespace
 
+namespace
+{
+bool constructAll(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    Construction& out,
+    std::string* reason
+);
+}  // namespace
+
 bool construct(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    Construction& out,
+    std::string* reason
+)
+{
+    // Request::contactFuzzy for this construction's stages (ops#1215)
+    struct Scope
+    {
+        bool outerOn = contactFuzzyOn;
+        int outerRedos = contactFuzzyRedos;
+        double outerArea = contactFuzzyArea;
+        explicit Scope(bool on)
+        {
+            contactFuzzyOn = on;
+            contactFuzzyRedos = 0;
+            contactFuzzyArea = 0.0;
+        }
+        ~Scope()
+        {
+            contactFuzzyOn = outerOn;
+            contactFuzzyRedos = outerRedos;
+            contactFuzzyArea = outerArea;
+        }
+    } scope(request.contactFuzzy);
+    if (!constructAll(base, edges, request, out, reason)) {
+        return false;
+    }
+    if (request.contactFuzzy) {
+        // The caller's last try: every route that built the dress-up before is asked first
+        out.newRule = true;
+        out.contactFuzzy = true;
+        FC_LOG("built by the last try with fuzzy cuts where a contact face was left ("
+               << contactFuzzyRedos << " stage(s) redone)");
+    }
+    return true;
+}
+
+namespace
+{
+bool constructAll(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
@@ -26056,6 +26290,7 @@ bool construct(
     out = std::move(more);
     return true;
 }
+}  // namespace
 
 namespace
 {
@@ -27471,6 +27706,7 @@ bool constructSolid(
     out.newRule = false;
     out.morePoints = false;
     out.fuzzy = false;
+    out.contactFuzzy = false;
     out.merged = MergedNames();
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that
     // refuses, or fails a check of its result, goes to the construction by Booleans below. The

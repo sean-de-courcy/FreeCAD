@@ -12784,3 +12784,102 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         self.refuses(fallingBase, self.mouth(fallingBase), "E falling away from F")
         short = self.base(self.slab("P", x0=-2.0, x1=2.0))
         self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")
+
+
+class LipRoundAtItsWallsHeightTest(unittest.TestCase):
+    """ops#1215: a round of radius 1 along a slab's lower outline (a line, a corner arc of radius 1,
+    the scoop's arc of radius 8, a corner arc of radius 1, a line), the slab as thick as the radius,
+    over a pocket whose strip under the slab is 0.98 wide, narrower than the radius. The round takes
+    the whole wall: its far side lands on the wall's far edges, over the corner arcs a sphere whose
+    centre lies on the arc's axis in the slab's top face, along the scoop a torus.
+
+    Where the slab is thinner than the radius by less than Parasolid's linear resolution (1e-5 mm),
+    Onshape is at the limit and builds the same round; the trimmed tools' cuts left a wall of the
+    outline in the result, so the construction refused. A last pass redoes such a cut once with a
+    fuzzy value of that resolution, every check run again on its result."""
+
+    R = 1.0
+    SCOOP = 8.0
+    STRIP = 0.98
+    C = V(3, 3, 0)
+
+    def turned(self, tool):
+        tool.rotate(V(self.C.x, self.C.y, 0), V(0, 0, 1), 225)
+        return tool
+
+    def model(self, thick):
+        """The block with its scooped corner, the slab thick high; its corner arcs (r 1) are the
+        base's. The pocket is about the block's corner, the strip 0.98 wide on the diagonal"""
+        R, C = self.R, self.C
+        slab = Part.makeBox(30, 30, thick).cut(self.turned(Part.makeCylinder(self.SCOOP, thick, V(C.x, C.y, 0))))
+        corners = [
+            e
+            for e in slab.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.Length - thick) < 1e-9
+            and abs(e.Vertexes[0].Point.x - e.Vertexes[1].Point.x) < 1e-9
+            and abs(e.Vertexes[0].Point.y - e.Vertexes[1].Point.y) < 1e-9
+            and abs(V(e.Vertexes[0].Point.x - C.x, e.Vertexes[0].Point.y - C.y, 0).Length - self.SCOOP) < 1e-6
+        ]
+        self.assertEqual(len(corners), 2)
+        slab = slab.makeFillet(R, corners)
+        pocket = Part.makeCylinder(self.SCOOP + self.STRIP + math.hypot(C.x, C.y), 10, V(0, 0, -10))
+        pocket.rotate(V(0, 0, 0), V(0, 0, 1), 225)
+        base = slab.fuse(Part.makeBox(30, 30, 10, V(0, 0, -10)).cut(pocket)).removeSplitter()
+        chain = []
+        for e in base.Edges:
+            if any(abs(v.Point.z) > 1e-7 for v in e.Vertexes):
+                continue
+            mid = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            if e.Curve.TypeId == "Part::GeomCircle":
+                if abs(e.Curve.Radius - R) < 1e-6 or abs(e.Curve.Radius - self.SCOOP) < 1e-6:
+                    chain.append(e)
+            elif e.Curve.TypeId == "Part::GeomLine" and e.Length < 2 and (abs(mid.x) < 1e-7 or abs(mid.y) < 1e-7):
+                chain.append(e)
+        self.assertEqual(len(chain), 5)
+        return base, chain
+
+    def walls_left(self, shape, thick):
+        """Vertical cylinders of the slab's outline still between z 0 and its top (expected none)"""
+        return [
+            f
+            for f in shape.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder"
+            and abs(abs(f.Surface.Axis.z) - 1) < 1e-9
+            and f.BoundBox.ZMin > -1e-4
+            and f.BoundBox.ZMax < thick + 1e-4
+        ]
+
+    def round(self, thick):
+        base, chain = self.model(thick)
+        shape = base.makeFillet(self.R, chain)
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(self.walls_left(shape, thick), [])
+        kinds = sorted(f.Surface.TypeId for f in shape.Faces if f.Surface.TypeId in ("Part::GeomSphere", "Part::GeomToroid"))
+        self.assertEqual(kinds, ["Part::GeomSphere", "Part::GeomSphere", "Part::GeomToroid"])
+        return base, shape
+
+    def testAtTheWallsHeight(self):
+        base, shape = self.round(self.R)
+        self.assertEqual(len(shape.Faces), 14)
+
+    def testThinnerByLessThanTheResolution(self):
+        exactBase, exact = self.round(self.R)
+        removed = exactBase.Volume - exact.Volume
+        # (At 3e-7 the construction refuses by the merged-face check before any contact face is
+        # left, at 1e-6 by its walls before any Boolean: not this case, filed under ops#1215)
+        for d in (1e-7, 6e-7):
+            with self.subTest(d=d):
+                base, shape = self.round(self.R - d)
+                self.assertEqual(len(shape.Faces), len(exact.Faces))
+                # What the round removes moves with the wall's height by about d times the
+                # section's width along the chain (about 20 mm): within 1e-4 of the exact
+                self.assertAlmostEqual(base.Volume - shape.Volume, removed, delta=1e-4)
+
+    def testThinnerPastTheResolutionIsNotBuilt(self):
+        # 2e-5 thinner than the radius, past Parasolid's resolution: no round of radius 1 fits the
+        # wall, and nothing is merged to make one
+        base, chain = self.model(self.R - 2e-5)
+        with self.assertRaises(Part.OCCError):
+            base.makeFillet(self.R, chain)
