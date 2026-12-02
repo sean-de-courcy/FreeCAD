@@ -602,6 +602,20 @@ names it.
 | `fix/i898-e-mouth-end` | fix | ops#898 | - | open | `6d25318d53` (fork PR 606), 2026-12-01 | drop if upstream's fillet builds a V-notch mouth whose sides end under an overhanging face (E) |
 | `fix/i1242-macos-known` | fix | ops#1242 | - | `integration` `94fadb3b99` | `bc1da649b0` (fork PR 610), 2026-12-01 | never (test list only) |
 | `fix/i1259-ci-green` | fix | ops#1259 | - | `integration` `bc1da649b0` | (fork PR 629) | never (tests, test lists and CI only) |
+| `fix/i1223-e1` | fix | ops#1223 | - | `fix/i1223-refine-t` `ba3629d1ae` (fork PR 604) | (fork PR 640, train 3) | never (fork feature) |
+| `fix/i1223-otw-ridge` | fix | ops#1223 | - | `fix/i1223-e1` `18388b6192` (E1 PR) | (fork PR 640, train 3) | never (fork feature) |
+| `fix/i1221-fillet-null-read` | fix | ops#1221 | - | open | (fork PR 640, train 3) | dropped if OCCT's ChFi3d stops reading a null pcurve in `PerformSetOfKGen` |
+| `fix/i1245-overhang-copy` | fix | ops#1245 | - | `integration` via PR 610 `10a069a068` | (fork PR 640, train 3) | when ops#1053's route changes |
+| `fix/i1244-thicken-tight` | fix | ops#1244 | - | `integration` via PR 610 `10a069a068` | (fork PR 640, train 3) | when Thicken's bend union changes |
+| `fix/i1223-refine-m` | fix | ops#1223 | - | `fix/i1223-refine-t` `ba3629d1ae` (fork PR 604) | (fork PR 640, train 3) | never (fork feature) |
+| `fix/i1239-pinch-fillet` | fix | ops#1239 | - | `fix/i1223-e1` `18388b6192` (fork PR 609) | (fork PR 640, train 3) | never (fork feature) |
+| `fix/i1216-guard` | fix | ops#1216 | - | `integration` `bc1da649b0` | (fork PR 640, train 3) | when the chamfer's WidthAt guard changes |
+| `fix/i1223-rblend` | fix | ops#1223 | - | `integration` `bc1da649b0` | (fork PR 640, train 4) | when OCCT's fillet stops cutting a walked blend at a wall's seam |
+| `fix/i1223-refine-r` | fix | ops#1223 | - | `fix/i1223-refine-m` `b474bd253e` (fork PR 620) | (fork PR 640, train 4) | never (fork feature) |
+| `fix/i1247-runon-contours` | fix | ops#1247 | - | `integration` `bc1da649b0` | (fork PR 640, train 4) | when ops#883's run-on construction changes |
+| `fix/i1216-freeform` | fix | ops#1216 | PR 617 | `fix/i1216-guard` `bf55fdd81c` | (fork PR 640, train 4) | when a chamfer's rim on a free-form face changes |
+| `fix/i1216-pieces` | fix | ops#1216 | PR 623 | `fix/i1216-freeform` `f36ae09150` | (fork PR 640, train 4) | when a chamfer's rim in pieces changes |
+| `fix/i1246-chamfer-arc-runpast` | fix | ops#1246 | - | `integration` `bc1da649b0` | (fork PR 640, train 4) | when the fillet fallback stops consuming a face for a minor arc dressed wider than its sagitta |
 
 ## Fork-only commits in carried topics
 
