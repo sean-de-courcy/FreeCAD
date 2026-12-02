@@ -35,6 +35,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 
 
+#include <App/Document.h>
 #include <SignalException.h>
 #include "FeatureChamfer.h"
 #include "FilletFallback.h"

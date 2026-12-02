@@ -6203,29 +6203,13 @@ std::optional<MitreAt> mitreAt(const Context& ctx, const TopoDS_Vertex& vertex)
         }
         convex = *pickedConvex[0];
         meeting = unpickedConvex.front() == convex;
-        if (at.unpicked.size() == 1 && meeting) {
+        // A vertex of three edges is not reported: there OCCT already builds Onshape's crease
+        // (mac1136b's probe of 12-02 on the designed models: h0 at r 0.5, 5 and 20 and its
+        // chamfer, D's two three-edge corners, a box corner), so it stays on today's path, and
+        // the vertex mitres still take it as Corner2 when another vertex asks them. Corner2Part
+        // (section 9) widens this to the unmirrored three-face vertex.
+        if (at.unpicked.size() == 1) {
             return std::nullopt;
-        }
-        if (at.unpicked.size() == 1
-            && (BRepAdaptor_Curve(picked[0]).GetType() != GeomAbs_Line
-                || BRepAdaptor_Curve(picked[1]).GetType() != GeomAbs_Line)) {
-            try {
-                const EdgeData a = analyse(ctx, picked[0]);
-                const EdgeData b = analyse(ctx, picked[1]);
-                TopoDS_Face shared;
-                for (const auto& mine : a.faces) {
-                    for (const auto& theirs : b.faces) {
-                        shared = mine.IsSame(theirs) ? mine : shared;
-                    }
-                }
-                if (!shared.IsNull()
-                    && BRepAdaptor_Surface(shared, Standard_False).GetType() == GeomAbs_Plane
-                    && mitreCornerRefusal(ctx, a, b, vertex, shared).empty()) {
-                    return std::nullopt;
-                }
-            }
-            catch (const Refusal&) {
-            }
         }
     }
     catch (const Refusal&) {
@@ -31645,8 +31629,9 @@ std::string vertexMitreFacesRefusal(
                 return false;
             }
             const gp_Cylinder cylinder = surface.Cylinder();
+            const gp_Vec axis(cylinder.Axis().Direction());
             if (std::abs(cylinder.Radius() - size) > off
-                || cylinder.Axis().Direction().Crossed(along).Magnitude() > parallel) {
+                || axis.Crossed(gp_Vec(along)).Magnitude() > parallel) {
                 return false;
             }
             return std::all_of(planes.begin(), planes.end(), [&](const gp_Pln& plane) {
