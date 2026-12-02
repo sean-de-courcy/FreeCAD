@@ -2791,3 +2791,28 @@ TEST_F(SliverMergeTest, severalNecksOfOneFaceAreMerged)
         }
     }
 }
+
+TEST_F(SliverMergeTest, necksOfTwoFacesOnOneEdgeAreMerged)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Review n1b: a boss on the top (x 2..8, y g..10) leaves a neck of the top along the edge
+    // y 0, z 10; a block on the front (x 12..18, y -0.2..0, z 0..10 - g) leaves a neck of the front
+    // along the same edge. Each face's walk keeps the other's middle as an edge: both merge, the
+    // top and the front each in two pieces
+    const double g = 0.006;
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape();
+    const TopoDS_Shape tools = BRepAlgoAPI_Fuse(
+        BRepPrimAPI_MakeBox(gp_Pnt(2, g, 10), 6, 10 - g, 0.2).Shape(),
+        BRepPrimAPI_MakeBox(gp_Pnt(12, -0.2, 0), 6, 0.2, 10 - g).Shape()
+    ).Shape();
+    const std::vector<Part::TopoShape> model {Part::TopoShape(box, 1), Part::TopoShape(tools, 2)};
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
+    EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) + 2);
+    EXPECT_EQ(topsAt10(merged.getShape()).size(), 2u);
+    EXPECT_FALSE(jointBetween(merged.getShape(), g, 2, 8).IsNull());
+}

@@ -6440,7 +6440,9 @@ SliverMerge mergeTolerantSlivers(
                         std::reverse(pieces.begin(), pieces.end());
                     }
                     for (const auto& [piece, neckIndex] : pieces) {
-                        if (neckIndex >= 0) {
+                        // A middle of another face's neck on the same A is an edge of F like
+                        // any other (review n1b: necks of the top and the front on one edge)
+                        if (neckIndex >= 0 && chosenNecks[neckIndex].face.IsSame(neck.face)) {
                             items.push_back({TopoDS_Edge(), neckIndex, Gap::Middle});
                         }
                         else {
