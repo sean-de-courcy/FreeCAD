@@ -779,20 +779,40 @@ class TestPolarPatternReapplyDressUpChain(unittest.TestCase):
         """Chamfer 1 on the merged edge: each instance loses the same 20 x 0.5 prism"""
         lugs, edge = self.lugs()
         chamfer = self.chamfer(lugs, edge)
-        self.assertChamfered(self.pattern(lugs + [chamfer]))
+        pattern = self.pattern(lugs + [chamfer])
+        self.assertChamfered(pattern)
+        self.assertInstancesAreTheSeed(pattern, chamfer)
 
     def testChamferOnAnEdgeOfThreePieces(self):
         """The same edge made of three pads (x 15..22, 22..29, 29..35): the same result"""
         lugs, edge = self.lugs((15, 22, 29, 35))
         chamfer = self.chamfer(lugs, edge)
-        self.assertChamfered(self.pattern(lugs + [chamfer]))
+        pattern = self.pattern(lugs + [chamfer])
+        self.assertChamfered(pattern)
+        self.assertInstancesAreTheSeed(pattern, chamfer)
 
-    def testTwoDistanceChamferOnPiecesIsRefused(self):
-        """A two-distance chamfer (1 and 3) on the merged edge: which face takes which distance
-        isn't shown to follow the seed's on a chain, so the pattern fails loudly"""
+    def assertInstancesAreTheSeed(self, pattern, seed):
+        """Each instance's lugs (the box x 15..35, y -5..5, z 0..10 turned with it) are the seed's
+        turned there: the same solid, so a two-distance chamfer's legs lie on the same faces"""
+        V = FreeCAD.Vector
+        region = Part.makeBox(20, 10, 10, V(15, -5, 0))
+        lugs = seed.Shape.common(region)
+        for turn in range(1, 4):
+            box = region.copy()
+            box.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+            expected = lugs.copy()
+            expected.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+            here = pattern.Shape.common(box)
+            self.assertAlmostEqual(here.Volume, expected.Volume, places=6)
+            self.assertLess(here.cut(expected).Volume + expected.cut(here).Volume, 1e-6)
+
+    def testTwoDistanceChamferWhoseFacesSwapIsRefused(self):
+        """A two-distance chamfer (1 and 3) on the merged edge: the refined instance lists the
+        edge's faces the other way round, so the sizes would swap faces there (each instance the
+        seed's mirrored across the edge, silently); the pattern fails loudly instead"""
         lugs, edge = self.lugs()
         chamfer = self.chamfer(lugs, edge, ChamferType="Two distances", Size2=3)
-        self.refused(lugs + [chamfer], "Chamfer", "instance 2", "in pieces")
+        self.refused(lugs + [chamfer], "Chamfer", "instance 2", "swap faces")
 
     def testPieceAtADifferentCornerIsRefused(self):
         """A block (x 5..15, y 15..25, z 0..10, not patterned) flush against instance 2's first lug,

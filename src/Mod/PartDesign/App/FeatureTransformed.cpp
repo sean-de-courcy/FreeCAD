@@ -3494,6 +3494,19 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     );
                                     seedBase.locate(TopLoc_Location());
                                     const gp_Trsf move = full.Multiplied(seedFrame);
+                                    // ops#1306: the seed's dress-up ran on its base refined (Refine
+                                    // on), so its faces there are merged: refine the instance,
+                                    // fused unrefined, the same way first, so that it meets the
+                                    // same faces (a chamfer wider than a face refine merged on the
+                                    // seed overflows it here otherwise)
+                                    if (auto refined = freecad_cast<FeatureRefine*>(
+                                            item.dressUp->getBaseObject(/*silent=*/true)
+                                        );
+                                        refined && refined->Refine.getValue()) {
+                                        supportShape = supportShape.makeElementRefine(
+                                            nullptr, Part::RefineFail::shapeUntouched
+                                        );
+                                    }
                                     Bnd_Box partBox;
                                     BRepBndLib::Add(supportShape.getShape(), partBox);
                                     const double tol =
@@ -3504,6 +3517,45 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     // Filled when an edge is looked for as a chain (ops#1306)
                                     TopTools_IndexedDataMapOfShapeListOfShape seedFaces;
                                     TopTools_IndexedDataMapOfShapeListOfShape partFaces;
+                                    // A chamfer whose two sides differ takes its first size on
+                                    // its edge's reference face: the first face the shape lists
+                                    // for it (the last, flipped). At the instance that must be the
+                                    // seed's face moved there, which the instance's order needn't
+                                    // give (ops#1306: the legs swapped on a refined instance)
+                                    const auto chamfer = freecad_cast<Chamfer*>(item.dressUp);
+                                    const bool sided =
+                                        chamfer && chamfer->ChamferType.getValue() != 0;
+                                    auto referenceFace = [&](const Part::TopoShape& shape,
+                                                             const TopoDS_Shape& e) {
+                                        if (chamfer->FlipDirection.getValue()) {
+                                            const auto faces =
+                                                shape.findAncestorsShapes(e, TopAbs_FACE);
+                                            return faces.empty() ? TopoDS_Shape() : faces.back();
+                                        }
+                                        return shape.findAncestorShape(e, TopAbs_FACE);
+                                    };
+                                    auto sameReference = [&](const Part::TopoShape& seedEdge,
+                                                             const Part::TopoShape& here) {
+                                        const TopoDS_Shape seedFace =
+                                            referenceFace(seedBase, seedEdge.getShape());
+                                        const TopoDS_Shape hereFace =
+                                            referenceFace(supportShape, here.getShape());
+                                        if (seedFace.IsNull() || hereFace.IsNull()) {
+                                            return false;
+                                        }
+                                        BRepAdaptor_Curve curve(TopoDS::Edge(here.getShape()));
+                                        const gp_Pnt middle = curve.Value(
+                                            (curve.FirstParameter() + curve.LastParameter()) / 2
+                                        );
+                                        const auto a = outwardNormal(
+                                            TopoDS::Face(
+                                                BRepBuilderAPI_Transform(seedFace, move, true).Shape()
+                                            ),
+                                            middle
+                                        );
+                                        const auto b = outwardNormal(TopoDS::Face(hereFace), middle);
+                                        return a && b && a->Dot(*b) > 1 - 1e-6;
+                                    };
                                     for (const auto& edge : item.dressUp->getContinuousEdges(seedBase)) {
                                         const TopoDS_Shape there =
                                             BRepBuilderAPI_Transform(edge.getShape(), move, true).Shape();
@@ -3514,6 +3566,16 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                             }
                                         );
                                         if (found != partEdges.end()) {
+                                            if (sided && !sameReference(edge, *found)) {
+                                                return new App::DocumentObjectExecReturn(
+                                                    quoted(item.named) + " at " + instance
+                                                        + ": the instance lists an edge's faces the "
+                                                          "other way round, so the chamfer's two "
+                                                          "sizes would swap faces there; re-running "
+                                                          "it so isn't available yet",
+                                                    this
+                                                );
+                                            }
                                             edges.push_back(*found);
                                             continue;
                                         }
@@ -3545,10 +3607,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                         // A chamfer whose two sides differ, or whose width is
                                         // taken at points, reads each picked edge's faces or
                                         // count: on a chain not shown to be the seed's yet
-                                        if (auto chamfer = freecad_cast<Chamfer*>(item.dressUp);
-                                            chamfer
-                                            && (chamfer->ChamferType.getValue() != 0
-                                                || chamfer->WidthAt.getValue() == 2)) {
+                                        if (chamfer
+                                            && (sided || chamfer->WidthAt.getValue() == 2)) {
                                             return new App::DocumentObjectExecReturn(
                                                 quoted(item.named) + " at " + instance
                                                     + ": an edge of it is in pieces on the instance, "
