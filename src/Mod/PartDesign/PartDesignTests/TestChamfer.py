@@ -2065,6 +2065,35 @@ class TestChamfer(unittest.TestCase):
             walls.append(dWall)
         self.assertGreater(abs(walls[0] - walls[1]), 1e-3)
 
+    def testChamferRimInAFreeFormFaceSteepTilt(self):
+        # Review r2 debt (ops#1216 PR 2): a block whose top is tilted 25 or 30 deg, as a B-spline,
+        # hole r 3, w 0.5, Narrowest angle: the tool's cut by the face's solid returned the region
+        # whole, "not one solid", and OCCT's width was kept (decision A). With the other order
+        # tried, it builds the plane kind's ball: the narrowest station is in the plane of symmetry,
+        # both faces flat across the rim, a = 90 deg - tilt, so dWall = dFace = w tan(a / 2)
+        V = FreeCAD.Vector
+        for tilt in (25, 30):
+            with self.subTest(tilt=tilt):
+                block = Part.makeBox(40, 40, 10, V(-20, -20, 0))
+                block = block.cut(Part.makeBox(80, 80, 40, V(-40, -40, 8)).rotated(
+                    V(0, 0, 8), V(1, 0, 0), tilt))
+                shape = self._oneEdgeRims(block.toNurbs().cut(Part.makeCylinder(3, 40, V(0, 0, -5))))
+                (rim,) = self._rims(shape, [(0, 0)], 3)
+                self.assertEqual(len(rim), 1)
+                edge = shape.Edges[int(rim[0][4:]) - 1]
+                top = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"
+                       and any(e.isSame(edge) for e in f.Edges)][0].Surface
+                base, chamfer = self._varyingChamfer(shape, 0, rim, 0.5)
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                self.assertGreater(abs(chamfer.Shape.Volume - shape.makeChamfer(0.5, [edge]).Volume), 1e-3)
+                dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(0, 0, 0), 3, z=5)
+                d = 0.5 * math.tan(math.radians(90 - tilt) / 2)
+                self.assertLess(spread, 1e-6)
+                self.assertAlmostEqual(dWall, d, delta=1e-6)
+                self.assertAlmostEqual(dFace, d, delta=1e-6)
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+
     @staticmethod
     def _rb235Dome():
         """RB235's dome (notes/chamfer-rim-freeform-1216.md 13): a profile through (0, 20), (8, 18.5),
