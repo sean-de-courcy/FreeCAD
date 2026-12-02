@@ -72,7 +72,12 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <Geom_Plane.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
@@ -125,6 +130,7 @@
 #include <Law_Function.hxx>
 #include <Law_Linear.hxx>
 #include <TColgp_HArray1OfPnt.hxx>
+#include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <ShapeAnalysis_Edge.hxx>
 #include <ShapeAnalysis_FreeBounds.hxx>
@@ -4238,27 +4244,102 @@ struct LegSweep
     std::vector<gp_Pnt> backInside;
 };
 
-/// Points inside \a face (on it, off its holes and edges): those of a grid over its parameters
+/// Points inside \a face (on it, off its holes and edges): the centres of its triangulation's
+/// triangles that lie in it. A grid over the face's parameters found none in a thin profile's
+/// cap (an L angle of legs 0.2 in a box of 2: review r2, ThinAngleIn45), and the trim was
+/// refused where OCCT's corner is right
 std::vector<gp_Pnt> pointsInside(const TopoDS_Face& face)
 {
     std::vector<gp_Pnt> points;
-    double umin = 0;
-    double umax = 0;
-    double vmin = 0;
-    double vmax = 0;
-    BRepTools::UVBounds(face, umin, umax, vmin, vmax);
-    const BRepAdaptor_Surface surface(face);
-    constexpr int steps = 8;
-    for (int i = 1; i < steps; ++i) {
-        for (int j = 1; j < steps; ++j) {
-            const gp_Pnt2d uv(umin + (umax - umin) * i / steps, vmin + (vmax - vmin) * j / steps);
-            BRepClass_FaceClassifier classifier(face, uv, Precision::Confusion());
-            if (classifier.State() == TopAbs_IN) {
-                points.push_back(surface.Value(uv.X(), uv.Y()));
-            }
+    const TopoDS_Face copy = TopoDS::Face(BRepBuilderAPI_Copy(face).Shape());
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(copy, box, false, false);
+    if (box.IsVoid()) {
+        return points;
+    }
+    BRepMesh_IncrementalMesh mesh(copy, std::sqrt(box.SquareExtent()) / 50, false, 0.2);
+    TopLoc_Location location;
+    const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(copy, location);
+    if (triangulation.IsNull()) {
+        return points;
+    }
+    const gp_Trsf place = location.Transformation();
+    // At most this many, spread over the triangles
+    constexpr int most = 64;
+    const int count = triangulation->NbTriangles();
+    const int step = std::max(1, count / most);
+    for (int i = 1; i <= count; i += step) {
+        int a = 0;
+        int b = 0;
+        int c = 0;
+        triangulation->Triangle(i).Get(a, b, c);
+        const gp_XYZ centre
+            = (triangulation->Node(a).XYZ() + triangulation->Node(b).XYZ() + triangulation->Node(c).XYZ()) / 3;
+        const gp_Pnt at = gp_Pnt(centre).Transformed(place);
+        BRepClass_FaceClassifier classifier(face, at, Precision::Confusion());
+        if (classifier.State() == TopAbs_IN) {
+            points.push_back(at);
         }
     }
     return points;
+}
+
+/// Whether \a piece, a main piece of a mitre's trim at \a kink (the side before it when \a
+/// before, else the side after), keeps any of its leg's straight extension past the corner:
+/// its common part with the extension (\a section, the section at the kink, run on along the
+/// leg's tangent by \a extension) on the other leg's side of the turn's bisector plane, less
+/// the other leg's tube run straight on from the kink, has more than mitreVolumeTolerance of
+/// \a piece's volume. In a right mitre it is empty: the two straight tubes meet in the
+/// bisector plane, and the other leg holds what lies past it on the inside of the turn
+bool keepsExtension(
+    const Part::TopoShape& piece,
+    const TopoDS_Shape& section,
+    const SpineKink& kink,
+    double extension,
+    double reach,
+    bool before
+)
+{
+    if (section.IsNull() || extension <= 0) {
+        return false;
+    }
+    try {
+        gp_Trsf turn;
+        const gp_Vec axis = gp_Vec(kink.before).Crossed(gp_Vec(kink.after));
+        turn.SetRotation(gp_Ax1(kink.at, gp_Dir(axis)), kink.before.Angle(kink.after));
+        const TopoDS_Shape turned = section.Moved(TopLoc_Location(turn));
+        // This leg's extension, and the other leg's straight tube, both from the kink
+        const gp_Vec own = before ? gp_Vec(kink.before) * extension : gp_Vec(kink.after) * -extension;
+        const gp_Vec other = before ? gp_Vec(kink.after) * extension : gp_Vec(kink.before) * -extension;
+        const TopoDS_Shape ownTube = BRepPrimAPI_MakePrism(before ? section : turned, own).Shape();
+        const TopoDS_Shape otherTube = BRepPrimAPI_MakePrism(before ? turned : section, other).Shape();
+        // The other leg's side of the bisector plane, within twice the reach of the kink
+        const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
+        const gp_Dir side = before ? normal : normal.Reversed();
+        const gp_Ax2 frame(kink.at, side);
+        const double size = 2 * reach;
+        const gp_Pnt corner = kink.at.Translated(
+            gp_Vec(frame.XDirection()) * -size + gp_Vec(frame.YDirection()) * -size
+        );
+        const TopoDS_Shape past
+            = BRepPrimAPI_MakeBox(gp_Ax2(corner, side, frame.XDirection()), 2 * size, 2 * size, size).Shape();
+        BRepAlgoAPI_Common inOwn(piece.getShape(), ownTube);
+        if (!inOwn.IsDone()) {
+            return true;
+        }
+        BRepAlgoAPI_Common beyond(inOwn.Shape(), past);
+        if (!beyond.IsDone()) {
+            return true;
+        }
+        BRepAlgoAPI_Cut outside(beyond.Shape(), otherTube);
+        if (!outside.IsDone()) {
+            return true;
+        }
+        return volumeOf(outside.Shape()) > mitreVolumeTolerance * volumeOf(piece.getShape());
+    }
+    catch (const Standard_Failure&) {
+        return true;
+    }
 }
 
 LegSweep sweepLeg(
@@ -4419,7 +4500,8 @@ LegSweep sweepLeg(
 /// valid solid, each leg is at least as long as the reaches of the kinks at its ends, every piece
 /// the trim drops and every common part lies within the extension's reach of its kink (a path
 /// that crosses itself elsewhere), the pieces' volumes add up (within mitreVolumeTolerance), the
-/// result is one valid solid, and it holds at least the volume of the plain union of the legs: the
+/// result is one valid solid, no main piece keeps any of its extension past the corner outside
+/// the other leg's straight tube (keepsExtension), and it holds at least the volume of the plain union of the legs: the
 /// booleans lost a leg silently at kinks of 2 and 3 degrees (sk1098), and none of those passes.
 /// Names: each leg's faces and edges as a piece of sweepPiecesAndFuse names them (the profile's
 /// elements and the spine's edges), the pipe's ends as the one sweep's, and what the final fuse
@@ -4468,6 +4550,7 @@ Part::TopoShape sweepLegsAndMitre(
     }
     std::vector<double> extensions(kinks.size(), 0);
     std::vector<double> reaches(kinks.size(), 0);
+    std::vector<TopoDS_Shape> kinkFaces(kinks.size());
 
     std::vector<Part::TopoShape> sections = profiles;
     std::vector<TopTools_DataMapOfShapeShape> origins(profiles.size());
@@ -4573,6 +4656,11 @@ Part::TopoShape sweepLegsAndMitre(
         solids.push_back(swept.solid);
         caps.emplace_back(swept.frontInside, swept.backInside);
         if (!last) {
+            // The section at the kink, as a face (the leg alone's end), for the check of what
+            // the trim keeps
+            Part::TopoShape face = make(TopoDS_Shape());
+            face.makeElementFace(plain.ends);
+            kinkFaces[index] = face.getShape();
             // The section at the kink (the extension's end moved back), turned onto the next leg
             gp_Trsf back;
             back.SetTranslation(gp_Vec(kinks[index].before) * -after);
@@ -4702,6 +4790,16 @@ Part::TopoShape sweepLegsAndMitre(
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
             fused = trimmed;
+        }
+        // Nothing of either leg's extension is kept past the corner: the part of a main piece in
+        // its own extension, past the bisector plane of the turn, outside the other leg's tube
+        // run straight on from the kink, is empty in a right mitre (the two straight tubes
+        // meet in that plane, or the other leg holds it). An oblique turn of a rectangle kept a
+        // wedge of the arc's extension there, which no sampled point found (review r2,
+        // RectObliqueSliver): measured, not sampled
+        if (keepsExtension(before.front().second, kinkFaces[k], kink, extensions[k], reaches[k], true)
+            || keepsExtension(after.front().second, kinkFaces[k], kink, extensions[k], reaches[k], false)) {
+            return refuse(MitreRefusal::Reason::Join, kink);
         }
         // Neither extension's far end is kept with its leg: where the two extended legs don't cut
         // each other through (a profile set inward on a tight arc), a whole extension stayed
