@@ -17058,7 +17058,8 @@ TopoDS_Shape constructShape(
     bool* keptOverFace = nullptr,
     MergedNames* mergedNames = nullptr,
     std::vector<TopoDS_Shape>* runOns = nullptr,
-    bool* ranOnPast = nullptr
+    bool* ranOnPast = nullptr,
+    int* roundedCount = nullptr
 )
 {
     rolledOn = false;
@@ -17137,6 +17138,9 @@ TopoDS_Shape constructShape(
         if (!ctx.selected.Contains(edge)) {
             refuse(tangentChainRefusal);
         }
+    }
+    if (roundedCount) {
+        *roundedCount = ctx.selected.Extent();  // with the edges added at merged joints
     }
     for (int i = 1; i <= ctx.selected.Extent(); ++i) {
         data.push_back(analyse(ctx, TopoDS::Edge(ctx.selected(i))));
@@ -28167,22 +28171,12 @@ bool constructSolid(
             auto mapper = std::make_shared<ShapeMapper>();
             int corners = 0;
             bool rolledOn = false;
-            TopoDS_Shape shape = constructShape(base, edges, request, *mapper, corners, rolledOn);
-            // The selection with the contour's edges added at the joints
-            TopTools_IndexedMapOfShape rounded;
-            TopTools_IndexedMapOfShape inBase;
-            TopExp::MapShapes(base, TopAbs_EDGE, inBase);
-            for (const auto& edge : edges) {
-                rounded.Add(edge);
-            }
-            for (const auto& edge : request.contour) {
-                if (inBase.Contains(edge)) {
-                    rounded.Add(edge);
-                }
-            }
+            int rounded = 0;  // the selection with the edges added at the joints
+            TopoDS_Shape shape = constructShape(base, edges, request, *mapper, corners, rolledOn,
+                                                nullptr, nullptr, nullptr, nullptr, &rounded);
             out.shape = shape;
             out.mapper = mapper;
-            out.edges = rounded.Extent();
+            out.edges = rounded;
             out.corners = corners;
             out.rolledOn = rolledOn;
             return true;

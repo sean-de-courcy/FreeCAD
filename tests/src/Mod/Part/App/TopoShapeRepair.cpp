@@ -2816,3 +2816,175 @@ TEST_F(SliverMergeTest, necksOfTwoFacesOnOneEdgeAreMerged)
     EXPECT_EQ(topsAt10(merged.getShape()).size(), 2u);
     EXPECT_FALSE(jointBetween(merged.getShape(), g, 2, 8).IsNull());
 }
+
+namespace
+{
+/** RB241's model at scale \a s: box x 0..20s, y 0..10s, z 0..10s and a boss y g..10s, z 10s..10.2s
+ * fused (the merge on or off) and refined, as PartDesign's pads give it; then a fillet of radius
+ * r on the box's vertical edge at (20s, 0), through the merged joint at (20s, g/2, 10s) */
+struct JointFillet
+{
+    Part::TopoShape fused;
+    Part::TopoShape rounded;
+};
+
+/// The box's vertical edge at (20s, 0): from z 0 to z 10s, its ends within g of x 20s, y 0
+TopoDS_Edge boxEdge(const TopoDS_Shape& shape, double s, double g)
+{
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        const gp_Pnt a = BRep_Tool::Pnt(first);
+        const gp_Pnt b = BRep_Tool::Pnt(last);
+        auto atCorner = [&](const gp_Pnt& p) {
+            return std::abs(p.X() - 20 * s) <= g && std::abs(p.Y()) <= g;
+        };
+        if (atCorner(a) && atCorner(b) && std::abs(std::abs(a.Z() - b.Z()) - 10 * s) <= g) {
+            return edge;
+        }
+    }
+    return {};
+}
+
+JointFillet jointFillet(double s, double g, double r, bool merge)
+{
+    const std::vector<Part::TopoShape> model {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20 * s, 10 * s, 10 * s).Shape(), 1),
+        Part::TopoShape(
+            BRepPrimAPI_MakeBox(gp_Pnt(0, g, 10 * s), 20 * s, 10 * s - g, 0.2 * s).Shape(),
+            2
+        )
+    };
+    JointFillet out;
+    out.fused = booleanOf(
+        Part::OpCodes::Fuse,
+        model,
+        merge ? Part::BooleanSliverMerge::Feature : Part::BooleanSliverMerge::Off
+    );
+    out.fused = out.fused.makeElementRefine();
+    const TopoDS_Edge edge = boxEdge(out.fused.getShape(), s, g);
+    if (edge.IsNull()) {
+        return out;
+    }
+    out.rounded = Part::TopoShape(4L);
+    try {
+        out.rounded.makeElementFillet(out.fused, {Part::TopoShape(edge)}, r, r);
+    }
+    catch (const Base::Exception&) {
+        out.rounded = Part::TopoShape();
+    }
+    catch (const Standard_Failure&) {
+        out.rounded = Part::TopoShape();
+    }
+    return out;
+}
+
+/// The faces of \a shape on cylinders along z of radius \a r
+std::vector<TopoDS_Face> roundsOf(const TopoDS_Shape& shape, double r)
+{
+    std::vector<TopoDS_Face> found;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(it.Current()));
+        if (surface.GetType() == GeomAbs_Cylinder
+            && surface.Cylinder().Axis().Direction().IsParallel(gp::DZ(), 1e-9)
+            && std::abs(surface.Cylinder().Radius() - r) < 1e-7 * std::max(1.0, r)) {
+            found.push_back(TopoDS::Face(it.Current()));
+        }
+    }
+    return found;
+}
+
+/// The edges two faces share
+int sharedEdges(const TopoDS_Face& a, const TopoDS_Face& b)
+{
+    TopTools_IndexedMapOfShape inA;
+    TopExp::MapShapes(a, TopAbs_EDGE, inA);
+    int count = 0;
+    TopTools_IndexedMapOfShape inB;
+    TopExp::MapShapes(b, TopAbs_EDGE, inB);
+    for (int i = 1; i <= inB.Extent(); ++i) {
+        count += inA.Contains(inB(i)) ? 1 : 0;
+    }
+    return count;
+}
+}  // namespace
+
+TEST_F(SliverMergeTest, aFilletThroughAMergedJointGivesTwoRoundsAsRB241)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // ops#1082 L1, Onshape's RB241: the one edge picked rounds the box's edge and the boss's edge
+    // beyond the joint, two exact rounds sharing one tolerant arc: F9 E20 V13. Each round's area
+    // is its closed form, a quarter turn x r x its length (10s and 0.2s).
+    // WIP (fx1082 9): from MakeBox's boxes (as from PartDesign's additive boxes) the construction
+    // leaves a tool's contact face in its cut at s 3 and removes the wrong volume at s 200, where
+    // PartDesign's pads give F9 E20 V13 (notes/sliver-merge-1082.md section 24): fails until fixed
+    for (const auto& [s, g] : std::vector<std::pair<double, double>> {
+             {1.0, 0.01}, {3.0, 0.01}, {200.0, 0.006}, {200.0, 0.01}
+         }) {
+        const JointFillet built = jointFillet(s, g, s, true);
+        const TopoDS_Shape& shape = built.rounded.getShape();
+        ASSERT_FALSE(shape.IsNull()) << "s " << s << " g " << g;
+        EXPECT_TRUE(BRepCheck_Analyzer(shape).IsValid()) << "s " << s << " g " << g;
+        EXPECT_EQ(countOf(shape, TopAbs_FACE), 9) << "s " << s << " g " << g;
+        EXPECT_EQ(countOf(shape, TopAbs_EDGE), 20) << "s " << s << " g " << g;
+        EXPECT_EQ(countOf(shape, TopAbs_VERTEX), 13) << "s " << s << " g " << g;
+        const auto rounds = roundsOf(shape, s);
+        ASSERT_EQ(rounds.size(), 2U) << "s " << s << " g " << g;
+        EXPECT_EQ(sharedEdges(rounds[0], rounds[1]), 1) << "s " << s << " g " << g;
+        std::vector<double> areas;
+        for (const auto& face : rounds) {
+            areas.push_back(Part::MassProperties::area(face));
+        }
+        std::sort(areas.begin(), areas.end());
+        const double quarter = std::numbers::pi / 2 * s;
+        EXPECT_NEAR(areas[0], quarter * 0.2 * s, 1e-6 * quarter * s) << "s " << s << " g " << g;
+        EXPECT_NEAR(areas[1], quarter * 10 * s, 1e-6 * quarter * s) << "s " << s << " g " << g;
+        // Every face keeps a name, the two rounds two different ones
+        std::set<std::string> roundNames;
+        for (int i = 1; i <= countOf(shape, TopAbs_FACE); ++i) {
+            const auto name = built.rounded.getMappedName(Data::IndexedName::fromConst("Face", i));
+            EXPECT_TRUE(name) << "s " << s << " g " << g << " Face" << i;
+        }
+        for (const auto& face : rounds) {
+            const int index = built.rounded.findShape(face);
+            roundNames.insert(
+                built.rounded.getMappedName(Data::IndexedName::fromConst("Face", index)).toString()
+            );
+        }
+        EXPECT_EQ(roundNames.size(), 2U) << "s " << s << " g " << g;
+        // Written and read back: the same counts, valid
+        std::istringstream in(written(shape));
+        TopoDS_Shape read;
+        BRep_Builder builder;
+        BRepTools::Read(read, in, builder);
+        EXPECT_TRUE(BRepCheck_Analyzer(read).IsValid()) << "s " << s << " g " << g;
+        EXPECT_EQ(countOf(read, TopAbs_EDGE), 20) << "s " << s << " g " << g;
+        EXPECT_EQ(roundsOf(read, s).size(), 2U) << "s " << s << " g " << g;
+    }
+}
+
+TEST_F(SliverMergeTest, aFilletWithoutAMergedJointIsOcctsOwn)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Past the merge's width (g 0.01002 at s 3) the strip stays and there is no joint; with the
+    // merge off the same: OCCT rounds the box's edge alone, one round, as before L1
+    for (const auto& [s, g, merge] : std::vector<std::tuple<double, double, bool>> {
+             {3.0, 0.01002, true}, {3.0, 0.01, false}, {200.0, 0.006, false}
+         }) {
+        const JointFillet built = jointFillet(s, g, s, merge);
+        const TopoDS_Edge picked = boxEdge(built.fused.getShape(), s, g);
+        ASSERT_FALSE(picked.IsNull()) << "s " << s << " g " << g << " merge " << merge;
+        ASSERT_FALSE(built.rounded.isNull()) << "s " << s << " g " << g << " merge " << merge;
+        EXPECT_TRUE(BRepCheck_Analyzer(built.rounded.getShape()).IsValid());
+        EXPECT_EQ(roundsOf(built.rounded.getShape(), s).size(), 1U)
+            << "s " << s << " g " << g << " merge " << merge;
+    }
+}
