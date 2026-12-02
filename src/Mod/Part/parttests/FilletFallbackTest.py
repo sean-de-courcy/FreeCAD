@@ -13588,10 +13588,14 @@ def rm_pocket_A(rise=10.0, run=20.0):
     return base, picks
 
 
-def rm_pocket_B(n=5, apex=(15.0, 5.0, -30.0)):
-    """RB259 B: a block x, y -60..60, z -40..20, an n-gon pocket (circumradius 30) down to its rim
-    at z 0, its floor a pyramid to the apex. Picks: the n rim edges"""
-    rim = rm_ngon(30.0, 0.0, n)
+def rm_pocket_B(n=5, apex=(15.0, 5.0, -30.0), phase=0.0):
+    """RB259 B: a block x, y -60..60, z -40..20, an n-gon pocket (circumradius 30, a vertex at the
+    phase in degrees) down to its rim at z 0, its floor a pyramid to the apex. Picks: the n rim
+    edges"""
+    rim = [
+        V(30.0 * math.cos(math.radians(phase) + 2 * math.pi * k / n), 30.0 * math.sin(math.radians(phase) + 2 * math.pi * k / n), 0.0)
+        for k in range(n)
+    ]
     up = [V(p.x, p.y, 30.0) for p in rim]
     ap = V(*apex)
     fs = [up] + [[rim[k], rim[(k + 1) % n], up[(k + 1) % n], up[k]] for k in range(n)]
@@ -13676,7 +13680,12 @@ def rm_union_expected(base, picks, r):
         return base.cut(prisms)
     bb = base.BoundBox
     box = Part.makeBox(bb.XLength, bb.YLength, bb.ZLength, V(bb.XMin, bb.YMin, bb.ZMin))
-    return base.fuse([p.common(box) for p in prisms])
+    # One prism at a time: the fuse of all five at once returns an empty shape on the pentagon
+    # with a vertex on +y (OCCT 8.0.1), each in turn builds it
+    shape = base
+    for prism in prisms:
+        shape = shape.fuse(prism.common(box))
+    return shape
 
 
 def rm_line_distance(point, a, d):
@@ -13718,8 +13727,10 @@ class RingMitreTest(unittest.TestCase):
             )
         return [f for f in result.Faces if not inBase(f)]
 
-    def assertMitred(self, base, result, picks, r, chamfer=False, scale=1.0, touching=None, tolerance=1e-6):
-        """4.6's common assertions; returns the new faces and the creases (edges between two)"""
+    def assertMitred(self, base, result, picks, r, chamfer=False, scale=1.0, touching=None, tolerance=1e-5):
+        """4.6's common assertions; returns the new faces and the creases (edges between two).
+        The tolerance bound is 1e-5, not 4.6's 1e-6: the Booleans leave 1.3e-6 to 4e-6 on the
+        crease edges of correct results (h6 r5 and r20, D r5; mac1136b's diag, 12-02)"""
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         self.assertLessEqual(result.getTolerance(1), tolerance)
@@ -13837,7 +13848,10 @@ class RingMitreTest(unittest.TestCase):
             ("L7 hexagon", rm_L7_hexagon, 4.0, -232.211015175),
             ("A 10/20", lambda: rm_pocket_A(10.0, 20.0), 5.0, 568.026267103),
             ("A 4/40", lambda: rm_pocket_A(4.0, 40.0), 5.0, 1102.010365296),
-            ("B pentagon", lambda: rm_pocket_B(5, (15.0, 5.0, -30.0)), 5.0, 70.943544528),
+            # RB259's pentagon has a vertex on +y: its dV is the union's there (70.943179) and
+            # not with a vertex on +x (70.850501, -1.3e-3); the base's volume does not depend
+            # on the phase, so the model's check cannot tell (mac1136b, 12-02)
+            ("B pentagon", lambda: rm_pocket_B(5, (15.0, 5.0, -30.0), 90.0), 5.0, 70.943544528),
             ("B 12-gon", lambda: rm_pocket_B(12, (0.0, 0.0, -3.0)), 5.0, 756.001422375),
         )
         for name, build, r, onshape in cases:
@@ -13863,7 +13877,7 @@ class RingMitreTest(unittest.TestCase):
                 # h0 is not asked: OCCT's chamfer, which is Onshape's layout, at its own tolerance
                 # (1e-4 on 2026-12-02's probe)
                 _, creases = self.assertMitred(
-                    base, result, picks, 5.0, chamfer=True, touching=2, tolerance=1e-6 if h else 1.0001e-4
+                    base, result, picks, 5.0, chamfer=True, touching=2, tolerance=1e-5 if h else 1.0001e-4
                 )
                 self.assertEqual(len(creases), 12)
                 for e in creases:
@@ -13971,7 +13985,8 @@ class RingMitreTest(unittest.TestCase):
         k = 66.7
         base, picks = rm_ring(6, k)
         result = base.makeFillet(5.0 * k, picks)
-        self.assertMitred(base, result, picks, 5.0 * k, scale=k)
+        # (the Booleans' tolerance on the creases scales with the model: 1.7e-4 here)
+        self.assertMitred(base, result, picks, 5.0 * k, scale=k, tolerance=1e-5 * k)
         self.assertVolume(result.Volume - base.Volume, rm_ring_volume(5.0, 6.0, k=k))
 
     def testPartialRing(self):

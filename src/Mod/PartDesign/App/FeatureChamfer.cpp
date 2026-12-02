@@ -34,7 +34,7 @@
 #include <ShapeFix_Shape.hxx>
 #include <Standard_Version.hxx>
 
-
+#include <App/Document.h>
 #include <Base/Console.h>
 #include <Base/Exception.h>
 #include <Base/Reader.h>

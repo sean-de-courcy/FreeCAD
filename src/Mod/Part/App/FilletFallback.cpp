@@ -6347,9 +6347,13 @@ std::string mitreClassRefusal(const Context& ctx, const TopoDS_Vertex& vertex, c
 
 /** Corner2Meet's reach (4.4, skeptic 4), shared by every tool end that runs on past a meeting
  * vertex (VertexEnd::Form::Reach and, with #22's Corner2Part, Form::ReachThenPartners): the
- * largest, over the section's corners at the parameter, of how far past the vertex that corner
- * passes the first of the other edge's face planes (out of the material for a cut, into it for a
- * fill). Infinite where a corner never passes one
+ * largest, over the section at the parameter, of how far past the vertex a point of it passes the
+ * first of the other edge's face planes (out of the material for a cut, into it for a fill).
+ * Infinite where a point never passes one. That first passing is the least of functions linear
+ * along the section's sides, so its largest is at a corner or where two planes' passings are equal
+ * on a side: at a convex meeting with all three corners out at the vertex (L7's eaves, each corner
+ * past one of the other edge's planes there), the inside of the section still runs on in the
+ * material (ops#1136)
  */
 double runOnReach(
     const Context& ctx,
@@ -6363,21 +6367,50 @@ double runOnReach(
     const Section section = sectionAt(ctx, data, parameter);
     const gp_Vec past(awayFrom(data.edge, vertex).Reversed());
     const double sense = data.convex ? 1.0 : -1.0;
-    double reach = 0.0;
-    for (const gp_Pnt& corner : {section.corner, section.ends[0], section.ends[1]}) {
+    std::vector<gp_Vec> normals;
+    for (const auto& face : other.faces) {
+        normals.emplace_back(outwardNormal(face, point));
+    }
+    auto passes = [&](const gp_Pnt& at, const gp_Vec& normal) {
+        const double from = sense * gp_Vec(point, at).Dot(normal);
+        const double rate = sense * past.Dot(normal);
+        if (from >= -linearTolerance && (from > linearTolerance || rate > 0)) {
+            return 0.0;
+        }
+        return rate > 0 ? -from / rate : std::numeric_limits<double>::infinity();
+    };
+    auto firstPassing = [&](const gp_Pnt& at) {
         double first = std::numeric_limits<double>::infinity();
-        for (const auto& face : other.faces) {
-            const gp_Vec normal(outwardNormal(face, point));
-            const double from = sense * gp_Vec(point, corner).Dot(normal);
-            const double rate = sense * past.Dot(normal);
-            if (from >= -linearTolerance && (from > linearTolerance || rate > 0)) {
-                first = 0.0;
-            }
-            else if (rate > 0) {
-                first = std::min(first, -from / rate);
+        for (const auto& normal : normals) {
+            first = std::min(first, passes(at, normal));
+        }
+        return first;
+    };
+    const gp_Pnt corners[3] = {section.corner, section.ends[0], section.ends[1]};
+    double reach = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        const gp_Pnt& a = corners[i];
+        const gp_Pnt& b = corners[(i + 1) % 3];
+        reach = std::max(reach, firstPassing(a));
+        // Where two planes' passings are equal on the side a b (each linear along it, before
+        // its clamp at the vertex)
+        auto linear = [&](const gp_Pnt& at, const gp_Vec& normal) {
+            return -gp_Vec(point, at).Dot(normal) / past.Dot(normal);
+        };
+        for (size_t j = 0; j < normals.size(); ++j) {
+            for (size_t k = j + 1; k < normals.size(); ++k) {
+                if (sense * past.Dot(normals[j]) <= 0 || sense * past.Dot(normals[k]) <= 0) {
+                    continue;
+                }
+                const double fa = linear(a, normals[j]) - linear(a, normals[k]);
+                const double fb = linear(b, normals[j]) - linear(b, normals[k]);
+                if (fa * fb >= 0) {
+                    continue;
+                }
+                const double t = fa / (fa - fb);
+                reach = std::max(reach, firstPassing(a.Translated(gp_Vec(a, b) * t)));
             }
         }
-        reach = std::max(reach, first);
     }
     return reach;
 }
@@ -20827,8 +20860,9 @@ TopoDS_Shape constructShape(
         }
     }
     // The vertex mitres' meeting corners (Corner2Meet, ops#1136, 4.4): each tool runs on past
-    // the vertex by its reach. What a cut's run-on removes lies in the other tool; a fill's
-    // run-on, less the base, is one solid at the vertex (else it came out through a wall). The
+    // the vertex by its reach. What a cut's run-on removes lies in the other tool or in the
+    // corner's material; a fill's run-on, less the base, lies in the other tool or the corner's
+    // air, and is one solid at the vertex (else it came out through a wall). The
     // volumes: each prism's closed form, less what a cut has in the air (inAir) and the two cuts
     // share in the base (overlapVolume), or what a fill has in the base (inBase, admit()) and
     // the two fills share in the air (fusedOverlap): measured, as a run-on's are
@@ -20865,19 +20899,66 @@ TopoDS_Shape constructShape(
                 = commonOf(tool.solid, halfSpaceBeyond({point, away.Reversed()}, size));
             const std::string past = "the round of " + edgeText(corner.edges[k])
                 + " runs past the corner at " + pointText(point);
+            // The corner's wedge: behind both of the other edge's faces (a cut, at a convex
+            // vertex: the corner's material) or before both (a fill, at a concave one: the
+            // corner's air). The run-on stays in it up to its reach. Where the two edges' faces
+            // meet at unequal angles, its round goes on past the vertex in it beside the other
+            // round (L7's eaves at the hexagon's wall edges): Onshape's crease, not the other
+            // tool's. What leaves the wedge is a rib's or the far side of a wall
+            auto outsideWedge = [&](const TopoDS_Shape& shape) {
+                TopoDS_Shape inside = shape;
+                for (const auto& face : ctx.list(ctx.edgeFaces, corner.edges[1 - k])) {
+                    gp_Dir normal = outwardNormal(TopoDS::Face(face), point);
+                    inside = commonOf(
+                        inside,
+                        halfSpaceBeyond({point, tool.cut ? normal.Reversed() : normal}, size)
+                    );
+                }
+                return volumeOf(shape) - volumeOf(inside);
+            };
             if (tool.cut) {
                 const TopoDS_Shape inBase = commonOf(runOn, material);
-                if (volumeOf(inBase) - volumeOf(commonOf(inBase, other.solid))
-                    > volumeTolerance * tool.volume) {
+                const TopoDS_Shape beside = cutAway(inBase, other.solid);
+                if (outsideWedge(beside) > volumeTolerance * tool.volume) {
                     refuse(past + " into the material");
                 }
                 continue;
             }
             // Its part in the material is the run-on's own (the fill is cut by the base where
-            // it is fused); what lies in the air past the vertex lies in the other fill
-            pair[k]->meetInBase += volumeOf(commonOf(runOn, material));
+            // it is fused); what lies in the air past the vertex lies in the other fill. The
+            // material it reaches at the corner starts at its set-back, where its strip leaves
+            // its face over the other edge's (pocket A's floor: the fill runs under the other
+            // floor's plane before the vertex), and is behind one of the other edge's faces near
+            // the vertex: a rib or wall elsewhere in it is held as any fill's
+            {
+                const TrimPlane* setBack = nullptr;
+                for (const auto& end : tool.meetEnds) {
+                    if (end.normal.IsEqual(away.Reversed(), angularTolerance)
+                        && (!setBack
+                            || end.point.Distance(point) < setBack->point.Distance(point))) {
+                        setBack = &end;
+                    }
+                }
+                const TopoDS_Shape fromSetBack = setBack
+                    ? commonOf(tool.solid, halfSpaceBeyond(*setBack, size))
+                    : runOn;
+                // (behind either face: by inclusion and exclusion of the two half-spaces)
+                const TopoDS_Shape atCorner = commonOf(fromSetBack, material);
+                std::vector<TopoDS_Shape> behind;
+                for (const auto& shape : ctx.list(ctx.edgeFaces, corner.edges[1 - k])) {
+                    const TopoDS_Face& face = TopoDS::Face(shape);
+                    behind.push_back(commonOf(
+                        atCorner,
+                        halfSpaceBeyond({point, outwardNormal(face, point).Reversed()}, size)
+                    ));
+                }
+                if (behind.size() == 2) {
+                    pair[k]->meetInBase += volumeOf(behind[0]) + volumeOf(behind[1])
+                        - volumeOf(commonOf(behind[0], behind[1]));
+                }
+            }
             const TopoDS_Shape inAir = cutAway(runOn, material);
-            if (volumeOf(cutAway(inAir, other.solid)) > volumeTolerance * tool.volume) {
+            if (outsideWedge(cutAway(inAir, other.solid)) > volumeTolerance * tool.volume) {
                 refuse(past + " into the open");
             }
             const TopoDS_Vertex at = BRepBuilderAPI_MakeVertex(point).Vertex();
