@@ -1247,8 +1247,35 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
         return dummy;
     }
     surface = copyOfSurface(surface);
+    // every branch builds on the pieces' own pcurves (the encircling ones too: ops#1275)
+    seedPcurvesFromGroup(faces, surface);
     std::vector<TopoDS_Wire> innerWires, encirclingWires;
     std::vector<TopoDS_Wire>::iterator wireIt;
+
+    // The face fix's curves on the new face can lie off approximated edges by more than their
+    // tolerance (BACKUP - FM Otw Plug #19's pair joined on its seam, ops#1223: 1.4e-4 at 1.9e-5;
+    // the tee's two outer boundaries, ops#1275: about 1e-6 of the radius, a refined up-to tool
+    // that BRepAlgoAPI_Check flags and whose cut gives a second shell). They are projected again
+    // and the tolerances raised to the exact gap; a face that needs one past growthAllowed() is
+    // refused, the group's tolerances put back (the face fix writes into the group's own edges)
+    auto onItsEdges = [&faces](const TopoDS_Face& made) -> TopoDS_Face {
+        TopoDS_Compound group;
+        BRep_Builder builder;
+        builder.MakeCompound(group);
+        for (const auto& f : faces) {
+            builder.Add(group, f);
+        }
+        const Tolerances before(group);
+        TopoDS_Face face = withinOnePeriod(fixFace(made));
+        if (!face.IsNull()) {
+            reprojectOnFace(face);
+            if (raiseToGaps(face) && before.grew()) {
+                before.putBack();
+                return TopoDS_Face();
+            }
+        }
+        return face;
+    };
     for (wireIt = allWires.begin(); wireIt != allWires.end(); ++wireIt) {
         if (wireEncirclesAxis(*wireIt, surface)) {
             encirclingWires.push_back(*wireIt);
@@ -1259,7 +1286,6 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     if (encirclingWires.empty()) {
-        seedPcurvesFromGroup(faces, surface);
         // We can use the result of the bounding box sort. First wire is the outer wire
         wireIt = allWires.begin();
         BRepBuilderAPI_MakeFace faceMaker(surface, *wireIt);
@@ -1275,26 +1301,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        // The face fix's curves on the new face can lie off approximated edges by more than their
-        // tolerance (BACKUP - FM Otw Plug #19's pair joined on its seam, ops#1223: 1.4e-4 at
-        // 1.9e-5, a face BRepAlgoAPI_Check flags). They are projected again and the tolerances
-        // raised to the exact gap; a face that needs one past growthAllowed() is refused
-        TopoDS_Compound group;
-        BRep_Builder builder;
-        builder.MakeCompound(group);
-        for (const auto& f : faces) {
-            builder.Add(group, f);
-        }
-        const Tolerances before(group);
-        TopoDS_Face face = withinOnePeriod(fixFace(faceMaker.Face()));
-        if (!face.IsNull()) {
-            reprojectOnFace(face);
-            if (raiseToGaps(face) && before.grew()) {
-                before.putBack();
-                return dummy;
-            }
-        }
-        return face;
+        return onItsEdges(faceMaker.Face());
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1316,7 +1323,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return withinOnePeriod(fixFace(faceMaker.Face()));
+            return onItsEdges(faceMaker.Face());
         }
         else {
             // Add the inner wires first, because otherwise those that cut the seam edge will fail
@@ -1344,7 +1351,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return withinOnePeriod(fixFace(faceMaker.Face()));
+            return onItsEdges(faceMaker.Face());
         }
     }
 }
