@@ -98,6 +98,44 @@ class TestPocketRefinedTool(unittest.TestCase):
     def testUnrefinedAtRadius400(self):
         self.assertOneShellAtTheVolume(400.0, False)
 
+    def testRefineSwitchedOnAfterwards(self):
+        # a Refine-only change refines the stored result (FeatureRefine::onlyHaveRefined)
+        pocket = tee(self.doc, 400.0, False)
+        pocket.Refine = True
+        self.doc.recompute()
+        self.assertTrue(pocket.isValid(), pocket.getStatusString())
+        self.assertEqual(len(pocket.Shape.Shells), 1)
+        self.assertEqual(len(pocket.Shape.Faces), 16)
+        self.assertAlmostEqual(pocket.Shape.Volume / 400.0**3, K, delta=1e-7 * K)
+
+    def testAVoidStaysAVoid(self):
+        # a pocket from a sketch inside the part rightly makes a second shell: with Refine on the
+        # second cut (with the prism as built) is tried, adds the same shell, and the first stays
+        for refine in (False, True):
+            with self.subTest(refine=refine):
+                doc = App.newDocument("PocketVoid")
+                try:
+                    body = doc.addObject("PartDesign::Body", "Body")
+                    box = body.newObject("PartDesign::AdditiveBox", "Block")
+                    box.Length = box.Width = box.Height = 20.0
+                    sketch = body.newObject("Sketcher::SketchObject", "Inside")
+                    sketch.Placement = App.Placement(V(0, 0, 10), App.Rotation())
+                    corners = [V(8, 8, 0), V(12, 8, 0), V(12, 12, 0), V(8, 12, 0)]
+                    for i in range(4):
+                        sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]))
+                    pocket = body.newObject("PartDesign::Pocket", "Void")
+                    pocket.Profile, pocket.Length, pocket.Refine = sketch, 5.0, refine
+                    doc.recompute()
+                    self.assertTrue(pocket.isValid(), pocket.getStatusString())
+                    shape = pocket.Shape
+                    self.assertEqual(len(shape.Solids), 1)
+                    self.assertEqual(len(shape.Shells), 2)
+                    self.assertTrue(shape.isValid())
+                    self.assertAlmostEqual(shape.Volume, 8000.0 - 80.0, delta=1e-6)
+                    self.assertEqual(len(shape.Faces), 12)
+                finally:
+                    App.closeDocument(doc.Name)
+
 
 if __name__ == "__main__":
     unittest.main()

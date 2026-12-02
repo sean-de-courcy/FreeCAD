@@ -3975,12 +3975,17 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // FreeCAD-CH ops#1275: a refined tool's merged faces can mislead OCCT's cut (a tee's
             // pocket up to first kept a closed void of 4 faces inside the part at radius 400,
             // where Onshape has one shell). A cut that leaves more shells than its base had is
-            // made again with the prism as built, and kept when that one adds no shell. Only
-            // there: elsewhere the cut with the prism as built ends with fewer edges than Onshape
-            // (straight-spline logos, ops#1223 class L), so a cut that builds today is unchanged
+            // made again with the prism as built, and kept when that one adds no shell, removed
+            // material and is valid. Only there: elsewhere the cut with the prism as built ends
+            // with fewer edges than Onshape (straight-spline logos, ops#1223 class L), so a cut
+            // that builds today is unchanged. A pocket that rightly makes a void (a sketch inside
+            // the part) pays the second cut and keeps its first, which the second can't better
             if (cuts && booleanOperation == BooleanOperation::Subtraction && !apart
                 && !result.isNull() && !builtPrism.getShape().IsSame(prism.getShape())
                 && result.countSubShapes(TopAbs_SHELL) > base.countSubShapes(TopAbs_SHELL)) {
+                // the retry shares the feature's time limit (thrown outside the catches below)
+                ResultCheck::stopIfPastTheLimit("The cut with the prism as built");
+                const char* refused = "it threw";
                 try {
                     TopoShape again = makeTopoShape();
                     bool valid = false;
@@ -3994,9 +3999,21 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                         &valid,
                         Part::BooleanSliverMerge::Feature
                     );
-                    if (!again.isNull() && again.hasSubShape(TopAbs_SOLID)
-                        && again.countSubShapes(TopAbs_SHELL)
-                            <= base.countSubShapes(TopAbs_SHELL)) {
+                    if (again.isNull() || !again.hasSubShape(TopAbs_SOLID)) {
+                        refused = "no solid";
+                    }
+                    else if (again.countSubShapes(TopAbs_SHELL)
+                             > base.countSubShapes(TopAbs_SHELL)) {
+                        refused = "a new shell too";
+                    }
+                    else if (cutRemovedNothing(builtPrism, base, again)) {
+                        refused = "it removed nothing";
+                    }
+                    else if (!again.isValid()) {
+                        refused = "an invalid shape";
+                    }
+                    else {
+                        refused = nullptr;
                         Base::Console().log(
                             "%s: cut again with the prism as built, no new shell (ops#1275)\n",
                             getFullName().c_str()
@@ -4010,6 +4027,14 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                 }
                 catch (const Base::Exception&) {
                     // the first cut stays
+                }
+                if (refused) {
+                    Base::Console().log(
+                        "%s: cut again with the prism as built, refused: %s; the first cut stays "
+                        "(ops#1275)\n",
+                        getFullName().c_str(),
+                        refused
+                    );
                 }
             }
             // FreeCAD-CH ops#1086 (notes/column-elbow-1086-design.md): a plain cylinder whose one
