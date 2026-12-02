@@ -757,8 +757,8 @@ class TestFilletPropagation(unittest.TestCase):
                        key=lambda f: f.BoundBox.Center.x)
         knobs = [f for f in knobs if abs(f.BoundBox.Center.x) > 1e-3]
         self.assertEqual((len(flares), len(knobs)), (2, 2), z)
-        for flare, round in zip(flares, knobs):
-            shared = [e for e in flare.Edges if any(e.isSame(k) for k in round.Edges)]
+        for flare, knobFace in zip(flares, knobs):
+            shared = [e for e in flare.Edges if any(e.isSame(k) for k in knobFace.Edges)]
             self.assertEqual(len(shared), 1, z)
             ends = sorted((v.Point for v in shared[0].Vertexes), key=lambda p: abs(p.z - z))
             self.assertAlmostEqual(ends[0].z, z, delta=1e-6)
@@ -845,8 +845,9 @@ class TestFilletPropagation(unittest.TestCase):
         runs on from the right knob over the top to the left knob, which meets the picked left flare at the left
         cusp: a cusp of two rounds though only one of its arcs is picked, now seen. The construction refuses there
         (the right knob's round ends on the unpicked right flare's wall, "an arc that ends on a face that is not a
-        plane"), so OCCT's lens stays at the left cusp with the warning, no longer silently; at the right cusp OCCT's
-        end patch of 3 edges is no cusp (one round). Pinned so a change of either shows."""
+        plane"), so OCCT's lens stays at the left cusp with the warning, no longer silently (the warning is not
+        captured here: this pins the body, so a change of either corner shows); at the right cusp OCCT's end patch
+        of 3 edges is no cusp (one round)."""
         radius = 0.4
         pad, front, back = self.nubPad(2.0, knob=1.0)
         shape = pad.Shape

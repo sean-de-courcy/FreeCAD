@@ -11438,6 +11438,16 @@ TopoShape& TopoShape::makeElementFillet(
             };
             auto expectedKinds = faceKinds(mkFillet->Shape());
             expectedKinds[5] -= lenses;
+            // Review r1: the construction is asked of edges the user did not pick (a chain's), so its
+            // body must also be OCCT's away from the corners: the volumes differ by the lenses alone
+            // (3e-5 to 5e-5 each at r 0.4, ops#1263), held to a hundredth of r^3 per lens
+            auto volume = [](const TopoDS_Shape& shape) {
+                GProp_GProps props;
+                BRepGProp::VolumeProperties(shape, props);
+                return props.Mass();
+            };
+            const double occtVolume = volume(mkFillet->Shape());
+            const double volumeAllowance = 1e-2 * lenses * radius1 * radius1 * radius1;
             const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
             TopTools_IndexedMapOfShape inputEdgeMap;
             TopTools_IndexedMapOfShape copyEdgeMap;
@@ -11454,7 +11464,8 @@ TopoShape& TopoShape::makeElementFillet(
             FilletFallback::Request cuspRequest = request;
             cuspRequest.cuspLens = true;
             const double seconds = KernelBudget::optionalLimit();
-            const bool ran = edgeCopies.size() == askEdges.size()
+            const bool copied = edgeCopies.size() == askEdges.size();
+            const bool ran = copied
                 && KernelBudget::runOptional(
                     "The fillet's exact corners between arcs",
                     [ask, baseCopy, edgeCopies, cuspRequest](const Message_ProgressRange& /*range*/) {
@@ -11469,7 +11480,10 @@ TopoShape& TopoShape::makeElementFillet(
                     seconds
                 );
             std::string why;
-            if (!ran) {
+            if (!copied) {
+                why = "an edge of OCCT's contours has no copy in the base's copy";
+            }
+            else if (!ran) {
                 why = "it was not built within its time (" + std::to_string(seconds)
                     + " s of CPU, Part preference GeometryOptionalLimit, or what is left of the "
                       "feature's)";
@@ -11493,6 +11507,11 @@ TopoShape& TopoShape::makeElementFillet(
             else if (faceKinds(ask->construction.shape) != expectedKinds) {
                 why = "its faces are not OCCT's by kind, less the lenses (planes, cylinders, "
                       "cones, spheres, rounds of revolution)";
+            }
+            else if (std::abs(volume(ask->construction.shape) - occtVolume) > volumeAllowance) {
+                why = "its volume differs from OCCT's by "
+                    + std::to_string(volume(ask->construction.shape) - occtVolume)
+                    + ", more than the lenses can (" + std::to_string(volumeAllowance) + ")";
             }
             else {
                 // Named against the copy of the base, which carries the input's element map
