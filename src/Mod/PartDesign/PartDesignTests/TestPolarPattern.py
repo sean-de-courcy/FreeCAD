@@ -845,3 +845,54 @@ class TestPolarPatternReapplyDressUpChain(unittest.TestCase):
         self.assertAlmostEqual(
             pattern.Shape.Volume, 4500 + 4 * (2000 - 20 * (1 - math.pi / 4)), places=6
         )
+
+    def bigPlateLugs(self, concave):
+        """Review pri1306-r1's ChainSameCorner / ChainConcavePiece: a plate 80 x 80 x 5 under two
+        lugs (x 15..25 and 25..35, y -5..5, 10 high), chamfer 1 on their merged top edge at y -5;
+        concave: a tower (x -15..5, y 25..35, 15 high) and a slab (x 5..15, y 25..35, 10 high)
+        make half of instance 2's edge (x 5, z 10, y 25..35) a concave corner whose faces have the
+        seed's convex corner's outward normals (+x, +z)"""
+        self.pad("Plate", self.rect(-40, -40, 40, 40), 5)
+        if concave:
+            self.pad("Tower", self.rect(-15, 25, 5, 35), 15)
+            self.pad("Slab", self.rect(5, 25, 15, 35), 10)
+        lugs = [
+            self.pad("Lug0", self.rect(15, -5, 25, 5), 10),
+            self.pad("Lug1", self.rect(25, -5, 35, 5), 10),
+        ]
+        self.Doc.recompute()
+        edge = self.edgesAt(
+            lugs[-1].Shape, lambda p: abs(p.z - 10) < 1e-6 and abs(p.y + 5) < 1e-6
+        )
+        self.assertEqual(len(edge), 1)
+        return lugs, edge
+
+    def testChainAtTheSeedsCornerOnABigPlate(self):
+        """The control: every instance is the seed's lugs and chamfer turned there"""
+        V = FreeCAD.Vector
+        lugs, edge = self.bigPlateLugs(False)
+        chamfer = self.chamfer(lugs, edge)
+        pattern = self.pattern(lugs + [chamfer])
+        lug = Part.makeBox(20, 10, 10, V(15, -5, 0))
+        wedge = Part.Face(
+            Part.makePolygon([V(15, -5, 9), V(15, -5, 10), V(15, -4, 10), V(15, -5, 9)])
+        ).extrude(V(20, 0, 0))
+        shapes = [Part.makeBox(80, 80, 5, V(-40, -40, 0))]
+        wedges = []
+        for turn in range(4):
+            for shape, out in ((lug, shapes), (wedge, wedges)):
+                copy = shape.copy()
+                copy.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+                out.append(copy)
+        expected = shapes[0].multiFuse(shapes[1:]).cut(wedges[0].multiFuse(wedges[1:]))
+        self.assertAlmostEqual(pattern.Shape.Volume, expected.Volume, places=6)
+        self.assertLess(
+            pattern.Shape.cut(expected).Volume + expected.cut(pattern.Shape).Volume, 1e-6
+        )
+
+    def testConcavePieceWithTheSeedsNormalsIsRefused(self):
+        """Half of instance 2's edge is a concave corner with the seed's normals: the pattern
+        fails loudly rather than chamfer it (review pri1306-r1: it added the wedge, silently)"""
+        lugs, edge = self.bigPlateLugs(True)
+        chamfer = self.chamfer(lugs, edge)
+        self.refused(lugs + [chamfer], "Chamfer", "instance 2")

@@ -733,13 +733,19 @@ std::vector<TopoDS_Face> edgeFaces(
  * pieces along edge's curve (ends, middle and quarter points within tol of it), each over 10 tol
  * long, their lengths summing to edge's, joined end to end into one chain whose free ends are
  * edge's (none for a closed edge); each piece between two faces whose outward normals at its
- * middle are those of the seed edge's two faces (seedFaces, moved there), so that the dress-up
- * meets the same corner along the whole chain. None when they don't. */
+ * middle are those of the seed edge's two faces (seedFaces, moved there), and whose corner has
+ * the seed's sense (convex or concave: a point off the piece's middle, out along one normal and in
+ * against the other, is outside part there as it is outside seedShape at the same place moved back by
+ * toSeed, or inside both), so that the dress-up meets the same corner along the whole chain. None
+ * when they don't (review pri1306-r1, ChainConcavePiece: a concave piece with the seed's normals). */
 std::vector<Part::TopoShape> chainOnEdge(
     const TopoDS_Shape& edge,
     const std::vector<TopoDS_Face>& seedFaces,
     const std::vector<Part::TopoShape>& partEdges,
     const TopTools_IndexedDataMapOfShapeListOfShape& partFaces,
+    const TopoDS_Shape& part,
+    const TopoDS_Shape& seedShape,
+    const gp_Trsf& toSeed,
     double tol
 )
 {
@@ -754,7 +760,7 @@ std::vector<Part::TopoShape> chainOnEdge(
     };
     // The corner the dress-up meets: normals of the seed edge's faces equal to the piece's, as
     // an unordered pair
-    auto sameCorner = [&](const TopoDS_Shape& piece, const gp_Pnt& middle) {
+    auto sameCorner = [&](const TopoDS_Shape& piece, const gp_Pnt& middle, double length) {
         const std::vector<TopoDS_Face> faces = edgeFaces(partFaces, piece);
         if (faces.size() != 2) {
             return false;
@@ -773,8 +779,23 @@ std::vector<Part::TopoShape> chainOnEdge(
         auto same = [](const gp_Dir& a, const gp_Dir& b) {
             return a.Dot(b) > 1 - 1e-6;
         };
-        return (same(*seed[0], *here[0]) && same(*seed[1], *here[1]))
-            || (same(*seed[0], *here[1]) && same(*seed[1], *here[0]));
+        if (!(same(*seed[0], *here[0]) && same(*seed[1], *here[1]))
+            && !(same(*seed[0], *here[1]) && same(*seed[1], *here[0]))) {
+            return false;
+        }
+        // The sense: convex leaves the point outside, concave inside; the seed's and the piece's
+        // must agree
+        const gp_Vec off = gp_Vec(seed[0]->XYZ() - seed[1]->XYZ());
+        if (off.Magnitude() < 1e-6) {
+            return false;
+        }
+        const double step = std::max(100 * tol, 1e-3 * length);
+        const gp_Pnt probe = middle.Translated(off.Normalized() * step);
+        BRepClass3d_SolidClassifier atPart(part, probe, tol);
+        BRepClass3d_SolidClassifier atSeed(seedShape, probe.Transformed(toSeed), tol);
+        const TopAbs_State statePart = atPart.State();
+        return statePart == atSeed.State()
+            && (statePart == TopAbs_IN || statePart == TopAbs_OUT);
     };
     std::vector<Part::TopoShape> pieces;
     std::vector<gp_Pnt> ends;
@@ -801,7 +822,7 @@ std::vector<Part::TopoShape> chainOnEdge(
             || std::ranges::any_of(pieces, [&](const Part::TopoShape& piece) {
                    return piece.getShape().IsSame(shape);
                })
-            || !sameCorner(shape, curve.Value((first + last) / 2))) {
+            || !sameCorner(shape, curve.Value((first + last) / 2), props.Mass())) {
             return {};
         }
         pieces.push_back(candidate);
@@ -3596,7 +3617,16 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                             ));
                                         }
                                         const std::vector<Part::TopoShape> chain =
-                                            chainOnEdge(there, faces, partEdges, partFaces, tol);
+                                            chainOnEdge(
+                                                there,
+                                                faces,
+                                                partEdges,
+                                                partFaces,
+                                                supportShape.getShape(),
+                                                seedBase.getShape(),
+                                                move.Inverted(),
+                                                tol
+                                            );
                                         if (chain.empty()) {
                                             return new App::DocumentObjectExecReturn(
                                                 quoted(item.named) + " at " + instance
