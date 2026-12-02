@@ -2447,9 +2447,11 @@ class TestChamfer(unittest.TestCase):
 
         holes = block.cut(Part.makeCylinder(3, 40, V(-8, 0, -5))).cut(
             Part.makeCylinder(3, 40, V(8, 0, -5))).Solids[0]
-        boss = block.fuse(Part.makeCylinder(2, 20, V(0, 8, 0))).Solids[0]
+        # The boss stands wholly on the tilted plane (the flat top begins at y = 7.46) and starts
+        # inside the block, so that its foot is one closed ellipse and its bottom no face of its own
+        boss = block.fuse(Part.makeCylinder(2, 15, V(0, 0, 5))).Solids[0]
         for name, whole, circles, widthAt in (("two holes", holes, [(-8, 0, 3), (8, 0, 3)], 0),
-                                              ("boss", boss, [(0, 8, 2)], 1)):
+                                              ("boss", boss, [(0, 0, 2)], 1)):
             with self.subTest(name):
                 rims = [["Edge%d" % (i + 1) for i, e in enumerate(whole.Edges) if onCircle(e, *c)]
                         for c in circles]
@@ -2468,6 +2470,42 @@ class TestChamfer(unittest.TestCase):
                 self._assertVolume(removed + added, sum(a[1] + a[2] for a in alone))
                 self.assertLess(min(removed, added), 1e-9)
                 self.assertEqual(removed > added, name == "two holes")
+
+    def testChamferRimInPiecesRunsOffTheLedge(self):
+        # Section 11's clipped row: T3's boss foot (testChamferVaryingAngleRunsOffTheLedge), whose
+        # fill runs off the ledge and is clipped by the plate's wall (clipRunOff on the whole tool,
+        # before the split), in two pieces (a joint at the narrow side, x = -R, inside the run-off)
+        # and in three. The same solid as the foot chamfered as one edge, one face per piece. The
+        # body's measures scatter by 1.5e-5 of the fill here; the symmetric difference is the check
+        V = FreeCAD.Vector
+        R = self.R942
+        plate = Part.makeCylinder(11.6, 60, V(-0.6, 0, -40)).common(self._tiltedPlate(self.T942))
+        shape = plate.removeSplitter().fuse(Part.makeCylinder(R, 40, V(0, 0, -20))).removeSplitter()
+
+        def foot(subject):
+            return ["Edge%d" % (i + 1) for i, e in enumerate(subject.Edges)
+                    if e.Curve.TypeId == "Part::GeomEllipse" and abs(e.Curve.MinorRadius - R) < 1e-6]
+
+        (edge,) = foot(shape)
+        base, chamfer = self._varyingChamfer(shape, 0, [edge])
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        whole = chamfer.Shape.copy()
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        for fractions in ((0.5,), (0.3, 0.8)):
+            with self.subTest(fractions=fractions):
+                split = self._splitRim(shape, shape.Edges[int(edge[4:]) - 1], fractions)
+                pieces = foot(split)
+                self.assertEqual(len(pieces), len(fractions) + 1)
+                base, chamfer = self._varyingChamfer(split, 0, pieces)
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                result = chamfer.Shape
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Faces), len(split.Faces) + len(pieces))
+                self.assertLess(split.cut(result).Volume, 1e-6)
+                self.assertLess(result.cut(whole).Volume + whole.cut(result).Volume, 1e-6)
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
 
     def testChamferRimInPiecesWithAPieceUnpicked(self):
         # A rim with one of its pieces left out is no rim: OCCT's contour runs on to the unpicked

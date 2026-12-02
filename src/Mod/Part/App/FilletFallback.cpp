@@ -2500,12 +2500,19 @@ TopoDS_Edge rimEdge(const std::vector<TopoDS_Edge>& pieces)
                                           + (curve->LastParameter() - curve->FirstParameter()) * k / 8);
             Extrema_ExtPC extrema(p, onMerged);
             // The ends too: the lead's middle is the merged curve's vertex, where Extrema_ExtPC,
-            // which finds interior extrema, may find none (a rim in two ellipse arcs)
+            // which finds interior extrema, may find none
             double nearest = std::min(p.Distance(merged->Value(first)), p.Distance(merged->Value(last)));
             if (extrema.IsDone()) {
                 for (int i = 1; i <= extrema.NbExt(); ++i) {
                     nearest = std::min(nearest, std::sqrt(extrema.SquareDistance(i)));
                 }
+            }
+            // On an ellipse, the point at the sample's own parameter: Extrema_ExtPC finds only the
+            // far vertex for a point at a vertex of the major axis (a rim in two arcs, whose second
+            // arc's middle is that vertex)
+            if (auto ellipse = Handle(Geom_Ellipse)::DownCast(merged)) {
+                const gp_Elips elips = ellipse->Elips();
+                nearest = std::min(nearest, p.Distance(ElCLib::Value(ElCLib::Parameter(elips, p), elips)));
             }
             if (nearest > join) {
                 refuse("a rim's piece is off the rim's merged curve");
@@ -17568,7 +17575,9 @@ std::vector<Tool> splitRim(const EdgeData& data, const Tool& whole)
             refuse("a rim's tool split into pieces that do not match its edges");
         }
         solids[k] = it.Current();
-        sum += props.Mass();
+        // Measured as the whole tool is (volumeOf): the default integration misses by 2e-4 of a
+        // piece with B-spline faces (a boss's foot in two arcs at the widest angle)
+        sum += volumeOf(it.Current());
     }
     if (std::any_of(solids.begin(), solids.end(), [](const TopoDS_Shape& s) { return s.IsNull(); })) {
         refuse("a rim's tool split into pieces that do not match its edges");
