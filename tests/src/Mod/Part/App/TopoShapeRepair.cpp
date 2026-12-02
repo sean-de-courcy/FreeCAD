@@ -53,6 +53,7 @@
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Tool.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -2472,4 +2473,273 @@ TEST_F(SliverMergeTest, aCapBesideAShortWallIsLeftAlone)
         )
     };
     EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, model).getShape()), 1);
+}
+
+// The strip class with open ends (ops#1082; notes/sliver-merge-1082.md rule 2, cases 18 and 29)
+namespace
+{
+/** RB207's neck: box x 0..20, y 0..10, z 0..10 and a boss x 5..15, y g..10, z 10..10.2, so that
+ * the box's top keeps a neck y 0..g over x 5..15 between its two wide ends. \a rounded: the boss's
+ * two vertical edges at y g rounded by that radius */
+std::vector<Part::TopoShape> neckModel(double g, double rounded = 0.0)
+{
+    TopoDS_Shape boss = BRepPrimAPI_MakeBox(gp_Pnt(5, g, 10), 10, 10 - g, 0.2).Shape();
+    if (rounded > 0.0) {
+        BRepFilletAPI_MakeFillet fillet(boss);
+        for (TopExp_Explorer it(boss, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+            const gp_Pnt a = BRep_Tool::Pnt(TopExp::FirstVertex(edge));
+            const gp_Pnt b = BRep_Tool::Pnt(TopExp::LastVertex(edge));
+            if (std::abs(a.X() - b.X()) < 1e-9 && std::abs(a.Y() - b.Y()) < 1e-9
+                && std::abs(a.Y() - g) < 1e-9) {
+                fillet.Add(rounded, edge);
+            }
+        }
+        boss = fillet.Shape();
+    }
+    return {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
+        Part::TopoShape(boss, 2)
+    };
+}
+
+/** A strip with one square and one run-out end: the box, and a boss over x 0..20, y -1..10, z
+ * 10..10.2 notched below y g up to x 14.5, the notch's corner rounded 0.5 towards the box's edge.
+ * The top keeps the strip y 0..g from x 0 (square, on the wall x 0) to the arc */
+std::vector<Part::TopoShape> mixedEndsModel(double g)
+{
+    TopoDS_Shape boss = BRepPrimAPI_MakeBox(gp_Pnt(0, -1, 10), 20, 11, 0.2).Shape();
+    const TopoDS_Shape notch = BRepPrimAPI_MakeBox(gp_Pnt(-1, -2, 9), 15.5, 2 + g, 2).Shape();
+    const TopoDS_Shape round
+        = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(14.5, g - 0.5, 9), gp::DZ()), 0.5, 2).Shape();
+    boss = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(boss, notch).Shape(), round).Shape();
+    return {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
+        Part::TopoShape(boss, 2)
+    };
+}
+
+/// The planar faces of \a shape on z 10 facing up, with their areas
+std::vector<double> topsAt10(const TopoDS_Shape& shape)
+{
+    std::vector<double> areas;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current());
+        BRepAdaptor_Surface surface(face);
+        if (surface.GetType() == GeomAbs_Plane
+            && surface.Plane().Axis().Direction().IsParallel(gp::DZ(), 1e-9)
+            && std::abs(surface.Plane().Location().Z() - 10) < 1e-9) {
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(face, props);
+            areas.push_back(props.Mass());
+        }
+    }
+    std::sort(areas.begin(), areas.end());
+    return areas;
+}
+
+/// The edge of \a shape on z 10 from x \a x0 to \a x1 strictly inside the gap y 0..g, or none
+TopoDS_Edge jointBetween(const TopoDS_Shape& shape, double g, double x0, double x1)
+{
+    for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+        const gp_Pnt a = BRep_Tool::Pnt(TopExp::FirstVertex(edge));
+        const gp_Pnt b = BRep_Tool::Pnt(TopExp::LastVertex(edge));
+        if (std::abs(a.Z() - 10) < 1e-9 && std::abs(b.Z() - 10) < 1e-9
+            && std::abs(std::min(a.X(), b.X()) - x0) < 1e-9 && std::abs(std::max(a.X(), b.X()) - x1) < 1e-9
+            && a.Y() > 1e-9 && a.Y() < g - 1e-9 && b.Y() > 1e-9 && b.Y() < g - 1e-9) {
+            return edge;
+        }
+    }
+    return {};
+}
+
+/// Why the merge left the Boolean of \a model as it was, by reason
+std::map<std::string, int> reasonsLeft(const std::vector<Part::TopoShape>& model)
+{
+    BRepAlgoAPI_Fuse fuse(model[0].getShape(), model[1].getShape());
+    if (!fuse.IsDone()) {
+        return {};
+    }
+    return Part::mergeTolerantSlivers(fuse.Shape(), model, fuse).left;
+}
+}  // namespace
+
+TEST_F(SliverMergeTest, aNeckIsMergedAsRB207)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 18: the neck goes up to g 0.0100. The top is two faces of area 50, the joint runs from
+    // (5, y, 10) to (15, y, 10) with y within 0.0003 of g/2; one face and one edge more than
+    // switch-off, the same vertices; with Refine F11 E25 V16
+    for (double g : {0.006, 0.0100}) {
+        const auto model = neckModel(g);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << "g " << g;
+        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) + 1) << "g " << g;
+        EXPECT_EQ(countOf(merged.getShape(), TopAbs_EDGE), countOf(off.getShape(), TopAbs_EDGE) + 1)
+            << "g " << g;
+        EXPECT_EQ(countOf(merged.getShape(), TopAbs_VERTEX), countOf(off.getShape(), TopAbs_VERTEX))
+            << "g " << g;
+        const std::vector<double> tops = topsAt10(merged.getShape());
+        ASSERT_EQ(tops.size(), 2u) << "g " << g;
+        // Onshape: A 50 each. Here each piece's edge on the boss wall keeps its curve from y g
+        // to the merged vertex (rule 2's merge): the wire closes through the tolerant vertex only,
+        // and the area integrated over it is 50 within the gap's own 5 x g
+        for (double area : tops) {
+            EXPECT_NEAR(area, 50, 5 * g + 1e-9) << "g " << g;
+        }
+        EXPECT_GE(wallsAt(merged.getShape(), 0), 1) << "g " << g;
+        EXPECT_GE(wallsAt(merged.getShape(), g), 1) << "g " << g;
+        const TopoDS_Edge joint = jointBetween(merged.getShape(), g, 5, 15);
+        ASSERT_FALSE(joint.IsNull()) << "g " << g;
+        for (const TopoDS_Vertex& vertex : {TopExp::FirstVertex(joint), TopExp::LastVertex(joint)}) {
+            EXPECT_NEAR(BRep_Tool::Pnt(vertex).Y(), g / 2, 0.0003) << "g " << g;
+        }
+        EXPECT_LE(BRep_Tool::Tolerance(joint), 0.6 * g) << "g " << g;
+        Part::TopoShape refined(merged);
+        refined = refined.makeElementRefine();
+        EXPECT_EQ(faceCount(refined.getShape()), 11) << "g " << g;
+        EXPECT_EQ(countOf(refined.getShape(), TopAbs_EDGE), 25) << "g " << g;
+        EXPECT_EQ(countOf(refined.getShape(), TopAbs_VERTEX), 16) << "g " << g;
+    }
+    // At g 0.01002 the top stays one face, untouched
+    {
+        const auto model = neckModel(0.01002);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()));
+        EXPECT_EQ(topsAt10(on.getShape()).size(), 1u);
+        EXPECT_EQ(reasonsLeft(model)["strip over its constant"], 1);
+    }
+}
+
+TEST_F(SliverMergeTest, aNeckBetweenPlacedOperandsIsMergedAndNamed)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    gp_Trsf turn;
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp::DZ()), 0.5);
+    gp_Trsf shift;
+    shift.SetTranslation(gp_Vec(100, 50, -20));
+    const TopLoc_Location placed(shift * turn);
+    std::vector<Part::TopoShape> model = neckModel(0.006);
+    for (auto& shape : model) {
+        shape = Part::TopoShape(shape.getShape().Moved(placed), shape.Tag);
+    }
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+    EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) + 1);
+    EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
+    // Every face, edge and vertex left has a name
+    for (const char* type : {"Face", "Edge", "Vertex"}) {
+        const int count = merged.countSubShapes(type);
+        for (int i = 1; i <= count; ++i) {
+            EXPECT_TRUE(merged.getMappedName(Data::IndexedName::fromConst(type, i))) << type << i;
+        }
+    }
+    // Every name the switch-off result has still finds an element, but the top's and A's: each is
+    // split as the Boolean names a split face or edge, its two pieces named from it (section 5).
+    // B names the joint; v's names their merged vertices
+    std::map<std::string, int> gone;
+    std::map<std::string, int> pieces;
+    for (const char* type : {"Face", "Edge", "Vertex"}) {
+        const int count = off.countSubShapes(type);
+        for (int i = 1; i <= count; ++i) {
+            const auto name = off.getMappedName(Data::IndexedName::fromConst(type, i));
+            ASSERT_TRUE(name) << type << i;
+            if (merged.getIndexedName(name)) {
+                continue;
+            }
+            ++gone[type];
+            const std::string prefix = name.toString() + "|";
+            for (int j = 1; j <= merged.countSubShapes(type); ++j) {
+                const auto now = merged.getMappedName(Data::IndexedName::fromConst(type, j));
+                if (now.toString().rfind(prefix, 0) == 0) {
+                    ++pieces[type];
+                }
+            }
+        }
+    }
+    EXPECT_EQ(gone["Face"], 1);
+    EXPECT_EQ(pieces["Face"], 2);
+    EXPECT_EQ(gone["Edge"], 1);
+    EXPECT_EQ(pieces["Edge"], 2);
+    EXPECT_EQ(gone["Vertex"], 0);
+}
+
+TEST_F(SliverMergeTest, anOpenEndThatIsNotSquareAndMixedEndsAreLeft)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // Case 29: the neck with the boss's corners rounded 0.5 (row Q8), and a strip with one square
+    // and one run-out end (rule 2, "mixed ends"): untouched, logged
+    for (double g : {0.006, 0.0100}) {
+        const auto rounded = neckModel(g, 0.5);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, rounded, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, rounded);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape())) << "rounded g " << g;
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_EDGE), countOf(off.getShape(), TopAbs_EDGE))
+            << "rounded g " << g;
+        EXPECT_GE(reasonsLeft(rounded)["open end not square"], 1) << "rounded g " << g;
+
+        const auto mixed = mixedEndsModel(g);
+        const Part::TopoShape mixedOff = booleanOf(Part::OpCodes::Fuse, mixed, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape mixedOn = booleanOf(Part::OpCodes::Fuse, mixed);
+        EXPECT_TRUE(BRepCheck_Analyzer(mixedOff.getShape()).IsValid()) << "mixed g " << g;
+        EXPECT_EQ(faceCount(mixedOn.getShape()), faceCount(mixedOff.getShape())) << "mixed g " << g;
+        EXPECT_EQ(reasonsLeft(mixed)["mixed ends"], 1) << "mixed g " << g;
+    }
+}
+
+TEST_F(SliverMergeTest, twoNecksMeetingAtACornerAreLeftAndASquareAndOpenNeckIsMerged)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    const double g = 0.006;
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape();
+    // Case 16: a boss set g in from the walls y 0 and x 0; its two necks meet at its corner (g, g)
+    {
+        const std::vector<Part::TopoShape> model {
+            Part::TopoShape(box, 1),
+            Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(g, g, 10), 15 - g, 10 - g, 0.2).Shape(), 2)
+        };
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()));
+        EXPECT_EQ(countOf(on.getShape(), TopAbs_EDGE), countOf(off.getShape(), TopAbs_EDGE));
+        EXPECT_EQ(reasonsLeft(model)["shared end"], 2);
+    }
+    // By the rule only (rule 2: each end square or open; not banked): a boss over x 0..15 leaves a
+    // strip with a square end on the wall x 0 and an open end at x 15. Merged: the top keeps one
+    // face, the end edge and B go, A is cut at the foot (15, 0); one edge and one vertex fewer
+    {
+        const std::vector<Part::TopoShape> model {
+            Part::TopoShape(box, 1),
+            Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, g, 10), 15, 10 - g, 0.2).Shape(), 2)
+        };
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid());
+        EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()));
+        EXPECT_EQ(countOf(merged.getShape(), TopAbs_EDGE), countOf(off.getShape(), TopAbs_EDGE) - 1);
+        EXPECT_EQ(countOf(merged.getShape(), TopAbs_VERTEX), countOf(off.getShape(), TopAbs_VERTEX) - 1);
+        const TopoDS_Edge joint = jointBetween(merged.getShape(), g, 0, 15);
+        ASSERT_FALSE(joint.IsNull());
+        for (const TopoDS_Vertex& vertex : {TopExp::FirstVertex(joint), TopExp::LastVertex(joint)}) {
+            EXPECT_NEAR(BRep_Tool::Pnt(vertex).Y(), g / 2, 0.0003);
+        }
+        const std::vector<double> tops = topsAt10(merged.getShape());
+        ASSERT_EQ(tops.size(), 1u);
+        EXPECT_NEAR(tops.front(), 50, 5 * g + 1e-9);
+    }
 }
