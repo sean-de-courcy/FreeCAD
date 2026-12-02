@@ -12649,6 +12649,215 @@ class NotchMouthMeetTest(unittest.TestCase):
         self.assertEqual(len(floor), 1)
 
 
+class NotchMouthsInOneSelectionTest(unittest.TestCase):
+    """ops#1233 (RB245-246): several of NotchMouthMeetTest's V-notch mouths filleted in one selection.
+    Block x, y -20..20, z -10..10; n notches on the face y -20 centred at x = c, each the triangle
+    (c+1.113, -20) (c, -16.247) (c-1.113, -20) cut from z 2 up through the top, q 1 on its two slanted
+    floor lines; R 2 on every mouth's five-edge chain on y -20, all in one selection. Variant P: a slab
+    x -20..20, y -24..-10, z 10..16 over the mouths, so each flank line ends under its plane underside.
+
+    Expected, geometrically: mouths apart give the one-mouth fillets together: one valid solid, +3/+6/+3
+    per mouth, the removed volume the sum of the one-mouth removals, and no difference from the mouths
+    filleted one at a time. Two mouths 4.5 apart ("meet") overlap on the front face between their inner
+    flank lines; the result is the base less both mouths' removals (Onshape builds it, in one feature and
+    one mouth at a time alike: +6/+11/+5, removed 16.285559 against FreeCAD's 1.9e-5 relative larger
+    fillet surfaces). The inner flank cylinders meet in the line x = 0 and F stays one face."""
+
+    R = 2.0
+
+    def base(self, centres, slab=False, ceiling=()):
+        top = 16.0 if ceiling else 10.0
+        box = Part.makeBox(40, 40, top + 10.0, V(-20, -20, -10))
+        if slab:
+            pts = [V(-20, -20, 10), V(-20, -24, 10), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]
+            box = box.fuse(Part.Face(Part.makePolygon(pts)).extrude(V(40, 0, 0))).removeSplitter()
+        for c in tuple(centres) + tuple(ceiling):
+            pts = [V(c + 1.113, -20.0, 2.0), V(c, -16.247, 2.0), V(c - 1.113, -20.0, 2.0)]
+            d0 = pts[0] - pts[1]
+            d0.normalize()
+            d1 = pts[-1] - pts[-2]
+            d1.normalize()
+            poly = [pts[0] + d0 * (5.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (5.0 / abs(d1.y))]
+            height = 8.0 if c in ceiling else 15.0 + top
+            notch = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, height))
+            box = box.cut(notch).removeSplitter()
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2 * (len(centres) + len(ceiling)))
+        return box.makeFillet(1.0, floor)
+
+    def mouth(self, shape, c, top=10.0):
+        chain = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-7
+            and abs(e.BoundBox.YMax + 20) < 1e-7
+            and 2 - 1e-6 < e.BoundBox.ZMin < top - 1e-6
+            and e.BoundBox.ZMax < top + 1e-7
+            and not (e.BoundBox.ZMin > 2 + 1e-6 and e.BoundBox.ZMax - e.BoundBox.ZMin < 1e-7)
+            and abs(e.BoundBox.Center.x - c) < 1.5
+        ]
+        self.assertEqual(len(chain), 5, c)
+        return chain
+
+    @staticmethod
+    def counts(a, b):
+        return (len(a.Faces) - len(b.Faces), len(a.Edges) - len(b.Edges), len(a.Vertexes) - len(b.Vertexes))
+
+    def inTurn(self, base, centres):
+        shape = base
+        for c in centres:
+            shape = shape.makeFillet(self.R, self.mouth(shape, c))
+        return shape
+
+    def testMouthsApartBuildAsOneAtATime(self):
+        # Each fillet here takes several seconds (OCCT's attempt and the routes before this one): F two and
+        # P two only; three mouths are in the designed case (scripts/repro_1233_multi_mouth.py, ops repo)
+        for slab, centres in ((False, (-8.0, 8.0)), (True, (-8.0, 8.0))):
+            label = (slab, centres)
+            base = self.base(centres, slab)
+            n = len(centres)
+            result = base.makeFillet(self.R, [e for c in centres for e in self.mouth(base, c)])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Solids), 1, label)
+            self.assertEqual(self.counts(result, base), (3 * n, 6 * n, 3 * n), label)
+            # Apart, the mouths in turn remove each one's own volume: the sum of the one-mouth removals
+            turn = self.inTurn(base, centres)
+            self.assertEqual(self.counts(turn, base), (3 * n, 6 * n, 3 * n), label)
+            self.assertAlmostEqual(base.Volume - result.Volume, base.Volume - turn.Volume, delta=1e-5, msg=label)
+            self.assertLess(result.cut(turn).Volume + turn.cut(result).Volume, 1e-6, label)
+
+    def testMeetingMouthsBuildAsOnshape(self):
+        base = self.base((-2.25, 2.25))
+        result = base.makeFillet(self.R, self.mouth(base, -2.25) + self.mouth(base, 2.25))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertEqual(self.counts(result, base), (6, 11, 5))
+        self.assertAlmostEqual(base.Volume - result.Volume, 16.285559, delta=2.5e-5 * 16.285559)
+        # The inner flank cylinders meet in the line x = 0 (Onshape: x -1.561..0 and 0..1.561)
+        inner = [
+            f
+            for f in result.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder" and f.BoundBox.ZMax > 9.0 and abs(f.BoundBox.Center.x) < 1.0
+        ]
+        self.assertEqual(len(inner), 2)
+        shared = [e for e in inner[0].Edges if any(e.isSame(x) for x in inner[1].Edges)]
+        self.assertEqual(len(shared), 1)
+        self.assertAlmostEqual(shared[0].BoundBox.XMin, 0.0, delta=1e-6)
+        self.assertAlmostEqual(shared[0].BoundBox.XMax, 0.0, delta=1e-6)
+        # One mouth at a time: the second mouth meets the first's rounds (+3/+5/+2, as Onshape's second
+        # mouth), and the result is the one-selection result (both orders give it; one is run here)
+        for order in ((2.25, -2.25),):
+            first = base.makeFillet(self.R, self.mouth(base, order[0]))
+            second = first.makeFillet(self.R, self.mouth(first, order[1]))
+            self.assertTrue(second.isValid(), order)
+            self.assertEqual(self.counts(second, first), (3, 5, 2), order)
+            self.assertLess(result.cut(second).Volume + second.cut(result).Volume, 1e-6, order)
+
+    def testOneMouthRefusedRefusesTheSelectionByItsCause(self):
+        # A free mouth at x -8 and one at x 8 whose notch stops at z 10 inside the block (a flat ceiling,
+        # no Onshape row, refused alone): the selection is refused as a whole, never the free mouth
+        # alone, and the message names the refused mouth's own cause, not the strip between its floor
+        # rounds (narrowStrip's "would overflow a strip")
+        base = self.base((-8.0,), ceiling=(8.0,))
+        chain = self.mouth(base, -8.0, top=16.0) + self.mouth(base, 8.0, top=10.0 + 1e-6)
+        with self.assertRaises(Part.OCCError) as caught:
+            base.makeFillet(self.R, chain)
+        message = str(caught.exception)
+        self.assertIn("of 2 notch mouths in one selection, the one at (8, -20, 2): ", message)
+        self.assertNotIn("overflow", message)
+
+    @staticmethod
+    def notch(box, points, outward, height):
+        # a V notch: the triangle (a point on the block's face, the apex, a point on the face) carried 5 past the face
+        d0 = points[0] - points[1]
+        d0.normalize()
+        d1 = points[-1] - points[-2]
+        d1.normalize()
+        poly = [points[0] + d0 * (5.0 / abs(d0.dot(outward)))] + points
+        poly += [points[-1] + d1 * (5.0 / abs(d1.dot(outward)))]
+        prism = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, height))
+        return box.cut(prism).removeSplitter()
+
+    @staticmethod
+    def floorRounds(box, levels):
+        floor = []
+        for e in box.Edges:
+            bb = e.BoundBox
+            if e.Curve.TypeId != "Part::GeomLine":
+                continue
+            if not any(abs(bb.ZMin - z) < 1e-9 and abs(bb.ZMax - z) < 1e-9 for z in levels):
+                continue
+            mid = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            if abs(mid.x) < 20 - 1e-6 and abs(mid.y) < 20 - 1e-6:
+                floor.append(e)
+        return box.makeFillet(1.0, floor)
+
+    def testRoundOverflowingOntoAnotherMouthsFaceRefused(self):
+        # Mouth A on y -20 with its right flank line at x 19.2: its flank round touches F 1.493 past the
+        # flank line (the wall's 106.5 degree corner), at x 20.69, past the block's edge, so it would cut
+        # the face x 20 (refused alone: a face beyond its chain's). Mouth B on that face x 20, far from A,
+        # must not make that face A's own: the selection is refused, naming A (review of ops#1233, P1)
+        c = 19.2 - 1.113
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        box = self.notch(box, [V(c + 1.113, -20, 2), V(c, -16.247, 2), V(c - 1.113, -20, 2)], V(0, -1, 0), 15.0)
+        box = self.notch(box, [V(20, 1.113, 2), V(16.247, 0, 2), V(20, -1.113, 2)], V(1, 0, 0), 15.0)
+        base = self.floorRounds(box, (2.0,))
+        a = self.mouth(base, c)
+        b = [
+            e
+            for e in base.Edges
+            if abs(e.BoundBox.XMin - 20) < 1e-7
+            and abs(e.BoundBox.XMax - 20) < 1e-7
+            and 2 - 1e-6 < e.BoundBox.ZMin < 10 - 1e-6
+            and e.BoundBox.ZMax < 10 + 1e-7
+            and abs(e.BoundBox.Center.y) < 1.5
+        ]
+        self.assertEqual(len(b), 5)
+        with self.assertRaises(Part.OCCError) as caught:
+            base.makeFillet(self.R, a + b)
+        message = str(caught.exception)
+        self.assertIn("of 2 notch mouths in one selection, the one at (18.087, -20, 2): ", message)
+        self.assertIn("a notch mouth's round reaches a face beyond its chain's", message)
+
+    def testMouthsOnOneFlankAxisBuildAsOneAtATime(self):
+        # A notch from the top (floor z 2) and one from the bottom (floor z -2) at x -8: their flank rounds
+        # share axis lines, and each round goes to its own mouth by where it lies along its flank line
+        # (review of ops#1233, P2)
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        box = self.notch(box, [V(-6.887, -20, 2), V(-8, -16.247, 2), V(-9.113, -20, 2)], V(0, -1, 0), 15.0)
+        box = self.notch(box, [V(-6.887, -20, -2), V(-8, -16.247, -2), V(-9.113, -20, -2)], V(0, -1, 0), -15.0)
+        base = self.floorRounds(box, (2.0, -2.0))
+
+        def down(shape):
+            chain = [
+                e
+                for e in shape.Edges
+                if abs(e.BoundBox.YMin + 20) < 1e-7
+                and abs(e.BoundBox.YMax + 20) < 1e-7
+                and -10 + 1e-6 < e.BoundBox.ZMax < -2 + 1e-6
+                and e.BoundBox.ZMin > -10 - 1e-7
+                and abs(e.BoundBox.Center.x + 8) < 1.5
+            ]
+            self.assertEqual(len(chain), 5)
+            return chain
+
+        result = base.makeFillet(self.R, self.mouth(base, -8.0) + down(base))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertEqual(self.counts(result, base), (6, 12, 6))
+        first = base.makeFillet(self.R, self.mouth(base, -8.0))
+        turn = first.makeFillet(self.R, down(first))
+        self.assertLess(result.cut(turn).Volume + turn.cut(result).Volume, 1e-6)
+
+
 class NotchMouthUnderFaceTest(unittest.TestCase):
     """ops#898 E (RB199-RB201): NotchMouthMeetTest's V notch with a slab over its mouth, the notch cut on
     up through the slab (z 2..17), so that each flank line (x +-1.113, y -20, z 2..10) ends under the
