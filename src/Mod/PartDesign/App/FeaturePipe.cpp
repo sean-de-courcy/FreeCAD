@@ -10192,7 +10192,10 @@ App::DocumentObjectExecReturn* Pipe::execute()
         // the fork builds Onshape's mitre at every such kink of at least mitreFloorDegrees,
         // whether or not OCCT's sweep is valid (sweepLegsAndMitre). A spine whose corners all
         // lie between lines, or beside a curve only under the floor, keeps OCCT's sweep.
-        const std::vector<SpineKink> kinks = Transition.getValue() == 1
+        // A closed spine keeps OCCT's corner too: the mitre isn't designed for a piece that meets
+        // itself, and a closed lens of two B-splines with "Right corner" builds today
+        const std::vector<SpineKink> kinks
+            = Transition.getValue() == 1 && !BRep_Tool::IsClosed(path.getShape())
             ? spineKinks(edgesInOrder(TopoDS::Wire(path.getShape())))
             : std::vector<SpineKink> {};
         const auto mitred = std::ranges::find_if(kinks, [](const SpineKink& kink) {
@@ -10202,16 +10205,13 @@ App::DocumentObjectExecReturn* Pipe::execute()
             auto refused = [&](const SpineKink& kink, const std::string& why) {
                 return new App::DocumentObjectExecReturn(fmt::format(
                     "Pipe: 'Right corner' can't join the sweep at the spine's corner at {} "
-                    "({:.1f} degrees, beside a curved stretch): {}. Try 'Round corner' or "
+                    "({:.3g} degrees, beside a curved stretch): {}. Try 'Round corner' or "
                     "'Transformed', or change the spine.",
                     inPlace(kink.at),
                     kink.degrees,
                     why
                 ));
             };
-            if (BRep_Tool::IsClosed(path.getShape())) {
-                return refused(*mitred, "the mitre isn't supported on a closed spine");
-            }
             if ((mode != 0 && mode != 2) || !profilePoint.isNull() || !multisections.empty()
                 || !frameGuide.IsNull() || scalinglaw || sweptStarts.size() != wiresections.size()) {
                 return refused(
