@@ -4134,21 +4134,6 @@ constexpr double mitreFloorDegrees = 5.0;
 /// plain union of its legs (ops#1098): the torus-torus seams are walked, and the join was good to
 /// about 2e-6 by every route the skeptic tried (sk1098)
 constexpr double mitreVolumeTolerance = 5e-6;
-/// What the pieces a mitre's trim drops at a kink may take from the plain legs on their own sides
-/// of the corners' bisector planes and the result doesn't hold, as a share of the kink's scale:
-/// the section's area there times the extension (ops#1289). The larger of two estimates counts:
-/// mitreLatticeSize's lattice over each piece, and the exact piece within the leg's own half.
-/// An interim value: the measured shares have no gap. Onshape's builds (RB270-RB275, RB249) take
-/// at most 1.2e-4 (SpurInward); the known losses take 2.5e-3 or more. Off-spine circles at
-/// byPlane kinks run smoothly from 2e-6 to 2.5e-3 with angle and offset, so the steepest of them
-/// refuse; an Onshape oracle on those rows settles the value (ops#1289)
-constexpr double mitreUnheldTolerance = 1e-3;
-/// The lattice a dropped piece is sampled on, per axis of its bounding box, and the finer one
-/// taken when the first holds fewer than mitreLatticeFew points in the piece. A fixed grid, no
-/// random seeds and no order of hashes or pointers: the same file opens the same everywhere (R4)
-constexpr int mitreLatticeSize = 12;
-constexpr int mitreLatticeFine = 24;
-constexpr int mitreLatticeFew = 64;
 /// A turn at a spine vertex under this is smooth for the mitre: the edges there stay one leg, which
 /// OCCT sweeps as it does today (a tangent arc drawn through three points meets its line within
 /// about 1e-9)
@@ -4397,6 +4382,98 @@ bool keepsExtension(
     }
 }
 
+/// What a piece a mitre's trim drops at a kink is to its own leg (ops#1289)
+enum class DroppedPiece
+{
+    /// It holds some of its leg's straight extension: the stub past the seam, which Onshape drops
+    Stub,
+    /// It holds none of it and lies wholly in the plain leg: cut loose by the other leg's extension
+    Loose,
+    /// The readings disagree
+    Unsure
+};
+
+/// Whether \a piece (of volume \a pieceVolume), dropped by the trim at \a kink from the leg before it
+/// when \a before, else from the leg after, holds some of that leg's straight extension: three
+/// readings, which must agree. Its triangulation reaches past the leg's own normal plane at the
+/// kink, beyond a slack scaled by \a reach; its common part with the half space past that plane
+/// (within twice \a reach), where the extension lies, has more than mitreVolumeTolerance of its
+/// volume; and its common part with \a plain, the leg alone, falls short of its volume by more
+/// than that. Sampled points alone missed slivers (ops#1289). The loose pieces seen stay 0.04 to
+/// 0.07 clear of the plane (notes/pipe-kink-corner-1098.md 12). A boolean that comes back empty
+/// makes the readings disagree, never a loose piece
+DroppedPiece droppedPieceKind(
+    const TopoDS_Shape& piece,
+    double pieceVolume,
+    const TopoDS_Shape& plain,
+    const SpineKink& kink,
+    double reach,
+    bool before
+)
+{
+    if (plain.IsNull() || pieceVolume <= 0) {
+        return DroppedPiece::Unsure;
+    }
+    try {
+        // Away from the kink along the leg's extension
+        const gp_Vec ahead = before ? gp_Vec(kink.before) : gp_Vec(kink.after).Reversed();
+        const double slack = 1e-6 * reach + Precision::Confusion();
+        bool past = false;
+        const TopoDS_Shape copy = BRepBuilderAPI_Copy(piece).Shape();
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(copy, box, false, false);
+        if (box.IsVoid()) {
+            return DroppedPiece::Unsure;
+        }
+        BRepMesh_IncrementalMesh mesh(copy, std::sqrt(box.SquareExtent()) / 50, false, 0.2);
+        for (TopExp_Explorer it(copy, TopAbs_FACE); it.More() && !past; it.Next()) {
+            TopLoc_Location location;
+            const Handle(Poly_Triangulation) triangulation
+                = BRep_Tool::Triangulation(TopoDS::Face(it.Current()), location);
+            if (triangulation.IsNull()) {
+                return DroppedPiece::Unsure;
+            }
+            const gp_Trsf place = location.Transformation();
+            for (int i = 1; i <= triangulation->NbNodes(); ++i) {
+                const gp_Pnt at = triangulation->Node(i).Transformed(place);
+                if (gp_Vec(kink.at, at).Dot(ahead) > slack) {
+                    past = true;
+                    break;
+                }
+            }
+        }
+        // Past the leg's own normal plane at the kink, within twice the reach: where its extension
+        // lies. Not the extension's prism: a stub's faces lie on the prism's tube, and the common
+        // came back empty for a stub of 16.3 (two arcs across planes, a circle of r 2 centred)
+        const gp_Ax2 frame(kink.at, gp_Dir(ahead));
+        const double size = 2 * reach;
+        const gp_Pnt corner = kink.at.Translated(
+            gp_Vec(frame.XDirection()) * -size + gp_Vec(frame.YDirection()) * -size
+        );
+        const TopoDS_Shape beyond
+            = BRepPrimAPI_MakeBox(gp_Ax2(corner, gp_Dir(ahead), frame.XDirection()), 2 * size, 2 * size, size)
+                  .Shape();
+        BRepAlgoAPI_Common inExtension(piece, beyond);
+        BRepAlgoAPI_Common inPlain(piece, plain);
+        if (!inExtension.IsDone() || !inPlain.IsDone()) {
+            return DroppedPiece::Unsure;
+        }
+        const double allowed = mitreVolumeTolerance * pieceVolume;
+        const bool extended = volumeOf(inExtension.Shape()) > allowed;
+        const bool beyondPlain = volumeOf(inPlain.Shape()) < pieceVolume - allowed;
+        if (past && extended && beyondPlain) {
+            return DroppedPiece::Stub;
+        }
+        if (!past && !extended && !beyondPlain) {
+            return DroppedPiece::Loose;
+        }
+        return DroppedPiece::Unsure;
+    }
+    catch (const Standard_Failure&) {
+        return DroppedPiece::Unsure;
+    }
+}
+
 LegSweep sweepLeg(
     const TopoDS_Wire& wire,
     const std::vector<Part::TopoShape>& sections,
@@ -4558,8 +4635,7 @@ LegSweep sweepLeg(
 /// result is one valid solid, no main piece keeps any of its extension past the corner outside
 /// the other leg's straight tube (keepsExtension), it holds at least the volume of the plain union of the legs (the
 /// booleans lost a leg silently at kinks of 2 and 3 degrees, sk1098, and none of those passes), and
-/// the pieces the trim drops at each kink take no more than mitreUnheldTolerance of the kink's
-/// scale from a plain leg on its own side of the corners' bisector planes.
+/// every piece the trim drops at a kink holds some of its own leg's extension (droppedPieceKind).
 /// Names: each leg's faces and edges as a piece of sweepPiecesAndFuse names them (the profile's
 /// elements and the spine's edges), the pipe's ends as the one sweep's, and what the final fuse
 /// makes marked with its kink's key (`PCM`, markWhatTheFuseMade).
@@ -4801,12 +4877,13 @@ Part::TopoShape sweepLegsAndMitre(
         }
         return ordered;
     };
-    // The side of kink \a k's bisector plane after it (the leg after's), or before it, within \a size
-    // of it (twice the kink's reach, or more where another kink's pieces lie further off)
-    auto halfBox = [&](size_t k, bool afterSide, double size) {
+    // The side of kink \a k's bisector plane after it (the leg after's), or before it, within twice
+    // the kink's reach
+    auto halfBox = [&](size_t k, bool afterSide) {
         const SpineKink& kink = kinks[k];
         const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
         const gp_Dir side = afterSide ? normal : normal.Reversed();
+        const double size = 2 * reaches[k];
         const gp_Ax2 frame(kink.at, side);
         const gp_Pnt corner = kink.at.Translated(
             gp_Vec(frame.XDirection()) * -size + gp_Vec(frame.YDirection()) * -size
@@ -4815,10 +4892,6 @@ Part::TopoShape sweepLegsAndMitre(
             BRepPrimAPI_MakeBox(gp_Ax2(corner, side, frame.XDirection()), 2 * size, 2 * size, size).Shape()
         );
     };
-    // Every piece the trim drops (the stubs before, the pieces after never added, the pieces cut
-    // at the bisector plane), with its volume: what they take from the plain legs is measured
-    // once the pipe is built
-    std::vector<std::tuple<size_t, double, Part::TopoShape>> droppedPieces;
     Part::TopoShape joined = solids.front();
     for (size_t k = 0; k < kinks.size(); ++k) {
         const SpineKink& kink = kinks[k];
@@ -4843,13 +4916,44 @@ Part::TopoShape sweepLegsAndMitre(
         }
         std::vector<Part::TopoShape> stubs;
         double dropped = 0;
+        // The loose pieces kept, of the side before (never cut) and of the side after (fused)
+        std::vector<Part::TopoShape> keptBefore;
+        std::vector<Part::TopoShape> keptAfter;
+        double keptAfterVolume = 0;
         for (const auto* side : {&before, &after}) {
             for (size_t i = 1; i < side->size(); ++i) {
                 if (!within((*side)[i].second, kink.at, reaches[k])) {
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
-                droppedPieces.emplace_back(k, (*side)[i].first, (*side)[i].second);
-                if (side == &before) {
+                // A piece the trim drops is a stub past the seam, holding some of its own leg's
+                // extension: Onshape drops the same, shortfall against the bisector mitre included
+                // (RB283-RB285, RB288; notes/pipe-kink-corner-1098.md section 12). A piece cut
+                // loose by the other leg's extension holds none of it and lies wholly in the plain
+                // leg: dropped, the arc leg lost 0.008 at "out" 5 with the circle 0.9 off (review
+                // r4). Onshape holds it (RB286): kept. Readings that disagree refuse
+                const bool beforeSide = side == &before;
+                const DroppedPiece kind = droppedPieceKind(
+                    (*side)[i].second.getShape(),
+                    (*side)[i].first,
+                    plains[beforeSide ? k : k + 1].getShape(),
+                    kink,
+                    reaches[k],
+                    beforeSide
+                );
+                if (kind == DroppedPiece::Unsure) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
+                if (kind == DroppedPiece::Loose) {
+                    if (beforeSide) {
+                        keptBefore.push_back((*side)[i].second);
+                    }
+                    else {
+                        keptAfter.push_back((*side)[i].second);
+                        keptAfterVolume += (*side)[i].first;
+                    }
+                    continue;
+                }
+                if (beforeSide) {
                     stubs.push_back((*side)[i].second);
                     dropped += (*side)[i].first;
                 }
@@ -4857,7 +4961,9 @@ Part::TopoShape sweepLegsAndMitre(
         }
         Part::TopoShape fused = make(TopoDS_Shape());
         try {
-            fused.makeElementFuse({joined, after.front().second});
+            std::vector<Part::TopoShape> parts {joined, after.front().second};
+            parts.insert(parts.end(), keptAfter.begin(), keptAfter.end());
+            fused.makeElementFuse(parts);
         }
         catch (const Base::Exception&) {
             return refuse(MitreRefusal::Reason::Join, kink);
@@ -4865,10 +4971,11 @@ Part::TopoShape sweepLegsAndMitre(
         catch (const Standard_Failure&) {
             return refuse(MitreRefusal::Reason::Join, kink);
         }
-        // One solid, of what is built so far plus the main piece after
+        // One solid, of what is built so far plus the main piece after and the loose pieces kept
         const double whole = volume(fused);
         if (fused.getSubTopoShapes(TopAbs_SOLID).size() != 1
-            || std::abs(whole - volume(joined) - after.front().first) > mitreVolumeTolerance * whole) {
+            || std::abs(whole - volume(joined) - after.front().first - keptAfterVolume)
+                > mitreVolumeTolerance * whole) {
             return refuse(MitreRefusal::Reason::Join, kink);
         }
         if (!stubs.empty()) {
@@ -4950,7 +5057,6 @@ Part::TopoShape sweepLegsAndMitre(
                     }
                     past.push_back(piece);
                     cutAway += volume(piece);
-                    droppedPieces.emplace_back(k, volume(piece), piece);
                 }
             }
             if (past.size() > 1) {
@@ -4983,16 +5089,27 @@ Part::TopoShape sweepLegsAndMitre(
             || keepsExtension(after.front().second, kinkFaces[k], kink, extensions[k], reaches[k], false)) {
             return refuse(MitreRefusal::Reason::Join, kink);
         }
+        // The loose pieces kept are checked as their main pieces are
+        for (const auto& [kept, beforeSide] : {std::pair {&keptBefore, true}, std::pair {&keptAfter, false}}) {
+            for (const Part::TopoShape& piece : *kept) {
+                if (keepsExtension(piece, kinkFaces[k], kink, extensions[k], reaches[k], beforeSide)) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
+            }
+        }
         // Neither extension's far end is kept with its leg: where the two extended legs don't cut
         // each other through (a profile set inward on a tight arc), a whole extension stayed
         // attached to its leg, and the result grew with the extension's margin (review r1,
         // SpurInward). Each end's points are asked of its own side's main piece: one inside the
         // other leg lies outside that piece, as it does in a right mitre
-        for (const auto& [tips, kept] :
-             {std::pair {&caps[k].second, &before.front().second},
-              std::pair {&caps[k + 1].first, &after.front().second}}) {
+        for (const auto& [tips, kept, loose] :
+             {std::tuple {&caps[k].second, &before.front().second, &keptBefore},
+              std::tuple {&caps[k + 1].first, &after.front().second, &keptAfter}}) {
             if (tips->empty() || std::ranges::any_of(*tips, [&](const gp_Pnt& tip) {
-                    return inside(*kept, tip);
+                    return inside(*kept, tip)
+                        || std::ranges::any_of(*loose, [&](const Part::TopoShape& piece) {
+                               return inside(piece, tip);
+                           });
                 })) {
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
@@ -5017,7 +5134,7 @@ Part::TopoShape sweepLegsAndMitre(
             for (const auto& [leg, other, afterSide] :
                  {std::tuple {k, k + 1, true}, std::tuple {k + 1, k, false}}) {
                 Part::TopoShape past = make(TopoDS_Shape());
-                past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(k, afterSide, 2 * reaches[k])});
+                past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(k, afterSide)});
                 Part::TopoShape outside = make(TopoDS_Shape());
                 outside.makeElementCut({past, plains[other]});
                 // A negative volume is a boolean gone wrong: taken as nothing, the stricter way
@@ -5069,196 +5186,6 @@ Part::TopoShape sweepLegsAndMitre(
                     return refuse(MitreRefusal::Reason::Join, kinks.front());
                 }
             }
-        }
-    }
-    // The pieces the trim drops at a kink take nothing of a plain leg on its own side of its
-    // corners' bisector planes that the result doesn't hold, beyond mitreUnheldTolerance of the
-    // kink's own scale (the section's area there times the extension): a share of the whole pipe
-    // would let a long leg hide any loss (review r4b, p9: the same 0.0087 at a leg of 300).
-    // With the circle clear of the turn's axis the trim dropped 0.008 of the arc leg there, one
-    // piece of the leg after never added, which the volume checks above allow (review r4,
-    // LineArcClearCircleOut). Measured on points, not by booleans: a boolean of a plain leg with
-    // the result, which share the legs' surfaces, came back all lost where Onshape's solid was
-    // built (ops#1289, RB270-RB275). Each piece is sampled on a fixed lattice over its bounding
-    // box; the points in the piece that lie in a plain leg, on that leg's side of each of its
-    // corners' planes within the corner's reach, and that the result doesn't hold (on its surface
-    // counts as not held), stand for their share of the piece's volume
-    std::vector<double> scales(kinks.size(), 0);
-    std::vector<double> droppedAt(kinks.size(), 0);
-    for (size_t k = 0; k < kinks.size(); ++k) {
-        GProp_GProps props;
-        BRepGProp::SurfaceProperties(kinkFaces[k], props);
-        scales[k] = std::abs(props.Mass()) * extensions[k];
-    }
-    for (const auto& [k, pieceVolume, piece] : droppedPieces) {
-        droppedAt[k] += std::max(0.0, pieceVolume);
-    }
-    // Whether \a at lies in a plain leg on its own side of the bisector planes of the kinks at its
-    // ends that lie within twice their reach (halfBox's extent)
-    auto ownOfALeg = [&](const gp_Pnt& at) {
-        for (size_t leg = 0; leg < plains.size(); ++leg) {
-            bool own = true;
-            for (const auto& [k, afterSide] : {std::pair {leg - 1, true}, std::pair {leg, false}}) {
-                if ((afterSide && leg == 0) || (!afterSide && leg == kinks.size())) {
-                    continue;
-                }
-                const SpineKink& kink = kinks[k];
-                if (kink.at.Distance(at) > 2 * reaches[k]) {
-                    continue;
-                }
-                const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
-                const double from = gp_Vec(kink.at, at).Dot(gp_Vec(normal));
-                const double slack = 1e-6 * reaches[k] + Precision::Confusion();
-                if ((afterSide ? from : -from) <= slack) {
-                    own = false;
-                    break;
-                }
-            }
-            if (own && inside(plains[leg], at)) {
-                return true;
-            }
-        }
-        return false;
-    };
-    BRepClass3d_SolidClassifier result(joined.getShape());
-    auto held = [&](const gp_Pnt& at) {
-        result.Perform(at, Precision::Confusion());
-        return result.State() == TopAbs_IN;
-    };
-    // The points of a fixed lattice over \a solid's bounding box that lie in it, and how many of
-    // them pass \a test; one point of it stands for all of it where the lattice finds none. Empty
-    // when no point inside it is found
-    auto sample = [&](const TopoDS_Shape& solid, const std::function<bool(const gp_Pnt&)>& test)
-        -> std::optional<std::pair<int, int>> {
-        Bnd_Box box;
-        BRepBndLib::AddOptimal(solid, box, false, false);
-        if (box.IsVoid()) {
-            return std::nullopt;
-        }
-        double xmin, ymin, zmin, xmax, ymax, zmax;
-        box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
-        BRepClass3d_SolidClassifier classifier(solid);
-        int count = 0;
-        int hits = 0;
-        for (int size : {mitreLatticeSize, mitreLatticeFine}) {
-            count = 0;
-            hits = 0;
-            for (int i = 0; i < size; ++i) {
-                for (int j = 0; j < size; ++j) {
-                    for (int l = 0; l < size; ++l) {
-                        const gp_Pnt at(
-                            xmin + (xmax - xmin) * (i + 0.5) / size,
-                            ymin + (ymax - ymin) * (j + 0.5) / size,
-                            zmin + (zmax - zmin) * (l + 0.5) / size
-                        );
-                        classifier.Perform(at, Precision::Confusion());
-                        if (classifier.State() != TopAbs_IN) {
-                            continue;
-                        }
-                        ++count;
-                        if (test(at)) {
-                            ++hits;
-                        }
-                    }
-                }
-            }
-            if (count >= mitreLatticeFew) {
-                break;
-            }
-        }
-        if (count == 0) {
-            const std::optional<gp_Pnt> at = pointInsideSolid(solid);
-            if (!at) {
-                return std::nullopt;
-            }
-            return std::pair {1, test(*at) ? 1 : 0};
-        }
-        return std::pair {count, hits};
-    };
-    // Per kink, two estimates of what its dropped pieces take from the plain legs' own sides; the
-    // larger counts. Sampled: the piece's lattice points in a plain leg's own side that the result
-    // doesn't hold. Exact: the piece's common part with each plain leg near the kink and that
-    // leg's own half boxes, by volume, of which the result holds the share its lattice points
-    // say. A sliver thinner than the piece's lattice cells read 0 sampled (review r5: 0.009 at
-    // "out" 75 degrees, the circle set 2.0 off, inside a dropped piece of 6.5)
-    std::vector<double> sampled(kinks.size(), 0);
-    std::vector<double> exact(kinks.size(), 0);
-    for (const auto& [k, pieceVolume, piece] : droppedPieces) {
-        if (droppedAt[k] <= mitreUnheldTolerance * scales[k] || pieceVolume <= 0) {
-            continue;
-        }
-        const auto lattice
-            = sample(piece.getShape(), [&](const gp_Pnt& at) { return ownOfALeg(at) && !held(at); });
-        if (!lattice) {
-            return refuse(MitreRefusal::Reason::Join, kinks[k]);
-        }
-        sampled[k] += pieceVolume * lattice->second / lattice->first;
-        for (size_t leg = 0; leg < plains.size(); ++leg) {
-            // The leg's kinks within reach of this one, each with the leg's side of it
-            std::vector<std::pair<size_t, bool>> sides;
-            if (leg > 0 && kinks[leg - 1].at.Distance(kinks[k].at) <= 2 * (reaches[leg - 1] + reaches[k])) {
-                sides.emplace_back(leg - 1, true);
-            }
-            if (leg < kinks.size() && kinks[leg].at.Distance(kinks[k].at) <= 2 * (reaches[leg] + reaches[k])) {
-                sides.emplace_back(leg, false);
-            }
-            if (sides.empty()) {
-                continue;
-            }
-            try {
-                Part::TopoShape own = make(TopoDS_Shape());
-                own.makeElementBoolean(Part::OpCodes::Common, {piece, plains[leg]});
-                // Another corner's half box reaches this kink's pieces (review r6: the leg between
-                // two kinks ran past the far corner's box of twice its reach, and its loss read 0)
-                for (const auto& [j, afterSide] : sides) {
-                    if (own.isNull() || own.getSubTopoShapes(TopAbs_SOLID).empty()) {
-                        break;
-                    }
-                    const double size = j == k
-                        ? 2 * reaches[j]
-                        : std::max(2 * reaches[j], kinks[j].at.Distance(kinks[k].at) + 2 * reaches[k]);
-                    Part::TopoShape half = make(TopoDS_Shape());
-                    half.makeElementBoolean(Part::OpCodes::Common, {own, halfBox(j, afterSide, size)});
-                    own = half;
-                }
-                if (own.isNull() || own.getSubTopoShapes(TopAbs_SOLID).empty()) {
-                    continue;
-                }
-                const double ownVolume = volume(own);
-                if (ownVolume < -mitreVolumeTolerance * pieceVolume
-                    || ownVolume > pieceVolume * (1 + mitreVolumeTolerance)) {
-                    return refuse(MitreRefusal::Reason::Join, kinks[k]);
-                }
-                if (ownVolume <= 0) {
-                    continue;
-                }
-                for (const Part::TopoShape& part : own.getSubTopoShapes(TopAbs_SOLID)) {
-                    const double partVolume = volume(part);
-                    if (partVolume <= 0) {
-                        continue;
-                    }
-                    const auto kept = sample(part.getShape(), [&](const gp_Pnt& at) { return !held(at); });
-                    if (!kept) {
-                        return refuse(MitreRefusal::Reason::Join, kinks[k]);
-                    }
-                    exact[k] += partVolume * kept->second / kept->first;
-                }
-            }
-            catch (const Base::Exception&) {
-                return refuse(MitreRefusal::Reason::Join, kinks[k]);
-            }
-            catch (const Standard_Failure&) {
-                return refuse(MitreRefusal::Reason::Join, kinks[k]);
-            }
-        }
-    }
-    std::vector<double> unheld(kinks.size(), 0);
-    for (size_t k = 0; k < kinks.size(); ++k) {
-        unheld[k] = std::max(sampled[k], exact[k]);
-    }
-    for (size_t k = 0; k < kinks.size(); ++k) {
-        if (unheld[k] > mitreUnheldTolerance * scales[k]) {
-            return refuse(MitreRefusal::Reason::Join, kinks[k]);
         }
     }
     if (joined.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {

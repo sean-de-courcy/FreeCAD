@@ -6768,9 +6768,7 @@ class TestPipeKinkCorner(unittest.TestCase):
         whose size followed the extension's margin (review r1, SpurInward). Then refused (ops#1289).
         Now Onshape's build (RB273): 38.829875438, nothing past x = 20, the arc's middle section
         held, 5 faces refined (Onshape 4: the torus's extension sliver). Onshape too leaves out the
-        line's tube corners above the torus: the trim drops about 0.0011 there, of which the
-        result misses 1.2e-4 of the kink's scale on the plain line leg's side of the bisector
-        plane, under mitreUnheldTolerance (1e-3)."""
+        line's tube corners above the torus, which the trim drops (stubs holding the extension)."""
         start = V(16, 0, 16)
         c45 = math.cos(math.pi / 4)
         arc = Part.Arc(start, start + V(4 - 4 * c45, 0, 4 * c45), V(20, 0, 20))
@@ -6829,29 +6827,65 @@ class TestPipeKinkCorner(unittest.TestCase):
                 self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=KINK_JOIN_TOLERANCE * onshape)
                 self.assertEqual(len(pipe.Shape.Faces), faces + slivers)
 
-    def testDroppedPiecesOfALegAgainstTheBound(self):
-        """ops#1289, mitreUnheldTolerance (1e-3 of the kink's scale: the section's area there times
-        the extension; an interim value) on each side. What the pieces the trim drops at a kink take
-        from a plain leg on its own side of the bisector planes, not held by the result (the larger
-        of a lattice estimate and the exact piece), is at most 1.2e-4 of the scale on Onshape's
-        builds (RB270-RB275, RB249) and 2.5e-3 or more on every known loss. Two kinks (LA out 5, then 10 "out" at the arc's end),
-        a circle of r 0.5 set 0.7 off: dropped pieces past the bound, none of a plain leg's own side
-        lost; builds 21.362191 (the bisector construction 21.362109). Set 0.9 and 1.1 off, with or
-        without the second kink: the arc leg loses 1.2e-2 to 1.4e-2 of the scale (review r4's
-        loss): refused."""
+    def testOnshapesByPlaneKinksKeepTheSeamStubsShortfall(self):
+        """ops#1289, RB283-RB285 and RB288 (f): LA "out" with the section wholly inside the turn. The
+        trim drops the seam stubs, which hold some of their leg's extension and, where the seam
+        leaves the bisector plane, some of the plain leg on its own side; Onshape drops the same, so
+        these build up to 0.105 under the bisector mitre (out 89, 2.8 off), at Onshape's volume
+        within the join's tolerance. PR 635's measure of that shortfall refused out 89 at 1.5 and
+        2.8 off (notes/pipe-kink-corner-1098.md section 12). Also r5's slivers at out 75 / 2.0 and
+        out 60 / 2.8 (not measured in Onshape): the same stubs, built."""
+        circle = models.circle
+        rows = (
+            (45, [circle(0.9, 0, 0.5)], 13.318465941),
+            (60, [circle(0.9, 0, 0.5)], 13.096068567),
+            (89, [circle(0.9, 0, 0.5)], 12.571086018),
+            (45, [circle(1.5, 0, 0.5)], 13.675255184),
+            (60, [circle(1.5, 0, 0.5)], 13.310488682),
+            (89, [circle(1.5, 0, 0.5)], 12.467383937),
+            (89, [circle(2.8, 0, 0.5)], 12.309739337),
+            (60, models.rectangle(0.6, -1.5, 1.0, 1.5), 19.954920536),
+            (60, models.rectangle(0.6, -0.4, 1.4, 0.4), 10.700314073),
+            (75, [circle(2.0, 0, 0.5)], None),
+            (60, [circle(2.8, 0, 0.5)], None),
+        )
+        for degrees, geometry, onshape in rows:
+            with self.subTest(degrees=degrees, onshape=onshape):
+                self.renew()
+                pipe = self.kinkPipe(("LA", "out", degrees), geometry)
+                self.assertValidSolid(pipe)
+                if onshape:
+                    self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=KINK_JOIN_TOLERANCE * onshape)
+
+    def testALoosePieceOfALegIsKept(self):
+        """ops#1289, RB286-RB288: at a small "out" turn with the circle well clear of the turn's axis
+        the line's extension crosses the arc's tube a second time and cuts a piece of the plain arc
+        leg loose, which holds none of the arc's extension. Dropped, the arc leg lost 0.008 to
+        0.014 (review r4); Onshape holds it (RB286), and so does the trim now: Onshape's volume
+        within the join's tolerance. The controls beside them (RB287) make no loose piece. TK
+        (the same kink, then a line turned 10 degrees at the arc's end; RB288 (e)) at 0.7 off: the
+        measure refused it. With a tangent line of 300 after the arc (review r4b, p9) the pipe is
+        the same plus the line's cylinder. At "out" 6, 1.2 off the build is 7.2e-5 over Onshape's
+        (5.1e-6 of it): a sliver at the seam the trim keeps over the bisector mitre, which Onshape
+        doesn't there (ops#1294's extra material, not the loose piece): 1e-4 for that row."""
+        rows = (
+            (5, 0.9, 13.837399369, None),
+            (5, 1.0, 13.953912433, None),
+            (5, 1.2, 14.186938833, None),
+            (6, 1.2, 14.170459089, 1e-4),
+            (5, 0.8, 13.720886404, None),
+            (6, 1.0, 13.940178631, None),
+        )
+        for degrees, offset, onshape, delta in rows:
+            with self.subTest(degrees=degrees, offset=offset):
+                self.renew()
+                pipe = self.kinkPipe(("LA", "out", degrees), [models.circle(offset, 0, 0.5)])
+                self.assertValidSolid(pipe)
+                self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=delta or KINK_JOIN_TOLERANCE * onshape)
+        self.renew()
         pipe = self.kinkPipe(("TK", "out", 5), [models.circle(0.7, 0, 0.5)])
         self.assertValidSolid(pipe)
-        self.assertAlmostEqual(pipe.Shape.Volume, 21.362191, delta=KINK_JOIN_TOLERANCE * 21.362191)
-        for offset in (0.9, 1.1):
-            with self.subTest(offset=offset):
-                self.renew()
-                pipe = self.kinkPipe(("TK", "out", 5), [models.circle(offset, 0, 0.5)])
-                self.assertRefuses(pipe, "couldn't be trimmed")
-                self.renew()
-                pipe, *_ = self.offSpinePipe("out", 5, offset)
-                self.assertRefuses(pipe, "couldn't be trimmed")
-        # The same loss with a tangent line of 300 after the arc: measured against the whole pipe it
-        # was 3.3e-5 of it and built (review r4b, p9); against the kink's scale it is refused
+        self.assertAlmostEqual(pipe.Shape.Volume, 21.362209233, delta=KINK_JOIN_TOLERANCE * 21.362209233)
         self.renew()
         kink, a, c45 = V(4, 0, 4), math.radians(5), math.cos(math.pi / 4)
         d = V(math.cos(a), 0, math.sin(a))
@@ -6861,7 +6895,10 @@ class TestPipeKinkCorner(unittest.TestCase):
             Part.LineSegment(V(0, 0, 0), V(0, 0, -300)),
         ]
         at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
-        self.assertRefuses(self.pipe(edges, radius=0.5, centre=0.9, at=at), "couldn't be trimmed")
+        pipe = self.pipe(edges, radius=0.5, centre=0.9, at=at)
+        self.assertValidSolid(pipe)
+        expected = 13.837399369 + math.pi * 0.25 * 300
+        self.assertAlmostEqual(pipe.Shape.Volume, expected, delta=KINK_JOIN_TOLERANCE * expected)
 
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
