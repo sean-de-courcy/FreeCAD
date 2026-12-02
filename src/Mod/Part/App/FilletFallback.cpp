@@ -94,6 +94,7 @@
 #include <Geom_SurfaceOfRevolution.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_Ellipse.hxx>
 #include <GeomAdaptor_Curve.hxx>
 #include <Geom_OffsetSurface.hxx>
 #include <Geom_Plane.hxx>
@@ -26353,6 +26354,159 @@ int edgeTurn(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b
     return s > 0 ? 1 : -1;
 }
 
+/** ops#1234: where E is a cylinder, E's edge with a flank and the sliver's edge along it are two arcs of
+ * one ellipse (the flank's plane cut by E's cylinder). ShapeUpgrade_UnifySameDomain joins lines, circles
+ * and (with ConcatBSplines) B-splines only, so the old corner vertex between them stays. Each vertex at an
+ * old corner (atCorner) shared by exactly two edges that are arcs of one ellipse between the same two faces
+ * goes: the two become one arc on the first's ellipse, through the corner. Anything else is left as it is
+ * (the caller's count check refuses it). A stage is added when an edge was joined */
+TopoDS_Shape joinEllipseArcsAt(
+    const TopoDS_Shape& shape,
+    std::vector<Stage>& stages,
+    const std::function<bool(const TopoDS_Shape&)>& atCorner
+)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape edgesOfVertices;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, edgesOfVertices);
+    TopTools_IndexedDataMapOfShapeListOfShape facesOfEdges;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, facesOfEdges);
+    BRepTools_ReShape reshape;
+    Handle(BRepTools_History) history = new BRepTools_History;
+    TopTools_IndexedMapOfShape used;
+    for (int i = 1; i <= edgesOfVertices.Extent(); ++i) {
+        const TopoDS_Vertex corner = TopoDS::Vertex(edgesOfVertices.FindKey(i));
+        const TopTools_ListOfShape& edges = edgesOfVertices(i);
+        if (edges.Extent() != 2 || !atCorner(corner)) {
+            continue;
+        }
+        const TopoDS_Edge first = TopoDS::Edge(edges.First().Oriented(TopAbs_FORWARD));
+        const TopoDS_Edge second = TopoDS::Edge(edges.Last().Oriented(TopAbs_FORWARD));
+        if (first.IsSame(second) || used.Contains(first) || used.Contains(second)
+            || BRep_Tool::Degenerated(first) || BRep_Tool::Degenerated(second)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve1(first);
+        BRepAdaptor_Curve curve2(second);
+        if (curve1.GetType() != GeomAbs_Ellipse || curve2.GetType() != GeomAbs_Ellipse) {
+            continue;
+        }
+        const TopTools_ListOfShape& faces1 = facesOfEdges.FindFromKey(first);
+        const TopTools_ListOfShape& faces2 = facesOfEdges.FindFromKey(second);
+        if (faces1.Extent() != 2 || faces2.Extent() != 2 || faces1.First().IsSame(faces1.Last())) {
+            continue;
+        }
+        const bool sameFaces = (faces1.First().IsSame(faces2.First()) && faces1.Last().IsSame(faces2.Last()))
+            || (faces1.First().IsSame(faces2.Last()) && faces1.Last().IsSame(faces2.First()));
+        if (!sameFaces) {
+            continue;
+        }
+        const gp_Elips ellipse = curve1.Ellipse();
+        const double tolerance
+            = std::max(BRep_Tool::Tolerance(first), BRep_Tool::Tolerance(second)) + linearTolerance;
+        // The second arc lies on the first's ellipse
+        bool onIt = true;
+        const double s0 = curve2.FirstParameter();
+        const double s1 = curve2.LastParameter();
+        for (int k = 0; k <= 8 && onIt; ++k) {
+            const gp_Pnt p = curve2.Value(s0 + (s1 - s0) * k / 8.0);
+            onIt = ElCLib::Value(ElCLib::Parameter(ellipse, p), ellipse).Distance(p) < tolerance;
+        }
+        if (!onIt) {
+            continue;
+        }
+        TopoDS_Vertex first0;
+        TopoDS_Vertex first1;
+        TopoDS_Vertex second0;
+        TopoDS_Vertex second1;
+        TopExp::Vertices(first, first0, first1);
+        TopExp::Vertices(second, second0, second1);
+        if (first0.IsSame(first1) || second0.IsSame(second1)) {
+            continue;
+        }
+        const bool cornerLast = first1.IsSame(corner);
+        if (!cornerLast && !first0.IsSame(corner)) {
+            continue;
+        }
+        const TopoDS_Vertex farFirst = cornerLast ? first0 : first1;
+        const TopoDS_Vertex farSecond = second0.IsSame(corner) ? second1 : second0;
+        // The ellipses are one, so the second arc spans as much of the first's parameter as of its own
+        double from = curve1.FirstParameter();
+        double to = curve1.LastParameter();
+        (cornerLast ? to : from) += cornerLast ? (s1 - s0) : -(s1 - s0);
+        if (to - from >= 2 * M_PI - Precision::PConfusion()
+            || ElCLib::Value(cornerLast ? to : from, ellipse).Distance(BRep_Tool::Pnt(farSecond)) > tolerance) {
+            continue;
+        }
+        BRepBuilderAPI_MakeEdge make(
+            Handle(Geom_Curve)(new Geom_Ellipse(ellipse)),
+            cornerLast ? farFirst : farSecond,
+            cornerLast ? farSecond : farFirst,
+            from,
+            to
+        );
+        if (!make.IsDone()) {
+            continue;
+        }
+        TopoDS_Edge joined = make.Edge();
+        bool pcurves = true;
+        for (const auto& faceShape : faces1) {
+            const TopoDS_Face face = TopoDS::Face(faceShape);
+            ShapeFix_Edge().FixAddPCurve(joined, face, Standard_False, tolerance);
+            double pf = 0.0;
+            double pl = 0.0;
+            const Handle(Geom2d_Curve) made = BRep_Tool::CurveOnSurface(joined, face, pf, pl);
+            double qf = 0.0;
+            double ql = 0.0;
+            const Handle(Geom2d_Curve) old = BRep_Tool::CurveOnSurface(first, face, qf, ql);
+            if (made.IsNull() || old.IsNull()) {
+                pcurves = false;
+                break;
+            }
+            // Into the period of the first arc's pcurve, at the end they share
+            const gp_Pnt2d want = old->Value(cornerLast ? qf : ql);
+            const gp_Pnt2d have = made->Value(cornerLast ? pf : pl);
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+            double du = 0.0;
+            double dv = 0.0;
+            if (surface->IsUPeriodic()) {
+                du = std::round((want.X() - have.X()) / surface->UPeriod()) * surface->UPeriod();
+            }
+            if (surface->IsVPeriodic()) {
+                dv = std::round((want.Y() - have.Y()) / surface->VPeriod()) * surface->VPeriod();
+            }
+            if (du != 0 || dv != 0) {
+                const Handle(Geom2d_Curve) moved
+                    = Handle(Geom2d_Curve)::DownCast(made->Translated(gp_Vec2d(du, dv)));
+                BRep_Builder().UpdateEdge(joined, moved, face, BRep_Tool::Tolerance(joined));
+            }
+        }
+        if (!pcurves) {
+            continue;
+        }
+        ShapeFix_Edge().FixSameParameter(joined);
+        reshape.Replace(first, joined);
+        reshape.Remove(second);
+        history->AddModified(first, joined);
+        history->AddModified(second, joined);
+        history->Remove(corner);
+        used.Add(first);
+        used.Add(second);
+    }
+    if (used.IsEmpty()) {
+        return shape;
+    }
+    const TopoDS_Shape out = reshape.Apply(shape);
+    // The faces around the joined edges are rebuilt with new wires: each is its old face's image
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Shape now = reshape.Value(it.Current());
+        if (!now.IsSame(it.Current())) {
+            history->AddModified(it.Current(), now);
+        }
+    }
+    stages.emplace_back(history, out);
+    return out;
+}
+
 TopoDS_Shape constructNotchMouth(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -27397,6 +27551,8 @@ TopoDS_Shape constructNotchMouth(
             unify.Build();
             shape = unify.Shape();
             stages.emplace_back(unify.History(), shape);
+            // ops#1234: a cylinder E's two arcs there are one ellipse's, which the unify leaves apart
+            shape = joinEllipseArcsAt(shape, stages, atOldCorner);
         }
         if (countSolids(shape) != 1 || !BRepCheck_Analyzer(shape).IsValid()) {
             refuse("a notch mouth's end face with its sliver is not valid");

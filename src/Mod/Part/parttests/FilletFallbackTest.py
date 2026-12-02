@@ -12660,6 +12660,9 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         result = base.makeFillet(self.R, self.mouth(base))
         self.assertTrue(result.isValid(), kind)
         self.assertEqual(len(result.Faces) - len(base.Faces), 3, kind)
+        # ops#1234: the old corner vertex goes for every E, the cylinder's (its two arcs of one ellipse) too
+        self.assertEqual(len(result.Edges) - len(base.Edges), 6, kind)
+        self.assertEqual(len(result.Vertexes) - len(base.Vertexes), 3, kind)
         self.assertEqual(len(self.undersideFaces(result)), len(self.undersideFaces(base)), kind)
         ends = self.endVertices(result)
         self.assertEqual(len(ends), 2, kind)
@@ -12700,6 +12703,26 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
             self.assertTrue(result.isValid(), label)
             self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
             self.assertAlmostEqual(shape.Volume - result.Volume, control, delta=1e-5, msg=label)
+
+    def testCylinderTurnedAndPlaced(self):
+        # ops#1234: the cylinder row in a general orientation, turned and as a placed copy (edges with a
+        # location): the old corner's two ellipse arcs still join, +3 faces, +6 edges, +3 vertices, and
+        # the volume the unturned cylinder row removes
+        base = self.base(self.slab("C"))
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in self.mouth(base))]
+        removed = base.Volume - base.makeFillet(self.R, self.mouth(base)).Volume
+        turn = FreeCAD.Placement(V(3, -2, 5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        geometry = base.copy()
+        geometry.transformShape(turn.toMatrix(), True)
+        placed = base.copy()
+        placed.Placement = turn
+        for label, shape in (("geometry", geometry), ("placed", placed)):
+            result = shape.makeFillet(self.R, [shape.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
+            self.assertEqual(len(result.Edges) - len(shape.Edges), 6, label)
+            self.assertEqual(len(result.Vertexes) - len(shape.Vertexes), 3, label)
+            self.assertAlmostEqual(shape.Volume - result.Volume, removed, delta=1e-5, msg=label)
 
     def testTwoMouthsUnderOneFaceInSequence(self):
         # sk898e guard 4: two notches at x -5 and 5 under one B-spline underside; the piece of E
