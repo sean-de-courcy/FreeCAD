@@ -2100,7 +2100,7 @@ TopoDS_Face buildRevolvedFaceOn(
         // from and on the order of the group's forward and reversed pieces (ops#1051: a fillet's
         // torus in two pieces came out invalid with negative area as built, valid reversed;
         // ops#1122, NS88 Labyrinth #18: a round along one wall in two Forward faces on one torus)
-        auto attempt = [&](bool reverse) -> TopoDS_Face {
+        auto attempt = [&](bool reverse, bool useJoined) -> TopoDS_Face {
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
             };
@@ -2115,7 +2115,7 @@ TopoDS_Face buildRevolvedFaceOn(
             else if (encircling.empty()) {
                 order = wires;
             }
-            else if (!joined.IsNull()) {
+            else if (useJoined) {
                 order.push_back(joined);
                 order.insert(order.end(), inner.begin(), inner.end());
             }
@@ -2166,28 +2166,35 @@ TopoDS_Face buildRevolvedFaceOn(
             builder.Add(group, f);
         }
         const Tolerances before(group);
-        for (const bool reverse : {false, true}) {
-            before.putBack();
-            face = attempt(reverse);
-            if (face.IsNull() || !sameCentre(faces, face)) {
+        // The joined loop first, then, where it fails, the band of two wires as before the join
+        // (review pr622-r1 T1: a cone notched up to its circle at 135 degrees merged as a band)
+        for (const bool useJoined : {true, false}) {
+            if (useJoined && joined.IsNull()) {
                 continue;
             }
-            if ((reverse || cap || !joined.IsNull()) && before.grew()) {
-                continue;
-            }
-            switch (sideOnGroup(faces, face)) {
-                case Side::Same:
-                    return face;
-                case Side::Opposite:
-                    face.Reverse();
-                    return face;
-                case Side::Unchecked:
-                    if (!reverse && !cap) {
+            for (const bool reverse : {false, true}) {
+                before.putBack();
+                face = attempt(reverse, useJoined);
+                if (face.IsNull() || !sameCentre(faces, face)) {
+                    continue;
+                }
+                if ((reverse || cap || useJoined) && before.grew()) {
+                    continue;
+                }
+                switch (sideOnGroup(faces, face)) {
+                    case Side::Same:
                         return face;
-                    }
-                    break;
-                case Side::Unknown:
-                    break;
+                    case Side::Opposite:
+                        face.Reverse();
+                        return face;
+                    case Side::Unchecked:
+                        if (!reverse && !cap) {
+                            return face;
+                        }
+                        break;
+                    case Side::Unknown:
+                        break;
+                }
             }
         }
         before.putBack();

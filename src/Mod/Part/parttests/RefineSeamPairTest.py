@@ -56,6 +56,18 @@ def slot(angle, height=20.0):
     return turned(box, angle)
 
 
+def groove(apexX, apexZ, k=0.5, depth=6.0, length=8.0):
+    """A V groove along Y: |x - apexX| < (apexZ - z) k below z = apexZ, `depth` deep"""
+    points = [
+        V(apexX, 0, apexZ),
+        V(apexX - depth * k, 0, apexZ - depth),
+        V(apexX + depth * k, 0, apexZ - depth),
+    ]
+    solid = Part.Face(Part.makePolygon(points + [points[0]])).extrude(V(0, length, 0))
+    solid.translate(V(0, -length / 2, 0))
+    return solid
+
+
 def roundedDisc():
     disc = Part.makeCylinder(8, 4)
     rim = [e for e in disc.Edges if abs(e.BoundBox.ZMin - 4) < 1e-9]
@@ -82,6 +94,14 @@ class RefineSeamPairTest(unittest.TestCase):
         block = Part.makeBox(20, 20, 3, V(-10, -10, 0))
         raw = block.cut(Part.makeCone(6, 5, 3).cut(turned(wedge(1.5, 1.0), 45)))
         self.refined(raw, Part.Cone, 2, 1)
+
+    def testConeGroovedUpToItsCircle(self):
+        # review pr622-r1 T1: where the joined loop fails, the band of two wires as before (at 135
+        # degrees the join made two faces of what merged as a band)
+        for angle in (-90, 135):
+            with self.subTest(angle=angle):
+                raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), angle))
+                self.refined(raw, Part.Cone, 2, 1)
 
     def testCylinderNotchedUpToItsCircle(self):
         # class T's case, the pin in one piece notched off its seam
