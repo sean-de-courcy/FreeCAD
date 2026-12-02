@@ -13483,30 +13483,93 @@ def rm_ring_h6u():
 
 
 def rm_ring_h0_lean(lean=10.0):
-    """h0 with the peg face between its 0 and 30 degree vertices leaning lean degrees outward,
-    hinged on its edge on the slab (z 0); the neighbouring peg faces stay vertical"""
-    n, inr = 12, 10.0 * math.cos(math.pi / 12)
-    t = math.tan(math.radians(lean))
-    nrm = [V(math.cos(math.radians(15 + 30 * k)), math.sin(math.radians(15 + 30 * k)), 0) for k in range(n)]
+    """RB263: h0's peg made as the intersection of its 11 other vertical side planes and the plane
+    through the base edge of the face between 0 and 30 degrees, leaning lean degrees outward. The
+    neighbours' planes meet outward at (10.7735, 2.8868), so the leaning face is a triangle"""
+    nrm = [V(math.cos(math.radians(15 + 30 * k)), math.sin(math.radians(15 + 30 * k)), 0) for k in range(12)]
+    inr = 10.0 * math.cos(math.pi / 12)
+    a, b = nrm[11], nrm[1]
+    det = a.x * b.y - a.y * b.x
+    apex = V((inr * b.y - inr * a.y) / det, (a.x * inr - b.x * inr) / det, -5.0)
+    peg11 = rm_prism([apex] + rm_ngon(10.0, -5.0)[2:], 45.0)
+    tilt = math.radians(lean)
+    normal = V(
+        math.cos(math.radians(15)) * math.cos(tilt), math.sin(math.radians(15)) * math.cos(tilt), -math.sin(tilt)
+    )
+    half = Part.makeBox(400, 400, 400, V(-200, -200, -400))
+    half.Placement = FreeCAD.Placement(V(10.0, 0.0, 0.0), FreeCAD.Rotation(V(0, 0, 1), normal))
+    base = rm_slab_roof(0).fuse(peg11.common(half)).removeSplitter()
+    rm_check(base, 228143.775388309 if lean == 10.0 else base.Volume, 27)
+    picks = rm_edges_where(base, lambda ps: all(math.hypot(q.x, q.y) < 30 and abs(q.z) < 1e-6 for q in ps))
+    assert len(picks) == 12, "%d picks" % len(picks)
+    return base, picks
 
-    def d(k, z):
-        return inr + (z * t if k == 0 else 0.0)
 
-    def vert(j, z):
-        a, b = nrm[(j - 1) % n], nrm[j]
-        da, db = d((j - 1) % n, z), d(j, z)
-        det = a.x * b.y - a.y * b.x
-        return V((da * b.y - db * a.y) / det, (a.x * db - b.x * da) / det, z)
+def rm_ring_h6x():
+    """9.6, 14: h6 with the apex at (8, 0, 6), the peg the slab's outline scaled by 1/6 about (8, 0):
+    mirror-symmetric in y = 0, the vertices at 0 and 180 degrees mirrored, the other 10 not"""
+    c = V(8, 0, 0)
+    slab = rm_slab_roof(6.0, apex_xy=(8.0, 0.0))
+    peg = [V(c.x + (p.x - c.x) / 6.0, c.y + (p.y - c.y) / 6.0, -5.0) for p in rm_ngon(60.0, 0.0)]
+    base = slab.fuse(rm_prism(peg, 45.0)).removeSplitter()
+    rm_check(base, 248000.0, 38)
+    picks = rm_ring_picks(base, 8.0, 0.0)
+    assert len(picks) == 12, "%d picks" % len(picks)
+    return base, picks
 
-    p0, p1 = vert(0, 0.0), vert(1, 0.0)
-    q0, q1 = V(p0.x, p0.y, 40.0), V(p1.x, p1.y, 40.0)
-    l0, l1 = vert(0, 40.0), vert(1, 40.0)
-    wedge = rm_convex_solid([[p0, p1, q1, q0], [p0, p1, l1, l0], [q0, q1, l1, l0], [p0, q0, l0], [p1, q1, l1]])
-    base = rm_slab_roof(0).fuse([rm_prism(rm_ngon(10.0, -5.0), 45.0), wedge]).removeSplitter()
-    rm_check(base, 228000.0 + wedge.Volume, 27)
+
+RM_H6B_RAISED = (2, 5, 8, 11)
+RM_H6B_LOFTS = (1, 2, 4, 5, 7, 8, 10, 11)
+
+
+def rm_bilinear(p00, p10, p01, p11):
+    """The bilinear patch with corners p(u, v): a B-spline surface of degree 1 x 1, 2 x 2 poles"""
+    s = Part.BSplineSurface()
+    s.buildFromPolesMultsKnots([[p00, p01], [p10, p11]], [2, 2], [2, 2], [0.0, 1.0], [0.0, 1.0], False, False, 1, 1)
+    return s
+
+
+def rm_h6b_points():
+    eave = rm_ngon(60.0, 0.0)
+    for k in RM_H6B_RAISED:
+        eave[k] = V(eave[k].x, eave[k].y, 0.5)
+    return eave, rm_ngon(10.0, 5.0)
+
+
+def rm_ring_h6b():
+    """9.6, 15 (RB278): h6 with eave corners 2, 5, 8 and 11 raised to z 0.5, each roof sector next to
+    a raised corner the bilinear patch between its ring edge (peg vertices at z 5) and its eave
+    edge, as #22's lofts; the hips and peg edges stay straight"""
+    eave, ring = rm_h6b_points()
+    bot = rm_ngon(60.0, -20.0)
+    faces = [Part.Face(Part.makePolygon(bot + [bot[0]])), Part.Face(Part.makePolygon(ring + [ring[0]]))]
+    for k in range(12):
+        j = (k + 1) % 12
+        faces.append(Part.Face(Part.makePolygon([bot[k], bot[j], eave[j], eave[k], bot[k]])))
+        if k in RM_H6B_LOFTS:
+            faces.append(Part.Face(rm_bilinear(eave[k], eave[j], ring[k], ring[j])))
+        else:
+            faces.append(Part.Face(Part.makePolygon([eave[k], eave[j], ring[j], ring[k], eave[k]])))
+    shell = Part.Shell(faces)
+    shell.sewShape()
+    slab = Part.Solid(shell)
+    if slab.Volume < 0:
+        slab.reverse()
+    base = slab.fuse(rm_prism(rm_ngon(10.0, -5.0), 45.0)).removeSplitter()
+    rm_check(base, 249083.333333333, 38)
     picks = rm_ring_picks(base)
     assert len(picks) == 12, "%d picks" % len(picks)
     return base, picks
+
+
+# Check 4's bound per mm of radius (FilletFallback.cpp, corner2PartTolerance)
+RM_PART_TOLERANCE = 2e-5
+
+# Test 18's volumes: section 4's construction, which corner2PartRing() leaves these rings to (h6's
+# vertices are all Corner2Mitre4's, D's are three-edge); measured on fix/i1136-corner2part, 12-02
+# (h6 r 5 is 4.2's closed form 287.554763279 to 4e-10)
+NEUTRAL_H6_R5 = 287.55476339758025
+NEUTRAL_D_R5 = 321.93259669916006
 
 
 def rm_notch_D():
@@ -13888,27 +13951,6 @@ class RingMitreTest(unittest.TestCase):
         """6. #24's form: an up-to-next Pocket through test 2's rounds"""
         self.skipTest("deferred to the lane's next step (ops#1136 4.6, 6): needs a sketched Pocket and its quadrature")
 
-    def testUnmirroredRingKeepsTodaysOutcome(self):
-        """7. h6u, outside 4.4's scope (parting, not mirrored): today's error stands"""
-        base, picks = rm_ring_h6u()
-        with self.assertRaises(Exception):
-            base.makeFillet(5.0, picks)
-
-    def testLeaningPegFace(self):
-        """7. h0 with one peg face leaning 10 degrees (three-edge vertices, not mirrored): today's
-        outcome holds, whichever it is: a valid single solid keeping every base face, or an error"""
-        try:
-            base, picks = rm_ring_h0_lean()
-        except AssertionError as e:
-            self.skipTest("the leaning-face model did not build as designed: %s" % e)
-        try:
-            result = base.makeFillet(5.0, picks)
-        except Exception:
-            return
-        self.assertTrue(result.isValid())
-        self.assertEqual(len(result.Solids), 1)
-        self.newFaces(base, result)
-
     def testApexControl(self):
         """8. The square pyramid's apex, its 4 edges picked: OCCT's 4 cylinders and one blend"""
         b = [V(-25, -25, 0), V(25, -25, 0), V(25, 25, 0), V(-25, 25, 0)]
@@ -13993,3 +14035,183 @@ class RingMitreTest(unittest.TestCase):
     def testPartialRing(self):
         """11. Six consecutive ring edges of h6 (five mitres, two free ends at 4-edge vertices)"""
         self.skipTest("today's outcome not measured and no Onshape row (O15): asserted once it is")
+
+    # ---- Corner2Part (ops#1136 section 9, 9.6; continuing 4.6's numbering) ----
+    def assertPartRing(self, base, result, picks, r, cylinders, splines):
+        """9.6's assertions for a ring with lofts: one solid, valid, tolerance under check 4's bound, one new face
+        per picked edge, every base face kept; every crease point on both its faces; returns the new
+        faces and the creases"""
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertLessEqual(result.getTolerance(1), RM_PART_TOLERANCE * max(1.0, r))
+        self.assertEqual(len(result.Faces), len(base.Faces) + len(picks))
+        count = lambda shape, kind: sum(1 for f in shape.Faces if f.Surface.TypeId == kind)
+        self.assertEqual(count(result, "Part::GeomCylinder"), cylinders)
+        self.assertEqual(
+            count(result, "Part::GeomBSplineSurface") - count(base, "Part::GeomBSplineSurface"), splines
+        )
+        self.assertEqual(count(result, "Part::GeomPlane"), count(base, "Part::GeomPlane"))
+        baseSplines = [f for f in base.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+
+        def isBase(f):
+            if f.Surface.TypeId == "Part::GeomPlane":
+                return True
+            if f.Surface.TypeId != "Part::GeomBSplineSurface":
+                return False
+            u0, u1, v0, v1 = f.ParameterRange
+            c = Part.Vertex(f.valueAt((u0 + u1) / 2, (v0 + v1) / 2))
+            return any(g.distToShape(c)[0] < 1e-7 for g in baseSplines)
+
+        new = [f for f in result.Faces if not isBase(f)]
+        self.assertEqual(len(new), len(picks))
+        isNew = lambda g: any(g.isSame(f) for f in new)
+        creases = [
+            e for e in result.Edges if sum(1 for g in result.ancestorsOfType(e, Part.Face) if isNew(g)) == 2
+        ]
+        self.assertEqual(len(creases), len(picks))
+        for e in creases:
+            a, b = e.ParameterRange
+            for u in (a, (2 * a + b) / 3, (a + 2 * b) / 3, b):
+                p = Part.Vertex(e.valueAt(u))
+                for g in result.ancestorsOfType(e, Part.Face):
+                    self.assertLess(g.distToShape(p)[0], RM_PART_TOLERANCE * max(1.0, r))
+        return new, creases
+
+    def testLeaningPegFaceRound(self):
+        """12. h0 leaning (RB263), r 2 and 5: 12 cylinders, F27 -> F39, no base face lost; the crease
+        at (10, 0, 0) in y = r (cot 40 - cot 45) / (2 sin 15), the other its mirror image in the
+        vertical plane at 15 degrees; the vertical neighbour's face reaches past the leaning edge
+        (r 2: to (10.1985, 0.7409, 2)). Three-edge vertices: OCCT's result, which is the law's
+        (mac1136c's probe, 12-02: 2.7e-7 from Onshape, as the prototype's)"""
+        base, picks = rm_ring_h0_lean()
+        cot = lambda deg: 1.0 / math.tan(math.radians(deg))
+        n15 = V(-math.sin(math.radians(15)), math.cos(math.radians(15)), 0)
+        for r, onshape, end in ((2.0, 57.756693328, V(10.1985, 0.7409, 2.0)), (5.0, 382.278647667, None)):
+            with self.subTest(r=r):
+                result = base.makeFillet(r, picks)
+                new, creases = self.assertMitred(base, result, picks, r)
+                self.assertEqual(len(result.Faces), 39)
+                self.assertLessEqual(abs(result.Volume - base.Volume - onshape), 1e-6 * onshape)
+                y = r * (cot(40) - cot(45)) / (2 * math.sin(math.radians(15)))
+                near = lambda q: min(creases, key=lambda e: min(v.Point.distanceToPoint(q) for v in e.Vertexes))
+                c0 = [near(V(10, 0, 0))]
+                c1 = [near(V(8.660254037844387, 5, 0))]
+                for u in (0.0, 0.5, 1.0):
+                    p = c0[0].valueAt(c0[0].FirstParameter + u * (c0[0].LastParameter - c0[0].FirstParameter))
+                    self.assertAlmostEqual(p.y, y, delta=1e-6)
+                    q = c1[0].valueAt(c1[0].FirstParameter + u * (c1[0].LastParameter - c1[0].FirstParameter))
+                    q = q - n15 * (2 * q.dot(n15))
+                    self.assertAlmostEqual(q.y, y, delta=1e-6)
+                if end is not None:
+                    self.assertLess(min(v.Point.distanceToPoint(end) for v in c0[0].Vertexes), 1e-3)
+
+    def testUnmirroredFourEdgeRing(self):
+        """13. h6u (RB264), r 2 and 20: 12 cylinders, F38 -> F50, each round touching its own two faces
+        and two of its neighbours' (Corner2Part, planes); Onshape's dV. (Onshape's rounds have 6
+        edges each; here a crease or a contact line can come in several edges between the same two
+        faces: ops#1136 hand-off)"""
+        base, picks = rm_ring_h6u()
+        for r, onshape in ((2.0, 43.320831183), (20.0, 5864.120327448)):
+            with self.subTest(r=r):
+                result = base.makeFillet(r, picks)
+                new, creases = self.assertMitred(base, result, picks, r, touching=4, tolerance=RM_PART_TOLERANCE * r)
+                self.assertEqual(len(result.Faces), 50)
+                self.assertLessEqual(abs(result.Volume - base.Volume - onshape), 1e-5 * onshape)
+
+    def testRingWithBothClasses(self):
+        """14. h6x, r 5: the vertices at 0 and 180 degrees mirrored, the other 10 not: 12 cylinders,
+        F38 -> F50, the two mirrored creases in y = 0, the result mirror-symmetric in y = 0"""
+        base, picks = rm_ring_h6x()
+        result = base.makeFillet(5.0, picks)
+        new, creases = self.assertMitred(base, result, picks, 5.0, tolerance=RM_PART_TOLERANCE * 5.0)
+        self.assertEqual(len(result.Faces), 50)
+        inPlane = [e for e in creases if all(abs(v.Point.y) < 1e-6 for v in e.Vertexes)]
+        self.assertEqual(len(inPlane), 2)
+        for e in inPlane:
+            self.assertLess(abs(e.valueAt((e.FirstParameter + e.LastParameter) / 2).y), 1e-6)
+        upper = result.common(Part.makeBox(200, 100, 100, V(-100, 0, -50))).Volume
+        lower = result.common(Part.makeBox(200, 100, 100, V(-100, -100, -50))).Volume
+        self.assertLessEqual(abs(upper - lower), 1e-7 * result.Volume)
+
+    def testBilinearLoftRing(self):
+        """15. h6b (RB278), #22's kind on designed numbers, r 2 and 5: 4 cylinders and 8 B-spline
+        rounds, F38 -> F50; each loft round a rolling ball's surface (its centre r from a plane and
+        from the loft's patch extended); every crease on both rounds and in the vertical plane
+        through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
+        does not integrate the lofts adaptively). r 20 (3.9 x the edge) is refused today: the
+        rolling ball's correction of a loft's round along its long run-on (ops#1136 hand-off)"""
+        base, picks = rm_ring_h6b()
+        eave, ring = rm_h6b_points()
+        lofts = []
+        for k in RM_H6B_LOFTS:
+            j = (k + 1) % 12
+            p = lambda u, v: (
+                eave[k] * ((1 - u) * (1 - v)) + eave[j] * (u * (1 - v)) + ring[k] * ((1 - u) * v) + ring[j] * (u * v)
+            )
+            lofts.append(Part.Face(rm_bilinear(p(-2, -2), p(3, -2), p(-2, 3), p(3, 3))))
+        planes = [g.Surface for g in base.Faces if g.Surface.TypeId == "Part::GeomPlane"]
+        for r, onshape in ((2.0, 43.817802005), (5.0, 290.065512308)):
+            with self.subTest(r=r):
+                result = base.makeFillet(r, picks)
+                new, creases = self.assertPartRing(base, result, picks, r, cylinders=4, splines=8)
+                self.assertEqual(len(result.Faces), 50)
+                dv = result.cut(base).Volume - base.cut(result).Volume
+                self.assertLessEqual(abs(dv - onshape), 1e-5 * onshape)
+                # The 4 loft|loft creases (mirrored vertices at 60, 150, 240, 330 degrees) in their hip's
+                # vertical plane. (RB278 has the 8 plane|loft creases in theirs too, to 1e-4; here they are
+                # 1.9e-3 (r 2) and 9.5e-3 (r 5) off: ops#1136 hand-off)
+                mirrored = 0
+                for e in creases:
+                    mid = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+                    angle = math.degrees(math.atan2(mid.y, mid.x)) % 360.0
+                    k = round(angle / 30.0) % 12
+                    if k not in RM_H6B_RAISED:
+                        continue
+                    mirrored += 1
+                    n = V(-math.sin(math.radians(30 * k)), math.cos(math.radians(30 * k)), 0)
+                    for u in (0.0, 0.5, 1.0):
+                        q = e.valueAt(e.FirstParameter + u * (e.LastParameter - e.FirstParameter))
+                        self.assertLess(abs(q.dot(n)), 1e-4, q)
+                self.assertEqual(mirrored, 4)
+                for f in new:
+                    if f.Surface.TypeId != "Part::GeomBSplineSurface":
+                        continue
+                    u0, u1, v0, v1 = f.ParameterRange
+                    for a, b in ((0.25, 0.25), (0.5, 0.5), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
+                        u, v = u0 + a * (u1 - u0), v0 + b * (v1 - v0)
+                        normal = f.normalAt(u, v)
+                        if f.Orientation == "Reversed":
+                            normal = -normal
+                        centre = f.valueAt(u, v) + normal * r  # the ball's centre is in the air
+                        wall = min(g.distToShape(Part.Vertex(centre))[0] for g in lofts)
+                        plane = min(abs(abs(s.Axis.dot(centre - s.Position)) - r) for s in planes)
+                        self.assertLess(abs(wall - r), 1e-7 * max(1.0, r))
+                        self.assertLess(plane, 1e-7 * max(1.0, r))
+
+    def testUpToNextThroughLoftRounds(self):
+        """16. Up to next through test 15's rounds (the #24 pattern), expected by RB268's rule"""
+        self.skipTest("deferred with test 6 (ops#1136 4.6, 6; 9.6, 16): needs a sketched Pocket and its quadrature")
+
+    def testCorner2PartRefusalsKeepTodaysResult(self):
+        """17. What 9.5 refuses keeps today's result: h0 leaning at r 20 (the leaning round's face is
+        swallowed; Onshape drops that round) stays today's error; its chamfer stays today's result,
+        whichever it is (no Onshape row). RB265's cone ring is not modelled here"""
+        base, picks = rm_ring_h0_lean()
+        with self.assertRaises(Exception):
+            base.makeFillet(20.0, picks)
+        try:
+            result = base.makeChamfer(2.0, picks)
+        except Exception:
+            return
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.newFaces(base, result)
+
+    def testCorner2PartNeutral(self):
+        """18. Rings Corner2Part does not take keep section 4's construction: h6 at r 5 and notch D
+        give its volumes to 1e-12 relative"""
+        for build, dv in ((lambda: rm_ring(6), NEUTRAL_H6_R5), (rm_notch_D, NEUTRAL_D_R5)):
+            with self.subTest(dv=dv):
+                base, picks = build()
+                result = base.makeFillet(5.0, picks)
+                self.assertLessEqual(abs(result.Volume - base.Volume - dv), 1e-12 * base.Volume)

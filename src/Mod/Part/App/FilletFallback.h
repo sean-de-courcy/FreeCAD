@@ -347,8 +347,8 @@ enum class MitreKind
     /// The unpicked edges have the other convexity, and the faces mirror in the plane through
     /// them (with three faces: equal dihedral angles): each round cut by that plane
     PartingMirrored,
-    /// The other convexity, the faces not mirrored: no rule known yet (#22's Corner2Part);
-    /// OCCT's result stands
+    /// The other convexity, the faces not mirrored: Corner2Part (ops#1136 9.4) on a closed ring
+    /// of parting vertices; elsewhere refused, and OCCT's result stands
     PartingUnmirrored,
     /// Outside the construction's scope (MitreVertex::reason): OCCT's result stands, and no
     /// crease is said (a convex and a concave picked edge: Onshape's corner is a torus)
