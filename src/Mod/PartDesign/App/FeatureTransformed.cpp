@@ -709,190 +709,6 @@ std::optional<gp_Dir> outwardNormal(const TopoDS_Face& face, const gp_Pnt& point
     return normal;
 }
 
-/// The distinct faces of shape's edge, as map (MapShapesAndAncestors EDGE -> FACE) holds them
-std::vector<TopoDS_Face> edgeFaces(
-    const TopTools_IndexedDataMapOfShapeListOfShape& map,
-    const TopoDS_Shape& edge
-)
-{
-    std::vector<TopoDS_Face> faces;
-    const int index = map.FindIndex(edge);
-    if (index == 0) {
-        return faces;
-    }
-    for (const TopoDS_Shape& face : map.FindFromIndex(index)) {
-        if (std::ranges::none_of(faces, [&](const TopoDS_Face& f) { return f.IsSame(face); })) {
-            faces.push_back(TopoDS::Face(face));
-        }
-    }
-    return faces;
-}
-
-/** ops#1306: the edges of the instance that make up edge (the seed's, moved there) when refine
- * merged them into one on the seed while the instance, fused unrefined, holds a chain of them:
- * pieces along edge's curve (ends, middle and quarter points within tol of it), each over 10 tol
- * long, their lengths summing to edge's, joined end to end into one chain whose free ends are
- * edge's (none for a closed edge); each piece between two faces whose outward normals at its
- * middle are those of the seed edge's two faces (seedFaces, moved there), and whose corner has
- * the seed's sense (convex or concave: a point off the piece's middle, out along one normal and in
- * against the other, is outside part there as it is outside seedShape at the same place moved back by
- * toSeed, or inside both), so that the dress-up meets the same corner along the whole chain. None
- * when they don't (review pri1306-r1, ChainConcavePiece: a concave piece with the seed's normals). */
-std::vector<Part::TopoShape> chainOnEdge(
-    const TopoDS_Shape& edge,
-    const std::vector<TopoDS_Face>& seedFaces,
-    const std::vector<Part::TopoShape>& partEdges,
-    const TopTools_IndexedDataMapOfShapeListOfShape& partFaces,
-    const TopoDS_Shape& part,
-    const TopoDS_Shape& seedShape,
-    const gp_Trsf& toSeed,
-    double tol
-)
-{
-    if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE || seedFaces.size() != 2) {
-        return {};
-    }
-    GProp_GProps edgeProps;
-    BRepGProp::LinearProperties(edge, edgeProps);
-    auto onEdge = [&](const gp_Pnt& point) {
-        BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(point).Vertex(), edge);
-        return distance.IsDone() && distance.Value() <= tol;
-    };
-    // The corner the dress-up meets: normals of the seed edge's faces equal to the piece's, as
-    // an unordered pair
-    auto sameCorner = [&](const TopoDS_Shape& piece, const gp_Pnt& middle, double length) {
-        const std::vector<TopoDS_Face> faces = edgeFaces(partFaces, piece);
-        if (faces.size() != 2) {
-            return false;
-        }
-        std::array<std::optional<gp_Dir>, 2> seed {
-            outwardNormal(seedFaces[0], middle),
-            outwardNormal(seedFaces[1], middle)
-        };
-        std::array<std::optional<gp_Dir>, 2> here {
-            outwardNormal(faces[0], middle),
-            outwardNormal(faces[1], middle)
-        };
-        if (!seed[0] || !seed[1] || !here[0] || !here[1]) {
-            return false;
-        }
-        auto same = [](const gp_Dir& a, const gp_Dir& b) {
-            return a.Dot(b) > 1 - 1e-6;
-        };
-        if (!(same(*seed[0], *here[0]) && same(*seed[1], *here[1]))
-            && !(same(*seed[0], *here[1]) && same(*seed[1], *here[0]))) {
-            return false;
-        }
-        // The sense: convex leaves the point outside, concave inside; the seed's and the piece's
-        // must agree
-        const gp_Vec off = gp_Vec(seed[0]->XYZ() - seed[1]->XYZ());
-        if (off.Magnitude() < 1e-6) {
-            return false;
-        }
-        const double step = std::max(100 * tol, 1e-3 * length);
-        const gp_Pnt probe = middle.Translated(off.Normalized() * step);
-        BRepClass3d_SolidClassifier atPart(part, probe, tol);
-        BRepClass3d_SolidClassifier atSeed(seedShape, probe.Transformed(toSeed), tol);
-        const TopAbs_State statePart = atPart.State();
-        return statePart == atSeed.State()
-            && (statePart == TopAbs_IN || statePart == TopAbs_OUT);
-    };
-    std::vector<Part::TopoShape> pieces;
-    std::vector<gp_Pnt> ends;
-    double total = 0;
-    for (const Part::TopoShape& candidate : partEdges) {
-        const TopoDS_Shape& shape = candidate.getShape();
-        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
-            || BRep_Tool::Degenerated(TopoDS::Edge(shape))) {
-            continue;
-        }
-        BRepAdaptor_Curve curve(TopoDS::Edge(shape));
-        const double first = curve.FirstParameter();
-        const double last = curve.LastParameter();
-        bool along = true;
-        for (int quarter = 0; quarter <= 4 && along; ++quarter) {
-            along = onEdge(curve.Value(first + (last - first) * quarter / 4));
-        }
-        if (!along) {
-            continue;
-        }
-        GProp_GProps props;
-        BRepGProp::LinearProperties(shape, props);
-        if (props.Mass() <= 10 * tol
-            || std::ranges::any_of(pieces, [&](const Part::TopoShape& piece) {
-                   return piece.getShape().IsSame(shape);
-               })
-            || !sameCorner(shape, curve.Value((first + last) / 2), props.Mass())) {
-            return {};
-        }
-        pieces.push_back(candidate);
-        ends.push_back(curve.Value(first));
-        ends.push_back(curve.Value(last));
-        total += props.Mass();
-    }
-    if (pieces.size() < 2 || std::fabs(total - edgeProps.Mass()) > tol) {
-        return {};
-    }
-    // Joined end to end: each piece's end meets exactly one other piece's end, or one of edge's
-    // own ends (an open edge's, each met exactly once)
-    std::vector<gp_Pnt> own;
-    if (!BRep_Tool::IsClosed(TopoDS::Edge(edge))) {
-        BRepAdaptor_Curve curve(TopoDS::Edge(edge));
-        own = {curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())};
-        if (own[0].Distance(own[1]) <= tol) {
-            own.clear();
-        }
-    }
-    for (std::size_t i = 0; i < ends.size(); ++i) {
-        std::size_t meets = 0;
-        for (std::size_t j = 0; j < ends.size(); ++j) {
-            if (j / 2 != i / 2 && ends[i].Distance(ends[j]) <= tol) {
-                ++meets;
-            }
-        }
-        for (const gp_Pnt& point : own) {
-            if (ends[i].Distance(point) <= tol) {
-                ++meets;
-            }
-        }
-        if (meets != 1) {
-            return {};
-        }
-    }
-    for (const gp_Pnt& point : own) {
-        if (std::ranges::count_if(ends, [&](const gp_Pnt& end) {
-                return end.Distance(point) <= tol;
-            }) != 1) {
-            return {};
-        }
-    }
-    // One chain, not a loop beside a chain: walk from a free end (or any end, closed)
-    std::vector<bool> walked(pieces.size(), false);
-    std::size_t at = 0;
-    if (!own.empty()) {
-        at = static_cast<std::size_t>(std::ranges::find_if(ends, [&](const gp_Pnt& end) {
-                                          return end.Distance(own[0]) <= tol;
-                                      })
-                                      - ends.begin());
-    }
-    for (std::size_t step = 0; step < pieces.size(); ++step) {
-        walked[at / 2] = true;
-        const gp_Pnt& otherEnd = ends[at ^ 1];
-        auto next = std::ranges::find_if(ends, [&](const gp_Pnt& end) {
-            const auto index = static_cast<std::size_t>(&end - ends.data());
-            return !walked[index / 2] && end.Distance(otherEnd) <= tol;
-        });
-        if (next == ends.end()) {
-            break;
-        }
-        at = static_cast<std::size_t>(next - ends.begin());
-    }
-    if (std::ranges::count(walked, false) != 0) {
-        return {};
-    }
-    return pieces;
-}
-
 /// The type of a feature as a person reads it ("Thickness" for PartDesign::Thickness)
 std::string typeName(const App::DocumentObject* obj)
 {
@@ -3535,9 +3351,6 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     const std::vector<Part::TopoShape> partEdges =
                                         supportShape.getSubTopoShapes(TopAbs_EDGE);
                                     std::vector<Part::TopoShape> edges;
-                                    // Filled when an edge is looked for as a chain (ops#1306)
-                                    TopTools_IndexedDataMapOfShapeListOfShape seedFaces;
-                                    TopTools_IndexedDataMapOfShapeListOfShape partFaces;
                                     // A chamfer whose two sides differ takes its first size on
                                     // its edge's reference face: the first face the shape lists
                                     // for it (the last, flipped). At the instance that must be the
@@ -3600,61 +3413,15 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                             edges.push_back(*found);
                                             continue;
                                         }
-                                        // ops#1306: an edge refine merged on the seed, which the
-                                        // instance (fused unrefined) holds as a chain of edges
-                                        if (seedFaces.Extent() == 0) {
-                                            TopExp::MapShapesAndAncestors(
-                                                seedBase.getShape(), TopAbs_EDGE, TopAbs_FACE, seedFaces
-                                            );
-                                            TopExp::MapShapesAndAncestors(
-                                                supportShape.getShape(), TopAbs_EDGE, TopAbs_FACE, partFaces
-                                            );
-                                        }
-                                        std::vector<TopoDS_Face> faces;
-                                        for (const TopoDS_Face& face : edgeFaces(seedFaces, edge.getShape())) {
-                                            faces.push_back(TopoDS::Face(
-                                                BRepBuilderAPI_Transform(face, move, true).Shape()
-                                            ));
-                                        }
-                                        const std::vector<Part::TopoShape> chain =
-                                            chainOnEdge(
-                                                there,
-                                                faces,
-                                                partEdges,
-                                                partFaces,
-                                                supportShape.getShape(),
-                                                seedBase.getShape(),
-                                                move.Inverted(),
-                                                tol
-                                            );
-                                        if (chain.empty()) {
-                                            return new App::DocumentObjectExecReturn(
-                                                quoted(item.named) + " at " + instance
-                                                    + ": its edges aren't found on the instance",
-                                                this
-                                            );
-                                        }
-                                        // A chamfer whose two sides differ, or whose width is
-                                        // taken at points, reads each picked edge's faces or
-                                        // count: on a chain not shown to be the seed's yet
-                                        if (chamfer
-                                            && (sided || chamfer->WidthAt.getValue() == 2)) {
-                                            return new App::DocumentObjectExecReturn(
-                                                quoted(item.named) + " at " + instance
-                                                    + ": an edge of it is in pieces on the instance, "
-                                                      "and only an equal-distance chamfer (width not "
-                                                      "at a reference point) or a fillet is re-run "
-                                                      "on such an edge yet",
-                                                this
-                                            );
-                                        }
-                                        for (const Part::TopoShape& piece : chain) {
-                                            if (std::ranges::none_of(edges, [&](const Part::TopoShape& e) {
-                                                    return e.getShape().IsSame(piece.getShape());
-                                                })) {
-                                                edges.push_back(piece);
-                                            }
-                                        }
+                                        // An edge the instance holds only in pieces (refine merged
+                                        // it on the seed and couldn't on the instance) fails here:
+                                        // matching it as a chain gave silent wrong chamfers twice
+                                        // (ops#1306, reviews pri1306-r1 and r2)
+                                        return new App::DocumentObjectExecReturn(
+                                            quoted(item.named) + " at " + instance
+                                                + ": its edges aren't found on the instance",
+                                            this
+                                        );
                                     }
                                     if (edges.empty()) {
                                         return new App::DocumentObjectExecReturn(

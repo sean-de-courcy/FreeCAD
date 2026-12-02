@@ -671,7 +671,10 @@ class TestPolarPatternColumnUnderElbow(unittest.TestCase):
 class TestPolarPatternReapplyDressUpChain(unittest.TestCase):
     """FreeCAD-CH ops#1306: a dress-up among the originals of a pattern with Reapply on, on an
     edge that refine merged on the seed (two pads side by side, Refine on) while the instance,
-    fused unrefined, holds it as a chain of edges. Onshape builds every copy."""
+    fused unrefined, holds it as a chain of edges. The instance is refined first, as the seed's
+    base was: Onshape builds every copy, and so does the pattern. An edge the instance still holds
+    in pieces fails loudly (matching it as a chain was silently wrong twice: reviews pri1306-r1
+    and r2)."""
 
     def setUp(self):
         self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternReapplyDressUpChain")
