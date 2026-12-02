@@ -184,6 +184,9 @@ constexpr double angularTolerance = 1e-9;
 constexpr double smoothEdgeAngle = 1e-6;
 /// Every measured volume must equal its closed form to this, relative to the tool volumes
 constexpr double volumeTolerance = 1e-6;
+/// How far an arc's tool runs on past a corner of two arcs (Request::cuspLens, ops#1263), along
+/// the arc, in radii of the round: the nub's cusp built alike from 0.002 to 0.2 rad (R 1, r 0.4)
+constexpr double cuspRunOn = 0.1;
 
 /// The refusal where OCCT's contour runs on past the selection (constructShape()): where a narrow
 /// strip explains the failure (narrowStrip()), the user is told that instead
@@ -1416,6 +1419,11 @@ struct Strip
 struct Tool
 {
     TopoDS_Shape solid;
+    /// An arc's tool run on past corners of two arcs (Request::cuspLens, ops#1263): each such
+    /// corner's vertex and the other arc there. Its plane at the vertex is in pastEnds too, so that
+    /// the strip checks see only the tool before the vertex (checkStrips)
+    bool unionRanOn = false;
+    std::vector<std::pair<gp_Pnt, TopoDS_Edge>> unionRunCorners;
     /// Cut from the base (a convex edge) or fused to it (a concave edge)
     bool cut = true;
     /// The selected edge (or, for corner pieces, the vertex) whose fillet the tool's faces are
@@ -2885,7 +2893,8 @@ struct VertexEnd
     std::string reason;
     /// Corner2Reflex, Corner2Overlap: the other selected edge, and how far the tool runs on past
     /// the vertex (an angle about a circle's axis, a length along a line), set before the tool is
-    /// built
+    /// built. Corner2Union: the other selected edge; runOn only for an arc's tool at a corner of
+    /// two arcs under Request::cuspLens (ops#1263)
     TopoDS_Edge other;
     double runOn = 0.0;
     /// FreeEnd of a round that runs on past its end face (ops#898 D, K3; prepareRunOnEnd): the end
@@ -3212,6 +3221,7 @@ VertexEnd classifyUnionCorner(
         return end;
     }
     end.kind = VertexClass::Corner2Union;
+    end.other = other->edge;
     end.trims = {{BRepAdaptor_Curve(data.edge).Value(here), away.Reversed()}};
     return end;
 }
@@ -10565,6 +10575,24 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
             refuse("an arc's tool run on past a concave corner reaches its other end");
         }
     }
+    // ops#1263 (Request::cuspLens): past a corner of two arcs, only where the tool runs on nowhere
+    // else; the caller keeps it only where what it takes of the base lies in the other arc's tool.
+    // Its seam is placed with the overlap run's (below): the run on is that array's
+    bool unionRan = false;
+    bool ranAt[2] = {false, false};
+    const bool runsOnElsewhere = ring || pre + post > 0.0 || runBefore + runAfter > 0.0 || endTrim[0]
+        || endTrim[1];
+    for (int i = 0; i < 2 && !data.closed && !runsOnElsewhere; ++i) {
+        if (ends[i].kind == VertexClass::Corner2Union && ends[i].runOn > 0.0
+            && turn + ends[i].runOn + 0.15 <= 2 * pi) {
+            overlapRun[i] = ends[i].runOn;
+            runBefore += i == 0 ? ends[i].runOn : 0.0;
+            runAfter += i == 1 ? ends[i].runOn : 0.0;
+            turn += ends[i].runOn;
+            unionRan = true;
+            ranAt[i] = true;
+        }
+    }
     gp_Trsf startTurn;
     startTurn.SetRotation(axis, -pre - ringLead);
     const TopLoc_Location atStart(startTurn);
@@ -10576,6 +10604,13 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
     tool.source = data.edge;
     tool.cut = data.convex;
     tool.volume = section.area * centroidRadius * turn;
+    tool.unionRanOn = unionRan;
+    for (int i = 0; i < 2; ++i) {
+        if (ranAt[i]) {
+            tool.unionRunCorners.emplace_back(ends[i].trims.front().point, ends[i].other);
+            tool.pastEnds.push_back(ends[i].trims.front());
+        }
+    }
     tool.strips.resize(2);
     for (int k = 0; k < 2; ++k) {
         tool.strips[k].face = data.faces[k];
@@ -10853,10 +10888,11 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
         if (ends[i].kind == VertexClass::FreeEnd && !(ring && !twoPlanes && i == 1)) {
             tool.caps.push_back(ends[i].trims.front());
         }
-        else if (ends[i].kind == VertexClass::Corner2Union) {
+        else if (ends[i].kind == VertexClass::Corner2Union && overlapRun[i] == 0.0) {
             tool.unionEnds.push_back(ends[i].trims.front());
         }
-        else if (ends[i].kind == VertexClass::Corner2Overlap) {
+        else if (ends[i].kind == VertexClass::Corner2Overlap
+                 || ends[i].kind == VertexClass::Corner2Union) {
             // The meridian plane where its run on ends, inside the base's material: nothing of
             // its end face there may be left
             const double at = i == 1 ? data.last + overlapRun[1] : data.first - overlapRun[0];
@@ -16439,6 +16475,14 @@ TopoDS_Shape constructShape(
     };
     // The edges' tools, admitted once a curved end has trimmed the tools it reaches into
     std::vector<Tool> edgeTools;
+    // ops#1263: the arcs' tools run on past corners of two arcs, each with its tool that ends at
+    // the vertex and the other arcs there
+    struct UnionRun
+    {
+        size_t index;
+        Tool plain;
+    };
+    std::vector<UnionRun> unionRuns;
     // The three-edge corners, each with its piece, of the convexity of its edges
     std::vector<std::pair<TopoDS_Vertex, bool>> corners;
     // The two-edge corners with unequal dihedral angles
@@ -16655,11 +16699,107 @@ TopoDS_Shape constructShape(
             edgeTools.push_back(tightTool(ctx, edgeData, ends, data));
         }
         else {
+            // ops#1263 (Request::cuspLens): at a corner of two arcs' convex rounds, both tools run
+            // on past the vertex by a tenth of the radius along the arc; checked below
+            if (request.cuspLens && request.kind == Kind::Fillet && edgeData.convex
+                && !edgeData.closed && !reflexEnd && !overlapEnd) {
+                for (int slot = 0; slot < 2; ++slot) {
+                    if (ends[slot].kind != VertexClass::Corner2Union || ends[slot].other.IsNull()) {
+                        continue;
+                    }
+                    auto other = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
+                        return d.edge.IsSame(ends[slot].other);
+                    });
+                    const bool arc = other != data.end() && !other->line && !other->closed
+                        && other->convex && !other->ellipse && !other->cylinderCone
+                        && !other->footEllipse && !other->ruled && !other->cone
+                        && !tightArc(ctx, *other);
+                    if (arc) {
+                        ends[slot].runOn = cuspRunOn * request.size1 / edgeData.circle.Radius();
+                    }
+                }
+            }
             Tool tool = circleTool(ctx, edgeData, ends);
+            if (tool.unionRanOn) {
+                VertexEnd plainEnds[2] = {ends[0], ends[1]};
+                plainEnds[0].runOn = plainEnds[1].runOn = 0.0;
+                unionRuns.push_back({edgeTools.size(), circleTool(ctx, edgeData, plainEnds)});
+            }
             if (reflexEnd) {
                 reflex.add(ctx, data, edgeData, ends, tool);
             }
             edgeTools.push_back(std::move(tool));
+        }
+    }
+    // ops#1263: each run on past a corner of two arcs takes of the base only what the other arc's
+    // own tool takes there, so the union, and the result, are those of the tools that end at the
+    // vertex; and both arcs at the corner run on (one alone left OCCT's cut off by 2e-5 at the
+    // nub's cusp). Else no tool runs on, as before
+    if (!unionRuns.empty()) {
+        auto minus = [](const TopoDS_Shape& shape, const TopoDS_Shape& other) {
+            TopTools_ListOfShape arguments;
+            arguments.Append(shape);
+            TopTools_ListOfShape tools;
+            tools.Append(other);
+            BRepAlgoAPI_Cut cut;
+            cut.SetArguments(arguments);
+            cut.SetTools(tools);
+            cut.SetNonDestructive(Standard_True);
+            cut.SetRunParallel(Standard_False);
+            cut.Build();
+            return cut.IsDone() && !cut.HasErrors() ? cut.Shape() : TopoDS_Shape();
+        };
+        bool keep = true;
+        for (const auto& run : unionRuns) {
+            const Tool& ranOn = edgeTools[run.index];
+            // Its partner at each corner it ran on past: the other arc's tool, run on past the
+            // same corner, towards this one
+            std::vector<const UnionRun*> partners;
+            for (const auto& [at, otherEdge] : ranOn.unionRunCorners) {
+                auto partner = std::find_if(unionRuns.begin(), unionRuns.end(), [&](const UnionRun& u) {
+                    const auto& theirs = edgeTools[u.index].unionRunCorners;
+                    return u.plain.source.IsSame(otherEdge)
+                        && std::any_of(theirs.begin(), theirs.end(), [&](const auto& corner) {
+                               return corner.first.Distance(at) <= linearTolerance
+                                   && corner.second.IsSame(run.plain.source);
+                           });
+                });
+                if (partner == unionRuns.end()) {
+                    keep = false;
+                    break;
+                }
+                partners.push_back(&*partner);
+            }
+            if (!keep) {
+                break;
+            }
+            // The run-on alone, checked against its closed form (the two tools' closed forms
+            // differ by it), so that an empty or broken difference can't pass as nothing taken
+            TopoDS_Shape taken = minus(ranOn.solid, run.plain.solid);
+            const double runOnVolume = ranOn.volume - run.plain.volume;
+            if (taken.IsNull() || runOnVolume <= 0.0
+                || std::abs(volumeOf(taken) - runOnVolume) > volumeTolerance * ranOn.volume) {
+                keep = false;
+                break;
+            }
+            try {
+                taken = commonOf(baseShape, taken);
+            }
+            catch (const Refusal&) {
+                taken.Nullify();
+            }
+            for (const auto* partner : partners) {
+                taken = taken.IsNull() ? taken : minus(taken, partner->plain.solid);
+            }
+            if (taken.IsNull() || volumeOf(taken) > volumeTolerance * run.plain.volume) {
+                keep = false;
+                break;
+            }
+        }
+        if (!keep) {
+            for (auto& run : unionRuns) {
+                edgeTools[run.index] = std::move(run.plain);
+            }
         }
     }
     // A curved end's surface that runs on past a short edge trims the tool it continues into
@@ -19941,6 +20081,146 @@ bool mitreCircleCorner(
     catch (const Standard_Failure&) {
     }
     return found;
+}
+
+bool cuspCorners(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    std::vector<MitreCorner>* corners
+)
+{
+    if (request.kind != Kind::Fillet || request.size1 <= 0
+        || std::abs(request.size1 - request.size2) > linearTolerance * std::max(1.0, request.size1)) {
+        return false;
+    }
+    bool found = false;
+    try {
+        const TopoShape base(baseShape);
+        Context ctx(base, request);
+        TopTools_IndexedMapOfShape selected;
+        for (const auto& edge : edges) {
+            if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+                selected.Add(edge);
+            }
+        }
+        for (int i = 1; i <= ctx.vertexEdges.Extent(); ++i) {
+            const TopoDS_Vertex& vertex = TopoDS::Vertex(ctx.vertexEdges.FindKey(i));
+            const auto& around = ctx.vertexEdges(i);
+            if (around.Extent() != 3) {
+                continue;
+            }
+            std::vector<TopoDS_Edge> picked;
+            for (const auto& edge : around) {
+                if (selected.Contains(edge)) {
+                    picked.push_back(TopoDS::Edge(edge));
+                }
+            }
+            if (picked.size() != 2) {
+                continue;
+            }
+            try {
+                const std::vector<EdgeData> pair {analyse(ctx, picked[0]), analyse(ctx, picked[1])};
+                auto plainArc = [&](const EdgeData& d) {
+                    return !d.line && !d.closed && d.convex && !d.ellipse && !d.cylinderCone
+                        && !d.footEllipse && !d.ruled && !d.cone && !tightArc(ctx, d);
+                };
+                if (!plainArc(pair[0]) || !plainArc(pair[1])) {
+                    continue;
+                }
+                const VertexEnd end
+                    = classifyUnionCorner(ctx, pair, pair[0], vertex, {pair[1].edge}, VertexEnd {});
+                if (end.kind != VertexClass::Corner2Union) {
+                    continue;
+                }
+                TopoDS_Face shared;
+                for (const auto& mine : pair[0].faces) {
+                    for (const auto& theirs : pair[1].faces) {
+                        if (mine.IsSame(theirs)) {
+                            shared = mine;
+                        }
+                    }
+                }
+                found = true;
+                if (corners) {
+                    // Both walls are square to the shared face (classifyUnionCorner): the
+                    // rounds' mitre starts r down the third edge, into the material
+                    const gp_Pnt at = BRep_Tool::Pnt(vertex);
+                    corners->push_back(
+                        {at, at.Translated(gp_Vec(outwardNormal(shared, at)) * -request.size1)}
+                    );
+                }
+            }
+            catch (const Refusal&) {
+            }
+        }
+    }
+    catch (const Refusal&) {
+    }
+    catch (const Standard_Failure&) {
+    }
+    return found;
+}
+
+bool cuspLens(const TopoDS_Shape& result, const std::vector<MitreCorner>& corners, double radius)
+{
+    for (TopExp_Explorer it(result, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        switch (BRepAdaptor_Surface(face, Standard_False).GetType()) {
+            case GeomAbs_Plane:
+            case GeomAbs_Cylinder:
+            case GeomAbs_Cone:
+            case GeomAbs_Sphere:
+            case GeomAbs_Torus:
+                continue;
+            default:
+                break;
+        }
+        TopTools_IndexedMapOfShape faceEdges;
+        TopExp::MapShapes(face, TopAbs_EDGE, faceEdges);
+        if (faceEdges.Extent() != 2) {
+            continue;
+        }
+        for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next()) {
+            const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(v.Current()));
+            for (const auto& corner : corners) {
+                if (p.Distance(corner.top) <= 1e-2 * radius) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+bool cuspMitres(const TopoDS_Shape& result, const std::vector<MitreCorner>& corners, double radius)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    const double close = std::max(1e-6, 1e-5 * radius);
+    auto round = [](const TopoDS_Shape& face) {
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(TopoDS::Face(face), Standard_False).GetType();
+        return type == GeomAbs_Torus || type == GeomAbs_SurfaceOfRevolution;
+    };
+    for (const auto& corner : corners) {
+        bool found = false;
+        for (int i = 1; i <= edgeFaces.Extent() && !found; ++i) {
+            const TopTools_ListOfShape& faces = edgeFaces(i);
+            if (faces.Extent() != 2 || !round(faces.First()) || !round(faces.Last())) {
+                continue;
+            }
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(TopoDS::Edge(edgeFaces.FindKey(i)), first, last);
+            for (const auto& vertex : {first, last}) {
+                found = found || (!vertex.IsNull() && BRep_Tool::Pnt(vertex).Distance(corner.top) <= close);
+            }
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return !corners.empty();
 }
 
 double mitreThreshold(double radius)
@@ -27296,8 +27576,9 @@ bool constructSolid(
     out.merged = MergedNames();
     // Whole rim loops on plane faces are built directly, without a Boolean; whatever that
     // refuses, or fails a check of its result, goes to the construction by Booleans below. The
-    // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone
-    if (request.mitreOnly) {
+    // mitre corners' scope (Request::mitreOnly) asks the construction by Booleans alone, and so
+    // does the corners between arcs' (Request::cuspLens, ops#1263): no other route's result
+    if (request.mitreOnly || request.cuspLens) {
         try {
             auto mapper = std::make_shared<ShapeMapper>();
             int corners = 0;
@@ -27317,9 +27598,10 @@ bool constructSolid(
                 return all.Extent();
             };
             const int n = selected.Extent();
-            if (count(shape, TopAbs_FACE) - count(base, TopAbs_FACE) != n
-                || count(shape, TopAbs_EDGE) - count(base, TopAbs_EDGE) != 2 * n
-                || count(shape, TopAbs_VERTEX) - count(base, TopAbs_VERTEX) != n) {
+            if (request.mitreOnly
+                && (count(shape, TopAbs_FACE) - count(base, TopAbs_FACE) != n
+                    || count(shape, TopAbs_EDGE) - count(base, TopAbs_EDGE) != 2 * n
+                    || count(shape, TopAbs_VERTEX) - count(base, TopAbs_VERTEX) != n)) {
                 refuse(mitreMergeRefusal);
             }
             out.shape = shape;

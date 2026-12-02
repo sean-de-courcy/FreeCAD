@@ -591,7 +591,9 @@ class TestFilletPropagation(unittest.TestCase):
         """Each face's rounds as alone, the back flares running on along their tori (ops#883): the removed volume is
         the two faces' sum, and the faces Onshape adds: 8 tori (the flares' of major radius FLARE + r, the run-ons
         merged in, and the knobs' of KNOB - r) and the top's 2 cylinders. OCCT adds 4 corner patches at the cusps
-        where Onshape's rounds meet directly, as with each face alone (debt, ops#1263)."""
+        where Onshape's rounds meet directly (debt, ops#1263): the front face alone meets in mitres, built exactly,
+        but the construction refuses both faces together at the back flares' tangent chains, and the back face
+        alone, as before."""
         radius = 0.4
         pad, front, back = self.nubPad(1.0)
         removed = 0.0
@@ -607,7 +609,8 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertTrue(shape.isValid())
         self.assertEqual(len(shape.Solids), 1)
         self.assertAlmostEqual(pad.Shape.Volume - shape.Volume, removed, delta=1e-4)
-        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added)
+        # the front face's 2 patches, which its rounds alone no longer have (ops#1263)
+        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added + 2)
         tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
         flares = [f for f in tori if abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6]
         knobs = [f for f in tori if abs(f.Surface.MajorRadius - (self.KNOB - radius)) < 1e-6]
@@ -688,6 +691,42 @@ class TestFilletPropagation(unittest.TestCase):
             if isinstance(f.Surface, Part.Cylinder) and abs(f.Surface.Radius - radius) < 1e-6
         ]
         self.assertEqual(len(tops), 2)
+
+    def testNubsFrontCuspsMeetInMitres(self):
+        """ops#1263: the nub 2 thick, its cusps at 60 deg, knobs of 1, the front face's outline rounded r 0.4. At
+        each sharp cusp the flare's torus (major radius FLARE + r) and the knob's (KNOB - r) meet directly along
+        one mitre edge, as Onshape's (RB252: no patch), where OCCT joins them by a lens of two edges: one face per
+        picked edge, no free-form face, the two sides mirror images."""
+        radius = 0.4
+        knob = 1.0
+        pad, front, back = self.nubPad(2.0, knob=knob)
+        fillet = self.fillet(pad, front, radius=radius, TangentPropagation=False)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), 5)
+        freeForm = [f for f in shape.Faces if type(f.Surface).__name__ in ("BSplineSurface", "BezierSurface")]
+        self.assertEqual(freeForm, [])
+        tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
+        flares = sorted(
+            (f for f in tori if abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6),
+            key=lambda f: f.BoundBox.Center.x,
+        )
+        knobs = sorted(
+            (f for f in tori if abs(f.Surface.MajorRadius - (knob - radius)) < 1e-6),
+            key=lambda f: f.BoundBox.Center.x,
+        )
+        self.assertEqual((len(tori), len(flares), len(knobs)), (4, 2, 2))
+        for flare, round in zip(flares, knobs):
+            # the mitre: one edge both tori share, from the cusp edge r down to the foot on the face
+            shared = [e for e in flare.Edges if any(e.isSame(k) for k in round.Edges)]
+            self.assertEqual(len(shared), 1)
+            ends = sorted((v.Point for v in shared[0].Vertexes), key=lambda p: p.z)
+            self.assertAlmostEqual(ends[0].z, 2.0 - radius, delta=1e-6)
+            self.assertAlmostEqual(ends[1].z, 2.0, delta=1e-6)
+        self.assertAlmostEqual(flares[0].Area, flares[1].Area, delta=1e-7)
+        self.assertAlmostEqual(knobs[0].Area, knobs[1].Area, delta=1e-7)
 
     def testOffOnAThinNubsBothFacesStops(self):
         """The nub thinner than 2 r: the front and back rounds meet through the side walls, and a back round

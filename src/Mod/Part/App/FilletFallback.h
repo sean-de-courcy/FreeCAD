@@ -136,6 +136,13 @@ struct Request
     /// refusal before any Boolean unless every selected edge ends at two corners of
     /// mitreCircleCorner() (closed loops of that corner kind)
     bool mitreOnly = false;
+    /// A convex fillet's corners between two arcs (cuspLensCorners(), ops#1263): at each such
+    /// corner (VertexClass::Corner2Union of two circles) both arcs' tools run on a little past the
+    /// vertex, so that their end faces don't pass through the corner's point on the third edge,
+    /// where OCCT 8.0.1's Booleans cut the rounds' mitre short. Kept only where what each run-on
+    /// takes of the base lies within the other arc's own tool (the union is unchanged); else no
+    /// tool runs on. Set only by the dress-up's ask after OCCT's valid lens there
+    bool cuspLens = false;
     /// The route under an overhang tries once more with fuzzy Booleans where it refused (ops#1053).
     /// Off where OCCT's result comes after the construction's refusal and stood before: the
     /// preferred construction, tried before OCCT's maker
@@ -312,6 +319,36 @@ PartExport bool mitreCircleCorner(
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     std::vector<MitreCorner>* corners = nullptr
+);
+
+/** Whether the selection has a fillet's corner between two arcs (ops#1263): a vertex of 3 edges,
+ * two of them selected, convex open arcs of plain cylinder walls (not tight) on a plane face both
+ * walls are square to, convex in the material (VertexClass::Corner2Union). Onshape's two tori
+ * meet there in a mitre; OCCT 8.0.1 may join them by a lens (cuspLens()). corners, if not null,
+ * receives each such corner, its top r down the third edge. Reads only plain shapes.
+ */
+PartExport bool cuspCorners(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    std::vector<MitreCorner>* corners = nullptr
+);
+
+/// Whether the result has OCCT's lens at one of the corners (cuspCorners()): a free-form face of
+/// exactly two edges with a vertex within 1e-2 r of a corner's top
+PartExport bool cuspLens(
+    const TopoDS_Shape& result,
+    const std::vector<MitreCorner>& corners,
+    double radius
+);
+
+/// Whether the result's rounds meet in a mitre at every corner (cuspCorners()): an edge shared by
+/// exactly two round faces (tori, or a spindle's surface of revolution) with a vertex at the
+/// corner's top, within 1e-5 r (at least 1e-6)
+PartExport bool cuspMitres(
+    const TopoDS_Shape& result,
+    const std::vector<MitreCorner>& corners,
+    double radius
 );
 
 /// How far a result's mitres are off (mitreOff()): negative where a corner has no mitre edge
