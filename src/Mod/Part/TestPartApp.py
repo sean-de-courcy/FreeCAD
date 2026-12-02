@@ -59,6 +59,7 @@ from parttests.FilletFallbackTest import (
     NotchMouthBallTest,  # ops#1202
     NotchMouthMeetTest,  # ops#1202
     NotchMouthUnderFaceTest,  # ops#898 E
+    NotchMouthsInOneSelectionTest,  # ops#1233
     InvalidResultWiderScopeTest,  # ops#989
     RuledChamferTest,  # ops#987
     MitreRunOnTest,  # ops#918
