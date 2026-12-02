@@ -150,5 +150,26 @@ class RefineSeamPairTest(unittest.TestCase):
                 refined.check(True)
 
 
+    def testSeamSplitHoledTubeInputUnchanged(self):
+        # review pr622-r4 T1: refine never changes its input. Half a tube (x >= 0) split on its
+        # seam (y = 0), a hole along X through the split line: after removeSplitter the input is
+        # as before (the merged face's pcurves are copies of the pieces', not the same objects)
+        for s in (10.0, 100.0):
+            with self.subTest(s=s):
+                tube = Part.makeCylinder(3 * s, 4 * s).cut(Part.makeCylinder(2.7 * s, 4 * s))
+                half = tube.common(Part.makeBox(4 * s, 8 * s, 4 * s, V(0, -4 * s, 0)))
+                hole = Part.makeCylinder(0.8 * s, 10 * s, V(-5 * s, 0, 2 * s), V(1, 0, 0))
+                raw = half.cut(hole)
+                self.assertTrue(raw.isValid())
+                volume, area = raw.Volume, raw.Area
+                ranges = [f.ParameterRange for f in raw.Faces]
+                refined = raw.removeSplitter()
+                self.assertTrue(refined.isValid())
+                self.assertTrue(raw.isValid())
+                self.assertEqual([f.ParameterRange for f in raw.Faces], ranges)
+                self.assertTrue(relativelyEqual(raw.Volume, volume))
+                self.assertTrue(relativelyEqual(raw.Area, area))
+                self.assertTrue(relativelyEqual(refined.Volume, volume))
+
 if __name__ == "__main__":
     unittest.main()

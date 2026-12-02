@@ -1329,10 +1329,14 @@ static void seedPcurvesFromGroup(
                 continue;
             }
             double first = 0.0, last = 0.0;
-            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
-            if (curve.IsNull()) {
+            const Handle(Geom2d_Curve) own2d = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (own2d.IsNull()) {
                 continue;
             }
+            // a copy: the face fix moves the merged face's pcurves in place, and the input face's
+            // own curve object would move with it (review pr622-r4 T1: a seam-split tube's input
+            // piece turned invalid, in the base feature and its saved file)
+            const Handle(Geom2d_Curve) curve = Handle(Geom2d_Curve)::DownCast(own2d->Copy());
             builder.UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool::Tolerance(edge));
             builder.Range(edge, surface, TopLoc_Location(), first, last);
         }
