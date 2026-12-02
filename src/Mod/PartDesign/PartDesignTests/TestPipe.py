@@ -6813,6 +6813,81 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.assertValidSolid(pipe)
         self.assertAlmostEqual(pipe.Shape.Volume, 12.9825, delta=1e-3)
 
+    def offSpinePipe(self, kind, degrees, offset):
+        """Review r3's model: a line of 10 into an arc of R 4 from (4, 0, 4) (centre (4, 0, 0), along
+        -X there), the line turned `degrees` "out" (the kink turns toward +Z, the arc bends away
+        to -Z) or "in"; a circle of r 0.5 centred `offset` off the spine, along the line's start
+        frame's X, which is +Z-ward (toward the turn's inside at "out", its outside at "in")."""
+        kink, a = V(4, 0, 4), math.radians(degrees)
+        d = V(math.cos(a), 0, math.sin(a) if kind == "out" else -math.sin(a))
+        c45 = math.cos(math.pi / 4)
+        arc = Part.Arc(kink, V(4 - 4 * c45, 0, 4 * c45), V(0, 0, 0))
+        line = Part.LineSegment(kink + d * 10, kink)
+        at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
+        return self.pipe([line, arc], radius=0.5, centre=offset, at=at), line, arc, d * -1
+
+    def bisectorMitre(self, line, arc, before, offset):
+        """The legs meeting in the bisector plane: the line's tube run on past the kink, on its side
+        of the plane, and the arc's own sweep with its straight tube back from the kink, on the
+        other (`notes/pipe-kink-corner-1098.md` section 7; Onshape's build there, RB249-RB251)."""
+        kink, after = V(4, 0, 4), V(-1, 0, 0)
+        frame = App.Rotation(V(0, 0, 1), before)
+        start = line.toShape().Vertexes[0].Point
+        circle = Part.Wire(Part.makeCircle(0.5, start + frame.multVec(V(offset, 0, 0)), before))
+        tube = Part.Face(circle).extrude(before * 12)
+        turned = circle.copy()
+        turned.translate(before * 10)
+        turned.rotate(kink, before.cross(after), math.degrees(before.getAngle(after)))
+        sweep = Part.BRepOffsetAPI.MakePipeShell(Part.Wire([arc.toShape()]))
+        sweep.add(turned, Part.Vertex(kink), False, False)
+        sweep.build()
+        sweep.makeSolid()
+        back = Part.Face(turned).extrude(after * -2)
+        normal = (before + after).normalize()
+
+        def side(direction):
+            box = Part.makeBox(80, 80, 40, V(-40, -40, 0))
+            box.Placement = App.Placement(kink, App.Rotation(V(0, 0, 1), direction))
+            return box
+
+        return tube.common(side(normal * -1)).fuse(sweep.shape().fuse(back).common(side(normal)))
+
+    def testOffSpineCircleIsOnshapesBisectorMitre(self):
+        """Review r3, LineArcOffCircleOut: with the circle set 0.5 off the spine it touches the turn's
+        axis, wholly on the inside of the turn. Trimmed against each other, the line's extension
+        kept a wedge past the bisector plane where the arc bends away (13.37760 at "out" 5,
+        13.37351 at 6); Onshape builds the bisector mitre (RB249-RB251): 13.371348146 at "out" 5,
+        13.364480462 at 6, 13.357607056 at 7, within the join's tolerance (its exact faces, a TORUS).
+        "In" 5, the circle then outside the turn, keeps the trim: the exact mitre 13.439925, which
+        Onshape's B-spline arc face (RB251) builds 0.00273 under."""
+        rows = (("out", 5, 13.371348146), ("out", 6, 13.364480462), ("out", 7, 13.357607056))
+        for kind, degrees, onshape in rows:
+            with self.subTest(kind=kind, degrees=degrees):
+                self.renew()
+                pipe, *_ = self.offSpinePipe(kind, degrees, 0.5)
+                self.assertValidSolid(pipe)
+                self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=KINK_JOIN_TOLERANCE * onshape)
+        self.renew()
+        pipe, *_ = self.offSpinePipe("in", 5, 0.5)
+        self.assertValidSolid(pipe)
+        self.assertAlmostEqual(pipe.Shape.Volume, 13.439925, delta=KINK_JOIN_TOLERANCE * 13.439925)
+        self.assertGreater(pipe.Shape.Volume - 13.437194561, 0)
+        self.assertLess(pipe.Shape.Volume - 13.437194561, 0.003)
+
+    def testCircleClearOfTheAxisIsTheBisectorMitre(self):
+        """The circle set 0.6 and 0.8 off the spine, clear of the turn's axis on its inside: the
+        bisector mitre built here, where the trim kept the same wedge (+0.0068 at "out" 5, 0.6 off)
+        or was refused; and the circle 0.4 off, across the axis, where the trim is already the
+        mitre. Onshape isn't measured off 0.5; the reference is RB249-RB251's construction."""
+        for kind, degrees, offset in (("out", 5, 0.6), ("out", 6, 0.8), ("out", 5, 0.4)):
+            with self.subTest(kind=kind, degrees=degrees, offset=offset):
+                self.renew()
+                pipe, line, arc, before = self.offSpinePipe(kind, degrees, offset)
+                self.assertValidSolid(pipe)
+                reference = self.bisectorMitre(line, arc, before, offset)
+                delta = 4 * KINK_JOIN_TOLERANCE * reference.Volume
+                self.assertAlmostEqual(pipe.Shape.Volume, reference.Volume, delta=delta)
+
     def testRefusals(self):
         """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter
         than the mitres at its ends reach. (A closed spine keeps OCCT's corner, as before.)"""
