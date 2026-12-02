@@ -2569,7 +2569,8 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
             others.Add(radius, TopoDS::Edge(edge.getShape()));
         }
         others.Build();
-        if (others.IsDone() && !others.Shape().IsNull()) {
+        const bool jointDone = others.IsDone() && !others.Shape().IsNull();
+        if (jointDone && BRepCheck_Analyzer(others.Shape()).IsValid()) {
             columnsKept(others.Shape());
         }
         else {
@@ -2577,7 +2578,11 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
             // group of them builds alone (both faces of a thin nub). A group is the OCCT contours
             // that touch at a vertex, so every corner where two kept rounds meet is built within
             // one; groups share no vertex. Each group's round must build and keep the columns,
-            // else it stops as before. The contours are OCCT's set-up, before a build
+            // else it stops as before. The contours are OCCT's set-up, before a build.
+            // OCCT can also report the joint build done with an invalid shape, whose material in
+            // a column says nothing (49 of 101 edge orders of #118 lost a column so): it goes per
+            // group too, and only where the groups can't be built does the joint's own column
+            // check decide, as before
             BRepFilletAPI_MakeFillet layout(base.getShape());
             for (const auto& edge : kept) {
                 layout.Add(radius, TopoDS::Edge(edge.getShape()));
@@ -2610,23 +2615,36 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                 const TopoDS_Edge& e = TopoDS::Edge(edge.getShape());
                 const int c = layout.Contour(e);
                 if (c < 1 || c > contours) {
-                    arcRunOnStop();
+                    groups.clear();
+                    break;
                 }
                 groups[root(c)].push_back(e);
             }
-            if (groups.size() < 2) {
-                arcRunOnStop();
+            std::vector<TopoDS_Shape> rounds;
+            if (groups.size() >= 2) {
+                for (const auto& entry : groups) {
+                    BRepFilletAPI_MakeFillet alone(base.getShape());
+                    for (const auto& e : entry.second) {
+                        alone.Add(radius, e);
+                    }
+                    alone.Build();
+                    if (!alone.IsDone() || alone.Shape().IsNull()) {
+                        rounds.clear();
+                        break;
+                    }
+                    rounds.push_back(alone.Shape());
+                }
             }
-            for (const auto& entry : groups) {
-                BRepFilletAPI_MakeFillet alone(base.getShape());
-                for (const auto& e : entry.second) {
-                    alone.Add(radius, e);
+            if (!rounds.empty()) {
+                for (const auto& rounded : rounds) {
+                    columnsKept(rounded);
                 }
-                alone.Build();
-                if (!alone.IsDone() || alone.Shape().IsNull()) {
-                    arcRunOnStop();
-                }
-                columnsKept(alone.Shape());
+            }
+            else if (jointDone) {
+                columnsKept(others.Shape());
+            }
+            else {
+                arcRunOnStop();
             }
         }
     }
