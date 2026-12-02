@@ -572,7 +572,7 @@ double residualOfSurface(
     // A row's first foot starts from the corrected stations' foot nearest the centre where there
     // are stations: OCCT's seeds lie on the old face only, and from a run-on's far end (13-45 mm away
     // on h6b at r 8-20, ops#1136 mac1136d) Newton on an extended loft lands on another stationary
-    // point and reads ~2 r for a true ball. Without stations (the "before" residual), the seeds
+    // point and reads ~2 r for a true ball. Without stations (the "before" residual), the seeds alone
     auto first = [&](int side, const gp_Pnt& centre) {
         if (seeds && !seeds->stations.empty()) {
             const Station* nearest = nullptr;
