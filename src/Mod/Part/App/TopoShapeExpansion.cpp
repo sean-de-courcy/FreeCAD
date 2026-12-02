@@ -190,6 +190,7 @@
 #include "CrossSection.h"
 #include "FilletFallback.h"
 #include "RollingBallBlend.h"
+#include "BlendSeamJoin.h"
 #include "MassProperties.h"
 #include "TopoShape.h"
 #include "TopoShapeOpCode.h"
@@ -8577,13 +8578,18 @@ namespace
 /** Builds a fillet or chamfer maker: true when OCCT fails with StdFail_NotDone (ops#300) or another
  * of its errors (ops#999: Standard_ProgramError from TopOpeBRepDS where a round ends on a wall tangent
  * to its end plane), the failures the exact construction may build instead. Out of memory propagates.
+ * A read of the null page inside OCCT's build is one of its errors (ops#1221,
+ * KernelBudget::buildCatchingNullReads()): Standard_ProgramError, or "not done" where OCCT's own
+ * handler took it.
  * @param error Receives what OCCT threw, if it threw
  * @param contour Receives the edges of the maker's contours, read before the build
+ * @param nullRead Receives whether OCCT read the null page, and where that left the maker
  */
 bool buildDressUpFailed(
     BRepFilletAPI_LocalOperation& maker,
     std::exception_ptr& error,
-    std::vector<TopoDS_Shape>& contour
+    std::vector<TopoDS_Shape>& contour,
+    KernelBudget::NullRead& nullRead
 )
 {
     for (int i = 1; i <= maker.NbContours(); ++i) {
@@ -8592,7 +8598,7 @@ bool buildDressUpFailed(
         }
     }
     try {
-        maker.Build();
+        KernelBudget::buildCatchingNullReads([&maker]() { maker.Build(); }, nullRead);
     }
     catch (const Standard_OutOfMemory&) {
         throw;
@@ -8747,6 +8753,8 @@ struct DressUpOutcome
     /// the exact construction, or an error with this text
     std::string wrongWay;
     std::exception_ptr occtError;
+    /// OCCT's maker read the null page while it built (ops#1221): its failure
+    KernelBudget::NullRead nullRead {KernelBudget::NullRead::None};
     bool constructed {false};
     /// Constructed before OCCT ran (FilletFallback::preferConstruction()): the maker wasn't built
     bool preferred {false};
@@ -8804,7 +8812,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          outcome,
          prefer,
          reflex,
-         refusedScope](const Message_ProgressRange& /*range*/) mutable {
+         refusedScope,
+         name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
             if (prefer) {
                 // OCCT's result would be valid but wrong (a tight wall arc): the construction
@@ -8834,7 +8843,23 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // below analyse the edges as before
                 request.varyingAngle = false;
             }
-            out.failed = buildDressUpFailed(*maker, out.occtError, request.contour);
+            out.failed = buildDressUpFailed(*maker, out.occtError, request.contour, out.nullRead);
+            if (out.nullRead != KernelBudget::NullRead::None) {
+                // Its failure even where an OCCT catch inside the build took the read and carried
+                // on to a result: that result was never what OCCT builds unfaulted (review r1 T1)
+                out.failed = true;
+                Base::Console().message(
+                    "%s: OCCT's maker read a null pointer while it built: taken as its failure\n",
+                    name.c_str()
+                );
+                // Left where it read, or its build ended by the error: kept, never destroyed or
+                // read again (as runWorker() keeps a faulted work's captures). Where OCCT's own
+                // handler took the read, its build ended "not done" as after any of its errors
+                if (out.nullRead == KernelBudget::NullRead::Abandoned || out.occtError) {
+                    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+                    static_cast<void>(new std::shared_ptr<BRepFilletAPI_LocalOperation>(maker));
+                }
+            }
             // A face of zero width (ops#298): the exact construction builds it at the limit
             out.thin = !out.failed && !FilletFallback::thinFace(maker->Shape(), base).IsNull();
             out.invalid = !out.failed && !out.thin && builtInvalid(*maker, base);
@@ -9165,15 +9190,22 @@ void logVaryingContours(
  * 5 faces or more, `ChFi3d_Builder::PerformIntersectionAtEnd` takes its one-corner branch, written
  * for 3 faces, and copies `Edge[2]`, which only 4 faces set (ChFi3d_Builder_C1.cxx 2153-2168,
  * 2575-2579, 2955). Read on the maker's contours before it builds.
+ * Also (ops#1239) a contour end where one of the end edge's own two faces touches itself: there
+ * the builder reads a face it never set (`Face[2]`, ChFi3d_Builder_C1.cxx 2556), at any face count.
  *
  * @param where If not null and the answer is true, receives the vertex, for the error message
+ * @param ownFace If not null, receives whether it is the end edge's own face that touches itself
  */
 bool pinchedContourEnd(
     const TopoDS_Shape& base,
     const std::vector<std::vector<TopoDS_Shape>>& contours,
-    std::string* where
+    std::string* where,
+    bool* ownFace = nullptr
 )
 {
+    if (ownFace) {
+        *ownFace = false;
+    }
     TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
     TopExp::MapShapesAndUniqueAncestors(base, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
@@ -9181,6 +9213,30 @@ bool pinchedContourEnd(
     auto hasVertex = [](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
         for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
             if (it.Current().IsSame(vertex)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // Whether a face of the edge has more than 2 different edges at the vertex: its outline
+    // passes there twice. A seam of that face, or a degenerated edge, bounds nothing there and
+    // is not counted, as the construction's classify() leaves them out (review pr1239pf-r1 L-1:
+    // a cylinder's rim split at its seam's vertex is no pinch)
+    auto sideFacePinched = [&](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
+        for (const auto& side : edgeFaces.FindFromKey(edge)) {
+            TopTools_IndexedMapOfShape atVertex;
+            for (TopExp_Explorer ed(side, TopAbs_EDGE); ed.More(); ed.Next()) {
+                const TopoDS_Edge& other = TopoDS::Edge(ed.Current());
+                if (!other.IsSame(edge)
+                    && (BRep_Tool::Degenerated(other)
+                        || BRep_Tool::IsClosed(other, TopoDS::Face(side)))) {
+                    continue;
+                }
+                if (hasVertex(ed.Current(), vertex)) {
+                    atVertex.Add(ed.Current());
+                }
+            }
+            if (atVertex.Extent() > 2) {
                 return true;
             }
         }
@@ -9195,8 +9251,28 @@ bool pinchedContourEnd(
                 for (const auto& edge : contour) {
                     on += hasVertex(edge, vertex) ? 1 : 0;
                 }
-                if (on != 1 || !vertexFaces.Contains(vertex) || !edgeFaces.Contains(end)
-                    || vertexFaces.FindFromKey(vertex).Extent() < 5) {
+                if (on != 1 || !vertexFaces.Contains(vertex) || !edgeFaces.Contains(end)) {
+                    continue;
+                }
+                // FreeCAD-CH (ops#1239): one of the end edge's own faces touches itself at the
+                // vertex (more than 2 of its edges there, as the overhang face where a fuse's
+                // corner spot merged, E1). The walk round the vertex stops at that face and
+                // leaves `Face[2]` unset, and with 5 edges there `PerformIntersectionAtEnd` reads
+                // it (ChFi3d_Builder_C1.cxx 2550-2556), whatever the vertex's face count and
+                // whether another contour reaches the vertex too
+                if (sideFacePinched(end, vertex)) {
+                    if (ownFace) {
+                        *ownFace = true;
+                    }
+                    if (where) {
+                        const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(vertex));
+                        std::ostringstream text;
+                        text << "at (" << at.X() << ", " << at.Y() << ", " << at.Z() << ")";
+                        *where = text.str();
+                    }
+                    return true;
+                }
+                if (vertexFaces.FindFromKey(vertex).Extent() < 5) {
                     continue;
                 }
                 // OCCT's one stripe at the vertex (ChFi3d_Builder::PerformFilletOnVertex, case 1):
@@ -10218,22 +10294,58 @@ void makeRoundCanonical(TopoShape& round, const TopoShape& base, double radius)
 // geometry. The topology and its order stay, so the element map (the names) is kept as it is. A
 // recognised chain that cannot be corrected fails the fillet: never OCCT's faces handed back
 // silently (the kernel contract, decision 418).
-void makeFilletRollingBall(
-    TopoShape& fillet,
+/// The faces the maker generated from the edges, in order, each once
+std::vector<TopoDS_Face> filletBlendFaces(
     BRepFilletAPI_MakeFillet& maker,
-    const std::vector<TopoShape>& edges,
-    double radius
+    const std::vector<TopoDS_Shape>& edges
 )
 {
     std::vector<TopoDS_Face> blends;
     for (const auto& edge : edges) {
-        for (TopTools_ListIteratorOfListOfShape it(maker.Generated(edge.getShape())); it.More();
-             it.Next()) {
-            if (it.Value().ShapeType() == TopAbs_FACE) {
+        for (TopTools_ListIteratorOfListOfShape it(maker.Generated(edge)); it.More(); it.Next()) {
+            if (it.Value().ShapeType() == TopAbs_FACE
+                && std::none_of(blends.begin(), blends.end(), [&](const TopoDS_Face& face) {
+                       return face.IsSame(it.Value());
+                   })) {
                 blends.push_back(TopoDS::Face(it.Value()));
             }
         }
     }
+    return blends;
+}
+
+/** FreeCAD-CH (ops#1223, class R): OCCT cuts a walked blend where a wall's seam ends on its contour;
+ * pieces of a curve's blend are B-spline surfaces the refine can't merge. Each group that meets
+ * exactly is put on one joined surface (the topology and the subshape order stay, so the element
+ * map does), and the refine merges it as it merges a torus's halves. Only inside a
+ * BlendSeamJoin::Scope, which a PartDesign Fillet opens when its own refine runs. `blends` are the
+ * maker's faces; they come back as they are in the result
+ */
+void joinFilletBlendSeams(TopoShape& fillet, std::vector<TopoDS_Face>& blends)
+{
+    // Only for a PartDesign Fillet whose own refine will merge and name the groups (ruling (i))
+    BlendSeamJoin::Scope* scope = BlendSeamJoin::Scope::current();
+    if (!scope) {
+        return;
+    }
+    const BlendSeamJoin::Report report = BlendSeamJoin::join(fillet.getShape(), blends);
+    if (report.declined > 0) {
+        FC_LOG("fillet blend seams: " << report.declined << " joints or groups not joined, the last: "
+                                      << report.reason);
+    }
+    if (report.shape.IsNull()) {
+        return;
+    }
+    fillet.setShape(report.shape, false);
+    blends = report.blendFaces;
+    scope->record(report);
+    FC_LOG("fillet blend seams joined: " << report.groups << " groups (" << report.rings << " rings) of "
+                                         << report.faces << " faces, off OCCT's by "
+                                         << report.deviation << " mm");
+}
+
+void makeFilletRollingBall(TopoShape& fillet, const std::vector<TopoDS_Face>& blends, double radius)
+{
     const RollingBallBlend::Report report
         = RollingBallBlend::correct(fillet.getShape(), blends, radius);
     if (report.outcome == RollingBallBlend::Outcome::Corrected) {
@@ -10846,13 +10958,26 @@ TopoShape& TopoShape::makeElementFillet(
                 << "), where OCCT's round leaves a tooth; its exact construction refused: " << reason
         );
     }
-    // FreeCAD-CH (ops#953): a contour ending where a face touches itself at a vertex of 5 faces or
-    // more crashes OCCT's fillet (an access violation): the exact construction alone, or an error
+    // FreeCAD-CH (ops#953, ops#1239): a contour ending where a face touches itself (at a vertex of
+    // 5 faces or more, or one of the end edge's own faces) crashes OCCT's fillet (an access
+    // violation): the exact construction alone, or an error
     std::string pinchedAt;
-    if (pinchedContourEnd(input.getShape(), makerContours(*mkFillet), &pinchedAt)) {
+    bool pinchedOwn = false;
+    if (pinchedContourEnd(input.getShape(), makerContours(*mkFillet), &pinchedAt, &pinchedOwn)) {
         std::string reason;
         if (constructOverKink(
                 *this, input, inputEdges, request, makerContours(*mkFillet), "The fillet", op, reason
+            )) {
+            return *this;
+        }
+        // ops#1239: where the edge's own face touches itself (a fuse's corner spot merged, E1),
+        // the round's contact on that face runs past it by the merge's gap: the wider scope, which
+        // builds only what OCCT fails (Onshape RB218, RB219 build it)
+        FilletFallback::Request wider = request;
+        wider.widerScope = true;
+        if (pinchedOwn
+            && constructOverKink(
+                *this, input, inputEdges, wider, makerContours(*mkFillet), "The fillet", op, reason
             )) {
             return *this;
         }
@@ -11351,10 +11476,37 @@ TopoShape& TopoShape::makeElementFillet(
         }
     }
     makeElementShape(*mkFillet, input, op);
-    if (radius1 == radius2 && !outcome->invalid) {
-        // The rolling ball first: it reads the maker's generated faces, which are those of the
-        // result as OCCT built it
-        makeFilletRollingBall(*this, *mkFillet, inputEdges, radius1);
+    {
+        // The selection's blend faces, and the rest of each contour's after them
+        std::vector<TopoDS_Shape> selected;
+        for (const auto& edge : inputEdges) {
+            selected.push_back(edge.getShape());
+        }
+        std::vector<TopoDS_Face> blends = filletBlendFaces(*mkFillet, selected);
+        const std::size_t ofSelection = blends.size();
+        std::vector<TopoDS_Shape> contours;
+        for (int i = 1; i <= mkFillet->NbContours(); ++i) {
+            for (int j = 1; j <= mkFillet->NbEdges(i); ++j) {
+                contours.push_back(mkFillet->Edge(i, j));
+            }
+        }
+        for (const auto& face : filletBlendFaces(*mkFillet, contours)) {
+            if (std::none_of(blends.begin(), blends.end(), [&](const TopoDS_Face& f) {
+                    return f.IsSame(face);
+                })) {
+                blends.push_back(face);
+            }
+        }
+        // Before the rolling ball, whose corrected faces the maker no longer knows
+        if (!outcome->invalid) {
+            joinFilletBlendSeams(*this, blends);
+        }
+        if (radius1 == radius2 && !outcome->invalid) {
+            // The rolling ball first: it reads the maker's generated faces, which are those of the
+            // result as OCCT built it (as the join left them)
+            blends.resize(ofSelection);
+            makeFilletRollingBall(*this, blends, radius1);
+        }
     }
     if (radius2 == radius1) {
         // FreeCAD-CH (Case Base #163): a stretch over a gap in the round's wall, exact
@@ -11376,6 +11528,56 @@ TopoShape& TopoShape::makeElementFillet(
     }
     return *this;
 }
+
+namespace
+{
+// FreeCAD-CH ops#1216, decision A (c875, 12-01; notes/chamfer-rim-freeform-1216.md): with WidthAt
+// Narrowest angle, an edge whose faces' angle varies and which the construction doesn't take keeps
+// OCCT's chamfer, the width on both faces all round (Onshape rolls one ball there: legs from w at
+// the narrowest station down), logged. False makes it fail like the other WidthAt values
+constexpr bool narrowestKeepsOcctChamfer = true;
+
+/// The FC_LOG of Narrowest angle's exception: the edge, OCCT's legs and the legs of Onshape's ball
+/// (w at the narrowest station, w tan(a_lo / 2) / tan(a_hi / 2) at the widest)
+void logNarrowestException(
+    const TopoShape& shape,
+    const std::vector<TopoShape>& edges,
+    const FilletFallback::AngleSpan& span,
+    double width,
+    const std::string& why
+)
+{
+    std::ostringstream edge;
+    if (span.edge >= 0 && span.edge < static_cast<int>(edges.size())) {
+        const TopoDS_Shape& picked = edges[span.edge].getShape();
+        edge << "picked edge " << span.edge + 1;
+        if (const int index = shape.findShape(picked); index > 0) {
+            edge << " (Edge" << index << ")";
+        }
+        try {
+            BRepAdaptor_Curve curve(TopoDS::Edge(picked));
+            const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            edge << " through (" << middle.X() << ", " << middle.Y() << ", " << middle.Z() << ")";
+        }
+        catch (const Standard_Failure&) {
+        }
+    }
+    if (span.measured) {
+        FC_LOG("chamfer, Narrowest angle, "
+               << why << ": " << edge.str() << ", the faces' angle "
+               << Base::toDegrees(span.lowest) << " to " << Base::toDegrees(span.highest)
+               << " deg; OCCT's legs " << width << " all round kept (Onshape's ball: legs " << width
+               << " at the narrowest station down to "
+               << width * std::tan(span.lowest / 2) / std::tan(span.highest / 2)
+               << " at the widest; ops#1216 decision A)");
+    }
+    else {
+        FC_LOG("chamfer, Narrowest angle, " << why << ": " << edge.str()
+                                            << ", the faces' angle not measured; OCCT's legs "
+                                            << width << " all round kept (ops#1216 decision A)");
+    }
+}
+}  // namespace
 
 TopoShape& TopoShape::makeElementChamfer(
     const TopoShape& shape,
@@ -11485,28 +11687,98 @@ TopoShape& TopoShape::makeElementChamfer(
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
-        if (chamferType == ChamferType::equalDistance && !setbacksDiffer) {
-            request.widthAt = width.at;
-            request.widthPoints = width.points;
+        bool freeFormRim = false;  // a picked edge is a rim on a free-form face, its angle varying
+        bool rimInPieces = false;  // one of the varying edges is a rim in pieces
+        // ops#1216 decision A: Narrowest angle along an edge whose faces' angle varies, where the
+        // width on both faces all round is about to be returned (OCCT's chamfer, or the dress-up's
+        // construction of it): kept and logged, or refused when narrowestKeepsOcctChamfer is false
+        bool narrowestPending = false;
+        FilletFallback::AngleSpan narrowestSpan;
+        const auto keepOcctNarrowest = [&]() {
+            if (!narrowestPending) {
+                return;
+            }
+            if (!narrowestKeepsOcctChamfer) {
+                FC_THROWM(
+                    Base::CADKernelError,
+                    "The chamfer's width at the narrowest angle is built only where every picked "
+                    "edge is a closed edge of its own (or one of edges that close a rim between "
+                    "the same two faces), between a plane and a cylinder or a cylinder and a cone "
+                    "or a free-form face"
+                );
+            }
+            logNarrowestException(
+                shape,
+                edges,
+                narrowestSpan,
+                radius1,
+                "not taken by the construction"
+            );
+        };
+        if (chamferType == ChamferType::equalDistance) {
             std::vector<TopoDS_Shape> plain;
             plain.reserve(inputEdges.size());
             for (const auto& edge : inputEdges) {
                 plain.push_back(edge.getShape());
             }
-            varying = FilletFallback::variesAlongLoneEdge(input.getShape(), plain, request);
-            if (!varying && width.at != FilletFallback::WidthAt::narrowest
-                && FilletFallback::anglesVary(input.getShape(), plain)) {
-                // Never a silent width on both faces all round for the other values (section 4
-                // point 10)
+            if (!setbacksDiffer) {
+                request.widthAt = width.at;
+                request.widthPoints = width.points;
+                varying = FilletFallback::variesAlongLoneEdge(
+                    input.getShape(),
+                    plain,
+                    request,
+                    &rimInPieces
+                );
+            }
+            // A rim on a free-form face whose angle varies is the construction's or fails, at
+            // every WidthAt: never OCCT's width all round (P2, no silent fallback; c879's ruling,
+            // ops#1216, relayed by the Mac coordinator). Not taken here (picked with an open edge
+            // or a chain, or refused by its analysis: review r4 R1): it fails now
+            freeFormRim = FilletFallback::freeFormRimVaries(input.getShape(), plain);
+            if (freeFormRim && !varying) {
                 FC_THROWM(
                     Base::CADKernelError,
-                    "The chamfer's width "
-                        << (width.at == FilletFallback::WidthAt::widest ? "at the widest angle"
-                                                                         : "at a reference point")
-                        << " is built only where every picked edge is a closed edge of its own, "
-                           "between a plane and a cylinder or a cylinder and a cone: choose "
-                           "Narrowest angle"
+                    "The chamfer along a hole's rim in a free-form face, whose faces' angle "
+                    "varies, is built only where every picked edge is a closed edge of its own "
+                    "that the construction takes: chamfer the rim on its own"
                 );
+            }
+            // A rim in pieces the same way (variesAlongLoneEdge reports it whether taken or not)
+            if (rimInPieces && !varying) {
+                FC_THROWM(
+                    Base::CADKernelError,
+                    "The chamfer along a rim in pieces, whose faces' angle varies, is built only "
+                    "where every picked edge or rim is closed on its own and the construction "
+                    "takes it: chamfer the rim on its own"
+                );
+            }
+            // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
+            // with no WidthAt (the skeptic's silent path 4). Never a silent width on both faces
+            // all round for the other values (section 4 point 10). Narrowest angle is decided
+            // where OCCT's width on both faces is returned (keepOcctNarrowest below), so the
+            // constructions taken before it (a rim over a round, a kink, a pinch) stand
+            const bool narrowest = width.at == FilletFallback::WidthAt::narrowest;
+            if (!varying
+                && (!narrowest || !narrowestKeepsOcctChamfer
+                    || FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG))
+                && FilletFallback::anglesVary(input.getShape(), plain, &narrowestSpan)) {
+                if (narrowest) {
+                    narrowestPending = true;
+                }
+                else {
+                    FC_THROWM(
+                        Base::CADKernelError,
+                        "The chamfer's width "
+                            << (width.at == FilletFallback::WidthAt::widest
+                                    ? "at the widest angle"
+                                    : "at a reference point")
+                            << " is built only where every picked edge is a closed edge of its "
+                               "own (or one of edges that close a rim between the same two "
+                               "faces), between a plane and a cylinder or a cylinder and a cone "
+                               "or a free-form face: choose Narrowest angle"
+                    );
+                }
             }
             if (varying) {
                 request.varyingAngle = true;
@@ -11533,15 +11805,24 @@ TopoShape& TopoShape::makeElementChamfer(
                     << reason
             );
         }
-        // FreeCAD-CH (ops#953): a contour ending at a pinched vertex, as the fillet's
+        // FreeCAD-CH (ops#953, ops#1239): a contour ending at a pinched vertex, as the fillet's
         std::string pinchedAt;
-        if (pinchedContourEnd(input.getShape(), makerContours(mkChamfer), &pinchedAt)) {
+        bool pinchedOwn = false;
+        if (pinchedContourEnd(input.getShape(), makerContours(mkChamfer), &pinchedAt, &pinchedOwn)) {
             if (setbacksDiffer && !uniform) {
                 continue;
             }
             std::string reason;
             if (constructOverKink(
                     *this, input, inputEdges, request, makerContours(mkChamfer), "The chamfer", op, reason
+                )) {
+                return *this;
+            }
+            FilletFallback::Request wider = request;
+            wider.widerScope = true;
+            if (pinchedOwn
+                && constructOverKink(
+                    *this, input, inputEdges, wider, makerContours(mkChamfer), "The chamfer", op, reason
                 )) {
                 return *this;
             }
@@ -11599,21 +11880,42 @@ TopoShape& TopoShape::makeElementChamfer(
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
                 return *this;
             }
-            if (width.at != FilletFallback::WidthAt::narrowest) {
+            // A rim on a free-form face (freeFormRim above) or a rim in pieces fails at every WidthAt
+            // where the construction refuses: OCCT's width all round there was never a varying
+            // edge's chamfer before ops#1216 PR 3, and P2 wants no silent fallback (the Mac
+            // coordinator's ruling, ops#673 7330738649; c879's)
+            if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
+                || freeFormRim || rimInPieces) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "
                     "its width "
                         << (width.at == FilletFallback::WidthAt::widest ? "at the widest angle"
-                                                                         : "at a reference point")
+                            : width.at == FilletFallback::WidthAt::narrowest
+                            ? "at the narrowest angle"
+                            : "at a reference point")
                         << ": " << (outcome->preferred ? "naming its result failed" : outcome->reason)
                 );
             }
             // The narrowest angle: OCCT's chamfer, the width on both faces all round, stands where
             // it builds, as before (a chamfer that builds today never starts failing)
-            FC_LOG("chamfer along an edge of varying angle: the construction refused ("
-                   << (outcome->preferred ? "naming its result failed" : outcome->reason)
-                   << "); OCCT's chamfer, the width on both faces, as before");
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                std::vector<TopoDS_Shape> plain;
+                for (const auto& edge : inputEdges) {
+                    plain.push_back(edge.getShape());
+                }
+                FilletFallback::AngleSpan span;
+                if (FilletFallback::anglesVary(input.getShape(), plain, &span)) {
+                    logNarrowestException(
+                        shape,
+                        edges,
+                        span,
+                        radius1,
+                        std::string("the construction refused: ")
+                            + (outcome->preferred ? "naming its result failed" : outcome->reason)
+                    );
+                }
+            }
             if (outcome->preferred) {
                 request.varyingAngle = false;
                 request.limitOnly = true;
@@ -11631,9 +11933,11 @@ TopoShape& TopoShape::makeElementChamfer(
                 && !outcome->cusp && !outcome->ring && outcome->wrongWay.empty();
             if (deferred && (outcome->constructed ? outcome->construction.newRule : !invalidOnly)
                 && finishConstruction(*this, *deferred, deferredInput, op)) {
+                keepOcctNarrowest();
                 return *this;
             }
             if (finishConstruction(*this, *outcome, input, op)) {
+                keepOcctNarrowest();
                 return *this;
             }
             if (setbacksDiffer) {
@@ -11673,6 +11977,7 @@ TopoShape& TopoShape::makeElementChamfer(
                 : uniform        ? "uniform-retry"
                                  : "plain"
         );
+        keepOcctNarrowest();
         return makeElementShape(mkChamfer, input, op);
     }
     return *this;  // not reached: the second pass has no setbacks that differ
@@ -15843,7 +16148,21 @@ TopoShape& TopoShape::makeElementBoolean(
         // on its new sub-shapes: the maker's history still names the same shapes
         healSliverCorners(mk->Shape(), fixedInputs);
     }
+    SpotFaces spots;
+    if (buildShell && strcmp(maker, Part::OpCodes::Fuse) == 0) {
+        // The corner triangles a fuse leaves where its inputs miss by a hair (ops#1223 E1): one
+        // vertex, as in Onshape. In place, on new sub-shapes, as above
+        const SpotFaceMode spotMode = spotFacesMode();
+        if (spotMode != SpotFaceMode::Off) {
+            spots = removeSpotFaces(mk->Shape(), fixedInputs, spotMode == SpotFaceMode::LogOnly);
+        }
+    }
     makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    if (!spots.corners.empty()) {
+        // An input's vertex a spot went into: a new one, the same point with the reach the
+        // merged edges need, takes its place; the input keeps its own. Same order, same names
+        setShape(withSpotCorners(getShape(), spots), false);
+    }
 
     if (buildShell) {
         makeElementShell(true, nullptr, elementMapPolicy);

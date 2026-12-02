@@ -28,6 +28,7 @@
 #include <BRep_GCurve.hxx>
 #include <BRep_TEdge.hxx>
 #include <BRep_TVertex.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Curve2d.hxx>
@@ -44,6 +45,7 @@
 #include <ChFi3d.hxx>
 #include <ElCLib.hxx>
 #include <ElSLib.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
 #include <Extrema_LocateExtPC.hxx>
 #include <Geom2d_Curve.hxx>
 #include <Geom2d_Line.hxx>
@@ -75,10 +77,12 @@
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Builder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Iterator.hxx>
+#include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
@@ -3372,6 +3376,697 @@ SliverHeal healSliverCorners(
     FC_LOG("sliver corners: " << heal.edges << " edges moved onto their faces, " << heal.vertices
                               << " vertices to their corners");
     return heal;
+}
+
+// ---------------------------------------------------------------------------------------------
+// removeSpotFaces(): the corner triangle a fuse leaves where its inputs miss by a hair (ops#1223 E1)
+
+namespace
+{
+
+std::string spotFacesEnvironment()
+{
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_REMOVE_SPOT_FACES") != 0 || !value) {
+        return {};
+    }
+    std::string text(value);
+    std::free(value);
+    return text;
+#else
+    const char* value = std::getenv("FREECAD_CH_REMOVE_SPOT_FACES");
+    return value ? std::string(value) : std::string();
+#endif
+}
+
+/// The sub-shape's own children, as its TShape holds them (relative, not cumulated)
+std::vector<TopoDS_Shape> childrenOf(const TopoDS_Shape& parent)
+{
+    std::vector<TopoDS_Shape> list;
+    for (TopoDS_Iterator it(parent, false, false); it.More(); it.Next()) {
+        list.push_back(it.Value());
+    }
+    return list;
+}
+
+/// What a spot face's removal changed, to put back
+class SpotRecord
+{
+public:
+    /// Gives the sub-shape's TShape these children, keeping the ones it had
+    void setChildren(const TopoDS_Shape& parent, const std::vector<TopoDS_Shape>& children)
+    {
+        const TopoDS_TShape* key = parent.TShape().get();
+        if (!lists.count(key)) {
+            lists.emplace(key, Kept {parent, childrenOf(parent)});
+            order.push_back(key);
+        }
+        replace(parent, children);
+    }
+
+    /// Grows a new vertex's tolerance to at least \a tolerance, keeping what it had
+    void growTolerance(const TopoDS_Vertex& vertex, double tolerance)
+    {
+        heal.keep(vertex);
+        Handle(BRep_TVertex) tvertex = Handle(BRep_TVertex)::DownCast(vertex.TShape());
+        if (tvertex->Tolerance() < tolerance) {
+            tvertex->Tolerance(tolerance);
+            tvertex->Modified(true);
+        }
+    }
+
+    void undo()
+    {
+        for (auto it = order.rbegin(); it != order.rend(); ++it) {
+            const Kept& kept = lists.at(*it);
+            replace(kept.parent, kept.children);
+        }
+        heal.undo();
+        lists.clear();
+        order.clear();
+        heal = HealRecord();
+    }
+
+    /// The curves, ranges and tolerances changed (endAt() writes here)
+    HealRecord heal;
+
+private:
+    struct Kept
+    {
+        TopoDS_Shape parent;
+        std::vector<TopoDS_Shape> children;
+    };
+
+    /// The TShape's list, through a bare occurrence: the builder places what it adds relative to
+    /// the occurrence it is given, and refuses a frozen one (both flags go back after)
+    static void replace(const TopoDS_Shape& parent, const std::vector<TopoDS_Shape>& children)
+    {
+        TopoDS_Shape bare = parent;
+        bare.Location(TopLoc_Location(), false);
+        bare.Orientation(TopAbs_FORWARD);
+        const bool wasFree = bare.Free();
+        const bool wasLocked = bare.Locked();
+        bare.Free(true);
+        bare.Locked(false);
+        TopoDS_Builder builder;
+        for (const auto& child : childrenOf(bare)) {
+            builder.Remove(bare, child);
+        }
+        for (const auto& child : children) {
+            builder.Add(bare, child);
+        }
+        bare.Free(wasFree);
+        bare.Locked(wasLocked);
+        bare.Modified(true);
+    }
+
+    std::unordered_map<const TopoDS_TShape*, Kept> lists;
+    std::vector<const TopoDS_TShape*> order;
+};
+
+double edgeLength(const TopoDS_Edge& edge)
+{
+    if (BRep_Tool::Degenerated(edge)) {
+        return 0.0;
+    }
+    BRepAdaptor_Curve curve(edge);
+    return GCPnts_AbscissaPoint::Length(curve);
+}
+
+/// Whether every vertex of the face lies within `reach` of the first and every edge is at most
+/// `reach` long: the cheap test every face of a fuse's result is put to
+bool isTiny(const TopoDS_Face& face, double reach)
+{
+    std::optional<gp_Pnt> first;
+    for (TopExp_Explorer it(face, TopAbs_VERTEX); it.More(); it.Next()) {
+        const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+        if (!first) {
+            first = point;
+        }
+        else if (first->Distance(point) > reach) {
+            return false;
+        }
+    }
+    if (!first) {
+        return false;
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        if (edgeLength(TopoDS::Edge(it.Current())) > reach) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A spot face to remove and every sub-shape its removal edits
+struct SpotPlan
+{
+    TopoDS_Face face;
+    TopoDS_Shell shell;
+    TopoDS_Vertex target;                      ///< kept, unmoved: the old vertex if there is one
+    std::vector<TopoDS_Vertex> merged;         ///< the two new vertices that go into it
+    std::vector<TopoDS_Edge> edges;            ///< the face's three edges, which go
+    std::vector<TopoDS_Wire> wires;            ///< the neighbours' wires that lose them
+    std::vector<TopoDS_Edge> redirected;       ///< the other edges at the merged vertices
+    std::vector<TopoDS_Face> touched;          ///< the faces whose boundary changes
+};
+
+}  // namespace
+
+SpotFaceMode spotFacesMode()
+{
+    const std::string mode = spotFacesEnvironment();
+    if (mode == "on" || mode == "1") {
+        return SpotFaceMode::Remove;
+    }
+    if (mode == "off" || mode == "0") {
+        return SpotFaceMode::Off;
+    }
+    if (mode == "log") {
+        return SpotFaceMode::LogOnly;
+    }
+    return App::GetApplication()
+               .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+               ->GetBool("RemoveSpotFaces", true)
+        ? SpotFaceMode::Remove
+        : SpotFaceMode::Off;
+}
+
+SpotFaces removeSpotFaces(
+    const TopoDS_Shape& result,
+    const std::vector<TopoShape>& inputs,
+    bool logOnly,
+    const std::function<bool(const TopoDS_Shape&)>& check
+)
+{
+    SpotFaces spots;
+    if (result.IsNull()) {
+        return spots;
+    }
+    const double reach = 4 * spotFaceSize;
+
+    // Faces small in every direction; most results have none, and are read no further
+    std::vector<TopoDS_Face> tiny;
+    {
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(result, TopAbs_FACE, faces);
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const TopoDS_Face& face = TopoDS::Face(faces(i));
+            if (isTiny(face, reach)) {
+                tiny.push_back(face);
+            }
+        }
+    }
+    if (tiny.empty()) {
+        return spots;
+    }
+
+    // An input's sub-shapes are the inputs' own (the makers are non-destructive): never edited,
+    // and an input's face is never removed. Nor is a sub-shape the result uses at two places
+    std::unordered_set<const TopoDS_TShape*> old;
+    for (const auto& input : inputs) {
+        for (TopAbs_ShapeEnum type :
+             {TopAbs_SHELL, TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX}) {
+            for (TopExp_Explorer it(input.getShape(), type); it.More(); it.Next()) {
+                old.insert(it.Current().TShape().get());
+            }
+        }
+    }
+    std::unordered_set<const TopoDS_TShape*> twice;
+    {
+        std::unordered_map<const TopoDS_TShape*, TopLoc_Location> placed;
+        for (TopAbs_ShapeEnum type :
+             {TopAbs_SHELL, TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX}) {
+            for (TopExp_Explorer it(result, type); it.More(); it.Next()) {
+                const TopoDS_Shape& shape = it.Current();
+                const auto found = placed.emplace(shape.TShape().get(), shape.Location());
+                if (!found.second && found.first->second != shape.Location()) {
+                    twice.insert(shape.TShape().get());
+                }
+            }
+        }
+    }
+    auto editable = [&](const TopoDS_Shape& shape) {
+        return !old.count(shape.TShape().get()) && !twice.count(shape.TShape().get());
+    };
+
+    // Vertices of more than one tiny face: a cluster of spots is kept whole
+    std::unordered_map<const TopoDS_TShape*, int> tinyAt;
+    for (const auto& face : tiny) {
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(face, TopAbs_VERTEX, vertices);
+        for (int i = 1; i <= vertices.Extent(); ++i) {
+            ++tinyAt[vertices(i).TShape().get()];
+        }
+    }
+
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    TopTools_IndexedDataMapOfShapeListOfShape edgesOf;
+    TopExp::MapShapesAndUniqueAncestors(result, TopAbs_VERTEX, TopAbs_EDGE, edgesOf);
+    TopTools_IndexedDataMapOfShapeListOfShape shellsOf;
+    TopExp::MapShapesAndUniqueAncestors(result, TopAbs_FACE, TopAbs_SHELL, shellsOf);
+
+    // Every condition, read before anything is edited; the reason a face stays, else the plan
+    auto plan = [&](const TopoDS_Face& face, SpotPlan& out) -> const char* {
+        if (!editable(face)) {
+            return "an input's face";
+        }
+        if (BRepAdaptor_Surface(face, false).GetType() != GeomAbs_Plane) {
+            return "not a plane";
+        }
+        int wireCount = 0;
+        for (TopExp_Explorer it(face, TopAbs_WIRE); it.More(); it.Next()) {
+            ++wireCount;
+        }
+        if (wireCount != 1) {
+            return "not one wire";
+        }
+        std::vector<TopoDS_Edge> edges;
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            edges.push_back(TopoDS::Edge(it.Current()));
+        }
+        if (edges.size() != 3) {
+            return "not three edges";
+        }
+        std::vector<TopoDS_Vertex> vertices;
+        auto addVertex = [&vertices](const TopoDS_Vertex& vertex) {
+            for (const auto& known : vertices) {
+                if (known.IsSame(vertex)) {
+                    return;
+                }
+            }
+            vertices.push_back(vertex);
+        };
+        std::vector<TopoDS_Face> neighbours;
+        for (const auto& edge : edges) {
+            if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) {
+                return "a degenerated or seam edge";
+            }
+            TopoDS_Vertex first, last;
+            TopExp::Vertices(edge, first, last);
+            if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
+                return "a closed edge";
+            }
+            addVertex(first);
+            addVertex(last);
+            const TopTools_ListOfShape& owners = facesOf.FindFromKey(edge);
+            if (owners.Extent() != 2) {
+                return "an edge not between two faces";
+            }
+            const TopoDS_Face other = TopoDS::Face(
+                owners.First().IsSame(face) ? owners.Last() : owners.First()
+            );
+            if (other.IsSame(face)) {
+                return "an edge on the face twice";
+            }
+            for (const auto& known : neighbours) {
+                if (known.IsSame(other)) {
+                    return "two edges on one neighbour";
+                }
+            }
+            neighbours.push_back(other);
+        }
+        if (vertices.size() != 3) {
+            return "not three vertices";
+        }
+        for (const auto& vertex : vertices) {
+            if (tinyAt[vertex.TShape().get()] > 1) {
+                return "beside another tiny face";
+            }
+        }
+
+        // The kept vertex: the one old vertex, else the corner across the longest edge
+        std::vector<TopoDS_Vertex> oldOnes;
+        for (const auto& vertex : vertices) {
+            if (old.count(vertex.TShape().get())) {
+                oldOnes.push_back(vertex);
+            }
+        }
+        if (oldOnes.size() > 1) {
+            return "two old vertices";
+        }
+        std::vector<double> lengths;
+        for (const auto& edge : edges) {
+            lengths.push_back(edgeLength(edge));
+        }
+        const double longest = *std::max_element(lengths.begin(), lengths.end());
+        TopoDS_Vertex target;
+        if (!oldOnes.empty()) {
+            target = oldOnes.front();
+            if (longest > spotFaceSize * std::numbers::sqrt2) {
+                return "too large";
+            }
+            for (std::size_t k = 0; k < edges.size(); ++k) {
+                TopoDS_Vertex first, last;
+                TopExp::Vertices(edges[k], first, last);
+                if ((first.IsSame(target) || last.IsSame(target)) && lengths[k] > spotFaceSize) {
+                    return "too large";
+                }
+            }
+        }
+        else {
+            if (longest > spotFaceSize) {
+                return "too large";
+            }
+            const auto at = std::max_element(lengths.begin(), lengths.end()) - lengths.begin();
+            TopoDS_Vertex first, last;
+            TopExp::Vertices(edges[at], first, last);
+            for (const auto& vertex : vertices) {
+                if (!vertex.IsSame(first) && !vertex.IsSame(last)) {
+                    target = vertex;
+                }
+            }
+        }
+        if (twice.count(target.TShape().get())) {
+            return "the kept vertex is used at two places";
+        }
+
+        // Its shell, the neighbours' wires and the edges that move onto the kept vertex: all new
+        if (!shellsOf.Contains(face) || shellsOf.FindFromKey(face).Extent() != 1) {
+            return "not in one shell";
+        }
+        const TopoDS_Shell shell = TopoDS::Shell(shellsOf.FindFromKey(face).First());
+        if (!editable(shell)) {
+            return "an input's shell";
+        }
+        std::vector<TopoDS_Wire> wires;
+        for (std::size_t k = 0; k < neighbours.size(); ++k) {
+            const TopoDS_Face& neighbour = neighbours[k];
+            if (!editable(neighbour) || !shellsOf.Contains(neighbour)
+                || shellsOf.FindFromKey(neighbour).Extent() != 1
+                || !shellsOf.FindFromKey(neighbour).First().IsSame(shell)) {
+                return "a neighbour that is an input's, or in another shell";
+            }
+            TopoDS_Wire holder;
+            for (TopExp_Explorer w(neighbour, TopAbs_WIRE); w.More() && holder.IsNull(); w.Next()) {
+                for (TopExp_Explorer e(w.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+                    if (e.Current().IsSame(edges[k])) {
+                        holder = TopoDS::Wire(w.Current());
+                        break;
+                    }
+                }
+            }
+            if (holder.IsNull() || !editable(holder)) {
+                return "a neighbour's wire that is an input's";
+            }
+            wires.push_back(holder);
+        }
+        std::vector<TopoDS_Vertex> merged;
+        for (const auto& vertex : vertices) {
+            if (!vertex.IsSame(target)) {
+                merged.push_back(vertex);
+            }
+        }
+        auto isSpotEdge = [&edges](const TopoDS_Shape& edge) {
+            return std::any_of(edges.begin(), edges.end(), [&edge](const TopoDS_Edge& own) {
+                return own.IsSame(edge);
+            });
+        };
+        std::vector<TopoDS_Edge> redirected;
+        for (const auto& vertex : merged) {
+            int others = 0;
+            for (const auto& shape : edgesOf.FindFromKey(vertex)) {
+                if (isSpotEdge(shape)) {
+                    continue;
+                }
+                const TopoDS_Edge edge = TopoDS::Edge(shape);
+                ++others;
+                if (!editable(edge) || BRep_Tool::Degenerated(edge) || !hasCurvesOnly(edge)) {
+                    return "an edge at a merged vertex that can't be edited";
+                }
+                TopoDS_Vertex first, last;
+                TopExp::Vertices(edge, first, last);
+                for (const auto& end : {first, last}) {
+                    if (end.IsSame(vertex)) {
+                        continue;
+                    }
+                    if (std::any_of(vertices.begin(), vertices.end(), [&end](const auto& v) {
+                            return v.IsSame(end);
+                        })) {
+                        return "an edge that would close on the kept vertex";
+                    }
+                }
+                if (std::none_of(redirected.begin(), redirected.end(), [&edge](const auto& e) {
+                        return e.IsSame(edge);
+                    })) {
+                    redirected.push_back(edge);
+                }
+            }
+            if (others == 0) {
+                return "a merged vertex with no other edge";
+            }
+        }
+
+        out.face = face;
+        out.shell = shell;
+        out.target = target;
+        out.merged = merged;
+        out.edges = edges;
+        out.wires = wires;
+        out.redirected = redirected;
+        out.touched = neighbours;
+        for (const auto& edge : redirected) {
+            for (const auto& owner : facesOf.FindFromKey(edge)) {
+                if (std::none_of(out.touched.begin(), out.touched.end(), [&owner](const auto& f) {
+                        return f.IsSame(owner);
+                    })) {
+                    out.touched.push_back(TopoDS::Face(owner));
+                }
+            }
+        }
+        return nullptr;
+    };
+
+    TopTools_IndexedMapOfShape allVertices;
+    TopExp::MapShapes(result, TopAbs_VERTEX, allVertices);
+
+    for (const auto& face : tiny) {
+        SpotPlan spot;
+        const char* why = nullptr;
+        try {
+            why = plan(face, spot);
+        }
+        catch (const Standard_Failure& e) {
+            FC_WARN("spot faces: " << e.GetMessageString() << "; the face stays");
+            ++spots.kept;
+            continue;
+        }
+        if (why) {
+            FC_LOG("spot faces: a tiny face stays: " << why);
+            ++spots.kept;
+            continue;
+        }
+        if (logOnly) {
+            FC_MSG("spot faces: would remove a spot face (log only)");
+            ++spots.kept;
+            continue;
+        }
+
+        SpotRecord record;
+        try {
+            // What the touched faces measure before: each may move by at most the spot's size
+            // along its boundary
+            std::vector<double> areas;
+            std::vector<double> perimeters;
+            for (const auto& touched : spot.touched) {
+                areas.push_back(MassProperties::area(touched));
+                double perimeter = 0.0;
+                for (TopExp_Explorer it(touched, TopAbs_EDGE); it.More(); it.Next()) {
+                    perimeter += edgeLength(TopoDS::Edge(it.Current()));
+                }
+                perimeters.push_back(perimeter);
+            }
+
+            // The reach each moved edge needs at the kept vertex, from its curve in space and on
+            // each face; a gap past the spot's size is not this spot's. An edge whose own curve
+            // passes through the kept vertex (a box's edge split at the spot) is lengthened to
+            // end there exactly, and needs none
+            const gp_Pnt kept = BRep_Tool::Pnt(spot.target);
+            std::vector<double> needed;
+            std::vector<CurveEnd> lengthened;
+            for (const auto& edge : spot.redirected) {
+                double need = 0.0;
+                for (const auto& child : childrenOf(edge)) {
+                    if (std::none_of(spot.merged.begin(), spot.merged.end(), [&child](auto& v) {
+                            return v.TShape() == child.TShape();
+                        })) {
+                        continue;
+                    }
+                    BRepAdaptor_Curve curve(edge);
+                    const bool atFirst = child.Orientation() == TopAbs_FORWARD;
+                    double at = atFirst ? curve.FirstParameter() : curve.LastParameter();
+                    const double gap = curve.Value(at).Distance(kept);
+                    if (gap > spotFaceSize * std::numbers::sqrt2 * 1.01) {
+                        throw Standard_Failure(
+                            "an edge ends farther from the kept vertex than the spot"
+                        );
+                    }
+                    CurveEnd end;
+                    end.edge = edge;
+                    end.atFirst = atFirst;
+                    double first = 0.0;
+                    double last = 0.0;
+                    end.curve = BRep_Tool::Curve(edge, end.location, first, last);
+                    gp_Pnt on;
+                    end.parameter = at;
+                    const gp_Pnt local = kept.Transformed(end.location.Transformation().Inverted());
+                    if (gap > Precision::Confusion() && !end.curve.IsNull()
+                        && projectOn(end.curve, local, end.parameter, on)
+                        && on.Distance(local) <= Precision::Confusion()
+                        && (atFirst ? end.parameter < at : end.parameter > at)) {
+                        lengthened.push_back(end);
+                        at = end.parameter;
+                    }
+                    else {
+                        need = std::max(need, gap);
+                    }
+                    for (const auto& owner : facesOf.FindFromKey(edge)) {
+                        BRepAdaptor_Curve onFace(edge, TopoDS::Face(owner));
+                        need = std::max(need, onFace.Value(at).Distance(kept));
+                    }
+                }
+                if (need > spotFaceSize * std::numbers::sqrt2 * 1.01) {
+                    throw Standard_Failure("an edge ends farther from the kept vertex than the spot");
+                }
+                needed.push_back(need);
+            }
+
+            // The kept vertex covers those ends; the edges keep their tolerance (a booleans'
+            // vertex holds its edges' ends within its own). Nothing else may lie in its reach,
+            // or the next boolean would merge it there
+            double reachTolerance = BRep_Tool::Tolerance(spot.target);
+            for (const double need : needed) {
+                reachTolerance = std::max(reachTolerance, need * 1.001 + 1e-9);
+            }
+            for (int i = 1; i <= allVertices.Extent(); ++i) {
+                const TopoDS_Vertex& other = TopoDS::Vertex(allVertices(i));
+                if (other.TShape() == spot.target.TShape()
+                    || std::any_of(spot.merged.begin(), spot.merged.end(), [&other](auto& v) {
+                           return v.TShape() == other.TShape();
+                       })) {
+                    continue;
+                }
+                if (BRep_Tool::Pnt(other).Distance(kept)
+                    <= reachTolerance + BRep_Tool::Tolerance(other)) {
+                    throw Standard_Failure("another vertex lies within the kept vertex's reach");
+                }
+            }
+            const bool oldTarget = old.count(spot.target.TShape().get()) > 0;
+            if (oldTarget && twice.count(spot.target.TShape().get())) {
+                throw Standard_Failure("the kept vertex is an input's, placed twice");
+            }
+
+            // The face out of its shell, its edges out of the neighbours' wires, the merged
+            // vertices replaced by the kept one in every other edge
+            auto without = [](const TopoDS_Shape& parent, const std::vector<TopoDS_Shape>& gone) {
+                std::vector<TopoDS_Shape> left;
+                for (const auto& child : childrenOf(parent)) {
+                    if (std::none_of(gone.begin(), gone.end(), [&child](const auto& g) {
+                            return g.TShape() == child.TShape();
+                        })) {
+                        left.push_back(child);
+                    }
+                }
+                return left;
+            };
+            record.setChildren(spot.shell, without(spot.shell, {spot.face}));
+            std::vector<TopoDS_Shape> spotEdges(spot.edges.begin(), spot.edges.end());
+            for (const auto& wire : spot.wires) {
+                record.setChildren(wire, without(wire, spotEdges));
+            }
+            for (std::size_t k = 0; k < spot.redirected.size(); ++k) {
+                const TopoDS_Edge& edge = spot.redirected[k];
+                std::vector<TopoDS_Shape> children;
+                for (const auto& child : childrenOf(edge)) {
+                    const bool merges = std::any_of(
+                        spot.merged.begin(),
+                        spot.merged.end(),
+                        [&child](const auto& v) { return v.TShape() == child.TShape(); }
+                    );
+                    if (!merges) {
+                        children.push_back(child);
+                        continue;
+                    }
+                    TopoDS_Shape replacement = spot.target;
+                    replacement.Location(edge.Location().Inverted() * spot.target.Location(), false);
+                    replacement.Orientation(child.Orientation());
+                    children.push_back(replacement);
+                }
+                record.setChildren(edge, children);
+            }
+            for (const auto& end : lengthened) {
+                if (!endAt(end, record.heal)) {
+                    throw Standard_Failure("an edge can't be lengthened to the kept vertex");
+                }
+            }
+
+            // The kept vertex's reach: a new vertex grows in place; an input's stays as it is,
+            // and a new one at the same point stands in for it (the touched faces are checked
+            // with it here, and the result gets it after naming: withSpotCorners())
+            BRep_Builder builder;
+            TopoDS_Compound touched;
+            builder.MakeCompound(touched);
+            for (const auto& face : spot.touched) {
+                builder.Add(touched, face);
+            }
+            TopoDS_Vertex standIn;
+            TopoDS_Shape checked = touched;
+            if (oldTarget) {
+                standIn = TopoDS::Vertex(spot.target.EmptyCopied());
+                Handle(BRep_TVertex)::DownCast(standIn.TShape())->Tolerance(reachTolerance);
+                BRepTools_ReShape reshape;
+                reshape.Replace(spot.target, standIn);
+                checked = reshape.Apply(touched);
+            }
+            else {
+                record.growTolerance(spot.target, reachTolerance);
+            }
+
+            // Kept only if the touched faces check and measure as before
+            bool keep = check ? check(checked) : KernelBudget::checkValid(checked);
+            std::size_t k = 0;
+            for (TopoDS_Iterator it(checked); keep && it.More(); it.Next(), ++k) {
+                const double moved = std::abs(MassProperties::area(it.Value()) - areas.at(k));
+                keep = moved <= spotFaceSize * perimeters.at(k);
+            }
+            if (!keep) {
+                record.undo();
+                spots.undone = true;
+                ++spots.kept;
+                FC_LOG("spot faces: the touched faces fail the check; the spot stays");
+                continue;
+            }
+            if (oldTarget) {
+                spots.corners.emplace_back(spot.target, standIn);
+            }
+            ++spots.removed;
+        }
+        catch (const Standard_Failure& e) {
+            record.undo();
+            spots.undone = true;
+            ++spots.kept;
+            FC_WARN("spot faces: " << e.GetMessageString() << "; the spot stays");
+        }
+    }
+    if (spots.removed) {
+        FC_LOG("spot faces: " << spots.removed << " removed, " << spots.kept << " kept");
+    }
+    return spots;
+}
+
+TopoDS_Shape withSpotCorners(const TopoDS_Shape& shape, const SpotFaces& spots)
+{
+    if (spots.corners.empty() || shape.IsNull()) {
+        return shape;
+    }
+    BRepTools_ReShape reshape;
+    for (const auto& [input, standIn] : spots.corners) {
+        reshape.Replace(input, standIn);
+    }
+    return reshape.Apply(shape);
 }
 
 }  // namespace Part
