@@ -80,6 +80,7 @@
 #include <array>
 #include <utility>
 #include <vector>
+#include <functional>
 #include <map>
 #include <memory>
 #include <regex>
@@ -2546,27 +2547,86 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
     }
     // the base's material comes back in each column: no other round may have taken any of it
     if (!runOns.empty() && !kept.empty()) {
+        const auto columnsKept = [&](const TopoDS_Shape& rounded) {
+            for (const auto& runOn : runOns) {
+                BRepAlgoAPI_Common before(base.getShape(), runOn[0]);
+                BRepAlgoAPI_Common after(rounded, runOn[0]);
+                if (!before.IsDone() || !after.IsDone()) {
+                    arcRunOnStop();
+                }
+                GProp_GProps beforeProps;
+                GProp_GProps afterProps;
+                BRepGProp::VolumeProperties(before.Shape(), beforeProps);
+                BRepGProp::VolumeProperties(after.Shape(), afterProps);
+                if (std::abs(beforeProps.Mass() - afterProps.Mass())
+                    > 1e-6 * beforeProps.Mass() + Precision::Confusion()) {
+                    arcRunOnStop();
+                }
+            }
+        };
         BRepFilletAPI_MakeFillet others(base.getShape());
         for (const auto& edge : kept) {
             others.Add(radius, TopoDS::Edge(edge.getShape()));
         }
         others.Build();
-        if (!others.IsDone() || others.Shape().IsNull()) {
-            arcRunOnStop();
+        if (others.IsDone() && !others.Shape().IsNull()) {
+            columnsKept(others.Shape());
         }
-        for (const auto& runOn : runOns) {
-            BRepAlgoAPI_Common before(base.getShape(), runOn[0]);
-            BRepAlgoAPI_Common after(others.Shape(), runOn[0]);
-            if (!before.IsDone() || !after.IsDone()) {
+        else {
+            // ops#1247 (FGF-FF1010 #118): OCCT can fail on the kept edges together where each
+            // group of them builds alone (both faces of a thin nub). A group is the OCCT contours
+            // that touch at a vertex, so every corner where two kept rounds meet is built within
+            // one; groups share no vertex. Each group's round must build and keep the columns,
+            // else it stops as before. The contours are OCCT's set-up, before a build
+            BRepFilletAPI_MakeFillet layout(base.getShape());
+            for (const auto& edge : kept) {
+                layout.Add(radius, TopoDS::Edge(edge.getShape()));
+            }
+            const int contours = layout.NbContours();
+            std::vector<int> group(contours + 1);
+            for (int c = 1; c <= contours; ++c) {
+                group[c] = c;
+            }
+            const std::function<int(int)> root = [&](int c) {
+                return group[c] == c ? c : group[c] = root(group[c]);
+            };
+            std::map<int, std::vector<int>> contourOfVertex;
+            TopTools_IndexedMapOfShape contourVertices;
+            for (int c = 1; c <= contours; ++c) {
+                for (int i = 1; i <= layout.NbEdges(c); ++i) {
+                    for (TopExp_Explorer xp(layout.Edge(c, i), TopAbs_VERTEX); xp.More(); xp.Next()) {
+                        const int v = contourVertices.Add(xp.Current());
+                        contourOfVertex[v].push_back(c);
+                    }
+                }
+            }
+            for (const auto& entry : contourOfVertex) {
+                for (const int c : entry.second) {
+                    group[root(c)] = root(entry.second.front());
+                }
+            }
+            std::map<int, std::vector<TopoDS_Edge>> groups;
+            for (const auto& edge : kept) {
+                const TopoDS_Edge& e = TopoDS::Edge(edge.getShape());
+                const int c = layout.Contour(e);
+                if (c < 1 || c > contours) {
+                    arcRunOnStop();
+                }
+                groups[root(c)].push_back(e);
+            }
+            if (groups.size() < 2) {
                 arcRunOnStop();
             }
-            GProp_GProps beforeProps;
-            GProp_GProps afterProps;
-            BRepGProp::VolumeProperties(before.Shape(), beforeProps);
-            BRepGProp::VolumeProperties(after.Shape(), afterProps);
-            if (std::abs(beforeProps.Mass() - afterProps.Mass())
-                > 1e-6 * beforeProps.Mass() + Precision::Confusion()) {
-                arcRunOnStop();
+            for (const auto& entry : groups) {
+                BRepFilletAPI_MakeFillet alone(base.getShape());
+                for (const auto& e : entry.second) {
+                    alone.Add(radius, e);
+                }
+                alone.Build();
+                if (!alone.IsDone() || alone.Shape().IsNull()) {
+                    arcRunOnStop();
+                }
+                columnsKept(alone.Shape());
             }
         }
     }

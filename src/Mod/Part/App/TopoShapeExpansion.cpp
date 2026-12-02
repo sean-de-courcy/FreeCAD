@@ -11350,6 +11350,186 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
+    // FreeCAD-CH (ops#1263): at a corner of two arcs' convex rounds, OCCT may join the two tori by
+    // a lens (a free-form face of two edges, from the rounds' foot on the face to r down the third
+    // edge), where Onshape's tori meet in a mitre (RB248, RB252). On OCCT's valid result the
+    // construction is asked on exact copies under its own time limit, with the arcs' tools run on
+    // past such corners (Request::cuspLens); its result stands only where valid and without the
+    // lens. Anything else leaves OCCT's result, with a warning that says why: never silent.
+    // ops#1283: the construction is asked with OCCT's contours, the edges a tangent chain added
+    // included (a flare's round running on along an unpicked stem line, notes/runout-arc-883.md):
+    // OCCT's layout is the right one here whatever the propagation (PartDesign cuts the torus
+    // run-on after, applyArcRunOns), and a cusp on an edge the chain added is seen too
+    if (!outcome->failed && !outcome->thin && !outcome->invalid && !outcome->constructed
+        && !retried && radius1 == radius2) {
+        std::vector<TopoDS_Shape> askEdges;
+        TopTools_IndexedMapOfShape asked;
+        for (const auto& edge : inputEdges) {
+            if (asked.Add(edge.getShape()) > static_cast<int>(askEdges.size())) {
+                askEdges.push_back(edge.getShape());
+            }
+        }
+        for (int i = 1; i <= mkFillet->NbContours(); ++i) {
+            for (int j = 1; j <= mkFillet->NbEdges(i); ++j) {
+                if (asked.Add(mkFillet->Edge(i, j)) > static_cast<int>(askEdges.size())) {
+                    askEdges.push_back(mkFillet->Edge(i, j));
+                }
+            }
+        }
+        // At least two selected arcs, before the corners are analysed (a Context per fillet)
+        const auto arcs = std::count_if(askEdges.begin(), askEdges.end(), [](const TopoDS_Shape& e) {
+            return BRepAdaptor_Curve(TopoDS::Edge(e)).GetType() == GeomAbs_Circle;
+        });
+        std::vector<FilletFallback::MitreCorner> cusps;
+        int lenses = 0;
+        try {
+            const bool corners = arcs >= 2
+                && FilletFallback::cuspCorners(input.getShape(), askEdges, request, &cusps);
+            lenses = corners ? FilletFallback::cuspLens(mkFillet->Shape(), cusps, radius1) : 0;
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("fillet cusp: not measured: " << e.GetMessageString());
+            lenses = 0;
+        }
+        catch (const Base::Exception& e) {
+            FC_LOG("fillet cusp: not measured: " << e.what());
+            lenses = 0;
+        }
+        if (lenses > 0) {
+            // The construction replaces OCCT's result for the whole selection: it stands only with
+            // OCCT's faces less the lenses, so that no other face of the selection changes layout
+            auto faceCount = [](const TopoDS_Shape& shape) {
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(shape, TopAbs_FACE, faces);
+                return faces.Extent();
+            };
+            const int expectedFaces = faceCount(mkFillet->Shape()) - lenses;
+            // ops#1283 (skeptic F2): the count alone would pass a plane step face where OCCT has a
+            // line's cylinder. By kind: planes, cylinders, cones, spheres, rounds of revolution
+            // (a torus, or a spindle's surface of revolution), and the rest (OCCT's lenses)
+            auto faceKinds = [](const TopoDS_Shape& shape) {
+                std::array<int, 6> kinds {};
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(shape, TopAbs_FACE, faces);
+                for (int i = 1; i <= faces.Extent(); ++i) {
+                    switch (BRepAdaptor_Surface(TopoDS::Face(faces(i)), false).GetType()) {
+                        case GeomAbs_Plane:
+                            ++kinds[0];
+                            break;
+                        case GeomAbs_Cylinder:
+                            ++kinds[1];
+                            break;
+                        case GeomAbs_Cone:
+                            ++kinds[2];
+                            break;
+                        case GeomAbs_Sphere:
+                            ++kinds[3];
+                            break;
+                        case GeomAbs_Torus:
+                        case GeomAbs_SurfaceOfRevolution:
+                            ++kinds[4];
+                            break;
+                        default:
+                            ++kinds[5];
+                            break;
+                    }
+                }
+                return kinds;
+            };
+            auto expectedKinds = faceKinds(mkFillet->Shape());
+            expectedKinds[5] -= lenses;
+            // Review r1: the construction is asked of edges the user did not pick (a chain's), so its
+            // body must also be OCCT's away from the corners: the volumes differ by the lenses alone
+            // (3e-5 to 5e-5 each at r 0.4, ops#1263), held to a hundredth of r^3 per lens
+            auto volume = [](const TopoDS_Shape& shape) {
+                GProp_GProps props;
+                BRepGProp::VolumeProperties(shape, props);
+                return props.Mass();
+            };
+            const double occtVolume = volume(mkFillet->Shape());
+            const double volumeAllowance = 1e-2 * lenses * radius1 * radius1 * radius1;
+            const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
+            TopTools_IndexedMapOfShape inputEdgeMap;
+            TopTools_IndexedMapOfShape copyEdgeMap;
+            TopExp::MapShapes(input.getShape(), TopAbs_EDGE, inputEdgeMap);
+            TopExp::MapShapes(baseCopy, TopAbs_EDGE, copyEdgeMap);
+            std::vector<TopoDS_Shape> edgeCopies;
+            for (const auto& edge : askEdges) {
+                const int index = inputEdgeMap.FindIndex(edge);
+                if (index > 0 && index <= copyEdgeMap.Extent()) {
+                    edgeCopies.push_back(copyEdgeMap(index));
+                }
+            }
+            auto ask = std::make_shared<DressUpOutcome>();
+            FilletFallback::Request cuspRequest = request;
+            cuspRequest.cuspLens = true;
+            const double seconds = KernelBudget::optionalLimit();
+            const bool copied = edgeCopies.size() == askEdges.size();
+            const bool ran = copied
+                && KernelBudget::runOptional(
+                    "The fillet's exact corners between arcs",
+                    [ask, baseCopy, edgeCopies, cuspRequest](const Message_ProgressRange& /*range*/) {
+                        ask->constructed = FilletFallback::construct(
+                            baseCopy,
+                            edgeCopies,
+                            cuspRequest,
+                            ask->construction,
+                            &ask->reason
+                        );
+                    },
+                    seconds
+                );
+            std::string why;
+            if (!copied) {
+                why = "an edge of OCCT's contours has no copy in the base's copy";
+            }
+            else if (!ran) {
+                why = "it was not built within its time (" + std::to_string(seconds)
+                    + " s of CPU, Part preference GeometryOptionalLimit, or what is left of the "
+                      "feature's)";
+            }
+            else if (!ask->constructed) {
+                why = "it refused: " + (ask->reason.empty() ? std::string("no reason given") : ask->reason);
+            }
+            else if (!BRepCheck_Analyzer(ask->construction.shape).IsValid()) {
+                why = "its result is not valid";
+            }
+            else if (FilletFallback::cuspLens(ask->construction.shape, cusps, radius1)) {
+                why = "its result has the lens too";
+            }
+            else if (!FilletFallback::cuspMitres(ask->construction.shape, cusps, radius1)) {
+                why = "its result has no mitre edge between the two rounds at every corner";
+            }
+            else if (faceCount(ask->construction.shape) != expectedFaces) {
+                why = "its result has " + std::to_string(faceCount(ask->construction.shape))
+                    + " faces, not OCCT's less the lenses (" + std::to_string(expectedFaces) + ")";
+            }
+            else if (faceKinds(ask->construction.shape) != expectedKinds) {
+                why = "its faces are not OCCT's by kind, less the lenses (planes, cylinders, "
+                      "cones, spheres, rounds of revolution)";
+            }
+            else if (std::abs(volume(ask->construction.shape) - occtVolume) > volumeAllowance) {
+                why = "its volume differs from OCCT's by "
+                    + std::to_string(volume(ask->construction.shape) - occtVolume)
+                    + ", more than the lenses can (" + std::to_string(volumeAllowance) + ")";
+            }
+            else {
+                // Named against the copy of the base, which carries the input's element map
+                TopoShape inputCopy(input);
+                inputCopy.setShape(baseCopy, false);
+                if (finishConstruction(*this, *ask, inputCopy, op)) {
+                    FilletFallback::Recorder::markCusp();
+                    return *this;
+                }
+                why = "naming its result failed";
+            }
+            const gp_Pnt& at = cusps.front().at;
+            FC_WARN("Fillet: OCCT's rounds meet in a lens, not in a mitre, at a corner between two "
+                    "arcs (" << cusps.size() << " such corner(s), the first at (" << at.X() << ", "
+                    << at.Y() << ", " << at.Z() << ")); the exact construction did not replace it: "
+                    << why);
+        }
+    }
     makeElementShape(*mkFillet, input, op);
     if (radius1 == radius2 && !outcome->invalid) {
         // The rolling ball first: it reads the maker's generated faces, which are those of the
