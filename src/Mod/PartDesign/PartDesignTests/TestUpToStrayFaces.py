@@ -88,10 +88,10 @@ class TestUpToStrayFaces(unittest.TestCase):
         """The tool from primitives: the disk's cylinder up to the chamber's axis, plus its part
         inside the chamber beyond it."""
         along_y = V(0, 1, 0)
-        near = Part.makeCylinder(r, R, V(0, Y0, 0), along_y)
-        far = Part.makeCylinder(r, R, V(0, Y0 + R, 0), along_y)
+        short = Part.makeCylinder(r, R, V(0, Y0, 0), along_y)
+        beyond = Part.makeCylinder(r, R, V(0, Y0 + R, 0), along_y)
         chamber = Part.makeCylinder(R, 2 * R, V(-R, Y0 + R, 0), V(1, 0, 0))
-        return near.fuse(far.common(chamber)).removeSplitter()
+        return short.fuse(beyond.common(chamber)).removeSplitter()
 
     def checkTee(self, r):
         before, pocket = self.tee(r)
