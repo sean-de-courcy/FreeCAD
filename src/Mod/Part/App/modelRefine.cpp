@@ -1140,6 +1140,12 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     return wire;
 }
 
+namespace
+{
+void reprojectOnFace(const TopoDS_Face& face);  // below
+bool raiseToGaps(const TopoDS_Face& face);      // below
+}  // namespace
+
 TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 {
     static TopoDS_Face dummy;
@@ -1204,7 +1210,26 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        return withinOnePeriod(fixFace(faceMaker.Face()));
+        // The face fix's curves on the new face can lie off approximated edges by more than their
+        // tolerance (BACKUP - FM Otw Plug #19's pair joined on its seam, ops#1223: 1.4e-4 at
+        // 1.9e-5, a face BRepAlgoAPI_Check flags). They are projected again and the tolerances
+        // raised to the exact gap; a face that needs one past growthAllowed() is refused
+        TopoDS_Compound group;
+        BRep_Builder builder;
+        builder.MakeCompound(group);
+        for (const auto& f : faces) {
+            builder.Add(group, f);
+        }
+        const Tolerances before(group);
+        TopoDS_Face face = withinOnePeriod(fixFace(faceMaker.Face()));
+        if (!face.IsNull()) {
+            reprojectOnFace(face);
+            if (raiseToGaps(face) && before.grew()) {
+                before.putBack();
+                return dummy;
+            }
+        }
+        return face;
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1504,36 +1529,40 @@ void reprojectOnFace(const TopoDS_Face& face)
 // The edge's tolerance (its vertices' at least as much) raised to its gap on the face by the exact
 // check, a hair over it so a check that reads the same maximum again passes. Tolerances only grow
 // (UpdateTolerance); an unreadable gap, or one past 1, is left as it is
-void raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
+bool raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
 {
     const double measured = exactCurveOnSurfaceGap(edge, face);
     const double gap = measured * (1.0 + 1e-3);
     if (measured < 0.0 || gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
-        return;
+        return false;
     }
     BRep_Builder builder;
     builder.UpdateEdge(edge, gap);
     for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
         builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
     }
+    return true;
 }
 
 // Each edge of the face whose curve on the face lies off its 3D curve by more than its tolerance
 // gets that gap as its tolerance (its vertices at least as much), by the exact check (review
 // pr620-r1 T1: boundarySlack()'s nine samples read a tenth of the gap, and the face failed
 // BRepAlgoAPI_Check). Tolerances only grow; an unreadable gap is left for coversGroup() to refuse
-void raiseToGaps(const TopoDS_Face& face)
+// True when one was raised
+bool raiseToGaps(const TopoDS_Face& face)
 {
+    bool raised = false;
     if (BRep_Tool::Surface(face).IsNull()) {
-        return;
+        return raised;
     }
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
         if (BRep_Tool::Degenerated(edge)) {
             continue;
         }
-        raiseToGap(edge, face);
+        raised = raiseToGap(edge, face) || raised;
     }
+    return raised;
 }
 
 // The merged face covers the group: the same area, within 1e-7 of it plus the slack of the
@@ -1577,13 +1606,30 @@ bool coversGroupBy(const FaceVectorType& faces, const TopoDS_Face& face, double 
 // adaptive integration (readoutFaceArea()). On a torus bounded by approximated edges the default is
 // off by more than the slack: BACKUP - FM Otw Plug #19 (ops#1223), a round cut through by a pocket
 // in two faces meeting on the seam, merged to a face 4e-7 of the area short by the default and
-// 2e-10 off adaptively. Only refused faces pay for the adaptive reading
+// 2e-10 off adaptively. Only refused faces pay for the adaptive reading. A face accepted only by it
+// must also have every edge on it within the edge's tolerance by the exact check (the Boolean
+// checker's measure): the default's refusal also caught faces whose curves lie off their edges, and
+// two equal tori 8 apart, fused, merged into faces BRepAlgoAPI_Check flags (cycle on cbab11238b,
+// RefineConeTorusSphereTest.testEqualToriWithOtherCentresStayApart)
 bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*areaOf)(const TopoDS_Shape&))
 {
     if (coversGroupBy(faces, face, areaOf)) {
         return true;
     }
-    return areaOf == &faceArea && coversGroupBy(faces, face, readoutFaceArea);
+    if (areaOf != &faceArea || !coversGroupBy(faces, face, readoutFaceArea)) {
+        return false;
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const double gap = exactCurveOnSurfaceGap(edge, face);
+        if (gap < 0.0 || gap > BRep_Tool::Tolerance(edge)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The face's oriented normal at (u, v), or a null vector where the surface is singular
@@ -1955,7 +2001,9 @@ TopoDS_Face buildRevolvedFaceOn(
         // from and on the order of the group's forward and reversed pieces (ops#1051: a fillet's
         // torus in two pieces came out invalid with negative area as built, valid reversed;
         // ops#1122, NS88 Labyrinth #18: a round along one wall in two Forward faces on one torus)
+        bool raised = false;  // the last attempt's raiseToGaps() raised a tolerance
         auto attempt = [&](bool reverse, bool useJoined) -> TopoDS_Face {
+            raised = false;
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
             };
@@ -1992,14 +2040,16 @@ TopoDS_Face buildRevolvedFaceOn(
                 }
             }
             TopoDS_Face built = fixFace(maker.Face());
-            if (!built.IsNull() && !surface.IsNull()) {
-                // on a surface of its own (reframedSphereFace()) every pcurve is a new projection,
-                // off its circle by more than the edge's tolerance (1.5e-6 against 1e-7 on a
-                // fillet corner's octant): each edge's tolerance is raised to its measured gap, so
-                // coversGroup() reads the true slack; the caller refuses growth past growthAllowed().
-                // The curves are projected again first (review pr620-r1 T1)
+            if (!built.IsNull()) {
+                // every pcurve is the face fix's new projection, off its edge by more than the
+                // edge's tolerance: on a surface of its own (reframedSphereFace()) 1.5e-6 against
+                // 1e-7 on a fillet corner's octant (review pr620-r1 T1); on the group's own
+                // cylinder, an approximated edge 1.4e-4 off at 1.9e-5 (BACKUP - FM Otw Plug #19's
+                // pair joined on its seam, ops#1223). The curves are projected again, then each
+                // edge's tolerance is raised to its measured gap, so coversGroup() reads the true
+                // slack; the caller refuses growth past growthAllowed()
                 reprojectOnFace(built);
-                raiseToGaps(built);
+                raised = raiseToGaps(built);
             }
             if (built.IsNull() || !withinPeriods(built, kind)
                 || !BRepCheck_Analyzer(built).IsValid() || !coversGroup(faces, built)) {
@@ -2033,7 +2083,7 @@ TopoDS_Face buildRevolvedFaceOn(
                 if (face.IsNull() || !sameCentre(faces, face)) {
                     continue;
                 }
-                if ((reverse || cap || useJoined) && before.grew()) {
+                if ((reverse || cap || useJoined || raised) && before.grew()) {
                     continue;
                 }
                 switch (sideOnGroup(faces, face)) {
