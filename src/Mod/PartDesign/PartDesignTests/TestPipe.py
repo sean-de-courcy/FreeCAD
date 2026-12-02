@@ -6409,3 +6409,341 @@ class TestPipeSeveralFaces(unittest.TestCase):
         pipe = self.pipe(self.floors, thin=True)
         self.assertFalse(pipe.isValid())
         self.assertIn("thin profile takes one face", pipe.getStatusString())
+
+
+# Onshape's arc face beside a kink is a B-spline fit, not the torus (RB236-RB240): its volume falls
+# short of the exact sweep by at most this share of the arc's torus volume times (sweep angle / 90
+# degrees) to this power (measured 4.1e-5 to 5.0e-5 over four rows; Ward, 12-02, "Keep exact": the
+# fork builds the torus, and the gap is a named difference)
+KINK_SPLINE_SHORTFALL = 6e-5
+KINK_SPLINE_POWER = 4
+# What the mitre's walked seams may miss the exact sweep by (sk1098: 2e-6 between routes)
+KINK_JOIN_TOLERANCE = 5e-6
+
+ARC_R20 = Part.Arc(
+    V(0, 0, 0), V(20 - 20 * math.cos(math.pi / 4), 0, 20 * math.sin(math.pi / 4)), V(20, 0, 20)
+)
+
+
+def _endOf(wire):
+    edge = wire.OrderedEdges[-1]
+    forward = edge.Orientation == "Forward"
+    tangent = edge.tangentAt(edge.LastParameter if forward else edge.FirstParameter)
+    return wire.OrderedVertexes[-1].Point, tangent if forward else tangent * -1
+
+
+def _startOf(wire):
+    edge = wire.OrderedEdges[0]
+    forward = edge.Orientation == "Forward"
+    tangent = edge.tangentAt(edge.FirstParameter if forward else edge.LastParameter)
+    return wire.OrderedVertexes[0].Point, tangent if forward else tangent * -1
+
+
+def mitreReference(legs, profile, margin=1.0):
+    """Onshape's "Right corner" at kinks (`notes/pipe-kink-corner-1098.md` 1), built another way than
+    the Pipe builds it: each leg (a wire) swept alone, from the section where the one before ends
+    turned by the minimal rotation at the kink; each extended past its kinks by its end section's
+    face extruded along the tangent; the extended legs trim each other (the largest piece of each
+    side, plus their common part)."""
+    section = profile
+    extended = []
+    previous = None
+    for index, leg in enumerate(legs):
+        shell = Part.BRepOffsetAPI.MakePipeShell(leg)
+        shell.setTransitionMode(1)
+        if index == 0:
+            shell.add(section, False, False)
+        else:
+            shell.add(section, leg.OrderedVertexes[0], False, False)
+        shell.build()
+        shell.makeSolid()
+        solid = shell.shape()
+        end = Part.Wire(shell.lastShape().Edges)
+        parts = []
+        if previous:
+            parts.append(Part.Face(section).extrude(previous[0] * -previous[1]))
+        if index + 1 < len(legs):
+            at, before = _endOf(leg)
+            after = _startOf(legs[index + 1])[1]
+            axis = before.cross(after)
+            turn = math.atan2(axis.Length, before.dot(after))
+            axis.normalize()
+            far = max(
+                ((p - at) - axis * (p - at).dot(axis)).Length
+                for e in end.Edges
+                for p in e.discretize(64)
+            )
+            length = far * math.tan(turn / 2) + margin
+            parts.append(Part.Face(end).extrude(before * length))
+            section = end.copy()
+            section.rotate(at, axis, math.degrees(turn))
+            previous = (after, length)
+        extended.append(solid.fuse(parts).removeSplitter() if parts else solid)
+    joined = extended[0]
+    for other in extended[1:]:
+        mine = max(joined.cut(other).Solids, key=lambda s: s.Volume)
+        theirs = max(other.cut(joined).Solids, key=lambda s: s.Volume)
+        joined = mine.fuse([theirs] + joined.common(other).Solids).Solids[0]
+    return joined
+
+
+def kinkDirection(kind, degrees):
+    """A unit vector turned `degrees` from +X (ARC_R20's end tangent): "in" in the arc's plane
+    toward its centre, "out" away from it, "across" out of its plane."""
+    a = math.radians(degrees)
+    if kind == "in":
+        return V(math.cos(a), 0, -math.sin(a))
+    if kind == "out":
+        return V(math.cos(a), 0, math.sin(a))
+    return V(math.cos(a), math.sin(a), 0)
+
+
+class TestPipeKinkCorner(unittest.TestCase):
+    """ops#1098: "Right corner" at a kink beside a curved leg is Onshape's mitre (RB141, RB236-RB240):
+    each leg swept alone, extended straight past the kink, the two trimmed by each other. OCCT's
+    corner there was invalid, or valid and wrong (an arc, then a line turned toward its centre).
+    Kinks between lines keep OCCT's corner. A circle of radius 2 at the origin unless stated; the
+    spines are wires through a SubShapeBinder."""
+
+    def setUp(self):
+        self.doc = models.newDocument("PartDesignTestPipeKinkCorner")
+        self.doc.HistoryAlgorithm = "V2"
+        self.body = models.body(self.doc)
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def renew(self):
+        self.tearDown()
+        self.setUp()
+
+    def pipe(self, edges, radius=2, centre=0.0, **properties):
+        feature = self.doc.addObject("Part::Feature", "Wire")
+        feature.Shape = Part.Wire([e if isinstance(e, Part.Edge) else e.toShape() for e in edges])
+        path = self.body.newObject("PartDesign::SubShapeBinder", "Binder")
+        path.Support = [(feature, ())]
+        path.MakeFace = False
+        profile = models.sketch(self.doc, "Profile", models.circle(centre, 0, radius), self.body)
+        pipe = self.body.newObject("PartDesign::AdditivePipe", "Pipe")
+        pipe.Profile = profile
+        pipe.Spine = (path, [])
+        pipe.Transition = "Right corner"
+        for name, value in properties.items():
+            setattr(pipe, name, value)
+        self.doc.recompute()
+        return pipe
+
+    def assertValidSolid(self, pipe):
+        self.assertTrue(pipe.isValid(), pipe.getStatusString())
+        self.assertEqual(len(pipe.Shape.Solids), 1)
+        self.assertTrue(pipe.Shape.isValid())
+
+    def assertRefuses(self, pipe, phrase):
+        self.assertFalse(pipe.isValid())
+        status = pipe.getStatusString()
+        self.assertIn("'Right corner' can't join the sweep", status)
+        self.assertIn(phrase, status)
+
+    def assertReference(self, pipe, legs, radius=2, centre=0.0):
+        """The same solid as mitreReference's, to a few times the join's tolerance, both ways."""
+        profile = Part.Wire(Part.makeCircle(radius, V(centre, 0, 0), V(0, 0, 1)))
+        reference = mitreReference([Part.Wire(leg) for leg in legs], profile)
+        delta = 4 * KINK_JOIN_TOLERANCE * reference.Volume
+        self.assertAlmostEqual(pipe.Shape.Volume, reference.Volume, delta=delta)
+        self.assertAlmostEqual(pipe.Shape.common(reference, 1e-6).Volume, reference.Volume, delta=delta)
+
+    def assertOnshape(self, volume, exact, onshape, torus, degrees):
+        """`volume` is the exact sweep's (Onshape's own exact build of it, EXACT) within the join's
+        tolerance, and above Onshape's B-spline sweep by no more than the named bound."""
+        self.assertAlmostEqual(volume, exact, delta=KINK_JOIN_TOLERANCE * exact)
+        bound = KINK_SPLINE_SHORTFALL * (degrees / 90) ** KINK_SPLINE_POWER * torus
+        self.assertGreaterEqual(volume - onshape, 0)
+        self.assertLessEqual(volume - onshape, bound)
+
+    def testArcThenLineAcrossIsOnshapes(self):
+        """RB236: arc A (R 20, 90 degrees), then a line of 20 along (0, -0.5, 0.866). OCCT's
+        corner was an invalid solid; now the exact sweep (EXACT 646.237689), 0.0198 above Onshape's
+        B-spline build (646.217839), and the reference's solid."""
+        line = Part.LineSegment(V(20, 0, 20), V(20, -10, 37.320508075688775))
+        pipe = self.pipe([ARC_R20, line])
+        self.assertValidSolid(pipe)
+        self.assertOnshape(pipe.Shape.Volume, 646.237689285, 646.217839359, 394.784176044, 90)
+        self.assertReference(pipe, [[ARC_R20.toShape()], [line.toShape()]])
+
+    def testArcsOfOtherSizesAgainstOnshape(self):
+        """RB238 (R 5 through 180 degrees), RB239 (R 10 through 90) and RB240 (R 10 through 135),
+        each then a 90 degree kink and a line of 20: the exact sweep, above Onshape's B-spline
+        build by at most the named bound, which grows with the arc's angle."""
+        s3 = math.sqrt(3) / 2
+        c45, c225 = math.cos(math.pi / 4), math.cos(3 * math.pi / 8)
+        rows = (
+            (
+                Part.Arc(V(0, 0, 0), V(5, 0, 5), V(10, 0, 0)),
+                V(s3, -0.5, 0),
+                180,
+                449.135922675,
+                449.135922675 - 0.149621752,
+            ),
+            (
+                Part.Arc(V(0, 0, 0), V(10 - 10 * c45, 0, 10 * c45), V(10, 0, 10)),
+                V(0, -0.5, s3),
+                90,
+                448.954864605,
+                448.946759436,
+            ),
+            (
+                Part.Arc(V(0, 0, 0), V(10 - 10 * c225, 0, 10 * math.sin(3 * math.pi / 8)), V(10 + 10 * c45, 0, 10 * c45)),
+                V(0.612372, -0.5, 0.612372),
+                135,
+                547.650894507,
+                547.578045072,
+            ),
+        )
+        for arc, direction, degrees, exact, onshape in rows:
+            with self.subTest(degrees=degrees):
+                self.renew()
+                end = arc.toShape().Vertexes[-1].Point
+                line = Part.LineSegment(end, end + direction.normalize() * 20)
+                pipe = self.pipe([arc, line])
+                self.assertValidSolid(pipe)
+                torus = math.pi * 4 * arc.toShape().Length
+                self.assertOnshape(pipe.Shape.Volume, exact, onshape, torus, degrees)
+
+    def testArcThenLineTowardTheCentre(self):
+        """An arc, then a line of 10 in its plane turned toward its centre: OCCT built a valid solid
+        with material missing (482.046 at 90 degrees, below the plain union of the legs, 509.608).
+        Now the mitre: 520.27482 at 90 degrees, and the reference's solid at 45 and 90."""
+        for degrees in (45, 90):
+            with self.subTest(degrees=degrees):
+                self.renew()
+                line = Part.LineSegment(V(20, 0, 20), V(20, 0, 20) + kinkDirection("in", degrees) * 10)
+                pipe = self.pipe([ARC_R20, line])
+                self.assertValidSolid(pipe)
+                self.assertReference(pipe, [[ARC_R20.toShape()], [line.toShape()]])
+                if degrees == 90:
+                    self.assertAlmostEqual(pipe.Shape.Volume, 520.27482, delta=1e-3)
+
+    def testKinksAtAndAboveTheFloor(self):
+        """In, out and across at 5 and 10 degrees: the mitre, the reference's solid, near the legs'
+        own volume (the corner adds little): 520.448 to 1e-3. Before, across 10 built 3e-5 under,
+        and "out" 5 stopped."""
+        for kind in ("in", "out", "across"):
+            for degrees in (5, 10):
+                with self.subTest(kind=kind, degrees=degrees):
+                    self.renew()
+                    end = V(20, 0, 20) + kinkDirection(kind, degrees) * 10
+                    line = Part.LineSegment(V(20, 0, 20), end)
+                    pipe = self.pipe([ARC_R20, line])
+                    self.assertValidSolid(pipe)
+                    self.assertAlmostEqual(pipe.Shape.Volume, 520.448, delta=1e-3)
+                    self.assertReference(pipe, [[ARC_R20.toShape()], [line.toShape()]])
+
+    def testUnderTheFloorNeverLosesALeg(self):
+        """Under 5 degrees the mitre's booleans lose a leg ("out" 2 and 3: 407.7); OCCT's corner
+        is kept there: a valid solid of the legs' volume, or today's stop, never a lost leg."""
+        for kind in ("in", "out", "across"):
+            for degrees in (2, 3):
+                with self.subTest(kind=kind, degrees=degrees):
+                    self.renew()
+                    end = V(20, 0, 20) + kinkDirection(kind, degrees) * 10
+                    pipe = self.pipe([ARC_R20, Part.LineSegment(V(20, 0, 20), end)])
+                    if pipe.isValid():
+                        self.assertAlmostEqual(pipe.Shape.Volume, 520.448, delta=0.01)
+                    else:
+                        self.assertIn("isn't a valid solid", pipe.getStatusString())
+
+    def testTwoArcsAcrossPlanes(self):
+        """RB141: arc A, then arc B (R 20, 90 degrees) across planes at a 90 degree kink, then a
+        tangent line of 10. A circle of r 2 centred: 915.358 (Onshape 915.3156, its spline faces);
+        a circle of r 1 off the path by 1: 231.782 at 90 degrees, end cap centred at (20.866,
+        15.7308, 52.7535), and 230.256 at 30 degrees. OCCT's corner was invalid on all three."""
+        s3 = math.sqrt(3) / 2
+        corner = V(20, 0, 20)
+
+        def spine(tangent, towards):
+            tangent = V(tangent).normalize()
+            centre = corner + V(towards).normalize() * 20
+            u, w = corner - centre, tangent * 20
+
+            def at(a):
+                return centre + u * math.cos(a) + w * math.sin(a)
+
+            arc = Part.Arc(at(0), at(math.pi / 4), at(math.pi / 2))
+            return arc, Part.LineSegment(at(math.pi / 2), at(math.pi / 2) - u.normalize() * 10)
+
+        across = V(s3, -0.25, 0.433012702)
+        toward30 = (V(0, 0, 1) - across * across.z).normalize()
+        rows = (
+            ((0, -0.5, s3), (0, s3, 0.5), 2, 0, 915.358, None),
+            ((0, -0.5, s3), (0, s3, 0.5), 1, 1, 231.782, V(20.866, 15.7308, 52.7535)),
+            (across, toward30, 1, 1, 230.256, None),
+        )
+        for tangent, towards, radius, centre, volume, cap in rows:
+            with self.subTest(radius=radius, volume=volume):
+                self.renew()
+                arc, line = spine(tangent, towards)
+                pipe = self.pipe([ARC_R20, arc, line], radius, centre)
+                self.assertValidSolid(pipe)
+                self.assertAlmostEqual(pipe.Shape.Volume, volume, delta=2e-3)
+                self.assertReference(
+                    pipe, [[ARC_R20.toShape()], [arc.toShape(), line.toShape()]], radius, centre
+                )
+                if cap:
+                    end = line.toShape().Vertexes[-1].Point
+                    caps = [
+                        f
+                        for f in pipe.Shape.Faces
+                        if f.Surface.isPlanar() and f.CenterOfMass.distanceToPoint(end) < 3
+                    ]
+                    self.assertEqual(len(caps), 1)
+                    self.assertLess(caps[0].CenterOfMass.distanceToPoint(cap), 1e-3)
+
+    def testTheArcStaysATorus(self):
+        """RB236 refined: the exact faces, five (Onshape has four: its arc face is one B-spline
+        through the kink, the fork's is the torus plus a sliver of its extension's cylinder, a
+        named difference): the torus 386.778686 and the sliver 8.0, the line's cylinder and two
+        caps."""
+        line = Part.LineSegment(V(20, 0, 20), V(20, -10, 37.320508075688775))
+        pipe = self.pipe([ARC_R20, line], Refine=True)
+        self.assertValidSolid(pipe)
+        kinds = sorted(f.Surface.__class__.__name__ for f in pipe.Shape.Faces)
+        self.assertEqual(kinds, ["Cylinder", "Cylinder", "Plane", "Plane", "Toroid"])
+        torus = [f for f in pipe.Shape.Faces if isinstance(f.Surface, Part.Toroid)][0]
+        self.assertAlmostEqual(torus.Area, 386.778686, delta=1e-3)
+        cylinders = [f for f in pipe.Shape.Faces if isinstance(f.Surface, Part.Cylinder)]
+        self.assertAlmostEqual(min(f.Area for f in cylinders), 8.0, delta=1e-3)
+
+    def testKinksBetweenLinesKeepOcctsCorner(self):
+        """Two lines of 10 at 90 degrees, and up 10, across 1, up 10: OCCT's corner, unchanged,
+        pi * 4 * 20 and pi * 4 * 21, four faces on the first."""
+        pipe = self.pipe(
+            [Part.LineSegment(V(0, 0, 0), V(0, 0, 10)), Part.LineSegment(V(0, 0, 10), V(10, 0, 10))]
+        )
+        self.assertValidSolid(pipe)
+        self.assertAlmostEqual(pipe.Shape.Volume, math.pi * 80, 5)
+        self.assertEqual(len(pipe.Shape.Faces), 4)
+        self.renew()
+        points = [V(0, 0, 0), V(0, 0, 10), V(1, 0, 10), V(1, 0, 20)]
+        pipe = self.pipe([Part.LineSegment(a, b) for a, b in zip(points, points[1:])])
+        self.assertValidSolid(pipe)
+        self.assertAlmostEqual(pipe.Shape.Volume, math.pi * 84, 5)
+
+    def testRefusals(self):
+        """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter
+        than the mitres at its ends reach; a closed spine."""
+        line = Part.LineSegment(V(20, 0, 20), V(20, 0, 20) + kinkDirection("in", 120) * 10)
+        self.assertRefuses(self.pipe([ARC_R20, line]), "at most 90 degrees")
+        self.renew()
+        short = Part.LineSegment(V(20, 0, 20), V(20, 1, 20))
+        self.assertRefuses(
+            self.pipe([ARC_R20, short, Part.LineSegment(V(20, 1, 20), V(30, 1, 20))]), "shorter"
+        )
+        self.renew()
+        top, side = V(0, 0, 10), V(-18.66025, 0, 5)
+        self.assertRefuses(
+            self.pipe([Part.LineSegment(V(), top), Part.Arc(top, side, V())]), "closed spine"
+        )
+        self.renew()
+        line = Part.LineSegment(V(20, 0, 20), V(20, -10, 37.320508075688775))
+        # Fixed mode: stopped loudly before the mitre (the spine turns edge-on to the profile)
+        self.assertFalse(self.pipe([ARC_R20, line], Mode="Fixed").isValid())
