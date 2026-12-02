@@ -10242,11 +10242,17 @@ std::vector<TopoDS_Face> filletBlendFaces(
 /** FreeCAD-CH (ops#1223, class R): OCCT cuts a walked blend where a wall's seam ends on its contour;
  * pieces of a curve's blend are B-spline surfaces the refine can't merge. Each group that meets
  * exactly is put on one joined surface (the topology and the subshape order stay, so the element
- * map does), and the refine merges it as it merges a torus's halves. `blends` are the maker's
- * faces; they come back as they are in the result
+ * map does), and the refine merges it as it merges a torus's halves. Only inside a
+ * BlendSeamJoin::Scope, which a PartDesign Fillet opens when its own refine runs. `blends` are the
+ * maker's faces; they come back as they are in the result
  */
 void joinFilletBlendSeams(TopoShape& fillet, std::vector<TopoDS_Face>& blends)
 {
+    // Only for a PartDesign Fillet whose own refine will merge and name the groups (ruling (i))
+    BlendSeamJoin::Scope* scope = BlendSeamJoin::Scope::current();
+    if (!scope) {
+        return;
+    }
     const BlendSeamJoin::Report report = BlendSeamJoin::join(fillet.getShape(), blends);
     if (report.declined > 0) {
         FC_LOG("fillet blend seams: " << report.declined << " joints or groups not joined, the last: "
@@ -10257,6 +10263,7 @@ void joinFilletBlendSeams(TopoShape& fillet, std::vector<TopoDS_Face>& blends)
     }
     fillet.setShape(report.shape, false);
     blends = report.blendFaces;
+    scope->record(report);
     FC_LOG("fillet blend seams joined: " << report.groups << " groups (" << report.rings << " rings) of "
                                          << report.faces << " faces, off OCCT's by "
                                          << report.deviation << " mm");

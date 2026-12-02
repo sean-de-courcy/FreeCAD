@@ -910,21 +910,14 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
                 }
             }
         }
-        // Each sequence joined; a joint that fails splits it there, a ring that fails opens
+        // Each group joined whole or not at all: a part-joined loop maps two old pieces onto one merged face, and a
+        // reference to the loop then names that face twice and moves (review r2, T6). A group that fails stays as
+        // OCCT made it, as on integration
         std::vector<std::pair<Group, Handle(Geom_BSplineSurface)>> joined;
-        std::vector<Group> queue = groups;
-        while (!queue.empty()) {
-            Group group = queue.back();
-            queue.pop_back();
-            if (group.order.size() < 2) {
-                continue;
-            }
+        for (const Group& group : groups) {
             int failedAt = -1;
             try {
-                Handle(Geom_BSplineSurface) surface
-                    = joinSequence(pieces, group.order, group.entries, group.ring, failedAt);
-                joined.emplace_back(group, surface);
-                continue;
+                joined.emplace_back(group, joinSequence(pieces, group.order, group.entries, group.ring, failedAt));
             }
             catch (const Declined& declined) {
                 ++report.declined;
@@ -934,10 +927,6 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
                 ++report.declined;
                 report.reason = std::string("a join that failed in OCCT: ") + failure.GetMessageString();
             }
-            // A group is joined whole or not at all: a part-joined loop maps two old pieces onto one merged face, and a
-            // reference to the loop then names that face twice and moves (review r2, T6). The pieces stay as OCCT made
-            // them, as on integration
-            (void)failedAt;
         }
         if (joined.empty()) {
             return report;
@@ -997,6 +986,7 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
                 modification->surfaces[piece.face.TShape().get()]
                     = {Handle(Geom_Surface)::DownCast(oriented->Copy()), tolerance};
             }
+            report.surfaces.push_back(oriented);
             modification->pcurves.insert(pcurves.begin(), pcurves.end());
             modification->tolerance = std::max(modification->tolerance, worst);
             report.deviation = std::max(report.deviation, worst);
@@ -1054,6 +1044,87 @@ Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFace
         report.blendFaces = blendFaces;
     }
     return report;
+}
+
+namespace
+{
+thread_local Scope* currentScope = nullptr;
+
+/// Whether two B-spline surfaces are the same geometry: the join gives each piece its own copy of the group's
+/// surface, and the refine builds the merged face on one piece's
+bool sameSurface(const Handle(Geom_BSplineSurface)& a, const Handle(Geom_BSplineSurface)& b)
+{
+    if (a == b) {
+        return true;
+    }
+    if (a->NbUPoles() != b->NbUPoles() || a->NbVPoles() != b->NbVPoles() || a->NbUKnots() != b->NbUKnots()
+        || a->NbVKnots() != b->NbVKnots() || a->UDegree() != b->UDegree() || a->VDegree() != b->VDegree()) {
+        return false;
+    }
+    for (int i = 1; i <= a->NbUPoles(); ++i) {
+        for (int j = 1; j <= a->NbVPoles(); ++j) {
+            if (a->Pole(i, j).SquareDistance(b->Pole(i, j)) > 1e-24) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+}  // namespace
+
+Scope::Scope()
+    : previous(currentScope)
+{
+    currentScope = this;
+}
+
+Scope::~Scope()
+{
+    currentScope = previous;
+}
+
+Scope* Scope::current()
+{
+    return currentScope;
+}
+
+void Scope::record(const Report& report)
+{
+    surfaces.insert(surfaces.end(), report.surfaces.begin(), report.surfaces.end());
+}
+
+int Scope::surfaceOf(const TopoDS_Face& face) const
+{
+    if (surfaces.empty() || face.IsNull()) {
+        return -1;
+    }
+    const Handle(Geom_BSplineSurface) surface = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face));
+    if (surface.IsNull()) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < surfaces.size(); ++i) {
+        if (sameSurface(surfaces[i], surface)) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool Scope::unmerged(const TopoDS_Shape& shape) const
+{
+    if (surfaces.empty() || shape.IsNull()) {
+        return false;
+    }
+    std::vector<int> count(surfaces.size(), 0);
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        const int k = surfaceOf(TopoDS::Face(faces(i)));
+        if (k >= 0 && ++count[k] > 1) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace Part::BlendSeamJoin

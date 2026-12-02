@@ -25,10 +25,10 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string_view>
 
-#include <BRepAdaptor_Surface.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_Circle.hxx>
@@ -46,6 +46,7 @@
 #include <App/NameTable.h>
 #include <Base/Reader.h>
 #include <Mod/Part/App/Part2DObject.h>
+#include <Mod/Part/App/BlendSeamJoin.h>
 #include <Mod/Part/App/FilletFallback.h>
 #include <Mod/Part/App/TopoShape.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
@@ -303,21 +304,25 @@ private:
 // within the faces' tolerance) it resolved to that piece alone, silently. The merged face takes the
 // join's own name instead, made from its pieces' names as the profile join's (ops#1149,
 // FeatureExtrude.cpp): when the pieces part again its name is no single piece's, and the solver
-// breaks it with the pieces listed (an unjoined piece) instead of taking one. Only a B-spline face
-// of the refined result merged from two or more of the raw result's faces that the fillet made
-// (no name of the base's)
-void nameJoinedBlends(Part::TopoShape& refined, const Part::TopoShape& raw, const Part::TopoShape& base)
+// breaks it with the pieces listed (an unjoined piece) instead of taking one. Only a face of the
+// refined result merged from two or more of the raw result's faces that the fillet made (no name of
+// the base's) and that lie on one surface a join of this compute made (`scope`, review pr615-r3 T3)
+void nameJoinedBlends(
+    Part::TopoShape& refined,
+    const Part::TopoShape& raw,
+    const Part::TopoShape& base,
+    const Part::BlendSeamJoin::Scope* scope
+)
 {
-    if (refined.isNull() || raw.isNull() || refined.getShape().IsSame(raw.getShape())) {
+    if (!scope || scope->empty() || refined.isNull() || raw.isNull()
+        || refined.getShape().IsSame(raw.getShape())) {
         return;
     }
     const int count = refined.countSubShapes(TopAbs_FACE);
     for (int i = 1; i <= count; ++i) {
-        const TopoDS_Shape face = refined.getSubShape(TopAbs_FACE, i);
-        if (BRepAdaptor_Surface(TopoDS::Face(face), Standard_False).GetType()
-            != GeomAbs_BSplineSurface) {
-            continue;
-        }
+        // The merged face's surface may be a periodic copy of the joined one (a ring): its pieces,
+        // in the raw result, are on the joined surface itself
+        int surface = -1;
         const Data::IndexedName element = Data::IndexedName::fromConst("Face", i);
         auto names = refined.getElementMappedNames(element);
         if (names.size() < 2) {
@@ -331,6 +336,12 @@ void nameJoinedBlends(Part::TopoShape& refined, const Part::TopoShape& raw, cons
                 made = false;
                 break;
             }
+            const int on = scope->surfaceOf(TopoDS::Face(raw.getSubShape(TopAbs_FACE, piece.getIndex())));
+            if (on < 0 || (surface >= 0 && on != surface)) {
+                made = false;
+                break;
+            }
+            surface = on;
             pieces.insert(piece.getIndex());
         }
         if (!made || pieces.size() < 2) {
@@ -357,6 +368,24 @@ void nameJoinedBlends(Part::TopoShape& refined, const Part::TopoShape& raw, cons
         refined.setElementName(element, join, refined.Tag, &sids, true);
     }
 }
+
+/// Set while a Fillet computes again without the blend seam join, after its refine left a joined
+/// group unmerged (a shared surface must not leave the Fillet unmerged: review pr615-r3 T1)
+thread_local bool blendJoinOff = false;
+
+struct BlendJoinOff
+{
+    BlendJoinOff()
+    {
+        blendJoinOff = true;
+    }
+    ~BlendJoinOff()
+    {
+        blendJoinOff = false;
+    }
+    BlendJoinOff(const BlendJoinOff&) = delete;
+    BlendJoinOff& operator=(const BlendJoinOff&) = delete;
+};
 }  // namespace
 
 App::DocumentObjectExecReturn* Fillet::build()
@@ -375,13 +404,8 @@ App::DocumentObjectExecReturn* Fillet::build()
         Shape.setValue(getBaseTopoShape(/*silent=*/true));
         return App::DocumentObject::StdReturn;
     }
-    if (!reapplying && onlyHaveRefined()) {
-        // ops#1223: the joined blends take the join's name here too, as in a whole compute
-        Part::TopoShape refined = Shape.getShape();
-        nameJoinedBlends(refined, rawShape, getBaseTopoShape(/*silent=*/true));
-        Shape.setValue(refined);
-        return App::DocumentObject::StdReturn;
-    }
+    // No Refine-only path (onlyHaveRefined()): the blend seam join runs only when the Fillet's own
+    // refine does (ops#1223, ruling (i)), so turning Refine on or off computes the fillet again
 
 
     Part::TopoShape baseShape;
@@ -421,6 +445,15 @@ App::DocumentObjectExecReturn* Fillet::build()
     if (!reapplying) {
         this->positionByBaseFeature();
     }
+    // ops#1223 (ruling (i)): the blend seam join only where this compute's refine runs, as the
+    // owner's in a kept try (dressUpTriedFor)
+    const Fillet* refiner
+        = reapplying ? freecad_cast<Fillet*>(const_cast<DressUp*>(dressUpTriedFor(this))) : nullptr;
+    std::optional<Part::BlendSeamJoin::Scope> joinScope;
+    if (!blendJoinOff && (refiner ? refiner : this)->Refine.getValue()) {
+        joinScope.emplace();
+    }
+    const Part::BlendSeamJoin::Scope* joined = joinScope ? &*joinScope : nullptr;
     try {
         TopoShape shape = makeTopoShape();
         // Add signal handler for segfault protection
@@ -437,8 +470,8 @@ App::DocumentObjectExecReturn* Fillet::build()
         if (Part::TopoShape raw;
             !reapplying && StudioOwner.getValue() && studioDressUpTake(this, baseShape, edges, raw)) {
             this->rawShape = raw;
+            // a kept raw holds no join (dressUpReappliedFrom below)
             shape = refineShapeIfActive(raw);
-            nameJoinedBlends(shape, raw, baseShape);
             if (!isSingleSolidRuleSatisfied(shape.getShape())) {
                 return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                     "Exception",
@@ -611,13 +644,26 @@ App::DocumentObjectExecReturn* Fillet::build()
             }
             Part::TopoShape refined
                 = owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape);
-            nameJoinedBlends(refined, shape, baseShape);
-            dressUpReappliedFrom(shape, refined, !recorder.built());
+            if (joined && joined->unmerged(refined.getShape())) {
+                joinScope.reset();
+                BlendJoinOff off;
+                return build();
+            }
+            nameJoinedBlends(refined, shape, baseShape, joined);
+            // A raw with a join isn't kept: the step refines the kept raw with its own Refine
+            dressUpReappliedFrom(shape, refined, !recorder.built() && (!joined || joined->empty()));
             return App::DocumentObject::StdReturn;
         }
+        Part::TopoShape refined = refineShapeIfActive(shape);
+        if (joined && joined->unmerged(refined.getShape())) {
+            // A joined group the refine didn't merge: the fillet again with OCCT's pieces
+            joinScope.reset();
+            BlendJoinOff off;
+            return build();
+        }
         this->rawShape = shape;
-        shape = refineShapeIfActive(shape);
-        nameJoinedBlends(shape, this->rawShape, baseShape);
+        shape = refined;
+        nameJoinedBlends(shape, this->rawShape, baseShape, joined);
         if (!isSingleSolidRuleSatisfied(shape.getShape())) {
             return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                 "Exception",

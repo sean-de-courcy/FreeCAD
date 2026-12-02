@@ -20,8 +20,9 @@ Designed geometry only. What is expected, geometrically:
 - the join changes nothing else: the refined volume equals the unrefined one to 1e-9 relative, the
   merged face's area the pieces' areas to 1e-6 (the joined surface may drift along itself by up to
   the faces' own tolerance, about 4e-5 here);
-- the result stays usable: an offset and a thickness of it are valid, and with Refine off the
-  pieces lie on one surface (valid as they are).
+- the result stays usable: an offset and a thickness of it are valid;
+- the join runs only inside a PartDesign Fillet's own refine (ruling (i), review pr615-r3 T1): Part's
+  fillet and a Fillet with Refine off keep OCCT's pieces, which a later refine leaves apart.
 """
 
 import math
@@ -97,14 +98,52 @@ def wall_distance(point, wall):
     return wall.distToShape(Part.Vertex(point))[0]
 
 
+class PartDesignFillet:
+    """A PartDesign Fillet of the loop edges on `solid` (a BaseFeature), in a document of its own:
+    the join runs only inside a PartDesign Fillet's own refine (ops#1223, ruling (i))"""
+
+    def __init__(self, solid, radius=RADIUS, refine=True):
+        import PartDesign  # noqa: F401
+
+        self.doc = FreeCAD.newDocument("BlendSeamJoin")
+        base = self.doc.addObject("Part::Feature", "Base")
+        base.Shape = solid
+        self.body = self.doc.addObject("PartDesign::Body", "Body")
+        self.body.BaseFeature = base
+        self.doc.recompute()
+        names = [
+            "Edge%d" % (i + 1)
+            for i, edge in enumerate(solid.Edges)
+            if any(edge.isSame(e) for e in loop_edges(solid))
+        ]
+        self.fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+        self.fillet.Base = (self.body.BaseFeature, names)
+        self.fillet.Radius = radius
+        self.fillet.Refine = refine
+        self.doc.recompute()
+
+    @property
+    def shape(self):
+        return self.fillet.Shape
+
+    def close(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+
+def fillet_shape(solid, radius=RADIUS, refine=True):
+    made = PartDesignFillet(solid, radius, refine)
+    try:
+        return made.shape.copy()
+    finally:
+        made.close()
+
+
 class BlendSeamJoinTest(unittest.TestCase):
-    def fillet(self, kind):
-        solid = cone_and_cylinder(kind)
-        edges = loop_edges(solid)
-        self.assertTrue(edges)
-        result = solid.makeFillet(RADIUS, edges)
-        self.assertTrue(result.isValid())
-        return solid, result
+    def setUp(self):
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not built")
 
     def assertRollingBall(self, face, walls, bound):
         """Every sampled point of the face: the centre at the radius along its normal is at the
@@ -130,8 +169,13 @@ class BlendSeamJoinTest(unittest.TestCase):
         return [f for f in solid.Faces if surface_kind(f) in ("Cone", "Cylinder")]
 
     def check(self, kind, loops, ball=1e-4):
-        solid, result = self.fillet(kind)
-        refined = result.removeSplitter()
+        """The Fillet with Refine on (joined and merged) against the Fillet with Refine off
+        (OCCT's pieces)"""
+        solid = cone_and_cylinder(kind)
+        self.assertTrue(loop_edges(solid))
+        result = fillet_shape(solid, refine=False)
+        refined = fillet_shape(solid, refine=True)
+        self.assertTrue(result.isValid())
         self.assertTrue(refined.isValid())
         refined.check(True)  # BOP's check too: curves on surfaces within their edges' tolerances
         self.assertEqual(len(refined.Solids), 1)
@@ -174,27 +218,23 @@ class BlendSeamJoinTest(unittest.TestCase):
             cone = Part.makeCone(8, 3, 25, V(offset, 0, -5), V(0, 0, 1))
             solid = other.fuse(cone).removeSplitter()
             solid.Tag = 1
-            result = solid.makeFillet(radius, loop_edges(solid))
-            refined = result.removeSplitter()
+            result = fillet_shape(solid, radius, refine=False)
+            refined = fillet_shape(solid, radius, refine=True)
             self.assertTrue(refined.isValid(), (offset, radius))
             refined.check(True)
             self.assertEqual(len(blends(refined)), 1, (offset, radius))
             self.assertAlmostEqual(refined.Volume, result.Volume, delta=1e-9 * result.Volume)
 
-    def testPiecesShareOneSurface(self):
-        """With Refine off the pieces stay, valid, each on its copy of one surface"""
-        _solid, result = self.fillet("standing")
-        pieces = blends(result)
-        self.assertGreater(len(pieces), 1)
-        first = pieces[0].Surface
-        for face in pieces[1:]:
-            self.assertTrue(face.isValid())
-            surface = face.Surface
-            self.assertEqual(surface.NbUPoles, first.NbUPoles)
-            self.assertEqual(surface.NbVPoles, first.NbVPoles)
-            for a, b in zip(surface.getPoles(), first.getPoles()):
-                for p, q in zip(a, b):
-                    self.assertLess((p - q).Length, 1e-12)
+    def testNoJoinOutsideTheFilletsRefine(self):
+        """Part's fillet and a Fillet with Refine off keep OCCT's pieces, each on its own surface, so a
+        later refine leaves them apart, as on integration (review pr615-r3 T1)"""
+        solid = cone_and_cylinder("standing")
+        for result in (solid.makeFillet(RADIUS, loop_edges(solid)), fillet_shape(solid, refine=False)):
+            self.assertTrue(result.isValid())
+            pieces = blends(result)
+            self.assertGreater(len(pieces), 1)
+            refined = result.removeSplitter()
+            self.assertEqual(len(blends(refined)), len(pieces))
 
     def testOffsetAndThickness(self):
         _solid, _result, refined = self.check("pierced", 1, ball=3e-3)
@@ -206,43 +246,36 @@ class BlendSeamJoinTest(unittest.TestCase):
         self.assertGreater(thick.Volume, 0)
 
     def testNamesOfTheJoinedFaces(self):
-        """The join keeps the topology: every blend piece keeps its fillet name (FLT, generated
-        from its edge), and with the refine they all answer on the merged face"""
-        _solid, result = self.fillet("standing")
-        names = [
+        """OCCT's pieces each have a fillet name (FLT, generated from its edge); the merged face has
+        one name, the join's (PJN), holding the pieces' names"""
+        solid = cone_and_cylinder("standing")
+        result = fillet_shape(solid, refine=False)
+        pieces = blends(result)
+        piece_names = [
             name
             for name, index in result.ElementMap.items()
             if index.startswith("Face") and surface_kind(result.getElement(index)) == "BSplineSurface"
         ]
-        self.assertEqual(len({result.ElementMap[n] for n in names}), len(blends(result)))
-        for name in names:
-            self.assertIn("FLT", name)
+        self.assertEqual(len({result.ElementMap[n] for n in piece_names}), len(pieces))
+        for name in piece_names:
+            self.assertIn("FLT", FreeCAD.expandMappedName(name))
+        refined = fillet_shape(solid, refine=True)
+        index = next(
+            "Face%d" % (i + 1) for i, face in enumerate(refined.Faces) if surface_kind(face) == "BSplineSurface"
+        )
+        names = [n for n, i in refined.ElementMap.items() if i == index]
+        self.assertEqual(len(names), 1)
+        name = FreeCAD.expandMappedName(names[0])
+        self.assertIn("PJN", name)
+        self.assertIn("FLT", name)
 
     def testPartDesignRefineAndReferences(self):
         """A PartDesign fillet with Refine on: one blend face for the ring, and after two recomputes
-        a reference to the merged face still resolves to it"""
+        a reference to the merged face still resolves to it. Refine off gives OCCT's pieces, and on
+        again the same merged face and name (ruling (i): turning Refine computes the fillet again)"""
+        made = PartDesignFillet(cone_and_cylinder("standing"))
         try:
-            import PartDesign  # noqa: F401
-        except ImportError:
-            self.skipTest("PartDesign is not built")
-        solid = cone_and_cylinder("standing")
-        doc = FreeCAD.newDocument("BlendSeamJoin")
-        try:
-            base = doc.addObject("Part::Feature", "Base")
-            base.Shape = solid
-            body = doc.addObject("PartDesign::Body", "Body")
-            body.BaseFeature = base
-            doc.recompute()
-            names = [
-                "Edge%d" % (i + 1)
-                for i, edge in enumerate(solid.Edges)
-                if any(edge.isSame(e) for e in loop_edges(solid))
-            ]
-            fillet = body.newObject("PartDesign::Fillet", "Fillet")
-            fillet.Base = (body.BaseFeature, names)
-            fillet.Radius = RADIUS
-            fillet.Refine = True
-            doc.recompute()
+            fillet, doc = made.fillet, made.doc
             shape = fillet.Shape
             self.assertTrue(shape.isValid())
             self.assertEqual(len(blends(shape)), 1)
@@ -260,8 +293,18 @@ class BlendSeamJoinTest(unittest.TestCase):
             self.assertEqual(len(blends(again)), 1)
             self.assertEqual(surface_kind(again.getElement(index)), "BSplineSurface")
             self.assertEqual(again.getElementMappedName(index), mapped)
+            fillet.Refine = False
+            doc.recompute()
+            off = fillet.Shape
+            self.assertGreater(len(blends(off)), 1)
+            self.assertEqual(len(blends(off.removeSplitter())), len(blends(off)))
+            fillet.Refine = True
+            doc.recompute()
+            on = fillet.Shape
+            self.assertEqual(len(blends(on)), 1)
+            self.assertEqual(on.getElementMappedName(index), mapped)
         finally:
-            FreeCAD.closeDocument(doc.Name)
+            made.close()
 
 
 if __name__ == "__main__":
