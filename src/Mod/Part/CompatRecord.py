@@ -1191,7 +1191,8 @@ def loadDeltas(folder, model):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
-    "old", "new"}} (`exactEntry`)."""
+    "old", "new"}} (`exactEntry`); an entry may hold in some passes only ("passes", or a key
+    "<where> @<pass>": `deltasFor`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
         return {}
@@ -1205,14 +1206,37 @@ def loadDeltas(folder, model):
     return data["changes"]
 
 
+# FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass
+PASS_KEY = re.compile(r"^(?P<where>.+) @(?P<pass>open|recompute|roundtrip)$", re.S)
+
+
 def deltasFor(deltas, passName):
     """The entries of `deltas` that hold in the gate's pass `passName`: an entry with "passes"
     holds only in those (a change in what a recompute builds leaves the saved shape that the open
-    pass reads as it was: ops#640, a loft's planes); one without holds in every pass."""
+    pass reads as it was: ops#640, a loft's planes); one without holds in every pass.
+
+    A key "<where> @<pass>" holds only in that pass, as `where` (ops#1223 E2: the open pass reads
+    the saved shape with one change, a recompute builds it with another, so one field has two new
+    values). Two entries for one field in one pass are an error, not a choice."""
     if not deltas:
         return deltas
-    return {where: entry for where, entry in deltas.items()
-            if passName in entry.get("passes", (passName,))}
+    out = {}
+    for key, entry in deltas.items():
+        found = PASS_KEY.fullmatch(key)
+        if found:
+            if "passes" in entry:
+                raise ValueError(f"delta {key!r}: a pass key and \"passes\" both")
+            if found["pass"] != passName:
+                continue
+            where = found["where"]
+        elif passName in entry.get("passes", (passName,)):
+            where = key
+        else:
+            continue
+        if where in out:
+            raise ValueError(f"delta {where!r}: two entries in the {passName} pass")
+        out[where] = entry
+    return out
 
 
 def delta(base, other, stage="open"):

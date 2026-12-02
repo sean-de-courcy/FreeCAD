@@ -499,6 +499,88 @@ class TestCompatMovedBody(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    # ops#1223 E2 with ops#1265: the open pass reads the saved shape with one change (a volume
+    # readout), a recompute builds another (a fillet that fails): one field, two new values
+
+    def volumeRecords(self):
+        def rec(volume):
+            return {"objects": {"Body": {"type": "PartDesign::Body", "props": {},
+                                         "shape": {"volume": volume}}}}
+        return rec(62993.64576746202), rec(62993.6457694176), rec(62853.98163391325)
+
+    def testAPassKeyHoldsInItsPassOnly(self):
+        old, opened, built = self.volumeRecords()
+        deltas = {
+            "Body.shape.volume @open": {"old": old["objects"]["Body"]["shape"]["volume"],
+                                        "new": opened["objects"]["Body"]["shape"]["volume"], "rel": 1e-9},
+            "Body.shape.volume": {"old": old["objects"]["Body"]["shape"]["volume"],
+                                  "new": built["objects"]["Body"]["shape"]["volume"], "rel": 1e-9,
+                                  "passes": ["recompute", "roundtrip"]}}
+        for passName, actual in (("open", opened), ("recompute", built), ("roundtrip", built)):
+            held = CompatRecord.deltasFor(deltas, passName)
+            self.assertEqual(list(held), ["Body.shape.volume"])
+            self.assertEqual(CompatRecord.compare(old, actual, passName if passName == "open" else "recompute",
+                                                  deltas=held)[0], [], passName)
+        # each pass's value is red in the other pass
+        self.assertNotEqual(CompatRecord.compare(old, built, "open",
+                                                 deltas=CompatRecord.deltasFor(deltas, "open"))[0], [])
+        self.assertNotEqual(CompatRecord.compare(old, opened, "recompute",
+                                                 deltas=CompatRecord.deltasFor(deltas, "recompute"))[0], [])
+
+    def testTwoEntriesForOneFieldInOnePassAreAnError(self):
+        entry = {"old": 1.0, "new": 2.0, "rel": 1e-9}
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.shape.volume @open": entry, "X.shape.volume": entry}, "open")
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.shape.volume @open": dict(entry, passes=["open"])}, "open")
+        # a bare entry kept out of the open pass beside an @open one is no clash
+        held = CompatRecord.deltasFor({"X.shape.volume @open": entry,
+                                       "X.shape.volume": dict(entry, passes=["recompute"])}, "recompute")
+        self.assertEqual(list(held), ["X.shape.volume"])
+
+    def testMakeDeltaSplitsTheOpenPassValue(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, opened, built = self.volumeRecords()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_split_")
+        try:
+            # both orders, as the gate runs a model of several documents (alone sorts first)
+            for order in ("alone", "ordered"):
+                for passName, actual in (("open", opened), ("recompute", built), ("roundtrip", built)):
+                    stem = f"gen1-Model-{order}.{passName}.Doc"
+                    for rec, kind in ((old, "expected"), (actual, "actual")):
+                        with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                            json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            self.assertEqual(sorted(held), ["Body.shape.volume", "Body.shape.volume @open"])
+            self.assertEqual(make_delta.entryOf(held["Body.shape.volume @open"])["new"],
+                             opened["objects"]["Body"]["shape"]["volume"])
+            self.assertNotIn("passes", make_delta.entryOf(held["Body.shape.volume @open"]))
+            self.assertEqual(make_delta.entryOf(held["Body.shape.volume"])["passes"], ["recompute", "roundtrip"])
+            # the second order's open pass is held to the first's
+            moved = json.loads(json.dumps(opened))
+            moved["objects"]["Body"]["shape"]["volume"] = 62993.7
+            with open(os.path.join(folder, "gen1-Model-ordered.open.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(moved, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("volume's new" in p for p in problems), problems)
+            with open(os.path.join(folder, "gen1-Model-ordered.open.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(opened, fh)
+            # built passes that disagree with each other still stop it
+            other = json.loads(json.dumps(built))
+            other["objects"]["Body"]["shape"]["volume"] = 62800.0
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("volume's new" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
 
 class TestCompatExactDeltas(unittest.TestCase):
     """An intended change of a value that isn't a float (ops#1223 E2, coordinator c882 under R3):

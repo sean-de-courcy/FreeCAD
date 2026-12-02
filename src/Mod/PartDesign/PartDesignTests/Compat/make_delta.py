@@ -16,7 +16,9 @@ A count, a flag (an object's `invalid`, a reference's `broken`) or a field prese
 only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). Any other change
 that isn't a float (a name, a type, a string or list changed into another) can't be a delta: it
 is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
-pass's (against the saved record) is kept. Windows and macOS halves: each half's delta takes its
+pass's (against the saved record) is kept. One exception: a float whose open pass (the saved shape read) and built
+passes (recompute, roundtrip) give two new values from one old is written twice, "<where> @open" and `where` for the
+built passes (ops#1223 E2: a readout change seen on open, a fillet that fails on recompute). Windows and macOS halves: each half's delta takes its
 own old values from its own report, so run the gate over both halves (the corpus holds them) and
 the new values, one build's, hold on the other platform within --rel (CompatRecord.DELTA_TOLERANCE).
 """
@@ -63,6 +65,11 @@ def collect(report, rel):
             if known is None:
                 held[where] = entry
                 continue
+            if not (entry.get("exact") or known.get("exact")):
+                split = splitOpen(held, where, known, entry, rel, fileName)
+                if split is not None:
+                    problems += split
+                    continue
             entry["seen"] |= known["seen"]
             known["seen"] |= entry["seen"]
             if entry.get("exact") or known.get("exact"):
@@ -75,16 +82,51 @@ def collect(report, rel):
                 if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                     held[where] = entry
                 continue
-            for key in ("old", "new"):
-                a, b = known[key], entry[key]
-                # FreeCAD-CH (ops#683, c768): an absolute floor beside the relative tolerance, so
-                # a quaternion's 0 and 6e-17 agree
-                floor = max(entry.get("abs", 0.0), CompatRecord.DELTA_TOLERANCE[1])
-                if abs(a - b) > max(floor, rel * max(abs(a), abs(b))):
-                    problems.append(f"{fileName}: {where}'s {key} {b} differs from {known['pass']}'s {a}")
+            problems += disagreement(known, entry, where, rel, fileName)
             if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                 held[where] = entry
     return found, problems
+
+
+def disagreement(known, entry, where, rel, fileName):
+    """The lines for a float entry whose old or new differs between two passes beyond `rel`."""
+    out = []
+    for key in ("old", "new"):
+        a, b = known[key], entry[key]
+        # FreeCAD-CH (ops#683, c768): an absolute floor beside the relative tolerance, so a
+        # quaternion's 0 and 6e-17 agree
+        floor = max(entry.get("abs", 0.0), CompatRecord.DELTA_TOLERANCE[1])
+        if abs(a - b) > max(floor, rel * max(abs(a), abs(b))):
+            out.append(f"{fileName}: {where}'s {key} {b} differs from {known['pass']}'s {a}")
+    return out
+
+
+def splitOpen(held, where, known, entry, rel, fileName):
+    """FreeCAD-CH (ops#1223 E2): the open pass reads the saved shape and a recompute builds
+    another, so one float field has a new value in the open pass and another in the built passes
+    (recompute, roundtrip), both from the same old. Then the open's entry is held as
+    "<where> @open" and the built passes' as `where` (CompatRecord.deltasFor), and the result is
+    the problem lines (none). Another order's open pass, once split, is checked against the held
+    "<where> @open". Any other case is left to the caller (None)."""
+    opener = held.get(where + " @open")
+    if opener is not None and entry["pass"] == "open":
+        # a second order (alone, ordered): its open pass against the open entry already held
+        opener["seen"] |= entry["seen"]
+        return disagreement(opener, entry, where, rel, fileName)
+    lines = disagreement(known, entry, where, rel, fileName)
+    if not lines or any(f"{where}'s old " in line for line in lines):
+        return None  # the same record holds one old value: a different old is a real problem
+    if opener is not None:
+        return None
+    if known["seen"] == {"open"} and entry["pass"] != "open":
+        opened, built = known, entry
+    elif entry["pass"] == "open" and "open" not in known["seen"]:
+        opened, built = entry, known
+    else:
+        return None
+    held[where + " @open"] = opened
+    held[where] = built
+    return []
 
 
 def entryOf(e):

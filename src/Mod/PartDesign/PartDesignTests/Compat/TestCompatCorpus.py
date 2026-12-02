@@ -868,6 +868,11 @@ class TestCompatCorpus(unittest.TestCase):
                 self.assertTrue(
                     set(changes) <= set(info["models"][model]), f"{gen}: {fileName}'s files"
                 )
+                # FreeCAD-CH (ops#1223 E2): pass keys well formed (two entries for one field in
+                # one pass raise here, not late in a pass)
+                for entries in changes.values():
+                    for passName in ("open", "recompute", "roundtrip"):
+                        CompatRecord.deltasFor(entries, passName)
             for fileName, digest in info["files"].items():
                 with open(os.path.join(folder, fileName), "rb") as fh:
                     actual = hashlib.sha256(fh.read()).hexdigest()
