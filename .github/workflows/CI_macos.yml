@@ -26,6 +26,18 @@
 # about 15 minutes in the queue, and a run can be rerun only once it has
 # completed. In its own workflow a dropped macOS run completes at once and is
 # rerun without waiting for the Windows build (ops#533).
+#
+# CI pacing (ops#1235, Ward 12-01): macOS runs only when a PR is ready to merge, at
+# about $2.70 a run against the account's $0 Actions budget:
+# - a PR into integration labelled `ci-macos` (on the labelling, and on each later push
+#   or reopen while it has the label), or a PR marked ready for review; never a draft;
+# - a dispatch: the ops repo's merge_pr.sh runs
+#   `gh workflow run CI_macos.yml --ref <PR branch> -f pr=<n>`, which builds the PR merged
+#   onto integration (refs/pull/<n>/merge) and reports on the PR head's checks.
+# Other pull_request events (another label, a push without the label) start a run whose
+# jobs are all skipped, in a concurrency group of its own, so it cancels nothing.
+# Pushes to integration run no macOS. Only runs on integration save the macOS ccache that
+# PR runs restore, so it is refreshed by `gh workflow run CI_macos.yml --ref integration`.
 
 name: FreeCAD CI macOS
 
@@ -41,11 +53,15 @@ on:
         default: "0"
         required: false
         type: string
-  push:
-    branches:
-      - integration
+      # ops#1235: the in-fork PR to build merged onto integration (refs/pull/<pr>/merge);
+      # empty builds the dispatched ref itself.
+      pr:
+        description: "Fork PR number to build merged onto integration (empty = the ref itself)"
+        default: ""
+        required: false
+        type: string
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     branches:
       - integration
 
@@ -53,12 +69,16 @@ permissions:
   contents: read
 
 # As in CI_primary.yml, under a group of its own: the two workflows never cancel each other.
+# A PR run that the gate below skips gets a group of its own (its run ID) and cancels nothing;
+# dispatched runs are never cancelled.
 concurrency:
-  group: FC-CI-macos-${{ github.head_ref || (github.event_name == 'push' && github.ref) || github.run_id }}
+  group: FC-CI-macos-${{ (github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-macos') || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci-macos'))))) && github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  # The gate (ops#1235): skipped unless the PR is ready to merge (above), and with it every job.
   Prepare:
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-macos') || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci-macos'))))
     uses: ./.github/workflows/sub_prepare.yml
     with:
       artifactBasename: Prepare-${{ github.run_id }}
@@ -73,13 +93,14 @@ jobs:
       artifactBasename: Pixi-${{ github.run_id }}
       platforms: '["macos-26"]'
       compatGeneration: ${{ inputs.compat_generation || '0' }}
+      checkoutRef: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || '' }}
 
   WrapUp:
     needs: [
         Prepare,
         Pixi
       ]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && (github.event.action == 'ready_for_review' || (github.event.action == 'labeled' && github.event.label.name == 'ci-macos') || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci-macos')))))
     uses: ./.github/workflows/sub_wrapup.yml
     with:
       previousSteps: ${{ toJSON(needs) }}
