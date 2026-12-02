@@ -67,6 +67,7 @@
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_ElementarySurface.hxx>
+#include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_SphericalSurface.hxx>
@@ -1616,6 +1617,23 @@ void reprojectOnFace(const TopoDS_Face& face)
     }
 }
 
+// The edge's tolerance (its vertices' at least as much) raised to its gap on the face by the exact
+// check, a hair over it so a check that reads the same maximum again passes. Tolerances only grow
+// (UpdateTolerance); an unreadable gap, or one past 1, is left as it is
+void raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
+{
+    const double measured = exactCurveOnSurfaceGap(edge, face);
+    const double gap = measured * (1.0 + 1e-3);
+    if (measured < 0.0 || gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
+        return;
+    }
+    BRep_Builder builder;
+    builder.UpdateEdge(edge, gap);
+    for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
+        builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
+    }
+}
+
 // Each edge of the face whose curve on the face lies off its 3D curve by more than its tolerance
 // gets that gap as its tolerance (its vertices at least as much), by the exact check (review
 // pr620-r1 T1: boundarySlack()'s nine samples read a tenth of the gap, and the face failed
@@ -1625,22 +1643,12 @@ void raiseToGaps(const TopoDS_Face& face)
     if (BRep_Tool::Surface(face).IsNull()) {
         return;
     }
-    BRep_Builder builder;
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
         if (BRep_Tool::Degenerated(edge)) {
             continue;
         }
-        const double measured = exactCurveOnSurfaceGap(edge, face);
-        // a hair over the measure, so a check that reads the same maximum again passes
-        const double gap = measured * (1.0 + 1e-3);
-        if (measured < 0.0 || gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
-            continue;
-        }
-        builder.UpdateEdge(edge, gap);
-        for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
-            builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
-        }
+        raiseToGap(edge, face);
     }
 }
 
@@ -3550,6 +3558,38 @@ bool FaceUniter::processOnce()
                     faceFixer.FixWireTool()->FixSelfIntersectionMode() = 0;
                 }
                 faceFixer.Perform();
+            }
+            // Each fused edge's tolerance covers its gap on each fixed face, by the exact check:
+            // fusedEdgeFollowsItsFaces() reads nine samples and allows growthAllowed(), and the
+            // face fix leaves a gap a hair over the tolerance (ops#1223 class R: a hole's two
+            // sphere-cylinder edges, fused once the sphere's pieces merge, 1.16e-7 off the
+            // cylinder at tolerance 1e-7, and BRepAlgoAPI_Check flagged the face). Raised here,
+            // so the check below refuses a fuse that needs more than growthAllowed()
+            for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                if (!resultEdges.IsBound(group.Key())) {
+                    continue;
+                }
+                const TopoDS_Edge fused = TopoDS::Edge(resultEdges(group.Key()));
+                // a line or a circle on a plane lies on it exactly: no check (a plate's thousands
+                // of fused edges, ops#1144)
+                double first {}, last {};
+                const Handle(Geom_Curve) curve = BRep_Tool::Curve(fused, first, last);
+                const bool conic = !curve.IsNull()
+                    && (curve->DynamicType() == STANDARD_TYPE(Geom_Line)
+                        || curve->DynamicType() == STANDARD_TYPE(Geom_Circle));
+                for (mapIt.Initialize(fixedFaces); mapIt.More(); mapIt.Next()) {
+                    const TopoDS_Face& face = TopoDS::Face(mapIt.Value());
+                    if (conic
+                        && BRep_Tool::Surface(face)->DynamicType() == STANDARD_TYPE(Geom_Plane)) {
+                        continue;
+                    }
+                    for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More(); xe.Next()) {
+                        if (xe.Current().IsSame(fused)) {
+                            raiseToGap(TopoDS::Edge(xe.Current()), face);
+                            break;
+                        }
+                    }
+                }
             }
             // After them: no tolerance grew, of a fused edge or of anything the shape had
             bool grew = false;

@@ -736,17 +736,28 @@ class RefineRevolvedSideTest(unittest.TestCase):
         for sphere in facesOf(refined, "Sphere"):
             self.assertAlmostEqual(sphere.CenterOfMass.x, 1.25, delta=1e-6)
 
-    def testCapWithHoleStaysApart(self):
-        # two wires besides the pole: not a cap this builds
+    def testCapWithHoleMergesWithItsHole(self):
+        # two wires besides the pole: not a cap the sphere's own frame builds. Within 80 degrees of
+        # its centre of mass it is built on a frame square to it (ops#1223, class R): one face with
+        # the hole, as Onshape has it. The hole's sphere-cylinder edges, fused once the pieces
+        # merge, lie on both faces within their tolerances (BRepAlgoAPI_Check)
         cap = (
             Part.makeSphere(2.5)
             .common(Part.makeBox(10, 10, 10, V(-5, -5, 0.5)))
             .cut(Part.makeCylinder(0.3, 10, V(1.0, 0, -1)))
         )
-        fused = self.lunes(cap, 5)
-        refined = fused.removeSplitter()
-        self.assertTrue(refined.isValid())
-        self.assertEqual(kinds(refined)["Sphere"], kinds(fused)["Sphere"])
+        sphereArea = sum(f.Area for f in facesOf(cap, "Sphere"))
+        for offset in (5, 15):
+            with self.subTest(offset=offset):
+                fused = self.lunes(cap, offset)
+                refined = fused.removeSplitter()
+                self.assertTrue(refined.isValid())
+                refined.check(True)  # raises on BOPAlgo_InvalidCurveOnSurface
+                spheres = facesOf(refined, "Sphere")
+                self.assertEqual(len(spheres), 1)
+                self.assertEqual(len(spheres[0].Wires), 2)
+                self.assertAlmostEqual(spheres[0].Area, sphereArea, delta=1e-9 * sphereArea)
+                self.assertAlmostEqual(refined.Volume, cap.Volume, delta=1e-7 * cap.Volume)
 
 
 class RefineConeReferenceTest(unittest.TestCase):
