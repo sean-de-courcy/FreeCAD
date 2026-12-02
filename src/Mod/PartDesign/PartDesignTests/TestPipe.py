@@ -6518,13 +6518,15 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.tearDown()
         self.setUp()
 
-    def pipe(self, edges, radius=2, centre=0.0, **properties):
+    def pipe(self, edges, radius=2, centre=0.0, at=None, **properties):
         feature = self.doc.addObject("Part::Feature", "Wire")
         feature.Shape = Part.Wire([e if isinstance(e, Part.Edge) else e.toShape() for e in edges])
         path = self.body.newObject("PartDesign::SubShapeBinder", "Binder")
         path.Support = [(feature, ())]
         path.MakeFace = False
         profile = models.sketch(self.doc, "Profile", models.circle(centre, 0, radius), self.body)
+        if at:
+            profile.Placement = at if isinstance(at, App.Placement) else App.Placement(at, App.Rotation())
         pipe = self.body.newObject("PartDesign::AdditivePipe", "Pipe")
         pipe.Profile = profile
         pipe.Spine = (path, [])
@@ -6728,6 +6730,49 @@ class TestPipeKinkCorner(unittest.TestCase):
         pipe = self.pipe([Part.LineSegment(a, b) for a, b in zip(points, points[1:])])
         self.assertValidSolid(pipe)
         self.assertAlmostEqual(pipe.Shape.Volume, math.pi * 84, 5)
+
+    def assertRefusesOrHolds(self, pipe, holds, xmax):
+        """Refused, or a valid solid holding each point of `holds` and reaching no further than
+        `xmax` along X (no spur past the legs)."""
+        if not pipe.isValid():
+            self.assertIn("'Right corner' can't join the sweep", pipe.getStatusString())
+            return
+        self.assertValidSolid(pipe)
+        for point in holds:
+            self.assertTrue(pipe.Shape.isInside(point, 1e-6, True), point)
+        self.assertLessEqual(pipe.Shape.BoundBox.XMax, xmax + 1e-4)
+
+    def testShortArcNeverLosesItsLeg(self):
+        """An arc of R 20 only 3 long (ending at (20, 0, 20) along +X), then a line of 10 turned
+        90 degrees across: the arc's extension past the kink (3) is larger than the arc's own
+        remainder past the line's tube. Picked by size, the remainder was dropped and a spur to
+        x = 23 kept (review r1, ShortArcAcross). Now refused, or the arc kept and nothing past
+        x = 22 (the line's tube)."""
+        alpha = 3.0 / 20
+
+        def onArc(t):
+            return V(20 - 20 * math.sin(t), 0, 20 * math.cos(t))
+
+        arc = Part.Arc(onArc(alpha), onArc(alpha / 2), onArc(0))
+        line = Part.LineSegment(V(20, 0, 20), V(20, 10, 20))
+        start = onArc(alpha)
+        tangent = V(math.cos(alpha), 0, math.sin(alpha))
+        pipe = self.pipe([arc, line], at=App.Placement(start, App.Rotation(V(0, 0, 1), tangent)))
+        self.assertRefusesOrHolds(pipe, [onArc(alpha / 2), start + tangent * 0.01], 22)
+
+    def testOffsetProfileInwardNeverKeepsTheExtension(self):
+        """An arc of R 4 from (16, 0, 16) to (20, 0, 20), then a line of 10 turned 90 degrees
+        toward the arc's centre; a circle of r 1 set 1 inside the spine. The two extended legs
+        don't cut each other through: a whole extension stayed with its leg, a spur to x = 23
+        whose size followed the extension's margin (review r1, SpurInward). Now refused, or
+        nothing past x = 20 and the arc's middle section held."""
+        start = V(16, 0, 16)
+        c45 = math.cos(math.pi / 4)
+        arc = Part.Arc(start, start + V(4 - 4 * c45, 0, 4 * c45), V(20, 0, 20))
+        line = Part.LineSegment(V(20, 0, 20), V(20, 0, 10))
+        pipe = self.pipe([arc, line], radius=1, centre=1, at=start)
+        middle = start + V(4 - 4 * c45, 0, 4 * c45) + V(c45, 0, -c45)
+        self.assertRefusesOrHolds(pipe, [middle], 20)
 
     def testRefusals(self):
         """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter

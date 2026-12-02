@@ -3321,7 +3321,7 @@ private:
         return std::min(size, sizeCap);
     }
 
-    /// The delimiters in  text, a field that holds no names
+    /// The delimiters in \a text, a field that holds no names
     static std::uint64_t delimitersIn(std::string_view text)
     {
         return static_cast<std::uint64_t>(std::ranges::count_if(text, [](char c) {
@@ -4233,7 +4233,33 @@ struct LegSweep
     /// Per wire: the section where the leg ends, and each of its elements' profile element
     std::vector<Part::TopoShape> ends;
     std::vector<TopTools_DataMapOfShapeShape> origins;
+    /// Points of the solid just inside its start cap, and just inside its end cap
+    std::vector<gp_Pnt> frontInside;
+    std::vector<gp_Pnt> backInside;
 };
+
+/// Points inside \a face (on it, off its holes and edges): those of a grid over its parameters
+std::vector<gp_Pnt> pointsInside(const TopoDS_Face& face)
+{
+    std::vector<gp_Pnt> points;
+    double umin = 0;
+    double umax = 0;
+    double vmin = 0;
+    double vmax = 0;
+    BRepTools::UVBounds(face, umin, umax, vmin, vmax);
+    const BRepAdaptor_Surface surface(face);
+    constexpr int steps = 8;
+    for (int i = 1; i < steps; ++i) {
+        for (int j = 1; j < steps; ++j) {
+            const gp_Pnt2d uv(umin + (umax - umin) * i / steps, vmin + (vmax - vmin) * j / steps);
+            BRepClass_FaceClassifier classifier(face, uv, Precision::Confusion());
+            if (classifier.State() == TopAbs_IN) {
+                points.push_back(surface.Value(uv.X(), uv.Y()));
+            }
+        }
+    }
+    return points;
+}
 
 LegSweep sweepLeg(
     const TopoDS_Wire& wire,
@@ -4360,8 +4386,18 @@ LegSweep sweepLeg(
     BRepClass3d_SolidClassifier classifier(solid.getShape());
     classifier.PerformInfinitePoint(Precision::Confusion());
     solid.setShape(outwardSolid(solid.getShape(), classifier.State() == TopAbs_IN), false);
-    if (isValidSolid(solid)) {
-        leg.solid = solid;
+    if (!isValidSolid(solid)) {
+        return leg;
+    }
+    leg.solid = solid;
+    // Just inside each cap, along the spine: what tells the pieces of a trim apart
+    const std::vector<TopoDS_Edge> edges = edgesInOrder(wire);
+    constexpr double inward = 1e-3;
+    for (const gp_Pnt& at : pointsInside(TopoDS::Face(frontface.getShape()))) {
+        leg.frontInside.push_back(at.Translated(gp_Vec(tangentAlong(edges.front(), true)) * inward));
+    }
+    for (const gp_Pnt& at : pointsInside(TopoDS::Face(backface.getShape()))) {
+        leg.backInside.push_back(at.Translated(gp_Vec(tangentAlong(edges.back(), false)) * -inward));
     }
     return leg;
 }
@@ -4437,6 +4473,8 @@ Part::TopoShape sweepLegsAndMitre(
     std::vector<TopTools_DataMapOfShapeShape> origins(profiles.size());
     std::vector<Part::TopoShape> solids;
     std::vector<Part::TopoShape> plains;
+    // Per extended leg: points just inside its start and end caps
+    std::vector<std::pair<std::vector<gp_Pnt>, std::vector<gp_Pnt>>> caps;
     for (size_t index = 0; index < legs.size(); ++index) {
         const bool first = index == 0;
         const bool last = index + 1 == legs.size();
@@ -4533,6 +4571,7 @@ Part::TopoShape sweepLegsAndMitre(
             return refuse(MitreRefusal::Reason::Leg, atKink);
         }
         solids.push_back(swept.solid);
+        caps.emplace_back(swept.frontInside, swept.backInside);
         if (!last) {
             // The section at the kink (the extension's end moved back), turned onto the next leg
             gp_Trsf back;
@@ -4560,13 +4599,36 @@ Part::TopoShape sweepLegsAndMitre(
         return std::max({at.X() - xmin, xmax - at.X(), at.Y() - ymin, ymax - at.Y(), at.Z() - zmin, zmax - at.Z()})
             <= reach;
     };
-    auto bySize = [&volume](std::vector<Part::TopoShape> pieces) {
-        std::vector<std::pair<double, Part::TopoShape>> sized;
-        for (Part::TopoShape& piece : pieces) {
-            sized.emplace_back(volume(piece), std::move(piece));
+    auto inside = [](const Part::TopoShape& shape, const gp_Pnt& point) {
+        BRepClass3d_SolidClassifier classifier(shape.getShape(), point, Precision::Confusion());
+        return classifier.State() == TopAbs_IN;
+    };
+    // The pieces of a side with the one holding the first of \a points first (the main piece: it
+    // holds the leg, as the points lie just inside the cap at the leg's far end from the kink),
+    // the rest with their volumes; empty unless exactly one piece holds it. Chosen by size, a
+    // short arc's remainder was dropped as a stub and the extension past the other leg kept
+    // (review r1, ShortArcAcross)
+    auto mainFirst = [&](const std::vector<Part::TopoShape>& pieces, const std::vector<gp_Pnt>& points) {
+        std::vector<std::pair<double, Part::TopoShape>> ordered;
+        if (points.empty()) {
+            return ordered;
         }
-        std::ranges::stable_sort(sized, std::greater {}, [](const auto& item) { return item.first; });
-        return sized;
+        const gp_Pnt* point = &points.front();
+        for (const Part::TopoShape& piece : pieces) {
+            if (inside(piece, *point)) {
+                if (!ordered.empty() && inside(ordered.front().second, *point)) {
+                    return decltype(ordered) {};
+                }
+                ordered.insert(ordered.begin(), {volume(piece), piece});
+            }
+            else {
+                ordered.emplace_back(volume(piece), piece);
+            }
+        }
+        if (ordered.empty() || !inside(ordered.front().second, *point)) {
+            return decltype(ordered) {};
+        }
+        return ordered;
     };
     Part::TopoShape joined = solids.front();
     for (size_t k = 0; k < kinks.size(); ++k) {
@@ -4584,8 +4646,9 @@ Part::TopoShape sweepLegsAndMitre(
         catch (const Standard_Failure&) {
             return refuse(MitreRefusal::Reason::Join, kink);
         }
-        const auto before = bySize(fromBefore.getSubTopoShapes(TopAbs_SOLID));
-        const auto after = bySize(fromAfter.getSubTopoShapes(TopAbs_SOLID));
+        // What is built so far holds the pipe's start; the leg after holds its own far end
+        const auto before = mainFirst(fromBefore.getSubTopoShapes(TopAbs_SOLID), caps.front().first);
+        const auto after = mainFirst(fromAfter.getSubTopoShapes(TopAbs_SOLID), caps[k + 1].second);
         if (before.empty() || after.empty()) {
             return refuse(MitreRefusal::Reason::Join, kink);
         }
@@ -4639,6 +4702,20 @@ Part::TopoShape sweepLegsAndMitre(
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
             fused = trimmed;
+        }
+        // Neither extension's far end is kept with its leg: where the two extended legs don't cut
+        // each other through (a profile set inward on a tight arc), a whole extension stayed
+        // attached to its leg, and the result grew with the extension's margin (review r1,
+        // SpurInward). Each end's points are asked of its own side's main piece: one inside the
+        // other leg lies outside that piece, as it does in a right mitre
+        for (const auto& [tips, kept] :
+             {std::pair {&caps[k].second, &before.front().second},
+              std::pair {&caps[k + 1].first, &after.front().second}}) {
+            if (tips->empty() || std::ranges::any_of(*tips, [&](const gp_Pnt& tip) {
+                    return inside(*kept, tip);
+                })) {
+                return refuse(MitreRefusal::Reason::Join, kink);
+            }
         }
         joined = fused;
     }
