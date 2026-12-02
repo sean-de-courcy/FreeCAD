@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-"""Refine merges a cylinder band notched up to its full end circle (FreeCAD-CH ops#1223, class T).
+"""Refine leaves a cylinder band notched up to its full end circle in its pieces (FreeCAD-CH
+ops#1223 class T, ops#1297).
 
 A pin of radius 5 and height 3 on Z is made of two sectors (fused, so its lateral is two faces on
 one cylinder that meet along one line). A wedge cuts a notch into the lateral from the bottom: its
@@ -9,15 +10,19 @@ sides (ellipse arcs) rise from the bottom circle to meet the top circle there, a
 sectors meet at angle 0 too, so the two lateral faces touch only at that vertex there.
 
 The lateral's boundary is two closed loops that both go round the axis and share that vertex: the
-top circle, and the bottom circle's arc with the notch's sides. Refine built a band from the two as
-two wires: an invalid face with no area, so the lateral stayed in two faces.
+top circle, and the bottom circle's arc with the notch's sides. As one face its boundary touches
+itself at that vertex, with no seam edge across it; OCCT's booleans on such a face (on OCCT's own
+too, where the notch is on the cylinder's seam) fail or come out invalid where a later tool touches
+the vertex, and the merged faces refine built came out invalid or off in volume under a slab cut
+across the band. Onshape has one face there; the refine keeps the two, as
+ShapeUpgrade_UnifySameDomain does, and those booleans are right.
 
-Expected, geometrically: the lateral, one connected region of one cylinder, is one face; the refined
-shape is valid with the unrefined one's volume and area. The same for the notch's apex just below
-the top circle (the loops apart: a band, built before too), for the pin placed off the axes, and for
-a notch from the top meeting the bottom one's apex (the lateral pinched to a vertex there). With
-blind holes through the band (inner wires of the merged face) each hole stays out of the face, in
-its place; the notched pin's shape as a bore in a block (the group Reversed) merges the same way."""
+Expected, geometrically: the lateral stays two faces; the refined shape is valid with the unrefined
+one's volume and area, and a box with a corner at the vertex cuts it as it cuts the unrefined shape.
+With the notch's apex just below the top circle (the loops apart) the lateral is a band, one face.
+The same for the pin placed off the axes, for a notch from the top meeting the bottom one's apex,
+with blind holes through the band (each hole stays out of the faces, in its place), and for the
+notched pin's shape as a bore in a block."""
 
 import unittest
 
@@ -118,14 +123,33 @@ class RefineNotchedBandTest(unittest.TestCase):
         for split in (270, 90, 180):
             for k, s in ((1.5, 1.0), (1.0, 2.0)):
                 with self.subTest(split=split, k=k, s=s):
-                    refined = self.check(pin(split).cut(wedge(k, s)), 1)
-                    # the top disc, the bottom disc with its notch, the wedge's two sides
-                    self.assertEqual(len(refined.Faces), 5)
+                    refined = self.check(pin(split).cut(wedge(k, s)), 2)
+                    # the top disc, the bottom disc with its notch, the wedge's two sides, the
+                    # lateral's two pieces
+                    self.assertEqual(len(refined.Faces), 6)
+
+    def testCornerAtTheApex(self):
+        # ops#1297: a box with a corner at the notch's apex, the vertex the two loops share, in
+        # each of the eight ways round it, cuts the refined shape as it cuts the unrefined one
+        apex = V(R, 0, H)
+        for split in (270, 90):
+            raw = pin(split).cut(wedge(1.5, 1.0))
+            refined = raw.removeSplitter()
+            for dx in (0, -2):
+                for dy in (0, -2):
+                    for dz in (0, -2):
+                        with self.subTest(split=split, corner=(dx, dy, dz)):
+                            box = Part.makeBox(2, 2, 2, apex + V(dx, dy, dz))
+                            expected = raw.cut(box)
+                            self.assertTrue(expected.isValid())
+                            cut = refined.cut(box)
+                            self.assertTrue(cut.isValid())
+                            self.assertTrue(relativelyEqual(cut.Volume, expected.Volume, 1e-9))
 
     def testPlaced(self):
         raw = pin(270).cut(wedge(1.5, 1.0))
         raw.Placement = PLACED
-        self.check(raw, 1)
+        self.check(raw, 2)
 
     def testNotchBelowTheCircle(self):
         # the loops apart: a band between two wires round the axis, as before
@@ -137,37 +161,40 @@ class RefineNotchedBandTest(unittest.TestCase):
         # (each circle's arc with its notch's sides) share it
         upper = wedge(1.5, 1.0, drop=H / 2)
         lower = upper.mirror(V(0, 0, H / 2), V(0, 0, 1))
-        self.check(pin(270).cut(upper).cut(lower), 1)
+        self.check(pin(270).cut(upper).cut(lower), 2)
 
     def testHoles(self):
-        # one hole opposite the apex, one either side of it, three at once. Not on the sectors'
-        # line at `split`: a hole across it, where the merged face's surface (a copy of one
-        # sector's) has its u 0, comes out 6e-7 of the area off the group's (its edges are
-        # approximated), past the area check: the group stays two faces, as before
+        # one hole opposite the apex, one either side of it, three at once, none on the sectors'
+        # line at `split`: each stays an inner wire of the piece it is in
         for angles in ((180,), (135,), (300,), (45, 180, 225)):
             for split in (270, 90):
                 with self.subTest(angles=angles, split=split):
                     raw = pin(split).cut(wedge(1.5, 1.0))
                     for angle in angles:
                         raw = raw.cut(hole(angle))
-                    refined = self.check(raw, 1)
-                    face = lateral(refined)[0]
-                    self.assertEqual(len(face.Wires), 1 + len(angles))
+                    refined = self.check(raw, 2)
+                    pieces = lateral(refined)
+                    self.assertEqual(sum(len(face.Wires) for face in pieces), 2 + len(angles))
+
+                    def inside(point):
+                        return any(face.isInside(point, 1e-7, True) for face in pieces)
+
                     for angle in angles:
-                        self.assertFalse(face.isInside(onLateral(angle, H / 2), 1e-7, True))
-                        self.assertTrue(face.isInside(onLateral(angle + 12, H / 2), 1e-7, True))
-                    self.assertTrue(face.isInside(onLateral(135, 0.3), 1e-7, True))
-                    self.assertFalse(face.isInside(onLateral(0, 0.3), 1e-7, True))
+                        self.assertFalse(inside(onLateral(angle, H / 2)))
+                        self.assertTrue(inside(onLateral(angle + 12, H / 2)))
+                    self.assertTrue(inside(onLateral(135, 0.3)))
+                    self.assertFalse(inside(onLateral(0, 0.3)))
 
     def testBore(self):
         for split in (270, 90):
             with self.subTest(split=split):
                 block = Part.makeBox(20, 20, H + 2, V(-10, -10, 0))
                 raw = block.cut(pin(split).cut(wedge(1.5, 1.0)))
-                refined = self.check(raw, 1)
-                face = lateral(refined)[0]
+                refined = self.check(raw, 2)
+                back = onLateral(180, H / 2)
+                face = [f for f in lateral(refined) if f.isInside(back, 1e-7, True)][0]
                 # the wall faces the axis: its normal at the back points to it
-                u, v = face.Surface.parameter(onLateral(180, H / 2))
+                u, v = face.Surface.parameter(back)
                 normal = face.normalAt(u, v)
                 self.assertGreater(normal.x, 0.99)
 
