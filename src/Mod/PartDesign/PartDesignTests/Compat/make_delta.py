@@ -46,7 +46,11 @@ def collect(report, rel):
             os.path.join(report, fileName.replace(".expected.json", ".actual.json"))
         )
         stage = "recompute" if m["pass"] != "open" else "open"
-        entries, others = CompatRecord.deltaEntries(expected, actual, stage, rel)
+        # The open pass's touched flags aren't compared by the gate for an older generation, whose
+        # open migrates it; a real difference there still shows when the gate is rerun (step 3)
+        entries, others = CompatRecord.deltaEntries(
+            expected, actual, stage, rel, touched=m["pass"] != "open"
+        )
         problems += [f"{fileName}: {line}" for line in others]
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
         held = stems.setdefault(m["stem"], {})
