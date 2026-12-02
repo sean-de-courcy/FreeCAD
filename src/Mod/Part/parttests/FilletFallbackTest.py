@@ -12663,6 +12663,10 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         # ops#1234: the old corner vertex goes for every E, the cylinder's (its two arcs of one ellipse) too
         self.assertEqual(len(result.Edges) - len(base.Edges), 6, kind)
         self.assertEqual(len(result.Vertexes) - len(base.Vertexes), 3, kind)
+        if kind != "S":
+            # Part's BOP check too: the joined edge's tolerance covers its pcurves (review T1). S's corner
+            # edges, concatenated B-splines, fail it before ops#1234 as after (debt)
+            result.check(True)
         self.assertEqual(len(self.undersideFaces(result)), len(self.undersideFaces(base)), kind)
         ends = self.endVertices(result)
         self.assertEqual(len(ends), 2, kind)
@@ -12722,6 +12726,7 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
             self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
             self.assertEqual(len(result.Edges) - len(shape.Edges), 6, label)
             self.assertEqual(len(result.Vertexes) - len(shape.Vertexes), 3, label)
+            result.check(True)
             self.assertAlmostEqual(shape.Volume - result.Volume, removed, delta=1e-5, msg=label)
 
     def testTwoMouthsUnderOneFaceInSequence(self):

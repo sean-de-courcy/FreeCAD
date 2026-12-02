@@ -38,6 +38,7 @@
 #include <BRepCheck_Result.hxx>
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepLib.hxx>
+#include <BRepLib_CheckCurveOnSurface.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepClass3d_SolidExplorer.hxx>
@@ -26358,8 +26359,9 @@ int edgeTurn(const TopoDS_Edge& edge, const TopoDS_Face& a, const TopoDS_Face& b
  * one ellipse (the flank's plane cut by E's cylinder). ShapeUpgrade_UnifySameDomain joins lines, circles
  * and (with ConcatBSplines) B-splines only, so the old corner vertex between them stays. Each vertex at an
  * old corner (atCorner) shared by exactly two edges that are arcs of one ellipse between the same two faces
- * goes: the two become one arc on the first's ellipse, through the corner. Anything else is left as it is
- * (the caller's count check refuses it). A stage is added when an edge was joined */
+ * goes: the two become one arc on the first's ellipse, through the corner. Anything else is left as it is,
+ * as before this join (the corner kept: a topology count against Onshape's, the faces and volume right).
+ * A stage is added when an edge was joined */
 TopoDS_Shape joinEllipseArcsAt(
     const TopoDS_Shape& shape,
     std::vector<Stage>& stages,
@@ -26484,6 +26486,25 @@ TopoDS_Shape joinEllipseArcsAt(
             continue;
         }
         ShapeFix_Edge().FixSameParameter(joined);
+        // The pcurve on E is projected, an approximation (review pr-mac1234-r1 T1: 2.4e-6 off at 40 mm on E's
+        // run-on, Part's BOP check refused it at 1e-7): the edge's tolerance covers its measured gap to each
+        // face. Its vertices are kept as they are (shared with the base); its ends lie on both faces exactly
+        double gap = BRep_Tool::Tolerance(joined);
+        for (const auto& faceShape : faces1) {
+            BRepLib_CheckCurveOnSurface check(joined, TopoDS::Face(faceShape));
+            check.Perform();
+            if (!check.IsDone()) {
+                pcurves = false;
+                break;
+            }
+            gap = std::max(gap, check.MaxDistance());
+        }
+        if (!pcurves) {
+            continue;
+        }
+        if (gap > BRep_Tool::Tolerance(joined)) {
+            BRep_Builder().UpdateEdge(joined, 1.1 * gap);
+        }
         reshape.Replace(first, joined);
         reshape.Remove(second);
         history->AddModified(first, joined);
