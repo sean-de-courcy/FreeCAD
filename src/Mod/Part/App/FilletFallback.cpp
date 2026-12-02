@@ -27827,6 +27827,14 @@ TopoDS_Shape constructNotchMouth(
         }
         return onFront && onRound;
     };
+    // ops#1233: whether a face is one of a mouth's own (its chain's faces, its strip and its end faces)
+    auto ownsFace = [](const NotchMouth& mouth, const TopoDS_Face& face) {
+        return mouth.front.IsSame(face) || mouth.strip.IsSame(face)
+            || std::any_of(mouth.sides.begin(), mouth.sides.end(), [&](const NotchMouthSide& side) {
+                   return side.section.other.IsSame(face) || side.flank.other.IsSame(face)
+                       || side.endFace.IsSame(face);
+               });
+    };
     std::vector<TopoDS_Face> metRounds;
     std::vector<TopoDS_Face> beyond;
     int baseFaces = 0;
@@ -27840,6 +27848,27 @@ TopoDS_Shape constructNotchMouth(
         }
         if (std::none_of(allowed.begin(), allowed.end(), [&](const TopoDS_Face& f) { return f.IsSame(face); })) {
             beyond.push_back(face);
+            continue;
+        }
+        // ops#1233: a face of one mouth's own, reached by another mouth's tools: only where the two meet
+        // as facing sides (the meeting rule above); else that mouth's round overflows onto it
+        for (size_t x = 0; n > 1 && x < n; ++x) {
+            if (ownsFace(mouths[x], face)) {
+                continue;
+            }
+            BRepExtrema_DistShapeShape distance(face, mouths[x].removal);
+            if (!distance.IsDone()) {
+                refuse(whole("notch mouths whose distance apart could not be measured"));
+            }
+            if (distance.Value() > 1e3 * tolerance) {
+                continue;
+            }
+            if (std::none_of(meetings.begin(), meetings.end(), [&](const Meeting& meeting) {
+                    const size_t other = meeting.a == x ? meeting.b : (meeting.b == x ? meeting.a : n);
+                    return other < n && ownsFace(mouths[other], face);
+                })) {
+                refuse(ofMouth(x, "a notch mouth's round reaches a face beyond its chain's"));
+            }
         }
     }
     for (const auto& face : beyond) {
@@ -28023,11 +28052,19 @@ TopoDS_Shape constructNotchMouth(
         int k = -1;
         if (type == GeomAbs_Cylinder) {
             const gp_Ax1 axis = BRepAdaptor_Surface(face, Standard_False).Cylinder().Axis();
+            // ops#1233: a side's flank round lies between its junction and its far end along its flank
+            // line, so two sides on one axis line (a notch from above and one from below) are told apart
+            Bnd_Box faceBox;
+            BRepBndLib::Add(face, faceBox);
+            const gp_Pnt middle((faceBox.CornerMin().XYZ() + faceBox.CornerMax().XYZ()) / 2);
             for (size_t i = 0; i < n && k < 0; ++i) {
                 for (int j = 0; j < 2 && k < 0; ++j) {
                     const NotchMouthSide& side = mouths[i].sides[j];
+                    const double at = gp_Vec(side.junction, middle).Dot(gp_Vec(side.along));
+                    const double flankLength = side.junction.Distance(side.farEnd);
                     if (nearlyParallel(side.along, axis.Direction())
-                        && gp_Lin(side.c0, side.along).Distance(axis.Location()) < 1e3 * tolerance) {
+                        && gp_Lin(side.c0, side.along).Distance(axis.Location()) < 1e3 * tolerance
+                        && at > -radius && at < flankLength + radius) {
                         m = i;
                         k = j;
                     }
