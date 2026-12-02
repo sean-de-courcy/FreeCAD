@@ -1167,6 +1167,7 @@ set(PartDesign_CompatGen5
     PartDesignTests/Compat/gen5/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen5/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen5/DatumPlane.FCStd
+    PartDesignTests/Compat/gen5/DatumPlane.delta.json
     PartDesignTests/Compat/gen5/DatumPlane.oracle.json
     PartDesignTests/Compat/gen5/DraftThickness.FCStd
     PartDesignTests/Compat/gen5/DraftThickness.oracle.json
@@ -1216,6 +1217,7 @@ set(PartDesign_CompatGen5
     PartDesignTests/Compat/gen5/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen5/RoundOnSpline.oracle.json
     PartDesignTests/Compat/gen5/RoundUnderLeaningWall.FCStd
+    PartDesignTests/Compat/gen5/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5/RoundUnderLeaningWall.oracle.json
     PartDesignTests/Compat/gen5/ScriptCompound.FCStd
     PartDesignTests/Compat/gen5/ScriptCompound.oracle.json
@@ -1273,6 +1275,7 @@ set(PartDesign_CompatGen5Macos
     PartDesignTests/Compat/gen5-macos/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen5-macos/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen5-macos/DatumPlane.FCStd
+    PartDesignTests/Compat/gen5-macos/DatumPlane.delta.json
     PartDesignTests/Compat/gen5-macos/DatumPlane.oracle.json
     PartDesignTests/Compat/gen5-macos/DraftThickness.FCStd
     PartDesignTests/Compat/gen5-macos/DraftThickness.oracle.json
@@ -1322,6 +1325,7 @@ set(PartDesign_CompatGen5Macos
     PartDesignTests/Compat/gen5-macos/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen5-macos/RoundOnSpline.oracle.json
     PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.FCStd
+    PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen5-macos/RoundUnderLeaningWall.oracle.json
     PartDesignTests/Compat/gen5-macos/ScriptCompound.FCStd
     PartDesignTests/Compat/gen5-macos/ScriptCompound.oracle.json
@@ -1379,8 +1383,10 @@ set(PartDesign_CompatGen6
     PartDesignTests/Compat/gen6/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen6/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen6/ChamferVaryingAngle.FCStd
+    PartDesignTests/Compat/gen6/ChamferVaryingAngle.delta.json
     PartDesignTests/Compat/gen6/ChamferVaryingAngle.oracle.json
     PartDesignTests/Compat/gen6/DatumPlane.FCStd
+    PartDesignTests/Compat/gen6/DatumPlane.delta.json
     PartDesignTests/Compat/gen6/DatumPlane.oracle.json
     PartDesignTests/Compat/gen6/DraftThickness.FCStd
     PartDesignTests/Compat/gen6/DraftThickness.oracle.json
@@ -1407,10 +1413,12 @@ set(PartDesign_CompatGen6
     PartDesignTests/Compat/gen6/MirroredMultiTransform.FCStd
     PartDesignTests/Compat/gen6/MirroredMultiTransform.oracle.json
     PartDesignTests/Compat/gen6/MitreAtLobeCorners.FCStd
+    PartDesignTests/Compat/gen6/MitreAtLobeCorners.delta.json
     PartDesignTests/Compat/gen6/MitreAtLobeCorners.oracle.json
     PartDesignTests/Compat/gen6/MitreRunOnHexagon.FCStd
     PartDesignTests/Compat/gen6/MitreRunOnHexagon.oracle.json
     PartDesignTests/Compat/gen6/MitreRunOnOctagonSphere.FCStd
+    PartDesignTests/Compat/gen6/MitreRunOnOctagonSphere.delta.json
     PartDesignTests/Compat/gen6/MitreRunOnOctagonSphere.oracle.json
     PartDesignTests/Compat/gen6/PadPocket.FCStd
     PartDesignTests/Compat/gen6/PadPocket.oracle.json
@@ -1435,8 +1443,10 @@ set(PartDesign_CompatGen6
     PartDesignTests/Compat/gen6/RevolveFreeFormProfile.FCStd
     PartDesignTests/Compat/gen6/RevolveFreeFormProfile.oracle.json
     PartDesignTests/Compat/gen6/RoundOnSpline.FCStd
+    PartDesignTests/Compat/gen6/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen6/RoundOnSpline.oracle.json
     PartDesignTests/Compat/gen6/RoundUnderLeaningWall.FCStd
+    PartDesignTests/Compat/gen6/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6/RoundUnderLeaningWall.oracle.json
     PartDesignTests/Compat/gen6/ScriptCompound.FCStd
     PartDesignTests/Compat/gen6/ScriptCompound.oracle.json
@@ -1496,8 +1506,10 @@ set(PartDesign_CompatGen6Macos
     PartDesignTests/Compat/gen6-macos/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen6-macos/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen6-macos/ChamferVaryingAngle.FCStd
+    PartDesignTests/Compat/gen6-macos/ChamferVaryingAngle.delta.json
     PartDesignTests/Compat/gen6-macos/ChamferVaryingAngle.oracle.json
     PartDesignTests/Compat/gen6-macos/DatumPlane.FCStd
+    PartDesignTests/Compat/gen6-macos/DatumPlane.delta.json
     PartDesignTests/Compat/gen6-macos/DatumPlane.oracle.json
     PartDesignTests/Compat/gen6-macos/DraftThickness.FCStd
     PartDesignTests/Compat/gen6-macos/DraftThickness.oracle.json
@@ -1524,10 +1536,12 @@ set(PartDesign_CompatGen6Macos
     PartDesignTests/Compat/gen6-macos/MirroredMultiTransform.FCStd
     PartDesignTests/Compat/gen6-macos/MirroredMultiTransform.oracle.json
     PartDesignTests/Compat/gen6-macos/MitreAtLobeCorners.FCStd
+    PartDesignTests/Compat/gen6-macos/MitreAtLobeCorners.delta.json
     PartDesignTests/Compat/gen6-macos/MitreAtLobeCorners.oracle.json
     PartDesignTests/Compat/gen6-macos/MitreRunOnHexagon.FCStd
     PartDesignTests/Compat/gen6-macos/MitreRunOnHexagon.oracle.json
     PartDesignTests/Compat/gen6-macos/MitreRunOnOctagonSphere.FCStd
+    PartDesignTests/Compat/gen6-macos/MitreRunOnOctagonSphere.delta.json
     PartDesignTests/Compat/gen6-macos/MitreRunOnOctagonSphere.oracle.json
     PartDesignTests/Compat/gen6-macos/PadPocket.FCStd
     PartDesignTests/Compat/gen6-macos/PadPocket.oracle.json
@@ -1552,8 +1566,10 @@ set(PartDesign_CompatGen6Macos
     PartDesignTests/Compat/gen6-macos/RevolveFreeFormProfile.FCStd
     PartDesignTests/Compat/gen6-macos/RevolveFreeFormProfile.oracle.json
     PartDesignTests/Compat/gen6-macos/RoundOnSpline.FCStd
+    PartDesignTests/Compat/gen6-macos/RoundOnSpline.delta.json
     PartDesignTests/Compat/gen6-macos/RoundOnSpline.oracle.json
     PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.FCStd
+    PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.delta.json
     PartDesignTests/Compat/gen6-macos/RoundUnderLeaningWall.oracle.json
     PartDesignTests/Compat/gen6-macos/ScriptCompound.FCStd
     PartDesignTests/Compat/gen6-macos/ScriptCompound.oracle.json

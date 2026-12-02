@@ -1,7 +1,12 @@
 {
- "approved": "c791, 11-22 (ops#940: the fix goes in fork-1.0.6 as compat-change with its delta.json)",
+ "approved": "c791, 11-22 (ops#940: the fix goes in fork-1.0.6 as compat-change with its delta.json); ops#1265: standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02",
  "changes": {
   "RoundOnSpline": {
+   "Body.shape.volume": {
+    "new": 22198.712114788443,
+    "old": 22198.71258567187,
+    "rel": 1e-09
+   },
    "RimRound.shape.area": {
     "new": 5030.945687928653,
     "old": 5030.945687928598,
@@ -10,11 +15,21 @@
      "roundtrip"
     ],
     "rel": 1e-09
+   },
+   "RimRound.shape.volume": {
+    "new": 22198.712114765895,
+    "old": 22198.712585095476,
+    "rel": 1e-09
+   },
+   "StadiumPad.shape.volume": {
+    "new": 22283.185307192347,
+    "old": 22283.18759100701,
+    "rel": 1e-09
    }
   }
  },
  "format": 1,
- "issue": "ops#940",
+ "issue": "ops#940; ops#1265",
  "label": "compat-change",
- "why": "the sketch solver solves the same sketch to the same bits in every process (unknowns in the caller's order, the start of a reduced equality from its kept parameter): RoundOnSpline's spline sketch re-solves in its last bits, and the round's readouts move by at most 2e-10 mm"
+ "why": "the sketch solver solves the same sketch to the same bits in every process (unknowns in the caller's order, the start of a reduced equality from its kept parameter): RoundOnSpline's spline sketch re-solves in its last bits, and the round's readouts move by at most 2e-10 mm; ops#1265: Shape.Volume: exact boundary integrals for plane, cylinder and extrusion faces (OCCT's adaptive integration read up to 2e-5 off on cylinders bounded by B-spline edges); volumes move by at most 1.0e-7 relative, StadiumPad to its closed form"
 }

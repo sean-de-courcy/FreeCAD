@@ -1029,7 +1029,7 @@ def differences(expected, actual, stage):
 DELTA_TOLERANCE = (1e-9, 1e-12)
 
 
-def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0]):
+def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     """{where: entry} for every float leaf that differs, old from `expected`, new from `actual`;
     and, as lines, every difference those entries don't cover: whatever `compare` (names, refs,
     guesses, objects, types included) still reports with the entries as the record's deltas. A
@@ -1048,7 +1048,11 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0]):
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
-    others, _ = compare(expected, actual, stage, names=names, deltas=entries, allDeltas=False)
+    # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
+    # naming revision, which the open migrates (ops#1265)
+    others, _ = compare(
+        expected, actual, stage, names=names, touched=touched, deltas=entries, allDeltas=False
+    )
     return entries, others
 
 
