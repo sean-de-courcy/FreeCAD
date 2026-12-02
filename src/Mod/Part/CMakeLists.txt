@@ -90,6 +90,7 @@ set(Part_tests
     parttests/RefineSplitWallsTest.py
     parttests/RefineNotchedBandTest.py
     parttests/RefineCircularExtrusionTest.py
+    parttests/RefineSphereCornerTest.py
     parttests/SplitEdgeNamesTest.py
     parttests/TopoShapeListTest.py
     parttests/ColorPerFaceTest.py

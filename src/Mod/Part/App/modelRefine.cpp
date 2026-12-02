@@ -41,6 +41,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepLib.hxx>
+#include <BRepLib_CheckCurveOnSurface.hxx>
 #include <BRepLib_FuseEdges.hxx>
 #include <BRepLib_MakeWire.hxx>
 #include <BRepTools.hxx>
@@ -54,6 +55,7 @@
 #include <BRepGProp.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <gp_Pnt2d.hxx>
+#include <gp_Vec2d.hxx>
 #include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_Curve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
@@ -66,6 +68,7 @@
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_ElementarySurface.hxx>
+#include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_SphericalSurface.hxx>
@@ -75,6 +78,7 @@
 #include <Geom_TrimmedCurve.hxx>
 #include <GeomAdaptor_Surface.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomProjLib.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
@@ -1545,6 +1549,110 @@ double boundarySlack(const TopoDS_Face& face, const TopTools_IndexedMapOfShape* 
     return slack;
 }
 
+// The largest distance between an edge's 3D curve and its curve on the face, by OCCT's optimizing
+// check (BRepLib_CheckCurveOnSurface, what BRepAlgoAPI_Check reports as InvalidCurveOnSurface), not
+// at sample points; negative where it cannot be read
+double exactCurveOnSurfaceGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
+{
+    BRepLib_CheckCurveOnSurface check(edge, face);
+    check.Perform();
+    return check.IsDone() ? check.MaxDistance() : -1.0;
+}
+
+// On a face built on a surface of its own (reframedSphereFace()) each edge's curve on the face is
+// the face fix's projection, which lies well off the edge between its sample points (review
+// pr620-r1 T1: 1.6e-5 off a fillet corner's circle near its ends, 1.5e-6 at nine even samples).
+// Each is projected again to 1e-9, moved by whole periods to start where the old one did, and kept
+// only where the exact check reads it closer than the old one. Seam edges are left as they are
+void reprojectOnFace(const TopoDS_Face& face)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (surface.IsNull()) {
+        return;
+    }
+    BRep_Builder builder;
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, face)) {
+            continue;
+        }
+        double first = 0.0, last = 0.0;
+        const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+        double first2d = 0.0, last2d = 0.0;
+        const Handle(Geom2d_Curve) old2d = BRep_Tool::CurveOnSurface(edge, face, first2d, last2d);
+        if (curve.IsNull() || old2d.IsNull()) {
+            continue;
+        }
+        const double oldGap = exactCurveOnSurfaceGap(edge, face);
+        if (oldGap < 0.0) {
+            continue;
+        }
+        double reached = 1e-9;
+        const Handle(Geom2d_Curve) new2d
+            = GeomProjLib::Curve2d(curve, first, last, surface, reached);
+        if (new2d.IsNull()) {
+            continue;
+        }
+        const gp_Pnt2d was = old2d->Value(first2d);
+        const gp_Pnt2d now = new2d->Value(first);
+        gp_Vec2d shift(0.0, 0.0);
+        if (surface->IsUPeriodic()) {
+            const double period = surface->UPeriod();
+            shift.SetX(period * std::round((was.X() - now.X()) / period));
+        }
+        if (surface->IsVPeriodic()) {
+            const double period = surface->VPeriod();
+            shift.SetY(period * std::round((was.Y() - now.Y()) / period));
+        }
+        if (shift.Magnitude() > 0.0) {
+            new2d->Translate(shift);
+        }
+        const double tolerance = BRep_Tool::Tolerance(edge);
+        builder.UpdateEdge(edge, new2d, face, tolerance);
+        builder.Range(edge, face, first, last);
+        const double newGap = exactCurveOnSurfaceGap(edge, face);
+        if (newGap < 0.0 || newGap >= oldGap) {
+            builder.UpdateEdge(edge, old2d, face, tolerance);
+            builder.Range(edge, face, first2d, last2d);
+        }
+    }
+}
+
+// The edge's tolerance (its vertices' at least as much) raised to its gap on the face by the exact
+// check, a hair over it so a check that reads the same maximum again passes. Tolerances only grow
+// (UpdateTolerance); an unreadable gap, or one past 1, is left as it is
+void raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
+{
+    const double measured = exactCurveOnSurfaceGap(edge, face);
+    const double gap = measured * (1.0 + 1e-3);
+    if (measured < 0.0 || gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
+        return;
+    }
+    BRep_Builder builder;
+    builder.UpdateEdge(edge, gap);
+    for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
+        builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
+    }
+}
+
+// Each edge of the face whose curve on the face lies off its 3D curve by more than its tolerance
+// gets that gap as its tolerance (its vertices at least as much), by the exact check (review
+// pr620-r1 T1: boundarySlack()'s nine samples read a tenth of the gap, and the face failed
+// BRepAlgoAPI_Check). Tolerances only grow; an unreadable gap is left for coversGroup() to refuse
+void raiseToGaps(const TopoDS_Face& face)
+{
+    if (BRep_Tool::Surface(face).IsNull()) {
+        return;
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        raiseToGap(edge, face);
+    }
+}
+
 // The merged face covers the group: the same area, within 1e-7 of it plus the slack of the
 // group's boundary edges on their own faces and on the merged face (ops#1044). Exact edges add
 // nothing. The slack is capped at 1e-4 of the area, so a face built on the complement of a
@@ -1794,13 +1902,22 @@ bool withinPeriods(const TopoDS_Face& face, Revolved kind)
     return u1 - u0 <= period && (kind != Revolved::Torus || v1 - v0 <= period);
 }
 
-TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+// `surface`: the surface to build on, or null for a copy of the first face's
+TopoDS_Face buildRevolvedFaceOn(
+    Revolved kind,
+    const FaceVectorType& faces,
+    const std::vector<EdgeVectorType>& boundaries,
+    const Handle(Geom_ElementarySurface) & surface
+)
 {
-    Handle(Geom_ElementarySurface) basis = elementarySurface(faces.at(0));
+    Handle(Geom_ElementarySurface) basis = surface;
     if (basis.IsNull()) {
-        return {};
+        basis = elementarySurface(faces.at(0));
+        if (basis.IsNull()) {
+            return {};
+        }
+        basis = copyOfSurface(basis);
     }
-    basis = copyOfSurface(basis);
 
     // The group's boundary without its degenerated edges (a cone's apex, a sphere's poles)
     std::vector<EdgeVectorType> kept;
@@ -1967,6 +2084,15 @@ TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const 
                 }
             }
             TopoDS_Face built = fixFace(maker.Face());
+            if (!built.IsNull() && !surface.IsNull()) {
+                // on a surface of its own (reframedSphereFace()) every pcurve is a new projection,
+                // off its circle by more than the edge's tolerance (1.5e-6 against 1e-7 on a
+                // fillet corner's octant): each edge's tolerance is raised to its measured gap, so
+                // coversGroup() reads the true slack; the caller refuses growth past growthAllowed().
+                // The curves are projected again first (review pr620-r1 T1)
+                reprojectOnFace(built);
+                raiseToGaps(built);
+            }
             if (built.IsNull() || !withinPeriods(built, kind)
                 || !BRepCheck_Analyzer(built).IsValid() || !coversGroup(faces, built)) {
                 return {};
@@ -2019,6 +2145,96 @@ TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const 
     }
     if (!coversGroup(faces, face)) {
         return {};
+    }
+    return face;
+}
+
+// A sphere patch in pieces whose frame puts a pole on its boundary or its seam across it (ops#1223,
+// class R): a fillet's corner sphere revolved about an axis through a corner of the patch, in two
+// faces split along a quarter circle (Runner Clamp #10: three such corners, where Onshape has one
+// face each). On the first face's frame the group is refused (a boundary running into a pole, a
+// pole of another face's frame, a wire round the axis). A patch lying within 80 degrees of the
+// direction w from the centre to the group's centre of mass is built instead on the same sphere
+// framed with its axis square to w and its seam opposite w, as FilletFallback's cornerTool frames
+// a corner, so neither pole nor seam touches it; the degenerated edges at the old poles are
+// dropped from its boundary. Hemispheres and larger stay refused, and every check of the normal
+// path applies; a face whose fix raised a tolerance of the group's past growthAllowed() is refused
+TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+{
+    auto sphere = Handle(Geom_SphericalSurface)::DownCast(elementarySurface(faces.at(0)));
+    if (sphere.IsNull()) {
+        return {};
+    }
+    GProp_GProps group;
+    for (const auto& f : faces) {
+        GProp_GProps props;
+        BRepGProp::SurfaceProperties(f, props);
+        group.Add(props);
+    }
+    const gp_Pnt centre = sphere->Location();
+    if (group.Mass() <= 0.0) {
+        return {};
+    }
+    const gp_Vec toMass(centre, group.CentreOfMass());
+    if (toMass.Magnitude() < 1e-3 * sphere->Radius()) {
+        return {};
+    }
+    const gp_Dir w(toMass);
+    const double limit = std::cos(80.0 * std::numbers::pi / 180.0);
+    std::vector<EdgeVectorType> kept;
+    for (const auto& boundary : boundaries) {
+        EdgeVectorType edges;
+        for (const auto& edge : boundary) {
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            BRepAdaptor_Curve curve(edge);
+            const double first = curve.FirstParameter();
+            const double last = curve.LastParameter();
+            constexpr int samples = 8;
+            for (int i = 0; i <= samples; ++i) {
+                const gp_Vec d(centre, curve.Value(first + i * (last - first) / samples));
+                if (d.Magnitude() < Precision::Confusion()
+                    || d.Normalized().Dot(gp_Vec(w)) < limit) {
+                    return {};
+                }
+            }
+            edges.push_back(edge);
+        }
+        if (!edges.empty()) {
+            kept.push_back(edges);
+        }
+    }
+    if (kept.empty()) {
+        return {};
+    }
+    const gp_Dir axis = w.IsParallel(gp::DZ(), 0.1) ? gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DX())))
+                                                     : gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DZ())));
+    Handle(Geom_SphericalSurface) framed
+        = new Geom_SphericalSurface(gp_Ax3(centre, axis, w.Reversed()), sphere->Radius());
+
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (const auto& f : faces) {
+        builder.Add(compound, f);
+    }
+    const Tolerances before(compound);
+    TopoDS_Face face = buildRevolvedFaceOn(Revolved::Sphere, faces, kept, framed);
+    if (!face.IsNull() && before.grew()) {
+        face.Nullify();
+    }
+    if (face.IsNull()) {
+        before.putBack();
+    }
+    return face;
+}
+
+TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
+{
+    TopoDS_Face face = buildRevolvedFaceOn(kind, faces, boundaries, {});
+    if (face.IsNull() && kind == Revolved::Sphere) {
+        face = reframedSphereFace(faces, boundaries);
     }
     return face;
 }
@@ -3388,6 +3604,38 @@ bool FaceUniter::processOnce()
                     faceFixer.FixWireTool()->FixSelfIntersectionMode() = 0;
                 }
                 faceFixer.Perform();
+            }
+            // Each fused edge's tolerance covers its gap on each fixed face, by the exact check:
+            // fusedEdgeFollowsItsFaces() reads nine samples and allows growthAllowed(), and the
+            // face fix leaves a gap a hair over the tolerance (ops#1223 class R: a hole's two
+            // sphere-cylinder edges, fused once the sphere's pieces merge, 1.16e-7 off the
+            // cylinder at tolerance 1e-7, and BRepAlgoAPI_Check flagged the face). Raised here,
+            // so the check below refuses a fuse that needs more than growthAllowed()
+            for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                if (!resultEdges.IsBound(group.Key())) {
+                    continue;
+                }
+                const TopoDS_Edge fused = TopoDS::Edge(resultEdges(group.Key()));
+                // a line or a circle on a plane lies on it exactly: no check (a plate's thousands
+                // of fused edges, ops#1144)
+                double first {}, last {};
+                const Handle(Geom_Curve) curve = BRep_Tool::Curve(fused, first, last);
+                const bool conic = !curve.IsNull()
+                    && (curve->DynamicType() == STANDARD_TYPE(Geom_Line)
+                        || curve->DynamicType() == STANDARD_TYPE(Geom_Circle));
+                for (mapIt.Initialize(fixedFaces); mapIt.More(); mapIt.Next()) {
+                    const TopoDS_Face& face = TopoDS::Face(mapIt.Value());
+                    if (conic
+                        && BRep_Tool::Surface(face)->DynamicType() == STANDARD_TYPE(Geom_Plane)) {
+                        continue;
+                    }
+                    for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More(); xe.Next()) {
+                        if (xe.Current().IsSame(fused)) {
+                            raiseToGap(TopoDS::Edge(xe.Current()), face);
+                            break;
+                        }
+                    }
+                }
             }
             // After them: no tolerance grew, of a fused edge or of anything the shape had
             bool grew = false;
