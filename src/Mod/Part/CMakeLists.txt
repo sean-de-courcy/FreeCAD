@@ -79,6 +79,7 @@ set(Part_tests
     parttests/BooleanLostToolTest.py
     parttests/BRep_tests.py
     parttests/CompoundFilterTest.py
+    parttests/CylinderWrapTest.py
     parttests/Geom2d_tests.py
     parttests/part_test_objects.py
     parttests/regression_tests.py

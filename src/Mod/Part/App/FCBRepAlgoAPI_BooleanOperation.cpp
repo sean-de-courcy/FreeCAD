@@ -64,7 +64,16 @@
 #include <BOPDS_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepTools_Modification.hxx>
+#include <BRepTools_Modifier.hxx>
 #include <Extrema_GenLocateExtPS.hxx>
+#include <Geom2d_Curve.hxx>
+#include <Geom_Circle.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Vec.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <IntSurf_PntOn2S.hxx>
 #include <IntTools_Context.hxx>
@@ -379,6 +388,139 @@ NCollection_List<IntSurf_PntOn2S> startPoints(
     return border;
 }
 
+/* FreeCAD-CH ops#1082 (notes/gasket-volume-class-v.md section 7.8): OCCT's analytic
+ * cylinder/cylinder intersection (the quadric/quadric path of IntPatch) misses or misplaces the
+ * curves of two cylinders whose axes are a few degrees apart (measured up to 15 deg), silently:
+ * the result is valid and the BOP check passes, but material is lost or kept. The
+ * implicit/parametric intersection of the same pair is right. So for each face pair of two
+ * cylinders whose axes are neither parallel nor more than WrapAngleMax apart, the filler
+ * intersects the pair again with the smaller cylinder's surface replaced by a
+ * Geom_SurfaceOfLinearExtrusion of its circle, and the curves and points found replace OCCT's.
+ * The wrapper has the cylinder's own (u, v), so the pcurves found are pcurves on the original face:
+ * the faces, edges and history the Boolean builds from them stay on the cylinders. Parallel axes
+ * never failed and stay on OCCT's path. Its numbers (the band, 1e-9 rad below) decide a saved
+ * result (R3): they don't change without a compat-change. */
+constexpr double WrapAngleMin = 1e-9;                // rad: below it, the axes count as parallel
+constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
+
+/// The cylinder under \a surface (itself or a trimmed one), or null
+Handle(Geom_CylindricalSurface) cylinderOf(const Handle(Geom_Surface)& surface)
+{
+    Handle(Geom_Surface) basis = surface;
+    if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(basis)) {
+        basis = trimmed->BasisSurface();
+    }
+    return Handle(Geom_CylindricalSurface)::DownCast(basis);
+}
+
+/// Whether two axes are in the wrapper's band; the angle from the cross product, so that axes
+/// parallel up to rounding stay out
+bool inWrapBand(const gp_Dir& a, const gp_Dir& b)
+{
+    const double angle = std::atan2(gp_Vec(a).Crossed(gp_Vec(b)).Magnitude(), std::fabs(a.Dot(b)));
+    return angle > WrapAngleMin && angle <= WrapAngleMax;
+}
+
+/// \a surface (a cylinder or a trimmed one) as the extrusion of its circle along its axis, with
+/// the same (u, v): the circle lies in the cylinder's X and Y directions, so u is the same angle
+/// for a right- or left-handed position, and v runs along the axis from the same origin
+Handle(Geom_Surface) wrapperOf(const Handle(Geom_Surface)& surface)
+{
+    const Handle(Geom_CylindricalSurface) cylinder = cylinderOf(surface);
+    if (cylinder.IsNull()) {
+        return {};
+    }
+    const gp_Ax3& position = cylinder->Position();
+    const gp_Dir normal = position.XDirection().Crossed(position.YDirection());
+    Handle(Geom_Circle) circle = new Geom_Circle(
+        gp_Ax2(position.Location(), normal, position.XDirection()),
+        cylinder->Radius()
+    );
+    Handle(Geom_Surface) wrapper = new Geom_SurfaceOfLinearExtrusion(circle, position.Direction());
+    if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+        trimmed->Bounds(u0, u1, v0, v1);
+        wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, v0, v1);
+    }
+    return wrapper;
+}
+
+/// Puts the wrapper surface under one face and keeps everything else: the face's pcurves are
+/// valid on it as they are
+class WrapFace: public BRepTools_Modification
+{
+public:
+    WrapFace(const TopoDS_Face& face, const Handle(Geom_Surface)& wrapper)
+        : face(face)
+        , wrapper(wrapper)
+    {}
+
+    bool NewSurface(
+        const TopoDS_Face& f,
+        Handle(Geom_Surface)& s,
+        TopLoc_Location& location,
+        double& tolerance,
+        bool& reverseWires,
+        bool& reverseFace
+    ) override
+    {
+        if (!f.IsSame(face)) {
+            return false;
+        }
+        BRep_Tool::Surface(f, location);
+        s = wrapper;
+        tolerance = BRep_Tool::Tolerance(f);
+        reverseWires = false;
+        reverseFace = false;
+        return true;
+    }
+    bool NewCurve(const TopoDS_Edge&, Handle(Geom_Curve)&, TopLoc_Location&, double&) override
+    {
+        return false;
+    }
+    bool NewPoint(const TopoDS_Vertex&, gp_Pnt&, double&) override
+    {
+        return false;
+    }
+    bool NewCurve2d(
+        const TopoDS_Edge& e,
+        const TopoDS_Face& f,
+        const TopoDS_Edge&,
+        const TopoDS_Face&,
+        Handle(Geom2d_Curve)& c,
+        double& tolerance
+    ) override
+    {
+        if (!f.IsSame(face)) {
+            return false;
+        }
+        double first = 0;
+        double last = 0;
+        c = BRep_Tool::CurveOnSurface(e, f, first, last);
+        tolerance = BRep_Tool::Tolerance(e);
+        return !c.IsNull();
+    }
+    bool NewParameter(const TopoDS_Vertex&, const TopoDS_Edge&, double&, double&) override
+    {
+        return false;
+    }
+    GeomAbs_Shape Continuity(
+        const TopoDS_Edge& e,
+        const TopoDS_Face& f1,
+        const TopoDS_Face& f2,
+        const TopoDS_Edge&,
+        const TopoDS_Face&,
+        const TopoDS_Face&
+    ) override
+    {
+        return BRep_Tool::Continuity(e, f1, f2);
+    }
+
+private:
+    TopoDS_Face face;
+    Handle(Geom_Surface) wrapper;
+};
+
 class CrossingFiller: public BOPAlgo_PaveFiller
 {
 public:
@@ -386,9 +528,12 @@ public:
         : BOPAlgo_PaveFiller(allocator)
     {}
 
-    int retried = 0;    ///< pairs intersected again
-    int recovered = 0;  ///< pairs that got a curve
-    int curves = 0;     ///< curves added
+    bool recoverCrossings = false;  ///< ops#901's retries (the wrapper of ops#1082 always runs)
+    int retried = 0;                ///< pairs intersected again
+    int recovered = 0;              ///< pairs that got a curve
+    int curves = 0;                 ///< curves added
+    int wrapped = 0;                ///< ops#1082: cylinder pairs intersected through the wrapper
+    int wrapFailed = 0;             ///< of those, pairs left as OCCT found them
 
 protected:
     void PerformFF(const Message_ProgressRange& range) override
@@ -405,6 +550,23 @@ protected:
                 return;
             }
             BOPDS_InterfFF& pair = pairs.ChangeValue(k);
+            {
+                int n1 = 0;
+                int n2 = 0;
+                pair.Indices(n1, n2);
+                bool done = false;
+                try {
+                    OCC_CATCH_SIGNALS
+                    done = wrapCylinders(pair, n1, n2);
+                }
+                catch (const Standard_Failure&) {
+                    ++wrapFailed;  // left as OCCT found it
+                    done = true;
+                }
+                if (done || !recoverCrossings) {
+                    continue;
+                }
+            }
             if (pair.Curves().Length() > 0 || pair.Points().Length() > 0 || pair.TangentFaces()) {
                 continue;
             }
@@ -422,6 +584,103 @@ protected:
     }
 
 private:
+    /// ops#1082: a pair of two cylinders in the band intersected again through the wrapper of the
+    /// smaller one, its curves and points replacing OCCT's; true for every pair in the band
+    bool wrapCylinders(BOPDS_InterfFF& pair, int n1, int n2)
+    {
+        const TopoDS_Face f1 = TopoDS::Face(myDS->Shape(n1));
+        const TopoDS_Face f2 = TopoDS::Face(myDS->Shape(n2));
+        // With the faces' locations applied, for the axes
+        const Handle(Geom_CylindricalSurface) c1 = cylinderOf(BRep_Tool::Surface(f1));
+        const Handle(Geom_CylindricalSurface) c2 = cylinderOf(BRep_Tool::Surface(f2));
+        if (c1.IsNull() || c2.IsNull() || !inWrapBand(c1->Axis().Direction(), c2->Axis().Direction())) {
+            return false;
+        }
+        ++wrapped;
+        const bool wrapFirst = c1->Radius() <= c2->Radius();
+        const TopoDS_Face& smaller = wrapFirst ? f1 : f2;
+        TopLoc_Location location;
+        const Handle(Geom_Surface) wrapper = wrapperOf(BRep_Tool::Surface(smaller, location));
+        BRepTools_Modifier modifier(smaller, new WrapFace(smaller, wrapper));
+        if (!modifier.IsDone() || modifier.ModifiedShape(smaller).ShapeType() != TopAbs_FACE) {
+            ++wrapFailed;
+            return true;
+        }
+        const TopoDS_Face w = TopoDS::Face(modifier.ModifiedShape(smaller));
+        TopoDS_Face g1 = wrapFirst ? w : f1;
+        TopoDS_Face g2 = wrapFirst ? f2 : w;
+        // Far from the origin, intersect near it, as PerformFF does (BOPAlgo_FaceFace::Perform)
+        gp_Trsf toOrigin;
+        const bool moved = BOPAlgo_Tools::TrsfToPoint(
+            myDS->ShapeInfo(n1).Box(),
+            myDS->ShapeInfo(n2).Box(),
+            toOrigin
+        );
+        if (moved) {
+            g1.Move(TopLoc_Location(toOrigin));
+            g2.Move(TopLoc_Location(toOrigin));
+        }
+        IntTools_FaceFace intersector;
+        intersector.SetParameters(
+            mySectionAttribute.Approximation(),
+            mySectionAttribute.PCurveOnS1(),
+            mySectionAttribute.PCurveOnS2(),
+            1.e-7
+        );
+        intersector.SetFuzzyValue(myFuzzyValue);
+        intersector.Perform(g1, g2, false);
+        if (!intersector.IsDone()) {
+            ++wrapFailed;
+            return true;
+        }
+        intersector.PrepareLines3D(false);
+        // OCCT's tolerances for the pair, of the original (analytic) faces
+        const double tolFF = toleranceFF(BRepAdaptor_Surface(f1, false), BRepAdaptor_Surface(f2, false));
+        const double boxExpand = tolFF
+            + std::max(BRep_Tool::MaxTolerance(f1, TopAbs_VERTEX),
+                       BRep_Tool::MaxTolerance(f2, TopAbs_VERTEX));
+        const gp_Trsf back = toOrigin.Inverted();
+        auto& curvesOut = pair.ChangeCurves();
+        auto& pointsOut = pair.ChangePoints();
+        curvesOut.Clear();
+        pointsOut.Clear();
+        const auto& lines = intersector.Lines();
+        for (int i = 1; i <= lines.Length(); ++i) {
+            IntTools_Curve curve = lines(i);
+            if (moved) {
+                curve.Curve()->Transform(back);
+            }
+            Bnd_Box box;
+            if (!IntTools_Tools::CheckCurve(curve, box)) {
+                continue;
+            }
+            BOPDS_Curve& kept = curvesOut.Appended();
+            kept.SetCurve(curve);
+            box.Enlarge(boxExpand);
+            kept.SetBox(box);
+            kept.SetTolerance(std::max(curve.Tolerance(), tolFF));
+        }
+        const auto& points = intersector.Points();
+        for (int i = 1; i <= points.Length(); ++i) {
+            gp_Pnt p = points(i).P1().Pnt();
+            if (moved) {
+                p.Transform(back);
+            }
+            double u1 = 0, v1 = 0, u2 = 0, v2 = 0;
+            points(i).P1().Parameters(u1, v1);
+            points(i).P2().Parameters(u2, v2);
+            BOPDS_Point& kept = pointsOut.Appended();
+            kept.SetPnt(p);
+            kept.SetPnt2D1(gp_Pnt2d(u1, v1));
+            kept.SetPnt2D2(gp_Pnt2d(u2, v2));
+        }
+        pair.SetTangentFaces(intersector.TangentFaces());
+        if (curvesOut.Length() > 0 || pointsOut.Length() > 0) {
+            myDS->AddInterf(n1, n2);
+        }
+        return true;
+    }
+
     void recover(BOPDS_InterfFF& pair, int n1, int n2)
     {
         const TopoDS_Face f1 = TopoDS::Face(myDS->Shape(n1));
@@ -857,6 +1116,46 @@ struct FlagBack
     FlagBack& operator=(const FlagBack&) = delete;
     Standard_Boolean& flag;
 };
+
+/// ops#1082: whether two of the operation's shapes (an argument or a tool each, two tools
+/// included) have cylindrical faces whose axes are in the wrapper's band and whose boxes meet: the
+/// pairs CrossingFiller intersects again. A filter only: the filler decides per face pair
+bool hasWrapPair(const TopTools_ListOfShape& arguments, const TopTools_ListOfShape& tools, double gap)
+{
+    struct Cylinder
+    {
+        int owner;
+        gp_Dir axis;
+        Bnd_Box box;
+    };
+    std::vector<Cylinder> cylinders;
+    int owner = 0;
+    for (const TopTools_ListOfShape* list : {&arguments, &tools}) {
+        for (TopTools_ListOfShape::Iterator it(*list); it.More(); it.Next(), ++owner) {
+            for (TopExp_Explorer xp(it.Value(), TopAbs_FACE); xp.More(); xp.Next()) {
+                const TopoDS_Face& face = TopoDS::Face(xp.Current());
+                const Handle(Geom_CylindricalSurface) cylinder = cylinderOf(BRep_Tool::Surface(face));
+                if (cylinder.IsNull()) {
+                    continue;
+                }
+                Bnd_Box box;
+                BRepBndLib::Add(face, box);
+                box.Enlarge(gap + BRep_Tool::Tolerance(face));
+                cylinders.push_back({owner, cylinder->Axis().Direction(), box});
+            }
+        }
+    }
+    for (std::size_t i = 0; i < cylinders.size(); ++i) {
+        for (std::size_t j = i + 1; j < cylinders.size(); ++j) {
+            if (cylinders[i].owner != cylinders[j].owner
+                && inWrapBand(cylinders[i].axis, cylinders[j].axis)
+                && !cylinders[i].box.IsOut(cylinders[j].box)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 }  // namespace
 
 /** FreeCAD-CH ops#901: this operation built with a CrossingFiller in place of OCCT's own
@@ -870,7 +1169,7 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
 {
     Part::SignalException sig;
     // ops#901, see above
-    auto buildRecoveringCrossings = [this](const Message_ProgressRange& range) {
+    auto buildRecoveringCrossings = [this](const Message_ProgressRange& range, bool recover) {
         Clear();
         TopTools_ListOfShape all = myArguments;
         for (TopTools_ListOfShape::Iterator it(myTools); it.More(); it.Next()) {
@@ -884,6 +1183,7 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
         filler->SetNonDestructive(myNonDestructive);
         filler->SetGlue(myGlue);
         filler->SetUseOBB(myUseOBB);
+        filler->recoverCrossings = recover;
         try {
             filler->Perform(scope.Next(7));
         }
@@ -904,6 +1204,13 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
                 filler->retried,
                 filler->recovered,
                 filler->curves
+            );
+        }
+        if (filler->wrapped > 0) {
+            Base::Console().log(
+                "Boolean: %d cylinder pairs at a small angle intersected again, %d left (ops#1082)\n",
+                filler->wrapped,
+                filler->wrapFailed
             );
         }
         myDSFiller = filler;
@@ -940,10 +1247,12 @@ void FCBRepAlgoAPI_BooleanOperation::Build(const Message_ProgressRange& progress
         FCBRepAlgoAPIHelper::refuseFacesWithoutWidth(myArguments);
         FCBRepAlgoAPIHelper::refuseFacesWithoutWidth(myTools);
         // FreeCAD-CH ops#901: OCCT skips the face/face step under glue on purpose, and a section
-        // isn't this class's
-        if (Part::FuzzyHelper::getCrossingRecovery() && myOperation != BOPAlgo_SECTION
-            && myGlue == BOPAlgo_GlueOff) {
-            buildRecoveringCrossings(progressRange);
+        // isn't this class's. ops#1082: the filler also takes every operation with a pair of
+        // cylinders at a small angle, the recovery of ops#901 or not
+        const bool recover = Part::FuzzyHelper::getCrossingRecovery();
+        if (myOperation != BOPAlgo_SECTION && myGlue == BOPAlgo_GlueOff
+            && (recover || hasWrapPair(myArguments, myTools, myFuzzyValue))) {
+            buildRecoveringCrossings(progressRange, recover);
         }
         else
 #if OCC_VERSION_HEX >= 0x070600
