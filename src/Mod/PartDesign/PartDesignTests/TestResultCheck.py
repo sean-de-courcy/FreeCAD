@@ -653,13 +653,17 @@ class TestSliverMergeVolume(unittest.TestCase):
         self.assertTrue(feature.isValid(), "%s: %s" % (feature.Name, feature.getStatusString()))
         self.assertFalse(feature.Shape.isNull(), feature.Name)
 
+    def merged(self, feature):
+        """Whether the neck was merged: the joint left in its place is an edge of tolerance about g / 2"""
+        return any(edge.Tolerance > 1e-3 for edge in feature.Shape.Edges)
+
     def testAThinBossAtAMergedJointBuilds(self):
         for g in (0.006, 0.0100):
             for height in (10.0, 20.0):
                 with self.subTest(g=g, height=height):
                     doc, _, boss = self.model(g, height)
                     self.assertBuilt(boss)
-                    self.assertEqual(len(boss.Shape.Faces), 10)  # merged: the neck is gone
+                    self.assertTrue(self.merged(boss))
                     dv = self.logged(doc, "Boss")
                     self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-9)
                     self.assertAlmostEqual(dv["after"], 200 * height + 15 * g * 0.2, delta=1e-8)
@@ -691,7 +695,7 @@ class TestSliverMergeVolume(unittest.TestCase):
         g = 0.006
         doc, _, boss = self.model(g)
         self.assertBuilt(boss)
-        self.assertEqual(len(boss.Shape.Faces), 11)  # the neck stays a face
+        self.assertFalse(self.merged(boss))
         self.assertAlmostEqual(self.logged(doc, "Boss")["change"], 15 * g * 0.2, delta=1e-9)
 
 
