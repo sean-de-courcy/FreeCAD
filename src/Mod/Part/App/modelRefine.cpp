@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -1013,14 +1014,52 @@ bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSur
 // and no seam edge; OCCT projects points to the principal period, finds them outside that face, and
 // its booleans then drop the face's sections (FSLC #30: a revolve across such a wall overlapped nothing).
 // Such a group is left as it was, the way ShapeUpgrade_UnifySameDomain leaves it.
-static TopoDS_Face withinOnePeriod(const TopoDS_Face& face)
+//
+// A face spanning a whole period lies on it in one of two ways. With a seam edge across it, closed
+// on the face, whose two pcurves lie a period apart (as OCCT builds a band): its span within
+// PConfusion() of the period. Without one, on the surface's own period [0, 2 pi], its boundary
+// touching itself on the surface's seam, as OCCT's booleans make a band notched up to its circle on
+// the seam: its span within 1e-7, read to about 1e-9 either side of 2 pi depending on the platform
+// (PR 622 on macOS: 2 pi + 1.41e-9 on Windows). Without one elsewhere (a band notched up to its
+// circle away from the seam, joined at the vertex there, on the group's surface) it is refused: it
+// passes BRepCheck, but OCCT's booleans on the refined shape then come out invalid or off in volume
+// (PR 622's skeptic: a cone so notched, cut by a slab across the band, 124.449 against 177.975).
+// Checked in u, or in v round a torus' tube (`alongU` false)
+static bool withinThePeriod(const TopoDS_Face& face, bool alongU)
 {
-    if (face.IsNull()) {
-        return face;
-    }
     Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
-    if (u1 - u0 > 2.0 * std::numbers::pi + Precision::PConfusion()) {
+    const double low = alongU ? u0 : v0;
+    const double high = alongU ? u1 : v1;
+    const double turn = 2.0 * std::numbers::pi;
+    if (high - low < turn - 1e-6) {
+        return true;
+    }
+    for (TopExp_Explorer xp(face, TopAbs_EDGE); xp.More(); xp.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(xp.Current());
+        if (!BRep_Tool::IsClosed(edge, face)) {
+            continue;
+        }
+        Standard_Real first = 0.0, last = 0.0;
+        const Handle(Geom2d_Curve) one
+            = BRep_Tool::CurveOnSurface(TopoDS::Edge(edge.Oriented(TopAbs_FORWARD)), face, first, last);
+        const Handle(Geom2d_Curve) two
+            = BRep_Tool::CurveOnSurface(TopoDS::Edge(edge.Oriented(TopAbs_REVERSED)), face, first, last);
+        if (one.IsNull() || two.IsNull()) {
+            continue;
+        }
+        const gp_Pnt2d a = one->Value(0.5 * (first + last));
+        const gp_Pnt2d b = two->Value(0.5 * (first + last));
+        if (std::fabs(alongU ? a.X() - b.X() : a.Y() - b.Y()) > 0.5 * turn) {
+            return high - low <= turn + Precision::PConfusion();
+        }
+    }
+    return std::fabs(low) <= 1e-7 && std::fabs(high - turn) <= 1e-7;
+}
+
+static TopoDS_Face withinOnePeriod(const TopoDS_Face& face)
+{
+    if (face.IsNull() || !withinThePeriod(face, true)) {
         return TopoDS_Face();
     }
     return face;
@@ -1088,7 +1127,35 @@ struct Tolerances
 // wires of a band the face comes out with no area; in the cylinder's (u, v) the boundary is one loop
 // without a seam, running through the shared vertex twice. The edges of both wires in one wire, each
 // wire's own from that vertex round to it again. Null unless they share exactly one vertex
-static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two)
+// A wire's edges in their order, starting at `vertex`, appended to `edges`; false when the vertex
+// is not one the wire runs through or the explorer misses an edge
+static bool edgesFrom(const TopoDS_Wire& wire, const TopoDS_Vertex& vertex, std::vector<TopoDS_Edge>& edges)
+{
+    std::vector<TopoDS_Edge> ordered;
+    std::size_t start = 0;
+    bool found = false;
+    for (BRepTools_WireExplorer xp(wire); xp.More(); xp.Next()) {
+        if (!found && xp.CurrentVertex().IsSame(vertex)) {
+            start = ordered.size();
+            found = true;
+        }
+        ordered.push_back(xp.Current());
+    }
+    // the explorer, with no face, can stop short of a wire's last edges: every edge or none
+    int count = 0;
+    for (TopExp_Explorer xp(wire, TopAbs_EDGE); xp.More(); xp.Next()) {
+        ++count;
+    }
+    if (!found || ordered.size() != static_cast<std::size_t>(count)) {
+        return false;
+    }
+    std::rotate(ordered.begin(), ordered.begin() + static_cast<std::ptrdiff_t>(start), ordered.end());
+    edges.insert(edges.end(), ordered.begin(), ordered.end());
+    return true;
+}
+
+// The one vertex two wires share; null unless they share exactly one
+static TopoDS_Vertex sharedVertex(const TopoDS_Wire& one, const TopoDS_Wire& two)
 {
     TopTools_IndexedMapOfShape vertices;
     TopExp::MapShapes(one, TopAbs_VERTEX, vertices);
@@ -1100,35 +1167,56 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
             ++count;
         }
     }
-    if (count != 1) {
+    return count == 1 ? shared : TopoDS_Vertex();
+}
+
+// The vertex a group's boundary touches itself at: the one two wires share, or one a wire runs
+// through twice (the two loops of joinedAtVertex() as one wire, as BRepLib_MakeWire can chain
+// them: a cone bore notched up to its circle). Null unless there is exactly one
+static TopoDS_Vertex pinchOf(const std::vector<TopoDS_Wire>& wires)
+{
+    TopoDS_Vertex pinch;
+    int count = 0;
+    for (const auto& wire : wires) {
+        TopTools_IndexedDataMapOfShapeListOfShape starts;
+        for (TopoDS_Iterator it(wire); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Value());
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            const TopoDS_Vertex first = TopExp::FirstVertex(edge, Standard_True);
+            if (!starts.Contains(first)) {
+                starts.Add(first, TopTools_ListOfShape());
+            }
+            starts.ChangeFromKey(first).Append(edge);
+        }
+        for (int i = 1; i <= starts.Extent(); ++i) {
+            if (starts(i).Extent() > 1 && !starts.FindKey(i).IsSame(pinch)) {
+                pinch = TopoDS::Vertex(starts.FindKey(i));
+                ++count;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < wires.size(); ++i) {
+        for (std::size_t j = i + 1; j < wires.size(); ++j) {
+            const TopoDS_Vertex shared = sharedVertex(wires[i], wires[j]);
+            if (!shared.IsNull() && !shared.IsSame(pinch)) {
+                pinch = shared;
+                ++count;
+            }
+        }
+    }
+    return count == 1 ? pinch : TopoDS_Vertex();
+}
+
+static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two)
+{
+    const TopoDS_Vertex shared = sharedVertex(one, two);
+    if (shared.IsNull()) {
         return {};
     }
-    // a wire's edges in their order, starting at the shared vertex
-    auto fromShared = [&shared](const TopoDS_Wire& wire, std::vector<TopoDS_Edge>& edges) {
-        std::vector<TopoDS_Edge> ordered;
-        std::size_t start = 0;
-        bool found = false;
-        for (BRepTools_WireExplorer xp(wire); xp.More(); xp.Next()) {
-            if (!found && xp.CurrentVertex().IsSame(shared)) {
-                start = ordered.size();
-                found = true;
-            }
-            ordered.push_back(xp.Current());
-        }
-        // the explorer, with no face, can stop short of a wire's last edges: every edge or none
-        int count = 0;
-        for (TopExp_Explorer xp(wire, TopAbs_EDGE); xp.More(); xp.Next()) {
-            ++count;
-        }
-        if (!found || ordered.size() != static_cast<std::size_t>(count)) {
-            return false;
-        }
-        std::rotate(ordered.begin(), ordered.begin() + static_cast<std::ptrdiff_t>(start), ordered.end());
-        edges.insert(edges.end(), ordered.begin(), ordered.end());
-        return true;
-    };
     std::vector<TopoDS_Edge> edges;
-    if (!fromShared(one, edges) || !fromShared(two, edges)) {
+    if (!edgesFrom(one, shared, edges) || !edgesFrom(two, shared, edges)) {
         return {};
     }
     TopoDS_Wire wire;
@@ -1139,6 +1227,37 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     }
     wire.Closed(Standard_True);
     return wire;
+}
+
+// The angle a copy of a surface of revolution is turned about its axis so that a joined loop's
+// shared vertex (joinedAtVertex()) lies on the copy's seam, u = 0: the face then spans the
+// copy's own period [0, 2 pi], as OCCT's booleans make such a face where the notch reaches the
+// circle on the seam (PR 622's skeptic: built on the group's surface, the face spans u0 to u0 +
+// 2 pi across that surface's seam, and booleans on the refined shape come out invalid or off in
+// volume; on the seam they are right). Torus tubes are not turned: their v starts on the outer
+// equator whatever the frame. Null where the vertex isn't on the surface or its u can't be made 0
+static Handle(Geom_ElementarySurface)
+    turnedToVertex(const Handle(Geom_ElementarySurface) & surface, const TopoDS_Vertex& vertex)
+{
+    if (vertex.IsNull()) {
+        return {};
+    }
+    // u is the angle from the frame's X direction toward its Y direction (angleAbout())
+    const gp_Pnt point = BRep_Tool::Pnt(vertex);
+    double u = 0.0;
+    if (!angleAbout(surface->Position(), point, u)) {
+        return {};
+    }
+    // a left-handed frame's u runs the other way round the axis
+    for (const double angle : {u, -u}) {
+        Handle(Geom_ElementarySurface) copy = Handle(Geom_ElementarySurface)::DownCast(surface->Copy());
+        copy->Rotate(gp_Ax1(copy->Position().Location(), copy->Position().Direction()), angle);
+        double now = 0.0;
+        if (angleAbout(copy->Position(), point, now) && std::fabs(now) <= Precision::PConfusion()) {
+            return copy;
+        }
+    }
+    return {};
 }
 
 namespace
@@ -1307,7 +1426,28 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        return onItsEdges(faceMaker.Face());
+        const TopoDS_Face face = onItsEdges(faceMaker.Face());
+        if (!face.IsNull()) {
+            return face;
+        }
+        // refused: where the boundary touches itself at a vertex (a notched bore's two loops in
+        // one wire), once more on the cylinder turned to have its seam there (turnedToVertex())
+        const Handle(Geom_ElementarySurface) turned = turnedToVertex(surface, pinchOf(allWires));
+        if (turned.IsNull()) {
+            return dummy;
+        }
+        BRepBuilderAPI_MakeFace again(turned, allWires.front());
+        for (std::size_t i = 1; i < allWires.size() && again.IsDone(); ++i) {
+            again.Add(allWires[i]);
+        }
+        if (!again.IsDone()) {
+            return dummy;
+        }
+        const TopoDS_Face retried = onItsEdges(again.Face());
+        if (retried.IsNull() || !BRepCheck_Analyzer(retried).IsValid() || !coversGroup(faces, retried)) {
+            return dummy;
+        }
+        return retried;
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1316,10 +1456,17 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 
         const TopoDS_Wire joined = joinedAtVertex(encirclingWires.front(), encirclingWires.back());
         if (!joined.IsNull()) {
-            // one loop: the outer wire, the inner wires as holes in it. Kept only when valid,
-            // covering the group, and with no tolerance of the group's grown past growthAllowed();
-            // else the group stays as it is, its tolerances put back (the face fix writes into the
-            // group's own edges, as for cones)
+            // one loop: the outer wire, the inner wires as holes in it, on a copy of the cylinder
+            // turned to have its seam through the vertex the loop touches itself at
+            // (turnedToVertex()). Kept only when valid, on that period, covering the group, and
+            // with no tolerance of the group's grown past growthAllowed(); else the group stays
+            // as it is, its tolerances put back (the face fix writes into the group's own edges,
+            // as for cones)
+            const Handle(Geom_ElementarySurface) turned
+                = turnedToVertex(surface, sharedVertex(encirclingWires.front(), encirclingWires.back()));
+            if (turned.IsNull()) {
+                return dummy;
+            }
             TopoDS_Compound group;
             BRep_Builder builder;
             builder.MakeCompound(group);
@@ -1327,7 +1474,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 builder.Add(group, f);
             }
             const Tolerances before(group);
-            BRepBuilderAPI_MakeFace faceMaker(surface, joined);
+            BRepBuilderAPI_MakeFace faceMaker(turned, joined);
             for (const auto& inner : innerWires) {
                 if (!faceMaker.IsDone()) {
                     break;
@@ -1337,6 +1484,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             TopoDS_Face face;
             if (faceMaker.IsDone()) {
                 face = withinOnePeriod(fixFace(faceMaker.Face()));
+            }
+            if (!face.IsNull()) {
+                // the face fix's projections, the pieces' own pcurves being on the group's
+                // cylinder: projected again, the tolerances raised to the exact gaps (onItsEdges())
+                reprojectOnFace(face);
+                raiseToGaps(face);
             }
             if (face.IsNull() || before.grew() || !BRepCheck_Analyzer(face).IsValid()
                 || !coversGroup(faces, face)) {
@@ -1913,13 +2066,10 @@ bool revolvedEqual(Revolved kind, const TopoDS_Face& faceOne, const TopoDS_Face&
 }
 
 // The UV range of a merged face stays within one period, as withinOnePeriod() for cylinders: in u
-// for all three, in v too for a torus
+// for all three, in v too for a torus (withinThePeriod())
 bool withinPeriods(const TopoDS_Face& face, Revolved kind)
 {
-    Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    const double period = 2.0 * std::numbers::pi + Precision::PConfusion();
-    return u1 - u0 <= period && (kind != Revolved::Torus || v1 - v0 <= period);
+    return withinThePeriod(face, true) && (kind != Revolved::Torus || withinThePeriod(face, false));
 }
 
 // `surface`: the surface to build on, or null for a copy of the first face's
@@ -2069,10 +2219,20 @@ TopoDS_Face buildRevolvedFaceOn(
         // (joinedAtVertex(), ops#1223 class T): a band whose one end circle is whole and whose other
         // end is notched up to it (BACKUP - FM Otw Plug #19: a pocket's two hyperbolas meeting on a
         // cone's end circle; as two wires of a band the face came out invalid). The joined loop is
-        // the outer wire, the inner wires holes in it; growth past growthAllowed() is refused
+        // the outer wire, the inner wires holes in it, on a copy of the surface turned to have its
+        // seam through the vertex the loop touches itself at (turnedToVertex(); a torus' tube
+        // can't be turned: withinPeriods() refuses its face); growth past growthAllowed() is
+        // refused
         const TopoDS_Wire joined = !cap && encircling.size() == 2
             ? joinedAtVertex(encircling.front(), encircling.back())
             : TopoDS_Wire();
+        // the group's surface turned to have its seam through the vertex its boundary touches
+        // itself at (pinchOf()), where there is one: the joined loop is built on it; a face built
+        // on the group's surface that is refused is built on it again (a bore's two loops in one
+        // wire). Null where there is none, or round a torus' tube
+        const TopoDS_Vertex pinch = cap || roundTube > 0 ? TopoDS_Vertex() : pinchOf(wires);
+        const Handle(Geom_ElementarySurface) turned
+            = pinch.IsNull() ? Handle(Geom_ElementarySurface)() : turnedToVertex(basis, pinch);
 
         // The face from the wires as they run, or with each wire reversed (`reverse`). Which of
         // the two bounds the group depends on the orientation of the face the surface is copied
@@ -2080,7 +2240,7 @@ TopoDS_Face buildRevolvedFaceOn(
         // torus in two pieces came out invalid with negative area as built, valid reversed;
         // ops#1122, NS88 Labyrinth #18: a round along one wall in two Forward faces on one torus)
         bool raised = false;  // the last attempt's raiseToGaps() raised a tolerance
-        auto attempt = [&](bool reverse, bool useJoined) -> TopoDS_Face {
+        auto attempt = [&](bool reverse, bool useJoined, const Handle(Geom_ElementarySurface)& on) -> TopoDS_Face {
             raised = false;
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
@@ -2107,7 +2267,7 @@ TopoDS_Face buildRevolvedFaceOn(
                 order.push_back(encircling.back());
                 inside = false;
             }
-            BRepBuilderAPI_MakeFace maker(basis, run(order.front()), inside);
+            BRepBuilderAPI_MakeFace maker(on, run(order.front()), inside);
             if (!maker.IsDone()) {
                 return {};
             }
@@ -2150,33 +2310,43 @@ TopoDS_Face buildRevolvedFaceOn(
         }
         const Tolerances before(group);
         // The joined loop first, then, where it fails, the band of two wires as before the join
-        // (review pr622-r1 T1: a cone notched up to its circle at 135 degrees merged as a band)
+        // (review pr622-r1 T1: a cone notched up to its circle at 135 degrees merged as a band).
+        // The joined loop on the turned surface only; the others on the group's surface, then on
+        // the turned one
         for (const bool useJoined : {true, false}) {
             if (useJoined && joined.IsNull()) {
                 continue;
             }
-            for (const bool reverse : {false, true}) {
-                before.putBack();
-                face = attempt(reverse, useJoined);
-                if (face.IsNull() || !sameCentre(faces, face)) {
+            const std::vector<Handle(Geom_ElementarySurface)> surfaces = useJoined
+                ? std::vector<Handle(Geom_ElementarySurface)> {turned}
+                : std::vector<Handle(Geom_ElementarySurface)> {basis, turned};
+            for (const auto& on : surfaces) {
+                if (on.IsNull()) {
                     continue;
                 }
-                if ((reverse || cap || useJoined || raised) && before.grew()) {
-                    continue;
-                }
-                switch (sideOnGroup(faces, face)) {
-                    case Side::Same:
-                        return face;
-                    case Side::Opposite:
-                        face.Reverse();
-                        return face;
-                    case Side::Unchecked:
-                        if (!reverse && !cap) {
+                for (const bool reverse : {false, true}) {
+                    before.putBack();
+                    face = attempt(reverse, useJoined, on);
+                    if (face.IsNull() || !sameCentre(faces, face)) {
+                        continue;
+                    }
+                    if ((reverse || cap || useJoined || raised || on != basis) && before.grew()) {
+                        continue;
+                    }
+                    switch (sideOnGroup(faces, face)) {
+                        case Side::Same:
                             return face;
-                        }
-                        break;
-                    case Side::Unknown:
-                        break;
+                        case Side::Opposite:
+                            face.Reverse();
+                            return face;
+                        case Side::Unchecked:
+                            if (!reverse && !cap) {
+                                return face;
+                            }
+                            break;
+                        case Side::Unknown:
+                            break;
+                    }
                 }
             }
         }
