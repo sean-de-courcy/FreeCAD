@@ -6888,6 +6888,22 @@ class TestPipeKinkCorner(unittest.TestCase):
                 delta = 4 * KINK_JOIN_TOLERANCE * reference.Volume
                 self.assertAlmostEqual(pipe.Shape.Volume, reference.Volume, delta=delta)
 
+    def testBisectorCutNeverTakesTheArcLeg(self):
+        """Review r4's LineArcClearCircleOut and LineArcClearCircleOut09: the circle 1.0 and 0.9 off
+        the spine, "out" 5. The bisector cut took a piece of the arc leg itself (0.0082 under the
+        bisector mitre, unseen by the bookkeeping). Refused, or the bisector mitre: never less."""
+        for offset in (1.0, 0.9):
+            with self.subTest(offset=offset):
+                self.renew()
+                pipe, line, arc, before = self.offSpinePipe("out", 5, offset)
+                if not pipe.isValid():
+                    self.assertIn("'Right corner' can't join the sweep", pipe.getStatusString())
+                    continue
+                self.assertValidSolid(pipe)
+                reference = self.bisectorMitre(line, arc, before, offset)
+                delta = 4 * KINK_JOIN_TOLERANCE * reference.Volume
+                self.assertAlmostEqual(pipe.Shape.Volume, reference.Volume, delta=delta)
+
     def testRefusals(self):
         """Loud stops, never a silent solid: a kink past 90 degrees beside the arc; a leg shorter
         than the mitres at its ends reach. (A closed spine keeps OCCT's corner, as before.)"""
