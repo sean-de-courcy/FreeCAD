@@ -10,8 +10,10 @@ one face each. Three causes, each with its model here:
 - A cone notched up to its end circle: a frustum (radius 6 at z = 0, 5 at z = 3) cut by a wedge whose
   two planes meet on a line through a point of the top circle, so the notch's sides rise from the
   bottom circle to meet the top circle at one vertex. The wall's boundary is then two loops round
-  the axis touching there, which the cone path built as a band (an invalid face); the cylinder path
-  joins them (class T), now the cone path too.
+  the axis touching there, which the cone path built as a band (an invalid face). As one face its
+  boundary touches itself there (class T), and OCCT's booleans on it go wrong (ops#1297): the wall
+  stays two faces, as ShapeUpgrade_UnifySameDomain leaves it, and a slab cut across the band, the
+  next feature's boolean, is valid and exact at every turn of the notch and at every scale.
 - A rounded rim cut through by a slot: a disc of radius 8 and height 4, its top rim rounded with
   radius 2 (a torus), cut by a tilted slot across the whole disc. The round is left as two pieces,
   each a C going round the axis but for the slot. OCCT's default area integration of the merged
@@ -21,7 +23,7 @@ one face each. Three causes, each with its model here:
   with approximated edges. The test whether a boundary goes round the axis now measures the turn
   along each edge in its own direction.
 
-Expected, geometrically: the notched wall is one face; the slotted round and the slotted wall are
+Expected, geometrically: the notched wall is two faces; the slotted round and the slotted wall are
 two faces each, one per piece. Each shape is valid, with the unrefined shape's volume and area."""
 
 import math
@@ -104,28 +106,71 @@ class RefineSeamPairTest(unittest.TestCase):
         for angle in ANGLES:
             with self.subTest(angle=angle):
                 raw = Part.makeCone(6, 5, 3).cut(turned(wedge(1.5, 1.0), angle))
-                self.refined(raw, Part.Cone, 2, 1)
+                self.refined(raw, Part.Cone, 2, 2)
 
     def testConeNotchedBore(self):
         block = Part.makeBox(20, 20, 3, V(-10, -10, 0))
         raw = block.cut(Part.makeCone(6, 5, 3).cut(turned(wedge(1.5, 1.0), 45)))
-        self.refined(raw, Part.Cone, 2, 1)
+        self.refined(raw, Part.Cone, 2, 2)
 
     def testConeGroovedUpToItsCircle(self):
-        # review pr622-r1 T1: where the joined loop fails, the band of two wires as before. At 135
-        # degrees integration merges the band into a face whose curves lie off its edges past
-        # growthAllowed() (BRepAlgoAPI_Check flags it): it now stays two faces, valid and clean
-        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), -90))
-        self.refined(raw, Part.Cone, 2, 1).check(True)
-        raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), 135))
-        self.refined(raw, Part.Cone, 2, 2).check(True)
+        # review pr622-r1 T1: at 135 degrees integration merged the band of two wires into a face
+        # whose curves lie off its edges past growthAllowed() (BRepAlgoAPI_Check flags it). Every
+        # turn stays two faces, valid and clean; at 0 the notch is on the cone's own seam, and
+        # OCCT's cut is one face already
+        for angle in range(-180, 180, 15):
+            with self.subTest(angle=angle):
+                raw = Part.makeCone(6, 5, 3).cut(turned(groove(5.0, 3.0), angle))
+                self.refined(raw, Part.Cone, 1, 1 if angle == 0 else 2).check(True)
 
     def testCylinderNotchedUpToItsCircle(self):
         # class T's case, the pin in one piece notched off its seam
         for angle in ANGLES:
             with self.subTest(angle=angle):
                 raw = Part.makeCylinder(5, 3).cut(turned(wedge(1.5, 1.0), angle))
-                self.refined(raw, Part.Cylinder, 2, 1)
+                self.refined(raw, Part.Cylinder, 2, 2)
+
+    def slabCut(self, solid, scale, angle):
+        """The wall `solid` (a cone or a cylinder at `scale`) grooved up to its top circle at
+        `angle`, refined, then cut by a slab across the band (z from 1.2 to 2.2, scaled): the
+        refined shape's cut must be valid, clean and the unrefined shape's, to 1e-7. Its volume,
+        unscaled"""
+        s = scale
+        raw = solid.cut(turned(groove(5.0 * s, 3.0 * s, 0.5, 6.0 * s, 8.0 * s), angle))
+        refined = raw.removeSplitter()
+        self.assertTrue(refined.isValid())
+        slab = Part.makeBox(20 * s, 20 * s, 1.0 * s, V(-10 * s, -10 * s, 1.2 * s))
+        expected = raw.cut(slab).Volume
+        cut = refined.cut(slab)
+        self.assertTrue(cut.isValid())
+        cut.check(True)
+        self.assertTrue(relativelyEqual(cut.Volume, expected, 1e-7), (cut.Volume, expected))
+        return cut.Volume / s**3
+
+    def testFollowOnSlabCut(self):
+        # ops#1297 (PR 622's skeptic a2): the notched band merged into one face passed BRepCheck,
+        # but a slab cut across it came out invalid (the cylinder, integration's class T since
+        # ba3629d1ae) or off in volume (the cone: 124.449 against 177.975). In two faces the cut
+        # is exact at every turn
+        for angle in list(range(-180, 180, 30)) + [-37, 45, 135, 100]:
+            with self.subTest(kind="cone", angle=angle):
+                volume = self.slabCut(Part.makeCone(6, 5, 3), 1.0, angle)
+                self.assertTrue(relativelyEqual(volume, 177.975098, 1e-7), volume)
+            with self.subTest(kind="cylinder", angle=angle):
+                volume = self.slabCut(Part.makeCylinder(5, 3), 1.0, angle)
+                self.assertTrue(relativelyEqual(volume, 150.292765, 1e-7), volume)
+
+    def testFollowOnSlabCutAtScales(self):
+        # the same at radius 50 to 5000 (integration's cylinder: 17 to 29 percent off at 10 and
+        # 1000, ops#1297)
+        for scale in (10.0, 100.0, 1000.0):
+            for angle in (-90, 45, 135, -105, -37):
+                with self.subTest(kind="cone", scale=scale, angle=angle):
+                    volume = self.slabCut(Part.makeCone(6 * scale, 5 * scale, 3 * scale), scale, angle)
+                    self.assertTrue(relativelyEqual(volume, 177.975098, 1e-6), volume)
+                with self.subTest(kind="cylinder", scale=scale, angle=angle):
+                    volume = self.slabCut(Part.makeCylinder(5 * scale, 3 * scale), scale, angle)
+                    self.assertTrue(relativelyEqual(volume, 150.292765, 1e-6), volume)
 
     def testRoundCutThroughBySlot(self):
         for angle in (-90, 30, 180):
