@@ -3433,20 +3433,26 @@ class OverflowTest(unittest.TestCase):
                 self.assertIn("the exact construction covers lines and circles", str(refused.exception))
 
     @staticmethod
-    def tiltedLedge(h, t, wall):
+    def tiltedLedge(h, t, wall, second=None):
         # testPastAConcaveEdgeTheWallGrows' step with its ledge tilted about the wall's foot (the line y 4,
         # z 10 - h): z = 10 - h + (y - 4) t, so the ledge is not square to the wall y 4 above it.
         # "plane": the ledge is a plane. "nurbs": the same plane as a bilinear B-spline patch that runs on
         # under the step (to y 6). "short": the patch ends at the wall's foot (y 4). "split": two such
-        # patches, which meet at x 10, the middle of the dressed-up edge
-        zl = lambda y: 10 - h + (y - 4) * t
+        # patches, which meet at x 10, the middle of the dressed-up edge; the second tilted by `second`
+        # (t if None: one plane)
         if wall == "plane":
+            zl = lambda y: 10 - h + (y - 4) * t
             section = [V(-1, -1, zl(-1)), V(-1, 4, 10 - h), V(-1, 4, 11), V(-1, -1, 11)]
             air = Part.Face(Part.makePolygon(section + section[:1])).extrude(V(22, 0, 0))
             return Part.makeBox(20, 10, 10).cut(air)
         y1 = 6 if wall == "nurbs" else 4
         lower = []
-        for x0, x1 in ((-5, 10), (10, 25)) if wall == "split" else ((-5, 25),):
+        if wall == "split":
+            patches = ((-5, 10, t), (10, 25, t if second is None else second))
+        else:
+            patches = ((-5, 25, t),)
+        for x0, x1, tilt in patches:
+            zl = lambda y: 10 - h + (y - 4) * tilt
             patch = Part.BSplineSurface()
             patch.buildFromPolesMultsKnots(
                 [[V(x0, -1, zl(-1)), V(x0, y1, zl(y1))], [V(x1, -1, zl(-1)), V(x1, y1, zl(y1))]],
@@ -3508,22 +3514,48 @@ class OverflowTest(unittest.TestCase):
         # nothing to check the result against. They are refused.
         # S1, two walls on two surfaces along one foot ("split": two patches that meet under the edge's
         # middle): the first patch, run on past its end, would cut the dress-up off in front of the second
-        # too. Here the two are one plane, but the construction can't know it of two B-spline surfaces
-        # (a second patch twisted to -5 degrees came out 0.117 mm3 wrong, built).
+        # too (a second patch twisted to -5 degrees came out 0.117 mm3 wrong, built). The second patch
+        # here meets the first's 5 degrees at a crease: at -5 degrees the two are no tangent neighbours
+        # and refuse wall by wall; at 4.9 they are tangent neighbours within ops#898 T's tolerance (1e-2
+        # rad), and its joint trim (trimByTangentWalls) refuses them for the same reason
         # S2, a steep ledge (30 degrees over a wall 0.3 high): its plane would cut the whole chamfer or
         # round away and narrow the strip on the top face (it built a shape with no dress-up face)
-        for wall, h, degrees, message in (
-            ("split", 0.5, 5, "in front of another wall"),
-            ("plane", 0.3, 30, "on its other face"),
-            ("plane", 0.3, 60, "on its other face"),
+        for wall, h, degrees, second, message in (
+            ("split", 0.5, 5, -5, "in front of another wall"),
+            ("split", 0.5, 5, 4.9, "in front of another wall"),
+            ("plane", 0.3, 30, None, "on its other face"),
+            ("plane", 0.3, 60, None, "on its other face"),
         ):
             for kind in ("Chamfer", "Fillet"):
-                with self.subTest(wall=wall, kind=kind, degrees=degrees):
-                    base = self.tiltedLedge(h, math.tan(math.radians(degrees)), wall)
-                    self.assertEqual(len(base.Faces), 9 if wall == "split" else 8)
+                with self.subTest(wall=wall, kind=kind, degrees=degrees, second=second):
+                    base = self.tiltedLedge(
+                        h,
+                        math.tan(math.radians(degrees)),
+                        wall,
+                        None if second is None else math.tan(math.radians(second)),
+                    )
+                    # the wall above a crease is two faces
+                    self.assertEqual(len(base.Faces), 10 if wall == "split" else 8)
                     with self.assertRaises(Part.OCCError) as refused:
                         self.dressUp(kind, base, 1.0, [edge_between(base, (0, 4, 10), (20, 4, 10))])
                     self.assertIn(message, str(refused.exception))
+
+    def testATiltedWallInTwoTangentPatchesIsTrimmedAsOne(self):
+        # S1's split with both patches on one plane (ops#1240): the two walls are tangent neighbours,
+        # which ops#898 T trims together, each over its own stretch of the foot. The result is the one
+        # plane ledge's, by its closed-form volume and by shape
+        h, t = 0.5, math.tan(math.radians(5))
+        base = self.tiltedLedge(h, t, "split")
+        self.assertEqual(len(base.Faces), 9)
+        plane = self.tiltedLedge(h, t, "plane")
+        for kind in ("Chamfer", "Fillet"):
+            with self.subTest(kind=kind):
+                shape = self.dressUp(kind, base, 1.0, [edge_between(base, (0, 4, 10), (20, 4, 10))])
+                volume, _ = self.tiltedLedgeResult(kind, h, t)
+                self.assertBuilt(shape, volume)
+                self.assertAlmostEqual(shape.Volume, volume, delta=1e-5)
+                one = self.dressUp(kind, plane, 1.0, [edge_between(plane, (0, 4, 10), (20, 4, 10))])
+                self.assertLess(shape.cut(one).Volume + one.cut(shape).Volume, 1e-5)
 
     def testConcavePastItsFaceIsClippedAtTheRibsTop(self):
         # A concave round past its face: r 8 at a rib's foot, the rib 4 high. Onshape clips it at
@@ -7865,6 +7897,370 @@ def lobe_feet(shape):
     ]
 
 
+class RunOnPastEndTest(unittest.TestCase):
+    """ops#898 D (notes/overflow-runon-898d.md): a round on a straight convex edge between two
+    planes whose end section reaches material past its plane end face, where one of its faces runs
+    on past the end beside the round and the other side is air (K3). Onshape runs the round straight
+    on through that material to where it ends, with no flat left in the end plane (RB138 L3, L4;
+    RB139; the form of FGC - ALL Single FG Heat Wire Clip #12 and HNY-DSN Case #261). Where neither
+    face runs on, the round stops with a flat (K2, cause L); where its section stays on the end face,
+    it is the plain round (K0). OCCT fails or returns an invalid shape on each K3 form here but one
+    edge alone at a bump (T6b), where its valid result is the run-on one"""
+
+    PLAIN = 1 - math.pi / 4  # a round's section over r^2
+
+    def half(self, x0, length, r=9.0):
+        # The lower half of a cylinder r about the x axis at y 10, z 10: its flat top flush with
+        # the block's top
+        cyl = Part.makeCylinder(r, length, FreeCAD.Vector(x0, 10, 10), FreeCAD.Vector(1, 0, 0))
+        return cyl.common(Part.makeBox(length, 20, r, FreeCAD.Vector(x0, 0, 10 - r)))
+
+    def tops(self, shape, z, ys, x0=0.0, x1=30.0):
+        out = []
+        for e in shape.Edges:
+            if e.Curve.TypeId != "Part::GeomLine":
+                continue
+            p, q = e.Vertexes[0].Point, e.Vertexes[-1].Point
+            if (
+                abs(p.z - z) < 1e-7
+                and abs(q.z - z) < 1e-7
+                and abs(p.y - q.y) < 1e-7
+                and any(abs(p.y - y) < 1e-7 for y in ys)
+                and abs(min(p.x, q.x) - x0) < 1e-7
+                and abs(max(p.x, q.x) - x1) < 1e-7
+            ):
+                out.append(e)
+        self.assertEqual(len(out), len(ys))
+        return out
+
+    def handle(self, length=10.0, refine=True):
+        block = Part.makeBox(30, 20, 10).fuse(self.half(30, length))
+        return block.removeSplitter() if refine else block
+
+    def check(self, base, result, removed, faces):
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertEqual(len(result.Faces), faces)
+        # What the rounds removed, and nothing added
+        self.assertAlmostEqual(base.cut(result).Volume, removed, delta=2e-5)
+        self.assertLess(result.cut(base).Volume, 1e-7)
+
+    def noFace(self, result, axis, at, normal):
+        # No face of the result in the end plane facing the way the round ran on (cause L's flat)
+        for face in result.Faces:
+            if face.Surface.TypeId != "Part::GeomPlane":
+                continue
+            n = face.normalAt(*face.Surface.parameter(face.CenterOfMass))
+            if abs(getattr(face.CenterOfMass, axis) - at) < 1e-7 and getattr(n, axis) * normal > 1 - 1e-9:
+                self.fail("a face is left in the end plane")
+
+    def rounds(self, result, r):
+        return [f for f in result.Faces if f.Surface.TypeId == "Part::GeomCylinder" and abs(f.Surface.Radius - r) < 1e-9]
+
+    def roundNames(self, result, r):
+        return [
+            n
+            for n, i in result.ElementMap.items()
+            if i.startswith("Face")
+            and result.getElement(i).Surface.TypeId == "Part::GeomCylinder"
+            and abs(result.getElement(i).Surface.Radius - r) < 1e-9
+        ]
+
+    def testRunsOnThroughAFlushHandle(self):
+        # T1 (RB138 L3, L4): the round runs on over the handle to its far end, x 0..40
+        base = self.handle()
+        base.Tag = 1  # an element map: the rounds' names
+        for r, removed in ((2, 53.232946), (4, 230.132262)):
+            result = base.makeFillet(r, self.tops(base, 10, (0.0, 20.0)))
+            self.check(base, result, removed, 10)
+            self.noFace(result, "x", 30, -1)
+            rounds = self.rounds(result, r)
+            self.assertEqual(len(rounds), 2)
+            for face in rounds:
+                self.assertAlmostEqual(face.BoundBox.XMin, 0, delta=1e-7)
+                self.assertAlmostEqual(face.BoundBox.XMax, 40, delta=1e-7)
+            names = self.roundNames(result, r)
+            self.assertEqual(len(names), 2)
+            for name in names:
+                self.assertIn("FLT", name)
+                self.assertIn("GEN", name)
+
+    def testSectionOnTheEndFace(self):
+        # T2 (RB138 L1, L2, K0): the section stays on the end face, beside the handle: plain
+        base = self.handle()
+        for r in (0.8, 1.0):
+            result = base.makeFillet(r, self.tops(base, 10, (0.0, 20.0)))
+            self.check(base, result, 2 * self.PLAIN * r * r * 30, 10)
+            for face in self.rounds(result, r):
+                self.assertAlmostEqual(face.BoundBox.XMax, 30, delta=1e-7)
+
+    def testStandingHandleKeepsTheFlat(self):
+        # T3 (RB138 L6, K2: cause L): the whole cylinder stands above the top, so neither face runs
+        # on: the plain round, the flat in x = 30 grows
+        cyl = Part.makeCylinder(9, 10, FreeCAD.Vector(30, 10, 10), FreeCAD.Vector(1, 0, 0))
+        base = Part.makeBox(30, 20, 10).fuse(cyl).removeSplitter()
+        result = base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        self.check(base, result, 2 * self.PLAIN * 16 * 30, 11)
+        for face in self.rounds(result, 4):
+            self.assertAlmostEqual(face.BoundBox.XMax, 30, delta=1e-7)
+
+    def testRunsOnWhereTheOtherFaceEnds(self):
+        # T5 (RB139): a cuboid on a lower one; the front face runs on, the top ends: one cylinder
+        # x -5..30, the top consumed
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 4, 20).fuse(Part.makeBox(5, 4, 17, V(-5, 0, 0))).removeSplitter()
+        result = base.makeFillet(4, self.tops(base, 20, (0.0,)))
+        self.check(base, result, 103.219213, 8)
+        rounds = self.rounds(result, 4)
+        self.assertEqual(len(rounds), 1)
+        self.assertAlmostEqual(rounds[0].BoundBox.XMin, -5, delta=1e-7)
+
+    def testSeamOnTheRunningFace(self):
+        # T8: T1 unrefined, a seam between the block's top and the handle's: the same solid
+        base = self.handle(refine=False)
+        result = base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        # (the handle's cylinder stays in its two halves, as the seam leaves it)
+        self.check(base, result, 230.132262, 12)
+
+    def testEndAgainstAFlushWall(self):
+        # T9: a narrow block run into a wider one, tops coplanar: the wall beside the round is
+        # material, so the round stops at the wall as before
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 10, 10, V(0, 10, 0)).fuse(Part.makeBox(20, 30, 10, V(30, 0, 0)))
+        base = base.removeSplitter()
+        result = base.makeFillet(4, self.tops(base, 10, (10.0,)))
+        self.check(base, result, self.PLAIN * 16 * 30, 11)
+
+    def testRunsOnAtBothEnds(self):
+        # T10: a handle on each end face; T11: a handle 60 long. The run-on over a handle is its
+        # section's common with the half disc times the handle's length, which T1 r 4 gives
+        runOn = (230.132262 - 2 * self.PLAIN * 16 * 30) / 10
+        base = Part.makeBox(30, 20, 10).fuse(self.half(30, 10)).fuse(self.half(-10, 10))
+        base = base.removeSplitter()
+        result = base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        self.check(base, result, 2 * self.PLAIN * 16 * 30 + 20 * runOn, 12)
+        self.noFace(result, "x", 0, 1)
+        self.noFace(result, "x", 30, -1)
+        base = self.handle(60)
+        result = base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        self.check(base, result, 2 * self.PLAIN * 16 * 30 + 60 * runOn, 10)
+
+    def testRefusals(self):
+        # T7: each refused with its test named
+        V = FreeCAD.Vector
+        block = Part.makeBox(30, 20, 10)
+        # The run-on material reaches a block standing on the handle's far end, its side on the
+        # side face's plane
+        base = block.fuse(self.half(30, 10)).fuse(Part.makeBox(10, 20, 15, V(40, 0, 0)))
+        base = base.removeSplitter()
+        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end lies"):
+            base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        # A second lump past a gap (a wall on a thin floor past the handle)
+        base = block.fuse(self.half(30, 10)).fuse(Part.makeBox(50, 20, 0.5)).fuse(Part.makeBox(3, 20, 10, V(44, 0, 0)))
+        base = base.removeSplitter()
+        with self.assertRaisesRegex(Exception, "run on past its end: the material past its end is not one piece"):
+            base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+        # A chamfer keeps today's outcome (RB138 L5 is not built: filed on ops#898)
+        base = self.handle()
+        with self.assertRaises(Exception):
+            base.makeChamfer(2, self.tops(base, 10, (0.0, 20.0)))
+
+    def testPickedEdgeAlongTheRunOnKeepsTheEnd(self):
+        # A box handle x 30..40, 0.5 in from the front, flush with the top; the block's front top
+        # edge and the handle's picked together. The handle's own round takes the corner the run-on
+        # would: each edge's plain round, the same solid, as today (review pr898d-r1)
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 20, 10).fuse(Part.makeBox(10, 19, 10, V(30, 0.5, 0))).removeSplitter()
+        edges = self.tops(base, 10, (0.0,)) + self.tops(base, 10, (0.5,), 30.0, 40.0)
+        for r in (2, 4):
+            result = base.makeFillet(r, edges)
+            self.assertTrue(result.isValid())
+            self.assertEqual(len(result.Solids), 1)
+            self.assertAlmostEqual(base.cut(result).Volume, self.PLAIN * r * r * 40, delta=2e-5)
+            self.assertLess(result.cut(base).Volume, 1e-7)
+
+    def testExitsThroughARoundedEnd(self):
+        # U2 (review pr898d-r2): a box handle flush with the top, its far top edge rounded r 1
+        # first; the front round runs on through the handle and out through that round: the base
+        # less the round's corner prism run straight on
+        V = FreeCAD.Vector
+        base = Part.makeBox(30, 20, 10).fuse(Part.makeBox(10, 18, 10, V(30, 1, 0))).removeSplitter()
+        far = [e for e in base.Edges if e.Curve.TypeId == "Part::GeomLine"
+               and all(abs(v.Point.x - 40) < 1e-7 and abs(v.Point.z - 10) < 1e-7 for v in e.Vertexes)]
+        self.assertEqual(len(far), 1)
+        base = base.makeFillet(1, far)
+        r = 4
+        corner = Part.makeBox(60, r, r, V(0, 0, 10 - r)).cut(
+            Part.makeCylinder(r, 60, V(0, r, 10 - r), V(1, 0, 0)))
+        expected = base.cut(corner)
+        result = base.makeFillet(r, self.tops(base, 10, (0.0,)))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertAlmostEqual(base.cut(result).Volume, base.Volume - expected.Volume, delta=2e-5)
+        self.assertLess(result.cut(expected).Volume, 2e-5)
+        self.assertLess(expected.cut(result).Volume, 2e-5)
+
+    def lowerForms(self):
+        # U3 (oracle orc898d, RB192-RB198; reviews pr898d-r1 to r4): a box handle on the block's end
+        # face, x 30..40, y 1..19, flush with the top to x 35 and lower past it, in each form. Onshape
+        # runs r 4 on the front top edge straight on to x 40 through the lower material. Each form's
+        # oracle dV where it has a row
+        V = FreeCAD.Vector
+
+        def xz(points):
+            wire = Part.makePolygon([V(x, 1, z) for x, z in points] + [V(points[0][0], 1, points[0][1])])
+            return Part.Face(wire).extrude(V(0, 18, 0))
+
+        def stepped(lower=9.9):
+            return Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(Part.makeBox(5, 18, lower, V(35, 1, 0)))
+
+        high = Part.makeBox(5.5, 18, 10, V(30, 1, 0))
+        edge = [e for e in high.Edges if abs(e.BoundBox.XMin - 35.5) < 1e-7 and abs(e.BoundBox.XMax - 35.5) < 1e-7
+                and abs(e.BoundBox.ZMin - 10) < 1e-7 and abs(e.BoundBox.ZMax - 10) < 1e-7]
+        rounded = high.makeFillet(0.5, edge).fuse(Part.makeBox(4.5, 18, 9.5, V(35.5, 1, 0)))
+        curved = Part.makeBox(5, 18, 10, V(35, 1, 0)).common(Part.makeCylinder(200, 5, V(35, 10, -190.1), V(1, 0, 0)))
+        s = Part.BSplineSurface()
+        poles = [[V(35, 1, 9.9), V(35, 19, 9.9)], [V(40, 1, 9.9), V(40, 19, 9.9)]]
+        s.buildFromPolesMultsKnots(poles, [2, 2], [2, 2], [0, 1], [0, 1], False, False, 1, 1)
+        pocket = Part.makeBox(10, 18, 10, V(30, 1, 0)).cut(Part.makeBox(3, 3, 1, V(34, 2, 9)))
+        return [
+            ("flush (RB192)", Part.makeBox(10, 18, 10, V(30, 1, 0)), 115.477646),
+            ("square step (RB193)", stepped(), 114.274667),
+            ("step beside a flush rib (RB194)", stepped().fuse(Part.makeBox(5, 2, 10, V(35, 3, 0))), 114.477646),
+            ("tilted floor (RB195)", xz([(30, 0), (40, 0), (40, 9.85), (35, 9.9), (35, 10), (30, 10)]), 114.019391),
+            ("curved floor (RB196)", Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(curved), 112.747286),
+            ("pocket in the top (RB197)", pocket, 114.436321),
+            ("chamfered step", xz([(30, 0), (40, 0), (40, 9.9), (35.1, 9.9), (35, 10), (30, 10)]), None),
+            ("undercut step", xz([(30, 0), (40, 0), (40, 9.9), (35, 9.9), (35.05, 10), (30, 10)]), None),
+            ("rounded step", rounded, None),
+            ("step under a later rib", stepped().fuse(Part.makeBox(3, 1, 10, V(37, 2, 0))), None),
+            ("tiny step", stepped(10 - 5e-4), None),
+            ("B-spline floor", Part.makeBox(5, 18, 10, V(30, 1, 0)).fuse(Part.Face(s).extrude(V(0, 0, -9.9))), None),
+        ]
+
+    def testRunsOnOverLowerMaterial(self):
+        # U3: each lower form builds the run-on: the base less the round's corner prism carried on
+        # past x 40, with one round face over x 0..40 (RB192-RB197)
+        V = FreeCAD.Vector
+        r = 4
+        corner = Part.makeBox(41, r, r, V(0, 0, 10 - r)).cut(Part.makeCylinder(r, 41, V(0, r, 10 - r), V(1, 0, 0)))
+        for name, handle, oracle in self.lowerForms():
+            with self.subTest(name):
+                base = Part.makeBox(30, 20, 10).fuse(handle).removeSplitter()
+                expected = base.cut(corner)
+                result = base.makeFillet(r, self.tops(base, 10, (0.0,)))
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                removed = base.Volume - result.Volume
+                self.assertAlmostEqual(removed, base.Volume - expected.Volume, delta=2e-5)
+                if oracle is not None:
+                    self.assertAlmostEqual(removed, oracle, delta=2e-5)
+                self.assertLess(result.cut(expected).Volume, 2e-5)
+                self.assertLess(expected.cut(result).Volume, 2e-5)
+                rounds = self.rounds(result, r)
+                self.assertEqual(len(rounds), 1)
+                self.assertAlmostEqual(rounds[0].BoundBox.XMin, 0, delta=1e-7)
+                self.assertAlmostEqual(rounds[0].BoundBox.XMax, 40, delta=1e-7)
+
+    def testFootRoundedFirst(self):
+        # T4 (RB138 L7): the handle's foot arc on the end face rounded r 1 first. Onshape builds
+        # r 4 over it (10 -> 12 faces, dV -230.773239); the fork refuses at the vertex where four
+        # edges meet, a second cause (debt on ops#898)
+        base = self.handle()
+        foot = [
+            e
+            for e in base.Edges
+            if e.Curve.TypeId == "Part::GeomCircle" and all(abs(v.Point.x - 30) < 1e-7 for v in e.Vertexes)
+        ]
+        base = base.makeFillet(1, foot)
+        with self.assertRaisesRegex(Exception, "a vertex where 4 edges meet"):
+            base.makeFillet(4, self.tops(base, 10, (0.0, 20.0)))
+
+    # T6: the studio's form on designed sizes. A plate 24 x 8 x 4 with, on its top at the end wall
+    # x = 0, the upper half of a ring (axis vertical through x 2.2, y 4; major radius 2.2, tube 0.6)
+    # kept for x >= 0: the tube's centre line touches the wall's plane, so the bump's trace is on the
+    # wall. r 4 on the plate's vertical edges: the two rounds at an end are one half cylinder
+
+    def ringSliver(self):
+        # The bump's part outside one round at the wall's end (x < 4, y < 4, outside the circle about
+        # (4, 4) of radius 4), by quadrature: in polar coordinates about the ring's axis, at radius
+        # rho the angle runs where cos lies between -2.2 / rho (x >= 0) and the circle's bound
+        R, a = 2.2, 0.6
+
+        def angle(rho):
+            lo = max(-1.0, -R / rho)
+            # |p - (4, 4)|^2 > 16, p = (R + rho cos, 4 + rho sin)
+            hi = (rho * rho - 12.76) / (3.6 * rho)
+            hi = min(1.0, hi)
+            return max(0.0, math.acos(lo) - math.acos(hi))
+
+        def area(h):
+            w = math.sqrt(max(a * a - h * h, 0.0))
+            # rho from R (below it the angle is empty) to R + w, by rho = R + w s^2
+            return gauss_legendre(lambda s: angle(R + w * s * s) * (R + w * s * s) * 2 * w * s, 0, 1, 48)
+
+        # h = a sin(t): the area's root at the tube's top
+        return gauss_legendre(lambda t: area(a * math.sin(t)) * a * math.cos(t), 0, math.pi / 2, 48)
+
+    def boxSliver(self):
+        # A box bump x 0..2, y 2.5..5.5, z 4..5: below y 4, outside the circle, up to x0 where the
+        # circle passes y 2.5; 1 high
+        x0 = 4 - math.sqrt(16 - 1.5**2)
+
+        def integral(u):  # of sqrt(16 - u^2)
+            return (u * math.sqrt(16 - u * u) + 16 * math.asin(u / 4)) / 2
+
+        return 1.5 * x0 - (integral(x0 - 4) - integral(-4))
+
+    def plate(self, box=False):
+        V = FreeCAD.Vector
+        plate = Part.makeBox(24, 8, 4)
+        if box:
+            bump = Part.makeBox(2, 3, 1, V(0, 2.5, 4))
+        else:
+            ring = Part.makeTorus(2.2, 0.6, V(2.2, 4, 4), V(0, 0, 1))
+            bump = ring.common(Part.makeBox(10, 10, 1, V(0, -1, 4)))
+        return plate.fuse(bump).removeSplitter()
+
+    def verticals(self, shape, xs):
+        return [
+            e
+            for e in shape.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.XMax - e.BoundBox.XMin) < 1e-7
+            and abs(e.BoundBox.YMax - e.BoundBox.YMin) < 1e-7
+            and any(abs(e.BoundBox.XMin - x) < 1e-7 for x in xs)
+            and abs(e.BoundBox.ZLength - 4) < 1e-7
+        ]
+
+    def testRunsOnThroughARing(self):
+        plain = self.PLAIN * 16 * 4
+        for box in (False, True):
+            base = self.plate(box)
+            base.Tag = 1
+            faces = len(base.Faces)
+            sliver = self.boxSliver() if box else self.ringSliver()
+            top = 5 if box else 4.6
+            # T6 (T6c with a box bump): both ends, the walls gone, one half cylinder per end, the
+            # bumped end's up to the bump's top
+            result = base.makeFillet(4, self.verticals(base, (0.0, 24.0)))
+            self.check(base, result, 4 * plain + 2 * sliver, faces)
+            self.noFace(result, "z", 4, -1)
+            ends = self.rounds(result, 4)
+            self.assertEqual(sorted(round(f.BoundBox.ZMax, 6) for f in ends), [4, top])
+            names = self.roundNames(result, 4)
+            self.assertEqual(len(names), 4)
+            for name in names:
+                self.assertIn("FLT", name)
+            # T6a: the bumped end's two edges
+            result = base.makeFillet(4, self.verticals(base, (0.0,)))
+            self.check(base, result, 2 * plain + 2 * sliver, faces)
+            # T6b: one of them alone (OCCT's own valid result: the same reading)
+            edge = [e for e in self.verticals(base, (0.0,)) if e.BoundBox.YMin < 1e-7]
+            result = base.makeFillet(4, edge)
+            self.check(base, result, plain + sliver, faces + 1)
+
+
 class CornerBandRetryTest(unittest.TestCase):
     """A fillet along the foot of ring-sector lobes: at each plan corner a line's round and an
     arc's round run on past the corner and meet in a mitre. In narrow bands of radius OCCT's
@@ -9655,7 +10051,7 @@ class GrooveFlareFilletTest(unittest.TestCase):
     def profile(self, cx, y, h, f, rho, top, corner=False):
         return OpeningEndFilletTest.profile(self, cx, y, h, f, rho, top, corner)
 
-    def tools(self, cx, h, f, rho, a, corner=False, trimmed=False):
+    def tools(self, cx, h, f, rho, a, corner=False, trimmed=False, swept=None, cut=None):
         rad = math.radians(a)
         rim = self.profile(cx, 15, h, f, rho, 12, corner).extrude(V(0, 7, 0))
         if trimmed:
@@ -9681,6 +10077,19 @@ class GrooveFlareFilletTest(unittest.TestCase):
         else:
             face = self.profile(cx, 15, h, f, rho, 40, corner)
         along = V(0, -14 * math.cos(rad), 14 * math.sin(rad))
+        if swept is not None:
+            # a sweep along a straight spine swept long: each face's surface is a rectangle on an
+            # extrusion, stored only over the sweep (the studio's, from a subtractive pipe; ops#898 C1)
+            spine = Part.Wire(Part.makeLine(V(cx, 15, 4), V(cx, 15, 4) + along * swept))
+            groove = spine.makePipe(face)
+            if cut is not None:
+                # the groove's far end cut away by the plane through the point, past it along the normal
+                point, normal = cut
+                turn = FreeCAD.Rotation(V(0, 0, 1), normal)
+                beyond = Part.makeBox(200, 200, 200)
+                beyond.Placement = FreeCAD.Placement(point + turn.multVec(V(-100, -100, 0)), turn)
+                groove = groove.cut(beyond)
+            return rim, groove
         groove = face.extrude(along)
         if trimmed:
             # extrude() stores the arc's whole circle under the round face; the studio's surface is an
@@ -9701,9 +10110,21 @@ class GrooveFlareFilletTest(unittest.TestCase):
     def step(self):
         return Part.makeBox(40, 20, 10).cut(Part.makeBox(40, 15, 6, V(0, 0, 4)))
 
-    def base(self, h, f, rho, a, cx=20.0, corner=False, trimmed=False):
-        rim, groove = self.tools(cx, h, f, rho, a, corner, trimmed)
+    def base(self, h, f, rho, a, cx=20.0, corner=False, trimmed=False, swept=None, cut=None):
+        rim, groove = self.tools(cx, h, f, rho, a, corner, trimmed, swept, cut)
         return self.step().cut(rim.fuse(groove))
+
+    @staticmethod
+    def rectangles(shape):
+        """The faces whose stored surface is a rectangle on a linear extrusion (Python's Surface sees
+        through the rectangle; the BREP text does not: surface kinds 10 and 6)"""
+        found = []
+        for face in shape.Faces:
+            text = face.exportBrepToString().split("Surfaces", 1)[1].split("Triangulations", 1)[0]
+            kinds = [line.split()[0] for line in text.splitlines()[1:] if line.split()]
+            if kinds[:2] == ["10", "6"]:
+                found.append(face)
+        return found
 
     def edges(self, shape):
         return OpeningEndFilletTest.edges(self, shape)
@@ -9737,20 +10158,25 @@ class GrooveFlareFilletTest(unittest.TestCase):
             total += self.gauss(inner, a0 + (a1 - a0) * g0, a0 + (a1 - a0) * g1)
         return (1 - math.pi / 4) * r * r * cx - total
 
-    def expected(self, h, f, rho, a, cx=20.0):
+    def expected(self, h, f, rho, a, cx=20.0, swept=None):
         """fillet(step) minus the rim, the groove and the opening's profile above the flat side run on
         level in front of the wall"""
         step = self.step()
-        rim, groove = self.tools(cx, h, f, rho, a)
+        rim, groove = self.tools(cx, h, f, rho, a, swept=swept)
         level = self.profile(cx, 15, h, f, rho, 12).extrude(V(0, -10, 0))
         level = level.common(Part.makeBox(60, 40, 40, V(-10, -10, 4 + h + f)))
         edge = [e for e in self.edges(step)]
         self.assertEqual(len(edge), 1)
         return step.makeFillet(self.r, edge).cut(rim.fuse([groove, level]))
 
-    def check(self, h, f, rho, a, both=False, trimmed=False):
+    def check(self, h, f, rho, a, both=False, trimmed=False, swept=None):
         cx = 20.0
-        base = self.base(h, f, rho, a, cx, trimmed=trimmed)
+        base = self.base(h, f, rho, a, cx, trimmed=trimmed, swept=swept)
+        if swept is not None:
+            # the case the sweep is for: the groove's round face on a rectangle stored from the wall
+            # to the sweep's end, which the projections behind the wall and ahead miss
+            rounds = [face for face in self.rectangles(base) if face.Surface.BasisCurve.TypeId == "Part::GeomArcOfCircle"]
+            self.assertEqual(len(rounds), 1)
         if trimmed:
             # the case the trimmed groove is for: the groove's surface is an extrusion of an arc
             # that stops at the floor, short of the flat sides' tangent lines (h above it), so the
@@ -9774,7 +10200,7 @@ class GrooveFlareFilletTest(unittest.TestCase):
         self.assertAlmostEqual(got.cut(base).Volume, (2 if both else 1) * self.added(cx, h, f, rho, a), delta=2e-5)
         self.assertLess(base.cut(got).Volume, 1e-7)
         box = Part.makeBox(cx + 1, 40, 40, V(-1, -10, -10))
-        want = self.expected(h, f, rho, a, cx).common(box)
+        want = self.expected(h, f, rho, a, cx, swept=swept).common(box)
         part = got.common(box)
         self.assertLess(part.cut(want).Volume + want.cut(part).Volume, 1e-5)
         self.assertEqual(len(got.Faces), len(base.Faces) + len(picks))
@@ -9832,6 +10258,45 @@ class GrooveFlareFilletTest(unittest.TestCase):
                 self.check(h, 1.0, 5.0 - h, 30.0, both=both, trimmed=True)
         # and where the lines cross in front of the round (ops#1040 E1: G in two pieces, reseated)
         self.check(0.25, 0.25, 5.5, 30.0, trimmed=True)
+
+    def testSweptGroove(self):
+        # ops#898 C1 (notes overflow-c-898c, T-C1a and T-C1b): the groove swept along a straight
+        # spine, its faces on rectangles that stop at the wall: the same solid as the extruded
+        # groove's, the lines crossing in front of the round (RB162's rf 5 and 5.5) and past it; the
+        # last swept short of the sheet's reach ahead too (the studio's)
+        for h, f, rho, a, swept in (
+            (0.25, 0.75, 5.0, 30.0, 1.0),
+            (0.25, 0.25, 5.5, 30.0, 1.0),
+            (0.25, 1.0, 4.75, 30.0, 1.0),
+            (0.0375, 0.225, 1.245, 8.4, 1.0),
+            (0.25, 0.75, 5.0, 30.0, 0.4),
+        ):
+            with self.subTest(h=h, f=f, rho=rho, a=a, swept=swept):
+                self.check(h, f, rho, a, swept=swept)
+
+    def testSweptGrooveEndingInTheRoundsReachIsRefused(self):
+        # ops#898 C1 (T-C1c): the swept groove's face short of what the round meets in front of the
+        # wall. Cut obliquely: on the floor past the round's extent (its foot passes the foot test),
+        # along the flat side's line past the crossing, but under the floor short of the crossing:
+        # refused where the groove's face is checked against the run-on. Cut square short of the
+        # crossing: its foot ends inside the round's extent on the floor, refused by the foot test
+        # before the line is run on (the log names it; the message is today's)
+        h, f, rho, a = 0.25, 0.75, 5.0, 30.0
+        crossing = f / math.tan(math.radians(a))  # in front of the wall, inside the round's extent
+        self.assertLess(crossing, self.r)
+        # in front of the wall by 1.6 + 0.5 (z - 4): 1.6 on the floor, about 2.42 on the flat side's
+        # line, short of the crossing below z 3.4, about 0.32 at the groove's bottom
+        tilt = math.atan(0.5)
+        oblique = self.base(h, f, rho, a, swept=1.0, cut=(V(0, 15 - 1.6, 4), V(0, -math.cos(tilt), -math.sin(tilt))))
+        self.assertTrue(oblique.isValid())
+        with self.assertRaises(Exception) as refused:
+            oblique.makeFillet(self.r, [self.edges(oblique)[0]])
+        self.assertIn("the groove's face ends short of the round's reach", str(refused.exception))
+        square = self.base(h, f, rho, a, swept=1.0, cut=(V(0, 15 - 0.6 * crossing, 0), V(0, -1, 0)))
+        self.assertTrue(square.isValid())
+        with self.assertRaises(Exception) as refused:
+            square.makeFillet(self.r, [self.edges(square)[0]])
+        self.assertNotIn("the groove's", str(refused.exception))
 
     def testLinesCrossingOverTheRoundAreRefused(self):
         # f / tan a 0.30 < r, the crossing 0.50 over the floor where the round's section reaches
@@ -9980,6 +10445,90 @@ class FlareRollOnFilletTest(unittest.TestCase):
 
     def testRoundsOnBothSidesOfARolledOnFlare(self):
         self.check(0.25, 6.0, 30.0, both=True)
+
+    def walled(self, h, rho, a, b, rc=2.0, cx=20.0):
+        """ops#898 C2 (notes overflow-c-898c, T-C2a; the oracle's RB183 and RB184): a second wall standing
+        forward beside the opening (x 0..b, y 5..15), joined to the wall by a concave corner round rc;
+        the opening's outline run on level over it (the flare passes onto the corner round, as
+        Onshape's flare made by a fillet does). Returns the base and the chain along the floor: the
+        wall's edge, the corner round's foot, the second wall's edge"""
+        body = self.step().fuse(Part.makeBox(b, 10, 6, V(0, 5, 4))).removeSplitter()
+        corner = [
+            e
+            for e in body.Edges
+            if all(abs(v.X - b) < 1e-7 and abs(v.Y - 15) < 1e-7 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(corner), 1)
+        body = body.makeFillet(rc, corner)
+        rim = self.rim(cx, 15, h, rho, 12).extrude(V(0, 7, 0))
+        # (over the second wall and its corner round only: elsewhere in front of the wall it is air,
+        # and a face in the floor's plane would imprint the floor at the groove's mouth)
+        level = self.rim(cx, 15, h, rho, 12).extrude(V(0, -10, 0)).common(Part.makeBox(b + rc + 10.01, 40, 40, V(-10, -10, 4)))
+        # (one flare face across the wall's plane, as the studio's: the rim's and the run-on's unified)
+        base = body.cut(rim.fuse(level).removeSplitter().fuse(self.groove(cx, h, a)))
+        on = lambda e, x=None, y=None: all(
+            abs(v.Z - 4) < 1e-7 and (x is None or abs(v.X - x) < 1e-7) and (y is None or abs(v.Y - y) < 1e-7)
+            for v in e.Vertexes
+        )
+        wall = [e for e in self.edges(base) if max(v.X for v in e.Vertexes) < cx]
+        foot = [e for e in base.Edges if e.Curve.TypeId == "Part::GeomCircle" and on(e) and abs(e.Curve.Radius - rc) < 1e-9]
+        side = [e for e in base.Edges if e.Curve.TypeId == "Part::GeomLine" and on(e, x=b)]
+        self.assertEqual((len(wall), len(foot), len(side)), (1, 1, 1))
+        return base, wall + foot + side
+
+    def flareForward(self, base, rho):
+        """How far the flare (the cylinder of radius rho along the wall's normal) reaches in front of
+        the wall's plane y 15: one face, which also lies behind it (the face at the opening's end)"""
+        flares = [
+            f
+            for f in base.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder"
+            and abs(f.Surface.Radius - rho) < 1e-9
+            and abs(abs(f.Surface.Axis.y) - 1) < 1e-9
+            and f.BoundBox.XMin < 20
+        ]
+        self.assertEqual(len(flares), 1)
+        self.assertGreater(flares[0].BoundBox.YMax, 16)
+        return 15 - flares[0].BoundBox.YMin
+
+    def testFlarePassingOntoACornerRound(self):
+        # ops#898 C2 (T-C2a): the flare leaves the wall's plane onto the corner round above the
+        # round's extent on the wall (RB183: at z 9.0; RB184: at z 6.26, between the round's top on
+        # the wall and the rolling ball's top): the end at the opening is the long wall's (RB162's
+        # rf 6, Onshape's in both rows), past the corner round's tangent line; one new face per edge
+        # (Onshape's added material over the whole part, the corner included: RB183 6.415716, RB184
+        # 5.331461)
+        h, rho, a, cx = 0.25, 6.0, 30.0, 20.0
+        for b, added in ((12.316625, 6.415716), (14.562139, 5.331461)):
+            with self.subTest(b=b):
+                base, chain = self.walled(h, rho, a, b)
+                self.assertTrue(base.isValid())
+                # the case: the flare's face comes in front of the wall's plane
+                self.assertGreater(self.flareForward(base, rho), 1.0)
+                got = base.makeFillet(self.r, chain)
+                self.assertTrue(got.isValid())
+                self.assertEqual(len(got.Solids), 1)
+                self.assertEqual(len(got.Shells), 1)
+                self.assertLess(base.cut(got).Volume, 1e-7)
+                self.assertAlmostEqual(got.cut(base).Volume, added, delta=1e-5)
+                self.assertEqual(len(got.Faces), len(base.Faces) + len(chain))
+                box = Part.makeBox(cx - b - 2.05, 40, 40, V(b + 2.05, -10, -10))
+                want = self.expected(h, rho, a, cx).common(box)
+                part = got.common(box)
+                self.assertLess(part.cut(want).Volume + want.cut(part).Volume, 1e-5)
+
+    def testFlareForwardWithinTheRoundsHeightIsRefused(self):
+        # ops#898 C2 (T-C2c): the corner round's tangent line close to the opening, so the flare
+        # leaves the wall's plane about z 5.1, under the round's end on the wall (z 5.5): what the
+        # tool fills meets the flare in front of the wall. Refused at the flare's test in the round's
+        # height
+        h, rho, a = 0.25, 6.0, 30.0
+        base, chain = self.walled(h, rho, a, 14.9)
+        self.assertTrue(base.isValid())
+        self.assertGreater(self.flareForward(base, rho), 1.0)
+        with self.assertRaises(Exception) as refused:
+            base.makeFillet(self.r, chain)
+        self.assertIn("the flare comes forward of the wall within the round's height", str(refused.exception))
 
     def testRolledOnFlareRefusals(self):
         # a groove descending from the wall (not known); a straight side leaving the round bottom at
@@ -11952,6 +12501,26 @@ class NotchMouthMeetTest(unittest.TestCase):
                 top = max(p.Point.z for p in section.Vertexes)
                 self.assertAlmostEqual(top, z, delta=1e-5, msg=(r, y))
 
+    def testTurnedAboutTheFlankLines(self):
+        # ops#898 E, change 1: the same mouth turned about z (the flank lines' direction) in steps of
+        # 15 degrees, so that +x (OCCT's default seam of a cylinder along z) lies inside a flank
+        # round's arc, on one of its contact lines (90: the front face's outward normal along +x), or
+        # outside. The round is the same solid in every position: 14 faces, valid, RB175's volume.
+        # Before the change 7 of the 24 were refused (2 cylinders split at the seam: 4 faces more)
+        base = self.base()
+        chain = NotchMouthBallTest.mouth(self, base)
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in chain)]
+        volume = self.ONSHAPE[2.0][0]
+        for degrees in range(0, 360, 15):
+            turn = FreeCAD.Matrix()
+            turn.rotateZ(math.radians(degrees))
+            turned = base.copy()
+            turned.transformShape(turn, True)
+            result = turned.makeFillet(2.0, [turned.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), degrees)
+            self.assertEqual(len(result.Faces), 14, degrees)
+            self.assertAlmostEqual(result.Volume, volume, delta=3e-4, msg=degrees)
+
     def testJustAboveTheLimit(self):
         # c_i's lowest point passes x 0 at R 0.236 and Q_i's contact reaches G before M from there on
         # (skeptic sk1202b, point 2): R 0.3 is the same case
@@ -11977,3 +12546,241 @@ class NotchMouthMeetTest(unittest.TestCase):
             and abs(f.BoundBox.ZMax - 2) < 1e-9
         ]
         self.assertEqual(len(floor), 1)
+
+
+class NotchMouthUnderFaceTest(unittest.TestCase):
+    """ops#898 E (RB199-RB201): NotchMouthMeetTest's V notch with a slab over its mouth, the notch cut on
+    up through the slab (z 2..17), so that each flank line (x +-1.113, y -20, z 2..10) ends under the
+    slab's underside E: E square to the line, concave with the front face y -20, convex with the
+    flank. The slab: x -20..20, y -24..-10, z up to 16; its underside from (y -20, z 10) to (y -24,
+    z 14) is P a plane z 10 (then up), C an arc of radius 4 about (y -20, z 14), level at the wall,
+    or S a B-spline curve level at the wall, the face a bounded B-spline surface whose bound is
+    the edge with the front face. R 2 on the mouth.
+
+    Expected, geometrically, as Onshape builds the three (RB199-RB201: one new cylinder per flank,
+    E still one face, no face for the end): the control is the same mouth with free ends at z 10
+    (NotchMouthMeetTest's block, the notch through its top), whose removed volume P and S remove
+    too (S's surface runs on first order, in the plane z 10), with the round's upper end vertices
+    at z 10. C runs on its own cylinder: its end vertices lie on the cylinder of radius 4 and the
+    removed volume is larger than the control's. +3 faces each."""
+
+    R = 2.0
+
+    def slab(self, kind, depth=4.0, x0=-20.0, x1=20.0):
+        y0, z0 = -20.0, 10.0
+        if kind == "P":
+            under = Part.LineSegment(V(x0, y0, z0), V(x0, y0 - depth, z0)).toShape()
+            rest = [V(x0, y0 - depth, z0), V(x0, y0 - depth, 16), V(x0, -10, 16), V(x0, -10, z0), V(x0, y0, z0)]
+        else:
+            if kind == "C":
+                a = math.pi / 4
+                under = Part.Arc(
+                    V(x0, y0, z0),
+                    V(x0, y0 - depth * math.sin(a), z0 + depth - depth * math.cos(a)),
+                    V(x0, y0 - depth, z0 + depth),
+                ).toShape()
+            else:
+                curve = Part.BSplineCurve()
+                curve.interpolate(
+                    [V(x0, y0, z0), V(x0, y0 - 2, z0 + 0.6), V(x0, y0 - depth, z0 + depth)],
+                    Tangents=[V(0, -1, 0), V(0, -1, 0.3), V(0, -1, 1)],
+                    TangentFlags=[True, False, False],
+                )
+                under = curve.toShape()
+            rest = [V(x0, y0 - depth, z0 + depth), V(x0, y0 - depth, 16), V(x0, -10, 16), V(x0, -10, z0), V(x0, y0, z0)]
+        solid = Part.Face(Part.Wire([under] + Part.makePolygon(rest).Edges)).extrude(V(x1 - x0, 0, 0))
+        if kind == "S":
+            faces = [
+                f.toNurbs().Faces[0] if f.Surface.TypeId == "Part::GeomSurfaceOfExtrusion" else f
+                for f in solid.Faces
+            ]
+            shell = Part.Shell(faces)
+            shell.sewShape()
+            solid = Part.Solid(shell)
+        return solid
+
+    def base(self, slab=None, top=17.0, centres=(0.0,), slabAfter=False):
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        if slab is not None and not slabAfter:
+            box = box.fuse(slab).removeSplitter()
+        for cx in centres:
+            pts = [V(cx + 1.113, -20.0, 2.0), V(cx, -16.247, 2.0), V(cx - 1.113, -20.0, 2.0)]
+            d0 = pts[0] - pts[1]
+            d0.normalize()
+            d1 = pts[-1] - pts[-2]
+            d1.normalize()
+            poly = [pts[0] + d0 * (5.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (5.0 / abs(d1.y))]
+            box = box.cut(Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, top - 2)))
+        if slab is not None and slabAfter:
+            box = box.fuse(slab)
+        box = box.removeSplitter()
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2 * len(centres))
+        return box.makeFillet(1.0, floor)
+
+    def mouth(self, shape, cx=0.0):
+        chain = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-7
+            and abs(e.BoundBox.YMax + 20) < 1e-7
+            and e.BoundBox.ZMin > 2 - 1e-6
+            and e.BoundBox.ZMin < 10 - 1e-6
+            and e.BoundBox.ZMax < 10 + 1e-7
+            and abs(e.BoundBox.Center.x - cx) < 3
+        ]
+        # (not an edge level at z 10: E's or a ceiling's with the front face)
+        self.assertEqual(len(chain), 5)
+        return chain
+
+    def control(self):
+        base = NotchMouthMeetTest.base(self)
+        return base.Volume - base.makeFillet(self.R, NotchMouthBallTest.mouth(self, base)).Volume
+
+    def undersideFaces(self, shape):
+        return [f for f in shape.Faces if f.BoundBox.YMin < -23 and abs(f.BoundBox.ZMin - 10) < 1e-6]
+
+    def endVertices(self, shape):
+        return [
+            v.Point
+            for v in shape.Vertexes
+            if -20 + 1e-6 < v.Point.y < -18 and v.Point.z > 9 and abs(v.Point.x) < 2
+        ]
+
+    def check(self, kind):
+        base = self.base(self.slab(kind))
+        result = base.makeFillet(self.R, self.mouth(base))
+        self.assertTrue(result.isValid(), kind)
+        self.assertEqual(len(result.Faces) - len(base.Faces), 3, kind)
+        self.assertEqual(len(self.undersideFaces(result)), len(self.undersideFaces(base)), kind)
+        ends = self.endVertices(result)
+        self.assertEqual(len(ends), 2, kind)
+        return base.Volume - result.Volume, ends
+
+    def testUnderAPlane(self):
+        removed, ends = self.check("P")
+        self.assertAlmostEqual(removed, self.control(), delta=1e-5)
+        for p in ends:
+            self.assertAlmostEqual(p.z, 10.0, delta=1e-7)
+
+    def testUnderACylinder(self):
+        removed, ends = self.check("C")
+        self.assertGreater(removed, self.control() + 1e-3)
+        for p in ends:
+            self.assertAlmostEqual(math.hypot(p.y + 20, p.z - 14), 4.0, delta=1e-6)
+            self.assertGreater(p.z, 10 + 1e-3)
+
+    def testUnderABSpline(self):
+        removed, ends = self.check("S")
+        self.assertAlmostEqual(removed, self.control(), delta=1e-5)
+        for p in ends:
+            self.assertAlmostEqual(p.z, 10.0, delta=1e-6)
+
+    def testTurnedAndPlaced(self):
+        # Change 1 and change 2 together, the B-spline row in a general orientation: once with the
+        # geometry turned, once as a placed copy (E with a location). The same solid: +3, the volume
+        control = self.control()
+        base = self.base(self.slab("S"))
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in self.mouth(base))]
+        turn = FreeCAD.Placement(V(3, -2, 5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        geometry = base.copy()
+        geometry.transformShape(turn.toMatrix(), True)
+        placed = base.copy()
+        placed.Placement = turn
+        for label, shape in (("geometry", geometry), ("placed", placed)):
+            result = shape.makeFillet(self.R, [shape.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
+            self.assertAlmostEqual(shape.Volume - result.Volume, control, delta=1e-5, msg=label)
+
+    def testTwoMouthsUnderOneFaceInSequence(self):
+        # sk898e guard 4: two notches at x -5 and 5 under one B-spline underside; the piece of E
+        # between them is shared. After the first mouth that piece lies on E's run-on copy, so the
+        # second's sliver is on E's own surface. Both orders: +6, twice the control's volume
+        control = self.control()
+        base = self.base(self.slab("S"), centres=(-5.0, 5.0))
+        for order in ((-5.0, 5.0), (5.0, -5.0)):
+            shape = base
+            for cx in order:
+                result = shape.makeFillet(self.R, self.mouth(shape, cx))
+                self.assertTrue(result.isValid(), (order, cx))
+                self.assertEqual(len(result.Faces) - len(shape.Faces), 3, (order, cx))
+                shape = result
+            # 1e-4: GProp's default integration reads about 2.5e-5 short per mouth here, over E's
+            # boundary with the concatenated corner edges (degree 6); the construction checks the volume
+            # adaptively, and the edges lie on both their faces within their 1e-7 tolerance
+            self.assertAlmostEqual(base.Volume - shape.Volume, 2 * control, delta=1e-4, msg=order)
+
+    def refuses(self, base, chain, label):
+        try:
+            result = base.makeFillet(self.R, chain)
+        except Part.OCCError:
+            return
+        # Whatever builds must not be this construction's: no result with E grown over the end
+        self.fail("%s built (%d faces more)" % (label, len(result.Faces) - len(base.Faces)))
+
+    def testFormsWithoutAnOnshapeRowRefuse(self):
+        # A plate over both (the notch stops under the slab, E concave to both F and the flank), a
+        # flat ceiling (the notch stops inside the block, F runs on above: E convex to F, concave
+        # to the flank), E oblique to the line, and E's edge with F shorter than the round's
+        # footprint on F: refused, as before (skeptic sk898e, guard 3 and Step 0)
+        plate = self.base(self.slab("P"), top=10.0, slabAfter=True)
+        self.refuses(plate, self.mouth(plate), "plate over both")
+        ceiling = Part.makeBox(40, 40, 26, V(-20, -20, -10))
+        pts = [V(1.113, -20.0, 2.0), V(0.0, -16.247, 2.0), V(-1.113, -20.0, 2.0)]
+        d0 = pts[0] - pts[1]
+        d0.normalize()
+        d1 = pts[-1] - pts[-2]
+        d1.normalize()
+        poly = [pts[0] + d0 * (1.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (1.0 / abs(d1.y))]
+        ceiling = ceiling.cut(Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, 8)))
+        floor = [
+            e
+            for e in ceiling.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        ceiling = ceiling.makeFillet(1.0, floor)
+        self.refuses(ceiling, self.mouth(ceiling), "flat ceiling")
+        # The underside a plane through the edge with F, rising 10 degrees outward: its normal at the
+        # flank line's end leans 10 degrees off the line
+        rise = 4.0 * math.tan(math.radians(10))
+        section = Part.Face(
+            Part.makePolygon(
+                [V(-20, -20, 10), V(-20, -24, 10 + rise), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]
+            )
+        )
+        obliqueBase = self.base(section.extrude(V(40, 0, 0)))
+        under = [
+            f
+            for f in obliqueBase.Faces
+            if f.Surface.TypeId == "Part::GeomPlane" and abs(abs(f.Surface.Axis.z) - math.cos(math.radians(10))) < 1e-9
+        ]
+        self.assertTrue(under)
+        self.refuses(obliqueBase, self.mouth(obliqueBase), "oblique")
+        # E square at the line but falling away from F: an arc of radius 4 about (y -20, z 6) (review
+        # pr898e-r1, T1; Onshape's C row rises)
+        a = math.pi / 4
+        falling = Part.Face(
+            Part.Wire(
+                [
+                    Part.Arc(V(-20, -20, 10), V(-20, -20 - 4 * math.sin(a), 6 + 4 * math.cos(a)), V(-20, -24, 6)).toShape(),
+                    *Part.makePolygon([V(-20, -24, 6), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]).Edges,
+                ]
+            )
+        ).extrude(V(40, 0, 0))
+        fallingBase = self.base(falling)
+        self.refuses(fallingBase, self.mouth(fallingBase), "E falling away from F")
+        short = self.base(self.slab("P", x0=-2.0, x1=2.0))
+        self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")

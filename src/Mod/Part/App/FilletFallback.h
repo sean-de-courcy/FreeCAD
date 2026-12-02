@@ -513,6 +513,52 @@ PartExport bool variesAlongLoneEdge(
  */
 PartExport bool anglesVary(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
+/// What rimOverRound() did
+enum class RimOverRound
+{
+    /// Not a hole's rim over one round, as 8.2 scopes it: the chamfer goes on as before
+    outOfScope,
+    built,
+    /// Onshape refuses it too (8.2 R1-R3): the caller raises the reason
+    refused,
+    /// In scope, but the construction failed where Onshape builds: the chamfer goes on as before
+    failed
+};
+
+/** A chamfer along a hole's rim that runs over a round, the round's stretch picked (ops#1051
+ * class C, notes/class-c-chamfer-round-1051.md 8.2): Onshape's face of two constant ranges, a cone
+ * on the flat and a ruled face over the round, the ranges fixed at the stretch's middle by the leg
+ * on the wall and the chord on the round. Reads only plain shapes.
+ *
+ * @param base The shape being chamfered: one solid
+ * @param contour OCCT's contour: the rim's edges
+ * @param listed The picked edges of the contour, each with the face its first distance is on
+ * @param size1 The distance on the listed edge's face (both, for equal distances)
+ * @param size2 The other distance
+ * @param out Receives the construction when built
+ * @param reason Receives why it was not built
+ */
+PartExport RimOverRound rimOverRound(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& contour,
+    const std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>>& listed,
+    double size1,
+    double size2,
+    Construction& out,
+    std::string& reason
+);
+
+/** The lowest and highest angle between the faces, on the ball's side (radians), over the edges
+ * together, at anglesVary()'s stations (ops#1051, notes/class-c-chamfer-round-1051.md 8.1). False
+ * where no edge has two faces or the sampling fails.
+ */
+PartExport bool angleRange(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    double& lowest,
+    double& highest
+);
+
 /** The longest leg of the chamfer variesAlongLoneEdge() builds, over its edges: the width w with
  * WidthAt::narrowest, w (1 + sin t) / (1 - sin t) with WidthAt::widest on an edge of tilt t
  * (PartDesign::Chamfer's reach). The width where an edge can't be analysed.
