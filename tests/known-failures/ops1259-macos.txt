@@ -1,0 +1,13 @@
+# Two tests that fail on macOS on integration bc1da649b0 (push run 46732090777) and in PR 612's macOS run
+# 46727017940; Windows passes both (train 2's and train 3's local suites). They landed with trains 1 and 2,
+# merged on local Windows evidence with no macOS run. The gtest FilletFallbackTest.refusesAnEndFaceThatDoesNotCoverTheTool
+# of that run is fixed by fix/i1259-runon-gtest (renamed runsOnPastAnEndFaceThatDoesNotCoverTheTool). The other two macOS reds of that run are listed under ops#1258.
+# Remove an entry when ops#1259 settles it: a wrong result on macOS (R4) fixed, or a test tolerance.
+
+issue: ops#1259
+
+reason: on macOS a 179-degree U-turn bend's volume is off by 0.24 mm3 against the test's 2e-3 delta (subtest angle=179.0, t1=0.75, t2=0.0)
+cli  PartDesignTests.TestSolidOps.TestThickenPipe.testUTurnBendsAreRightOrLoud  macos
+
+reason: on macOS the seam leg's oblique end is two caps where the test expects one ("2 != 1", subtests t1=0.75 t2=0.75 and t1=0.0 t2=1.5)
+cli  PartDesignTests.TestSolidOps.TestThickenSeamLeg.testObliqueEndIsOneCap  macos

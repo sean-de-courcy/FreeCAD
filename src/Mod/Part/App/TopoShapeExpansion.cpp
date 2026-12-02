@@ -13609,6 +13609,46 @@ TopoShape joinPrisms(const TopoShape& blank, const std::vector<TopoShape>& piece
     joined.makeElementCompound(parts);
     return joined;
 }
+
+// What of `prism`'s solids bounds none of them (ops#1266): faces oriented INTERNAL or EXTERNAL, a
+// shell made only of them whole. BRepFeat_MakePrism on the retry's base of its own (the up-to face
+// swept one unit along the direction) left two open shells of internal faces in the solid of a
+// pocket up to first; the cut kept their pieces inside the part, faces Onshape doesn't have. The
+// faces that bound the solid are untouched, so their names stay
+std::vector<TopoShape> facesBoundingNothing(const TopoShape& prism)
+{
+    auto boundsNothing = [](const TopoDS_Shape& face) {
+        return face.Orientation() == TopAbs_INTERNAL || face.Orientation() == TopAbs_EXTERNAL;
+    };
+    std::vector<TopoShape> found;
+    for (TopExp_Explorer solid(prism.getShape(), TopAbs_SOLID); solid.More(); solid.Next()) {
+        for (TopoDS_Iterator it(solid.Current()); it.More(); it.Next()) {
+            const TopoDS_Shape& shell = it.Value();
+            if (shell.ShapeType() != TopAbs_SHELL) {
+                continue;
+            }
+            std::vector<TopoDS_Shape> inner;
+            int faces = 0;
+            for (TopExp_Explorer face(shell, TopAbs_FACE); face.More(); face.Next()) {
+                ++faces;
+                if (boundsNothing(face.Current())) {
+                    inner.push_back(face.Current());
+                }
+            }
+            if (inner.empty()) {
+                continue;
+            }
+            if (static_cast<int>(inner.size()) == faces) {
+                found.emplace_back(shell);
+                continue;
+            }
+            for (const TopoDS_Shape& face : inner) {
+                found.emplace_back(face);
+            }
+        }
+    }
+    return found;
+}
 }  // namespace
 
 namespace
@@ -14100,6 +14140,14 @@ TopoShape& TopoShape::makeElementPrismUntil(
             }
             result = *made;
         }
+    }
+    // A prism's solids bound material: what lies inside them bounds nothing, and a Boolean with
+    // the base keeps its pieces (ops#1266). Removed here, before the base, whose own stay. On a
+    // shape of this one's Tag: the one-argument removeElementShape() gives V1 a Tag of 0
+    if (const std::vector<TopoShape> inner = facesBoundingNothing(result); !inner.empty()) {
+        TopoShape kept(Tag, Hasher, historyAlgorithm);
+        kept.removeElementShape(result, inner);
+        result = kept;
     }
 
     if (!_base.isNull() && Mode != PrismMode::None) {
