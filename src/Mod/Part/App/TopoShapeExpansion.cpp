@@ -11355,12 +11355,26 @@ TopoShape& TopoShape::makeElementFillet(
     // edge), where Onshape's tori meet in a mitre (RB248, RB252). On OCCT's valid result the
     // construction is asked on exact copies under its own time limit, with the arcs' tools run on
     // past such corners (Request::cuspLens); its result stands only where valid and without the
-    // lens. Anything else leaves OCCT's result, with a warning that says why: never silent
+    // lens. Anything else leaves OCCT's result, with a warning that says why: never silent.
+    // ops#1283: the construction is asked with OCCT's contours, the edges a tangent chain added
+    // included (a flare's round running on along an unpicked stem line, notes/runout-arc-883.md):
+    // OCCT's layout is the right one here whatever the propagation (PartDesign cuts the torus
+    // run-on after, applyArcRunOns), and a cusp on an edge the chain added is seen too
     if (!outcome->failed && !outcome->thin && !outcome->invalid && !outcome->constructed
         && !retried && radius1 == radius2) {
         std::vector<TopoDS_Shape> askEdges;
+        TopTools_IndexedMapOfShape asked;
         for (const auto& edge : inputEdges) {
-            askEdges.push_back(edge.getShape());
+            if (asked.Add(edge.getShape()) > static_cast<int>(askEdges.size())) {
+                askEdges.push_back(edge.getShape());
+            }
+        }
+        for (int i = 1; i <= mkFillet->NbContours(); ++i) {
+            for (int j = 1; j <= mkFillet->NbEdges(i); ++j) {
+                if (asked.Add(mkFillet->Edge(i, j)) > static_cast<int>(askEdges.size())) {
+                    askEdges.push_back(mkFillet->Edge(i, j));
+                }
+            }
         }
         // At least two selected arcs, before the corners are analysed (a Context per fillet)
         const auto arcs = std::count_if(askEdges.begin(), askEdges.end(), [](const TopoDS_Shape& e) {
@@ -11390,6 +11404,40 @@ TopoShape& TopoShape::makeElementFillet(
                 return faces.Extent();
             };
             const int expectedFaces = faceCount(mkFillet->Shape()) - lenses;
+            // ops#1283 (skeptic F2): the count alone would pass a plane step face where OCCT has a
+            // line's cylinder. By kind: planes, cylinders, cones, spheres, rounds of revolution
+            // (a torus, or a spindle's surface of revolution), and the rest (OCCT's lenses)
+            auto faceKinds = [](const TopoDS_Shape& shape) {
+                std::array<int, 6> kinds {};
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(shape, TopAbs_FACE, faces);
+                for (int i = 1; i <= faces.Extent(); ++i) {
+                    switch (BRepAdaptor_Surface(TopoDS::Face(faces(i)), false).GetType()) {
+                        case GeomAbs_Plane:
+                            ++kinds[0];
+                            break;
+                        case GeomAbs_Cylinder:
+                            ++kinds[1];
+                            break;
+                        case GeomAbs_Cone:
+                            ++kinds[2];
+                            break;
+                        case GeomAbs_Sphere:
+                            ++kinds[3];
+                            break;
+                        case GeomAbs_Torus:
+                        case GeomAbs_SurfaceOfRevolution:
+                            ++kinds[4];
+                            break;
+                        default:
+                            ++kinds[5];
+                            break;
+                    }
+                }
+                return kinds;
+            };
+            auto expectedKinds = faceKinds(mkFillet->Shape());
+            expectedKinds[5] -= lenses;
             const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
             TopTools_IndexedMapOfShape inputEdgeMap;
             TopTools_IndexedMapOfShape copyEdgeMap;
@@ -11441,6 +11489,10 @@ TopoShape& TopoShape::makeElementFillet(
             else if (faceCount(ask->construction.shape) != expectedFaces) {
                 why = "its result has " + std::to_string(faceCount(ask->construction.shape))
                     + " faces, not OCCT's less the lenses (" + std::to_string(expectedFaces) + ")";
+            }
+            else if (faceKinds(ask->construction.shape) != expectedKinds) {
+                why = "its faces are not OCCT's by kind, less the lenses (planes, cylinders, "
+                      "cones, spheres, rounds of revolution)";
             }
             else {
                 // Named against the copy of the base, which carries the input's element map

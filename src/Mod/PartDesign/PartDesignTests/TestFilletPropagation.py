@@ -591,9 +591,8 @@ class TestFilletPropagation(unittest.TestCase):
         """Each face's rounds as alone, the back flares running on along their tori (ops#883): the removed volume is
         the two faces' sum, and the faces Onshape adds: 8 tori (the flares' of major radius FLARE + r, the run-ons
         merged in, and the knobs' of KNOB - r) and the top's 2 cylinders. OCCT adds 4 corner patches at the cusps
-        where Onshape's rounds meet directly (debt, ops#1263): the front face alone meets in mitres, built exactly,
-        but the construction refuses both faces together at the back flares' tangent chains, and the back face
-        alone, as before."""
+        where Onshape's rounds meet directly (ops#1263): every face meets in mitres, built exactly, the back face's
+        too since the construction is asked with OCCT's contours (ops#1283)."""
         radius = 0.4
         pad, front, back = self.nubPad(1.0)
         removed = 0.0
@@ -609,11 +608,19 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertTrue(shape.isValid())
         self.assertEqual(len(shape.Solids), 1)
         self.assertAlmostEqual(pad.Shape.Volume - shape.Volume, removed, delta=1e-4)
-        # the front face's 2 patches, which its rounds alone no longer have (ops#1263)
-        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added + 2)
-        tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
-        flares = [f for f in tori if abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6]
-        knobs = [f for f in tori if abs(f.Surface.MajorRadius - (self.KNOB - radius)) < 1e-6]
+        # no corner patch, on either face (ops#1263, ops#1283)
+        self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), added)
+        self.assertEqual(added, 10)
+        freeForm = [f for f in shape.Faces if type(f.Surface).__name__ in ("BSplineSurface", "BezierSurface")]
+        self.assertEqual(freeForm, [])
+        # the knobs' rounds are spindles (KNOB - r < r): built exactly, surfaces of revolution
+        tori = [f for f in shape.Faces if type(f.Surface).__name__ in ("Toroid", "SurfaceOfRevolution")]
+        flares = [
+            f
+            for f in tori
+            if isinstance(f.Surface, Part.Toroid) and abs(f.Surface.MajorRadius - (self.FLARE + radius)) < 1e-6
+        ]
+        knobs = [f for f in tori if f not in flares]
         self.assertEqual((len(tori), len(flares), len(knobs)), (8, 4, 4))
         tops = [
             f
@@ -727,6 +734,140 @@ class TestFilletPropagation(unittest.TestCase):
             self.assertAlmostEqual(ends[1].z, 2.0, delta=1e-6)
         self.assertAlmostEqual(flares[0].Area, flares[1].Area, delta=1e-7)
         self.assertAlmostEqual(knobs[0].Area, knobs[1].Area, delta=1e-7)
+
+    def nubMitres(self, shape, radius, knob, z, top):
+        """The nub's two cusps on the face at z (top: the round's top r below it, in the material): the flare's
+        torus and the knob's round meet along one edge from r down the cusp edge to the foot on the face. Returns
+        the flares' and the knobs' faces there, left to right."""
+        rounds = [f for f in shape.Faces if type(f.Surface).__name__ in ("Toroid", "SurfaceOfRevolution")]
+        near = [f for f in rounds if abs((f.BoundBox.ZMax if top < z else f.BoundBox.ZMin) - z) < 1e-6]
+
+        def major(face):
+            surface = face.Surface
+            if isinstance(surface, Part.Toroid):
+                return surface.MajorRadius
+            # a spindle's surface of revolution: its section's centre is the major radius off the axis
+            return None
+
+        flares = sorted(
+            (f for f in near if major(f) is not None and abs(major(f) - (self.FLARE + radius)) < 1e-6),
+            key=lambda f: f.BoundBox.Center.x,
+        )
+        knobs = sorted((f for f in near if f not in flares and f.BoundBox.YMax > self.NUB_Y0 + 0.5),
+                       key=lambda f: f.BoundBox.Center.x)
+        knobs = [f for f in knobs if abs(f.BoundBox.Center.x) > 1e-3]
+        self.assertEqual((len(flares), len(knobs)), (2, 2), z)
+        for flare, round in zip(flares, knobs):
+            shared = [e for e in flare.Edges if any(e.isSame(k) for k in round.Edges)]
+            self.assertEqual(len(shared), 1, z)
+            ends = sorted((v.Point for v in shared[0].Vertexes), key=lambda p: abs(p.z - z))
+            self.assertAlmostEqual(ends[0].z, z, delta=1e-6)
+            self.assertAlmostEqual(ends[1].z, top, delta=1e-6)
+        return flares, knobs
+
+    def testNubsBackAndBothFacesCuspsMeetInMitres(self):
+        """ops#1283: the nub 2 thick, cusps at 60 deg, knobs of 1 (RB252)."""
+        self.nubBackAndBothFaces(math.radians(60), 1.0)
+
+    def testNubsBackAndBothFacesSpindleCuspsMeetInMitres(self):
+        """ops#1283: the nub 2 thick, cusps at 70 deg, knobs of 0.6 (the knobs' rounds spindles)."""
+        self.nubBackAndBothFaces(math.radians(70), 0.6)
+
+    def nubBackAndBothFaces(self, cusp, knob):
+        """ops#1283: the back face's outline, and both faces' together, past the back flares' tangent chains onto
+        the stem lines. At each cusp the two rounds meet along one mitre edge (RB248, RB252; RB272 for knob/knob
+        and flare/flare), no free-form face, one face per picked edge, the sides mirror images; the back flares
+        run on down the stem (ops#883) to Y0 - sqrt((FLARE + r)^2 - FLARE^2), the stem sharp below. The removed
+        volumes add up: both faces remove what the front and the back remove alone (T > 2r)."""
+        radius = 0.4
+        thickness = 2.0
+        pad, front, back = self.nubPad(thickness, cusp=cusp, knob=knob)
+        removed = {}
+        for name, edges in (("front", front), ("back", back), ("both", front + back)):
+            fillet = self.fillet(pad, edges, radius=radius, TangentPropagation=False)
+            self.assertTrue(fillet.isValid(), fillet.getStatusString())
+            shape = fillet.Shape
+            self.assertTrue(shape.isValid(), name)
+            self.assertEqual(len(shape.Solids), 1, name)
+            removed[name] = pad.Shape.Volume - shape.Volume
+            self.assertEqual(len(shape.Faces) - len(pad.Shape.Faces), len(edges), name)
+            freeForm = [
+                f for f in shape.Faces if type(f.Surface).__name__ in ("BSplineSurface", "BezierSurface")
+            ]
+            self.assertEqual(freeForm, [], name)
+            faces = [(0.0, radius)] if name == "back" else [(thickness, thickness - radius)]
+            if name == "both":
+                faces.append((0.0, radius))
+            for z, top in faces:
+                flares, knobs = self.nubMitres(shape, radius, knob, z, top)
+                self.assertAlmostEqual(flares[0].Area, flares[1].Area, delta=1e-6, msg=name)
+                self.assertAlmostEqual(knobs[0].Area, knobs[1].Area, delta=1e-6, msg=name)
+            if name != "front":
+                leave = self.NUB_Y0 - math.sqrt((self.FLARE + radius) ** 2 - self.FLARE ** 2)
+                for x in (self.NUB_A, -self.NUB_A):
+                    stem = [
+                        e
+                        for e in shape.Edges
+                        if isinstance(e.Curve, Part.Line)
+                        and e.BoundBox.ZMax < 1e-7
+                        and abs(e.BoundBox.XMin - x) < 1e-7
+                        and abs(e.BoundBox.XMax - x) < 1e-7
+                    ]
+                    self.assertEqual(len(stem), 1, (name, x))
+                    self.assertAlmostEqual(stem[0].BoundBox.YMax, leave, delta=1e-4)
+        self.assertAlmostEqual(removed["both"], removed["front"] + removed["back"], delta=1e-6)
+
+    def testOnANubsBackFaceKeepsTheStemRoundAndMitres(self):
+        """ops#1283, tangent propagation on: the back flares' rounds go on along the stem lines as OCCT's, a
+        cylinder of r each down to y 0, and the cusps still meet in mitres (no free-form face)."""
+        radius = 0.4
+        pad, front, back = self.nubPad(2.0, knob=1.0)
+        fillet = self.fillet(pad, back, radius=radius, TangentPropagation=True)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        freeForm = [f for f in shape.Faces if type(f.Surface).__name__ in ("BSplineSurface", "BezierSurface")]
+        self.assertEqual(freeForm, [])
+        stems = [
+            f
+            for f in shape.Faces
+            if isinstance(f.Surface, Part.Cylinder)
+            and abs(f.Surface.Radius - radius) < 1e-6
+            and f.BoundBox.YMax < self.NUB_Y0 + 1e-6
+        ]
+        self.assertEqual(len(stems), 2)
+        for face in stems:
+            self.assertAlmostEqual(face.BoundBox.YMin, 0.0, delta=1e-6)
+        self.nubMitres(shape, radius, 1.0, 0.0, radius)
+
+    def testOnANubsCuspOnAChainedEdgeIsSeen(self):
+        """ops#1283 (skeptic F4): the front face's left flare and right knob picked, propagation on. OCCT's chain
+        runs on from the right knob over the top to the left knob, which meets the picked left flare at the left
+        cusp: a cusp of two rounds though only one of its arcs is picked, now seen. The construction refuses there
+        (the right knob's round ends on the unpicked right flare's wall, "an arc that ends on a face that is not a
+        plane"), so OCCT's lens stays at the left cusp with the warning, no longer silently; at the right cusp OCCT's
+        end patch of 3 edges is no cusp (one round). Pinned so a change of either shows."""
+        radius = 0.4
+        pad, front, back = self.nubPad(2.0, knob=1.0)
+        shape = pad.Shape
+        arcs = sorted(
+            (name for name in front if isinstance(shape.getElement(name).Curve, Part.Circle)),
+            key=lambda name: shape.getElement(name).BoundBox.Center.x,
+        )
+        self.assertEqual(len(arcs), 4)
+        flareL = [n for n in arcs if abs(shape.getElement(n).Curve.Radius - self.FLARE) < 1e-6][0]
+        knobR = [n for n in arcs if abs(shape.getElement(n).Curve.Radius - 1.0) < 1e-6][-1]
+        fillet = self.fillet(pad, [flareL, knobR], radius=radius, TangentPropagation=True)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        result = fillet.Shape
+        self.assertTrue(result.isValid())
+        freeForm = sorted(
+            (f for f in result.Faces if type(f.Surface).__name__ in ("BSplineSurface", "BezierSurface")),
+            key=lambda f: f.BoundBox.Center.x,
+        )
+        self.assertEqual([len(f.Edges) for f in freeForm], [2, 3])
+        self.assertLess(freeForm[0].BoundBox.Center.x, 0)
+        self.assertGreater(freeForm[1].BoundBox.Center.x, 0)
 
     def testOffOnAThinNubsBothFacesStops(self):
         """The nub thinner than 2 r: the front and back rounds meet through the side walls, and a back round
