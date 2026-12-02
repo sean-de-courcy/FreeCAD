@@ -1743,8 +1743,9 @@ class TestChamfer(unittest.TestCase):
     def testChamferGuardRimInAFreeFormFace(self):
         # The B-spline rims of ops#1216: anglesVary refused a free-form face and counted its edges
         # as constant, so every WidthAt built OCCT's width all round, silently (Onshape rolls one
-        # ball, RB221-RB228). Now the angle is measured by projection: Widest angle and At a
-        # reference point fail, saying why; Narrowest angle keeps OCCT's chamfer, as before
+        # ball, RB221-RB228). The angle is measured by projection (PR 617), and the rim, which the cut
+        # leaves in two edges, is a rim in pieces (PR 3): every WidthAt rolls the ball now, Widest
+        # removing the most (testChamferRimInPieces* check the ball itself)
         shape = self._loftTopBlock()
         self.assertTrue(any(f.Surface.TypeId == "Part::GeomBSplineSurface" for f in shape.Faces))
         rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
@@ -1752,9 +1753,11 @@ class TestChamfer(unittest.TestCase):
         self.assertTrue(rim)
         narrowest, widest, atPoint = self._guardChamfer(
             shape, rim, (0, 1, 2), points=[FreeCAD.Vector(3, 0, 10.5)] * len(rim))
-        self.assertTrue(narrowest[0], narrowest[2])
-        self._assertGuarded(widest, "at the widest angle")
-        self._assertGuarded(atPoint, "at a reference point")
+        self.assertEqual(len(rim), 2)
+        for result in (narrowest, widest, atPoint):
+            self.assertTrue(result[0], result[2])
+        self.assertLess(widest[1], narrowest[1] - 0.1)
+        self.assertLess(widest[1], atPoint[1])
 
     def testChamferGuardConstantAngleOnFreeFormFaces(self):
         # The skeptic's case 6: a constant angle measured on a free-form face stays constant (the
@@ -1827,7 +1830,8 @@ class TestChamfer(unittest.TestCase):
     @staticmethod
     def _chamferFace(chamfered, centre, r, z):
         """The chamfer face on a closed rim of a hole (vertical axis through centre, radius r), above
-        height z, its rail on the wall and its rail on the other face (not the seam between them)"""
+        height z, its rail on the wall and its rail on the other face (not the seams between them);
+        a rim in pieces has a face per piece: the rails of all of them"""
 
         def onWall(p):
             return abs(math.hypot(p.x - centre.x, p.y - centre.y) - r) < 1e-5 and p.z > z
@@ -1835,9 +1839,9 @@ class TestChamfer(unittest.TestCase):
         faces = [f for f in chamfered.Faces
                  if f.Surface.TypeId == "Part::GeomBSplineSurface"
                  and any(all(onWall(p) for p in e.discretize(6)) for e in f.Edges)]
-        assert len(faces) == 1, len(faces)
-        wall = [e for e in faces[0].Edges if all(onWall(p) for p in e.discretize(6))]
-        other = [e for e in faces[0].Edges if not any(onWall(p) for p in e.discretize(6))]
+        assert faces
+        wall = [e for f in faces for e in f.Edges if all(onWall(p) for p in e.discretize(6))]
+        other = [e for f in faces for e in f.Edges if not any(onWall(p) for p in e.discretize(6))]
         assert wall and other, (len(wall), len(other))
         return faces[0], wall, other
 
@@ -1862,6 +1866,40 @@ class TestChamfer(unittest.TestCase):
                     best = d if best is None else min(best, d)
         assert best is not None
         return best
+
+    @staticmethod
+    def _wallBall(top, chamfered, r, z=5):
+        """One ball's radius d (the plane and cone kinds; a free-form rim has two offsets:
+        _twoOffsets). The ball radius d at 24 stations of a chamfer's contact on a vertical hole wall (axis z,
+        radius r) above height z: the centre out from the wall at d from the top surface"""
+        V = FreeCAD.Vector
+
+        def onWall(p):
+            return abs(math.hypot(p.x, p.y) - r) < 1e-6 and p.z > z
+
+        def foot(p):
+            u, v = top.parameter(p)
+            return top.value(u, v)
+
+        def ruling(e):
+            # The wall's seam (a B-spline after toNurbs): one (x, y) all along
+            a, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
+            return math.hypot(a.x - b.x, a.y - b.y) < 1e-9 and not e.isClosed()
+
+        rails = [e for e in chamfered.Edges
+                 if not ruling(e) and all(onWall(p) for p in e.discretize(6))]
+        radii = []
+        for e in rails:
+            for p in e.discretize(25)[:-1]:
+                out = V(p.x, p.y, 0)
+                out.normalize()
+                low, high = 0.01, 3.0
+                for _ in range(70):
+                    t = (low + high) / 2
+                    q = p + out * t
+                    low, high = (t, high) if (foot(q) - q).Length > t else (low, t)
+                radii.append(t)
+        return radii
 
     @classmethod
     def _legsAt(cls, chamfered, centre, r, edge, point, z=1):
@@ -2245,6 +2283,362 @@ class TestChamfer(unittest.TestCase):
                 self.assertFalse(chamfer.isValid())
                 for n in ("Chamfer", "Body", "Base"):
                     self.Doc.removeObject(n)
+
+    # ops#1216 PR 3 (notes/chamfer-rim-freeform-1216.md 10): a rim in pieces, edges between the
+    # same two faces that close it, is chamfered by one ball rolled round it, sized at the first
+    # picked piece's reference, with one face per piece (Onshape's RB226)
+
+    @staticmethod
+    def _splitRim(shape, edge, fractions):
+        """The shape with the rim edge also split at the fractions of its parameter range (its own
+        vertex stays a joint)"""
+        first, last = edge.FirstParameter, edge.LastParameter
+        vertices = [Part.Vertex(edge.valueAt(first + (last - first) * t)) for t in fractions]
+        pieces, _ = shape.generalFuse(vertices)
+        return pieces.Solids[0]
+
+    @staticmethod
+    def _middle(edge):
+        return edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
+
+    @staticmethod
+    def _chamferFacesOf(chamfer, base):
+        """The chamfer's own faces: those whose element name is generated from an edge of the
+        base, each with that edge's name"""
+        edges = {base.Shape.getElementMappedName("Edge%d" % (i + 1)): "Edge%d" % (i + 1)
+                 for i in range(len(base.Shape.Edges))}
+        result = []
+        for i in range(len(chamfer.Shape.Faces)):
+            index = "Face%d" % (i + 1)
+            history = chamfer.Shape.getElementHistory(chamfer.Shape.getElementMappedName(index))
+            if history and history[1] in edges:
+                result.append((index, edges[history[1]]))
+        return result
+
+    def testChamferRimInPiecesConstantAngleKeepsOcct(self):
+        # Review r1 T1: the rim of a hole coaxial with a revolved spline dome (a constant angle,
+        # testChamferGuardConstantAngleOnFreeFormFaces' dome) split at 1 % of it, the short piece
+        # picked first. Before PR 3 its pieces were open edges and OCCT's chamfer stood at every
+        # WidthAt (legs w on both faces all round, Onshape's at a constant angle); it must not fail
+        # now, and stays OCCT's. The one-edge rim's ball differs by its d rule's leg on a curved
+        # face (notes/chamfer-rim-freeform-1216.md 13)
+        V = FreeCAD.Vector
+        profile = Part.BSplineCurve()
+        profile.interpolate([V(0, 0, 12), V(5, 0, 11.5), V(10, 0, 9.5), V(15, 0, 6)])
+        half = Part.Face(Part.Wire([Part.makeLine(V(0, 0, 0), V(15, 0, 0)),
+                                    Part.makeLine(V(15, 0, 0), V(15, 0, 6)), profile.toShape(),
+                                    Part.makeLine(V(0, 0, 12), V(0, 0, 0))]))
+        dome = Part.Solid(half.revolve(V(0, 0, 0), V(0, 0, 1), 360).Shells[0])
+        dome = dome.cut(Part.makeCylinder(3, 40, V(0, 0, -5))).Solids[0]
+
+        def rim(shape):
+            return sorted(("Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                           if all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5
+                                  for p in e.discretize(8))),
+                          key=lambda name: shape.Edges[int(name[4:]) - 1].Length)
+
+        whole = rim(dome)
+        self.assertEqual(len(whole), 1)
+        split = self._splitRim(dome, dome.Edges[int(whole[0][4:]) - 1], (0.01,))
+        pieces = rim(split)
+        self.assertEqual(len(pieces), 2)
+        occt = split.makeChamfer(0.5, [split.Edges[int(name[4:]) - 1] for name in pieces])
+        self.assertTrue(occt.isValid())
+        points = [self._middle(split.Edges[int(pieces[0][4:]) - 1])] * 2
+        for result in self._guardChamfer(split, pieces, (0, 1, 2), points=points):
+            self.assertTrue(result[0], result[2])
+            self.assertAlmostEqual(result[1], occt.Volume - split.Volume, delta=1e-6)
+
+    def testChamferRimInPiecesFollowsTheFirstEdge(self):
+        # RB226: the loft's rim, which the cut leaves in two edges, chamfered At a reference point
+        # with each piece's own middle: two offsets with both legs w at the first picked piece's
+        # point (PR 2's leg rule), so the selection order moves them; two faces of one ball, each named from its own edge; the same
+        # volume as the rim merged into one edge with the same point. Narrowest angle does not
+        # depend on the order
+        V = FreeCAD.Vector
+        shape = self._loftTopBlock()
+        (rim,) = self._rims(shape, [(0, 0)], 3)
+        self.assertEqual(len(rim), 2)
+        edges = [shape.Edges[int(name[4:]) - 1] for name in rim]
+        self.assertFalse(any(e.isClosed() for e in edges))
+        middles = [self._middle(e) for e in edges]
+        top = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"][0].Surface
+        whole = self._oneEdgeRims(shape)
+        (wholeRim,) = self._rims(whole, [(0, 0)], 3)
+        self.assertEqual(len(wholeRim), 1)
+        wholeEdge = whole.Edges[int(wholeRim[0][4:]) - 1]
+        w = 0.5
+        balls = []
+        for order in ((0, 1), (1, 0)):
+            names = [rim[i] for i in order]
+            base, chamfer = self._varyingChamfer(shape, 2, names, w)
+            chamfer.WidthPoints = [middles[i] for i in order]
+            self.Doc.recompute()
+            self.assertTrue(chamfer.isValid(), (order, chamfer.getStatusString()))
+            self.assertEqual(len(chamfer.Shape.Faces), len(shape.Faces) + 2)
+            # PR 2's leg rule: two constant offsets, both legs w at the first piece's point
+            dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(0, 0, 0), 3, z=5)
+            self.assertLess(spread, 1e-6, order)
+            legs = self._legsAt(chamfer.Shape, V(0, 0, 0), 3, wholeEdge, middles[order[0]], z=5)
+            self.assertAlmostEqual(legs[0], w, delta=1e-5, msg=(order, legs))
+            self.assertAlmostEqual(legs[1], w, delta=1e-5, msg=(order, legs))
+            balls.append(dWall)
+            change = chamfer.Shape.Volume - base.Shape.Volume
+            # Each chamfer face named from its own piece
+            own = self._chamferFacesOf(chamfer, base)
+            self.assertEqual(sorted(name for _, name in own), sorted(rim), own)
+            for index, name in own:
+                face = chamfer.Shape.getElement(index)
+                near = min(range(2), key=lambda k: face.distToShape(Part.Vertex(middles[k]))[0])
+                self.assertEqual(name, rim[near], (order, index))
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+            # The rim as one edge, with the first piece's point
+            base, chamfer = self._varyingChamfer(whole, 2, wholeRim, w)
+            chamfer.WidthPoints = [middles[order[0]]]
+            self.Doc.recompute()
+            self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+            self.assertEqual(len(chamfer.Shape.Faces), len(whole.Faces) + 1)
+            expected = chamfer.Shape.Volume - base.Shape.Volume
+            self.assertLess(abs(change - expected), 1e-5 * abs(expected), (order, change, expected))
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+        self.assertGreater(abs(balls[0] - balls[1]), 1e-3, balls)
+        narrowest = []
+        narrowestBalls = []
+        for order in ((0, 1), (1, 0)):
+            base, chamfer = self._varyingChamfer(shape, 0, [rim[i] for i in order], w)
+            self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+            self.assertEqual(len(chamfer.Shape.Faces), len(shape.Faces) + 2)
+            narrowest.append(chamfer.Shape.Volume - base.Shape.Volume)
+            dWall, dFace, spread = self._twoOffsets(top, chamfer.Shape, V(0, 0, 0), 3, z=5)
+            self.assertLess(spread, 1e-6, order)
+            narrowestBalls.append((dWall, dFace))
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+        for k in (0, 1):
+            self.assertAlmostEqual(narrowestBalls[0][k], narrowestBalls[1][k], delta=1e-7)
+        self._assertVolume(narrowest[1], narrowest[0])
+
+    def testChamferRimInPiecesMatchesTheWholeRim(self):
+        # RB226's 0.25 / 0.75 row: a rim split into pieces whose first picked piece's point is the
+        # whole rim's point builds the whole rim's ball (the volume within the Booleans' noise),
+        # with one face per piece. Two pieces and four
+        V = FreeCAD.Vector
+        whole = self._oneEdgeRims(self._loftTopBlock())
+        (wholeRim,) = self._rims(whole, [(0, 0)], 3)
+        edge = whole.Edges[int(wholeRim[0][4:]) - 1]
+        point = self._middle(edge)
+        w = 0.5
+        base, chamfer = self._varyingChamfer(whole, 2, wholeRim, w)
+        chamfer.WidthPoints = [point]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        expected = chamfer.Shape.Volume - base.Shape.Volume
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        for fractions in ((0.6,), (0.2, 0.45, 0.8)):
+            with self.subTest(fractions):
+                shape = self._splitRim(whole, edge, fractions)
+                (rim,) = self._rims(shape, [(0, 0)], 3)
+                self.assertEqual(len(rim), len(fractions) + 1)
+                pieces = [shape.Edges[int(name[4:]) - 1] for name in rim]
+                lead = min(range(len(rim)), key=lambda k: pieces[k].distToShape(Part.Vertex(point))[0])
+                names = [rim[lead]] + [n for k, n in enumerate(rim) if k != lead]
+                base, chamfer = self._varyingChamfer(shape, 2, names, w)
+                chamfer.WidthPoints = [point] + [self._middle(pieces[k])
+                                                 for k in range(len(rim)) if k != lead]
+                self.Doc.recompute()
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                self.assertEqual(len(chamfer.Shape.Faces), len(shape.Faces) + len(rim))
+                change = chamfer.Shape.Volume - base.Shape.Volume
+                self.assertLess(abs(change - expected), 1e-5 * abs(expected), (change, expected))
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+
+    def testChamferRimInPiecesOnATiltedPlane(self):
+        # 2 b's ellipse stored as arcs: a hole's rim in a plane tilted 15 deg, split into three
+        # ellipse arcs, builds the one-edge rim's ball (ellipseTool), one face per arc, at
+        # Narrowest and Widest angle: the same d all round, and the same volume removed (measured
+        # on its own: the bodies' difference is off by 1e-8 of the body, 2e-4 of the chamfer)
+        V = FreeCAD.Vector
+        block = Part.makeBox(40, 40, 10, V(-20, -20, 0))
+        block = block.cut(Part.makeBox(80, 80, 40, V(-40, -40, 8)).rotated(V(0, 0, 8), V(1, 0, 0), 15))
+        top = [f for f in block.Faces if 0.5 < abs(f.Surface.Axis.z) < 0.999][0].Surface
+        whole = block.cut(Part.makeCylinder(3, 40, V(0, 0, -5))).Solids[0]
+        (wholeRim,) = self._rims(whole, [(0, 0)], 3)
+        self.assertEqual(len(wholeRim), 1)
+        edge = whole.Edges[int(wholeRim[0][4:]) - 1]
+        self.assertEqual(edge.Curve.TypeId, "Part::GeomEllipse")
+        shape = self._splitRim(whole, edge, (0.3, 0.8))
+        (rim,) = self._rims(shape, [(0, 0)], 3)
+        self.assertEqual(len(rim), 3)
+        self.assertTrue(all(shape.Edges[int(n[4:]) - 1].Curve.TypeId == "Part::GeomEllipse"
+                            for n in rim))
+        for widthAt in (0, 1):
+            changes = []
+            balls = []
+            for subject, edges, extra in ((whole, wholeRim, 1), (shape, rim, 3)):
+                base, chamfer = self._varyingChamfer(subject, widthAt, edges, 0.5)
+                self.assertTrue(chamfer.isValid(), (widthAt, chamfer.getStatusString()))
+                self.assertEqual(len(chamfer.Shape.Faces), len(subject.Faces) + extra)
+                self.assertLess(chamfer.Shape.cut(base.Shape).Volume, 1e-9)
+                changes.append(base.Shape.cut(chamfer.Shape).Volume)
+                radii = self._wallBall(top, chamfer.Shape, 3)
+                self.assertGreaterEqual(len(radii), 24 * extra)
+                self.assertLess(max(radii) - min(radii), 1e-7, widthAt)
+                balls.append(sum(radii) / len(radii))
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+            self.assertAlmostEqual(balls[1], balls[0], delta=1e-8)
+            self._assertVolume(changes[1], changes[0])
+
+    def testChamferRimInPiecesBesideOthers(self):
+        # Section 11's rows on the tilted plane: a rim in pieces and a lone closed rim in one
+        # feature both get the ball at Narrowest angle (OCCT's width on both before: no rim in
+        # pieces was a varying edge); and a boss's concave foot in two arcs, a fused ball, builds
+        # the one-edge foot's. Each against its rims chamfered as one edge each: the volume
+        # removed or added, one face per piece
+        V = FreeCAD.Vector
+        block = Part.makeBox(40, 40, 10, V(-20, -20, 0))
+        block = block.cut(Part.makeBox(80, 80, 40, V(-40, -40, 8)).rotated(V(0, 0, 8), V(1, 0, 0), 15))
+
+        def onCircle(e, x, y, r):
+            # on the tilted plane: the boss's top circle is not
+            return e.Curve.TypeId != "Part::GeomCircle" and all(
+                abs(math.hypot(p.x - x, p.y - y) - r) < 1e-5 and 5 < p.z < 15
+                for p in e.discretize(8))
+
+        def chamfered(subject, edges, widthAt):
+            base, chamfer = self._varyingChamfer(subject, widthAt, edges, 0.5)
+            self.assertTrue(chamfer.isValid(), (edges, chamfer.getStatusString()))
+            result = (len(chamfer.Shape.Faces) - len(subject.Faces),
+                      base.Shape.cut(chamfer.Shape).Volume, chamfer.Shape.cut(base.Shape).Volume)
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+            return result
+
+        holes = block.cut(Part.makeCylinder(3, 40, V(-8, 0, -5))).cut(
+            Part.makeCylinder(3, 40, V(8, 0, -5))).Solids[0]
+        # The boss stands wholly on the tilted plane (the flat top begins at y = 7.46) and starts
+        # inside the block, so that its foot is one closed ellipse and its bottom no face of its own
+        boss = block.fuse(Part.makeCylinder(2, 15, V(0, 0, 5))).Solids[0]
+        for name, whole, circles, widthAt in (("two holes", holes, [(-8, 0, 3), (8, 0, 3)], 0),
+                                              ("boss", boss, [(0, 0, 2)], 1)):
+            with self.subTest(name):
+                rims = [["Edge%d" % (i + 1) for i, e in enumerate(whole.Edges) if onCircle(e, *c)]
+                        for c in circles]
+                self.assertEqual([len(r) for r in rims], [1] * len(circles))
+                alone = [chamfered(whole, r, widthAt) for r in rims]
+                self.assertEqual([faces for faces, _, _ in alone], [1] * len(circles))
+                edge = whole.Edges[int(rims[0][0][4:]) - 1]
+                shape = self._splitRim(whole, edge, (0.5,))
+                x, y, r = circles[0]
+                pieces = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if onCircle(e, x, y, r)]
+                self.assertEqual(len(pieces), 2)
+                others = [["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if onCircle(e, *c)]
+                          for c in circles[1:]]
+                faces, removed, added = chamfered(shape, pieces + sum(others, []), widthAt)
+                self.assertEqual(faces, len(circles) + 1)
+                self._assertVolume(removed + added, sum(a[1] + a[2] for a in alone))
+                self.assertLess(min(removed, added), 1e-9)
+                self.assertEqual(removed > added, name == "two holes")
+
+    def testChamferRimInPiecesWithAnOpenEdgeFails(self):
+        # PR 2's review r4 R1, for a rim in pieces (c879's ruling): the loft-top block's rim, which
+        # the cut leaves in two edges, picked with one of the block's corners is not the
+        # construction's (an open edge), so OCCT's width on both faces all round came back at
+        # Narrowest angle with no error. It fails now at every WidthAt, saying why
+        shape = self._loftTopBlock()
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if all(abs(math.hypot(p.x, p.y) - 3) < 1e-5 and p.z > 5 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 2)
+        corner = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                  if e.Curve.TypeId == "Part::GeomLine"
+                  and abs(abs(e.tangentAt(e.FirstParameter).z) - 1) < 1e-9
+                  and len(shape.ancestorsOfType(e, Part.Face)) == 2]
+        self.assertTrue(corner)
+        for widthAt in (0, 1):
+            base, chamfer = self._varyingChamfer(shape, widthAt, rim + corner[:1], 0.5)
+            self.assertFalse(chamfer.isValid(), widthAt)
+            self.assertIn("rim in pieces", chamfer.getStatusString(), widthAt)
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+
+    def testChamferRimInPiecesRunsOffTheLedge(self):
+        # Section 11's clipped row: T3's boss foot (testChamferVaryingAngleRunsOffTheLedge), whose
+        # fill runs off the ledge and is clipped by the plate's wall (clipRunOff on the whole tool,
+        # before the split), in two pieces (a joint at the narrow side, x = -R, inside the run-off)
+        # and in three. The same solid as the foot chamfered as one edge, one face per piece. The
+        # body's measures scatter by 1.5e-5 of the fill here; the symmetric difference is the check
+        V = FreeCAD.Vector
+        R = self.R942
+        plate = Part.makeCylinder(11.6, 60, V(-0.6, 0, -40)).common(self._tiltedPlate(self.T942))
+        shape = plate.removeSplitter().fuse(Part.makeCylinder(R, 40, V(0, 0, -20))).removeSplitter()
+
+        def foot(subject):
+            return ["Edge%d" % (i + 1) for i, e in enumerate(subject.Edges)
+                    if e.Curve.TypeId == "Part::GeomEllipse" and abs(e.Curve.MinorRadius - R) < 1e-6]
+
+        (edge,) = foot(shape)
+        base, chamfer = self._varyingChamfer(shape, 0, [edge])
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        whole = chamfer.Shape.copy()
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        for fractions in ((0.5,), (0.3, 0.8)):
+            with self.subTest(fractions=fractions):
+                split = self._splitRim(shape, shape.Edges[int(edge[4:]) - 1], fractions)
+                pieces = foot(split)
+                self.assertEqual(len(pieces), len(fractions) + 1)
+                base, chamfer = self._varyingChamfer(split, 0, pieces)
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                result = chamfer.Shape
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Faces), len(split.Faces) + len(pieces))
+                self.assertLess(split.cut(result).Volume, 1e-6)
+                self.assertLess(result.cut(whole).Volume + whole.cut(result).Volume, 1e-6)
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+
+    def testChamferRimInPiecesRefusedAtNarrowest(self):
+        # RB235's dome (a revolved spline through its five points, hole r 4 at (0, 11), d 1): the cut
+        # leaves the rim in two edges (split at the hole's seam line). The free-form construction
+        # refuses it (its rail's normal is off by 1.2e-5 rad between two of its stations, past
+        # 1e-5); a rim in pieces then fails at Narrowest angle too, saying why, never OCCT's width
+        # all round (the Mac coordinator's ruling, ops#673 7330738649; Onshape's legs run from
+        # 0.27 d to d, RB235)
+        V = FreeCAD.Vector
+        points = [V(0, 0, 20), V(8, 0, 18.5), V(15, 0, 13), V(20, 0, 6), V(22, 0, 0)]
+        lengths = [0.0]
+        for a, b in zip(points, points[1:]):
+            lengths.append(lengths[-1] + (b - a).Length)
+        profile = Part.BSplineCurve()
+        profile.interpolate(Points=points, Parameters=[x / lengths[-1] for x in lengths],
+                            Tangents=[V(29, 0, 0)] + [V(0, 0, 0)] * 4,
+                            TangentFlags=[True] + [False] * 4, Scale=False)
+        half = Part.Face(Part.Wire([profile.toShape(), Part.makeLine(V(22, 0, 0), V(0, 0, 0)),
+                                    Part.makeLine(V(0, 0, 0), V(0, 0, 20))]))
+        dome = half.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+        dome = dome if dome.ShapeType == "Solid" else Part.Solid(Part.Shell(dome.Faces))
+        shape = dome.cut(Part.makeCylinder(4, 40, V(0, 11, -10))).Solids[0]
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated and e.Curve.TypeId != "Part::GeomLine"
+               and all(abs(math.hypot(p.x, p.y - 11) - 4) < 1e-5 and p.z > 1 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 2)
+        (narrowest,) = self._guardChamfer(shape, rim, (0,), 1.0)
+        self.assertFalse(narrowest[0])
+        self.assertIn("could not be built with its width at the narrowest angle", narrowest[2])
+
+    def testChamferRimInPiecesWithAPieceUnpicked(self):
+        # A rim with one of its pieces left out is no rim: OCCT's contour runs on to the unpicked
+        # piece. Widest angle fails as before, saying why; Narrowest angle keeps OCCT's chamfer
+        shape = self._loftTopBlock()
+        (rim,) = self._rims(shape, [(0, 0)], 3)
+        self.assertEqual(len(rim), 2)
+        narrowest, widest = self._guardChamfer(shape, rim[:1], (0, 1))
+        self.assertTrue(narrowest[0], narrowest[2])
+        self._assertGuarded(widest, "at the widest angle")
 
     def tearDown(self):
         # closing doc
