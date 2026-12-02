@@ -126,6 +126,8 @@ extern const char* BRepBuilderAPI_FaceErrorText(BRepBuilderAPI_FaceError fe);
 
 namespace Part
 {
+// ops#1082, tests only (FCBRepAlgoAPI_BooleanOperation.cpp)
+void cylinderWrapCounts(int& wrapped, int& failed);
 
 namespace
 {
@@ -872,6 +874,13 @@ public:
             "joinSubname",
             &Module::joinSubname,
             "joinSubname(sub,mapped,subElement) -> subname\n"
+        );
+        add_varargs_method(
+            "__cylinderWrapCounts__",
+            &Module::cylinderWrapCountsPy,
+            "__cylinderWrapCounts__() -> (pairs, failed)\n"
+            "FreeCAD-CH ops#1082, tests only: cylinder pairs at a small angle that every Boolean\n"
+            "since the start intersected again, and of those, the pairs left with OCCT's curves"
         );
         initialize("This is a module working with shapes.");  // register with Python
 
@@ -3165,6 +3174,16 @@ private:
         return list;
     }
 
+    Py::Object cylinderWrapCountsPy(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        int wrapped = 0;
+        int failed = 0;
+        Part::cylinderWrapCounts(wrapped, failed);
+        return Py::TupleN(Py::Long(wrapped), Py::Long(failed));
+    }
     Py::Object joinSubname(const Py::Tuple& args)
     {
         const char* sub;

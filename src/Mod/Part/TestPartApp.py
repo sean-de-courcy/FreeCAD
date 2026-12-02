@@ -141,6 +141,7 @@ from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest
 from parttests.BooleanLostToolTest import BooleanLostToolTest
+from parttests.CylinderWrapTest import CylinderWrapTest  # ops#1082
 from parttests.KernelBudgetTest import KernelBudgetTest  # FreeCAD-CH kernel safety S1
 from parttests.KernelBudgetTest import KernelCheckTest  # FreeCAD-CH kernel-9
 from parttests.KernelBudgetTest import NarrowCheckTest  # FreeCAD-CH perf profile 3
