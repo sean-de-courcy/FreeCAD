@@ -97,6 +97,7 @@ set(Part_tests
     parttests/TaskFaceAppearancesTest.py
     parttests/TopoShapeTest.py
     parttests/ElementReferenceTest.py
+    parttests/BlendSeamJoinTest.py
     parttests/FilletFallbackTest.py
     parttests/GTransformKeepsPlanesTest.py
     parttests/FlatFaceAxesTest.py

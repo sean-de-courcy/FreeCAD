@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 
@@ -41,9 +43,11 @@
 
 #include <Base/Exception.h>
 #include <App/Document.h>
+#include <App/ElementSolver.h>
 #include <App/NameTable.h>
 #include <Base/Reader.h>
 #include <Mod/Part/App/Part2DObject.h>
+#include <Mod/Part/App/BlendSeamJoin.h>
 #include <Mod/Part/App/FilletFallback.h>
 #include <Mod/Part/App/TopoShape.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
@@ -294,6 +298,147 @@ private:
     };
     std::vector<Entry> chain;
 };
+
+// ops#1223 review pr615-r2 T1: the B-spline blend pieces of one loop, joined onto one surface
+// (Part::BlendSeamJoin), are merged by the refine into one face that holds every piece's name. A
+// reference made on it stored the first piece's, so when an edit stops the join (it is a test
+// within the faces' tolerance) it resolved to that piece alone, silently. The merged face takes the
+// join's own name instead, made from its pieces' names as the profile join's (ops#1149,
+// FeatureExtrude.cpp): when the pieces part again its name is no single piece's, and the solver
+// breaks it with the pieces listed (an unjoined piece) instead of taking one. Only a face of the
+// refined result merged from two or more of the raw result's faces that the fillet made (no name of
+// the base's) and that lie on one surface a join of this compute made (`scope`, review pr615-r3 T3)
+void nameJoinedBlends(
+    Part::TopoShape& refined,
+    const Part::TopoShape& raw,
+    const Part::TopoShape& base,
+    const Part::BlendSeamJoin::Scope* scope
+)
+{
+    if (!scope || scope->empty() || refined.isNull() || raw.isNull()
+        || refined.getShape().IsSame(raw.getShape())) {
+        return;
+    }
+    const int count = refined.countSubShapes(TopAbs_FACE);
+    for (int i = 1; i <= count; ++i) {
+        // The merged face's surface may be a periodic copy of the joined one (a ring): its pieces,
+        // in the raw result, are on the joined surface itself
+        int surface = -1;
+        const Data::IndexedName element = Data::IndexedName::fromConst("Face", i);
+        auto names = refined.getElementMappedNames(element);
+        if (names.size() < 2) {
+            continue;
+        }
+        std::set<int> pieces;
+        bool made = true;
+        for (const auto& [name, ids] : names) {
+            const Data::IndexedName piece = raw.getIndexedName(name);
+            if (!piece || std::string_view(piece.getType()) != "Face" || base.getIndexedName(name)) {
+                made = false;
+                break;
+            }
+            const int on = scope->surfaceOf(TopoDS::Face(raw.getSubShape(TopAbs_FACE, piece.getIndex())));
+            if (on < 0 || (surface >= 0 && on != surface)) {
+                made = false;
+                break;
+            }
+            surface = on;
+            pieces.insert(piece.getIndex());
+        }
+        if (!made || pieces.size() < 2) {
+            continue;
+        }
+        // The pieces' names in full and sorted by value (I-N1): a list of names is a set, and an
+        // interned map (InternNames) gives them as references, whose order and text aren't the
+        // names' (the V2si oracle, Tier F)
+        std::vector<std::pair<std::string, Data::ElementIDRefs>> plain;
+        for (const auto& [name, ids] : names) {
+            plain.emplace_back(Data::NameTable::instance().toPlain(name.toString()), ids);
+        }
+        std::sort(plain.begin(), plain.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        Data::ElementIDRefs sids;
+        Data::DecodedMappedSection section;
+        for (const auto& [name, ids] : plain) {
+            section.linkedNames.push_back(name);
+            sids += ids;
+        }
+        section.iterationTag = std::to_string(refined.Tag);
+        section.opCode = Data::NameAncestry::profileJoinOpCode;  // the join's own, as the profile join's
+        section.index = "0";
+        section.elementType = 'F';
+        section.duplicateCount = "0";
+        section.mapperFlags = {Data::MAPPER_FLAG_GENERATED};
+        const Data::MappedName join(Data::MappedName::makeEncodedSection(section));
+        // in place of the pieces' names: the join's is the merged face's only name
+        refined.setElementName(element, join, refined.Tag, &sids, true);
+    }
+}
+
+/// Whether the refine made each joined group one face: the raw faces on each surface a join of this
+/// compute made are all named on one face of the refined result. Tested through the names, not the
+/// merged face's surface, which may be a periodic copy of the joined one (a ring): a ring merged
+/// only in part leaves a piece beside it (review pr615-r4 T-c)
+bool joinsMerged(
+    const Part::TopoShape& refined,
+    const Part::TopoShape& raw,
+    const Part::BlendSeamJoin::Scope* scope
+)
+{
+    if (!scope || scope->empty() || raw.isNull()) {
+        return true;
+    }
+    std::map<int, std::vector<int>> groups;
+    const int count = raw.countSubShapes(TopAbs_FACE);
+    for (int i = 1; i <= count; ++i) {
+        const int surface = scope->surfaceOf(TopoDS::Face(raw.getSubShape(TopAbs_FACE, i)));
+        if (surface >= 0) {
+            groups[surface].push_back(i);
+        }
+    }
+    for (const auto& [surface, faces] : groups) {
+        if (faces.size() < 2) {
+            continue;  // one face left on the surface (the others corrected): nothing shared
+        }
+        std::set<int> holders;
+        for (int i : faces) {
+            const auto names = raw.getElementMappedNames(Data::IndexedName::fromConst("Face", i));
+            if (names.empty()) {
+                return false;
+            }
+            const Data::IndexedName holder = refined.getIndexedName(names.front().first);
+            if (!holder || std::string_view(holder.getType()) != "Face") {
+                return false;
+            }
+            holders.insert(holder.getIndex());
+        }
+        if (holders.size() != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Set while a Fillet computes again without the blend seam join, after its refine left a joined
+/// group unmerged (a shared surface must not leave the Fillet unmerged: review pr615-r3 T1)
+thread_local bool blendJoinOff = false;
+
+struct BlendJoinOff
+{
+    BlendJoinOff()
+        : previous(blendJoinOff)
+    {
+        blendJoinOff = true;
+    }
+    ~BlendJoinOff()
+    {
+        blendJoinOff = previous;
+    }
+    const bool previous;
+    BlendJoinOff(const BlendJoinOff&) = delete;
+    BlendJoinOff& operator=(const BlendJoinOff&) = delete;
+};
 }  // namespace
 
 App::DocumentObjectExecReturn* Fillet::build()
@@ -312,9 +457,8 @@ App::DocumentObjectExecReturn* Fillet::build()
         Shape.setValue(getBaseTopoShape(/*silent=*/true));
         return App::DocumentObject::StdReturn;
     }
-    if (!reapplying && onlyHaveRefined()) {
-        return App::DocumentObject::StdReturn;
-    }
+    // No Refine-only path (onlyHaveRefined()): the blend seam join runs only when the Fillet's own
+    // refine does (ops#1223, ruling (i)), so turning Refine on or off computes the fillet again
 
 
     Part::TopoShape baseShape;
@@ -354,6 +498,15 @@ App::DocumentObjectExecReturn* Fillet::build()
     if (!reapplying) {
         this->positionByBaseFeature();
     }
+    // ops#1223 (ruling (i)): the blend seam join only where this compute's refine runs, as the
+    // owner's in a kept try (dressUpTriedFor)
+    const Fillet* refiner
+        = reapplying ? freecad_cast<Fillet*>(const_cast<DressUp*>(dressUpTriedFor(this))) : nullptr;
+    std::optional<Part::BlendSeamJoin::Scope> joinScope;
+    if (!blendJoinOff && (refiner ? refiner : this)->Refine.getValue()) {
+        joinScope.emplace();
+    }
+    const Part::BlendSeamJoin::Scope* joined = joinScope ? &*joinScope : nullptr;
     try {
         TopoShape shape = makeTopoShape();
         // Add signal handler for segfault protection
@@ -370,6 +523,7 @@ App::DocumentObjectExecReturn* Fillet::build()
         if (Part::TopoShape raw;
             !reapplying && StudioOwner.getValue() && studioDressUpTake(this, baseShape, edges, raw)) {
             this->rawShape = raw;
+            // a kept raw holds no join (dressUpReappliedFrom below)
             shape = refineShapeIfActive(raw);
             if (!isSingleSolidRuleSatisfied(shape.getShape())) {
                 return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
@@ -541,15 +695,28 @@ App::DocumentObjectExecReturn* Fillet::build()
                     }
                 }
             }
-            dressUpReappliedFrom(
-                shape,
-                owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape),
-                !recorder.built()
-            );
+            Part::TopoShape refined
+                = owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape);
+            if (!joinsMerged(refined, shape, joined)) {
+                joinScope.reset();
+                BlendJoinOff off;
+                return build();
+            }
+            nameJoinedBlends(refined, shape, baseShape, joined);
+            // A raw with a join isn't kept: the step refines the kept raw with its own Refine
+            dressUpReappliedFrom(shape, refined, !recorder.built() && (!joined || joined->empty()));
             return App::DocumentObject::StdReturn;
         }
+        Part::TopoShape refined = refineShapeIfActive(shape);
+        if (!joinsMerged(refined, shape, joined)) {
+            // A joined group the refine didn't merge: the fillet again with OCCT's pieces
+            joinScope.reset();
+            BlendJoinOff off;
+            return build();
+        }
         this->rawShape = shape;
-        shape = refineShapeIfActive(shape);
+        shape = refined;
+        nameJoinedBlends(shape, this->rawShape, baseShape, joined);
         if (!isSingleSolidRuleSatisfied(shape.getShape())) {
             return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                 "Exception",
