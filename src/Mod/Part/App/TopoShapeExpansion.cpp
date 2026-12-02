@@ -8797,7 +8797,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
     const FilletFallback::Request& request,
     const char* what,
     bool prefer = false,
-    bool reflex = false
+    bool reflex = false,
+    bool mergedJointFirst = false
 )
 {
     auto outcome = std::make_shared<DressUpOutcome>();
@@ -8818,6 +8819,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          outcome,
          prefer,
          reflex,
+         mergedJointFirst,
          refusedScope,
          name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
@@ -8848,6 +8850,28 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // ops#942: the ellipse kind is the preferred construction's alone; OCCT's checks
                 // below analyse the edges as before
                 request.varyingAngle = false;
+            }
+            if (mergedJointFirst && !prefer) {
+                // ops#1082 L1: a fillet through a merged joint is two exact rounds, as Onshape's;
+                // OCCT's is one. The construction by Booleans first (Request::mergedJointOnly),
+                // taken only where it built through the joint; where it refuses, everything below
+                // runs exactly as without the joint
+                FilletFallback::Request joint(request);
+                joint.mergedJointOnly = true;
+                joint.overhangFuzzy = false;
+                for (int i = 1; i <= maker->NbContours(); ++i) {
+                    for (int j = 1; j <= maker->NbEdges(i); ++j) {
+                        joint.contour.push_back(maker->Edge(i, j));
+                    }
+                }
+                if (FilletFallback::construct(base, edges, joint, out.construction, &out.reason)) {
+                    out.preferred = true;
+                    out.constructed = true;
+                    return;
+                }
+                FC_LOG("a fillet through a merged joint stays OCCT's: " << out.reason);
+                out.construction = FilletFallback::Construction();
+                out.reason.clear();
             }
             out.failed = buildDressUpFailed(*maker, out.occtError, request.contour, out.nullRead);
             if (out.nullRead != KernelBudget::NullRead::None) {
@@ -10957,6 +10981,8 @@ TopoShape& TopoShape::makeElementFillet(
     }
     FilletFallback::takeInvalidResult();
     bool prefer = FilletFallback::preferConstruction(input.getShape(), edgeShapes, request);
+    // ops#1082 L1: a selected edge through a merged joint asks the construction first
+    const bool mergedJointFirst = !prefer && FilletFallback::hasMergedJoint(input.getShape(), edgeShapes);
     gp_Pnt reflexAt;
     const bool reflex = FilletFallback::reflexCircleCorner(input.getShape(), edgeShapes, &reflexAt);
     // FreeCAD-CH (ops#806): a contact line running along part of a face's boundary crashes OCCT's
@@ -11222,7 +11248,9 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
-    auto outcome = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", prefer, reflex);
+    auto outcome = buildDressUp(
+        mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
+    );
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
         // returned silently (decision 150)
