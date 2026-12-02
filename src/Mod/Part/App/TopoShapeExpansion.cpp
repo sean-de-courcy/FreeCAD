@@ -9013,6 +9013,30 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                         }
                     }
                 }
+                // ops#1215: last, where OCCT failed outright and every try above refused because a
+                // Boolean stage left a tool's face on a face next to its edge (a round as high as
+                // its wall, its far side landing on the wall's far edges within Parasolid's
+                // resolution): once more with such cuts redone with a fuzzy value. Built so, every
+                // route that built the dress-up before is asked first (Construction::contactFuzzy).
+                // Not at a reflex corner, a ring or a wrong-way pick, whose own routes and errors
+                // come after
+                if (out.failed && !out.constructed && !out.reflexFirst && !out.ring && !out.turns
+                    && out.wrongWay.empty() && fuzzyBefore
+                    && out.reason.find(FilletFallback::contactLeftRefusal) != std::string::npos) {
+                    FilletFallback::Request last = request;
+                    last.overhangFuzzy = false;  // (asked above on the same edges)
+                    last.morePoints = false;
+                    last.contactFuzzy = true;
+                    FilletFallback::Construction fuzzy;
+                    std::string fuzzyReason;
+                    if (FilletFallback::construct(base, edges, last, fuzzy, &fuzzyReason)) {
+                        out.constructed = true;
+                        out.construction = std::move(fuzzy);
+                    }
+                    else {
+                        FC_LOG("fillet: the last try with fuzzy cuts refused too: " << fuzzyReason);
+                    }
+                }
                 // ops#1053: built only by a further, fuzzy try under an overhang: where OCCT's
                 // result is invalid, the reverse order's valid result, which stood before, still
                 // comes first (as for the wider scope above)
@@ -11281,7 +11305,8 @@ TopoShape& TopoShape::makeElementFillet(
         // below came after the construction's refusal before it, and stand where they build;
         // review pri1139-r2 T3)
         const bool fuzzyLast = outcome->failed && outcome->constructed
-            && (outcome->construction.fuzzy || outcome->construction.morePoints);
+            && (outcome->construction.fuzzy || outcome->construction.morePoints
+                || outcome->construction.contactFuzzy);
         if (!fuzzyLast && finishConstruction(*this, *outcome, input, op)) {
             return *this;
         }
