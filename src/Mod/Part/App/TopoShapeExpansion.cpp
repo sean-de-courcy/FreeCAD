@@ -13812,9 +13812,12 @@ TopoShape& TopoShape::makeElementPrismUntil(
         }
     }
     // A prism's solids bound material: what lies inside them bounds nothing, and a Boolean with
-    // the base keeps its pieces (ops#1266). Removed here, before the base, whose own stay
+    // the base keeps its pieces (ops#1266). Removed here, before the base, whose own stay. On a
+    // shape of this one's Tag: the one-argument removeElementShape() gives V1 a Tag of 0
     if (const std::vector<TopoShape> inner = facesBoundingNothing(result); !inner.empty()) {
-        result = result.removeElementShape(inner);
+        TopoShape kept(Tag, Hasher, historyAlgorithm);
+        kept.removeElementShape(result, inner);
+        result = kept;
     }
 
     if (!_base.isNull() && Mode != PrismMode::None) {
