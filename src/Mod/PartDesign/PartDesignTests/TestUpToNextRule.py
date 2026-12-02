@@ -507,6 +507,22 @@ class TestUpToNextRule(unittest.TestCase):
         f = self.feature(body, "Pad", self.rect(body, 0, "z", 20, 30, 0, 10, V(0, 0, -1)), V(0, 0, 1))
         self.assertBuilt(f, 1788 + 1500)
 
+    def testMixedRegionBesideAFineOneFails(self):
+        """T17b (ops#1191: the same feature, rerun from other values, gave a refusal other than
+        Joined and was built silently the same way): T5's rectangle from z 0, partly in material
+        (Mixed), beside a rectangle wholly in the 6-high block (divided from inside: cut to z 6).
+        Today the whole profile went blind with no check; a single Mixed region stays as today
+        (T5). Here the feature fails, loud."""
+        body = self.body(self.stepped())
+
+        def rect(x0, x1, y0, y1):
+            return [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+
+        sk = self.sketch(body, V(0, 0, 0), V(0, 0, -1), loops=[rect(5, 30, 5, 15), rect(12, 18, 16, 19)])
+        f = self.feature(body, "Pocket", sk, V(0, 0, 1))
+        self.assertFails(f, self.CANT_TELL)
+        self.assertIn("starts partly inside the part", f.getStatusString())
+
     # -- T18 regions on a tangent: a post under an elbow (ops#1191) -------------------------------
 
     def postUnderElbow(self, R=5.0, H=8.0):

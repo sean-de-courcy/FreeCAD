@@ -4301,9 +4301,10 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         std::string refused;
         TopoShape rule;
         const int regions = sketchshape.countSubShapes(TopAbs_FACE);
+        int index = 0;
+        bool fusing = false;
         try {
             std::vector<TopoShape> tools;
-            int index = 0;
             std::string joined;
             for (const TopoShape& region : sketchshape.getSubTopoShapes(TopAbs_FACE)) {
                 ++index;
@@ -4332,6 +4333,7 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 rule = tools.front();
             }
             else {
+                fusing = true;
                 rule = makeTopoShape();
                 rule.makeElementFuse(tools, Part::OpCodes::Extrude);
             }
@@ -4354,16 +4356,32 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
             // Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION (RB29), also where today builds a blind prism
             throw Base::ValueError(refused);
         }
-        if (why == UpToNextRefusal::Joined && regions > 1) {
+        if (why != UpToNextRefusal::None && regions > 1) {
             // ops#1191 (a team studio's two-region Pad, notes/uptonext-multiregion-1191.md): today's
             // route takes the one face on the whole profile's centre line, for every region at
             // once, and nothing checks it against the regions the rule did build: there it built
-            // blind prisms through the part, silently. Onshape ends each region on its own; the
-            // fork can't tell this region's end, so the feature fails, loud
+            // blind prisms through the part, silently (a Joined region on one run, a refusal of
+            // another kind on another). Onshape ends each region on its own; where the rule can't
+            // tell one region's end, the feature fails, loud
+            const std::string region = "Up to next: region " + std::to_string(index)
+                + " of the profile";
+            std::string text;
+            if (why == UpToNextRefusal::Joined) {
+                text = refused.substr(0, refused.find(": part of it meets nothing ahead"))
+                    + ": the part closes it only where it touches the sweep's side, or by "
+                      "winding round it";
+            }
+            else if (refused.rfind("Up to next: region ", 0) == 0) {
+                text = refused;  // the rule's own refusal names its region
+            }
+            else if (fusing) {
+                text = "Up to next: the regions' tools could not be joined (" + refused + ")";
+            }
+            else {
+                text = region + ": the geometry kernel failed (" + refused + ")";
+            }
             throw Base::ValueError(
-                refused.substr(0, refused.find(": part of it meets nothing ahead"))
-                + ": the part closes it only where it touches the sweep's side, or by winding "
-                  "round it; in a profile of several regions its end can't be told (ops#1191)"
+                text + "; in a profile of several regions its end can't be told (ops#1191)"
             );
         }
         if (why == UpToNextRefusal::Joined) {
