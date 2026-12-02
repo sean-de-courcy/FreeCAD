@@ -2459,8 +2459,18 @@ class TestChamfer(unittest.TestCase):
     def testChamferRimInPiecesOnATiltedPlane(self):
         # 2 b's ellipse stored as arcs: a hole's rim in a plane tilted 15 deg, split into three
         # ellipse arcs, builds the one-edge rim's ball (ellipseTool), one face per arc, at
-        # Narrowest and Widest angle: the same d all round, and the same volume removed (measured
-        # on its own: the bodies' difference is off by 1e-8 of the body, 2e-4 of the chamfer)
+        # Narrowest and Widest angle: the same d all round, and each ring removed (measured on its
+        # own: the bodies' difference is off by 1e-8 of the body, 2e-4 of the chamfer) against the
+        # closed form pi d^2 (R + d / 3) (1 + sin^2 t / 2) / cos t, d = w tan(a / 2) at the
+        # reference angle a (notes/chamfer-varying-angle-942.md section 2; exact: a flux integral
+        # over the swept triangle agrees to 1e-14). The one-edge ring to 1e-6 (it reads within
+        # 3e-8 with ops#1265's readout). The three-arc ring's B-rep is not that exact: splitRim
+        # splits ellipseTool's tool by half-planes, and its chamfer faces' rail pcurves come out up
+        # to 1.33e-5 mm off their 3D edges (edge tolerance 1.6e-5; 1e-7 on the one-edge ring), so
+        # its faces integrate 1.27e-5 (Narrowest) and 8.2e-6 (Widest) of the volume high, which the
+        # readout reads right (OCCT's integration at 1e-10 agrees). Its bound is its own edges'
+        # tolerance times the chamfer faces' area, the most a boundary that far off can move the
+        # volume: ~1.1e-4 of it at Narrowest. The construction's debt is ops#1298
         V = FreeCAD.Vector
         block = Part.makeBox(40, 40, 10, V(-20, -20, 0))
         block = block.cut(Part.makeBox(80, 80, 40, V(-40, -40, 8)).rotated(V(0, 0, 8), V(1, 0, 0), 15))
@@ -2475,23 +2485,36 @@ class TestChamfer(unittest.TestCase):
         self.assertEqual(len(rim), 3)
         self.assertTrue(all(shape.Edges[int(n[4:]) - 1].Curve.TypeId == "Part::GeomEllipse"
                             for n in rim))
+        t = math.radians(15)
         for widthAt in (0, 1):
-            changes = []
+            a = pi / 2 - t if widthAt == 0 else pi / 2 + t
+            d = 0.5 * math.tan(a / 2)
+            exact = pi * d * d * (3 + d / 3) * (1 + math.sin(t) ** 2 / 2) / math.cos(t)
             balls = []
             for subject, edges, extra in ((whole, wholeRim, 1), (shape, rim, 3)):
                 base, chamfer = self._varyingChamfer(subject, widthAt, edges, 0.5)
                 self.assertTrue(chamfer.isValid(), (widthAt, chamfer.getStatusString()))
                 self.assertEqual(len(chamfer.Shape.Faces), len(subject.Faces) + extra)
                 self.assertLess(chamfer.Shape.cut(base.Shape).Volume, 1e-9)
-                changes.append(base.Shape.cut(chamfer.Shape).Volume)
+                ring = base.Shape.cut(chamfer.Shape)
+                change = ring.Volume
+                if extra == 1:
+                    allowed = 1e-6 * exact
+                else:
+                    faces = [f for f in ring.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+                    self.assertEqual(len(faces), 3)
+                    tolerance = max(e.Tolerance for f in faces for e in f.Edges)
+                    allowed = tolerance * sum(f.Area for f in faces)
+                    self.assertLess(allowed, 2e-4 * exact, (widthAt, tolerance))
+                self.assertLess(abs(change - exact), allowed, (widthAt, extra, change, exact))
                 radii = self._wallBall(top, chamfer.Shape, 3)
                 self.assertGreaterEqual(len(radii), 24 * extra)
                 self.assertLess(max(radii) - min(radii), 1e-7, widthAt)
+                self.assertAlmostEqual(sum(radii) / len(radii), d, delta=1e-8)
                 balls.append(sum(radii) / len(radii))
                 for name in ("Chamfer", "Body", "Base"):
                     self.Doc.removeObject(name)
             self.assertAlmostEqual(balls[1], balls[0], delta=1e-8)
-            self._assertVolume(changes[1], changes[0])
 
     def testChamferRimInPiecesBesideOthers(self):
         # Section 11's rows on the tilted plane: a rim in pieces and a lone closed rim in one
