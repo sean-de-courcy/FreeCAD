@@ -347,13 +347,16 @@ enum class MitreKind
     /// The unpicked edges have the other convexity, and the faces mirror in the plane through
     /// them (with three faces: equal dihedral angles): each round cut by that plane
     PartingMirrored,
-    /// The other convexity, the faces not mirrored: no rule known; OCCT's result stands
+    /// The other convexity, the faces not mirrored: no rule known yet (#22's Corner2Part);
+    /// OCCT's result stands
     PartingUnmirrored,
-    /// Outside the construction's scope (MitreVertex::reason): OCCT's result stands
+    /// Outside the construction's scope (MitreVertex::reason): OCCT's result stands, and no
+    /// crease is said (a convex and a concave picked edge: Onshape's corner is a torus)
     OutOfScope
 };
 
-/// A vertex of mitreVertices(): where it is, its kind, and why it is out of scope
+/// A vertex of mitreVertices(): where it is, its kind, and why no class of the construction
+/// takes it (empty if one does)
 struct MitreVertex
 {
     gp_Pnt at;
@@ -368,9 +371,11 @@ struct MitreVertex
  * other convexity than the picked edges. Not a fillet's mitre corner of ops#941
  * (mitreCircleCorner()), where OCCT builds the mitre. Fillets of one radius and chamfers by equal
  * distances only. The edges are the selection with what tangent propagation adds (the maker's
- * contour). Whether the construction is asked (Request::vertexMitre): some vertex found, and
- * none PartingUnmirrored or OutOfScope. vertices, if not null, receives every vertex found.
- * Reads only plain shapes, as construct().
+ * contour). Whether the construction is asked (Request::vertexMitre): some vertex found, a class
+ * of the construction takes every one (Corner2, Corner2Mitre4, Corner2Meet; whether every face
+ * is a plane is each class's own test, 9.4), and no vertex has three or more picked edges.
+ * vertices, if not null, receives every vertex found, with why no class takes it (empty if one
+ * does). Reads only plain shapes, as construct().
  */
 PartExport bool mitreVertices(
     const TopoDS_Shape& base,
@@ -379,8 +384,13 @@ PartExport bool mitreVertices(
     std::vector<MitreVertex>* vertices = nullptr
 );
 
-/// The warning of a vertex of mitreVertices() where OCCT's result stands
+/// The warning of a vertex of mitreVertices() where OCCT's result stands, for the kinds where
+/// Onshape's rounds meet in a crease (cornerBlendAt())
 PartExport std::string cornerBlendWarning(const gp_Pnt& at);
+
+/// Whether OCCT's corner blend at a vertex of mitreVertices() differs from Onshape's crease:
+/// Meeting, PartingMirrored and PartingUnmirrored, never OutOfScope
+PartExport bool cornerBlendAt(const MitreVertex& vertex);
 
 /// How far a result's mitres are off (mitreOff()): negative where a corner has no mitre edge
 struct MitreOff

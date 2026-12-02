@@ -11335,6 +11335,15 @@ TopoShape& TopoShape::makeElementFillet(
         mergedJointFirst,
         askMitres
     );
+    if (outcome->vertexMitred) {
+        if (finishConstruction(*this, *outcome, input, op)) {
+            return *this;
+        }
+        // Naming it failed: today's path whole, as without the vertex mitres (the preference as
+        // computed, the reverse-order retry below)
+        outcome
+            = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", prefer, reflex);
+    }
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
         // returned silently (decision 150)
@@ -11619,7 +11628,9 @@ TopoShape& TopoShape::makeElementFillet(
         }
     }
     for (const auto& vertex : creaseVertices) {
-        FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+        if (FilletFallback::cornerBlendAt(vertex)) {
+            FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+        }
     }
     makeElementShape(*mkFillet, input, op);
     {
@@ -12062,8 +12073,16 @@ TopoShape& TopoShape::makeElementChamfer(
             if (finishConstruction(*this, *outcome, input, op)) {
                 return *this;
             }
-            // Naming it failed: OCCT, as without the vertex mitres
-            outcome = buildDressUp(mkChamferPtr, input, inputEdges, request, "The chamfer");
+            // Naming it failed: OCCT, as without the vertex mitres (asked only where varying is
+            // false)
+            outcome = buildDressUp(
+                mkChamferPtr,
+                input,
+                inputEdges,
+                request,
+                "The chamfer",
+                varying
+            );
         }
         if (varying) {
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
@@ -12168,7 +12187,9 @@ TopoShape& TopoShape::makeElementChamfer(
         );
         keepOcctNarrowest();
         for (const auto& vertex : creaseVertices) {
-            FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+            if (FilletFallback::cornerBlendAt(vertex)) {
+                FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+            }
         }
         return makeElementShape(mkChamfer, input, op);
     }
