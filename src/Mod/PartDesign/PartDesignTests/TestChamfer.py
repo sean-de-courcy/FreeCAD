@@ -1743,8 +1743,9 @@ class TestChamfer(unittest.TestCase):
     def testChamferGuardRimInAFreeFormFace(self):
         # The B-spline rims of ops#1216: anglesVary refused a free-form face and counted its edges
         # as constant, so every WidthAt built OCCT's width all round, silently (Onshape rolls one
-        # ball, RB221-RB228). Now the angle is measured by projection: Widest angle and At a
-        # reference point fail, saying why; Narrowest angle keeps OCCT's chamfer, as before
+        # ball, RB221-RB228). The angle is measured by projection (PR 617), and the rim, which the cut
+        # leaves in two edges, is a rim in pieces (PR 3): every WidthAt rolls the ball now, Widest
+        # removing the most (testChamferRimInPieces* check the ball itself)
         shape = self._loftTopBlock()
         self.assertTrue(any(f.Surface.TypeId == "Part::GeomBSplineSurface" for f in shape.Faces))
         rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
@@ -1752,9 +1753,11 @@ class TestChamfer(unittest.TestCase):
         self.assertTrue(rim)
         narrowest, widest, atPoint = self._guardChamfer(
             shape, rim, (0, 1, 2), points=[FreeCAD.Vector(3, 0, 10.5)] * len(rim))
-        self.assertTrue(narrowest[0], narrowest[2])
-        self._assertGuarded(widest, "at the widest angle")
-        self._assertGuarded(atPoint, "at a reference point")
+        self.assertEqual(len(rim), 2)
+        for result in (narrowest, widest, atPoint):
+            self.assertTrue(result[0], result[2])
+        self.assertLess(widest[1], narrowest[1] - 0.1)
+        self.assertLess(widest[1], atPoint[1])
 
     def testChamferGuardConstantAngleOnFreeFormFaces(self):
         # The skeptic's case 6: a constant angle measured on a free-form face stays constant (the
