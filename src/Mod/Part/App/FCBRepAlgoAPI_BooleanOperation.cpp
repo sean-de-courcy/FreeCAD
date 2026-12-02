@@ -89,6 +89,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace
@@ -412,25 +413,47 @@ std::atomic<int> WrapFailedTotal {0};
 
 /// ops#1082, tests only: FREECAD_CH_WRAP_FAIL = "on" makes every pair in the band fail, to test
 /// the warning and the fallback to OCCT's curves
-bool wrapFailForced()
+/// An environment variable's value, empty when unset
+std::string envValue(const char* name)
 {
 #ifdef _MSC_VER
     char* value = nullptr;
     std::size_t size = 0;
-    if (_dupenv_s(&value, &size, "FREECAD_CH_WRAP_FAIL") != 0 || !value) {
-        return false;
+    if (_dupenv_s(&value, &size, name) != 0 || !value) {
+        return {};
     }
-    const bool on = std::strcmp(value, "on") == 0;
+    std::string result(value);
     std::free(value);
-    return on;
+    return result;
 #else
-    const char* value = std::getenv("FREECAD_CH_WRAP_FAIL");
-    return value && std::strcmp(value, "on") == 0;
+    const char* value = std::getenv(name);
+    return value ? std::string(value) : std::string();
 #endif
+}
+
+bool wrapFailForced()
+{
+    return envValue("FREECAD_CH_WRAP_FAIL") == "on";
 }
 
 constexpr double WrapAngleMin = 1e-9;                // rad: below it, the axes count as parallel
 constexpr double WrapAngleMax = 0.5235987755982988;  // rad, 30 deg
+/// The wrapped (smaller) cylinder's face must be short: its axial extent at most this many times
+/// its radius. OCCT failed only with such short faces (thin discs); with long large pipes the
+/// wrapper goes wrong where OCCT is right (ops#1082 round 2, coordinator c879's ruling (a))
+constexpr double WrapLengthMax = 1.0;
+
+/// WrapLengthMax, or FREECAD_CH_WRAP_K when set to a number (tests and sweeps only)
+double wrapLengthMax()
+{
+    const std::string value = envValue("FREECAD_CH_WRAP_K");
+    if (value.empty()) {
+        return WrapLengthMax;
+    }
+    char* end = nullptr;
+    const double k = std::strtod(value.c_str(), &end);
+    return end != value.c_str() ? k : WrapLengthMax;
+}
 
 /// The cylinder under \a surface (itself or a trimmed one), or null
 Handle(Geom_CylindricalSurface) cylinderOf(const Handle(Geom_Surface)& surface)
@@ -453,7 +476,8 @@ bool inWrapBand(const gp_Dir& a, const gp_Dir& b)
 /// Whether two cylinders (locations applied) are a pair the wrapper takes: axes in the band, and
 /// not of equal radius with meeting axes, which OCCT intersects exactly in two ellipses (a mitred
 /// or crossing pipe; the wrapper would give B-splines). Equal and meeting within
-/// Precision::Confusion(), no more than OCCT's own test, so no pair OCCT walks is left out
+/// Precision::Confusion(). OCCT's own test is tighter (at a radius difference of 1e-8 it walks
+/// B-splines), so such near-equal pairs stay on OCCT's walk: measured the same as the wrapper's
 bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_CylindricalSurface)& c2)
 {
     const gp_Ax1& a1 = c1->Axis();
@@ -468,6 +492,30 @@ bool isWrapPair(const Handle(Geom_CylindricalSurface)& c1, const Handle(Geom_Cyl
     const double axisGap = std::fabs(gp_Vec(a1.Location(), a2.Location()).Dot(normal))
         / normal.Magnitude();
     return axisGap > Precision::Confusion();
+}
+
+/// Whether \a face, on \a cylinder, is short enough to wrap (WrapLengthMax): its v range is its
+/// axial extent
+bool isShortFace(const TopoDS_Face& face, const Handle(Geom_CylindricalSurface)& cylinder)
+{
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    return v1 - v0 <= wrapLengthMax() * cylinder->Radius();
+}
+
+/// The wrapper's pair test on faces: isWrapPair, and the face to wrap (the smaller radius's, the
+/// first on a tie) short
+bool isWrapFacePair(
+    const TopoDS_Face& f1,
+    const Handle(Geom_CylindricalSurface)& c1,
+    const TopoDS_Face& f2,
+    const Handle(Geom_CylindricalSurface)& c2
+)
+{
+    if (!isWrapPair(c1, c2)) {
+        return false;
+    }
+    return c1->Radius() <= c2->Radius() ? isShortFace(f1, c1) : isShortFace(f2, c2);
 }
 
 /// \a surface (a cylinder or a trimmed one) as the extrusion of its circle along its axis, with
@@ -653,7 +701,7 @@ private:
         // With the faces' locations applied, for the axes
         const Handle(Geom_CylindricalSurface) c1 = cylinderOf(BRep_Tool::Surface(f1));
         const Handle(Geom_CylindricalSurface) c2 = cylinderOf(BRep_Tool::Surface(f2));
-        if (c1.IsNull() || c2.IsNull() || !isWrapPair(c1, c2)) {
+        if (c1.IsNull() || c2.IsNull() || !isWrapFacePair(f1, c1, f2, c2)) {
             return false;
         }
         ++wrapped;
@@ -736,9 +784,10 @@ private:
             points(i).P2().Parameters(u2, v2);
             newPoints.push_back({p, gp_Pnt2d(u1, v1), gp_Pnt2d(u2, v2)});
         }
-        if (newCurves.empty() && newPoints.empty()
-            && (pair.Curves().Length() > 0 || pair.Points().Length() > 0)) {
-            // The wrapper found nothing where OCCT found something: keep OCCT's, and say so
+        if ((newCurves.empty() && pair.Curves().Length() > 0)
+            || (newCurves.empty() && newPoints.empty() && pair.Points().Length() > 0)) {
+            // The wrapper found no curve where OCCT found curves, or nothing where OCCT found
+            // points: keep OCCT's, and say so
             ++wrapFailed;
             return true;
         }
@@ -1213,6 +1262,7 @@ bool hasWrapPair(
     struct Cylinder
     {
         int owner;
+        TopoDS_Face face;
         Handle(Geom_CylindricalSurface) cylinder;
         Bnd_Box box;
     };
@@ -1231,7 +1281,7 @@ bool hasWrapPair(
                 // Not the triangulation: the same gate with or without a tessellation
                 BRepBndLib::Add(face, box, false);
                 box.Enlarge(gap + BRep_Tool::Tolerance(face));
-                cylinders.push_back({owner, cylinder, box});
+                cylinders.push_back({owner, face, cylinder, box});
             }
         }
     }
@@ -1239,7 +1289,12 @@ bool hasWrapPair(
         for (std::size_t j = i + 1; j < cylinders.size(); ++j) {
             if (cylinders[i].owner != cylinders[j].owner
                 && !cylinders[i].box.IsOut(cylinders[j].box)
-                && isWrapPair(cylinders[i].cylinder, cylinders[j].cylinder)) {
+                && isWrapFacePair(
+                    cylinders[i].face,
+                    cylinders[i].cylinder,
+                    cylinders[j].face,
+                    cylinders[j].cylinder
+                )) {
                 return true;
             }
         }

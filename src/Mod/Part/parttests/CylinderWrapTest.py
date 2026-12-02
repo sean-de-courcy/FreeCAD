@@ -307,6 +307,48 @@ class CylinderWrapTest(unittest.TestCase):
                 self.assertAlmostEqual(volume(result), 120 * math.pi * r * r, delta=1e-6)
                 self.assertEqual(edgeKinds(result).count("Ellipse"), 2)
 
+    def testLargeCrossingPipes(self):
+        """Long large pipes crossing at a small angle (radii equal up to 1e-6, or axes 0.06 apart):
+        the wrapper went wrong here where OCCT is right, so a long wrapped face stays on OCCT's path
+        (WrapLengthMax). |A n B| = (1/sin t) integral 4 sqrt(r1^2-x^2) sqrt(r2^2-(x-g)^2) dx"""
+
+        def commonVolume(r1, r2, g, theta):
+            lo, hi = max(-r1, g - r2), min(r1, g + r2)
+            t, w = np.polynomial.legendre.leggauss(4000)
+            t, w = t * math.pi / 2, w * math.pi / 2
+            mid, half = (lo + hi) / 2, (hi - lo) / 2
+            x = mid + half * np.sin(t)
+            f = (
+                4
+                * np.sqrt(np.clip(r1 * r1 - x * x, 0, None))
+                * np.sqrt(np.clip(r2 * r2 - (x - g) ** 2, 0, None))
+            )
+            return float(np.sum(f * half * np.cos(t) * w)) / math.sin(math.radians(theta))
+
+        y = App.Vector(0, 1, 0)
+        for r, dr, g, length, theta in (
+            (300.0, 1e-6, 0.0, 6000.0, 15.0),
+            (300.0, 0.0, 0.06, 18000.0, 15.0),
+            (1000.0, 10.0, 0.0, 30000.0, 10.0),
+        ):
+            t = math.radians(theta)
+            d = App.Vector(math.sin(t), math.cos(t), 0)
+            a = Part.makeCylinder(r, length, y * (-length / 2), y)
+            b = Part.makeCylinder(r + dr, length, d * (-length / 2) + App.Vector(0, 0, g), d)
+            common = commonVolume(r, r + dr, g, theta)
+            for op in ("common", "fuse", "cut"):
+                with self.subTest(r=r, dr=dr, g=g, op=op):
+                    with Counts() as counts:
+                        result = getattr(a, op)(b)
+                    self.assertEqual(counts.pairs, 0)
+                    self.assertTrue(result.isValid())
+                    expected = {
+                        "common": common,
+                        "fuse": a.Volume + b.Volume - common,
+                        "cut": a.Volume - common,
+                    }[op]
+                    self.assertAlmostEqual(volume(result), expected, delta=1e-5 * common)
+
     def testWrapperFailureFallsBack(self):
         """A pair the wrapper fails on keeps OCCT's curves, and is counted (with a console
         warning): forced with FREECAD_CH_WRAP_FAIL"""
