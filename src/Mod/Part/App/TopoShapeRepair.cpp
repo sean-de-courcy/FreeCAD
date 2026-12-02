@@ -5598,7 +5598,6 @@ std::vector<NeckCandidate> neckCandidates(
             // Each end of B: square, open, or neither
             NeckCandidate neck;
             int open = 0;
-            int square = 0;
             int runOut = 0;
             std::string why;
             TopoDS_Vertex aEnds[2];
@@ -5622,7 +5621,6 @@ std::vector<NeckCandidate> neckCandidates(
                         end.corner = aEnds[atA];
                         end.param = atA == 0 ? a0 : a1;
                         end.foot = BRep_Tool::Pnt(aEnds[atA]);
-                        ++square;
                     }
                     else if (tangentArc(next, imprinted)) {
                         ++runOut;
