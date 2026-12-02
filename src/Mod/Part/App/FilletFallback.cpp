@@ -16787,6 +16787,47 @@ bool mergeCrescent(
         FC_LOG("the crescent at a merged joint stays: a vertex of an unknown kind");
         return false;
     }
+    // A kept end may have, just outside the crescent, a piece of one round's arc on the joint's
+    // plane no longer than 1.05 d: at s 200 the upper round's circle runs on for g along the end
+    // face, where at s 3 that piece is the crescent's own edge. It collapses with that end, as the
+    // crescent's short edges do (Onshape has one vertex there).
+    TopTools_IndexedMapOfShape crescentEdgeMap;
+    TopExp::MapShapes(crescent, TopAbs_EDGE, crescentEdgeMap);
+    int outside = 0;
+    for (auto it = kept.begin(); it != kept.end();) {
+        TopoDS_Edge found;
+        int candidates = 0;
+        for (const auto& item : vertexEdges.FindFromKey(*it)) {
+            const TopoDS_Edge& edge = TopoDS::Edge(item);
+            if (crescentEdgeMap.Contains(edge)) {
+                continue;
+            }
+            bool onARound = false;
+            for (const auto& face : edgeFaces.FindFromKey(edge)) {
+                onARound = onARound || face.IsSame(rounds[0]) || face.IsSame(rounds[1]);
+            }
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            if (!onARound || first.IsNull() || last.IsNull() || first.IsSame(last)
+                || vertices.Contains(first.IsSame(*it) ? last : first)
+                || plane.Distance(BRep_Tool::Pnt(first)) > linearTolerance
+                || plane.Distance(BRep_Tool::Pnt(last)) > linearTolerance
+                || GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)) > margin * d) {
+                continue;
+            }
+            found = edge;
+            ++candidates;
+        }
+        if (candidates == 1) {
+            shorts.push_back(found);
+            ++outside;
+            it = kept.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
     if (kept.size() + shorts.size() != 2) {
         FC_LOG("the crescent at a merged joint stays: not two ends");
         return false;
@@ -16954,30 +16995,33 @@ bool mergeCrescent(
                 arcLength = std::max(arcLength, GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(edge)));
             }
         }
-        // Each round's area, its closed form: the merged arc's angle x its radius x its length
-        // along t (OCCT's measure of the crescent itself, a sliver with a tolerant edge, is not)
+        // Each round's area against its own before the merge: the arc moves by at most d, so a
+        // round gains or loses at most d x the arc's length (a closed form on the mean circle is
+        // off by d / 2 x the round's length, 6 at s 200; OCCT's measure of the crescent itself, a
+        // sliver with a tolerant edge, is not used)
         double areaOff = 0.0;
+        bool matched[2] = {false, false};
         for (const auto& face : *beside) {
             auto cylinder = cylinderOf(face);
-            if (!cylinder) {
+            int k = -1;
+            for (int i = 0; cylinder && i < 2; ++i) {
+                if (!matched[i]
+                    && centreOf(*cylinder).Distance(centreOf(*cylinderOf(rounds[i])))
+                        <= linearTolerance) {
+                    k = i;
+                }
+            }
+            if (k < 0) {
                 areaOff = std::numeric_limits<double>::infinity();
                 break;
             }
-            double low = std::numeric_limits<double>::infinity();
-            double high = -low;
-            for (TopExp_Explorer v(face, TopAbs_VERTEX); v.More(); v.Next()) {
-                const double at = gp_Vec(joint.ends[0], BRep_Tool::Pnt(TopoDS::Vertex(v.Current())))
-                                      .Dot(gp_Vec(t));
-                low = std::min(low, at);
-                high = std::max(high, at);
-            }
-            const double expected = (u1 - u0) * cylinder->Radius() * (high - low);
-            areaOff = std::max(areaOff, std::abs(std::abs(areaOf(face)) - expected));
+            matched[k] = true;
+            areaOff = std::max(areaOff, std::abs(std::abs(areaOf(face)) - std::abs(areaOf(rounds[k]))));
         }
         const double areaChange = areaOff;
         if (countSolids(result) != countSolids(shape) || !BRepCheck_Analyzer(result).IsValid()
             || count(result, TopAbs_FACE) != count(shape, TopAbs_FACE) - 1
-            || count(result, TopAbs_EDGE) != count(shape, TopAbs_EDGE) - crescentEdges + 1
+            || count(result, TopAbs_EDGE) != count(shape, TopAbs_EDGE) - crescentEdges + 1 - outside
             || count(result, TopAbs_VERTEX)
                 != count(shape, TopAbs_VERTEX) - droppedCount - shortCount
             || !(areaOff <= d * arcLength)) {
@@ -16985,7 +17029,7 @@ bool mergeCrescent(
                    << countSolids(result) << " valid " << BRepCheck_Analyzer(result).IsValid() << " F"
                    << count(shape, TopAbs_FACE) << "->" << count(result, TopAbs_FACE) << " E"
                    << count(shape, TopAbs_EDGE) << "->" << count(result, TopAbs_EDGE) << " less "
-                   << crescentEdges - 1 << " V" << count(shape, TopAbs_VERTEX) << "->"
+                   << crescentEdges - 1 + outside << " V" << count(shape, TopAbs_VERTEX) << "->"
                    << count(result, TopAbs_VERTEX) << " less " << droppedCount + shortCount
                    << " rounds' area off " << areaChange << " bound "
                    << d * arcLength << ")");
