@@ -36,16 +36,17 @@ def relativelyEqual(a, b, tolerance=1e-6):
     return abs(a - b) <= tolerance * max(abs(a), abs(b), 1.0)
 
 
-def halfPrism(upper):
-    """The quadrant's half y >= x (`upper`) or y <= x, z from 0 to L, at C"""
-    corner = V(0, L, 0) if upper else V(L, 0, 0)
-    wire = Part.makePolygon([C, C + corner, C + V(L, L, 0), C])
-    return Part.Face(wire).extrude(V(0, 0, L))
+def halfPrism(upper, size=L):
+    """The quadrant's half y >= x (`upper`) or y <= x, z from 0 to `size`, at C"""
+    corner = V(0, size, 0) if upper else V(size, 0, 0)
+    wire = Part.makePolygon([C, C + corner, C + V(size, size, 0), C])
+    return Part.Face(wire).extrude(V(0, 0, size))
 
 
-def octant(axis):
-    ball = Part.makeSphere(R, C, axis)
-    return ball.common(halfPrism(True)).fuse(ball.common(halfPrism(False)))
+def octant(axis, radius=R):
+    ball = Part.makeSphere(radius, C, axis)
+    size = L * radius / R
+    return ball.common(halfPrism(True, size)).fuse(ball.common(halfPrism(False, size)))
 
 
 def spheres(shape):
@@ -100,6 +101,31 @@ class RefineSphereCornerTest(unittest.TestCase):
         point = C + V(1, 1, 1).normalize() * R
         u, v = face.Surface.parameter(point)
         self.assertLess(face.normalAt(u, v).dot(V(1, 1, 1).normalize()), -0.99)
+
+    def testMergedPatchPassesBopCheck(self):
+        # review pr620-r1 T1: the merged patch's edges lie on the sphere within their tolerances at
+        # every parameter, so the Boolean checker passes it as it passes the two halves, and a later
+        # cut near the patch's corner keeps the unrefined shape's volume. Radius 4, and 40 (refused
+        # before: the face fix's projection lay past growthAllowed() of the circles)
+        for r in (R, 10 * R):
+            with self.subTest(radius=r):
+                raw = octant(V(0, 0, 1), r)
+                refined = raw.removeSplitter()
+                self.assertEqual(len(spheres(refined)), 1)
+                refined.check(True)  # raises on BOPAlgo_InvalidCurveOnSurface
+                for edge in spheres(refined)[0].Edges:
+                    if edge.Degenerated:
+                        continue
+                    self.assertLessEqual(edge.Tolerance, 1e-5)
+                hole = Part.makeCylinder(0.15 * r, 3 * r, C + V(0.12 * r, 0.6 * r, -r), V(0, 0, 1))
+                cutRaw = raw.cut(hole)
+                cutRefined = refined.cut(hole)
+                cutRefined.check(True)
+                # the same solid: the faces lie on the same surfaces, so the areas agree closely;
+                # the volume's integration reads the merged patch's projected boundary curves,
+                # within their tolerance of the circles (3e-8 relative here)
+                self.assertTrue(relativelyEqual(cutRefined.Area, cutRaw.Area, 1e-9))
+                self.assertTrue(relativelyEqual(cutRefined.Volume, cutRaw.Volume, 1e-7))
 
     def testBoxCorner(self):
         box = Part.makeBox(10, 10, 10)
