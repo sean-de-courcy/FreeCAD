@@ -1146,6 +1146,71 @@ void reprojectOnFace(const TopoDS_Face& face);  // below
 bool raiseToGaps(const TopoDS_Face& face);      // below
 }  // namespace
 
+// The cylinder under a face, where its own surface is one (directly or trimmed); null for a wall
+// read as a cylinder only through circularExtrusion(), whose parametrization differs
+static Handle(Geom_CylindricalSurface) ownCylinder(const TopoDS_Face& face)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    Handle(Geom_CylindricalSurface) cylinder = Handle(Geom_CylindricalSurface)::DownCast(surface);
+    if (cylinder.IsNull()) {
+        const Handle(Geom_RectangularTrimmedSurface) trimmed
+            = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+        if (!trimmed.IsNull()) {
+            cylinder = Handle(Geom_CylindricalSurface)::DownCast(trimmed->BasisSurface());
+        }
+    }
+    return cylinder;
+}
+
+// Each boundary edge of the group gets, on the merged face's surface (a copy of the group's
+// cylinder, so with its parametrization), the pcurve it has on its own input face, where that
+// face's cylinder has the same placement and radius. That pcurve lies on the edge (it is the
+// input's own); the face fix would otherwise project one, which can lie off an approximated edge
+// past its tolerance (ops#1223 review pr622-r3 T1: a split wall that integration merged into a
+// face BRepAlgoAPI_Check flags, refused by the exact check since 05b7dd285f; ops#1275: 6e-5 at
+// radius 60). Edges whose input face lies on another placement keep the projection
+static void seedPcurvesFromGroup(
+    const FaceVectorType& faces,
+    const Handle(Geom_CylindricalSurface)& surface
+)
+{
+    EdgeVectorType edges;
+    ModelRefine::boundaryEdges(faces, edges);
+    TopTools_IndexedMapOfShape boundary;
+    for (const auto& edge : edges) {
+        boundary.Add(edge);
+    }
+    const gp_Ax3& frame = surface->Position();
+    BRep_Builder builder;
+    for (const auto& face : faces) {
+        const Handle(Geom_CylindricalSurface) own = ownCylinder(face);
+        if (own.IsNull() || std::fabs(own->Radius() - surface->Radius()) > Precision::Confusion()) {
+            continue;
+        }
+        const gp_Ax3& ownFrame = own->Position();
+        if (ownFrame.Location().Distance(frame.Location()) > Precision::Confusion()
+            || !ownFrame.Direction().IsEqual(frame.Direction(), Precision::Angular())
+            || !ownFrame.XDirection().IsEqual(frame.XDirection(), Precision::Angular())
+            || ownFrame.Direct() != frame.Direct()) {
+            continue;
+        }
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            if (!boundary.Contains(edge) || BRep_Tool::Degenerated(edge)
+                || BRep_Tool::IsClosed(edge, face)) {
+                continue;
+            }
+            double first = 0.0, last = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (curve.IsNull()) {
+                continue;
+            }
+            builder.UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+            builder.Range(edge, surface, TopLoc_Location(), first, last);
+        }
+    }
+}
+
 TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 {
     static TopoDS_Face dummy;
@@ -1195,6 +1260,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     if (encirclingWires.empty()) {
+        seedPcurvesFromGroup(faces, surface);
         // We can use the result of the bounding box sort. First wire is the outer wire
         wireIt = allWires.begin();
         BRepBuilderAPI_MakeFace faceMaker(surface, *wireIt);

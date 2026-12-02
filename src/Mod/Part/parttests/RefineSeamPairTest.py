@@ -123,6 +123,32 @@ class RefineSeamPairTest(unittest.TestCase):
                 raw = Part.makeCylinder(5, 6).cut(slot(angle))
                 self.refined(raw, Part.Cylinder, 2, 2)
 
+    def testHalfWallSplitAndHoledMergesClean(self):
+        # review pr622-r3 T1: half a cylinder wall (radius 3s, s 667) in two faces split at x = 0,
+        # a round hole through the split line. The merged wall takes its pcurves from its pieces:
+        # one face, its curves on its edges (BRepAlgoAPI_Check). The face fix's own pcurves lay off
+        # past growthAllowed() (integration's merged face fails the check; 05b7dd285f refused it)
+        s = 667.0
+        wall = Part.makeCylinder(3 * s, 4 * s, V(0, 0, -2 * s), V(0, 0, 1), 180)
+        wall.translate(V(0, -3 * s, 0))
+        box = lambda x: Part.makeBox(20 * s, 20 * s, 20 * s, V(x, -10 * s, -10 * s))
+        halves = wall.common(box(0)).fuse(wall.common(box(-20 * s)))
+        for angle in (23, 67):
+            with self.subTest(angle=angle):
+                rotation = App.Rotation(V(0, 0, 1), angle)
+                along = rotation.multVec(V(0, 1, 0))
+                hole = Part.makeCylinder(0.8 * s, 10 * s, along * (-5 * s), along)
+                raw = halves.cut(hole)
+                wallFaces = lambda shape: [
+                    f for f in faces(shape, Part.Cylinder) if abs(f.Surface.Radius - 3 * s) < 1e-6 * s
+                ]
+                self.assertEqual(len(wallFaces(raw)), 2)
+                refined = raw.removeSplitter()
+                self.assertTrue(refined.isValid())
+                self.assertEqual(len(wallFaces(refined)), 1)
+                self.assertTrue(relativelyEqual(refined.Volume, raw.Volume))
+                refined.check(True)
+
 
 if __name__ == "__main__":
     unittest.main()
