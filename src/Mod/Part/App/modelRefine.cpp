@@ -910,140 +910,102 @@ const TopoDS_Face fixFace(const TopoDS_Face& f)
     return faceFixer.Face();
 }
 
-// Detect whether a wire encircles the cylinder axis or not. This is done by calculating the
-// wire length, oriented with respect to the cylinder axis
+namespace
+{
+
+// The angle a point turns about an axis, in the plane through the axis' location at right angles
+// to it; nothing for a point on the axis
+bool angleAbout(const gp_Ax3& frame, const gp_Pnt& point, double& angle)
+{
+    const gp_Vec d(frame.Location(), point);
+    const double x = d.Dot(gp_Vec(frame.XDirection()));
+    const double y = d.Dot(gp_Vec(frame.YDirection()));
+    if (std::hypot(x, y) < Precision::Confusion()) {
+        return false;
+    }
+    angle = std::atan2(y, x);
+    return true;
+}
+
+// The angle a point turns about a torus' tube, in the half plane of the torus' axis through it
+bool angleAboutTube(const gp_Torus& torus, const gp_Pnt& point, double& angle)
+{
+    const gp_Ax3& frame = torus.Position();
+    double u = 0.0;
+    if (!angleAbout(frame, point, u)) {
+        return false;
+    }
+    const gp_Vec radial = gp_Vec(frame.XDirection()) * std::cos(u)
+        + gp_Vec(frame.YDirection()) * std::sin(u);
+    const gp_Pnt centre = frame.Location().Translated(radial * torus.MajorRadius());
+    const gp_Vec d(centre, point);
+    const double x = d.Dot(radial);
+    const double y = d.Dot(gp_Vec(frame.Direction()));
+    if (std::hypot(x, y) < Precision::Confusion()) {
+        return false;
+    }
+    angle = std::atan2(y, x);
+    return true;
+}
+
+// The angle a wire turns in all, by `angleOf` at points along each edge in the edge's direction
+// (degenerated edges left out): about 0 for a wire that does not go round, about 2 pi for one that
+// goes round once. Each step is taken under pi
+template<typename AngleOf>
+double wireTurn(const TopoDS_Wire& wire, const AngleOf& angleOf)
+{
+    constexpr int steps = 64;
+    double total = 0.0;
+    for (TopExp_Explorer xp(wire, TopAbs_EDGE); xp.More(); xp.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(xp.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        double first = curve.FirstParameter();
+        double last = curve.LastParameter();
+        if (edge.Orientation() == TopAbs_REVERSED) {
+            std::swap(first, last);
+        }
+        bool have = false;
+        double previous = 0.0;
+        for (int i = 0; i <= steps; ++i) {
+            double angle = 0.0;
+            if (!angleOf(curve.Value(first + (last - first) * i / steps), angle)) {
+                continue;
+            }
+            if (have) {
+                double step = angle - previous;
+                while (step > std::numbers::pi) {
+                    step -= 2.0 * std::numbers::pi;
+                }
+                while (step <= -std::numbers::pi) {
+                    step += 2.0 * std::numbers::pi;
+                }
+                total += step;
+            }
+            previous = angle;
+            have = true;
+        }
+    }
+    return total;
+}
+
+}  // namespace
+
+// Whether a wire goes round the cylinder's axis: the angle it turns about the axis, along each edge
+// in the edge's direction (wireTurn()), is about 2 pi, not about 0. The old measure (an oriented
+// length summed over the edges, their senses read by matching the curves' ends to 1e-7) read the
+// boundary of a group across the cylinder's seam as going round (ops#1223, BACKUP - FM Otw Plug
+// #19: a wall cut by a pocket, its two faces meeting on the seam; the wire turns 6e-7 rad), so the
+// group was refused, as its faces were; reversed, it merged
 bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSurface) & cylinder)
 {
-    double radius = cylinder->Radius();
-    gp_Ax1 cylAxis = cylinder->Axis();
-    gp_Vec cv(cylAxis.Location().X(), cylAxis.Location().Y(), cylAxis.Location().Z());  // center of
-                                                                                        // cylinder
-    gp_Vec av(cylAxis.Direction().X(), cylAxis.Direction().Y(), cylAxis.Direction().Z());  // axis
-                                                                                           // of cylinder
-    Handle(Geom_Plane) plane = new Geom_Plane(gp_Ax3(cylAxis.Location(), cylAxis.Direction()));
-    double totalArc = 0.0;
-    bool firstSegment = false;
-    bool secondSegment = false;
-    gp_Pnt first, last;
-
-    for (TopExp_Explorer ex(wire, TopAbs_EDGE); ex.More(); ex.Next()) {
-        TopoDS_Edge segment(TopoDS::Edge(ex.Current()));
-        BRepAdaptor_Curve adapt(segment);
-
-        // Get curve data
-        double fp = adapt.FirstParameter();
-        double lp = adapt.LastParameter();
-        gp_Pnt segFirst, segLast;
-        gp_Vec segTangent;
-        adapt.D1(fp, segFirst, segTangent);
-        segLast = adapt.Value(lp);
-
-        double length = 0.0;
-
-        if (adapt.GetType() == GeomAbs_Line) {
-            // Any line on the cylinder must be parallel to the cylinder axis
-            length = 0.0;
-        }
-        else if (adapt.GetType() == GeomAbs_Circle) {
-            // Arc segment
-            length = (lp - fp) * radius;
-            // Check orientation in relation to cylinder axis
-            GeomAPI_ProjectPointOnSurf proj(segFirst, plane);
-            gp_Vec bv = gp_Vec(proj.Point(1).X(), proj.Point(1).Y(), proj.Point(1).Z());
-            if ((bv - cv).Crossed(segTangent).IsOpposite(av, Precision::Confusion())) {
-                length = -length;
-            }
-        }
-        else {
-            // Linearize the edge. Idea taken from ShapeAnalysis.cxx ShapeAnalysis::TotCross2D()
-            TColgp_SequenceOfPnt SeqPnt;
-            // If the edge has no 3d curve try to create it
-            if (adapt.IsCurveOnSurface()) {
-                if (BRepLib::BuildCurves3d(segment)) {
-                    adapt.Initialize(segment);
-                }
-            }
-            if (adapt.Is3DCurve()) {
-                ShapeAnalysis_Curve::GetSamplePoints(adapt.Curve().Curve(), fp, lp, SeqPnt);
-            }
-
-            // Calculate the oriented length of the edge
-            gp_Pnt begin;
-            for (Standard_Integer j = 1; j <= SeqPnt.Length(); j++) {
-                gp_Pnt end = SeqPnt.Value(j);
-
-                // Project end point onto the plane
-                GeomAPI_ProjectPointOnSurf proj(end, plane);
-                if (!proj.IsDone()) {
-                    return false;  // FIXME: What else can we do?
-                }
-                gp_Pnt pend = proj.Point(1);
-
-                if (j > 1) {
-                    // Get distance between the points, equal to (linearised) arc length
-                    gp_Vec bv = gp_Vec(begin.X(), begin.Y(), begin.Z());
-                    gp_Vec dv = gp_Vec(pend.X(), pend.Y(), pend.Z()) - bv;
-                    double dist = dv.Magnitude();
-
-                    if (dist > 0) {
-                        // Check orientation of this piece in relation to cylinder axis
-                        if ((bv - cv).Crossed(dv).IsOpposite(av, Precision::Confusion())) {
-                            dist = -dist;
-                        }
-
-                        length += dist;
-                    }
-                }
-
-                begin = pend;
-            }
-        }
-
-        if (!firstSegment) {
-            // First wire segment. Save the start and end point of the segment
-            firstSegment = true;
-            first = segFirst;
-            last = segLast;
-        }
-        else if (!secondSegment) {
-            // Second wire segment. Determine whether the second segment continues from
-            // the first or from the last point of the first segment
-            secondSegment = true;
-            if (last.IsEqual(segFirst, Precision::Confusion())) {
-                last = segLast;  // Third segment must begin here
-            }
-            else if (last.IsEqual(segLast, Precision::Confusion())) {
-                last = segFirst;
-                length = -length;
-            }
-            else if (first.IsEqual(segLast, Precision::Confusion())) {
-                last = segFirst;
-                totalArc = -totalArc;
-                length = -length;
-            }
-            else {  // first.IsEqual(segFirst)
-                last = segLast;
-                totalArc = -totalArc;
-            }
-        }
-        else {
-            if (!last.IsEqual(segFirst, Precision::Confusion())) {
-                // The length was calculated in the opposite direction of the wire traversal
-                length = -length;
-                last = segFirst;
-            }
-            else {
-                last = segLast;
-            }
-        }
-
-        totalArc += length;
-    }
-
-    // For an exact calculation, only two results would be possible:
-    // totalArc = 0.0: The wire does not encircle the axis
-    // totalArc = 2 * std::numbers::pi * radius: The wire encircles the axis
-    return (fabs(totalArc) > std::numbers::pi * radius);
+    const gp_Ax3 frame = cylinder->Position();
+    const double turn = wireTurn(wire, [&frame](const gp_Pnt& point, double& angle) {
+        return angleAbout(frame, point, angle);
+    });
+    return std::fabs(turn) > std::numbers::pi;
 }
 
 // A merged face must stay within one period of the cylinder (2 pi in u). Merging the per-turn pieces
@@ -1179,6 +1141,81 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     return wire;
 }
 
+namespace
+{
+void reprojectOnFace(const TopoDS_Face& face);  // below
+bool raiseToGaps(const TopoDS_Face& face);      // below
+}  // namespace
+
+// The cylinder under a face, where its own surface is one (directly or trimmed); null for a wall
+// read as a cylinder only through circularExtrusion(), whose parametrization differs
+static Handle(Geom_CylindricalSurface) ownCylinder(const TopoDS_Face& face)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    Handle(Geom_CylindricalSurface) cylinder = Handle(Geom_CylindricalSurface)::DownCast(surface);
+    if (cylinder.IsNull()) {
+        const Handle(Geom_RectangularTrimmedSurface) trimmed
+            = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+        if (!trimmed.IsNull()) {
+            cylinder = Handle(Geom_CylindricalSurface)::DownCast(trimmed->BasisSurface());
+        }
+    }
+    return cylinder;
+}
+
+// Each boundary edge of the group gets, on the merged face's surface (a copy of the group's
+// cylinder, so with its parametrization), the pcurve it has on its own input face, where that
+// face's cylinder has the same placement and radius. That pcurve lies on the edge (it is the
+// input's own); the face fix would otherwise project one, which can lie off an approximated edge
+// past its tolerance (ops#1223 review pr622-r3 T1: a split wall that integration merged into a
+// face BRepAlgoAPI_Check flags, refused by the exact check since 05b7dd285f; ops#1275: 6e-5 at
+// radius 60). Edges whose input face lies on another placement keep the projection
+static void seedPcurvesFromGroup(
+    const FaceVectorType& faces,
+    const Handle(Geom_CylindricalSurface)& surface
+)
+{
+    EdgeVectorType edges;
+    ModelRefine::boundaryEdges(faces, edges);
+    TopTools_IndexedMapOfShape boundary;
+    for (const auto& edge : edges) {
+        boundary.Add(edge);
+    }
+    const gp_Ax3& frame = surface->Position();
+    BRep_Builder builder;
+    for (const auto& face : faces) {
+        const Handle(Geom_CylindricalSurface) own = ownCylinder(face);
+        if (own.IsNull() || std::fabs(own->Radius() - surface->Radius()) > Precision::Confusion()) {
+            continue;
+        }
+        const gp_Ax3& ownFrame = own->Position();
+        if (ownFrame.Location().Distance(frame.Location()) > Precision::Confusion()
+            || !ownFrame.Direction().IsEqual(frame.Direction(), Precision::Angular())
+            || !ownFrame.XDirection().IsEqual(frame.XDirection(), Precision::Angular())
+            || ownFrame.Direct() != frame.Direct()) {
+            continue;
+        }
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            if (!boundary.Contains(edge) || BRep_Tool::Degenerated(edge)
+                || BRep_Tool::IsClosed(edge, face)) {
+                continue;
+            }
+            double first = 0.0, last = 0.0;
+            const Handle(Geom2d_Curve) own2d = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (own2d.IsNull()) {
+                continue;
+            }
+            // a copy: the face fix moves the merged face's pcurves in place, and the input face's
+            // own curve object would move with it (review pr622-r4 T1: a seam-split tube's input
+            // piece turned invalid, in the base feature and its saved file)
+            const Handle(Geom2d_Curve) curve = Handle(Geom2d_Curve)::DownCast(own2d->Copy());
+            builder.UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+            builder.Range(edge, surface, TopLoc_Location(), first, last);
+        }
+    }
+}
+
 TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 {
     static TopoDS_Face dummy;
@@ -1228,6 +1265,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     if (encirclingWires.empty()) {
+        seedPcurvesFromGroup(faces, surface);
         // We can use the result of the bounding box sort. First wire is the outer wire
         wireIt = allWires.begin();
         BRepBuilderAPI_MakeFace faceMaker(surface, *wireIt);
@@ -1243,7 +1281,26 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        return withinOnePeriod(fixFace(faceMaker.Face()));
+        // The face fix's curves on the new face can lie off approximated edges by more than their
+        // tolerance (BACKUP - FM Otw Plug #19's pair joined on its seam, ops#1223: 1.4e-4 at
+        // 1.9e-5, a face BRepAlgoAPI_Check flags). They are projected again and the tolerances
+        // raised to the exact gap; a face that needs one past growthAllowed() is refused
+        TopoDS_Compound group;
+        BRep_Builder builder;
+        builder.MakeCompound(group);
+        for (const auto& f : faces) {
+            builder.Add(group, f);
+        }
+        const Tolerances before(group);
+        TopoDS_Face face = withinOnePeriod(fixFace(faceMaker.Face()));
+        if (!face.IsNull()) {
+            reprojectOnFace(face);
+            if (raiseToGaps(face) && before.grew()) {
+                before.putBack();
+                return dummy;
+            }
+        }
+        return face;
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1413,84 +1470,6 @@ static double curveOnSurfaceGap(
 namespace
 {
 
-// The angle a point turns about an axis, in the plane through the axis' location at right angles
-// to it; nothing for a point on the axis
-bool angleAbout(const gp_Ax3& frame, const gp_Pnt& point, double& angle)
-{
-    const gp_Vec d(frame.Location(), point);
-    const double x = d.Dot(gp_Vec(frame.XDirection()));
-    const double y = d.Dot(gp_Vec(frame.YDirection()));
-    if (std::hypot(x, y) < Precision::Confusion()) {
-        return false;
-    }
-    angle = std::atan2(y, x);
-    return true;
-}
-
-// The angle a point turns about a torus' tube, in the half plane of the torus' axis through it
-bool angleAboutTube(const gp_Torus& torus, const gp_Pnt& point, double& angle)
-{
-    const gp_Ax3& frame = torus.Position();
-    double u = 0.0;
-    if (!angleAbout(frame, point, u)) {
-        return false;
-    }
-    const gp_Vec radial = gp_Vec(frame.XDirection()) * std::cos(u)
-        + gp_Vec(frame.YDirection()) * std::sin(u);
-    const gp_Pnt centre = frame.Location().Translated(radial * torus.MajorRadius());
-    const gp_Vec d(centre, point);
-    const double x = d.Dot(radial);
-    const double y = d.Dot(gp_Vec(frame.Direction()));
-    if (std::hypot(x, y) < Precision::Confusion()) {
-        return false;
-    }
-    angle = std::atan2(y, x);
-    return true;
-}
-
-// The angle a wire turns in all, by `angleOf` at points along each edge in the edge's direction
-// (degenerated edges left out): about 0 for a wire that does not go round, about 2 pi for one that
-// goes round once. Each step is taken under pi
-template<typename AngleOf>
-double wireTurn(const TopoDS_Wire& wire, const AngleOf& angleOf)
-{
-    constexpr int steps = 64;
-    double total = 0.0;
-    for (TopExp_Explorer xp(wire, TopAbs_EDGE); xp.More(); xp.Next()) {
-        const TopoDS_Edge& edge = TopoDS::Edge(xp.Current());
-        if (BRep_Tool::Degenerated(edge)) {
-            continue;
-        }
-        BRepAdaptor_Curve curve(edge);
-        double first = curve.FirstParameter();
-        double last = curve.LastParameter();
-        if (edge.Orientation() == TopAbs_REVERSED) {
-            std::swap(first, last);
-        }
-        bool have = false;
-        double previous = 0.0;
-        for (int i = 0; i <= steps; ++i) {
-            double angle = 0.0;
-            if (!angleOf(curve.Value(first + (last - first) * i / steps), angle)) {
-                continue;
-            }
-            if (have) {
-                double step = angle - previous;
-                while (step > std::numbers::pi) {
-                    step -= 2.0 * std::numbers::pi;
-                }
-                while (step <= -std::numbers::pi) {
-                    step += 2.0 * std::numbers::pi;
-                }
-                total += step;
-            }
-            previous = angle;
-            have = true;
-        }
-    }
-    return total;
-}
-
 double faceArea(const TopoDS_Shape& shape)
 {
     GProp_GProps props;
@@ -1621,36 +1600,40 @@ void reprojectOnFace(const TopoDS_Face& face)
 // The edge's tolerance (its vertices' at least as much) raised to its gap on the face by the exact
 // check, a hair over it so a check that reads the same maximum again passes. Tolerances only grow
 // (UpdateTolerance); an unreadable gap, or one past 1, is left as it is
-void raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
+bool raiseToGap(const TopoDS_Edge& edge, const TopoDS_Face& face)
 {
     const double measured = exactCurveOnSurfaceGap(edge, face);
     const double gap = measured * (1.0 + 1e-3);
     if (measured < 0.0 || gap <= BRep_Tool::Tolerance(edge) || gap > 1.0) {
-        return;
+        return false;
     }
     BRep_Builder builder;
     builder.UpdateEdge(edge, gap);
     for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
         builder.UpdateVertex(TopoDS::Vertex(xv.Current()), gap);
     }
+    return true;
 }
 
 // Each edge of the face whose curve on the face lies off its 3D curve by more than its tolerance
 // gets that gap as its tolerance (its vertices at least as much), by the exact check (review
 // pr620-r1 T1: boundarySlack()'s nine samples read a tenth of the gap, and the face failed
 // BRepAlgoAPI_Check). Tolerances only grow; an unreadable gap is left for coversGroup() to refuse
-void raiseToGaps(const TopoDS_Face& face)
+// True when one was raised
+bool raiseToGaps(const TopoDS_Face& face)
 {
+    bool raised = false;
     if (BRep_Tool::Surface(face).IsNull()) {
-        return;
+        return raised;
     }
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
         if (BRep_Tool::Degenerated(edge)) {
             continue;
         }
-        raiseToGap(edge, face);
+        raised = raiseToGap(edge, face) || raised;
     }
+    return raised;
 }
 
 // The merged face covers the group: the same area, within 1e-7 of it plus the slack of the
@@ -1659,7 +1642,7 @@ void raiseToGaps(const TopoDS_Face& face)
 // periodic surface is still caught. On the merged face the tolerance test of boundarySlack()
 // cannot refuse (the face fix has already raised its edges' tolerances to cover their curves):
 // there the cap is the guard
-bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*areaOf)(const TopoDS_Shape&))
+bool coversGroupBy(const FaceVectorType& faces, const TopoDS_Face& face, double (*areaOf)(const TopoDS_Shape&))
 {
     double area = 0.0;
     for (const auto& f : faces) {
@@ -1688,6 +1671,36 @@ bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*
         slack += own;
     }
     return difference <= allowed + std::min(slack, 1e-4 * area);
+}
+
+// By OCCT's default integration first, as before; a face it refuses is read again by the readouts'
+// adaptive integration (readoutFaceArea()). On a torus bounded by approximated edges the default is
+// off by more than the slack: BACKUP - FM Otw Plug #19 (ops#1223), a round cut through by a pocket
+// in two faces meeting on the seam, merged to a face 4e-7 of the area short by the default and
+// 2e-10 off adaptively. Only refused faces pay for the adaptive reading. A face accepted only by it
+// must also have every edge on it within the edge's tolerance by the exact check (the Boolean
+// checker's measure): the default's refusal also caught faces whose curves lie off their edges, and
+// two equal tori 8 apart, fused, merged into faces BRepAlgoAPI_Check flags (cycle on cbab11238b,
+// RefineConeTorusSphereTest.testEqualToriWithOtherCentresStayApart)
+bool coversGroup(const FaceVectorType& faces, const TopoDS_Face& face, double (*areaOf)(const TopoDS_Shape&))
+{
+    if (coversGroupBy(faces, face, areaOf)) {
+        return true;
+    }
+    if (areaOf != &faceArea || !coversGroupBy(faces, face, readoutFaceArea)) {
+        return false;
+    }
+    for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        const double gap = exactCurveOnSurfaceGap(edge, face);
+        if (gap < 0.0 || gap > BRep_Tool::Tolerance(edge)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The face's oriented normal at (u, v), or a null vector where the surface is singular
@@ -2045,13 +2058,23 @@ TopoDS_Face buildRevolvedFaceOn(
         if (!cap && !encircling.empty() && (encircling.size() != 2 || kind == Revolved::Sphere)) {
             return {};
         }
+        // Two wires round the axis that touch at one vertex bound one face, as for a cylinder
+        // (joinedAtVertex(), ops#1223 class T): a band whose one end circle is whole and whose other
+        // end is notched up to it (BACKUP - FM Otw Plug #19: a pocket's two hyperbolas meeting on a
+        // cone's end circle; as two wires of a band the face came out invalid). The joined loop is
+        // the outer wire, the inner wires holes in it; growth past growthAllowed() is refused
+        const TopoDS_Wire joined = !cap && encircling.size() == 2
+            ? joinedAtVertex(encircling.front(), encircling.back())
+            : TopoDS_Wire();
 
         // The face from the wires as they run, or with each wire reversed (`reverse`). Which of
         // the two bounds the group depends on the orientation of the face the surface is copied
         // from and on the order of the group's forward and reversed pieces (ops#1051: a fillet's
         // torus in two pieces came out invalid with negative area as built, valid reversed;
         // ops#1122, NS88 Labyrinth #18: a round along one wall in two Forward faces on one torus)
-        auto attempt = [&](bool reverse) -> TopoDS_Face {
+        bool raised = false;  // the last attempt's raiseToGaps() raised a tolerance
+        auto attempt = [&](bool reverse, bool useJoined) -> TopoDS_Face {
+            raised = false;
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
             };
@@ -2065,6 +2088,10 @@ TopoDS_Face buildRevolvedFaceOn(
             }
             else if (encircling.empty()) {
                 order = wires;
+            }
+            else if (useJoined) {
+                order.push_back(joined);
+                order.insert(order.end(), inner.begin(), inner.end());
             }
             else {
                 // the inner wires first, as for a cylinder: those across the seam fail otherwise
@@ -2084,14 +2111,16 @@ TopoDS_Face buildRevolvedFaceOn(
                 }
             }
             TopoDS_Face built = fixFace(maker.Face());
-            if (!built.IsNull() && !surface.IsNull()) {
-                // on a surface of its own (reframedSphereFace()) every pcurve is a new projection,
-                // off its circle by more than the edge's tolerance (1.5e-6 against 1e-7 on a
-                // fillet corner's octant): each edge's tolerance is raised to its measured gap, so
-                // coversGroup() reads the true slack; the caller refuses growth past growthAllowed().
-                // The curves are projected again first (review pr620-r1 T1)
+            if (!built.IsNull()) {
+                // every pcurve is the face fix's new projection, off its edge by more than the
+                // edge's tolerance: on a surface of its own (reframedSphereFace()) 1.5e-6 against
+                // 1e-7 on a fillet corner's octant (review pr620-r1 T1); on the group's own
+                // cylinder, an approximated edge 1.4e-4 off at 1.9e-5 (BACKUP - FM Otw Plug #19's
+                // pair joined on its seam, ops#1223). The curves are projected again, then each
+                // edge's tolerance is raised to its measured gap, so coversGroup() reads the true
+                // slack; the caller refuses growth past growthAllowed()
                 reprojectOnFace(built);
-                raiseToGaps(built);
+                raised = raiseToGaps(built);
             }
             if (built.IsNull() || !withinPeriods(built, kind)
                 || !BRepCheck_Analyzer(built).IsValid() || !coversGroup(faces, built)) {
@@ -2113,28 +2142,35 @@ TopoDS_Face buildRevolvedFaceOn(
             builder.Add(group, f);
         }
         const Tolerances before(group);
-        for (const bool reverse : {false, true}) {
-            before.putBack();
-            face = attempt(reverse);
-            if (face.IsNull() || !sameCentre(faces, face)) {
+        // The joined loop first, then, where it fails, the band of two wires as before the join
+        // (review pr622-r1 T1: a cone notched up to its circle at 135 degrees merged as a band)
+        for (const bool useJoined : {true, false}) {
+            if (useJoined && joined.IsNull()) {
                 continue;
             }
-            if ((reverse || cap) && before.grew()) {
-                continue;
-            }
-            switch (sideOnGroup(faces, face)) {
-                case Side::Same:
-                    return face;
-                case Side::Opposite:
-                    face.Reverse();
-                    return face;
-                case Side::Unchecked:
-                    if (!reverse && !cap) {
+            for (const bool reverse : {false, true}) {
+                before.putBack();
+                face = attempt(reverse, useJoined);
+                if (face.IsNull() || !sameCentre(faces, face)) {
+                    continue;
+                }
+                if ((reverse || cap || useJoined || raised) && before.grew()) {
+                    continue;
+                }
+                switch (sideOnGroup(faces, face)) {
+                    case Side::Same:
                         return face;
-                    }
-                    break;
-                case Side::Unknown:
-                    break;
+                    case Side::Opposite:
+                        face.Reverse();
+                        return face;
+                    case Side::Unchecked:
+                        if (!reverse && !cap) {
+                            return face;
+                        }
+                        break;
+                    case Side::Unknown:
+                        break;
+                }
             }
         }
         before.putBack();
@@ -2233,10 +2269,10 @@ TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<Ed
 TopoDS_Face buildRevolvedFace(Revolved kind, const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
 {
     TopoDS_Face face = buildRevolvedFaceOn(kind, faces, boundaries, {});
-    if (face.IsNull() && kind == Revolved::Sphere) {
-        face = reframedSphereFace(faces, boundaries);
+    if (!face.IsNull()) {
+        return face;
     }
-    return face;
+    return kind == Revolved::Sphere ? reframedSphereFace(faces, boundaries) : face;
 }
 
 class FaceTypedRevolved: public FaceTypedBase
