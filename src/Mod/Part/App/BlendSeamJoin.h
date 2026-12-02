@@ -53,7 +53,8 @@ PartExport Report join(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>
  * names it. Anywhere else (Part's fillet, a Fillet with Refine off) OCCT's pieces stay as they
  * are: a shared surface left in an unrefined result would be merged by a later refine with no join
  * name (review pr615-r3 T1). The scope keeps the surfaces its joins made, so the Fillet renames
- * only the faces a join made (r3 T3) and can tell when a group was left unmerged
+ * only the faces a join made (r3 T3) and can tell when a group was left unmerged (from the names
+ * of the pieces on each joined surface)
  */
 class PartExport Scope
 {
@@ -69,8 +70,6 @@ public:
     void record(const Report& report);
     /// The index of the joined surface `face` lies on, or -1
     int surfaceOf(const TopoDS_Face& face) const;
-    /// Whether two or more faces of `shape` lie on one joined surface: a group the refine didn't merge
-    bool unmerged(const TopoDS_Shape& shape) const;
     bool empty() const
     {
         return surfaces.empty();

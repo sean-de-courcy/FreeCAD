@@ -1110,21 +1110,4 @@ int Scope::surfaceOf(const TopoDS_Face& face) const
     return -1;
 }
 
-bool Scope::unmerged(const TopoDS_Shape& shape) const
-{
-    if (surfaces.empty() || shape.IsNull()) {
-        return false;
-    }
-    std::vector<int> count(surfaces.size(), 0);
-    TopTools_IndexedMapOfShape faces;
-    TopExp::MapShapes(shape, TopAbs_FACE, faces);
-    for (int i = 1; i <= faces.Extent(); ++i) {
-        const int k = surfaceOf(TopoDS::Face(faces(i)));
-        if (k >= 0 && ++count[k] > 1) {
-            return true;
-        }
-    }
-    return false;
-}
-
 }  // namespace Part::BlendSeamJoin

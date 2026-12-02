@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -369,6 +370,50 @@ void nameJoinedBlends(
     }
 }
 
+/// Whether the refine made each joined group one face: the raw faces on each surface a join of this
+/// compute made are all named on one face of the refined result. Tested through the names, not the
+/// merged face's surface, which may be a periodic copy of the joined one (a ring): a ring merged
+/// only in part leaves a piece beside it (review pr615-r4 T-c)
+bool joinsMerged(
+    const Part::TopoShape& refined,
+    const Part::TopoShape& raw,
+    const Part::BlendSeamJoin::Scope* scope
+)
+{
+    if (!scope || scope->empty() || raw.isNull()) {
+        return true;
+    }
+    std::map<int, std::vector<int>> groups;
+    const int count = raw.countSubShapes(TopAbs_FACE);
+    for (int i = 1; i <= count; ++i) {
+        const int surface = scope->surfaceOf(TopoDS::Face(raw.getSubShape(TopAbs_FACE, i)));
+        if (surface >= 0) {
+            groups[surface].push_back(i);
+        }
+    }
+    for (const auto& [surface, faces] : groups) {
+        if (faces.size() < 2) {
+            continue;  // one face left on the surface (the others corrected): nothing shared
+        }
+        std::set<int> holders;
+        for (int i : faces) {
+            const auto names = raw.getElementMappedNames(Data::IndexedName::fromConst("Face", i));
+            if (names.empty()) {
+                return false;
+            }
+            const Data::IndexedName holder = refined.getIndexedName(names.front().first);
+            if (!holder || std::string_view(holder.getType()) != "Face") {
+                return false;
+            }
+            holders.insert(holder.getIndex());
+        }
+        if (holders.size() != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// Set while a Fillet computes again without the blend seam join, after its refine left a joined
 /// group unmerged (a shared surface must not leave the Fillet unmerged: review pr615-r3 T1)
 thread_local bool blendJoinOff = false;
@@ -376,13 +421,15 @@ thread_local bool blendJoinOff = false;
 struct BlendJoinOff
 {
     BlendJoinOff()
+        : previous(blendJoinOff)
     {
         blendJoinOff = true;
     }
     ~BlendJoinOff()
     {
-        blendJoinOff = false;
+        blendJoinOff = previous;
     }
+    const bool previous;
     BlendJoinOff(const BlendJoinOff&) = delete;
     BlendJoinOff& operator=(const BlendJoinOff&) = delete;
 };
@@ -644,7 +691,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             }
             Part::TopoShape refined
                 = owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape);
-            if (joined && joined->unmerged(refined.getShape())) {
+            if (!joinsMerged(refined, shape, joined)) {
                 joinScope.reset();
                 BlendJoinOff off;
                 return build();
@@ -655,7 +702,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             return App::DocumentObject::StdReturn;
         }
         Part::TopoShape refined = refineShapeIfActive(shape);
-        if (joined && joined->unmerged(refined.getShape())) {
+        if (!joinsMerged(refined, shape, joined)) {
             // A joined group the refine didn't merge: the fillet again with OCCT's pieces
             joinScope.reset();
             BlendJoinOff off;
