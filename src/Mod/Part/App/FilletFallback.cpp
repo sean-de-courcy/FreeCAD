@@ -23860,8 +23860,14 @@ C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
         faces = ball.blendFaces;
         out.residual = ball.residualAfter;
     }
-    else {
+    else if (ball.reason == "a rolling ball already") {
+        // RollingBallBlend measured every face below its alreadyBall residual
         out.residual = ball.residualBefore;
+    }
+    else {
+        // Any other NotMine (switched off, not recognised, a seam it cannot place) leaves OCCT's
+        // round unmeasured: its residualBefore is a default 0, not a measurement (review mac1136d, 1)
+        refuse("a round on a loft was not measured as a rolling ball: " + ball.reason);
     }
     if (countSolids(rounded) != 1 || !BRepCheck_Analyzer(rounded).IsValid()) {
         refuse("Corner2Part: a round's wedge is not valid after its fillet");
@@ -23982,9 +23988,11 @@ bool corner2PartRing(
 /** Check 4's bound (9.4), per mm of radius: the creases are general curves, approximated by the
  * Booleans, and their tolerance grows with the radius. Measured (mac1136c, 12-02): h6u 2.0e-5 at
  * r 2 and 1.1e-4 at r 20, h6x 3.2e-5 at r 5, h6b 1.9e-5 at r 2 and 3.1e-5 at r 5; #22's loose
- * corner patches were 5 mm
+ * corner patches were 5 mm. Below r 2 it does not shrink with r (review mac1136d, 2: h6u 1.1e-4 at
+ * r 1, 5.7e-5 at r 0.5), hence the floor
  */
 constexpr double corner2PartTolerance = 2e-5;
+constexpr double corner2PartToleranceFloor = 2e-4;
 
 /** Corner2Part's construction of a ring that corner2PartRing() takes (9.4). Refuses (9.5) where a
  * check fails, so that today's outcome stands
@@ -24014,6 +24022,18 @@ TopoDS_Shape constructCorner2Part(
     // The reach (9.4): doubled until no fill keeps a face of its end caps, at most 16 r (4 r with a
     // loft's round: its opening angle drifts along the extended patch)
     const double cap = (lofts ? 4.0 : 16.0) * radius;
+    // The air A_i of a round (outside both faces, extended): a square section of side s, along the
+    // edge to a distance of past beyond its ends
+    auto airOf = [&](const RuledEdge& edge, double past, double s) {
+        const double margin = past / edge.ab.Magnitude();
+        return ruledSolid(
+            edge,
+            edge.tStart - margin,
+            edge.tEnd + margin,
+            {{0.0, 0.0}, {s, 0.0}, {s, s}, {0.0, s}},
+            "a round's air"
+        );
+    };
     std::vector<C2pRound> rounds;
     std::vector<TopoDS_Shape> airs;
     std::vector<TopoDS_Shape> fills;
@@ -24042,15 +24062,7 @@ TopoDS_Shape constructCorner2Part(
             boxes.push_back(boxOf(rounds.back().fill));
             // The air A_i (outside both faces, extended) over the fill and well past it
             // (a partner's fill lies within its reach and a contact distance of the vertex)
-            const double margin = (reach + 1.5 * radius) / length;
-            const double s = 2.0 * (reach + 2.0 * radius);
-            airs.push_back(ruledSolid(
-                ring[i],
-                ring[i].tStart - margin,
-                ring[i].tEnd + margin,
-                {{0.0, 0.0}, {s, 0.0}, {s, s}, {0.0, s}},
-                "a round's air"
-            ));
+            airs.push_back(airOf(ring[i], reach + 1.5 * radius, 2.0 * (reach + 2.0 * radius)));
             rounded.push_back(
                 c2pBoolean<BRepAlgoAPI_Cut>(airs.back(), {rounds.back().fill}, "a rounded air")
             );
@@ -24112,9 +24124,14 @@ TopoDS_Shape constructCorner2Part(
         double x0, y0, z0, x1, y1, z1;
         box.Get(x0, y0, z0, x1, y1, z1);
         const TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape();
-        std::vector<TopoDS_Shape> around {airs[i]};
+        // The airs over the whole block: the cutting airs' section, 2 (reach + 2 r), is narrower
+        // than an oblique fill's axis-aligned block at a small r, and the block's corners outside
+        // it would count as wedge material (review mac1136d, 3: h6u, h6x, h6b at r 0.3)
+        const double diagonal = std::sqrt(box.SquareExtent());
+        const double s5 = std::max(2.0 * (reach + 2.0 * radius), 2.0 * diagonal);
+        std::vector<TopoDS_Shape> around {airOf(ring[i], reach + 1.5 * radius + diagonal, s5)};
         for (const size_t j : partners[i]) {
-            around.push_back(airs[j]);
+            around.push_back(airOf(ring[j], reach + 1.5 * radius + diagonal, s5));
         }
         const double blockVolume = (x1 - x0) * (y1 - y0) * (z1 - z0);
         const double material = volumeOf(c2pBoolean<BRepAlgoAPI_Common>(baseShape, {block}, "the base near a fill"));
@@ -24143,7 +24160,7 @@ TopoDS_Shape constructCorner2Part(
     if (!BRepCheck_Analyzer(shape).IsValid()) {
         refuseBoolean("Corner2Part: the result is not valid");
     }
-    if (largestTolerance(shape) > corner2PartTolerance * std::max(1.0, radius)) {
+    if (largestTolerance(shape) > corner2PartToleranceFloor + corner2PartTolerance * radius) {
         refuse("Corner2Part: a tolerance of " + describe(largestTolerance(shape)) + " in the result");
     }
     {
