@@ -95,6 +95,30 @@ PartExport void run(
     Inputs inputs = Inputs::Owned
 );
 
+/// What buildCatchingNullReads() made of a read of the null page in its build
+enum class NullRead
+{
+    None,       ///< no read of the null page
+    Caught,     ///< read, as OCCT's error, which OCCT's own handler or the caller caught
+    Abandoned,  ///< read, outside any handler of OCCT's: the build was left where it read
+};
+
+/** Runs \a build, an OCCT maker's Build(), on this thread so that a read of the null page inside it
+ * (an address below 64 KB: a missing object, not damage) is OCCT's error, Standard_ProgramError,
+ * not a fault that fails the feature (FreeCAD-CH, ops#1221: ChFi3d reads a null pcurve where it
+ * repairs a twisted surface). OCCT's own handlers take it as they take its errors: on Windows the
+ * error is thrown where the read was (a translator of this thread's structured exceptions, OCCT
+ * being /EHa), on macOS and Linux OCCT's jump to its innermost handler (Standard_ErrorHandler::Abort,
+ * OCCT being built with OCC_CONVERT_SIGNALS). Where no handler of OCCT's took it, the build is left
+ * there (\a outcome Abandoned, its frames not run to their ends) and Standard_ProgramError is thrown:
+ * the maker must not be read or destroyed again. Every other fault is as before: the worker's guard
+ * fails the feature (ops#958). \a outcome is set also where an error propagates. */
+PartExport void buildCatchingNullReads(const std::function<void()>& build, NullRead& outcome);
+
+/** Test only: the next buildCatchingNullReads() on any thread first reads the null page (\a kind 1)
+ * or a page reserved without access (2, a wild address), inside its guard. 0 clears it. */
+PartExport void faultNextGuardedBuildForTest(int kind);
+
 /** As run(), for a check of the result (work on copies only): false, with nothing noted as a stop,
  * where the limit stopped it or it could not start; a PartDesign feature then fails (kernel layer
  * step 2). Esc, the memory ceiling and the work's own errors throw as from run().

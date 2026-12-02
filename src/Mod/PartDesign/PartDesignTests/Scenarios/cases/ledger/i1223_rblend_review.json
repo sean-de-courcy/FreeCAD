@@ -1,0 +1,13 @@
+{
+"entries": {
+"RBlendPiercedWholeFaceBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendPiercedWholeFace|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineStaysValidFar|loop|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineStaysValidOwnFrameFar|loop|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineStaysValidOwnFrame|loop|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendRefineStaysValid|loop|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendWholeFaceAcrossJoin|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendWholeFaceBack|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"},
+"RBlendWholeFaceOwnFrame|blend_com|V2s": {"axes": ["M3", "E5", "X4:60"], "classes": ["R"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr615-r1", "issue": "ops#1223", "tier": "F"}
+}
+}

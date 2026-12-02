@@ -6502,10 +6502,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (!state.candidates.empty()
             && std::all_of(state.candidates.begin(), state.candidates.end(), [&](int k) {
                    const auto& names = pool.elements[k].names;
+                   // A join that holds the old element as one of its pieces (isRejoinOf(): its GEN
+                   // section's linked names, ops#1165; a refine-merged joined blend, ops#1223
+                   // review pr615-r2) is the element joined again, not a copy of it
                    return state.derivedOnly.count(k) > 0
                        && std::none_of(names.begin(), names.end(), [&](const auto& n) {
                               return NameAncestry::isPieceOf(n, oldName)
-                                  || NameAncestry::isIndexPieceOf(n, oldName);
+                                  || NameAncestry::isIndexPieceOf(n, oldName)
+                                  || NameAncestry::isRejoinOf(n, oldName);
                           });
                })) {
             state.derived = std::move(state.candidates);
@@ -7673,7 +7677,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             };
             // A derived survivor among others (ops#335) is evidence only where tier 3 (strict or
             // G1) chose it: its lineage holds the old element's source, not the old element.
-            const bool derivedPartner = k >= 0 && state.derivedOnly.count(k) > 0;
+            // The join the old element is in again (state.rejoined) is the element, not a copy
+            // (ops#1223 review pr615-r2: a refine-merged joined blend)
+            const bool derivedPartner = k >= 0 && state.derivedOnly.count(k) > 0 && !state.rejoined;
             // The old name's MLN source (ops#502) is evidence, as the IDX source was for the
             // index names it replaced: a partner standing for the same producer's id is the old
             // element (a box's top face, modified by a cut, then cut no more). Only where no
@@ -7694,7 +7700,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 sameSource = sameSource && standing == 1;
             }
             bool evidenced = k >= 0
-                && (state.geometric || sameSource
+                && (state.geometric || sameSource || state.rejoined
                     || (state.indexed && state.fromIndex.count(k) > 0)
                     || (derivedPartner
                             ? state.geometryTier == 3

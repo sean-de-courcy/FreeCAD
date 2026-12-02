@@ -37,9 +37,12 @@ from parttests.regression_tests import RegressionTests
 from parttests.TopoShapeListTest import TopoShapeListTest
 from parttests.TopoShapeTest import TopoShapeTest
 from parttests.ElementReferenceTest import ElementReferenceTest, ElementReferenceTestV2i
+from parttests.BlendSeamJoinTest import BlendSeamJoinTest  # FreeCAD-CH ops#1223
 from parttests.FilletFallbackTest import (
     ArcEndPlaneTest,
     ArcEndPlaneAt600Test,
+    ArcEndConsumedSegmentTest,  # ops#1246
+    ArcEndConsumedSegmentAt300Test,
     ArcEndRingTest,
     ArcEndTwoWallsTest,
     BaseToleranceTest,
@@ -131,6 +134,8 @@ from parttests.RefineSplitWallsTest import RefineSplitWallReferenceTest  # ops#1
 from parttests.RefineSplitWallsTest import RefineMergedHoledWallReferenceTest  # ops#1044
 from parttests.RefineSplitWallsTest import RefineMergedWallHoledInEachHalfReferenceTest  # ops#1044
 from parttests.RefineNotchedBandTest import RefineNotchedBandTest  # ops#1223
+from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  # ops#1223, class M
+from parttests.RefineSphereCornerTest import RefineSphereCornerTest  # ops#1223, class R
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest

@@ -1,8 +1,0 @@
-# ScoopRimUnderALipTest (ops#1053, merge 0096eaa7c0) never ran on macOS before integration 94fadb3b99's push
-# run 46667244794; fork PR 607's run 46669365578 errors the same way. Windows passes. Remove this file when
-# ops#1245 builds the round on macOS.
-
-issue: ops#1245
-
-reason: on macOS the fuzzy retry under the overhang fails too, and the fillet is refused (OCCError, loud)
-cli  parttests.FilletFallbackTest.ScoopRimUnderALipTest.testStripUnderHalfTheRadius  macos

@@ -70,13 +70,16 @@
 #include <GeomAPI_IntSS.hxx>
 #include <GeomAPI_Interpolate.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomAPI_IntCS.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAPI.hxx>
 #include <GeomConvert.hxx>
+#include <GeomConvert_CompCurveToBSplineCurve.hxx>
 #include <Geom2dAPI_Interpolate.hxx>
 #include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_Line.hxx>
 #include <Geom_ElementarySurface.hxx>
+#include <Geom_Ellipse.hxx>
 #include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Line.hxx>
@@ -166,6 +169,7 @@
 #include "MassProperties.h"
 #include "RollingBallBlend.h"
 #include "TopoShapeMapper.h"
+#include "Tools.h"
 
 FC_LOG_LEVEL_INIT("FilletFallback", true, true)
 
@@ -178,6 +182,9 @@ namespace
 constexpr double pi = std::numbers::pi;
 /// Lengths: points that are this close coincide
 constexpr double linearTolerance = 1e-7;  // Precision::Confusion()
+/// anglesVary()'s threshold where a face's normal is projected (ops#1216): above the noise of a
+/// constant angle measured that way, far below a variation that moves a leg measurably
+constexpr double freeFormAngleNoise = 1e-6;
 /// Directions whose cross product is this small are parallel
 constexpr double angularTolerance = 1e-9;
 /// Faces whose inward directions at an edge are this close to opposite meet smoothly there
@@ -460,8 +467,13 @@ gp_Dir inwardIn(const TopoDS_Face& face, const TopoDS_Edge& edge, double paramet
     return gp_Dir(left);
 }
 
-/// The face's outward normal at a point on it, on any surface: the point projected on it
-gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
+/// The face's outward normal at a point on it, on any surface: the point projected on it, at most
+/// gap from it (by default 1e-4)
+gp_Dir outwardNormalAny(
+    const TopoDS_Face& face,
+    const gp_Pnt& point,
+    double gap = 1000 * linearTolerance
+)
 {
     BRepAdaptor_Surface adaptor(face, Standard_False);
     // The surfaces outwardNormal knows, in closed form (a cone: the face beyond an overflowing end)
@@ -474,7 +486,7 @@ gp_Dir outwardNormalAny(const TopoDS_Face& face, const gp_Pnt& point)
         refuse("a face without a surface");
     }
     GeomAPI_ProjectPointOnSurf projection(point, surface);
-    if (projection.NbPoints() == 0 || projection.LowerDistance() > 1000 * linearTolerance) {
+    if (projection.NbPoints() == 0 || projection.LowerDistance() > gap) {
         refuse("a point of an edge is not on its face's surface");
     }
     double u = 0.0;
@@ -1202,6 +1214,9 @@ struct TrimPlane
 {
     gp_Pnt point;
     gp_Dir normal;
+    /// ops#1239: a pinch-folded free end's, whose merged vertex lies off the plane within its
+    /// own tolerance; only such a cap merges faces whose vertices are off it within theirs
+    bool offPlaneVertex = false;
 };
 
 /** A convex polyhedron, the intersection of the half-spaces the planes keep: its vertices, and
@@ -1598,6 +1613,12 @@ Overlap overlapOf(
 }
 
 /// A selected edge, analysed
+/// The surfaces outwardNormal() reads in closed form; any other is free-form here (ops#1216)
+bool closedFormSurface(GeomAbs_SurfaceType type)
+{
+    return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone;
+}
+
 struct EdgeData
 {
     TopoDS_Edge edge;
@@ -1640,15 +1661,39 @@ struct EdgeData
     bool cylinderCone = false;
     int coneFace = 0;
     gp_Cone wallCone;
+    /// ops#1216 (notes/chamfer-rim-freeform-1216.md 2 a): a closed edge between a cylinder and a
+    /// free-form face (a hole through a loft's top; any surface but a plane, a cylinder or a cone),
+    /// built as cylinderCone with the face's distance and normal by projection: the free-form face
+    /// is faces[coneFace]
+    bool cylinderSurface = false;
+    /// ops#1216 PR 3 (notes/chamfer-rim-freeform-1216.md 10): a rim in pieces, open edges between
+    /// the same two faces that close it, analysed as one closed edge of a varying kind. Then edge is
+    /// the pieces merged into one closed edge that is not in the base (its geometry only), and
+    /// pieces the base's edges, the lead (the rim's piece first in the selection) first, the rest
+    /// in the rim's order. Each piece gets its own tool (splitRim), named from it
+    std::vector<TopoDS_Edge> pieces;
+    /// The edge is this one's: its own, or one of its rim's pieces
+    bool holds(const TopoDS_Shape& shape) const
+    {
+        return edge.IsSame(shape)
+            || std::any_of(pieces.begin(), pieces.end(), [&](const TopoDS_Edge& piece) {
+                   return piece.IsSame(shape);
+               });
+    }
     /// ops#1045 B (notes/fillet-foot-ellipse-1045-design.md): an open ellipse arc at the foot of a
     /// wall extruded square to the floor plane it lies in (faces[planeFace], plane), rounded
     /// concave by a ball in the air (footEllipseTool): line is false, circle is not set. Its ends
     /// are tangent continuations only (classify)
     bool footEllipse = false;
-    /// Either kind of edge whose angle varies along it (ellipse or cylinderCone)
+    /// Either kind of edge whose angle varies along it (ellipse, cylinderCone or cylinderSurface)
     bool varying() const
     {
-        return ellipse || cylinderCone;
+        return ellipse || cylinderCone || cylinderSurface;
+    }
+    /// The kinds whose angle has no closed form (angleExtremum())
+    bool numericAngle() const
+    {
+        return cylinderCone || cylinderSurface;
     }
 };
 
@@ -1814,7 +1859,9 @@ ExtrudedWall extrudedWall(const TopoDS_Face& face, const TopoDS_Edge& edge)
     return wall;
 }
 
-EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
+/// rimPiece: the edge is one piece of a rim (rimsOf): the varying kinds take it although it is
+/// open, so that its faces, kind and convexity come from the base's own edge (analyseRim)
+EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge, bool rimPiece = false)
 {
     EdgeData data;
     data.edge = edge;
@@ -1955,7 +2002,7 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
     }
     else if (curve.GetType() == GeomAbs_Ellipse && ctx.request.varyingAngle
              && ctx.request.kind == Kind::Chamfer
-             && ctx.request.chamferType == ChamferType::equalDistance && data.closed) {
+             && ctx.request.chamferType == ChamferType::equalDistance && (data.closed || rimPiece)) {
         // ops#942 (notes/chamfer-varying-angle-942.md 3 a): a closed edge between a plane and a
         // cylinder that is not square to it, chamfered by one ball rolled round it
         data.line = false;
@@ -1990,7 +2037,7 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
     else if ((curve.GetType() == GeomAbs_BSplineCurve || curve.GetType() == GeomAbs_BezierCurve
               || curve.GetType() == GeomAbs_OtherCurve)
              && ctx.request.varyingAngle && ctx.request.kind == Kind::Chamfer
-             && ctx.request.chamferType == ChamferType::equalDistance && data.closed
+             && ctx.request.chamferType == ChamferType::equalDistance && (data.closed || rimPiece)
              && ((s0.GetType() == GeomAbs_Cylinder && s1.GetType() == GeomAbs_Cone)
                  || (s0.GetType() == GeomAbs_Cone && s1.GetType() == GeomAbs_Cylinder))) {
         // ops#942 section 4 point 12: a hole through a drafted wall, one ball rolled round it
@@ -2019,6 +2066,37 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
             const double tolerance = std::max(linearTolerance, BRep_Tool::Tolerance(edge));
             if (onCylinder > tolerance || onCone > tolerance) {
                 refuse("an edge that is not its cylinder's section of its cone");
+            }
+        }
+    }
+    else if ((curve.GetType() == GeomAbs_BSplineCurve || curve.GetType() == GeomAbs_BezierCurve
+              || curve.GetType() == GeomAbs_OtherCurve)
+             && ctx.request.varyingAngle && ctx.request.kind == Kind::Chamfer
+             && ctx.request.chamferType == ChamferType::equalDistance && (data.closed || rimPiece)
+             && ((s0.GetType() == GeomAbs_Cylinder && !closedFormSurface(s1.GetType()))
+                 || (!closedFormSurface(s0.GetType()) && s1.GetType() == GeomAbs_Cylinder))) {
+        // ops#1216 (notes/chamfer-rim-freeform-1216.md 2 a): a hole through a free-form face, one
+        // ball rolled round it as for a cone (cylinderConeTool), the face read by projection
+        data.line = false;
+        data.cylinderSurface = true;
+        data.coneFace = s0.GetType() == GeomAbs_Cylinder ? 1 : 0;
+        const gp_Cylinder cylinder = (data.coneFace == 0 ? s1 : s0).Cylinder();
+        data.cylinderAxis = cylinder.Axis();
+        data.cylinderRadius = cylinder.Radius();
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(data.faces[data.coneFace]);
+        if (surface.IsNull()) {
+            refuse("a face without a surface");
+        }
+        // The edge on both surfaces, sampled; an intersection edge lies off them by its tolerance
+        const double tolerance = std::max(linearTolerance, 2 * BRep_Tool::Tolerance(edge));
+        for (int k = 0; k < 24; ++k) {
+            const gp_Pnt p = curve.Value(data.first + (data.last - data.first) * (k + 0.5) / 24);
+            const double onCylinder
+                = std::abs(gp_Lin(cylinder.Axis()).Distance(p) - cylinder.Radius());
+            GeomAPI_ProjectPointOnSurf projection(p, surface);
+            if (onCylinder > tolerance || projection.NbPoints() == 0
+                || projection.LowerDistance() > tolerance) {
+                refuse("an edge that is not its cylinder's section of its face");
             }
         }
     }
@@ -2074,7 +2152,7 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
     double middle = (data.first + data.last) / 2;
     gp_Pnt point = curve.Value(middle);
     // On an extruded wall (ops#1045) the normals on any surface: on planes and cylinders the same
-    const bool anySurface = data.extruded || data.footEllipse;
+    const bool anySurface = data.extruded || data.footEllipse || data.cylinderSurface;
     auto inwardOf = [&](const TopoDS_Face& face, double at) {
         return anySurface ? inwardInAny(face, edge, at) : inwardIn(face, edge, at);
     };
@@ -2167,6 +2245,315 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge)
     if (data.cone && (data.convex || ctx.request.kind != Kind::Fillet)) {
         refuse("a circular edge not between a plane and a cylinder");
     }
+    return data;
+}
+
+/** ops#1216 PR 3 (notes/chamfer-rim-freeform-1216.md 10): the rims in pieces among the selected
+ * edges of an equal-distance chamfer of varying angle. A rim is a closed chain of two or more open
+ * edges (not lines or circles), each between the same two faces, each of its vertices shared by
+ * exactly two of its edges and by no other selected edge, the edges tangent at each joint (within
+ * 1e-4 rad, as kinkedContour: a sharper turn goes to the kink constructions first). A rim
+ * missing a piece is none (OCCT's contour runs on to the piece, tangentChainRefusal). Each rim's
+ * pieces start with its lead, the piece first in the selection, and follow the rim from the lead's
+ * last parameter on
+ */
+std::vector<std::vector<TopoDS_Edge>> rimsOf(const Context& ctx)
+{
+    std::vector<std::vector<TopoDS_Edge>> rims;
+    const Request& request = ctx.request;
+    if (request.kind != Kind::Chamfer || request.chamferType != ChamferType::equalDistance
+        || !request.varyingAngle) {
+        return rims;
+    }
+    struct Candidate
+    {
+        TopoDS_Edge edge;
+        TopoDS_Vertex ends[2];  // at the first parameter and at the last
+        TopoDS_Shape faces[2];
+    };
+    std::vector<Candidate> candidates;
+    for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+        if (ctx.selected(i).ShapeType() != TopAbs_EDGE) {
+            continue;
+        }
+        const TopoDS_Edge& edge = TopoDS::Edge(ctx.selected(i));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        Candidate candidate;
+        candidate.edge = edge;
+        TopExp::Vertices(edge, candidate.ends[0], candidate.ends[1]);
+        if (candidate.ends[0].IsNull() || candidate.ends[1].IsNull()
+            || candidate.ends[0].IsSame(candidate.ends[1])) {
+            continue;
+        }
+        const GeomAbs_CurveType type = BRepAdaptor_Curve(edge).GetType();
+        if (type == GeomAbs_Line || type == GeomAbs_Circle) {
+            continue;
+        }
+        const auto faces = ctx.list(ctx.edgeFaces, edge);
+        if (faces.size() != 2) {
+            continue;
+        }
+        candidate.faces[0] = faces[0];
+        candidate.faces[1] = faces[1];
+        if (BRep_Tool::Parameter(candidate.ends[0], edge)
+            > BRep_Tool::Parameter(candidate.ends[1], edge)) {
+            std::swap(candidate.ends[0], candidate.ends[1]);
+        }
+        candidates.push_back(candidate);
+    }
+    auto sameFaces = [](const Candidate& a, const Candidate& b) {
+        return (a.faces[0].IsSame(b.faces[0]) && a.faces[1].IsSame(b.faces[1]))
+            || (a.faces[0].IsSame(b.faces[1]) && a.faces[1].IsSame(b.faces[0]));
+    };
+    auto selectedAt = [&](const TopoDS_Vertex& vertex) {
+        int count = 0;
+        for (const auto& edge : ctx.list(ctx.vertexEdges, vertex)) {
+            if (ctx.selected.Contains(edge)) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    auto tangentAt = [](const TopoDS_Edge& edge, const TopoDS_Vertex& vertex) {
+        BRepAdaptor_Curve curve(edge);
+        gp_Pnt point;
+        gp_Vec tangent;
+        curve.D1(BRep_Tool::Parameter(vertex, edge), point, tangent);
+        return tangent;
+    };
+    std::vector<bool> used(candidates.size(), false);
+    for (std::size_t start = 0; start < candidates.size(); ++start) {
+        if (used[start]) {
+            continue;
+        }
+        std::vector<std::size_t> chain {start};
+        std::vector<TopoDS_Vertex> joints;
+        TopoDS_Vertex at = candidates[start].ends[1];
+        bool rim = false;
+        while (true) {
+            if (selectedAt(at) != 2) {
+                break;
+            }
+            joints.push_back(at);
+            if (at.IsSame(candidates[start].ends[0])) {
+                rim = chain.size() >= 2;
+                break;
+            }
+            std::size_t next = candidates.size();
+            int count = 0;
+            for (std::size_t k = 0; k < candidates.size(); ++k) {
+                if (used[k] || std::find(chain.begin(), chain.end(), k) != chain.end()
+                    || !sameFaces(candidates[k], candidates[start])) {
+                    continue;
+                }
+                if (candidates[k].ends[0].IsSame(at) || candidates[k].ends[1].IsSame(at)) {
+                    next = k;
+                    ++count;
+                }
+            }
+            if (count != 1) {
+                break;
+            }
+            const Candidate& piece = candidates[next];
+            at = piece.ends[0].IsSame(at) ? piece.ends[1] : piece.ends[0];
+            chain.push_back(next);
+        }
+        if (!rim) {
+            continue;
+        }
+        // Tangent at each joint: the joint after chain[k] is joints[k]
+        bool smooth = true;
+        for (std::size_t k = 0; k < chain.size() && smooth; ++k) {
+            const TopoDS_Edge& before = candidates[chain[k]].edge;
+            const TopoDS_Edge& after = candidates[chain[(k + 1) % chain.size()]].edge;
+            const gp_Vec a = tangentAt(before, joints[k]);
+            const gp_Vec b = tangentAt(after, joints[k]);
+            smooth = a.Magnitude() > linearTolerance && b.Magnitude() > linearTolerance
+                && std::min(a.Angle(b), pi - a.Angle(b)) <= 1e-4;
+        }
+        if (!smooth) {
+            continue;
+        }
+        std::vector<TopoDS_Edge> pieces;
+        for (std::size_t k : chain) {
+            used[k] = true;
+            pieces.push_back(candidates[k].edge);
+        }
+        rims.push_back(std::move(pieces));
+    }
+    return rims;
+}
+
+/// The rim (rimsOf) holding the edge, or null
+const std::vector<TopoDS_Edge>* rimHolding(const std::vector<std::vector<TopoDS_Edge>>& rims,
+                                          const TopoDS_Shape& edge)
+{
+    for (const auto& rim : rims) {
+        for (const auto& piece : rim) {
+            if (piece.IsSame(edge)) {
+                return &rim;
+            }
+        }
+    }
+    return nullptr;
+}
+
+/** A rim's pieces (rimsOf, in its order from the lead) as one closed edge on their curve: an
+ * ellipse's whole turn where the pieces are arcs of one ellipse, else the pieces' curves
+ * concatenated into one B-spline. Its vertex is at the lead's middle, so that the seam of a tool
+ * built round it (at the edge's vertex) lies inside the lead, away from the joints where splitRim
+ * divides the tool; its tolerance is the pieces' largest
+ */
+TopoDS_Edge rimEdge(const std::vector<TopoDS_Edge>& pieces)
+{
+    double tolerance = 0.0;
+    double vertexTolerance = 0.0;
+    for (const auto& piece : pieces) {
+        tolerance = std::max(tolerance, BRep_Tool::Tolerance(piece));
+        for (TopExp_Explorer it(piece, TopAbs_VERTEX); it.More(); it.Next()) {
+            vertexTolerance
+                = std::max(vertexTolerance, BRep_Tool::Tolerance(TopoDS::Vertex(it.Current())));
+        }
+    }
+    const double join = std::max(linearTolerance, 2 * std::max(tolerance, vertexTolerance));
+    // Each piece's curve, in the rim's direction (the lead's own)
+    std::vector<Handle(Geom_TrimmedCurve)> curves;
+    gp_Pnt at;
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        double first = 0.0;
+        double last = 0.0;
+        TopLoc_Location location;
+        Handle(Geom_Curve) curve = BRep_Tool::Curve(pieces[k], location, first, last);
+        if (curve.IsNull()) {
+            refuse("a rim's piece without a curve");
+        }
+        curve = Handle(Geom_Curve)::DownCast(curve->Transformed(location.Transformation()));
+        Handle(Geom_TrimmedCurve) trimmed = new Geom_TrimmedCurve(curve, first, last);
+        if (k > 0) {
+            if (trimmed->EndPoint().Distance(at) < trimmed->StartPoint().Distance(at)) {
+                trimmed->Reverse();
+            }
+            if (trimmed->StartPoint().Distance(at) > join) {
+                refuse("a rim's pieces do not join");
+            }
+        }
+        at = trimmed->EndPoint();
+        curves.push_back(trimmed);
+    }
+    if (at.Distance(curves.front()->StartPoint()) > join) {
+        refuse("a rim's pieces do not close");
+    }
+    const Handle(Geom_TrimmedCurve)& lead = curves.front();
+    const double middle = (lead->FirstParameter() + lead->LastParameter()) / 2;
+    Handle(Geom_Curve) merged;
+    double first = 0.0;
+    double last = 0.0;
+    BRepAdaptor_Curve leadAdaptor(pieces.front());
+    if (leadAdaptor.GetType() == GeomAbs_Ellipse) {
+        // The lead's parameter is its ellipse's (BRepAdaptor_Curve keeps it, its location applied)
+        merged = new Geom_Ellipse(leadAdaptor.Ellipse());
+        first = middle;
+        last = middle + 2 * pi;
+    }
+    else {
+        try {
+            GeomConvert_CompCurveToBSplineCurve concatenation(GeomConvert::CurveToBSplineCurve(
+                new Geom_TrimmedCurve(lead->BasisCurve(), middle, lead->LastParameter())));
+            for (std::size_t k = 1; k < curves.size(); ++k) {
+                if (!concatenation.Add(GeomConvert::CurveToBSplineCurve(curves[k]), join, Standard_True)) {
+                    refuse("a rim's pieces could not be concatenated");
+                }
+            }
+            if (!concatenation.Add(GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(
+                                       lead->BasisCurve(), lead->FirstParameter(), middle)),
+                                   join,
+                                   Standard_True)) {
+                refuse("a rim's pieces could not be concatenated");
+            }
+            Handle(Geom_BSplineCurve) curve = concatenation.BSplineCurve();
+            merged = curve;
+            first = curve->FirstParameter();
+            last = curve->LastParameter();
+        }
+        catch (const Standard_Failure&) {
+            refuse("a rim's pieces could not be concatenated");
+        }
+    }
+    const gp_Pnt start = merged->Value(first);
+    const double gap = start.Distance(merged->Value(last));
+    if (gap > join) {
+        refuse("a rim's pieces do not close");
+    }
+    BRep_Builder builder;
+    TopoDS_Vertex vertex;
+    builder.MakeVertex(vertex, start, std::max({vertexTolerance, tolerance, 2 * gap, linearTolerance}));
+    BRepBuilderAPI_MakeEdge make(merged, vertex, vertex, first, last);
+    if (!make.IsDone()) {
+        refuse("a rim's pieces could not be merged into one edge");
+    }
+    TopoDS_Edge edge = make.Edge();
+    builder.UpdateEdge(edge, std::max(tolerance, Precision::Confusion()));
+    // Every piece on the merged curve
+    GeomAdaptor_Curve onMerged(merged, first, last);
+    for (const auto& curve : curves) {
+        for (int k = 1; k < 8; ++k) {
+            const gp_Pnt p = curve->Value(curve->FirstParameter()
+                                          + (curve->LastParameter() - curve->FirstParameter()) * k / 8);
+            Extrema_ExtPC extrema(p, onMerged);
+            // The ends too: the lead's middle is the merged curve's vertex, where Extrema_ExtPC,
+            // which finds interior extrema, may find none
+            double nearest = std::min(p.Distance(merged->Value(first)), p.Distance(merged->Value(last)));
+            if (extrema.IsDone()) {
+                for (int i = 1; i <= extrema.NbExt(); ++i) {
+                    nearest = std::min(nearest, std::sqrt(extrema.SquareDistance(i)));
+                }
+            }
+            // On an ellipse, the point at the sample's own parameter: Extrema_ExtPC finds only the
+            // far vertex for a point at a vertex of the major axis (a rim in two arcs, whose second
+            // arc's middle is that vertex)
+            if (auto ellipse = Handle(Geom_Ellipse)::DownCast(merged)) {
+                const gp_Elips elips = ellipse->Elips();
+                nearest = std::min(nearest, p.Distance(ElCLib::Value(ElCLib::Parameter(elips, p), elips)));
+            }
+            if (nearest > join) {
+                refuse("a rim's piece is off the rim's merged curve");
+            }
+        }
+    }
+    return edge;
+}
+
+/** A rim in pieces (rimsOf) analysed as one closed edge (notes/chamfer-rim-freeform-1216.md 10):
+ * each piece by analyse (its faces, kind and convexity from the base's own edge), all of one varying
+ * kind between the same two faces with the same convexity; the lead's analysis with the merged
+ * edge's geometry (rimEdge) and the pieces
+ */
+EdgeData analyseRim(const Context& ctx, const std::vector<TopoDS_Edge>& pieces)
+{
+    EdgeData data = analyse(ctx, pieces.front(), true);
+    if (!data.varying()) {
+        refuse("a rim in pieces whose angle does not vary");
+    }
+    for (std::size_t k = 1; k < pieces.size(); ++k) {
+        const EdgeData other = analyse(ctx, pieces[k], true);
+        const bool sameFaces = (other.faces[0].IsSame(data.faces[0]) && other.faces[1].IsSame(data.faces[1]))
+            || (other.faces[0].IsSame(data.faces[1]) && other.faces[1].IsSame(data.faces[0]));
+        if (other.ellipse != data.ellipse || other.cylinderCone != data.cylinderCone
+            || other.cylinderSurface != data.cylinderSurface || !sameFaces
+            || other.convex != data.convex) {
+            refuse("the pieces of a rim differ in kind, faces or convexity");
+        }
+    }
+    data.edge = rimEdge(pieces);
+    BRepAdaptor_Curve curve(data.edge);
+    data.first = curve.FirstParameter();
+    data.last = curve.LastParameter();
+    data.start = curve.Value(data.first);
+    data.end = curve.Value(data.last);
+    data.closed = true;
+    data.pieces = pieces;
     return data;
 }
 
@@ -5450,6 +5837,129 @@ void foldAtRimTouch(const Context& ctx,
     faces = {data.faces[0], data.faces[1]};
 }
 
+/** ops#1239 (a fuse's corner spot merged into the box's corner, ops#1223 E1; Onshape RB217-RB219):
+ * one of the selected edge's own faces passes the vertex twice (5 edges, 4 faces: the overhang
+ * face under a lid whose slanted side runs through the box's corner). The face's passage that holds
+ * the selected edge, with the edge's other face and the face beyond the passage's other edge, is
+ * the corner the round ends in, as where the spot is kept (3 edges and 3 faces there, the end face
+ * the slanted side's plane): the face's other passage, its two edges and the face reached only
+ * through them are left out. Taken only when exactly that leaves 3 edges and 3 faces, the other
+ * own face passing the vertex once; anything else stays refused.
+ *
+ * @return Whether it folded: the end plane is then the end face's own plane (classify())
+ */
+bool foldPinchedOwnFace(const Context& ctx,
+                        const EdgeData& data,
+                        const TopoDS_Vertex& vertex,
+                        std::vector<TopoDS_Shape>& edges,
+                        std::vector<TopoDS_Shape>& faces)
+{
+    if (edges.size() != 5 || faces.size() != 4) {
+        return false;
+    }
+    auto atVertex = [&](const TopoDS_Face& face) {
+        std::vector<TopoDS_Edge> found;
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            const bool has = first.IsSame(vertex) || last.IsSame(vertex);
+            const bool known = std::any_of(found.begin(), found.end(), [&](const TopoDS_Edge& e) {
+                return e.IsSame(edge);
+            });
+            if (has && !known) {
+                found.push_back(edge);
+            }
+        }
+        return found;
+    };
+    int pinched = -1;
+    for (int k = 0; k < 2; ++k) {
+        const std::size_t count = atVertex(data.faces[k]).size();
+        if (count == 4) {
+            if (pinched != -1) {
+                return false;
+            }
+            pinched = k;
+        }
+        else if (count != 2) {
+            return false;
+        }
+    }
+    if (pinched == -1) {
+        return false;
+    }
+    const TopoDS_Face& own = data.faces[pinched];
+    const TopoDS_Face& other = data.faces[1 - pinched];
+    // The pinched face's edge next to the selected one at the vertex, in its wire's order
+    TopoDS_Edge partner;
+    for (TopExp_Explorer wx(own, TopAbs_WIRE); wx.More(); wx.Next()) {
+        std::vector<TopoDS_Edge> order;
+        for (BRepTools_WireExplorer it(TopoDS::Wire(wx.Current()), own); it.More(); it.Next()) {
+            order.push_back(it.Current());
+        }
+        const std::size_t n = order.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!order[i].IsSame(data.edge)) {
+                continue;
+            }
+            for (const TopoDS_Edge& next : {order[(i + 1) % n], order[(i + n - 1) % n]}) {
+                if (next.IsSame(data.edge)) {
+                    continue;
+                }
+                TopoDS_Vertex shared;
+                if (TopExp::CommonVertex(data.edge, next, shared) && shared.IsSame(vertex)) {
+                    if (!partner.IsNull() && !partner.IsSame(next)) {
+                        return false;
+                    }
+                    partner = next;
+                }
+            }
+        }
+    }
+    if (partner.IsNull()) {
+        return false;
+    }
+    TopoDS_Edge otherEdge;
+    for (const TopoDS_Edge& edge : atVertex(other)) {
+        if (!edge.IsSame(data.edge)) {
+            otherEdge = edge;
+        }
+    }
+    TopoDS_Face beyond;
+    for (const auto& shape : ctx.list(ctx.edgeFaces, partner)) {
+        if (!shape.IsSame(own)) {
+            if (!beyond.IsNull()) {
+                return false;
+            }
+            beyond = TopoDS::Face(shape);
+        }
+    }
+    if (otherEdge.IsNull() || beyond.IsNull() || beyond.IsSame(other)) {
+        return false;
+    }
+    const std::vector<TopoDS_Shape> keptEdges {data.edge, otherEdge, partner};
+    const std::vector<TopoDS_Shape> keptFaces {other, own, beyond};
+    for (const auto& shape : keptEdges) {
+        if (std::none_of(edges.begin(), edges.end(), [&](const TopoDS_Shape& e) {
+                return e.IsSame(shape);
+            })) {
+            return false;
+        }
+    }
+    for (const auto& shape : keptFaces) {
+        if (std::none_of(faces.begin(), faces.end(), [&](const TopoDS_Shape& f) {
+                return f.IsSame(shape);
+            })) {
+            return false;
+        }
+    }
+    edges = keptEdges;
+    faces = keptFaces;
+    return true;
+}
+
 /// 5.6, interface point 1: how the selected edge ends at the vertex
 VertexEnd classify(
     const Context& ctx,
@@ -5541,6 +6051,7 @@ VertexEnd classify(
             return end;
         }
     }
+    const bool pinchFolded = foldPinchedOwnFace(ctx, data, vertex, edges, faces);
     if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)) {
         foldFarFaces(ctx, data, vertex, edges, faces);
         if (!(edges.size() == 2 && faces.size() == 2) && (edges.size() != 3 || faces.size() != 3)
@@ -5740,7 +6251,15 @@ VertexEnd classify(
         normal.Reverse();
     }
     end.kind = VertexClass::FreeEnd;
-    end.trims = {{point, normal}};
+    if (pinchFolded) {
+        // ops#1239: the merged vertex lies off the end face's plane within its tolerance; the
+        // round ends on the plane itself, so that its face on the pinched face ends on that
+        // face's edge and its cap merges with the end face
+        const gp_Pln plane = surface.Plane();
+        const gp_Dir n = plane.Axis().Direction();
+        point.Translate(-gp_Vec(n) * gp_Vec(plane.Location(), point).Dot(gp_Vec(n)));
+    }
+    end.trims = {{point, normal, pinchFolded}};
     return end;
 }
 
@@ -7102,7 +7621,9 @@ Tool ruledTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2]
     return tool;
 }
 
-bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane);
+/// Whether every vertex of the shape lies in the plane (a face: also a plane parallel to it), within
+/// linearTolerance, or with withinVertexTolerance within the vertex's own tolerance where larger
+bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane, bool withinVertexTolerance = false);
 TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other);
 /** The construction's sheets on this thread (ops#999; construct()): centred in its second try, and
  * whether its first made one that the second would centre */
@@ -8718,7 +9239,8 @@ double arcRunPast(
     bool forward,
     double& back,
     bool* tangent,
-    bool tangentIsRing
+    bool tangentIsRing,
+    bool consumedIsRing = false
 )
 {
     const gp_Dir& z = axis.Direction();
@@ -8785,6 +9307,14 @@ double arcRunPast(
                 *tangent = true;
             }
             refuse("an arc's tool run on past its end only touches the end plane");
+        }
+        // A corner's circle wholly beyond the plane (its radius under the plane's distance from the
+        // axis): on a minor arc whose two ends are on one plane (a D-shaped boss's top, the chamfer
+        // wider than the segment's sagitta) the tool consumes the face, as Onshape's does
+        // (FGF-FF1010 Case #48, ops#1246): the ring cut by the plane, the mirror of the major arc's
+        // (k > 1). -2 tells it from the major arc's -1 (circleTool)
+        if (k < -1 + 1e-9 && consumedIsRing) {
+            return -2.0;
         }
         if (k < -1 + 1e-9) {
             refuse("an arc's tool before its end stays beyond the end plane all the way round");
@@ -8975,6 +9505,13 @@ bool closesIntoRing(
 /// the material's at a convex edge, the air's at a concave one, under 180 deg either way
 double ballSideAngle(const EdgeData& data, const gp_Pnt& point)
 {
+    if (data.cylinderSurface) {
+        // ops#1216: the free-form face's normal by projection, the edge's own tolerance allowed
+        const double gap = std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(data.edge));
+        const double cosine = outwardNormalAny(data.faces[0], point, gap)
+                                  .Dot(outwardNormalAny(data.faces[1], point, gap));
+        return pi - std::acos(std::max(-1.0, std::min(1.0, cosine)));
+    }
     const double cosine = outwardNormal(data.faces[0], point).Dot(outwardNormal(data.faces[1], point));
     return pi - std::acos(std::max(-1.0, std::min(1.0, cosine)));
 }
@@ -8988,18 +9525,22 @@ double ballSideAngle(const EdgeData& data, const gp_Pnt& point)
  */
 /// The narrowest or the widest ball-side angle along a closed edge with no closed form for it (the
 /// cylinder-cone kind): sampled, then refined by golden section about the best sample
-double angleExtremum(const EdgeData& data, bool widest)
+double angleExtremum(const EdgeData& data, bool widest, gp_Pnt* at = nullptr)
 {
     BRepAdaptor_Curve curve(data.edge);
     const double span = data.last - data.first;
-    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
-    auto value = [&](double u) {
+    auto wrap = [&](double u) {
         if (u < data.first) {
             u += span;
         }
         else if (u > data.last) {
             u -= span;
         }
+        return u;
+    };
+    // Signed so that the extremum is a maximum; a parameter past either end wraps (a closed edge)
+    auto value = [&](double u) {
+        u = wrap(u);
         const double angle = ballSideAngle(data, curve.Value(u));
         return widest ? angle : -angle;
     };
@@ -9038,16 +9579,23 @@ double angleExtremum(const EdgeData& data, bool widest)
         }
     }
     const double v = std::max(bestValue, std::max(fa, fb));
+    if (at) {
+        // The extremum's station on the edge (ops#1216 PR 2: the free-form kind's legs are solved
+        // there)
+        *at = curve.Value(wrap(v == bestValue ? best : (v == fa ? a : b)));
+    }
     return widest ? v : -v;
 }
 
-double referenceAngle(const Context& ctx, const EdgeData& data)
+/// The reference angle of a varying edge, and (`at`, for the kinds whose angle has no closed form)
+/// its station on the edge
+double referenceAngle(const Context& ctx, const EdgeData& data, gp_Pnt* at = nullptr)
 {
     switch (ctx.request.widthAt) {
         case WidthAt::narrowest:
-            return data.cylinderCone ? angleExtremum(data, false) : pi / 2 - data.tilt;
+            return data.numericAngle() ? angleExtremum(data, false, at) : pi / 2 - data.tilt;
         case WidthAt::widest:
-            return data.cylinderCone ? angleExtremum(data, true) : pi / 2 + data.tilt;
+            return data.numericAngle() ? angleExtremum(data, true, at) : pi / 2 + data.tilt;
         case WidthAt::atPoint:
             break;
     }
@@ -9057,8 +9605,13 @@ double referenceAngle(const Context& ctx, const EdgeData& data)
                + std::to_string(ctx.selected.Extent())
                + " edges; set WidthPoints again, or choose Narrowest angle or Widest angle");
     }
-    const int index = ctx.selected.FindIndex(data.edge);
-    auto distanceTo = [](const gp_Pnt& point, const TopoDS_Shape& edge, gp_Pnt* foot) {
+    // A rim in pieces (notes/chamfer-rim-freeform-1216.md 10, RB226): its lead's point sets d,
+    // projected onto the whole rim; the other pieces' points are not used
+    const int index = ctx.selected.FindIndex(data.pieces.empty() ? data.edge : data.pieces.front());
+    if (index < 1) {
+        refuse("Chamfer: an edge that is not picked");
+    }
+    auto distanceTo =[](const gp_Pnt& point, const TopoDS_Shape& edge, gp_Pnt* foot) {
         BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(point).Vertex(), edge);
         if (!distance.IsDone() || distance.NbSolution() < 1) {
             refuse("Chamfer: a reference point could not be projected onto its edge");
@@ -9078,14 +9631,21 @@ double referenceAngle(const Context& ctx, const EdgeData& data)
         gp_Pnt at;
     };
     std::vector<Candidate> candidates {{point.Distance(data.start), data.start}};
+    // A rim's joints too: the merged curve may be no smoother there than at a closure
+    for (const auto& piece : data.pieces) {
+        for (TopExp_Explorer it(piece, TopAbs_VERTEX); it.More(); it.Next()) {
+            const gp_Pnt joint = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+            candidates.push_back({point.Distance(joint), joint});
+        }
+    }
     {
         BRepAdaptor_Curve curve(data.edge);
         Extrema_ExtPC extrema(point, curve);
         if (extrema.IsDone()) {
             for (int i = 1; i <= extrema.NbExt(); ++i) {
                 if (extrema.IsMin(i)) {
-                    const gp_Pnt at = extrema.Point(i).Value();
-                    candidates.push_back({point.Distance(at), at});
+                    const gp_Pnt minimum = extrema.Point(i).Value();
+                    candidates.push_back({point.Distance(minimum), minimum});
                 }
             }
         }
@@ -9114,12 +9674,39 @@ double referenceAngle(const Context& ctx, const EdgeData& data)
                + " mm from it; set WidthPoints again, or choose Narrowest angle or Widest angle");
     }
     for (int i = 1; i <= ctx.selected.Extent(); ++i) {
-        if (i != index && distanceTo(point, ctx.selected(i), nullptr) < away) {
+        if (i != index && !data.holds(ctx.selected(i))
+            && distanceTo(point, ctx.selected(i), nullptr) < away) {
             refuse("Chamfer: the reference point for edge " + std::to_string(index)
                    + " is nearer another picked edge; set WidthPoints again");
         }
     }
-    return ballSideAngle(data, foot);
+    if (at) {
+        *at = foot;
+    }
+    const double angle = ballSideAngle(data, foot);
+    // The rim's other pieces' points, for information only (RB226: d is the first piece's)
+    for (std::size_t k = 1; k < data.pieces.size(); ++k) {
+        try {
+            const int other = ctx.selected.FindIndex(data.pieces[k]);
+            if (other < 1 || static_cast<std::size_t>(other) > points.size()) {
+                continue;
+            }
+            gp_Pnt otherAt;
+            distanceTo(points[other - 1], data.edge, &otherAt);
+            const double there = ballSideAngle(data, otherAt);
+            if (std::abs(there - angle) > 1e-9) {
+                FC_LOG("Chamfer: a rim in pieces takes its width at the reference point of edge "
+                       << index << ", its first picked piece; edge " << other
+                       << "'s point is not used (its angle " << there * 180 / pi << " deg, the first's "
+                       << angle * 180 / pi << " deg)");
+            }
+        }
+        catch (const Refusal&) {
+        }
+        catch (const Standard_Failure&) {
+        }
+    }
+    return angle;
 }
 
 double areaToleranceOf(const TopoDS_Shape& face);
@@ -9341,7 +9928,7 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
         std::vector<TopoDS_Face> found;
         for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
             const TopoDS_Edge& farEdge = TopoDS::Edge(it.Current());
-            if (farEdge.IsSame(data.edge) || lengthAlong(farEdge, off) <= 1000 * linearTolerance) {
+            if (data.holds(farEdge) || lengthAlong(farEdge, off) <= 1000 * linearTolerance) {
                 continue;
             }
             for (const auto& other : ctx.list(ctx.edgeFaces, farEdge)) {
@@ -9536,6 +10123,23 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
     tool.volume = volumeOf(left);
 }
 
+/** A rim in pieces (EdgeData::pieces): the ruled surface, closed in u round the rim, made periodic
+ * (the same surface: its end poles coincide, and an end knot of multiplicity degree keeps it), so
+ * that the lead piece's tool, which holds the tool's seam (the merged edge's vertex, in the lead),
+ * is one face across it once unified in splitRim (RB226: one face per piece). A closed, not
+ * periodic surface holds no face that crosses its seam
+ */
+void periodicForPieces(const EdgeData& data, const Handle(Geom_BSplineSurface) & surface)
+{
+    if (data.pieces.empty() || surface->IsUPeriodic()) {
+        return;
+    }
+    if (!surface->IsUClosed()) {
+        refuse("a rim's ruled surface is not closed round it");
+    }
+    surface->SetUPeriodic();
+}
+
 /** The tool of a chamfer by equal distances along a closed ellipse between a plane and a cylinder
  * it is not square to (ops#942, notes/chamfer-varying-angle-942.md sections 2 and 3 a): one ball
  * of radius d = w tan(a / 2) rolled round the edge, a the reference angle (referenceAngle()). Its
@@ -9689,6 +10293,7 @@ Tool ellipseTool(const Context& ctx, const EdgeData& data)
         Handle(Geom_BSplineSurface) surface = new Geom_BSplineSurface(
             poles, weights, uKnots, vKnots, uMults, vMults, unit->Degree(), 1
         );
+        periodicForPieces(data, surface);
         BRepBuilderAPI_MakeFace face(surface, Precision::Confusion());
         if (!face.IsDone()) {
             refuse("a chamfer's ruled face could not be made");
@@ -10050,6 +10655,124 @@ Tool footEllipseTool(const Context& ctx, const EdgeData& data, const VertexEnd e
     return tool;
 }
 
+/** ops#1216 (notes/chamfer-rim-freeform-1216.md 2 a): the solid on the side of a free-form face
+ * away from a chamfer's ball, for cylinderConeTool's clip in place of the cone's frustum: the
+ * face's own surface (its handle and location, so that sameDomain() matches the tool's contact
+ * to the face) over the face's parameter box widened by a quarter each way, swept along the hole's
+ * axis by `length` away from the ball. Refused where the surface turns along the axis there, or
+ * where a run-on curve's points do not each lie over the patch exactly once along the axis (the
+ * skeptic's check 8: the region run past the surface)
+ */
+TopoDS_Shape freeFormBeyond(
+    const TopoDS_Face& face,
+    const gp_Dir& axis,
+    double sCone,
+    double u,
+    double v,
+    double length,
+    const std::vector<Handle(Geom_BSplineCurve)>& runOn
+)
+{
+    TopLoc_Location ownLocation;
+    const Handle(Geom_Surface) own = BRep_Tool::Surface(face, ownLocation);
+    const Handle(Geom_Surface) located = BRep_Tool::Surface(face);
+    double u0 = 0.0;
+    double u1 = 0.0;
+    double v0 = 0.0;
+    double v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    double su0 = 0.0;
+    double su1 = 0.0;
+    double sv0 = 0.0;
+    double sv1 = 0.0;
+    own->Bounds(su0, su1, sv0, sv1);
+    auto widen = [](double& low, double& high, double first, double last, bool periodic,
+                    double period) {
+        const double margin = (high - low) / 4;
+        low -= margin;
+        high += margin;
+        if (periodic) {
+            if (high - low > period) {
+                const double middle = (low + high) / 2;
+                low = middle - period / 2;
+                high = middle + period / 2;
+            }
+        }
+        else {
+            low = std::max(low, first);
+            high = std::min(high, last);
+        }
+    };
+    widen(u0, u1, su0, su1, own->IsUPeriodic(), own->IsUPeriodic() ? own->UPeriod() : 0.0);
+    widen(v0, v1, sv0, sv1, own->IsVPeriodic(), own->IsVPeriodic() ? own->VPeriod() : 0.0);
+    if (Precision::IsInfinite(u0) || Precision::IsInfinite(u1) || Precision::IsInfinite(v0)
+        || Precision::IsInfinite(v1)) {
+        refuse("a free-form face without bounds");
+    }
+    // The surface's own normal along the axis, of one sign and not near square to it. Where
+    // du x dv vanishes (a surface of revolution's pole, which the widened box reaches when the
+    // face's profile starts on the axis: ops#1216, the guard's dome) the normal is its limit there
+    auto normalAt = [&](double pu, double pv, gp_Dir& normal) {
+        Standard_Boolean done = Standard_False;
+        Part::Tools::getNormal(located, pu, pv, Precision::Confusion(), normal, done);
+        return done == Standard_True;
+    };
+    gp_Dir normal;
+    if (!normalAt(u, v, normal)) {
+        refuse("a free-form face that turns along its hole's axis");
+    }
+    const double sign = normal.Dot(axis) > 0 ? 1.0 : -1.0;
+    for (int i = 0; i <= 16; ++i) {
+        for (int j = 0; j <= 16; ++j) {
+            if (!normalAt(u0 + (u1 - u0) * i / 16, v0 + (v1 - v0) * j / 16, normal)
+                || normal.Dot(axis) * sign < 0.05) {
+                refuse("a free-form face that turns along its hole's axis");
+            }
+        }
+    }
+    // Each run-on point over the patch once along the axis
+    for (const auto& curve : runOn) {
+        const int samples = 64;
+        for (int k = 0; k < samples; ++k) {
+            const double t = curve->FirstParameter()
+                + (curve->LastParameter() - curve->FirstParameter()) * k / samples;
+            const Handle(Geom_Line) line = new Geom_Line(curve->Value(t), axis);
+            GeomAPI_IntCS crossing(line, located);
+            int inside = 0;
+            for (int m = 1; crossing.IsDone() && m <= crossing.NbPoints(); ++m) {
+                double cu = 0.0;
+                double cv = 0.0;
+                double cw = 0.0;
+                crossing.Parameters(m, cu, cv, cw);
+                if (own->IsUPeriodic()) {
+                    cu = ElCLib::InPeriod(cu, u0, u0 + own->UPeriod());
+                }
+                if (own->IsVPeriodic()) {
+                    cv = ElCLib::InPeriod(cv, v0, v0 + own->VPeriod());
+                }
+                if (cu >= u0 && cu <= u1 && cv >= v0 && cv <= v1) {
+                    ++inside;
+                }
+            }
+            if (!crossing.IsDone() || inside != 1) {
+                refuse("a chamfer's tool runs past its free-form face's surface");
+            }
+        }
+    }
+    BRepBuilderAPI_MakeFace patch(own, u0, u1, v0, v1, Precision::Confusion());
+    if (!patch.IsDone()) {
+        refuse("a chamfer's clip on its free-form face could not be made");
+    }
+    const TopoDS_Shape onFace = patch.Face().Moved(ownLocation);
+    // Away from the ball: the ball lies along sCone n
+    const gp_Vec away = gp_Vec(axis) * (-sCone * sign * length);
+    BRepPrimAPI_MakePrism prism(onFace, away);
+    if (!prism.IsDone()) {
+        refuse("a chamfer's clip on its free-form face could not be made");
+    }
+    return prism.Shape();
+}
+
 /** The tool of a chamfer by equal distances along a closed edge between a cylinder and a cone it
  * is not coaxial with (a hole through a drafted wall; ops#942, notes/chamfer-varying-angle-942.md
  * section 4 point 12): one ball of radius d = w tan(a / 2) rolled round the edge, as ellipseTool's,
@@ -10088,8 +10811,94 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     const bool concave = !data.convex;
     // The ball lies on the air's side of both faces at a concave edge, the material's at a convex
     const double side = concave ? 1.0 : -1.0;
-    // The cone's own normal at a point: away from its axis, across its surface
-    auto coneNormal = [&](const gp_Pnt& p) {
+    if (data.cylinderSurface && concave) {
+        // A fused tool (a boss's foot) on a free-form face: not measured (design 2 a)
+        refuse("a concave edge between a cylinder and a free-form face");
+    }
+    // ops#1216: a free-form face instead of the cone (data.cylinderSurface), read by projection:
+    // the foot of a point is found by Newton from the foot of the point before (skeptic 7324595966
+    // check 2: tracked from the edge's vertex, never the nearest of several), so each caller keeps
+    // its own Foot; the cone ignores it
+    const bool freeForm = data.cylinderSurface;
+    struct Foot
+    {
+        double u = 0.0;
+        double v = 0.0;
+    };
+    Handle(Geom_Surface) surface;
+    double uFirst = 0.0;
+    double uLast = 0.0;
+    double vFirst = 0.0;
+    double vLast = 0.0;
+    Foot vertexFoot;
+    if (freeForm) {
+        surface = BRep_Tool::Surface(coneFace);
+        if (surface.IsNull()) {
+            refuse("a face without a surface");
+        }
+        surface->Bounds(uFirst, uLast, vFirst, vLast);
+        GeomAPI_ProjectPointOnSurf projection(vertex, surface);
+        if (projection.NbPoints() == 0
+            || projection.LowerDistance()
+                > std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(data.edge))) {
+            refuse("an edge's vertex off its free-form face");
+        }
+        projection.LowerDistanceParameters(vertexFoot.u, vertexFoot.v);
+    }
+    const double scale = std::max(1.0, radius);
+    // The foot of p on the free-form surface (its own parameters, periodic ones unwrapped), and
+    // the surface's own normal there
+    auto footOn = [&](const gp_Pnt& p, Foot& foot, gp_Dir& normal) {
+        gp_Pnt s;
+        gp_Vec su;
+        gp_Vec sv;
+        for (int k = 0;; ++k) {
+            gp_Vec suu;
+            gp_Vec svv;
+            gp_Vec suv;
+            surface->D2(foot.u, foot.v, s, su, sv, suu, svv, suv);
+            const gp_Vec r(p, s);
+            const double f1 = r.Dot(su);
+            const double f2 = r.Dot(sv);
+            const double a = su.Dot(su) + r.Dot(suu);
+            const double b = su.Dot(sv) + r.Dot(suv);
+            const double c = sv.Dot(sv) + r.Dot(svv);
+            const double det = a * c - b * b;
+            // Not a minimum of the distance there: a second stretch of the face, or past its reach
+            if (a <= 0 || det <= 1e-24 * scale * scale) {
+                refuse("a chamfer's ball has no foot on its free-form face");
+            }
+            const double du = (c * f1 - b * f2) / det;
+            const double dv = (a * f2 - b * f1) / det;
+            foot.u -= du;
+            foot.v -= dv;
+            if ((!surface->IsUPeriodic() && (foot.u < uFirst || foot.u > uLast))
+                || (!surface->IsVPeriodic() && (foot.v < vFirst || foot.v > vLast))) {
+                refuse("a chamfer's ball runs past its free-form face's surface");
+            }
+            if (std::abs(du) * su.Magnitude() + std::abs(dv) * sv.Magnitude() < 1e-13 * scale) {
+                break;
+            }
+            if (k == 60) {
+                refuse("a chamfer's ball has no foot on its free-form face");
+            }
+        }
+        surface->D1(foot.u, foot.v, s, su, sv);
+        const gp_Vec n = su.Crossed(sv);
+        if (n.Magnitude() < linearTolerance) {
+            refuse("degenerate face normal");
+        }
+        normal = gp_Dir(n);
+        return s;
+    };
+    // The cone's own normal at a point: away from its axis, across its surface; a free-form
+    // face's own normal at the point's foot
+    auto coneNormal = [&](const gp_Pnt& p, Foot& foot) {
+        if (freeForm) {
+            gp_Dir normal;
+            footOn(p, foot, normal);
+            return normal;
+        }
         gp_Vec v(coneOrigin, p);
         gp_Vec radial = v - gp_Vec(coneAxis) * v.Dot(gp_Vec(coneAxis));
         if (radial.Magnitude() < linearTolerance) {
@@ -10098,39 +10907,66 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         radial.Normalize();
         return gp_Dir(radial * std::cos(semi) - gp_Vec(coneAxis) * std::sin(semi));
     };
-    // The signed distance from the cone, along its own normal
-    auto offCone = [&](const gp_Pnt& p) {
+    // The signed distance from the cone, along its own normal (a free-form face: from its foot)
+    auto offCone = [&](const gp_Pnt& p, Foot& foot) {
+        if (freeForm) {
+            gp_Dir normal;
+            const gp_Pnt s = footOn(p, foot, normal);
+            return gp_Vec(s, p).Dot(gp_Vec(normal));
+        }
         gp_Vec v(coneOrigin, p);
         const double h = v.Dot(gp_Vec(coneAxis));
         const double away = (v - gp_Vec(coneAxis) * h).Magnitude();
         return (away - (cone.RefRadius() + h * std::tan(semi))) * std::cos(semi);
     };
     // s = +1 where the ball lies outside the cylinder, and where it lies on the cone's normal's side
+    const double gap = std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(data.edge));
     const double sCylinder
         = gp_Vec(outwardNormal(wallFace, vertex)).Dot(gp_Vec(x0)) * side > 0 ? 1.0 : -1.0;
-    const double sCone
-        = gp_Vec(outwardNormal(coneFace, vertex)).Dot(gp_Vec(coneNormal(vertex))) * side > 0 ? 1.0
-                                                                                             : -1.0;
-    const double angle = referenceAngle(ctx, data);
+    Foot seed = vertexFoot;
+    const double sCone = gp_Vec(outwardNormalAny(coneFace, vertex, gap))
+                                     .Dot(gp_Vec(coneNormal(vertex, seed)))
+                                 * side
+                             > 0
+        ? 1.0
+        : -1.0;
+    gp_Pnt referenceAt = vertex;
+    const double angle = referenceAngle(ctx, data, &referenceAt);
     if (angle <= 1e-3 || angle >= pi - 1e-3) {
         refuse("a chamfer's reference angle near 0 or 180 deg");
     }
+    // ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 13, RB235, VA-H): Onshape's chamfer is two
+    // constant offsets, dWall from the cylinder and dFace from the other face, set so that both
+    // legs are w at the reference station (a leg: from the edge's point E to where its contact
+    // curve crosses E's normal plane). The plane and cone kinds keep one ball of d = w tan(a / 2),
+    // which that rule gives where both faces are flat across the edge in a plane of symmetry; the
+    // free-form kind solves the two offsets from it below
     const double d = width * std::tan(angle / 2);
-    const double ballRadius = radius + sCylinder * d;
+    double dWall = d;
+    double dFace = d;
+    double ballRadius = radius + sCylinder * dWall;
     if (ballRadius <= linearTolerance) {
         refuse("a chamfer's ball as large as the cylinder it rolls in");
     }
     // The point on the ruling at angle phi and radius r whose distance from the cone is target,
     // by Newton along the ruling from height z
-    auto onRuling = [&](double phi, double r, double target, double z) {
+    auto onRuling = [&](double phi, double r, double target, double z, Foot& surfaceFoot) {
         const gp_XYZ foot = origin.XYZ() + (x0.XYZ() * std::cos(phi) + y0.XYZ() * std::sin(phi)) * r;
         auto at = [&](double h) {
             return gp_Pnt(foot + axis.XYZ() * h);
         };
         const double step = 1e-6 * std::max(1.0, radius);
         for (int k = 0; k < 60; ++k) {
-            const double f = offCone(at(z)) - target;
-            const double slope = (offCone(at(z + step)) - offCone(at(z - step))) / (2 * step);
+            const double f = offCone(at(z), surfaceFoot) - target;
+            double slope = 0.0;
+            if (freeForm) {
+                // The distance's gradient is the normal at the foot (skeptic check 2: no
+                // difference quotient of a projection)
+                slope = gp_Vec(coneNormal(at(z), surfaceFoot)).Dot(gp_Vec(axis));
+            }
+            else {
+                slope = (offCone(at(z + step), surfaceFoot) - offCone(at(z - step), surfaceFoot)) / (2 * step);
+            }
             if (std::abs(slope) < 1e-6) {
                 refuse("a chamfer's ball meets its cone along the cylinder's ruling");
             }
@@ -10140,7 +10976,8 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                 return z;
             }
         }
-        refuse("a chamfer's ball centre on a cone could not be found");
+        refuse(freeForm ? "a chamfer's ball centre on its free-form face could not be found"
+                        : "a chamfer's ball centre on a cone could not be found");
         return z;
     };
     const int count = 128;
@@ -10151,14 +10988,15 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     std::vector<gp_Pnt> conePoints;
     double edgeHeight = gp_Vec(origin, vertex).Dot(gp_Vec(axis));
     double centreHeight = edgeHeight;
-    auto station = [&](double phi, double& zEdge, double& zCentre, gp_Pnt& e, gp_Pnt& w,
-                       gp_Pnt& l, gp_Pnt& c) {
+    auto station = [&](double phi, double& zEdge, double& zCentre, Foot& edgeFoot,
+                       Foot& centreFoot, gp_Pnt& e, gp_Pnt& w, gp_Pnt& l, gp_Pnt& c) {
         const double previousEdge = zEdge;
         const double previousCentre = zCentre;
-        zEdge = onRuling(phi, radius, 0.0, zEdge);
-        zCentre = onRuling(phi, ballRadius, sCone * d, zCentre);
+        zEdge = onRuling(phi, radius, 0.0, zEdge, edgeFoot);
+        zCentre = onRuling(phi, ballRadius, sCone * dFace, zCentre, centreFoot);
         // A jump means a branch of the other crossing of the cone, or the centre curve not closing
-        const double jump = std::max(radius, 4 * d) * 2 * span + 2 * d;
+        const double reachOut = std::max(dWall, dFace);
+        const double jump = std::max(radius, 4 * reachOut) * 2 * span + 2 * reachOut;
         if (std::abs(zEdge - previousEdge) > jump || std::abs(zCentre - previousCentre) > jump) {
             refuse("a chamfer's ball centre curve does not close round its edge");
         }
@@ -10166,44 +11004,354 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         e = gp_Pnt(origin.XYZ() + around * radius + axis.XYZ() * zEdge);
         c = gp_Pnt(origin.XYZ() + around * ballRadius + axis.XYZ() * zCentre);
         w = gp_Pnt(origin.XYZ() + around * radius + axis.XYZ() * zCentre);
-        l = gp_Pnt(c.XYZ() - coneNormal(c).XYZ() * (sCone * d));
-        if (std::abs(offCone(l)) > 1e-7 * std::max(1.0, radius)
-            || coneNormal(l).Angle(coneNormal(c)) > 1e-7) {
-            refuse("a chamfer's ball offset past its cone's apex");
+        Foot lFoot = centreFoot;
+        const gp_Dir centreNormal = coneNormal(c, lFoot);
+        l = gp_Pnt(c.XYZ() - centreNormal.XYZ() * (sCone * dFace));
+        if (std::abs(offCone(l, lFoot)) > 1e-7 * std::max(1.0, radius)
+            || coneNormal(l, lFoot).Angle(centreNormal) > 1e-7) {
+            refuse(freeForm ? "a chamfer's ball has no single foot on its free-form face"
+                            : "a chamfer's ball offset past its cone's apex");
         }
     };
+    // ops#1216 PR 2 (section 13, skeptic 14): the free-form kind's two offsets, by Newton on the two
+    // legs at the reference station from d for both. The stations are tracked from the vertex the
+    // short way round to the reference, and each contact curve's crossing of E's normal plane is
+    // bracketed on both sides of it. A failed solve keeps d, so that the checks below give their
+    // own refusals first, and then refuses
+    bool legsUnsolved = false;
+    if (freeForm) {
+        gp_Vec toReference(origin, referenceAt);
+        const double phiReference
+            = std::atan2(toReference.Dot(gp_Vec(y0)), toReference.Dot(gp_Vec(x0)));  // (-pi, pi]
+        const double vertexHeight = gp_Vec(origin, vertex).Dot(gp_Vec(axis));
+        struct State
+        {
+            double zEdge;
+            double zCentre;
+            Foot edgeFoot;
+            Foot centreFoot;
+        };
+        // The state at phi, marched from `from` (at phiFrom) in steps of at most half a span
+        auto march = [&](State from, double phiFrom, double phi, gp_Pnt& e, gp_Pnt& w, gp_Pnt& l) {
+            const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(phi - phiFrom) / (span / 2))));
+            gp_Pnt c;
+            for (int k = 1; k <= steps; ++k) {
+                station(phiFrom + (phi - phiFrom) * k / steps, from.zEdge, from.zCentre, from.edgeFoot,
+                        from.centreFoot, e, w, l, c);
+            }
+            return from;
+        };
+        auto legs = [&](double trialWall, double trialFace, double& legWall, double& legFace) {
+            if (trialWall <= 0 || trialFace <= 0 || radius + sCylinder * trialWall <= linearTolerance) {
+                refuse("a chamfer whose legs are its width could not be found");
+            }
+            dWall = trialWall;
+            dFace = trialFace;
+            ballRadius = radius + sCylinder * dWall;
+            gp_Pnt e, w, l;
+            const State start {vertexHeight, vertexHeight, vertexFoot, vertexFoot};
+            const State atReference = march(start, 0.0, phiReference, e, w, l);
+            const gp_Pnt edgeAt = e;
+            // E's tangent from the edge's points a little either side
+            const double h = 1e-4;
+            gp_Pnt ep, em, ignore1, ignore2;
+            march(atReference, phiReference, phiReference + h, ep, ignore1, ignore2);
+            march(atReference, phiReference, phiReference - h, em, ignore1, ignore2);
+            const gp_Vec chord(em, ep);
+            if (chord.Magnitude() < linearTolerance * h) {
+                refuse("a chamfer whose legs are its width could not be found");
+            }
+            const gp_Dir tangent(chord);
+            // One contact (0: W, 1: L): its crossing of E's normal plane, bracketed outward from the
+            // reference on both sides at once, then by regula falsi (Illinois) inside the bracket
+            auto crossing = [&](int which) {
+                auto offPlane = [&](const State& from, double phiFrom, double phi, gp_Pnt& at) {
+                    gp_Pnt ee, ww, ll;
+                    march(from, phiFrom, phi, ee, ww, ll);
+                    at = which == 0 ? ww : ll;
+                    return gp_Vec(edgeAt, at).Dot(gp_Vec(tangent));
+                };
+                gp_Pnt at;
+                const double g0 = offPlane(atReference, phiReference, phiReference, at);
+                if (std::abs(g0) < 1e-14 * scale) {
+                    return at.Distance(edgeAt);
+                }
+                const double step = span / 2;
+                State lower = atReference;
+                State upper = atReference;
+                double phiLower = phiReference;
+                double phiUpper = phiReference;
+                double gLower = g0;
+                double gUpper = g0;
+                State bracketFrom = atReference;
+                double a = phiReference;
+                double b = phiReference;
+                double ga = g0;
+                double gb = g0;
+                bool found = false;
+                for (int k = 0; k < static_cast<int>(pi / 2 / step) && !found; ++k) {
+                    gp_Pnt e2, w2, l2;
+                    const State nextUpper = march(upper, phiUpper, phiUpper + step, e2, w2, l2);
+                    const double gNextUpper = gp_Vec(edgeAt, which == 0 ? w2 : l2).Dot(gp_Vec(tangent));
+                    if (gNextUpper * gUpper <= 0) {
+                        bracketFrom = upper;
+                        a = phiUpper;
+                        ga = gUpper;
+                        b = phiUpper + step;
+                        gb = gNextUpper;
+                        found = true;
+                        break;
+                    }
+                    upper = nextUpper;
+                    phiUpper += step;
+                    gUpper = gNextUpper;
+                    const State nextLower = march(lower, phiLower, phiLower - step, e2, w2, l2);
+                    const double gNextLower = gp_Vec(edgeAt, which == 0 ? w2 : l2).Dot(gp_Vec(tangent));
+                    if (gNextLower * gLower <= 0) {
+                        bracketFrom = nextLower;
+                        a = phiLower - step;
+                        ga = gNextLower;
+                        b = phiLower;
+                        gb = gLower;
+                        found = true;
+                        break;
+                    }
+                    lower = nextLower;
+                    phiLower -= step;
+                    gLower = gNextLower;
+                }
+                if (!found) {
+                    refuse("a chamfer whose legs are its width could not be found");
+                }
+                const double phiFrom = a;
+                int side = 0;
+                for (int k = 0; k < 100; ++k) {
+                    const double m = (a * gb - b * ga) / (gb - ga);
+                    const double gm = offPlane(bracketFrom, phiFrom, m, at);
+                    if (std::abs(gm) < 1e-13 * scale || b - a < 1e-15) {
+                        return at.Distance(edgeAt);
+                    }
+                    if (gm * ga < 0) {
+                        b = m;
+                        gb = gm;
+                        if (side == -1) {
+                            ga /= 2;
+                        }
+                        side = -1;
+                    }
+                    else {
+                        a = m;
+                        ga = gm;
+                        if (side == 1) {
+                            gb /= 2;
+                        }
+                        side = 1;
+                    }
+                }
+                refuse("a chamfer whose legs are its width could not be found");
+                return 0.0;
+            };
+            legWall = crossing(0);
+            legFace = crossing(1);
+        };
+        try {
+            double x = d;
+            double y = d;
+            bool solved = false;
+            for (int k = 0; k < 40 && !solved; ++k) {
+                double lw = 0.0;
+                double lf = 0.0;
+                legs(x, y, lw, lf);
+                const double fx = lw - width;
+                const double fy = lf - width;
+                if (std::abs(fx) < 1e-12 * width && std::abs(fy) < 1e-12 * width) {
+                    solved = true;
+                    break;
+                }
+                const double hx = 1e-7 * x;
+                const double hy = 1e-7 * y;
+                double lwx = 0.0;
+                double lfx = 0.0;
+                double lwy = 0.0;
+                double lfy = 0.0;
+                legs(x + hx, y, lwx, lfx);
+                legs(x, y + hy, lwy, lfy);
+                const double j11 = (lwx - lw) / hx;
+                const double j12 = (lwy - lw) / hy;
+                const double j21 = (lfx - lf) / hx;
+                const double j22 = (lfy - lf) / hy;
+                const double det = j11 * j22 - j12 * j21;
+                if (!(std::abs(det) > 1e-12)) {
+                    break;
+                }
+                double sx = (fx * j22 - j12 * fy) / det;
+                double sy = (j11 * fy - j21 * fx) / det;
+                // A capped step: never more than half of either offset
+                const double cap = std::max(std::abs(sx) / (x / 2), std::abs(sy) / (y / 2));
+                if (cap > 1) {
+                    sx /= cap;
+                    sy /= cap;
+                }
+                x -= sx;
+                y -= sy;
+            }
+            // The final check, whether or not the iteration met its own tolerance
+            {
+                double lw = 0.0;
+                double lf = 0.0;
+                legs(x, y, lw, lf);
+                solved = std::abs(lw - width) <= 1e-9 * width && std::abs(lf - width) <= 1e-9 * width;
+            }
+            if (!solved) {
+                legsUnsolved = true;
+            }
+        }
+        catch (const Refusal& refusal) {
+            FC_LOG("chamfer of varying angle: legs not solved (" << refusal.reason << ")");
+            legsUnsolved = true;
+        }
+        if (legsUnsolved) {
+            dWall = d;
+            dFace = d;
+        }
+        FC_LOG("chamfer of varying angle: d " << d << ", dWall " << dWall << ", dFace " << dFace
+                                              << (legsUnsolved ? " (legs not solved)" : ""));
+        ballRadius = radius + sCylinder * dWall;
+        if (ballRadius <= linearTolerance) {
+            refuse("a chamfer's ball as large as the cylinder it rolls in");
+        }
+    }
     {
         // The first centre from the vertex's height, refined once round so that the start is
         // the one the stations end on
         double zEdge = edgeHeight;
         double zCentre = centreHeight;
+        Foot edgeFoot = vertexFoot;
+        Foot centreFoot = vertexFoot;
         gp_Pnt e, w, l, c;
-        station(0.0, zEdge, zCentre, e, w, l, c);
+        station(0.0, zEdge, zCentre, edgeFoot, centreFoot, e, w, l, c);
         edgeHeight = zEdge;
         centreHeight = zCentre;
+        vertexFoot = edgeFoot;
+        seed = centreFoot;
     }
     std::vector<gp_Pnt> centres;
+    std::vector<Foot> edgeFeet;
+    std::vector<Foot> centreFeet;
     {
         double zEdge = edgeHeight;
         double zCentre = centreHeight;
+        Foot edgeFoot = vertexFoot;
+        Foot centreFoot = seed;
         for (int i = 0; i <= count; ++i) {
             gp_Pnt e, w, l, c;
-            station(span * i, zEdge, zCentre, e, w, l, c);
+            station(span * i, zEdge, zCentre, edgeFoot, centreFoot, e, w, l, c);
             edgePoints.push_back(e);
             wallPoints.push_back(w);
             conePoints.push_back(l);
             centres.push_back(c);
+            edgeFeet.push_back(edgeFoot);
+            centreFeet.push_back(centreFoot);
         }
         if (edgePoints.back().Distance(edgePoints.front()) > 1e-7 * std::max(1.0, radius)
             || centres.back().Distance(centres.front()) > 1e-7 * std::max(1.0, radius)) {
             refuse("a chamfer's ball centre curve does not close round its edge");
         }
     }
-    // The edge itself is the stations' E: the analysis is the base's
+    if (freeForm) {
+        // ops#1216 (skeptic check 2): each contact L on the face as trimmed (a periodic parameter
+        // brought into the face's range first), the face bending toward the ball less than the
+        // ball, and no second stretch of the face within 2 dFace of the centre
+        double fu0 = 0.0;
+        double fu1 = 0.0;
+        double fv0 = 0.0;
+        double fv1 = 0.0;
+        BRepTools::UVBounds(coneFace, fu0, fu1, fv0, fv1);
+        const double tolerance = 1e-6 * scale;
+        for (int i = 0; i < count; ++i) {
+            const Foot& foot = centreFeet[i];
+            double u = foot.u;
+            double v = foot.v;
+            if (surface->IsUPeriodic()) {
+                u = ElCLib::InPeriod(u, fu0, fu0 + surface->UPeriod());
+            }
+            if (surface->IsVPeriodic()) {
+                v = ElCLib::InPeriod(v, fv0, fv0 + surface->VPeriod());
+            }
+            BRepClass_FaceClassifier classifier(coneFace, gp_Pnt2d(u, v), Precision::PConfusion());
+            if (classifier.State() != TopAbs_IN && classifier.State() != TopAbs_ON) {
+                refuse("a chamfer's contact runs off its free-form face (Onshape continues the "
+                       "ball onto the next face: not built here)");
+            }
+            gp_Pnt s;
+            gp_Vec su;
+            gp_Vec sv;
+            gp_Vec suu;
+            gp_Vec svv;
+            gp_Vec suv;
+            surface->D2(foot.u, foot.v, s, su, sv, suu, svv, suv);
+            const gp_Dir n(su.Crossed(sv));
+            const double e1 = su.Dot(su);
+            const double f1 = su.Dot(sv);
+            const double g1 = sv.Dot(sv);
+            const double l2 = suu.Dot(gp_Vec(n));
+            const double m2 = suv.Dot(gp_Vec(n));
+            const double n2 = svv.Dot(gp_Vec(n));
+            const double det = e1 * g1 - f1 * f1;
+            const double mean = (e1 * n2 + g1 * l2 - 2 * f1 * m2) / (2 * det);
+            const double gauss = (l2 * n2 - m2 * m2) / det;
+            const double root = std::sqrt(std::max(0.0, mean * mean - gauss));
+            // A normal curvature k > 0 bends the face toward +n; the ball lies on sCone n
+            const double toward = sCone > 0 ? mean + root : -(mean - root);
+            if (toward * dFace >= 1.0 - 1e-6) {
+                refuse("a chamfer's ball larger than its free-form face's curvature toward it");
+            }
+            GeomAPI_ProjectPointOnSurf projection(centres[i], surface);
+            for (int k = 1; k <= projection.NbPoints(); ++k) {
+                const double away = projection.Distance(k);
+                // Any point of the surface: closer than dFace cuts the ball
+                if (away < dFace - tolerance) {
+                    refuse("a chamfer's ball cuts its free-form face elsewhere");
+                }
+                if (away >= 2 * dFace || projection.Point(k).Distance(conePoints[i]) <= dFace) {
+                    continue;
+                }
+                // A second stretch is a second foot: the centre on the surface's normal there.
+                // The projection also returns extrema bounded by the surface's parameter range
+                // (a surface of revolution's seam, u = 0), which are no foot (ops#1216, the
+                // guard's dome)
+                double pu = 0.0;
+                double pv = 0.0;
+                projection.Parameters(k, pu, pv);
+                gp_Pnt q;
+                gp_Vec qu;
+                gp_Vec qv;
+                surface->D1(pu, pv, q, qu, qv);
+                const gp_Vec r(q, centres[i]);
+                double slip = 0.0;
+                if (qu.Magnitude() > linearTolerance) {
+                    slip = std::max(slip, std::abs(r.Dot(qu)) / qu.Magnitude());
+                }
+                if (qv.Magnitude() > linearTolerance) {
+                    slip = std::max(slip, std::abs(r.Dot(qv)) / qv.Magnitude());
+                }
+                if (slip <= 1e-4 * away + tolerance) {
+                    refuse("a chamfer's ball near a second stretch of its free-form face");
+                }
+            }
+        }
+    }
+    if (legsUnsolved) {
+        refuse("a chamfer whose legs are its width could not be found");
+    }
+    // The edge itself is the stations' E: the analysis is the base's (an intersection edge on a
+    // free-form face lies off it by up to its tolerance)
+    const double onEdge = std::max(1e-6 * std::max(1.0, radius),
+                                   freeForm ? 2 * BRep_Tool::Tolerance(data.edge) : 0.0);
     for (int i = 0; i < count; i += 8) {
         BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(edgePoints[i]).Vertex(),
                                             data.edge);
-        if (!distance.IsDone() || distance.Value() > 1e-6 * std::max(1.0, radius)) {
+        if (!distance.IsDone() || distance.Value() > onEdge) {
             refuse("an edge that is not its cylinder's section of its cone");
         }
     }
@@ -10246,8 +11394,11 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         const double phi = span * (i + 0.5);
         double zEdge = gp_Vec(origin, edgePoints[i]).Dot(gp_Vec(axis));
         double zCentre = gp_Vec(origin, centres[i]).Dot(gp_Vec(axis));
+        Foot edgeFoot = edgeFeet[i];
+        Foot centreFoot = centreFeet[i];
         gp_Pnt e, w, l, c;
-        station(phi, zEdge, zCentre, e, w, l, c);
+        station(phi, zEdge, zCentre, edgeFoot, centreFoot, e, w, l, c);
+        Foot railFoot = centreFoot;
         const gp_Pnt wr = wallRail->Value(phi);
         const gp_Pnt lr = coneRail->Value(phi);
         const double tolerance = 1e-6 * std::max(1.0, radius);
@@ -10257,10 +11408,17 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         const bool normalThrough = radial.Magnitude() > linearTolerance
             && gp_Vec(wr, c).Magnitude() > linearTolerance && lr.Distance(c) > linearTolerance
             && gp_Vec(wr, c).Angle(radial * sCylinder) < 1e-5
-            && gp_Vec(lr, c).Angle(gp_Vec(coneNormal(lr)) * sCone) < 1e-5;
-        if (onCylinder > tolerance || std::abs(offCone(lr)) > tolerance
-            || std::abs(wr.Distance(c) - d) > tolerance || std::abs(lr.Distance(c) - d) > tolerance
+            && gp_Vec(lr, c).Angle(gp_Vec(coneNormal(lr, railFoot)) * sCone) < 1e-5;
+        if (onCylinder > tolerance || std::abs(offCone(lr, railFoot)) > tolerance
+            || std::abs(wr.Distance(c) - dWall) > tolerance || std::abs(lr.Distance(c) - dFace) > tolerance
             || !normalThrough) {
+            FC_LOG("chamfer rail check at phi " << phi << ": on cylinder " << onCylinder << ", off face "
+                                                << offCone(lr, railFoot) << ", wall "
+                                                << wr.Distance(c) - dWall << ", face "
+                                                << lr.Distance(c) - dFace << ", normals "
+                                                << gp_Vec(wr, c).Angle(radial * sCylinder) << " / "
+                                                << gp_Vec(lr, c).Angle(gp_Vec(coneNormal(lr, railFoot)) * sCone)
+                                                << ", tolerance " << tolerance);
             refuse("a chamfer's rail along a cylinder and a cone is off its ball");
         }
     }
@@ -10287,6 +11445,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         vMults(2) = 2;
         Handle(Geom_BSplineSurface) surface
             = new Geom_BSplineSurface(net, uKnots, vKnots, uMults, vMults, from->Degree(), 1);
+        periodicForPieces(data, surface);
         BRepBuilderAPI_MakeFace face(surface, Precision::Confusion());
         if (!face.IsDone()) {
             refuse("a chamfer's ruled face could not be made");
@@ -10324,33 +11483,39 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     Bnd_Box box;
     BRepBndLib::Add(region, box);
     const double reach = std::sqrt(box.SquareExtent()) + 1.0;
-    const double size = 2 * (origin.Distance(vertex) + radius + 6 * d) + 1.0;
+    const double size = 2 * (origin.Distance(vertex) + radius + 6 * std::max(dWall, dFace)) + 1.0;
     const TopoDS_Shape cylinder
         = BRepPrimAPI_MakeCylinder(gp_Ax2(origin.Translated(-gp_Vec(axis) * size), axis, x0),
                                    radius,
                                    2 * size)
               .Shape();
-    gp_Vec fromAxis(coneOrigin, vertex);
-    const double vertexHeight = fromAxis.Dot(gp_Vec(coneAxis));
-    fromAxis -= gp_Vec(coneAxis) * vertexHeight;
-    if (fromAxis.Magnitude() < linearTolerance) {
-        refuse("a chamfer's edge on its cone's axis");
+    TopoDS_Shape frustum;
+    if (freeForm) {
+        frustum = freeFormBeyond(coneFace, axis, sCone, vertexFoot.u, vertexFoot.v, 2 * size,
+                                 {wallPast, conePast, behind});
     }
-    const double low = vertexHeight - reach;
-    const double high = vertexHeight + reach;
-    const double lowRadius = cone.RefRadius() + low * std::tan(semi);
-    const double highRadius = cone.RefRadius() + high * std::tan(semi);
-    if (lowRadius <= linearTolerance || highRadius <= linearTolerance) {
-        refuse("a chamfer's tool reaches past its cone's apex");
+    else {
+        gp_Vec fromAxis(coneOrigin, vertex);
+        const double vertexHeight = fromAxis.Dot(gp_Vec(coneAxis));
+        fromAxis -= gp_Vec(coneAxis) * vertexHeight;
+        if (fromAxis.Magnitude() < linearTolerance) {
+            refuse("a chamfer's edge on its cone's axis");
+        }
+        const double low = vertexHeight - reach;
+        const double high = vertexHeight + reach;
+        const double lowRadius = cone.RefRadius() + low * std::tan(semi);
+        const double highRadius = cone.RefRadius() + high * std::tan(semi);
+        if (lowRadius <= linearTolerance || highRadius <= linearTolerance) {
+            refuse("a chamfer's tool reaches past its cone's apex");
+        }
+        frustum = BRepPrimAPI_MakeCone(gp_Ax2(coneOrigin.Translated(gp_Vec(coneAxis) * low),
+                                              coneAxis,
+                                              gp_Dir(fromAxis.Reversed())),
+                                       lowRadius,
+                                       highRadius,
+                                       high - low)
+                      .Shape();
     }
-    const TopoDS_Shape frustum
-        = BRepPrimAPI_MakeCone(gp_Ax2(coneOrigin.Translated(gp_Vec(coneAxis) * low),
-                                      coneAxis,
-                                      gp_Dir(fromAxis.Reversed())),
-                               lowRadius,
-                               highRadius,
-                               high - low)
-              .Shape();
     auto cutBy = [](const TopoDS_Shape& shape, const TopoDS_Shape& by) {
         BRepAlgoAPI_Cut cut;
         TopTools_ListOfShape arguments;
@@ -10367,9 +11532,38 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         }
         return cut.Shape();
     };
-    // The cone's normal points away from its axis: the ball on its side lies outside the frustum
-    TopoDS_Shape tool = sCone > 0 ? cutBy(region, frustum) : commonOf(region, frustum);
-    tool = sCylinder > 0 ? cutBy(tool, cylinder) : commonOf(tool, cylinder);
+    // The cone's normal points away from its axis: the ball on its side lies outside the frustum.
+    // A free-form face's solid lies on the side away from the ball
+    auto byFace = [&](const TopoDS_Shape& shape) {
+        return freeForm || sCone > 0 ? cutBy(shape, frustum) : commonOf(shape, frustum);
+    };
+    auto byCylinder = [&](const TopoDS_Shape& shape) {
+        return sCylinder > 0 ? cutBy(shape, cylinder) : commonOf(shape, cylinder);
+    };
+    auto solids = [](const TopoDS_Shape& shape) {
+        int n = 0;
+        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+            ++n;
+        }
+        return n;
+    };
+    TopoDS_Shape tool = byCylinder(byFace(region));
+    if (freeForm && solids(tool) != 1) {
+        // ops#1216 PR 2: the cut by a free-form face's solid can return the region whole (measured:
+        // a rim's vertex as the reference station, w 0.5 on a B-spline plane tilted 15 deg; the
+        // region's common with that solid is empty to OCCT at fuzzy values 0 to 1e-6, and the piece
+        // beyond the face is left as a second solid). The other order is tried once; the check
+        // below still holds, and a refusal there keeps this one's
+        try {
+            const TopoDS_Shape other = byFace(byCylinder(region));
+            if (solids(other) == 1) {
+                FC_LOG("chamfer of varying angle: tool cut by the cylinder first");
+                tool = other;
+            }
+        }
+        catch (const Refusal&) {
+        }
+    }
     Tool result;
     for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
         if (!result.solid.IsNull()) {
@@ -10487,7 +11681,8 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
             i == 1,
             backEnd[i],
             nullptr,
-            onePlane
+            onePlane,
+            onePlane && span < pi
         );
         endTrim[i] = true;
     }
@@ -10497,6 +11692,8 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
     // dress-up's surface carried on to the end face is
     bool ring = false;
     bool twoPlanes = false;  // a ring cut by both end planes (oracle 888b, DU4)
+    // The face between the arc and the plane consumed (arcRunPast's -2, ops#1246)
+    const bool consumed = pastEnd[0] < -1.5 || pastEnd[1] < -1.5;
     if (endTrim[0] && endTrim[1]
         && (pastEnd[0] < 0.0 || pastEnd[1] < 0.0 || span + pastEnd[0] + pastEnd[1] > 2 * pi - 0.15)) {
         const TrimPlane& a = ends[0].trims.front();
@@ -10781,10 +11978,19 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
         }
         solid = TopExp_Explorer(solid, TopAbs_SOLID).Current();
         if (ring) {
-            // The tool is kept beside the arc, at its middle and near each end
+            // The tool is kept beside the arc, at its middle and near each end. On a consumed
+            // minor segment a point inward across the face lies beyond the plane near the ends
+            // (the segment is shallow there): the point is taken down the arc's side wall instead,
+            // just inside the arc's own circle, which the plane crosses only at the ends
+            gp_Vec inward = gp_Vec(section.inward[0]) + gp_Vec(section.inward[1]);
+            if (consumed) {
+                const bool firstDown
+                    = std::abs(section.inward[0].Dot(z)) > std::abs(section.inward[1].Dot(z));
+                inward = gp_Vec(section.inward[firstDown ? 0 : 1])
+                    + gp_Vec(section.inward[firstDown ? 1 : 0]) * 0.04;
+            }
             gp_Pnt inSection = section.corner.Translated(
-                (gp_Vec(section.inward[0]) + gp_Vec(section.inward[1]))
-                * (0.05 * std::min(section.length[0], section.length[1]))
+                inward * (0.05 * std::min(section.length[0], section.length[1]))
             );
             BRepClass3d_SolidClassifier kept(solid);
             for (double at : {0.01, 0.5, 0.99}) {
@@ -11632,11 +12838,15 @@ Tool tightTool(
     return tool;
 }
 
-bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane)
+bool inPlane(const TopoDS_Shape& shape, const TrimPlane& plane, bool withinVertexTolerance)
 {
     gp_Pln pln(plane.point, plane.normal);
     for (TopExp_Explorer it(shape, TopAbs_VERTEX); it.More(); it.Next()) {
-        if (pln.Distance(BRep_Tool::Pnt(TopoDS::Vertex(it.Current()))) > linearTolerance) {
+        const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+        const double within = withinVertexTolerance
+            ? std::max(linearTolerance, BRep_Tool::Tolerance(vertex))
+            : linearTolerance;
+        if (pln.Distance(BRep_Tool::Pnt(vertex)) > within) {
             return false;
         }
     }
@@ -16308,6 +17518,294 @@ bool moveWallsOntoCopy(
     return true;
 }
 
+/** A rim's tool piece with each of its faces on a periodic B-spline surface (the ruled surfaces,
+ * periodicForPieces) put on its own segment of that surface, over the face's u range: the same
+ * points and parameters, so the face's pcurves stand. The pieces' chamfer faces then lie on
+ * surfaces of their own, as Onshape's one face per piece (RB226), which the feature's refine does
+ * not merge (two faces on one B-spline surface it merges, FaceTypedBSpline::isEqual)
+ */
+TopoDS_Shape ownSegments(const TopoDS_Shape& solid, Handle(BRepTools_History) & history)
+{
+    BRepTools_ReShape reshape;
+    history = new BRepTools_History;
+    BRep_Builder builder;
+    bool any = false;
+    for (TopExp_Explorer it(solid, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face face = TopoDS::Face(it.Current().Oriented(TopAbs_FORWARD));
+        TopLoc_Location location;
+        const Handle(Geom_BSplineSurface) surface
+            = Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(face, location));
+        if (surface.IsNull() || !surface->IsUPeriodic()) {
+            continue;
+        }
+        if (!location.IsIdentity() || !face.Location().IsIdentity()) {
+            refuse("a rim's tool piece has a located face");
+        }
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        double s0, s1, t0, t1;
+        surface->Bounds(s0, s1, t0, t1);
+        if (u1 - u0 <= angularTolerance || u1 - u0 >= surface->UPeriod() - angularTolerance) {
+            refuse("a rim's tool piece's face does not span part of the rim");
+        }
+        Handle(Geom_BSplineSurface) own = Handle(Geom_BSplineSurface)::DownCast(surface->Copy());
+        own->Segment(u0, u1, t0, t1);
+        double w0, w1;
+        own->Bounds(w0, w1, t0, t1);
+        if (own->IsUPeriodic() || std::abs(w0 - u0) > Precision::PConfusion()
+            || std::abs(w1 - u1) > Precision::PConfusion()) {
+            refuse("a rim's tool piece's face could not be put on its own surface");
+        }
+        TopoDS_Face replacement;
+        builder.MakeFace(replacement, own, BRep_Tool::Tolerance(face));
+        for (TopoDS_Iterator wires(face); wires.More(); wires.Next()) {
+            const TopoDS_Shape& wire = wires.Value();
+            for (TopExp_Explorer edges(wire, TopAbs_EDGE); edges.More(); edges.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(edges.Current());
+                if (BRep_Tool::IsClosed(edge, face)) {
+                    refuse("a rim's tool piece's face holds a seam");
+                }
+                double first, last;
+                const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+                if (pcurve.IsNull()) {
+                    refuse("a rim's tool piece's edge has no curve on its face");
+                }
+                builder.UpdateEdge(edge, pcurve, own, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+                builder.Range(edge, own, TopLoc_Location(), first, last);
+            }
+            builder.Add(replacement, wire);
+        }
+        reshape.Replace(face, replacement);
+        history->AddModified(face, replacement);
+        any = true;
+    }
+    if (!any) {
+        return solid;
+    }
+    TopoDS_Shape result = reshape.Apply(solid);
+    if (countSolids(result) != 1 || !BRepCheck_Analyzer(result).IsValid()) {
+        refuse("a rim's tool piece is not valid with its faces on their own surfaces");
+    }
+    if (result.ShapeType() != TopAbs_SOLID) {
+        result = TopExp_Explorer(result, TopAbs_SOLID).Current();
+    }
+    return result;
+}
+
+/** A tool built round a rim in pieces (EdgeData::pieces) divided into one tool per piece, each named
+ * from its piece (notes/chamfer-rim-freeform-1216.md 10; RB226: one ball, one face per piece): split
+ * once by the half-planes from the cylinder's axis through the joints. The rim's azimuth about the
+ * axis must rise strictly along it, so that each half-plane crosses it once. The whole tool's closed
+ * form is checked first, as admit() does, and the pieces' measured volumes must add up to it
+ */
+std::vector<Tool> splitRim(const EdgeData& data, const Tool& whole)
+{
+    const double measured = volumeOf(whole.solid);
+    const double allowance = raisedTolerance(whole.solid, {}) * squareSize(whole.solid);
+    if (!whole.measured
+        && std::abs(measured - whole.volume) > whole.relTolerance * whole.volume + allowance) {
+        refuse("a tool's volume " + describe(measured) + " differs from its closed form "
+               + describe(whole.volume));
+    }
+    const gp_Dir axis = data.cylinderAxis.Direction();
+    const gp_Pnt origin = data.cylinderAxis.Location();
+    gp_Vec toStart(origin, data.start);
+    toStart -= gp_Vec(axis) * toStart.Dot(gp_Vec(axis));
+    if (toStart.Magnitude() < linearTolerance) {
+        refuse("a rim's vertex on its cylinder's axis");
+    }
+    const gp_Dir x0(toStart);
+    const gp_Dir y0 = axis.Crossed(x0);
+    auto azimuth = [&](const gp_Pnt& p) {
+        const gp_Vec v(origin, p);
+        return std::atan2(v.Dot(gp_Vec(y0)), v.Dot(gp_Vec(x0)));
+    };
+    // The walk round the merged edge from its vertex (the lead's middle): its azimuth, signed by
+    // the direction it turns, rises strictly from 0 to one turn
+    BRepAdaptor_Curve curve(data.edge);
+    const int samples = 720;
+    const double span = data.last - data.first;
+    const double sense = azimuth(curve.Value(data.first + span / samples)) >= 0 ? 1.0 : -1.0;
+    auto position = [&](const gp_Pnt& p) {
+        double at = std::fmod(sense * azimuth(p) + 2 * pi, 2 * pi);
+        return at < 0 ? at + 2 * pi : at;
+    };
+    double previous = 0.0;
+    for (int k = 1; k < samples; ++k) {
+        const double at = position(curve.Value(data.first + span * k / samples));
+        if (at <= previous) {
+            refuse("a rim in pieces that does not turn steadily about its cylinder's axis");
+        }
+        previous = at;
+    }
+    // The joints by position: the lead's last vertex first, its first vertex last
+    struct Joint
+    {
+        double position;
+        double angle;
+    };
+    std::vector<Joint> joints;
+    TopTools_IndexedMapOfShape vertices;
+    for (const auto& piece : data.pieces) {
+        TopExp::MapShapes(piece, TopAbs_VERTEX, vertices);
+    }
+    if (vertices.Extent() != static_cast<int>(data.pieces.size())) {
+        refuse("a rim's pieces and joints do not match");
+    }
+    for (int i = 1; i <= vertices.Extent(); ++i) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
+        joints.push_back({position(p), azimuth(p)});
+    }
+    std::sort(joints.begin(), joints.end(), [](const Joint& a, const Joint& b) {
+        return a.position < b.position;
+    });
+    for (std::size_t k = 0; k < joints.size(); ++k) {
+        const double before = k == 0 ? 0.0 : joints[k - 1].position;
+        if (joints[k].position - before <= angularTolerance) {
+            refuse("a rim's joints too close in azimuth");
+        }
+    }
+    if (2 * pi - joints.back().position <= angularTolerance) {
+        refuse("a rim's joints too close in azimuth");
+    }
+    // The half-planes, over the tool's reach
+    Bnd_Box box;
+    BRepBndLib::Add(whole.solid, box);
+    double xmin, ymin, zmin, xmax, ymax, zmax;
+    box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+    double low = 1e300;
+    double high = -1e300;
+    double reach = 0.0;
+    for (int c = 0; c < 8; ++c) {
+        const gp_Pnt corner(c & 1 ? xmax : xmin, c & 2 ? ymax : ymin, c & 4 ? zmax : zmin);
+        gp_Vec v(origin, corner);
+        const double h = v.Dot(gp_Vec(axis));
+        low = std::min(low, h);
+        high = std::max(high, h);
+        reach = std::max(reach, (v - gp_Vec(axis) * h).Magnitude());
+    }
+    const double margin = 1.0 + 0.1 * (high - low + reach);
+    low -= margin;
+    high += margin;
+    reach += margin;
+    TopTools_ListOfShape halves;
+    for (const auto& joint : joints) {
+        const gp_Vec out = (gp_Vec(x0) * std::cos(joint.angle) + gp_Vec(y0) * std::sin(joint.angle)) * reach;
+        const gp_Pnt a = origin.Translated(gp_Vec(axis) * low);
+        const gp_Pnt b = origin.Translated(gp_Vec(axis) * high);
+        BRepBuilderAPI_MakePolygon polygon(a, a.Translated(out), b.Translated(out), b, Standard_True);
+        if (!polygon.IsDone()) {
+            refuse("a rim's joint plane could not be made");
+        }
+        BRepBuilderAPI_MakeFace face(polygon.Wire(), Standard_True);
+        if (!face.IsDone()) {
+            refuse("a rim's joint plane could not be made");
+        }
+        halves.Append(face.Face());
+    }
+    TopTools_ListOfShape arguments;
+    arguments.Append(whole.solid);
+    BRepAlgoAPI_Splitter splitter;
+    splitter.SetArguments(arguments);
+    splitter.SetTools(halves);
+    splitter.SetRunParallel(Standard_False);
+    splitter.SetNonDestructive(Standard_True);
+    splitter.Build();
+    if (!splitter.IsDone() || splitter.HasErrors()) {
+        refuse("splitting a rim's tool at its joints failed");
+    }
+    // Each solid to the piece whose sector holds its centroid: the lead's from the last joint on
+    // past the vertex to the first, piece k's (k >= 1) from joint k - 1 to joint k
+    std::vector<TopoDS_Shape> solids(data.pieces.size());
+    double sum = 0.0;
+    for (TopExp_Explorer it(splitter.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(it.Current(), props);
+        gp_Vec v(origin, props.CentreOfMass());
+        v -= gp_Vec(axis) * v.Dot(gp_Vec(axis));
+        if (v.Magnitude() < linearTolerance) {
+            refuse("a rim's tool piece centred on its axis");
+        }
+        const double at = position(props.CentreOfMass());
+        std::size_t k = 0;
+        for (std::size_t j = 0; j + 1 < joints.size(); ++j) {
+            if (at >= joints[j].position && at < joints[j + 1].position) {
+                k = j + 1;
+            }
+        }
+        if (!solids[k].IsNull()) {
+            refuse("a rim's tool split into pieces that do not match its edges");
+        }
+        solids[k] = it.Current();
+        // Measured as the whole tool is (volumeOf): the default integration misses by 2e-4 of a
+        // piece with B-spline faces (a boss's foot in two arcs at the widest angle)
+        sum += volumeOf(it.Current());
+    }
+    if (std::any_of(solids.begin(), solids.end(), [](const TopoDS_Shape& s) { return s.IsNull(); })) {
+        refuse("a rim's tool split into pieces that do not match its edges");
+    }
+    if (std::abs(sum - measured) > whole.relTolerance * measured + allowance) {
+        refuse("a rim's tool pieces' volumes " + describe(sum) + " differ from the tool's "
+               + describe(measured));
+    }
+    // Each piece unified: the lead's faces split by the tool's seam (its ruled surfaces periodic,
+    // periodicForPieces; the cylinder's and plane's are) become one face each. The tool's faces it
+    // keeps track of follow the split and the unification into each piece
+    std::vector<Tool> pieces;
+    for (std::size_t k = 0; k < data.pieces.size(); ++k) {
+        ShapeUpgrade_UnifySameDomain unify(solids[k], true, true, false);
+        unify.Build();
+        TopoDS_Shape solid;
+        for (TopExp_Explorer it(unify.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+            if (!solid.IsNull()) {
+                refuse("a rim's tool piece unified into more than one solid");
+            }
+            solid = it.Current();
+        }
+        if (solid.IsNull() || !BRepCheck_Analyzer(solid).IsValid()) {
+            refuse("a rim's tool piece could not be unified");
+        }
+        const Stage split(splitter.History(), solids[k]);
+        const Stage unified(unify.History(), solid);
+        Handle(BRepTools_History) segmentation;
+        solid = ownSegments(solid, segmentation);
+        const Stage segmented(segmentation, solid);
+        const double before = volumeOf(solids[k]);
+        const double after = volumeOf(solid);
+        if (std::abs(after - before) > whole.relTolerance * before + allowance) {
+            refuse("a rim's tool piece changed its volume when unified");
+        }
+        auto remap = [&](std::vector<TopoDS_Shape>& shapes) {
+            std::vector<TopoDS_Shape> images;
+            TopTools_MapOfShape seen;
+            for (const auto& shape : shapes) {
+                for (const auto& image : split.images(shape)) {
+                    for (const auto& one : unified.images(image)) {
+                        for (const auto& last : segmented.images(one)) {
+                            if (seen.Add(last)) {
+                                images.push_back(last);
+                            }
+                        }
+                    }
+                }
+            }
+            shapes = std::move(images);
+        };
+        Tool piece = whole;
+        piece.solid = solid;
+        piece.volume = after;
+        piece.source = data.pieces[k];
+        remap(piece.contactFaces);
+        remap(piece.capFaces);
+        remap(piece.unionEndFaces);
+        for (auto& strip : piece.strips) {
+            remap(strip.contacts);
+        }
+        pieces.push_back(std::move(piece));
+    }
+    return pieces;
+}
+
 TopoDS_Shape constructShape(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -16375,8 +17873,22 @@ TopoDS_Shape constructShape(
             refuse(tangentChainRefusal);
         }
     }
+    // ops#1216 PR 3: a rim in pieces is one EdgeData, at its lead's place
+    const auto rims = rimsOf(ctx);
+    TopTools_MapOfShape inRim;
     for (int i = 1; i <= ctx.selected.Extent(); ++i) {
-        data.push_back(analyse(ctx, TopoDS::Edge(ctx.selected(i))));
+        const TopoDS_Edge& edge = TopoDS::Edge(ctx.selected(i));
+        if (inRim.Contains(edge)) {
+            continue;
+        }
+        if (const auto* rim = rimHolding(rims, edge)) {
+            for (const auto& piece : *rim) {
+                inRim.Add(piece);
+            }
+            data.push_back(analyseRim(ctx, *rim));
+            continue;
+        }
+        data.push_back(analyse(ctx, edge));
     }
     // The mitre corners' scope (Request::mitreOnly): before any Boolean, every selected edge ends
     // at two mitre corners (closed loops of them), else OCCT's result stands
@@ -16590,12 +18102,17 @@ TopoDS_Shape constructShape(
             }
             continue;
         }
-        if (edgeData.ellipse) {
-            edgeTools.push_back(ellipseTool(ctx, edgeData));
-            continue;
-        }
-        if (edgeData.cylinderCone) {
-            edgeTools.push_back(cylinderConeTool(ctx, edgeData));
+        if (edgeData.ellipse || edgeData.cylinderCone || edgeData.cylinderSurface) {
+            Tool tool = edgeData.ellipse ? ellipseTool(ctx, edgeData) : cylinderConeTool(ctx, edgeData);
+            if (edgeData.pieces.empty()) {
+                edgeTools.push_back(std::move(tool));
+            }
+            else {
+                // ops#1216 PR 3: one tool per piece of a rim
+                for (auto& piece : splitRim(edgeData, tool)) {
+                    edgeTools.push_back(std::move(piece));
+                }
+            }
             continue;
         }
         // ops#1045 B: before tightArc and circleTool, which read a circle (skeptic sk1045b 2)
@@ -17645,7 +19162,7 @@ TopoDS_Shape constructShape(
             return &t == at.tool;
         });
         const auto edge = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
-            return tool != tools.end() && d.edge.IsSame(tool->source);
+            return tool != tools.end() && d.holds(tool->source);
         });
         if (tool == tools.end() || edge == data.end()) {
             refuse("a corner piece's strip runs off its face into a wall");
@@ -17697,7 +19214,7 @@ TopoDS_Shape constructShape(
             return &t == at.tool;
         });
         const auto edge = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
-            return tool != tools.end() && d.edge.IsSame(tool->source);
+            return tool != tools.end() && d.holds(tool->source);
         });
         if (tool == tools.end() || edge == data.end()) {
             refuse("a corner piece's strip runs off its face into a wall");
@@ -17851,7 +19368,7 @@ TopoDS_Shape constructShape(
             continue;
         }
         const auto edge = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
-            return d.edge.IsSame(first.tool->source);
+            return d.holds(first.tool->source);
         });
         if (edge == data.end()) {
             refuse("a corner piece's strip runs off its face into a wall");
@@ -18491,8 +20008,11 @@ TopoDS_Shape constructShape(
             if (baseImages.Contains(face)) {
                 continue;
             }
+            // A vertex may lie off the plane within its own tolerance only at a pinch-folded end's
+            // cap: a merged corner's (ops#1239, a fuse's corner spot merged, E1), cut on the end
+            // face's own plane (review pr1239pf-r1 T-3: no other cap)
             for (const auto& cap : caps) {
-                if (inPlane(face, cap)) {
+                if (inPlane(face, cap, cap.offPlaneVertex)) {
                     TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
                     break;
                 }
@@ -19262,13 +20782,15 @@ struct NoOverhang
 /// builds none
 constexpr std::array<double, 2> overhangFuzzies {1e-5, 1e-4};
 
-/// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none)
+/// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none). \a copyRound: the
+/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245)
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
-    double fuzzy
+    double fuzzy,
+    bool copyRound = false
 )
 {
     if (request.kind != Kind::Fillet || request.size1 <= 0
@@ -19560,12 +21082,22 @@ TopoDS_Shape constructUnderOverhangWith(
                 }
             }
         }
-        // What the round removes from the piece: the tool
+        // What the round removes from the piece: the tool. OCCT's round shares the piece's faces
+        // and edges it kept; where one of those is degenerated (a scoop's pole inside the piece),
+        // the cut can fail in OCCT's intersection on a projection onto it, by numerical chance
+        // (ops#1245: on macOS). The last tries cut by a copy that shares nothing with the piece
+        BRepBuilderAPI_Copy roundCopy;
+        if (copyRound) {
+            roundCopy.Perform(rounded, Standard_False);
+        }
+        const auto asCut = [&](const TopoDS_Shape& ofRound) {
+            return copyRound ? roundCopy.ModifiedShape(ofRound) : ofRound;
+        };
         BRepAlgoAPI_Cut removal;
         group.tool = boolean(
             removal,
             solid,
-            rounded,
+            copyRound ? roundCopy.Shape() : rounded,
             "finding what a round under an overhang removes failed"
         );
         const Stage removed(removal.History(), group.tool);
@@ -19608,7 +21140,7 @@ TopoDS_Shape constructUnderOverhangWith(
                         now = corrected.second;
                     }
                 }
-                for (const auto& face : removed.images(now)) {
+                for (const auto& face : removed.images(asCut(now))) {
                     group.blends.emplace_back(pair.first, face);
                 }
             }
@@ -19752,24 +21284,38 @@ TopoDS_Shape constructUnderOverhang(
         if (!fuzzyBuilt) {
             throw;
         }
-        for (const double fuzzy : overhangFuzzies) {
-            try {
-                // Each try on a mapper of its own, so that nothing a refused try mapped is kept
-                ShapeMapper attempt;
-                TopoDS_Shape shape
-                    = constructUnderOverhangWith(baseShape, edges, request, attempt, fuzzy);
-                mapper = std::move(attempt);
-                *fuzzyBuilt = true;
-                FC_LOG("under an overhang: built with a fuzzy value of " << fuzzy
-                                                                         << " after: " << refusal.reason);
-                return shape;
-            }
-            catch (const Refusal& again) {
-                FC_LOG("under an overhang: with a fuzzy value of " << fuzzy << " too: " << again.reason);
-            }
-            catch (const Standard_Failure& e) {
-                FC_LOG("under an overhang: with a fuzzy value of " << fuzzy
-                                                                  << " too: OCCT: " << e.GetMessageString());
+        // ops#1245: then the same values with the round copied before the cut (last, so that a
+        // result built today by one of the first tries stays as it is)
+        for (const bool copyRound : {false, true}) {
+            for (const double fuzzy : overhangFuzzies) {
+                try {
+                    // Each try on a mapper of its own, so that nothing a refused try mapped is kept
+                    ShapeMapper attempt;
+                    TopoDS_Shape shape = constructUnderOverhangWith(
+                        baseShape,
+                        edges,
+                        request,
+                        attempt,
+                        fuzzy,
+                        copyRound
+                    );
+                    mapper = std::move(attempt);
+                    *fuzzyBuilt = true;
+                    FC_LOG("under an overhang: built with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "")
+                           << " after: " << refusal.reason);
+                    return shape;
+                }
+                catch (const Refusal& again) {
+                    FC_LOG("under an overhang: with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "") << " too: "
+                           << again.reason);
+                }
+                catch (const Standard_Failure& e) {
+                    FC_LOG("under an overhang: with a fuzzy value of "
+                           << fuzzy << (copyRound ? ", the round copied," : "")
+                           << " too: OCCT: " << e.GetMessageString());
+                }
             }
         }
         // The first try's reason stands
@@ -27912,45 +29458,167 @@ const ChamferWidth& chamferWidth()
     return currentWidth;
 }
 
-bool anglesVary(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges)
+namespace
 {
+/// Whether the face is one outwardNormal() measures in closed form
+bool closedFormNormal(const TopoDS_Face& face)
+{
+    const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, Standard_False).GetType();
+    return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone;
+}
+
+/// ballSideAngle(), on any surface (outwardNormalAny(): a point projected on a free-form face, at
+/// most gap from it)
+double ballSideAngleAny(const EdgeData& data, const gp_Pnt& point, double gap)
+{
+    const double cosine = outwardNormalAny(data.faces[0], point, gap)
+                              .Dot(outwardNormalAny(data.faces[1], point, gap));
+    return pi - std::acos(std::max(-1.0, std::min(1.0, cosine)));
+}
+}  // namespace
+
+bool anglesVary(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    AngleSpan* span
+)
+{
+    // FreeCAD-CH ops#1216 (notes/chamfer-rim-freeform-1216.md, the skeptic's PR 1): every edge on
+    // its own, a free-form face's normal by projection, and an edge that can't be measured counts
+    // as varying, so that no WidthAt but Narrowest angle builds the width on both faces all round
+    // where the angle may vary (before, a free-form face's refusal ended the loop as "constant")
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
     try {
-        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
         TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-        for (const auto& shape : edges) {
-            if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
-                || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
-                continue;
-            }
-            const auto& faces = edgeFaces.FindFromKey(shape);
-            if (faces.Extent() != 2) {
-                continue;
-            }
-            EdgeData data;
-            data.faces[0] = TopoDS::Face(faces.First());
-            data.faces[1] = TopoDS::Face(faces.Last());
+    }
+    catch (const Standard_Failure&) {
+        return true;
+    }
+    for (std::size_t index = 0; index < edges.size(); ++index) {
+        const TopoDS_Shape& shape = edges[index];
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
+            || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
+            continue;
+        }
+        const auto& faces = edgeFaces.FindFromKey(shape);
+        if (faces.Extent() != 2) {
+            continue;
+        }
+        EdgeData data;
+        data.faces[0] = TopoDS::Face(faces.First());
+        data.faces[1] = TopoDS::Face(faces.Last());
+        const bool closedForm = closedFormNormal(data.faces[0]) && closedFormNormal(data.faces[1]);
+        double lowest = 2 * pi;
+        double highest = -1.0;
+        std::string unmeasured;
+        bool failed = false;
+        try {
             BRepAdaptor_Curve curve(TopoDS::Edge(shape));
+            // An imported or sewn edge's curve may lie off a free-form face by its tolerance
+            // (review r1 T4): the projection allows ten times that, at least 1e-4
+            const double gap
+                = std::max(1000 * linearTolerance, 10 * BRep_Tool::Tolerance(TopoDS::Edge(shape)));
             const int stations = 9;
-            double lowest = 2 * pi;
-            double highest = -1.0;
             for (int k = 0; k < stations; ++k) {
                 // Inside the parameter range, off its ends
                 double u = curve.FirstParameter()
                     + (curve.LastParameter() - curve.FirstParameter()) * (k + 0.5) / stations;
-                double angle = ballSideAngle(data, curve.Value(u));
+                double angle = ballSideAngleAny(data, curve.Value(u), gap);
                 lowest = std::min(lowest, angle);
                 highest = std::max(highest, angle);
             }
-            if (highest - lowest > 1e-7) {
-                return true;
+        }
+        catch (const Standard_Failure& e) {
+            failed = true;
+            unmeasured = e.GetMessageString();
+        }
+        catch (const Base::Exception& e) {
+            failed = true;
+            unmeasured = e.what();
+        }
+        catch (const Refusal& refusal) {
+            failed = true;
+            unmeasured = refusal.reason;
+        }
+        if (failed) {
+            FC_LOG("chamfer: the faces' angle along picked edge "
+                   << index + 1 << " not measured (" << unmeasured << "): counted as varying");
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = false;
             }
+            return true;
+        }
+        // A projected normal carries the projection's noise: a constant angle on a free-form face
+        // (a coaxial hole in a revolved dome, an extruded spline wall) measures within it
+        const double threshold = closedForm ? 1e-7 : freeFormAngleNoise;
+        if (!closedForm) {
+            FC_LOG("chamfer: the faces' angle along picked edge " << index + 1
+                                                                 << " on a free-form face spans "
+                                                                 << highest - lowest << " rad");
+        }
+        if (highest - lowest > threshold) {
+            if (span) {
+                span->edge = static_cast<int>(index);
+                span->measured = true;
+                span->lowest = lowest;
+                span->highest = highest;
+            }
+            return true;
         }
     }
+    return false;
+}
+
+bool freeFormRimVaries(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& edges)
+{
+    // FreeCAD-CH ops#1216, c879's ruling (P2, never a silent fallback): read from the geometry
+    // alone, not from analyse(), so that a rim analyse() refuses, or one picked with other edges
+    // (review r4 R1), is found as well
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    try {
+        TopExp::MapShapesAndUniqueAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    }
     catch (const Standard_Failure&) {
+        return false;
     }
-    catch (const Base::Exception&) {
-    }
-    catch (const Refusal&) {
+    for (const auto& shape : edges) {
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE
+            || BRep_Tool::Degenerated(TopoDS::Edge(shape)) || !edgeFaces.Contains(shape)) {
+            continue;
+        }
+        const TopoDS_Edge& edge = TopoDS::Edge(shape);
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(edge, first, last);
+        if (first.IsNull() || !first.IsSame(last)) {
+            continue;  // not closed: a rim in pieces or a chain
+        }
+        const auto& faces = edgeFaces.FindFromKey(shape);
+        if (faces.Extent() != 2) {
+            continue;
+        }
+        try {
+            const GeomAbs_CurveType curve = BRepAdaptor_Curve(edge).GetType();
+            if (curve != GeomAbs_BSplineCurve && curve != GeomAbs_BezierCurve
+                && curve != GeomAbs_OtherCurve) {
+                continue;
+            }
+            const GeomAbs_SurfaceType s0
+                = BRepAdaptor_Surface(TopoDS::Face(faces.First())).GetType();
+            const GeomAbs_SurfaceType s1
+                = BRepAdaptor_Surface(TopoDS::Face(faces.Last())).GetType();
+            if (!(s0 == GeomAbs_Cylinder && !closedFormSurface(s1))
+                && !(s1 == GeomAbs_Cylinder && !closedFormSurface(s0))) {
+                continue;
+            }
+        }
+        catch (const Standard_Failure&) {
+            continue;
+        }
+        if (anglesVary(baseShape, {shape})) {
+            return true;
+        }
     }
     return false;
 }
@@ -28015,8 +29683,34 @@ std::vector<EdgeData> varyingEdges(const Context& ctx, const std::vector<TopoDS_
     std::vector<EdgeData> result;
     std::vector<TopoDS_Vertex> vertices;
     bool varies = false;
+    // ops#1216 PR 3 (notes/chamfer-rim-freeform-1216.md 10): a rim in pieces counts as one closed
+    // edge, its joints as its vertices
+    const auto rims = rimsOf(ctx);
+    TopTools_MapOfShape inRim;
     for (int i = 1; i <= ctx.selected.Extent(); ++i) {
         const TopoDS_Edge& edge = TopoDS::Edge(ctx.selected(i));
+        if (inRim.Contains(edge)) {
+            continue;
+        }
+        if (const auto* rim = rimHolding(rims, edge)) {
+            TopTools_IndexedMapOfShape joints;
+            for (const auto& piece : *rim) {
+                inRim.Add(piece);
+                TopExp::MapShapes(piece, TopAbs_VERTEX, joints);
+            }
+            for (int j = 1; j <= joints.Extent(); ++j) {
+                for (const auto& vertex : vertices) {
+                    if (vertex.IsSame(joints(j))) {
+                        return {};  // a closed edge through a rim's joint: a chain
+                    }
+                }
+                vertices.push_back(TopoDS::Vertex(joints(j)));
+            }
+            EdgeData data = analyseRim(ctx, *rim);
+            varies = varies || data.varying();
+            result.push_back(std::move(data));
+            continue;
+        }
         TopoDS_Vertex first;
         TopoDS_Vertex last;
         TopExp::Vertices(edge, first, last);
@@ -28059,9 +29753,13 @@ void selectEdges(Context& ctx, const std::vector<TopoDS_Shape>& edges)
 bool variesAlongLoneEdge(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request
+    const Request& request,
+    bool* rimInPieces
 )
 {
+    if (rimInPieces) {
+        *rimInPieces = false;
+    }
     if (request.kind != Kind::Chamfer || request.chamferType != ChamferType::equalDistance) {
         return false;
     }
@@ -28085,12 +29783,49 @@ bool variesAlongLoneEdge(
         varying.varyingAngle = true;
         Context ctx(base, varying);
         selectEdges(ctx, edges);
-        return !varyingEdges(ctx, edges).empty();
+        // A rim in pieces against a cylinder whose faces' angle varies is reported whatever
+        // varyingEdges makes of the picks (an open edge or a chain beside it, or a refusal of
+        // its analysis: PR 2's review r4 R1, c879's ruling), so that the caller fails rather
+        // than return OCCT's width all round
+        if (rimInPieces) {
+            for (const auto& rim : rimsOf(ctx)) {
+                bool cylinder = false;
+                for (const auto& face : ctx.list(ctx.edgeFaces, rim.front())) {
+                    cylinder = cylinder
+                        || BRepAdaptor_Surface(TopoDS::Face(face)).GetType() == GeomAbs_Cylinder;
+                }
+                const std::vector<TopoDS_Shape> pieces(rim.begin(), rim.end());
+                if (cylinder && anglesVary(baseShape, pieces, nullptr)) {
+                    *rimInPieces = true;
+                }
+            }
+        }
+        const std::vector<EdgeData> found = varyingEdges(ctx, edges);
+        // A rim in pieces whose faces' angle is constant (review r1 T1): before PR 3 its pieces
+        // were open edges and OCCT's chamfer stood, the ball's own result at a constant angle.
+        // Not taken, so that a refusal of the construction can't make it fail
+        for (const auto& data : found) {
+            if (!data.pieces.empty()) {
+                const std::vector<TopoDS_Shape> pieces(data.pieces.begin(), data.pieces.end());
+                if (!anglesVary(baseShape, pieces, nullptr)) {
+                    FC_LOG("chamfer of varying angle: not taken (a rim in pieces of constant angle)");
+                    return false;
+                }
+            }
+        }
+        if (rimInPieces) {
+            *rimInPieces = *rimInPieces
+                || std::any_of(found.begin(), found.end(), [](const EdgeData& data) {
+                       return !data.pieces.empty();
+                   });
+        }
+        return !found.empty();
     }
     catch (const Refusal& refusal) {
         FC_LOG("chamfer of varying angle: not taken (" << refusal.reason << ")");
     }
-    catch (const Standard_Failure&) {
+    catch (const Standard_Failure& failure) {
+        FC_LOG("chamfer of varying angle: not taken (OCCT: " << failure.GetMessageString() << ")");
     }
     catch (const Base::Exception&) {
     }

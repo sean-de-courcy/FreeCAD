@@ -499,19 +499,47 @@ PartExport bool constructMitreRunOns(
  * closed contour of its own (no two share a vertex) of a covered kind, a closed ellipse between a
  * plane and a cylinder it is not square to, or a closed circle between a plane and its cylinder,
  * and at least one of them varies in angle (anglesVary()). Reads only plain shapes and runs no
- * Boolean. False for any other chamfer.
+ * Boolean. False for any other chamfer. rimInPieces, if given, is set where one of the varying
+ * edges is a rim in pieces (notes/chamfer-rim-freeform-1216.md 10), or where the picks hold a
+ * rim in pieces against a cylinder whose angle varies, whether or not it is taken
  */
 PartExport bool variesAlongLoneEdge(
     const TopoDS_Shape& base,
     const std::vector<TopoDS_Shape>& edges,
-    const Request& request
+    const Request& request,
+    bool* rimInPieces = nullptr
 );
 
 /** Whether the angle between the faces of some edge varies along it, sampled at stations along
- * each edge (by more than 1e-7 rad): the edges where WidthAt matters. Edges without two faces
- * count as not varying.
+ * each edge (by more than 1e-7 rad; 1e-6 rad where a face is free-form, its normal projected):
+ * the edges where WidthAt matters. Edges without two faces count as not varying; an edge whose
+ * angle can't be measured counts as varying (ops#1216).
  */
-PartExport bool anglesVary(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
+/// Where anglesVary() found a varying edge
+struct AngleSpan
+{
+    /// The edge's index in the list
+    int edge = -1;
+    /// Whether lowest and highest were measured (false: the edge couldn't be measured)
+    bool measured = false;
+    /// The lowest and highest ball-side angle at its stations (radians)
+    double lowest = 0.0;
+    double highest = 0.0;
+};
+PartExport bool anglesVary(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    AngleSpan* span = nullptr
+);
+
+/** Whether some edge is a rim on a free-form face whose angle varies: a closed B-spline, Bezier or
+ * other curve between a cylinder and a face that is not a plane, cylinder or cone, for which
+ * anglesVary() holds. Read from the geometry alone, whether or not the construction takes the
+ * edge or the other edges picked with it (ops#1216, notes/chamfer-rim-freeform-1216.md 2 a, 15):
+ * such a rim is built by the construction or refused loudly, never given OCCT's width on both
+ * faces all round.
+ */
+PartExport bool freeFormRimVaries(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
 /// What rimOverRound() did
 enum class RimOverRound

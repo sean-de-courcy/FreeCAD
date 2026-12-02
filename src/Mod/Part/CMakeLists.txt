@@ -89,6 +89,8 @@ set(Part_tests
     parttests/RefineInternalVertexTest.py
     parttests/RefineSplitWallsTest.py
     parttests/RefineNotchedBandTest.py
+    parttests/RefineCircularExtrusionTest.py
+    parttests/RefineSphereCornerTest.py
     parttests/SplitEdgeNamesTest.py
     parttests/TopoShapeListTest.py
     parttests/ColorPerFaceTest.py
@@ -96,6 +98,7 @@ set(Part_tests
     parttests/TaskFaceAppearancesTest.py
     parttests/TopoShapeTest.py
     parttests/ElementReferenceTest.py
+    parttests/BlendSeamJoinTest.py
     parttests/FilletFallbackTest.py
     parttests/GTransformKeepsPlanesTest.py
     parttests/FlatFaceAxesTest.py

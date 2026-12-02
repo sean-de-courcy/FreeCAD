@@ -222,7 +222,10 @@ namespace
 // 26: ops#1091, an open loft of two circles whose sketches start their seams at different angles
 // (a well-posed pair) has one side face, not two halves: the halves' names are gone, the second
 // circle's rim edge and seam vertex are modified names.
-constexpr int ForkNamingRevision = 26;
+// 27: ops#1223 E1, a fuse whose inputs miss by a hair at a corner leaves no corner triangle (legs
+// up to 2.5e-5): the triangle, its edges and its new vertices are gone, and the two edges split at
+// it are whole again with new names.
+constexpr int ForkNamingRevision = 27;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).
