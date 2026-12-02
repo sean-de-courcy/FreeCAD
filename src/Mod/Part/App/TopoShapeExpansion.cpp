@@ -11350,6 +11350,115 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
+    // FreeCAD-CH (ops#1263): at a corner of two arcs' convex rounds, OCCT may join the two tori by
+    // a lens (a free-form face of two edges, from the rounds' foot on the face to r down the third
+    // edge), where Onshape's tori meet in a mitre (RB248, RB252). On OCCT's valid result the
+    // construction is asked on exact copies under its own time limit, with the arcs' tools run on
+    // past such corners (Request::cuspLens); its result stands only where valid and without the
+    // lens. Anything else leaves OCCT's result, with a warning that says why: never silent
+    if (!outcome->failed && !outcome->thin && !outcome->invalid && !outcome->constructed
+        && !retried && radius1 == radius2) {
+        std::vector<TopoDS_Shape> askEdges;
+        for (const auto& edge : inputEdges) {
+            askEdges.push_back(edge.getShape());
+        }
+        // At least two selected arcs, before the corners are analysed (a Context per fillet)
+        const auto arcs = std::count_if(askEdges.begin(), askEdges.end(), [](const TopoDS_Shape& e) {
+            return BRepAdaptor_Curve(TopoDS::Edge(e)).GetType() == GeomAbs_Circle;
+        });
+        std::vector<FilletFallback::MitreCorner> cusps;
+        int lenses = 0;
+        try {
+            const bool corners = arcs >= 2
+                && FilletFallback::cuspCorners(input.getShape(), askEdges, request, &cusps);
+            lenses = corners ? FilletFallback::cuspLens(mkFillet->Shape(), cusps, radius1) : 0;
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("fillet cusp: not measured: " << e.GetMessageString());
+            lenses = 0;
+        }
+        catch (const Base::Exception& e) {
+            FC_LOG("fillet cusp: not measured: " << e.what());
+            lenses = 0;
+        }
+        if (lenses > 0) {
+            // The construction replaces OCCT's result for the whole selection: it stands only with
+            // OCCT's faces less the lenses, so that no other face of the selection changes layout
+            auto faceCount = [](const TopoDS_Shape& shape) {
+                TopTools_IndexedMapOfShape faces;
+                TopExp::MapShapes(shape, TopAbs_FACE, faces);
+                return faces.Extent();
+            };
+            const int expectedFaces = faceCount(mkFillet->Shape()) - lenses;
+            const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
+            TopTools_IndexedMapOfShape inputEdgeMap;
+            TopTools_IndexedMapOfShape copyEdgeMap;
+            TopExp::MapShapes(input.getShape(), TopAbs_EDGE, inputEdgeMap);
+            TopExp::MapShapes(baseCopy, TopAbs_EDGE, copyEdgeMap);
+            std::vector<TopoDS_Shape> edgeCopies;
+            for (const auto& edge : askEdges) {
+                const int index = inputEdgeMap.FindIndex(edge);
+                if (index > 0 && index <= copyEdgeMap.Extent()) {
+                    edgeCopies.push_back(copyEdgeMap(index));
+                }
+            }
+            auto ask = std::make_shared<DressUpOutcome>();
+            FilletFallback::Request cuspRequest = request;
+            cuspRequest.cuspLens = true;
+            const double seconds = KernelBudget::optionalLimit();
+            const bool ran = edgeCopies.size() == askEdges.size()
+                && KernelBudget::runOptional(
+                    "The fillet's exact corners between arcs",
+                    [ask, baseCopy, edgeCopies, cuspRequest](const Message_ProgressRange& /*range*/) {
+                        ask->constructed = FilletFallback::construct(
+                            baseCopy,
+                            edgeCopies,
+                            cuspRequest,
+                            ask->construction,
+                            &ask->reason
+                        );
+                    },
+                    seconds
+                );
+            std::string why;
+            if (!ran) {
+                why = "it was not built within its time (" + std::to_string(seconds)
+                    + " s of CPU, Part preference GeometryOptionalLimit, or what is left of the "
+                      "feature's)";
+            }
+            else if (!ask->constructed) {
+                why = "it refused: " + (ask->reason.empty() ? std::string("no reason given") : ask->reason);
+            }
+            else if (!BRepCheck_Analyzer(ask->construction.shape).IsValid()) {
+                why = "its result is not valid";
+            }
+            else if (FilletFallback::cuspLens(ask->construction.shape, cusps, radius1)) {
+                why = "its result has the lens too";
+            }
+            else if (!FilletFallback::cuspMitres(ask->construction.shape, cusps, radius1)) {
+                why = "its result has no mitre edge between the two rounds at every corner";
+            }
+            else if (faceCount(ask->construction.shape) != expectedFaces) {
+                why = "its result has " + std::to_string(faceCount(ask->construction.shape))
+                    + " faces, not OCCT's less the lenses (" + std::to_string(expectedFaces) + ")";
+            }
+            else {
+                // Named against the copy of the base, which carries the input's element map
+                TopoShape inputCopy(input);
+                inputCopy.setShape(baseCopy, false);
+                if (finishConstruction(*this, *ask, inputCopy, op)) {
+                    FilletFallback::Recorder::markCusp();
+                    return *this;
+                }
+                why = "naming its result failed";
+            }
+            const gp_Pnt& at = cusps.front().at;
+            FC_WARN("Fillet: OCCT's rounds meet in a lens, not in a mitre, at a corner between two "
+                    "arcs (" << cusps.size() << " such corner(s), the first at (" << at.X() << ", "
+                    << at.Y() << ", " << at.Z() << ")); the exact construction did not replace it: "
+                    << why);
+        }
+    }
     makeElementShape(*mkFillet, input, op);
     if (radius1 == radius2 && !outcome->invalid) {
         // The rolling ball first: it reads the maker's generated faces, which are those of the
