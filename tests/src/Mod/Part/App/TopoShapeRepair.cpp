@@ -2743,3 +2743,51 @@ TEST_F(SliverMergeTest, twoNecksMeetingAtACornerAreLeftAndASquareAndOpenNeckIsMe
         EXPECT_NEAR(tops.front(), 50, 5 * g + 1e-9);
     }
 }
+
+TEST_F(SliverMergeTest, severalNecksOfOneFaceAreMerged)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape();
+    for (double g : {0.006, 0.0100}) {
+        // Two bosses x 2..8 and 12..18, y g..10: two necks on one A (review n1, T1). The top
+        // falls in three pieces x 0..2, 8..12 and 18..20
+        {
+            TopoDS_Shape bosses = BRepAlgoAPI_Fuse(
+                BRepPrimAPI_MakeBox(gp_Pnt(2, g, 10), 6, 10 - g, 0.2).Shape(),
+                BRepPrimAPI_MakeBox(gp_Pnt(12, g, 10), 6, 10 - g, 0.2).Shape()
+            ).Shape();
+            const std::vector<Part::TopoShape> model {Part::TopoShape(box, 1), Part::TopoShape(bosses, 2)};
+            const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+            const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+            EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << "two bosses g " << g;
+            EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape()) + 2) << "two bosses g " << g;
+            const std::vector<double> tops = topsAt10(merged.getShape());
+            ASSERT_EQ(tops.size(), 3u) << "two bosses g " << g;
+            EXPECT_NEAR(tops[0], 20, 6 * g + 1e-9) << "two bosses g " << g;
+            EXPECT_NEAR(tops[1], 20, 6 * g + 1e-9) << "two bosses g " << g;
+            EXPECT_NEAR(tops[2], 40, 6 * g + 1e-9) << "two bosses g " << g;
+            EXPECT_FALSE(jointBetween(merged.getShape(), g, 2, 8).IsNull()) << "two bosses g " << g;
+            EXPECT_FALSE(jointBetween(merged.getShape(), g, 12, 18).IsNull()) << "two bosses g " << g;
+        }
+        // A boss x 5..20, y g..10 - g: necks on two A's (y 0 and y 10), each with a square end on
+        // the wall x 20 and an open end at x 5. The top keeps one face, x 0..5
+        {
+            const std::vector<Part::TopoShape> model {
+                Part::TopoShape(box, 1),
+                Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(5, g, 10), 15, 10 - 2 * g, 0.2).Shape(), 2)
+            };
+            const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+            const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+            EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << "two sides g " << g;
+            EXPECT_EQ(faceCount(merged.getShape()), faceCount(off.getShape())) << "two sides g " << g;
+            EXPECT_EQ(countOf(merged.getShape(), TopAbs_VERTEX), countOf(off.getShape(), TopAbs_VERTEX) - 2)
+                << "two sides g " << g;
+            const std::vector<double> tops = topsAt10(merged.getShape());
+            ASSERT_EQ(tops.size(), 1u) << "two sides g " << g;
+            EXPECT_NEAR(tops[0], 50, 10 * g + 1e-9) << "two sides g " << g;
+        }
+    }
+}

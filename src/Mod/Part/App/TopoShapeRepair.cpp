@@ -6279,9 +6279,9 @@ SliverMerge mergeTolerantSlivers(
                 removedArea += area;
                 jointArea += area;
             }
-            // Each A: its pieces outside S and the middles, in A's direction. A null edge in a
-            // sequence stands for a middle (F does not take it)
-            std::vector<std::pair<TopoDS_Edge, std::vector<std::pair<TopoDS_Edge, bool>>>> sequences;
+            // Each A: its pieces outside S (-1) and the middles (their neck's index), in A's
+            // direction
+            std::vector<std::pair<TopoDS_Edge, std::vector<std::pair<TopoDS_Edge, int>>>> sequences;
             std::vector<bool> cut(chosenNecks.size(), false);
             for (std::size_t n = 0; n < chosenNecks.size(); ++n) {
                 if (cut[n]) {
@@ -6312,7 +6312,7 @@ SliverMerge mergeTolerantSlivers(
                 TopoDS_Compound replacement;
                 builder.MakeCompound(replacement);
                 TopTools_ListOfShape all;
-                std::vector<std::pair<TopoDS_Edge, bool>> sequence;
+                std::vector<std::pair<TopoDS_Edge, int>> sequence;
                 double cursor = curve.FirstParameter();
                 TopoDS_Vertex from = first;
                 for (const std::size_t j : onA) {
@@ -6324,13 +6324,13 @@ SliverMerge mergeTolerantSlivers(
                         const TopoDS_Edge piece = pieceOf(from, low, cursor, neck.low());
                         builder.Add(replacement, piece);
                         all.Append(piece);
-                        sequence.emplace_back(piece, false);
+                        sequence.emplace_back(piece, -1);
                     }
                     TopoDS_Edge middle = BRepBuilderAPI_MakeEdge(low, high).Edge();
                     builder.UpdateEdge(middle, sliverMargin * neck.width / 2.0);
                     builder.Add(replacement, middle);
                     all.Append(middle);
-                    sequence.emplace_back(middle, true);
+                    sequence.emplace_back(middle, static_cast<int>(j));
                     reshape->Replace(
                         neck.imprinted.Oriented(TopAbs_FORWARD),
                         lowEnd == 0 ? middle : TopoDS::Edge(middle.Reversed())
@@ -6347,7 +6347,7 @@ SliverMerge mergeTolerantSlivers(
                     const TopoDS_Edge piece = pieceOf(from, last, cursor, curve.LastParameter());
                     builder.Add(replacement, piece);
                     all.Append(piece);
-                    sequence.emplace_back(piece, false);
+                    sequence.emplace_back(piece, -1);
                 }
                 reshape->Replace(a, replacement);
                 images.Bind(a, all);
@@ -6400,61 +6400,101 @@ SliverMerge mergeTolerantSlivers(
                 split.push_back(neck.face);
                 const TopoDS_Face face = TopoDS::Face(neck.face.Oriented(TopAbs_FORWARD));
                 const TopoDS_Wire outer = BRepTools::OuterWire(face);
-                // F's outer wire as the merge leaves it; a null edge where S was (B, a square end,
-                // a middle)
-                std::vector<TopoDS_Edge> sequence;
+                // F's outer wire as the merge leaves it, with a gap where S was: each neck's middle
+                // (on A), its B and its square ends
+                enum class Gap { None, Middle, Side, Square };
+                struct Item
+                {
+                    TopoDS_Edge edge;
+                    int neck = -1;
+                    Gap gap = Gap::None;
+                };
+                std::vector<Item> items;
                 for (BRepTools_WireExplorer it(outer, face); it.More(); it.Next()) {
                     const TopoDS_Edge& edge = it.Current();
-                    const bool dropped = std::any_of(
-                        chosenNecks.begin(),
-                        chosenNecks.end(),
-                        [&](const NeckCandidate& other) {
-                            return other.imprinted.IsSame(edge) || other.ends[0].square.IsSame(edge)
-                                || other.ends[1].square.IsSame(edge);
+                    bool dropped = false;
+                    for (std::size_t j = 0; j < chosenNecks.size() && !dropped; ++j) {
+                        const NeckCandidate& other = chosenNecks[j];
+                        const int index = static_cast<int>(j);
+                        if (other.imprinted.IsSame(edge)) {
+                            items.push_back({TopoDS_Edge(), index, Gap::Side});
+                            dropped = true;
                         }
-                    );
+                        else if (other.ends[0].square.IsSame(edge) || other.ends[1].square.IsSame(edge)) {
+                            items.push_back({TopoDS_Edge(), index, Gap::Square});
+                            dropped = true;
+                        }
+                    }
                     if (dropped) {
-                        sequence.emplace_back();
                         continue;
                     }
                     const auto found = std::find_if(sequences.begin(), sequences.end(), [&](const auto& entry) {
                         return entry.first.IsSame(edge);
                     });
                     if (found == sequences.end()) {
-                        sequence.push_back(edgeNow(edge));
+                        items.push_back({edgeNow(edge), -1, Gap::None});
                         continue;
                     }
-                    std::vector<std::pair<TopoDS_Edge, bool>> pieces = found->second;
+                    std::vector<std::pair<TopoDS_Edge, int>> pieces = found->second;
                     if (edge.Orientation() == TopAbs_REVERSED) {
                         std::reverse(pieces.begin(), pieces.end());
                     }
-                    for (const auto& [piece, isMiddle] : pieces) {
-                        sequence.push_back(
-                            isMiddle ? TopoDS_Edge() : TopoDS::Edge(piece.Oriented(edge.Orientation()))
-                        );
-                    }
-                }
-                // The runs between the gaps, each a closed wire of one face
-                const auto gap = std::find_if(sequence.begin(), sequence.end(), [](const TopoDS_Edge& e) {
-                    return e.IsNull();
-                });
-                if (gap == sequence.end()) {
-                    throw Standard_Failure("a neck not in its face's outer wire");
-                }
-                std::rotate(sequence.begin(), gap, sequence.end());
-                std::vector<std::vector<TopoDS_Edge>> runs(1);
-                for (const TopoDS_Edge& edge : sequence) {
-                    if (edge.IsNull()) {
-                        if (!runs.back().empty()) {
-                            runs.emplace_back();
+                    for (const auto& [piece, neckIndex] : pieces) {
+                        if (neckIndex >= 0) {
+                            items.push_back({TopoDS_Edge(), neckIndex, Gap::Middle});
+                        }
+                        else {
+                            items.push_back(
+                                {TopoDS::Edge(piece.Oriented(edge.Orientation())), -1, Gap::None}
+                            );
                         }
                     }
-                    else {
-                        runs.back().push_back(edge);
-                    }
                 }
-                if (runs.back().empty()) {
-                    runs.pop_back();
+                // Each piece: walk the wire; at a neck's middle cross S to just past its B, and at
+                // its B to just past its middle (a square end is S's end, walked over). Several
+                // necks of one face, on one A or on several, each close their own pieces
+                const std::size_t count = items.size();
+                auto findGap = [&](int neck, Gap gap) {
+                    for (std::size_t k = 0; k < count; ++k) {
+                        if (items[k].neck == neck && items[k].gap == gap) {
+                            return k;
+                        }
+                    }
+                    throw Standard_Failure("a neck's side not in its face's outer wire");
+                };
+                std::vector<bool> used(count, false);
+                std::vector<std::vector<TopoDS_Edge>> runs;
+                for (std::size_t start = 0; start < count; ++start) {
+                    if (items[start].gap != Gap::None || used[start]) {
+                        continue;
+                    }
+                    std::vector<TopoDS_Edge> run;
+                    std::size_t k = start;
+                    for (std::size_t steps = 0;; ++steps) {
+                        if (steps > 4 * count) {
+                            throw Standard_Failure("a neck leaves its face open");
+                        }
+                        const Item& item = items[k];
+                        if (item.gap == Gap::None) {
+                            if (used[k]) {
+                                if (k != start) {
+                                    throw Standard_Failure("a neck leaves its face open");
+                                }
+                                break;
+                            }
+                            used[k] = true;
+                            run.push_back(item.edge);
+                            k = (k + 1) % count;
+                        }
+                        else if (item.gap == Gap::Square) {
+                            k = (k + 1) % count;
+                        }
+                        else {
+                            k = (findGap(item.neck, item.gap == Gap::Middle ? Gap::Side : Gap::Middle) + 1)
+                                % count;
+                        }
+                    }
+                    runs.push_back(run);
                 }
                 std::vector<TopoDS_Face> pieces;
                 for (const std::vector<TopoDS_Edge>& run : runs) {
