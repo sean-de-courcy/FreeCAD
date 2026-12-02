@@ -66,12 +66,23 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepTools_Modification.hxx>
 #include <BRepTools_Modifier.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Line.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <GeomLib.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_SurfaceOfRevolution.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
+#include <gp_Ax1.hxx>
+#include <gp_Ax2d.hxx>
+#include <gp_GTrsf2d.hxx>
 #include <Extrema_GenLocateExtPS.hxx>
 #include <Geom2d_Curve.hxx>
-#include <Geom_Circle.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
-#include <Geom_SurfaceOfLinearExtrusion.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Vec.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
@@ -399,8 +410,9 @@ NCollection_List<IntSurf_PntOn2S> startPoints(
  * implicit/parametric intersection of the same pair is right. So for each face pair of two
  * cylinders whose axes are neither parallel nor more than WrapAngleMax apart, the filler
  * intersects the pair again with the smaller cylinder's surface replaced by a
- * Geom_SurfaceOfLinearExtrusion of its circle, and the curves and points found replace OCCT's.
- * The wrapper has the cylinder's own (u, v), so the pcurves found are pcurves on the original face:
+ * Geom_SurfaceOfRevolution of one of its rulings, and the curves and points found replace OCCT's.
+ * The wrapper has the cylinder's own u, and its v in units of the radius (wrapperOf), so the
+ * pcurves found, their v multiplied by the radius, are pcurves on the original face:
  * the faces, edges and history the Boolean builds from them stay on the cylinders. Parallel axes
  * never failed and stay on OCCT's path, as do equal radii with meeting axes (OCCT's exact
  * ellipses, isWrapPair). A pair the wrapper fails on, or finds nothing in where OCCT found curves,
@@ -518,50 +530,87 @@ bool isWrapFacePair(
     return c1->Radius() <= c2->Radius() ? isShortFace(f1, c1) : isShortFace(f2, c2);
 }
 
-/// \a surface (a cylinder or a trimmed one) as the extrusion of its circle along its axis, with
-/// the same (u, v): the circle lies in the cylinder's X and Y directions, so u is the same angle
-/// for a right- or left-handed position, and v runs along the axis from the same origin
-Handle(Geom_Surface) wrapperOf(const Handle(Geom_Surface)& surface)
+/// \a pcurve with its v multiplied by \a factor, its parameter kept; null when it can't be done
+Handle(Geom2d_Curve) vScaled(const Handle(Geom2d_Curve)& pcurve, double factor)
+{
+    if (pcurve.IsNull()) {
+        return pcurve;
+    }
+    gp_GTrsf2d stretch;
+    stretch.SetAffinity(gp_Ax2d(gp_Pnt2d(0, 0), gp_Dir2d(1, 0)), factor);
+    return GeomLib::GTransform(pcurve, stretch);
+}
+
+/// \a surface (a cylinder or a trimmed one) as the revolution of one of its rulings about its
+/// axis, with the cylinder's u and with v in units of \a unit (the radius): v = unit * v'. The
+/// intersection's walk steps and tests in the wrapper's (u, v) plane as if it were Euclidean
+/// (a step is 1/1000 of each range); with v a length, as on the cylinder and on the extrusion of
+/// its circle, that plane is stretched by the radius, and from a radius of some hundreds, or a
+/// face some metres long, the walk joined far points and walked branches twice (ops#1082 V1).
+/// The ruling is a degree 1 B-spline over the face's v range \a v0 to \a v1 and a margin (a
+/// line's parameter is its length). u is the same angle for a right- or left-handed position
+Handle(Geom_Surface) wrapperOf(const Handle(Geom_Surface)& surface, double unit, double v0, double v1)
 {
     const Handle(Geom_CylindricalSurface) cylinder = cylinderOf(surface);
-    if (cylinder.IsNull()) {
+    if (cylinder.IsNull() || !(unit > 0.0) || !(v1 >= v0)) {
         return {};
+    }
+    double tu0 = 0, tu1 = 0, tv0 = 0, tv1 = 0;
+    bool uTrimmed = false;
+    bool vTrimmed = false;
+    if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        trimmed->Bounds(tu0, tu1, tv0, tv1);
+        // A trim in one direction only leaves the other infinite: trim the wrapper the same way
+        uTrimmed = !Precision::IsInfinite(tu0) && !Precision::IsInfinite(tu1);
+        vTrimmed = !Precision::IsInfinite(tv0) && !Precision::IsInfinite(tv1);
+        if (vTrimmed) {
+            v0 = std::min(v0, tv0);
+            v1 = std::max(v1, tv1);
+        }
     }
     const gp_Ax3& position = cylinder->Position();
     const gp_Dir normal = position.XDirection().Crossed(position.YDirection());
-    Handle(Geom_Circle) circle = new Geom_Circle(
-        gp_Ax2(position.Location(), normal, position.XDirection()),
-        cylinder->Radius()
-    );
-    Handle(Geom_Surface) wrapper = new Geom_SurfaceOfLinearExtrusion(circle, position.Direction());
-    if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
-        double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
-        trimmed->Bounds(u0, u1, v0, v1);
-        // A trim in one direction only leaves the other infinite: trim the wrapper the same way
-        const bool uTrimmed = !Precision::IsInfinite(u0) && !Precision::IsInfinite(u1);
-        const bool vTrimmed = !Precision::IsInfinite(v0) && !Precision::IsInfinite(v1);
-        if (uTrimmed && vTrimmed) {
-            wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, v0, v1);
-        }
-        else if (uTrimmed) {
-            wrapper = new Geom_RectangularTrimmedSurface(wrapper, u0, u1, true);
-        }
-        else if (vTrimmed) {
-            wrapper = new Geom_RectangularTrimmedSurface(wrapper, v0, v1, false);
-        }
+    const double margin = 0.1 * (v1 - v0) + unit;
+    const double a = (v0 - margin) / unit;
+    const double b = (v1 + margin) / unit;
+    const gp_Pnt foot =
+        position.Location().Translated(gp_Vec(position.XDirection()) * cylinder->Radius());
+    TColgp_Array1OfPnt poles(1, 2);
+    poles(1) = foot.Translated(gp_Vec(position.Direction()) * (a * unit));
+    poles(2) = foot.Translated(gp_Vec(position.Direction()) * (b * unit));
+    TColStd_Array1OfReal knots(1, 2);
+    knots(1) = a;
+    knots(2) = b;
+    TColStd_Array1OfInteger multiplicities(1, 2);
+    multiplicities(1) = 2;
+    multiplicities(2) = 2;
+    Handle(Geom_Curve) ruling = new Geom_BSplineCurve(poles, knots, multiplicities, 1);
+    Handle(Geom_Surface) wrapper =
+        new Geom_SurfaceOfRevolution(ruling, gp_Ax1(position.Location(), normal));
+    if (uTrimmed && vTrimmed) {
+        wrapper = new Geom_RectangularTrimmedSurface(wrapper, tu0, tu1, tv0 / unit, tv1 / unit);
+    }
+    else if (uTrimmed) {
+        wrapper = new Geom_RectangularTrimmedSurface(wrapper, tu0, tu1, true);
+    }
+    else if (vTrimmed) {
+        wrapper = new Geom_RectangularTrimmedSurface(wrapper, tv0 / unit, tv1 / unit, false);
     }
     return wrapper;
 }
 
 /// Puts the wrapper surface under one face and keeps everything else: the face's pcurves are
-/// valid on it as they are
+/// valid on it once their v is in the wrapper's unit
 class WrapFace: public BRepTools_Modification
 {
 public:
-    WrapFace(const TopoDS_Face& face, const Handle(Geom_Surface)& wrapper)
+    WrapFace(const TopoDS_Face& face, const Handle(Geom_Surface)& wrapper, double unit)
         : face(face)
         , wrapper(wrapper)
+        , unit(unit)
     {}
+
+    bool failed = false;  ///< a pcurve could not be put in the wrapper's unit
 
     bool NewSurface(
         const TopoDS_Face& f,
@@ -606,7 +655,36 @@ public:
         double last = 0;
         c = BRep_Tool::CurveOnSurface(e, f, first, last);
         tolerance = BRep_Tool::Tolerance(e);
-        return !c.IsNull();
+        if (c.IsNull()) {
+            return false;
+        }
+        Handle(Geom2d_Curve) basis = c;
+        if (auto trimmed = Handle(Geom2d_TrimmedCurve)::DownCast(basis)) {
+            basis = trimmed->BasisCurve();
+        }
+        if (!Handle(Geom2d_Line)::DownCast(basis).IsNull()) {
+            // A line's parameter is its length: a degree 1 B-spline keeps the edge's parameter
+            const gp_Pnt2d p0 = c->Value(first);
+            const gp_Pnt2d p1 = c->Value(last);
+            TColgp_Array1OfPnt2d poles(1, 2);
+            poles(1) = gp_Pnt2d(p0.X(), p0.Y() / unit);
+            poles(2) = gp_Pnt2d(p1.X(), p1.Y() / unit);
+            TColStd_Array1OfReal knots(1, 2);
+            knots(1) = first;
+            knots(2) = last;
+            TColStd_Array1OfInteger multiplicities(1, 2);
+            multiplicities(1) = 2;
+            multiplicities(2) = 2;
+            c = new Geom2d_BSplineCurve(poles, knots, multiplicities, 1);
+        }
+        else {
+            c = vScaled(new Geom2d_TrimmedCurve(c, first, last), 1.0 / unit);
+        }
+        if (c.IsNull()) {
+            failed = true;
+            return false;
+        }
+        return true;
     }
     bool NewParameter(const TopoDS_Vertex&, const TopoDS_Edge&, double&, double&) override
     {
@@ -627,6 +705,7 @@ public:
 private:
     TopoDS_Face face;
     Handle(Geom_Surface) wrapper;
+    double unit;
 };
 
 class CrossingFiller: public BOPAlgo_PaveFiller
@@ -710,10 +789,21 @@ private:
         }
         const bool wrapFirst = c1->Radius() <= c2->Radius();
         const TopoDS_Face& smaller = wrapFirst ? f1 : f2;
+        // The wrapper's v is in units of the radius (wrapperOf)
+        const double unit = std::min(c1->Radius(), c2->Radius());
+        double faceU0 = 0, faceU1 = 0, faceV0 = 0, faceV1 = 0;
+        BRepTools::UVBounds(smaller, faceU0, faceU1, faceV0, faceV1);
         TopLoc_Location location;
-        const Handle(Geom_Surface) wrapper = wrapperOf(BRep_Tool::Surface(smaller, location));
-        BRepTools_Modifier modifier(smaller, new WrapFace(smaller, wrapper));
-        if (!modifier.IsDone() || modifier.ModifiedShape(smaller).ShapeType() != TopAbs_FACE) {
+        const Handle(Geom_Surface) wrapper =
+            wrapperOf(BRep_Tool::Surface(smaller, location), unit, faceV0, faceV1);
+        if (wrapper.IsNull()) {
+            ++wrapFailed;
+            return true;
+        }
+        Handle(WrapFace) wrapFace = new WrapFace(smaller, wrapper, unit);
+        BRepTools_Modifier modifier(smaller, wrapFace);
+        if (!modifier.IsDone() || wrapFace->failed
+            || modifier.ModifiedShape(smaller).ShapeType() != TopAbs_FACE) {
             ++wrapFailed;
             return true;
         }
@@ -760,6 +850,14 @@ private:
             if (moved) {
                 curve.Curve()->Transform(back);
             }
+            // The wrapped face's pcurve back in the cylinder's v; one that can't be is left out,
+            // and the filler projects the curve itself
+            if (wrapFirst) {
+                curve.SetFirstCurve2d(vScaled(curve.FirstCurve2d(), unit));
+            }
+            else {
+                curve.SetSecondCurve2d(vScaled(curve.SecondCurve2d(), unit));
+            }
             Bnd_Box box;
             if (!IntTools_Tools::CheckCurve(curve, box)) {
                 continue;
@@ -782,6 +880,7 @@ private:
             double u1 = 0, v1 = 0, u2 = 0, v2 = 0;
             points(i).P1().Parameters(u1, v1);
             points(i).P2().Parameters(u2, v2);
+            (wrapFirst ? v1 : v2) *= unit;
             newPoints.push_back({p, gp_Pnt2d(u1, v1), gp_Pnt2d(u2, v2)});
         }
         if ((newCurves.empty() && pair.Curves().Length() > 0)
