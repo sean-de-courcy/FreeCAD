@@ -24,6 +24,7 @@ one face each. Three causes, each with its model here:
 Expected, geometrically: the notched wall is one face; the slotted round and the slotted wall are
 two faces each, one per piece. Each shape is valid, with the unrefined shape's volume and area."""
 
+import math
 import unittest
 
 import FreeCAD as App
@@ -38,6 +39,21 @@ ANGLES = (-90, 45, 180)
 
 def relativelyEqual(a, b, tolerance=1e-6):
     return abs(a - b) <= tolerance * max(abs(a), abs(b), 1.0)
+
+
+def holedHalfTubeVolume(s):
+    """Exact volume of half a tube (radii 3s and 2.7s, height 4s, x >= 0) less a round hole of
+    radius 0.8s along x at z = 2s: the hole takes, at each y, the wall's x-extent over a chord of
+    the hole's disc (Simpson in the disc's angle, where the integrand is smooth)."""
+    r, outer, inner, n = 0.8 * s, 9.0 * s * s, 7.29 * s * s, 2000
+    step = math.pi / n
+    total = 0.0
+    for i in range(n + 1):
+        t = -math.pi / 2 + i * step
+        y, c = r * math.sin(t), math.cos(t)
+        value = 2 * r * r * c * c * (math.sqrt(outer - y * y) - math.sqrt(inner - y * y))
+        total += value * (1 if i in (0, n) else (4 if i % 2 else 2))
+    return math.pi * (outer - inner) * 4 * s / 2 - total * step / 3
 
 
 def faces(shape, kind):
@@ -169,7 +185,10 @@ class RefineSeamPairTest(unittest.TestCase):
                 self.assertEqual([f.ParameterRange for f in raw.Faces], ranges)
                 self.assertTrue(relativelyEqual(raw.Volume, volume))
                 self.assertTrue(relativelyEqual(raw.Area, area))
-                self.assertTrue(relativelyEqual(refined.Volume, volume))
+                # against the exact volume: the cut's own volume reads 3.5e-6 low at s 100 (GProp over
+                # its approximated hole edges), the merged result's within 3e-8 here and 1.02e-7 at
+                # s 6.67 (review pr622-r5); round 4's corrupted input moved it by about half
+                self.assertTrue(relativelyEqual(refined.Volume, holedHalfTubeVolume(s), 1e-6))
 
 if __name__ == "__main__":
     unittest.main()
