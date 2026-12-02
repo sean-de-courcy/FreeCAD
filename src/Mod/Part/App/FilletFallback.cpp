@@ -21317,8 +21317,18 @@ void Recorder::passOn() const
         outer->rolled = outer->rolled || rolled;
         outer->ran = outer->ran || ran;
         outer->builds += builds;
+        outer->cuspBuilds += cuspBuilds;
         outer->edges += edges;
         outer->corners += corners;
+    }
+}
+
+void Recorder::markCusp()
+{
+    if (Recorder* recorder = innermostRecorder) {
+        if (recorder->cuspBuilds < recorder->builds) {
+            ++recorder->cuspBuilds;
+        }
     }
 }
 
@@ -21328,7 +21338,12 @@ std::string Recorder::report(const std::string& name) const
         return {};
     }
     std::ostringstream line;
-    line << name << ": built by the exact construction where OCCT failed: " << edges
+    // ops#1263: OCCT built a valid result there; the construction only replaced its lens patch
+    line << name
+         << (cuspBuilds == builds
+                 ? ": rebuilt the cusp mitre where OCCT left a lens patch (ops#1263): "
+                 : ": built by the exact construction where OCCT failed: ")
+         << edges
          << (edges == 1 ? " edge, " : " edges, ") << corners
          << (corners == 1 ? " corner" : " corners");
     Base::Console().message("%s\n", line.str().c_str());

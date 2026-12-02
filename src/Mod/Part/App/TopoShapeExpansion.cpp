@@ -11447,6 +11447,7 @@ TopoShape& TopoShape::makeElementFillet(
                 TopoShape inputCopy(input);
                 inputCopy.setShape(baseCopy, false);
                 if (finishConstruction(*this, *ask, inputCopy, op)) {
+                    FilletFallback::Recorder::markCusp();
                     return *this;
                 }
                 why = "naming its result failed";

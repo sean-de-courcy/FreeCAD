@@ -882,14 +882,21 @@ public:
         return ran;
     }
 
+    /// Marks the innermost recorder's last build as the cusp path's (ops#1263): OCCT built a valid
+    /// result, and the construction replaced its lens at corners between two arcs with the mitre
+    static void markCusp();
+
     /// Prints the Report-view line if it did, and returns it (else empty):
     /// "<name>: built by the exact construction where OCCT failed: N edges, M corners" (OCCT
-    /// refused, or left a face of zero width or an invalid result)
+    /// refused, or left a face of zero width or an invalid result), or, where every build was the
+    /// cusp path's, "<name>: rebuilt the cusp mitre where OCCT left a lens patch (ops#1263): N
+    /// edges, M corners"
     std::string report(const std::string& name) const;
 
 private:
     Recorder* outer;
     int builds = 0;
+    int cuspBuilds = 0;
     int edges = 0;
     int corners = 0;
     bool rolled = false;
