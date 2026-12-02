@@ -1007,6 +1007,19 @@ bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSur
     return std::fabs(turn) > std::numbers::pi;
 }
 
+// The widest UV span of a merged face that stays within one period: 2 pi and 1e-7. A band built
+// on a loop that touches itself at one vertex (joinedAtVertex()) spans exactly one period, and
+// UVBounds() reads its pcurves' span to about 1e-9 either side of 2 pi depending on the platform
+// (review of PR 622 on macOS: a cone notched up to its circle, turned 135 degrees, read 2 pi +
+// 1.41e-9 on Windows, refused against 2 pi + PConfusion(), and merged on macOS). Over by a whole
+// turn is far past it; coversGroup() still checks the area. For cones, tori and spheres only: on a
+// cylinder a span past 2 pi by less than 1e-7 is a face that must stay refused (ops#1275's tee: the
+// pocket then made the part larger)
+static bool spansAtMostOnePeriod(double width)
+{
+    return width <= 2.0 * std::numbers::pi + 1e-7;
+}
+
 // A merged face must stay within one period of the cylinder (2 pi in u). Merging the per-turn pieces
 // of a wall between the turns of a thread gives one helical band whose pcurves span several periods
 // and no seam edge; OCCT projects points to the principal period, finds them outside that face, and
@@ -1910,8 +1923,7 @@ bool withinPeriods(const TopoDS_Face& face, Revolved kind)
 {
     Standard_Real u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
-    const double period = 2.0 * std::numbers::pi + Precision::PConfusion();
-    return u1 - u0 <= period && (kind != Revolved::Torus || v1 - v0 <= period);
+    return spansAtMostOnePeriod(u1 - u0) && (kind != Revolved::Torus || spansAtMostOnePeriod(v1 - v0));
 }
 
 // `surface`: the surface to build on, or null for a copy of the first face's
