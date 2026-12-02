@@ -500,7 +500,8 @@ PartExport bool constructMitreRunOns(
  * plane and a cylinder it is not square to, or a closed circle between a plane and its cylinder,
  * and at least one of them varies in angle (anglesVary()). Reads only plain shapes and runs no
  * Boolean. False for any other chamfer. rimInPieces, if given, is set where one of the varying
- * edges is a rim in pieces (notes/chamfer-rim-freeform-1216.md 10)
+ * edges is a rim in pieces (notes/chamfer-rim-freeform-1216.md 10), or where the picks hold a
+ * rim in pieces against a cylinder whose angle varies, whether or not it is taken
  */
 PartExport bool variesAlongLoneEdge(
     const TopoDS_Shape& base,

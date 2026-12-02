@@ -9488,8 +9488,8 @@ double referenceAngle(const Context& ctx, const EdgeData& data, gp_Pnt* at = nul
     // A rim's joints too: the merged curve may be no smoother there than at a closure
     for (const auto& piece : data.pieces) {
         for (TopExp_Explorer it(piece, TopAbs_VERTEX); it.More(); it.Next()) {
-            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
-            candidates.push_back({point.Distance(at), at});
+            const gp_Pnt joint = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+            candidates.push_back({point.Distance(joint), joint});
         }
     }
     {
@@ -9498,8 +9498,8 @@ double referenceAngle(const Context& ctx, const EdgeData& data, gp_Pnt* at = nul
         if (extrema.IsDone()) {
             for (int i = 1; i <= extrema.NbExt(); ++i) {
                 if (extrema.IsMin(i)) {
-                    const gp_Pnt at = extrema.Point(i).Value();
-                    candidates.push_back({point.Distance(at), at});
+                    const gp_Pnt minimum = extrema.Point(i).Value();
+                    candidates.push_back({point.Distance(minimum), minimum});
                 }
             }
         }
@@ -29592,6 +29592,23 @@ bool variesAlongLoneEdge(
         varying.varyingAngle = true;
         Context ctx(base, varying);
         selectEdges(ctx, edges);
+        // A rim in pieces against a cylinder whose faces' angle varies is reported whatever
+        // varyingEdges makes of the picks (an open edge or a chain beside it, or a refusal of
+        // its analysis: PR 2's review r4 R1, c879's ruling), so that the caller fails rather
+        // than return OCCT's width all round
+        if (rimInPieces) {
+            for (const auto& rim : rimsOf(ctx)) {
+                bool cylinder = false;
+                for (const auto& face : ctx.list(ctx.edgeFaces, rim.front())) {
+                    cylinder = cylinder
+                        || BRepAdaptor_Surface(TopoDS::Face(face)).GetType() == GeomAbs_Cylinder;
+                }
+                const std::vector<TopoDS_Shape> pieces(rim.begin(), rim.end());
+                if (cylinder && anglesVary(baseShape, pieces, nullptr)) {
+                    *rimInPieces = true;
+                }
+            }
+        }
         const std::vector<EdgeData> found = varyingEdges(ctx, edges);
         // A rim in pieces whose faces' angle is constant (review r1 T1): before PR 3 its pieces
         // were open edges and OCCT's chamfer stood, the ball's own result at a constant angle.
@@ -29606,9 +29623,10 @@ bool variesAlongLoneEdge(
             }
         }
         if (rimInPieces) {
-            *rimInPieces = std::any_of(found.begin(), found.end(), [](const EdgeData& data) {
-                return !data.pieces.empty();
-            });
+            *rimInPieces = *rimInPieces
+                || std::any_of(found.begin(), found.end(), [](const EdgeData& data) {
+                       return !data.pieces.empty();
+                   });
         }
         return !found.empty();
     }

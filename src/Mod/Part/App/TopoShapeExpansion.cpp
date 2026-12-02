@@ -11592,6 +11592,15 @@ TopoShape& TopoShape::makeElementChamfer(
                     "that the construction takes: chamfer the rim on its own"
                 );
             }
+            // A rim in pieces the same way (variesAlongLoneEdge reports it whether taken or not)
+            if (rimInPieces && !varying) {
+                FC_THROWM(
+                    Base::CADKernelError,
+                    "The chamfer along a rim in pieces, whose faces' angle varies, is built only "
+                    "where every picked edge or rim is closed on its own and the construction "
+                    "takes it: chamfer the rim on its own"
+                );
+            }
             // ops#1216: also where a chain's setbacks differ, whose pass builds OCCT's chamfer
             // with no WidthAt (the skeptic's silent path 4). Never a silent width on both faces
             // all round for the other values (section 4 point 10). Narrowest angle is decided
