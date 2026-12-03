@@ -595,10 +595,10 @@ class TestUpToNextRule(unittest.TestCase):
         foot = Part.Face(footTop.OuterWire.translated(V(0, 0, -footTop.CenterOfMass.z)))
         # held: region 1 (-x, the slit's side) from the unshifted footprint; region 2 (+x) from the
         # real one, so the shifted tube never overlaps its start (review r4 C3). The shifted elbow
-        # crosses x = +R, and region 2 refuses on its own from a slit of 2e-6 (route log: "a ray
-        # from the region meets no part or no tool"), so a test can't tell from the status alone
-        # that region 1 refused; work\fx1310\probe-r4 has the route's log for region 1 at each
-        # slit width (its inset run refused too)
+        # crosses x = +R, and region 2 refuses on its own at slits of 2e-6 and 1e-5 (route log: "a
+        # ray from the region meets no part or no tool"; loud), so at those widths the status
+        # can't show that region 1 refused; the route's log for region 1 at each width is in
+        # notes/uptonext-contact-inset-1310.md section 7 (its inset run refused too)
         held = foot.translated(V(-shift, 0, 0)) if holdRegions else foot
         postDisc = Part.Face(Part.Wire(Part.makeCircle(R, V(0, 0, 0), V(0, 0, 1))))
         regions = []
@@ -722,10 +722,12 @@ class TestUpToNextRule(unittest.TestCase):
     def testTwoRegionsOnATangentSlitsAsOnshape(self):
         """T18i (ops#1310 oracle RB290-291): Onshape refuses up to next once the elbow and the tube
         stand 1e-7 off the plane x = -R (a slit its per-point rule sees through), and builds as at
-        exact tangency at 5e-8. The regions are held (cut from the unshifted footprint), so only
-        the slit changes. A slit of 2e-6, wider than the inset: the inset run leaves it open, and
-        the feature fails, loud (region 2 refuses too at this shift: see postUnderElbow). 5e-8:
-        built as T18. Between 1e-7 and the inset (1e-6) the fork builds closed: debt, ops#1315
+        exact tangency at 5e-8. Region 1 is held (cut from the unshifted footprint), so only its
+        slit changes. A slit of 2e-6, wider than the inset: the feature fails, loud (region 1's
+        inset run refused too by the route's log; region 2 refuses on its own at this shift, see
+        postUnderElbow, so the status can't show region 1's). 5e-8: built as T18, without the
+        mirror check: only region 1 goes by the route there, and the gaps differ by ~1.2e-4
+        relative. Between 1e-7 and the inset (1e-6) the fork builds closed: debt, ops#1315
         (T18j, T18k pin it)."""
         body, post, regions = self.postUnderElbow(shift=2e-6, holdRegions=True)
         f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
@@ -740,7 +742,7 @@ class TestUpToNextRule(unittest.TestCase):
 
     @unittest.expectedFailure
     def testTwoRegionsOnATangentSlitInsideTheInsetFails(self):
-        """T18j (ops#1315, debt): a slit of 2e-7, regions held. Onshape refuses (RB290-291); the
+        """T18j (ops#1315, debt): a slit of 2e-7, region 1 held. Onshape refuses (RB290-291); the
         fork builds it closed, since a slit narrower than the inset doesn't survive the inset run
         and no check tells it from contact. Expected to fail until ops#1315 is fixed."""
         body, post, regions = self.postUnderElbow(shift=2e-7, holdRegions=True)
@@ -749,20 +751,26 @@ class TestUpToNextRule(unittest.TestCase):
 
     def testTwoRegionsOnATangentSlitInsideTheInsetBuildsClosed(self):
         """T18k (ops#1315, debt; review r4 C5): today's result for T18j's slit of 2e-7, undecorated,
-        so T18j can't be an expected failure for another reason: valid, and two gaps beside the
-        post each its region's ray integral, as if closed."""
-        body, post, regions = self.postUnderElbow(shift=2e-7, holdRegions=True)
+        so T18j can't be an expected failure for another reason: one valid solid, two gaps beside
+        the post each its region's ray integral, under H, region 1's wall on x = -R: as if closed.
+        It fails (as T18j turns into an unexpected success) once ops#1315 is fixed: remove both
+        then."""
+        R, H = 5.0, 8.0
+        body, post, regions = self.postUnderElbow(R=R, H=H, shift=2e-7, holdRegions=True)
         part = post.Shape.copy()
         f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
         self.assertTrue(f.isValid(), f.getStatusString())
-        # the cut by the part can leave the whole body at this tolerance (the tolerant vertex):
-        # keep the solids beside the post
-        gaps = sorted((s for s in f.Shape.cut(part).Solids if s.BoundBox.XLength < 2.0),
+        self.assertEqual(len(f.Shape.Solids), 1)
+        # the cut by the part leaves the whole body as a third solid at this slit (the tolerant
+        # vertex; ops#1315): keep the solids beside the post
+        gaps = sorted((s for s in f.Shape.cut(part).Solids if s.BoundBox.XLength < 0.4 * R),
                       key=lambda s: s.CenterOfMass.x)
         self.assertEqual(len(gaps), 2)
         for region, gap in zip(sorted(regions, key=lambda r: r.CenterOfMass.x), gaps):
             expected = self.rayGap(region, part)
             self.assertAlmostEqual(gap.Volume, expected, delta=2e-3 * expected)
+            self.assertLess(gap.BoundBox.ZMax, H + 1e-6)
+        self.assertAlmostEqual(gaps[0].BoundBox.XMin, -R, delta=1e-6)
 
     def testTwoRegionsOnATangentRouteOffFails(self):
         """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
@@ -778,10 +786,12 @@ class TestUpToNextRule(unittest.TestCase):
 
     def testTwoRegionsBesideAnElbowOffTheTangentFail(self):
         """T18c (ops#1310 skeptic, the slit ladder): the elbow and the tube moved 1e-5 and 1e-3 off
-        the plane x = -R, the post still tangent to it. Region B's points in the slit see past the
+        the plane x = -R, the post still tangent to it. Region 1's points in the slit see past the
         elbow, so the region is no closed gap: the inset run stays joined, and the feature fails
         loud as before (never built as closed). Region 1 held (review r3 F2), so no strip beyond
-        the footprint joins it; region 2 refuses too at these shifts (see postUnderElbow)."""
+        the footprint joins it. At 1e-3 the status is region 1's own Joined refusal, set only
+        when the route refused it; at 1e-5 region 2 refuses first on its own (see
+        postUnderElbow), and the route's log shows region 1 refused."""
         for shift in (1e-5, 1e-3):
             body, post, regions = self.postUnderElbow(shift=shift, holdRegions=True)
             f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
@@ -789,11 +799,13 @@ class TestUpToNextRule(unittest.TestCase):
             # a refused inset run leaves the first refusal standing: NothingAhead, or Joined at
             # auto fuzzy (review r4 C4: the Joined text, not CANT_TELL's shared suffix)
             status = f.getStatusString()
-            self.assertTrue(
-                "meets nothing ahead" in status
-                or "closes it only where it touches the sweep's side" in status,
-                "shift %g: %s" % (shift, status),
-            )
+            if shift >= 1e-3:
+                self.assertIn(
+                    "region 1 of the profile: the part closes it only where it touches the sweep's side",
+                    status,
+                )
+            else:
+                self.assertIn("meets nothing ahead", status)
             App.closeDocument(self.doc.Name)
             self.doc = App.newDocument("TestUpToNextRule")
 

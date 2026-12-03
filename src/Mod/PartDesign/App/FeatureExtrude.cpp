@@ -2144,10 +2144,10 @@ TopoShape ownerUpToNext(
 // The region's cut leaves the gap under the elbow joined to the air above through the sweep's side
 // wall, so the rule reads Joined, though every point of the region meets the elbow. Moved into the
 // region by kContactInset the side no longer touches the contact and the cut splits right (designed
-// model and the studio, both sides). The tool is built from that inset region, checked against the
-// part (no overlap; rays stop at its far face), and its wall put back on the exact side. Whether the region is
-// closed at the contact rests on the inset run alone: a slit narrower than about the inset builds
-// closed (debt, ops#1315).
+// model and the studio, both sides). The tool is built from that inset region, checked against
+// the part (no overlap; rays stop at its far face), and its wall put back on the exact side.
+// Whether the region is closed at the contact rests on the inset run alone: a slit narrower than
+// about the inset builds closed (debt, ops#1315).
 
 /// The inset of a tangent side, below the rule's tolerance (1e-6) in effect: from 1e-6 the cut
 /// splits on every model measured, at 3e-7 it does not (q12, q17)
@@ -2680,8 +2680,8 @@ TopoShape onExactSides(
     return result;
 }
 
-/// Checks of the inset tool against the part (skeptic 4, 6; skeptic 1 only as below): no overlap with the part; rays
-/// from the region (a grid, and next to each moved side) stop at the tool's far face exactly where
+/// Checks of the inset tool against the part (skeptic 4, 6; skeptic 1 only as below): no overlap
+/// with the part; rays from the region (a grid, and next to each moved side) stop at the tool's far face exactly where
 /// they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
 /// sanity check of the section curves, loud only: it can't tell a slit from contact, since the
 /// edges are the tool's own intersection with the part). Empty when all hold, else what failed
