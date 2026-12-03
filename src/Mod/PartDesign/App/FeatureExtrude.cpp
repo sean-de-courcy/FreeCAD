@@ -2487,7 +2487,7 @@ TopoShape onExactSides(
         }
         return TopoDS_Shape();
     };
-    const double near = 4.0 * inset + Precision::Confusion();
+    const double moveReach = 4.0 * inset + Precision::Confusion();
     std::vector<std::pair<const char*, std::vector<int>>> follow;
     // faces, edges and corners by the histories; wires, shells and solids by their members
     std::map<TopAbs_ShapeEnum, std::pair<TopTools_IndexedMapOfShape, TopTools_IndexedMapOfShape>> maps;
@@ -2521,7 +2521,7 @@ TopoShape onExactSides(
                 j = now.IsNull() ? 0 : to.FindIndex(now);
                 if (j == 0 || taken[j]) {
                     // the fix may rebuild an element without a history entry: then the one free
-                    // element of the type within the move, or none (two that near: refuse)
+                    // element of the type within the move, or none (two that close: refuse)
                     j = 0;
                     gp_Pnt at;
                     if (type == TopAbs_VERTEX) {
@@ -2537,7 +2537,7 @@ TopoShape onExactSides(
                         at = props.CentreOfMass();
                     }
                     const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(at).Vertex();
-                    const double reachOf = near + (type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(from(k))) : 0.0);
+                    const double reachOf = moveReach + (type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(from(k))) : 0.0);
                     double best = std::numeric_limits<double>::max();
                     double next = std::numeric_limits<double>::max();
                     for (int c = 1; c <= to.Extent(); ++c) {
@@ -2557,7 +2557,7 @@ TopoShape onExactSides(
                             next = d.Value();
                         }
                     }
-                    if (best > reachOf || next <= std::max(10.0 * best, near)) {
+                    if (best > reachOf || next <= std::max(10.0 * best, moveReach)) {
                         j = 0;
                     }
                 }
@@ -2606,7 +2606,7 @@ TopoShape onExactSides(
                 if (BRepAdaptor_Surface(TopoDS::Face(from(k))).GetType()
                         != BRepAdaptor_Surface(TopoDS::Face(to(j))).GetType()
                     || BRep_Tool::Tolerance(TopoDS::Face(to(j)))
-                        > BRep_Tool::Tolerance(TopoDS::Face(from(k))) + near) {
+                        > BRep_Tool::Tolerance(TopoDS::Face(from(k))) + moveReach) {
                     failed = "the put-back changed a face past the move";
                     return {};
                 }
@@ -2618,7 +2618,7 @@ TopoShape onExactSides(
                 BRepExtrema_DistShapeShape onNew(BRepBuilderAPI_MakeVertex(mid).Vertex(), to(j));
                 const double was = BRep_Tool::Tolerance(TopoDS::Edge(from(k)));
                 const double now = BRep_Tool::Tolerance(TopoDS::Edge(to(j)));
-                if (!onNew.IsDone() || onNew.Value() > near + was || now > was + near) {
+                if (!onNew.IsDone() || onNew.Value() > moveReach + was || now > was + moveReach) {
                     char text[160];
                     std::snprintf(
                         text,
@@ -2635,8 +2635,8 @@ TopoShape onExactSides(
             else if (type == TopAbs_VERTEX) {
                 const TopoDS_Vertex& va = TopoDS::Vertex(from(k));
                 const TopoDS_Vertex& vb = TopoDS::Vertex(to(j));
-                if (BRep_Tool::Pnt(va).Distance(BRep_Tool::Pnt(vb)) > near + BRep_Tool::Tolerance(va)
-                    || BRep_Tool::Tolerance(vb) > BRep_Tool::Tolerance(va) + near) {
+                if (BRep_Tool::Pnt(va).Distance(BRep_Tool::Pnt(vb)) > moveReach + BRep_Tool::Tolerance(va)
+                    || BRep_Tool::Tolerance(vb) > BRep_Tool::Tolerance(va) + moveReach) {
                     failed = "the put-back moved a corner past the move";
                     return {};
                 }
