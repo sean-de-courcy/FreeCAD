@@ -657,20 +657,41 @@ void TopoShape::setPyObject(PyObject* obj)
 //     }
 // }
 
+// FreeCAD-CH ops#1324: a rotation entry within 1e-15 of 0, 1 or -1 is taken as that value. A
+// rotation built from a quaternion or an angle carries round-off of a few ulp of 1 (4.4e-16 at
+// most for one rounding; cos 90 deg gives 6.1e-17, a quaternion component of 6.1e-17 gives
+// off-diagonal terms of 1.1e-16), so a sketch's placement or a pattern's turn of 90 or 180 deg
+// differs from the exact one by that much, and differently on each recompute path. Where a
+// tool meets the base only in tangencies and coincidences OCCT's boolean flips on that (a groove
+// built at conversion was refused on every recompute: notes\revolve-tangent-poles-1324.md).
+// A true entry that small is a turn under 1e-15 rad, which moves a point 1 km away by 1e-12 mm,
+// far below Precision::Confusion(). The translation is kept as it is.
+static double snappedRotationEntry(double value)
+{
+    constexpr double roundOff = 1e-15;
+    if (std::abs(value) < roundOff) {
+        return 0.0;
+    }
+    if (std::abs(std::abs(value) - 1.0) < roundOff) {
+        return value > 0.0 ? 1.0 : -1.0;
+    }
+    return value;
+}
+
 void TopoShape::convertTogpTrsf(const Base::Matrix4D& mtrx, gp_Trsf& trsf)
 {
     trsf.SetValues(
-        mtrx[0][0],
-        mtrx[0][1],
-        mtrx[0][2],
+        snappedRotationEntry(mtrx[0][0]),
+        snappedRotationEntry(mtrx[0][1]),
+        snappedRotationEntry(mtrx[0][2]),
         mtrx[0][3],
-        mtrx[1][0],
-        mtrx[1][1],
-        mtrx[1][2],
+        snappedRotationEntry(mtrx[1][0]),
+        snappedRotationEntry(mtrx[1][1]),
+        snappedRotationEntry(mtrx[1][2]),
         mtrx[1][3],
-        mtrx[2][0],
-        mtrx[2][1],
-        mtrx[2][2],
+        snappedRotationEntry(mtrx[2][0]),
+        snappedRotationEntry(mtrx[2][1]),
+        snappedRotationEntry(mtrx[2][2]),
         mtrx[2][3]
     );
 }

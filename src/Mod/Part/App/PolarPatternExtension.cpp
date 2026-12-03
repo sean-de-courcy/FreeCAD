@@ -33,6 +33,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <App/Datums.h>
+#include "TopoShape.h"
 #include <Base/Axis.h>
 #include <Base/Tools.h>
 #include <Mod/Part/App/Tools.h>
@@ -129,6 +130,57 @@ PolarPatternExtension::PolarPatternExtension()
     setReadWriteStatusForMode(initialMode);
 }
 
+namespace
+{
+// FreeCAD-CH ops#1324: the rotation entries of `trsf` within 1e-15 of 0, 1 or -1 taken as those
+// values, keeping `fixed` (the axis) where it is. gp_Trsf::SetRotation() by 90 or 180 deg leaves
+// cos and sin round-off of a few ulp; the threshold's reason is TopoShape::convertTogpTrsf()'s,
+// which does the same for placements.
+void snapRotationRoundOff(gp_Trsf& trsf, const gp_Pnt& fixed)
+{
+    constexpr double roundOff = 1e-15;
+    auto snapped = [](double value) {
+        if (std::abs(value) < roundOff) {
+            return 0.0;
+        }
+        if (std::abs(std::abs(value) - 1.0) < roundOff) {
+            return value > 0.0 ? 1.0 : -1.0;
+        }
+        return value;
+    };
+    const gp_Mat m = trsf.VectorialPart();
+    double r[3][3];
+    bool changed = false;
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            r[i][j] = snapped(m(i + 1, j + 1));
+            changed = changed || r[i][j] != m(i + 1, j + 1);
+        }
+    }
+    if (!changed) {
+        return;
+    }
+    const gp_XYZ p = fixed.XYZ();
+    auto moved = [&](int i) {
+        return p.Coord(i + 1) - (r[i][0] * p.X() + r[i][1] * p.Y() + r[i][2] * p.Z());
+    };
+    trsf.SetValues(
+        r[0][0],
+        r[0][1],
+        r[0][2],
+        moved(0),
+        r[1][0],
+        r[1][1],
+        r[1][2],
+        moved(1),
+        r[2][0],
+        r[2][1],
+        r[2][2],
+        moved(2)
+    );
+}
+}  // namespace
+
 const std::list<gp_Trsf> PolarPatternExtension::calculateTransformations() const
 {
     int occurrences = Occurrences.getValue();
@@ -200,6 +252,9 @@ const std::list<gp_Trsf> PolarPatternExtension::calculateTransformations() const
         else {
             trans.SetRotation(axis.Axis(), angle * i);
         }
+        // FreeCAD-CH ops#1324: a turn by a multiple of 90 deg is exact, as a placement's is
+        // (TopoShape::convertTogpTrsf())
+        snapRotationRoundOff(trans, axis.Location());
         transformations.push_back(trans);
     }
 

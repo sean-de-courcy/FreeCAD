@@ -402,6 +402,66 @@ class TestRevolveApexSeam(unittest.TestCase):
             if sys.platform == "win32":
                 self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
 
+    def testPlacementRoundOffSnapped(self):
+        """ops#1324: a placement's rotation entries within 1e-15 of 0 or +-1 are exact in the
+        shape's location; a real turn of 1e-14 rad is kept."""
+        box = Part.makeBox(1, 2, 3)
+        # a quaternion with cos(90 deg) round-off, as FF1010 Case's sketch carries
+        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 6.123233995736766e-17)
+        for rot in (App.Rotation(V(0, 0, 1), 90), App.Rotation(V(1, 0, 0), 180), noisy):
+            shape = box.copy()
+            shape.Placement = App.Placement(V(5, 6, 7), rot)
+            raw = rot.toMatrix().A
+            got = shape.Placement.toMatrix().A
+            for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+                if abs(raw[i]) < 1e-15:
+                    self.assertEqual(got[i], 0.0, (rot, i))
+                elif abs(abs(raw[i]) - 1.0) < 1e-15:
+                    self.assertEqual(abs(got[i]), 1.0, (rot, i))
+                else:
+                    self.assertEqual(got[i], raw[i], (rot, i))
+            self.assertEqual((got[3], got[7], got[11]), (5.0, 6.0, 7.0))
+        tiny = box.copy()
+        tiny.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), math.degrees(1e-14)))
+        self.assertNotEqual(tiny.Placement.toMatrix().A[1], 0.0)
+
+    def testPolarPatternTurnsExact(self):
+        """ops#1324: a polar pattern's quarter turns move a vertex exactly (no cos 90 round-off)."""
+        doc = self.newDoc()
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 2, 1, 1
+        box.Placement = App.Placement(V(3, 0, 0), App.Rotation())
+        doc.recompute()
+        pattern = body.newObject("PartDesign::PolarPattern", "Pattern")
+        pattern.Originals = [box]
+        pattern.Axis = ([f for f in body.Origin.OriginFeatures if f.Name.startswith("Z_Axis")][0], [""])
+        pattern.Angle = 360
+        pattern.Occurrences = 4
+        doc.recompute()
+        self.assertTrue(pattern.isValid())
+        points = {(v.Point.x, v.Point.y, v.Point.z) for v in pattern.Shape.Vertexes}
+        # the box's corner (5, 1, 1) turned by 90, 180 and 270 deg about z
+        for corner in ((-1.0, 5.0, 1.0), (-5.0, -1.0, 1.0), (1.0, -5.0, 1.0)):
+            self.assertIn(corner, points)
+
+    def testElbowWithConvertersRoundOff(self):
+        """ops#1324: the elbow whose sketch carries the quaternion round-off of FF1010 Case's
+        (q3 = 6.1e-17) builds as with the exact placement: the round-off is snapped away."""
+        exact, base = self.elbowModel(0.0)
+        self.recomputeCapturingStderr(exact.Document)
+        noisy, _ = self.elbowModel(0.0)
+        sk = noisy.Profile[0]
+        q = sk.Placement.Rotation.Q
+        sk.Placement = App.Placement(
+            sk.Placement.Base, App.Rotation(q[0] + 1e-17, q[1], q[2], q[3] + 6.123233995736766e-17)
+        )
+        self.recomputeCapturingStderr(noisy.Document)
+        self.assertEqual(exact.isValid(), noisy.isValid())
+        if exact.isValid():
+            self.assertEqual(exact.Shape.Volume, noisy.Shape.Volume)
+            self.assertEqual(len(exact.Shape.Faces), len(noisy.Shape.Faces))
+
 
 if __name__ == "__main__":
     unittest.main()
