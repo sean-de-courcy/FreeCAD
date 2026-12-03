@@ -625,16 +625,25 @@ class TestSliverMergeVolume(unittest.TestCase):
         except OSError:
             pass
 
-    def model(self, g, height=10.0, h=0.2, placement=None, refine=False):
+    def model(self, g, height=10.0, h=0.2, placement=None, refine=False, frame=None, bosses=None):
+        """The thin boss; `placement` the body's, `frame` the sketches' (the feature's own placement,
+        which the faces carry: a body's placement doesn't reach them); `bosses` the boss sketch's
+        rectangles in place of the one neck"""
         doc = FreeCAD.newDocument("SliverMergeVolume")
         self.docs.append(doc)
         body = models.body(doc)
         if placement is not None:
             body.Placement = placement
-        models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body), height, "Box")
-        boss = models.pad(
-            body, models.sketch(doc, "BossSketch", models.rectangle(5, g, 20, 2 * g), body, z=height), h, "Boss"
+        frame = frame or FreeCAD.Placement()
+
+        def at(z):
+            return frame.multiply(FreeCAD.Placement(V(0, 0, z), FreeCAD.Rotation()))
+
+        models.pad(
+            body, models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body, placement=at(0)), height, "Box"
         )
+        geometry = [edge for rectangle in (bosses or [(5, g, 20, 2 * g)]) for edge in models.rectangle(*rectangle)]
+        boss = models.pad(body, models.sketch(doc, "BossSketch", geometry, body, placement=at(height)), h, "Boss")
         boss.Refine = refine
         doc.recompute()
         return doc, body, boss
@@ -681,12 +690,42 @@ class TestSliverMergeVolume(unittest.TestCase):
     def testAPlacedBodyAndARefinedBossBuild(self):
         g = 0.006
         placed = FreeCAD.Placement(V(3, -7, 11), FreeCAD.Rotation(V(1, 2, 3), 37))
-        for placement, refine in ((placed, False), (None, True), (placed, True)):
-            with self.subTest(placed=placement is not None, refine=refine):
-                doc, _, boss = self.model(g, placement=placement, refine=refine)
+        far = FreeCAD.Placement(V(1e6, -2e6, 5e5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        for placement, frame, refine in (
+            (placed, None, False),
+            (None, None, True),
+            (placed, None, True),
+            (None, placed, False),
+            (None, far, False),
+            (placed, placed, True),
+        ):
+            with self.subTest(placed=placement is not None, frame=frame, refine=refine):
+                doc, _, boss = self.model(g, placement=placement, refine=refine, frame=frame)
                 self.assertBuilt(boss)
+                if frame is not None:
+                    # The feature's own placement is the frame's: the event's faces are matched
+                    # under a non-identity transform
+                    self.assertFalse(boss.Placement.isIdentity())
                 dv = self.logged(doc, "Boss")
-                self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-9)
+                self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-8 if frame is far else 1e-9)
+
+    def testTwoJointsInOneBooleanAndASecondBoss(self):
+        """Two necks in one feature's Boolean, then a second boss whose Boolean re-trims the faces
+        the first merged (its own merge counts; the first's event then misses, its faces made no more)"""
+        g = 0.006
+        doc, _, boss = self.model(g, bosses=[(5, g, 20, 2 * g), (5, 10 - 2 * g, 20, 10 - g)])
+        self.assertBuilt(boss)
+        self.assertTrue(self.merged(boss))
+        self.assertAlmostEqual(self.logged(doc, "Boss")["change"], 30 * g * 0.2, delta=1e-9)
+        doc, body, boss = self.model(g)
+        second = models.pad(
+            body, models.sketch(doc, "Boss2Sketch", models.rectangle(5, 10 - 2 * g, 20, 10 - g), body, z=10), 0.2, "Boss2"
+        )
+        doc.recompute()
+        self.assertBuilt(second)
+        dv = self.logged(doc, "Boss2")
+        self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-9)
+        self.assertAlmostEqual(dv["after"], 2000 + 30 * g * 0.2, delta=1e-8)
 
     def testWithTheMergeOffNothingChanges(self):
         self.boolean.SetBool("MergeTolerantSlivers", False)

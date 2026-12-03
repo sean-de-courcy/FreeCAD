@@ -3035,11 +3035,11 @@ namespace
 {
 /// Review n1's thin boss (T2): the box and a boss x 5..20, y g..2g, z 10..10.2: a neck with a
 /// square end on the wall x 20; \a height the box's
-std::vector<Part::TopoShape> thinBossModel(double g, double height = 10)
+std::vector<Part::TopoShape> thinBossModel(double g, double height = 10, bool endAtX0 = false)
 {
     return {
         Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, height).Shape(), 1),
-        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(5, g, height), 15, g, 0.2).Shape(), 2)
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(endAtX0 ? 0 : 5, g, height), 15, g, 0.2).Shape(), 2)
     };
 }
 
@@ -3084,19 +3084,25 @@ TEST_F(SliverMergeTest, aMergeRecordsTheFacesItReplacedForTheVolume)
         {"thin boss g 0.0100", thinBossModel(0.0100)},
         {"ledge strip g 0.006", ledgeModel(true, 0.006)},
         {"neck g 0.006", neckModel(0.006)},
+        // The neck's square end on the wall x 0, by its faces' UV bounds: the merge's area bound
+        // passes with room here at both box heights (at x 20 it sits on the bound at height 10 and
+        // refuses at 20: notes/sliver-merge-1082.md section 28)
+        {"thin boss end at x 0, box 10 high", thinBossModel(0.006, 10, true)},
+        {"thin boss end at x 0, box 20 high", thinBossModel(0.006, 20, true)},
     };
     for (const auto& [name, model] : cases) {
         const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
-        const std::size_t before = Part::recentSliverMerges().size();
         const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
         const auto events = Part::recentSliverMerges();
         ASSERT_FALSE(events.empty()) << name;
-        ASSERT_TRUE(events.size() > before || before == 64U) << name;
+        // The newest event is this Boolean's: its merged faces are this result's (an older event's
+        // are another result's, whatever the registry's size)
         const Part::SliverMergeEvent& event = events.back();
+        ASSERT_FALSE(event.merged.empty()) << name;
         TopTools_IndexedMapOfShape faces;
         TopExp::MapShapes(merged.getShape(), TopAbs_FACE, faces);
         for (const TopoDS_Shape& face : event.merged) {
-            EXPECT_TRUE(faces.Contains(face)) << name;
+            ASSERT_TRUE(faces.Contains(face)) << name;
         }
         const double exact = Part::MassProperties::volume(off.getShape(), true);
         const TopoDS_Compound unmerged = unmergedFaces(merged.getShape(), event);
