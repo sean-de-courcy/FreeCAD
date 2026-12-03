@@ -525,13 +525,15 @@ class TestUpToNextRule(unittest.TestCase):
 
     # -- T18 regions on a tangent: a post under an elbow (ops#1191) -------------------------------
 
-    def postUnderElbow(self, R=5.0, H=8.0, shift=0.0):
+    def postUnderElbow(self, R=5.0, H=8.0, shift=0.0, holdRegions=False):
         """A team studio's form, designed: a slab (top z 0); a disc of radius R at z H revolved by
         45 degrees down about the x-parallel line through (0, -R, H) (an elbow whose bend radius is
         R); a tube padded from the elbow's end into the slab; a short tube on the disc (H to
         H + 3); a post of radius R padded from the disc down to the slab's top. Post, elbow and
         tube all reach x = -R and x = R: the plane x = +-R touches each of them, along a line or
-        a curve. `shift` moves the elbow and the tube along +x (off the plane x = -R). Returns the
+        a curve. `shift` moves the elbow and the tube along +x (off the plane x = -R); with
+        `holdRegions` the regions are cut from the unshifted footprint, so they stay the same
+        regions and only the slit between x = -R and the elbow changes (review r3 F2). Returns the
         body, its last feature, and the two regions on z 0 beside the post under the elbow (each
         bounded by the post's circle, the line x = +-R and the tube's footprint)."""
         body = self.body(box(-60, -90, -6, 60, 30, 0))
@@ -589,7 +591,8 @@ class TestUpToNextRule(unittest.TestCase):
         # the regions, from the tube's footprint on z 0
         cut = tube.AddSubShape.common(box(-100, -100, -0.5e-3, 100, 100, 0.5e-3))
         footTop = [face for face in cut.Faces if abs(face.Surface.Axis.z) > 0.99 and face.CenterOfMass.z > 0][0]
-        foot = Part.Face(footTop.OuterWire.translated(V(0, 0, -footTop.CenterOfMass.z)))
+        foot = Part.Face(footTop.OuterWire.translated(
+            V(-shift if holdRegions else 0, 0, -footTop.CenterOfMass.z)))
         postDisc = Part.Face(Part.Wire(Part.makeCircle(R, V(0, 0, 0), V(0, 0, 1))))
         regions = []
         for x0 in (-R, 0.7 * R):
@@ -648,6 +651,11 @@ class TestUpToNextRule(unittest.TestCase):
         sk = self.regionSketch(body, regions)
         self.assertEqual(len(sk.Shape.Wires), 2)
         f = self.feature(body, "Pad", sk, V(0, 0, 1))
+        self.assertBuiltAsT18(f, part, regions)
+
+    def assertBuiltAsT18(self, f, part, regions, R=5.0, H=8.0):
+        """T18's result: one solid, two gaps each the ray integral of its region, under H, the
+        walls on x = +-R, mirror-equal."""
         self.assertTrue(f.isValid(), f.getStatusString())
         self.assertEqual(len(f.Shape.Solids), 1)
         added = f.Shape.cut(part)
@@ -658,9 +666,9 @@ class TestUpToNextRule(unittest.TestCase):
             expected = self.rayGap(region, part)
             self.assertAlmostEqual(gap.Volume, expected, delta=2e-3 * expected)
             # nothing above the elbow: the gap stays under H
-            self.assertLess(gap.BoundBox.ZMax, 8.0 + 1e-6)
+            self.assertLess(gap.BoundBox.ZMax, H + 1e-6)
             # the wall back on the exact plane x = +-R
-            self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), 5.0, delta=1e-6)
+            self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), R, delta=1e-6)
         self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-4 * gaps[1].Volume)
 
     def testTwoRegionsOnATangentMatchOnshape(self):
@@ -705,21 +713,29 @@ class TestUpToNextRule(unittest.TestCase):
     def testTwoRegionsOnATangentSlitsAsOnshape(self):
         """T18i (ops#1310 oracle RB290-291): Onshape refuses up to next once the elbow and the tube
         stand 1e-7 off the plane x = -R (a slit its per-point rule sees through), and builds as at
-        exact tangency at 5e-8. A slit of 2e-6: loud. 5e-8: built, as T18. Between 1e-7 and about
-        1e-6 the fork builds closed: a line's distance to a surface tangent to it reads up to ~9.5e-7
-        at exact contact, so nothing here tells such a slit from contact (debt,
-        notes/uptonext-contact-inset-1310.md 7)."""
-        for shift in (2e-6,):
-            body, post, regions = self.postUnderElbow(shift=shift)
-            f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
-            self.assertFalse(f.isValid(), "shift %g built" % shift)
-            App.closeDocument(self.doc.Name)
-            self.doc = App.newDocument("TestUpToNextRule")
-        body, post, regions = self.postUnderElbow(shift=5e-8)
+        exact tangency at 5e-8. The regions are held (cut from the unshifted footprint), so only
+        the slit changes. A slit of 2e-6, wider than the inset: the inset run leaves it open and
+        the feature fails, loud. 5e-8: built as T18. Between 1e-7 and the inset (1e-6) the fork
+        builds closed: debt, ops#1315 (T18j pins it)."""
+        body, post, regions = self.postUnderElbow(shift=2e-6, holdRegions=True)
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertFalse(f.isValid(), "a slit of 2e-6 built")
+        self.assertIn("meets nothing ahead", f.getStatusString())
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("TestUpToNextRule")
+        body, post, regions = self.postUnderElbow(shift=5e-8, holdRegions=True)
         part = post.Shape.copy()
         f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
-        self.assertTrue(f.isValid(), f.getStatusString())
-        self.assertEqual(len(f.Shape.cut(part).Solids), 2)
+        self.assertBuiltAsT18(f, part, regions)
+
+    @unittest.expectedFailure
+    def testTwoRegionsOnATangentSlitInsideTheInsetFails(self):
+        """T18j (ops#1315, debt): a slit of 2e-7, regions held. Onshape refuses (RB290-291); the
+        fork builds it closed, since a slit narrower than the inset doesn't survive the inset run
+        and no check tells it from contact. Expected to fail until ops#1315 is fixed."""
+        body, post, regions = self.postUnderElbow(shift=2e-7, holdRegions=True)
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertFalse(f.isValid(), "a slit of 2e-7 built closed")
 
     def testTwoRegionsOnATangentRouteOffFails(self):
         """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
@@ -737,12 +753,20 @@ class TestUpToNextRule(unittest.TestCase):
         """T18c (ops#1310 skeptic, the slit ladder): the elbow and the tube moved 1e-5 and 1e-3 off
         the plane x = -R, the post still tangent to it. Region B's points in the slit see past the
         elbow, so the region is no closed gap: the inset run stays joined, and the feature fails
-        loud as before (never built as closed)."""
+        loud as before (never built as closed). Regions held (review r3 F2), so the refusal is the
+        slit's, not a strip beyond the footprint's."""
         for shift in (1e-5, 1e-3):
-            body, post, regions = self.postUnderElbow(shift=shift)
+            body, post, regions = self.postUnderElbow(shift=shift, holdRegions=True)
             f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
             self.assertFalse(f.isValid(), "shift %g built: %s" % (shift, f.getStatusString()))
-            self.doc.removeObject(f.Name)
+            # the inset run refused too, so the first run's refusal stands (Joined at auto fuzzy)
+            status = f.getStatusString()
+            self.assertTrue(
+                "meets nothing ahead" in status or self.CANT_TELL in status,
+                "shift %g: %s" % (shift, status),
+            )
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestUpToNextRule")
 
     def testTwoRegionsOnATangentPocketUnchanged(self):
         """T18d: a Pocket from the same regions (into air: it removes nothing) is not taken by the

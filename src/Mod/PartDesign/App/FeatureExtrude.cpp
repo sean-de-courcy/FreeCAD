@@ -2145,7 +2145,9 @@ TopoShape ownerUpToNext(
 // wall, so the rule reads Joined, though every point of the region meets the elbow. Moved into the
 // region by kContactInset the side no longer touches the contact and the cut splits right (designed
 // model and the studio, both sides). The tool is built from that inset region, verified by rays
-// and the closing faces' distance to the exact side, and its wall put back on the exact side.
+// (overlap and far-face checks), and its wall put back on the exact side. Whether the region is
+// closed at the contact rests on the inset run alone: a slit narrower than about the inset builds
+// closed (debt, ops#1315).
 
 /// The inset of a tangent side, below the rule's tolerance (1e-6) in effect: from 1e-6 the cut
 /// splits on every model measured, at 3e-7 it does not (q12, q17)
@@ -2408,8 +2410,9 @@ TopoShape insetRegion(
 }
 
 /// \a tool, built from the inset region, with its faces on the moved sides put back on the exact
-/// sides (their edges and corners with them, the tolerances raised to the move), its element map
-/// kept index for index. Null when the result isn't valid or its topology changed
+/// sides (their edges and corners with them, the tolerances raised to the move), each element's
+/// name following it through the reshape and fix histories (a unique nearest within the move as
+/// the fallback). Null when the result isn't valid or its topology changed
 TopoShape onExactSides(
     const TopoShape& tool,
     const gp_Pln& plane,
@@ -2649,8 +2652,8 @@ TopoShape onExactSides(
     ShapeAnalysis_ShapeTolerance tolerance;
     const double was = tolerance.Tolerance(tool.getShape(), 1);
     const double now = tolerance.Tolerance(out, 1);
-    // the move adds at most about the inset to a tolerance (the closing faces lie within 1.22 x
-    // the inset of the exact side, q17-q18)
+    // the move adds at most about the inset to a tolerance (the moved edges lie within 1.22 x the
+    // inset of the part, q17-q18: the move itself plus the section curve's deviation)
     if (now > was + 4.0 * inset) {
         char text[96];
         std::snprintf(text, sizeof(text), " (%.3g to %.3g)", was, now);
@@ -2677,10 +2680,11 @@ TopoShape onExactSides(
     return result;
 }
 
-/// Checks of the inset tool independent of the booleans that join (skeptic 1, 4, 6): no overlap
-/// with the part; rays from the region (a grid, and next to each moved side) stop at the tool's far
-/// face exactly where they first meet the part; the closing faces reach the exact sides along the
-/// moved walls' far edges. Empty when all hold, else what failed
+/// Checks of the inset tool against the part (skeptic 1, 4, 6): no overlap with the part; rays
+/// from the region (a grid, and next to each moved side) stop at the tool's far face exactly where
+/// they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
+/// sanity check of the section curves, loud only: it can't tell a slit from contact, since the
+/// edges are the tool's own intersection with the part). Empty when all hold, else what failed
 std::string contactToolFails(
     const TopoShape& tool,
     const TopoShape& region,
@@ -2786,7 +2790,7 @@ std::string contactToolFails(
         if (samples < 25) {
             return "too few rays from the region";
         }
-        // the closing faces reach the exact side along each moved wall's far edges
+        // each moved wall's far edges lie on the part (within 1.5 x the inset)
         int closures = 0;
         for (const ContactSide& side : sides) {
             const gp_Dir across(gp_Vec(side.along).Crossed(gp_Vec(dir)));
@@ -2815,12 +2819,12 @@ std::string contactToolFails(
                         && curve.Line().Direction().IsParallel(dir, Precision::Angular())) {
                         continue;  // the wall's ends
                     }
-                    // the closing faces reach the exact side at each station: a check for an
-                    // opening wider than the inset, not a slit detector. A slit of 1e-7 to ~1e-6
-                    // (Onshape refuses from 1e-7, RB290-291) can't be told from contact: the inset
-                    // run doesn't see it, and distances at a tangent contact read up to 1.22 x the
-                    // inset at a station, up to 1e-5 along a line (review r2 R1; debt, the note's
-                    // section 7)
+                    // a station of the edge, moved back by the inset, lies within 1.5 x the inset
+                    // of the part. The edge is the tool's own intersection with the part, so this
+                    // reads the move plus the curve's deviation (1.0 to 1.22 x the inset, q17) at
+                    // any slit width for which a tool exists: it fails only on a loose section
+                    // curve, never on a slit. A slit narrower than the inset (1e-7 to 1e-6; Onshape
+                    // refuses from 1e-7, RB290-291) builds closed: debt, ops#1315 (review r3 F1)
                     for (int k = 0; k <= 33; ++k) {
                         const gp_Pnt p =
                             curve.Value(c0 + (c1 - c0) * k / 33).Translated(-d * gp_Vec(side.inward));
