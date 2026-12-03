@@ -136,6 +136,7 @@ from parttests.FlatFaceAxesTest import FlatFaceAxesTest
 from parttests.RefineFuseEdgesTest import RefineFuseEdgesTest
 from parttests.RefinePlaneHolesTest import RefinePlaneHolesTest
 from parttests.RefineDirectPlanesTest import RefineDirectPlanesTest
+from parttests.RefineRadialStepTest import RefineRadialStepTest
 from parttests.RefineInternalVertexTest import RefineInternalVertexTest
 from parttests.RefineSplitWallsTest import RefineSplitWallsTest  # ops#1044
 from parttests.RefineSplitWallsTest import RefineSplitWallReferenceTest  # ops#1044
