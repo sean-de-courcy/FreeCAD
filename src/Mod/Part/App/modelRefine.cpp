@@ -912,11 +912,11 @@ const TopoDS_Face fixFace(const TopoDS_Face& f)
 }
 
 // Whether a piece of a wire turns against the cylinder's axis: its moment about the axis is
-// opposite to it. A null moment, a piece that moves only radially, turns neither way and counts as
-// with the axis. gp_Vec::IsOpposite() threw gp_VectorWithNullMagnitude on it, and the throw failed
-// the refine of the whole shape (ops#1323: a short B-spline edge along the axis at the circle's
-// extreme point projects to steps towards the axis; from FF1010 Case #35 on, every coplanar face
-// of the body stayed split). Otherwise the test is IsOpposite()'s, as before.
+// opposite to it. A null moment (a piece that moves only radially) is not against it.
+// gp_Vec::IsOpposite() threw gp_VectorWithNullMagnitude on a null moment, and the throw failed the
+// refine of the whole shape (ops#1323: a short B-spline edge along the axis at the circle's extreme
+// point projects to steps towards the axis; from FF1010 Case #35 on, every coplanar face of the body
+// stayed split). Otherwise the test is IsOpposite()'s, as before.
 static bool againstAxis(const gp_Vec& moment, const gp_Vec& axis)
 {
     return moment.Magnitude() > gp::Resolution() && moment.IsOpposite(axis, Precision::Confusion());
@@ -998,8 +998,13 @@ bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSur
                     double dist = dv.Magnitude();
 
                     if (dist > 0) {
-                        // Check orientation of this piece in relation to cylinder axis
-                        if (againstAxis((bv - cv).Crossed(dv), av)) {
+                        // Check orientation of this piece in relation to cylinder axis. A piece
+                        // that moves only radially turns nothing (ops#1323)
+                        const gp_Vec moment = (bv - cv).Crossed(dv);
+                        if (moment.Magnitude() <= gp::Resolution()) {
+                            dist = 0.0;
+                        }
+                        else if (againstAxis(moment, av)) {
                             dist = -dist;
                         }
 
@@ -1191,27 +1196,46 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     return wire;
 }
 
-// A face built for a group from wires that encircle the axis: kept when valid, with no tolerance of
-// the group's grown past growthAllowed(), and with the group's area within 1e-4 of it (the cap of
-// coversGroup()'s slack); else null, the group's tolerances put back. These branches built their face
-// unchecked: once the wire test stopped throwing (ops#1323), a merge across a seam with sliver edges
-// came out 45 mm2 short of its 998 mm2 group (FF1010 Case #35). Not coversGroup(): both OCCT
-// integrations, default and adaptive, read the right merges of a pattern's three rotated copies
-// 0.026 mm2 (3e-5) short of their pieces, where a fine mesh of each merged face and of its pieces
-// agree to 1e-5 mm2 (FF1010 Case #38)
-static TopoDS_Face keptEncirclingFace(
+// A cylinder face built for a group outside the joined branch (which checks its own face): kept
+// when valid, with no tolerance of the group's grown past growthAllowed(), and covering the group's
+// area; else null, the group's tolerances put back. These branches returned their face unchecked.
+// Once the wire test stopped throwing (ops#1323), groups that used to fail the whole refine reach
+// them, and one (a full band over a partial one, sliver edges at the seam) came out 45 mm2 short of
+// its 998 mm2 group (FF1010 Case #35). The area: coversGroup() with the adaptive readout, or a
+// difference within what the face's vertices allow: a curve on the face may end anywhere within
+// its vertex's tolerance, and the area integrated inside the curves then misses at most one turn
+// (2 pi r) times that gap per vertex (capped at 1e-4 of the area, coversGroup()'s cap). FF1010 Case
+// #38's three rotated pattern copies carry a vertex of tolerance 7.3e-4 from the boolean (their
+// pieces have the same); their right merges read 0.026 mm2 short (pi r times the 7.2e-4 gap), where
+// a fine mesh of each merged face and of its pieces agree. A throw while checking refuses.
+static TopoDS_Face keptCylinderFace(
     const FaceVectorType& faces,
     const Tolerances& before,
-    const TopoDS_Face& face
+    const TopoDS_Face& face,
+    double radius
 )
 {
-    bool kept = !face.IsNull() && !before.grew() && BRepCheck_Analyzer(face).IsValid();
-    if (kept) {
-        double area = 0.0;
-        for (const auto& f : faces) {
-            area += readoutFaceArea(f);
+    bool kept = false;
+    try {
+        kept = !face.IsNull() && !before.grew() && BRepCheck_Analyzer(face).IsValid();
+        if (kept && !coversGroup(faces, face, readoutFaceArea)) {
+            double area = 0.0;
+            for (const auto& f : faces) {
+                area += readoutFaceArea(f);
+            }
+            double vertexSlack = 0.0;
+            TopTools_IndexedMapOfShape vertices;
+            TopExp::MapShapes(face, TopAbs_VERTEX, vertices);
+            for (int index = 1; index <= vertices.Extent(); ++index) {
+                vertexSlack += 2.0 * std::numbers::pi * radius
+                    * BRep_Tool::Tolerance(TopoDS::Vertex(vertices(index)));
+            }
+            kept = std::fabs(readoutFaceArea(face) - area)
+                <= 1e-7 * area + Precision::Confusion() + std::min(vertexSlack, 1e-4 * area);
         }
-        kept = std::fabs(readoutFaceArea(face) - area) <= 1e-4 * area + Precision::Confusion();
+    }
+    catch (Standard_Failure&) {
+        kept = false;
     }
     if (!kept) {
         before.putBack();
@@ -1280,6 +1304,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     if (encirclingWires.empty()) {
+        const Tolerances before(groupCompound(faces));
         // We can use the result of the bounding box sort. First wire is the outer wire
         wireIt = allWires.begin();
         BRepBuilderAPI_MakeFace faceMaker(surface, *wireIt);
@@ -1295,7 +1320,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        return withinOnePeriod(fixFace(faceMaker.Face()));
+        return keptCylinderFace(
+            faces,
+            before,
+            withinOnePeriod(fixFace(faceMaker.Face())),
+            surface->Radius()
+        );
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1346,7 +1376,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return keptEncirclingFace(faces, before, withinOnePeriod(fixFace(faceMaker.Face())));
+            return keptCylinderFace(
+                faces,
+                before,
+                withinOnePeriod(fixFace(faceMaker.Face())),
+                surface->Radius()
+            );
         }
         else {
             // Add the inner wires first, because otherwise those that cut the seam edge will fail
@@ -1374,7 +1409,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return keptEncirclingFace(faces, before, withinOnePeriod(fixFace(faceMaker.Face())));
+            return keptCylinderFace(
+                faces,
+                before,
+                withinOnePeriod(fixFace(faceMaker.Face())),
+                surface->Radius()
+            );
         }
     }
 }

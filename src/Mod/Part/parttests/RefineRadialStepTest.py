@@ -10,9 +10,14 @@ the moment is a null vector, and gp_Vec::IsOpposite() threw gp_VectorWithNullMag
 failed the refine of the whole shape: in FF1010 Case every coplanar face of the body stayed split
 from feature 35 on. A null moment now counts as with the axis.
 
-With the throw gone such groups reach the branches that build a face from two encircling wires,
-which kept it unchecked; they now keep it only when valid, with no tolerance grown past the
-allowance, and covering the group's area to 1e-4.
+With the throw gone such groups reach the branches of FaceTypedCylinder::buildFace() other than
+the joined one, which kept their face unchecked; they now keep it only when valid, with no
+tolerance grown past the allowance, and covering the group's area (coversGroup(), or within what
+the face's vertex tolerances allow). The tests below show right merges kept through each of the
+three branches (the walls with the bulging edge: no encircling wire; band and part: two encircling
+wires; with the window: two encircling wires and an inner one).
+No designed case refuses: the measured wrong build (a full band over a partial one with sliver
+edges at the seam, 45 mm2 short) has no small designed equivalent yet.
 
 `Part.refineCounters()` says which path ran: "sewn n" means its sewnFaces rose by n across the
 refine (the uniter merged), 0 that the uniter merged nothing. Every model is designed and every
@@ -112,3 +117,29 @@ class RefineRadialStepTest(unittest.TestCase):
                 self.assertAlmostEqual(
                     refined.Volume, math.pi * R * R + angle / 2.0 * R * R, places=6
                 )
+
+    def test_encircling_merge_with_a_window_kept(self):
+        """Band and part (from 30 degrees) with a window cut through the band's wall (a box 4 wide,
+        2 deep, z 1.3 to 1.7, at -y): the walls merge into one face with the window as a hole (built
+        from two encircling wires and an inner one). Wall area 2 pi r + pi r less r * theta * 0.4, theta = 2 asin(2 / r);
+        volume less 0.4 times the circular segment between y = -r and y = -r + 1, |x| <= 2"""
+        solid = band_and_part(30.0, 180.0)
+        box = Part.makeBox(4.0, 2.0, 0.4, V(-2.0, -R - 1.0, 1.3))
+        cut = solid.cut(box)
+        self.assertEqual(len(cylinders(cut)), 2)
+        refined, sewnFaces = refine(cut)
+        walls = cylinders(refined)
+        self.assertEqual(len(walls), 1)
+        # the face fix joins the two encircling loops along a new seam: one wire, and the window
+        self.assertEqual(len(walls[0].Wires), 2)
+        self.assertGreaterEqual(sewnFaces, 1)
+        self.assertTrue(refined.isValid())
+        theta = 2.0 * math.asin(2.0 / R)
+        self.assertAlmostEqual(walls[0].Area, 3.0 * math.pi * R - R * theta * 0.4, places=6)
+
+        def primitive(x):
+            return x / 2.0 * math.sqrt(R * R - x * x) + R * R / 2.0 * math.asin(x / R)
+
+        segment = primitive(2.0) - primitive(-2.0) - (R - 1.0) * 4.0
+        volume = math.pi * R * R + math.pi / 2.0 * R * R - 0.4 * segment
+        self.assertAlmostEqual(refined.Volume, volume, places=6)
