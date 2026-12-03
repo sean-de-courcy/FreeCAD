@@ -608,6 +608,56 @@ class TestStudioPatterns(unittest.TestCase):
         self.assertValid(hole)
         self.assertRefused(lp, "Drill", "Through all", "Reapply")
 
+    # ------------------------------------------------------------------------------- span check by boxes (ops#1194)
+    # A copy spans when the part within its footprint lies between its ends, within 1e-5. When the
+    # whole part does, within half that, the boxes decide without intersecting the part with the
+    # column over the footprint; otherwise the intersection does. The verdict is the same.
+    def throughAllSketchedBelowTheTop(self, below):
+        """A Through all hole r3 sketched below the plate's top (z 10) by below, patterned along x:
+        every copy's start lies that far under the part's top."""
+        self.plate()
+        hole = self.holeOwner(Type="ThroughAll", z=10.0 - below)
+        lp = linear(self.part(), "LP", [hole], X_AXIS, 40, 3)
+        self.doc.recompute()
+        self.assertValid(hole)
+        return lp
+
+    def testThroughAllSpanWithinHalfTheToleranceIsCopied(self):
+        """Started 4e-6 under the top: the whole part lies between the copy's ends within half the
+        tolerance, so the boxes accept; the intersection would too (4e-6 < 1e-5)."""
+        lp = self.throughAllSketchedBelowTheTop(4e-6)
+        self.assertValid(lp)
+        self.assertTipVolume(60 * 20 * 10 - 3 * self.hole(10))
+
+    def testThroughAllSpanWithinTheToleranceIsCopied(self):
+        """Started 7e-6 under the top: past half the tolerance, so the boxes leave it to the
+        intersection, which finds the part's top within the tolerance of the copy's start."""
+        lp = self.throughAllSketchedBelowTheTop(7e-6)
+        self.assertValid(lp)
+        self.assertTipVolume(60 * 20 * 10 - 3 * self.hole(10))
+
+    def testThroughAllJustNotSpanningIsRefused(self):
+        """Started 2e-5 under the top: the part's top lies above the copy's start by more than the
+        tolerance, within the footprint: refused, as an instance there would start inside it."""
+        lp = self.throughAllSketchedBelowTheTop(2e-5)
+        self.assertRefused(lp, "Through all", "Reapply")
+
+    def testThroughAllHoleWithItsDrillPointOnThePlateIsCopied(self):
+        """A Through all Hole with its 118 deg drill point on the plain plate: the cone lies below
+        the plate (Through all reaches past it), so every copy spans, whichever end is the
+        footprint."""
+        self.plate()
+        sk = studioSketch(self.doc, self.S, "DrillSk", z=10, circles=((10, 10, HOLE_R),))
+        hole = makeOwner(
+            self.doc, self.S, "Hole", "Drill", sk, ("P",),
+            Diameter=2 * HOLE_R, DepthType="ThroughAll", Refine=True
+        )
+        self.assertEqual(hole.DrillPoint, "Angled")
+        lp = linear(self.part(), "LP", [hole], X_AXIS, 40, 3)
+        self.doc.recompute()
+        self.assertValid(hole, lp)
+        self.assertTipVolume(60 * 20 * 10 - 3 * self.hole(10))
+
     def testHoleUpToNextStillReRunsWithReapplyOff(self):
         """Up to next is re-run per instance with Reapply off too (oracle 9, R2): three holes
         through the plate."""

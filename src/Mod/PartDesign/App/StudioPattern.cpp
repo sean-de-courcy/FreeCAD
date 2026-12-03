@@ -250,6 +250,15 @@ bool everyCopySpans(
         double px0, py0, pz0, px1, py1, pz1;
         toolBox.Get(x0, y0, z0, x1, y1, z1);
         partBox.Get(px0, py0, pz0, px1, py1, pz1);
+        const double tolerance = 1e-5;
+        // ops#1194: the whole part lies between the copy's ends, whichever end the footprint is
+        // taken from below (with a tip, the two choices' common range): so does any piece of the
+        // part, the Common's below too, and the copy spans without building it. Half the
+        // tolerance: room for the two boxes' rounding, so this accepts only what the Common would
+        const double tipHeight = tip ? *tip : 0.0;
+        if (pz0 >= z0 + tipHeight - tolerance / 2 && pz1 <= z1 - tipHeight + tolerance / 2) {
+            continue;
+        }
         const double margin = 1.0;
         const double low = std::min(pz0, z0) - margin;
         const double high = std::max(pz1, z1) + margin;
@@ -280,7 +289,6 @@ bool everyCopySpans(
         }
         double cx0, cy0, cz0, cx1, cy1, cz1;
         inColumn.Get(cx0, cy0, cz0, cx1, cy1, cz1);
-        const double tolerance = 1e-5;
         if (cz0 < lowEnd - tolerance || cz1 > highEnd + tolerance) {
             return false;
         }
