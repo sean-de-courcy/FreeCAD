@@ -566,6 +566,11 @@ std::atomic<unsigned long> directPlaneFacesCount {0};
 std::atomic<unsigned long> sewnFacesCount {0};
 std::atomic<unsigned long> cylinderRefusedCount {0};
 std::atomic<unsigned long> cylinderKeptByGapsCount {0};
+// The cylinder faces this thread's refines built and the check refused, leaving their groups split
+// (ops#1323): BRepBuilderAPI_RefineModel::refusedCylinders() reads its change over one Build()
+thread_local unsigned long cylinderNotKeptHere = 0;
+// ModelRefine::refuseCylindersForTests()
+thread_local bool refuseCylindersHere = false;
 
 // Groups of at most this many wires get the shape check on their direct face; above it the
 // check, whose cost grows with the square of the wires (93-119 s at 5600 wires), is skipped
@@ -1276,7 +1281,8 @@ static TopoDS_Face keptCylinderFace(
 {
     bool kept = false;
     try {
-        kept = !face.IsNull() && !before.grew() && BRepCheck_Analyzer(face).IsValid();
+        kept = !refuseCylindersHere && !face.IsNull() && !before.grew()
+            && BRepCheck_Analyzer(face).IsValid();
         if (kept && !coversGroup(faces, face, readoutFaceArea)) {
             double area = 0.0;
             double slack = curveGapSlack(face, radius);
@@ -1297,6 +1303,7 @@ static TopoDS_Face keptCylinderFace(
     if (!kept) {
         if (!face.IsNull()) {
             ++cylinderRefusedCount;
+            ++cylinderNotKeptHere;
         }
         before.putBack();
         return {};
@@ -3966,6 +3973,13 @@ void ModelRefine::cylinderCheckCounters(unsigned long& refused, unsigned long& k
     keptByGaps = cylinderKeptByGapsCount.load();
 }
 
+bool ModelRefine::refuseCylindersForTests(bool on)
+{
+    const bool was = refuseCylindersHere;
+    refuseCylindersHere = on;
+    return was;
+}
+
 void FaceUniter::fixOrientation(const TopoDS_Shell& shell)
 {
     // a shell whose sense process() set from the input's volume keeps it: the orientation flags
@@ -4022,6 +4036,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
     if (myShape.IsNull()) {
         throw Standard_Failure("Cannot remove splitter from empty shape");
     }
+    const unsigned long notKeptBefore = cylinderNotKeptHere;
 
     if (myShape.ShapeType() == TopAbs_SOLID) {
         const TopoDS_Solid& solid = TopoDS::Solid(myShape);
@@ -4117,6 +4132,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
         myShape = comp;
     }
 
+    myRefusedCylinders = cylinderNotKeptHere != notKeptBefore;
     Done();
 }
 

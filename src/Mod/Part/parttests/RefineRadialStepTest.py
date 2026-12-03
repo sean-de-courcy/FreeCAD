@@ -17,7 +17,11 @@ the measured gaps of its curves at the wire's vertices allow). The tests below s
 kept through each of the three branches (the walls with the bulging edge: no encircling wire; band
 and part: two encircling wires; with the window: two encircling wires and an inner one).
 No designed case refuses: the measured wrong build (a full band over a partial one with sliver
-edges at the seam, 45 mm2 short) has no small designed equivalent yet.
+edges at the seam, 45 mm2 short) has no small designed equivalent yet. What follows a refusal is
+tested with `Part.refineRefuseCylinders(True)`, which makes the check refuse every face: a refused
+group stayed in all its pieces, where the UnifySameDomain fallback had merged them before the
+check (FF1010 Case #35: 212 faces instead of 209, and a later Up to next read its profile as
+partly inside). The fallback now runs after a refusal and is taken when it leaves fewer faces.
 
 `Part.refineCounters()` says which path ran: "sewn n" means its sewnFaces rose by n across the
 refine (the uniter merged), 0 that the uniter merged nothing. Every model is designed and every
@@ -82,6 +86,17 @@ def band_and_part(start, span):
     part = Part.makeCylinder(R, 1.0, V(0, 0, 0), V(0, 0, 1), span)
     part.rotate(V(0, 0, 0), V(0, 0, 1), start)
     return top.fuse(part)
+
+
+def sectors(z0, z1, cuts):
+    """Wall pieces of a cylinder r 10 from z0 to z1: one solid sector per pair of successive
+    angles in `cuts` (degrees), fused, so the wall stays split at each cut"""
+    pieces = []
+    for a0, a1 in zip(cuts, cuts[1:]):
+        piece = Part.makeCylinder(R, z1 - z0, V(0, 0, z0), V(0, 0, 1), a1 - a0)
+        piece.rotate(V(0, 0, 0), V(0, 0, 1), a0)
+        pieces.append(piece)
+    return pieces[0].fuse(pieces[1:]) if len(pieces) > 1 else pieces[0]
 
 
 class RefineRadialStepTest(unittest.TestCase):
@@ -149,3 +164,85 @@ class RefineRadialStepTest(unittest.TestCase):
         segment = primitive(2.0) - primitive(-2.0) - (R - 1.0) * 4.0
         volume = math.pi * R * R + math.pi / 2.0 * R * R - 0.4 * segment
         self.assertAlmostEqual(refined.Volume, volume, places=6)
+
+    def test_refused_group_merged_by_the_fallback(self):
+        """A wall in five pieces: a full band z 1..2 in two halves (cut at 0 and 180 degrees) over a
+        part z 0..1 from 30 to 210 degrees in three (cut at 90 and 150). With every cylinder face
+        refused the uniter leaves all five; the fallback merges them into one wall of 3 pi r,
+        volume pi r^2 + pi / 2 r^2. Without the switch the uniter makes the same wall, as before"""
+        solid = sectors(1.0, 2.0, (0.0, 180.0, 360.0)).fuse(sectors(0.0, 1.0, (30.0, 90.0, 150.0, 210.0)))
+        self.assertEqual(len(cylinders(solid)), 5)
+        volume = math.pi * R * R + math.pi / 2.0 * R * R
+        self.assertAlmostEqual(solid.Volume, volume, places=6)
+        previous = Part.refineRefuseCylinders(True)
+        try:
+            _, r0 = counts()
+            refined = solid.removeSplitter()
+            _, r1 = counts()
+        finally:
+            Part.refineRefuseCylinders(previous)
+        self.assertGreaterEqual(r1 - r0, 1)
+        walls = cylinders(refined)
+        self.assertEqual(len(walls), 1)
+        self.assertAlmostEqual(walls[0].Area, 3.0 * math.pi * R, places=6)
+        # the wall, the top disk, the bottom half disk, the half disk of the step at z 1, and the
+        # two radial faces at 30 and 210 degrees, coplanar through the axis, as one
+        self.assertEqual(len(refined.Faces), 5)
+        self.assertTrue(refined.isValid())
+        self.assertAlmostEqual(refined.Volume, volume, places=6)
+        self.assertAlmostEqual(refined.Area, solid.Area, places=6)
+        # the switch is off again: the uniter merges the group into one wall
+        refined, sewnFaces = refine(solid, self)
+        self.assertEqual(len(cylinders(refined)), 1)
+        self.assertGreaterEqual(sewnFaces, 1)
+        self.assertAlmostEqual(cylinders(refined)[0].Area, 3.0 * math.pi * R, places=6)
+
+    def refused(self, shape):
+        """The shape refined with every cylinder face refused, and how many were"""
+        previous = Part.refineRefuseCylinders(True)
+        try:
+            _, r0 = counts()
+            refined = shape.removeSplitter()
+            _, r1 = counts()
+        finally:
+            Part.refineRefuseCylinders(previous)
+        return refined, r1 - r0
+
+    def test_refused_groups_in_a_compound_merged_by_the_fallback(self):
+        """A stepped shaft (r 10, z 0..2 in two halves cut at 0 and 180 degrees, under r 6, z 2..4
+        in three sectors cut at 20, 140 and 260) beside a box 2 x 3 x 4, as a compound: with every
+        cylinder face refused the fallback merges each wall (40 pi and 24 pi): 11 faces (the shaft
+        5, the box 6), area 264 pi + 52, volume 272 pi + 24, 2 solids"""
+        lower = sectors(0.0, 2.0, (0.0, 180.0, 360.0))
+        upper = Part.makeCylinder(6.0, 2.0, V(0, 0, 2), V(0, 0, 1), 120.0)
+        pieces = []
+        for a0 in (20.0, 140.0, 260.0):
+            piece = upper.copy()
+            piece.rotate(V(0, 0, 0), V(0, 0, 1), a0)
+            pieces.append(piece)
+        shaft = lower.fuse(pieces)
+        compound = Part.makeCompound([shaft, Part.makeBox(2.0, 3.0, 4.0, V(30, 0, 0))])
+        self.assertEqual(len(cylinders(compound)), 5)
+        refined, refusedFaces = self.refused(compound)
+        self.assertGreaterEqual(refusedFaces, 1)
+        walls = sorted(w.Area for w in cylinders(refined))
+        self.assertEqual(len(walls), 2)
+        self.assertAlmostEqual(walls[0], 24.0 * math.pi, places=6)
+        self.assertAlmostEqual(walls[1], 40.0 * math.pi, places=6)
+        self.assertEqual(len(refined.Faces), 11)
+        self.assertEqual(len(refined.Solids), 2)
+        self.assertTrue(refined.isValid())
+        self.assertAlmostEqual(refined.Area, 264.0 * math.pi + 52.0, places=6)
+        self.assertAlmostEqual(refined.Volume, 272.0 * math.pi + 24.0, places=6)
+
+    def test_refused_group_in_an_open_shell_merged_by_the_fallback(self):
+        """The five wall pieces of the band over the part as an open shell: with every cylinder
+        face refused the fallback merges them into one face of 3 pi r"""
+        solid = sectors(1.0, 2.0, (0.0, 180.0, 360.0)).fuse(sectors(0.0, 1.0, (30.0, 90.0, 150.0, 210.0)))
+        shell = Part.Shell(cylinders(solid))
+        self.assertEqual(len(shell.Faces), 5)
+        refined, refusedFaces = self.refused(shell)
+        self.assertGreaterEqual(refusedFaces, 1)
+        self.assertEqual(len(refined.Faces), 1)
+        self.assertTrue(refined.isValid())
+        self.assertAlmostEqual(refined.Area, 3.0 * math.pi * R, places=6)

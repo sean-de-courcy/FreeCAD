@@ -543,6 +543,12 @@ public:
             "ops#1323). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
         );
         add_varargs_method(
+            "refineRefuseCylinders",
+            &Module::refineRefuseCylinders,
+            "refineRefuseCylinders(on) -- For tests: on this thread, the refine's cylinder face check "
+            "refuses every merged cylinder face (ops#1323). Returns the previous setting."
+        );
+        add_varargs_method(
             "kernelCheck",
             &Module::kernelCheck,
             "kernelCheck(shape) -- Whether the shape passes the shape check (FreeCAD-CH kernel "
@@ -1216,6 +1222,14 @@ private:
         result.setItem("cylinderFacesRefused", Py::Long(refused));
         result.setItem("cylinderFacesKeptByGaps", Py::Long(keptByGaps));
         return result;
+    }
+    Py::Object refineRefuseCylinders(const Py::Tuple& args)
+    {
+        PyObject* on = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O!", &PyBool_Type, &on)) {
+            throw Py::Exception();
+        }
+        return Py::Boolean(ModelRefine::refuseCylindersForTests(on == Py_True));
     }
     Py::Object kernelCheck(const Py::Tuple& args)
     {
