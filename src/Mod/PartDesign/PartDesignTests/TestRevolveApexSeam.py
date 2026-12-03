@@ -419,6 +419,7 @@ class TestRevolveApexSeam(unittest.TestCase):
         for i in terms:
             self.assertEqual(noisy.toMatrix().A[i], 0.0, i)
             self.assertEqual(noisyBox.Matrix.A[i], 0.0, i)
+        self.assertNotEqual(noisy.Q[3], 0.0)
         real = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 1e-14)
         self.assertTrue(any(real.toMatrix().A[i] != 0.0 for i in terms))
 
@@ -429,16 +430,22 @@ class TestRevolveApexSeam(unittest.TestCase):
         placement: the round-off is snapped away where the placement becomes the sketch's
         location."""
         exact, _ = self.elbowModel(0.0)
-        self.recomputeCapturingStderr(exact.Document)
         noisy, _ = self.elbowModel(0.0)
-        sk = noisy.Profile[0]
-        q = list(sk.Placement.Rotation.Q)
+        q = list(noisy.Profile[0].Placement.Rotation.Q)
         self.assertEqual(q[1], 0.0)
-        q[1] = 6.123233995736766e-17
-        sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(*q))
-        # the component is stored as given, the others unchanged
-        self.assertEqual(list(sk.Placement.Rotation.Q), q)
+        # both sketches through the same constructor, one with the round-off component
+        for groove, q1 in ((exact, 0.0), (noisy, 6.123233995736766e-17)):
+            sk = groove.Profile[0]
+            sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(q[0], q1, q[2], q[3]))
+        qe = exact.Profile[0].Placement.Rotation.Q
+        qn = noisy.Profile[0].Placement.Rotation.Q
+        self.assertEqual((qe[0], qe[2], qe[3]), (qn[0], qn[2], qn[3]))
+        self.assertEqual(qe[1], 0.0)
+        self.assertNotEqual(qn[1], 0.0)
+        self.recomputeCapturingStderr(exact.Document)
         self.recomputeCapturingStderr(noisy.Document)
+        # the Rotation keeps its component through the recompute
+        self.assertNotEqual(noisy.Profile[0].Placement.Rotation.Q[1], 0.0)
         # the tool, whether the cut is accepted or refused
         self.assertFalse(exact.AddSubShape.isNull())
         self.assertEqual(exact.AddSubShape.Volume, noisy.AddSubShape.Volume)

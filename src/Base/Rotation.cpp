@@ -170,9 +170,8 @@ namespace
 // only in tangencies and coincidences OCCT's boolean flips on them (a groove built at conversion
 // was refused on every recompute: notes\revolve-tangent-poles-1324.md). A true component that
 // small is a turn under 2e-15 rad; a matrix term moves by 2.8e-15 at most. The Rotation keeps its
-// value. What reads the matrix sees the snap: shape locations, getEulerAngles(), and setters that
-// store a placement taken back from a matrix (Mesh::Feature, ShapeBinder, Part::Reverse), which
-// then store the exact turn. multVec(), Placement products and axis-angle paths are unchanged.
+// value. What reads the matrix sees the snap: shape locations and getEulerAngles(). multVec(),
+// Placement products and axis-angle paths are unchanged.
 void snapRoundOff(double& x, double& y, double& z, double& w)
 {
     constexpr double roundOff = 1e-15;
