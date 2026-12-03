@@ -43,6 +43,12 @@ from parttests.FilletFallbackTest import (
     ArcEndPlaneAt600Test,
     ArcEndConsumedSegmentTest,  # ops#1246
     ArcEndConsumedSegmentAt300Test,
+    ArcEndConsumedSplitSegmentTest,  # ops#898 FF1010 #48
+    ArcEndConsumedSplitSegmentAt300Test,
+    ArcEndConsumedSplitWallTest,
+    ArcEndConsumedSplitWallSeamTest,
+    ArcEndConsumedSplitWallAt300Test,
+    SplitWallDressUpTest,
     ArcEndRingTest,
     ArcEndTwoWallsTest,
     BaseToleranceTest,

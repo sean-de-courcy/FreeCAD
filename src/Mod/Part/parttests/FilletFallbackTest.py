@@ -6603,14 +6603,24 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     R, H, c = 10.0, 3.0, 8.0
     unit = 1.0
+    # The cylinder's seam turned to x = -R, away from the segment: one top arc
+    seamTurn, pieces = 180, 1
+    # The wall split this far below the arc (two stacked pieces, no refine), or not at all
+    wallSplit = None
 
     def body(self):
         R, H, c = self.R, self.H, self.c
         keep = Part.makeBox(4 * R, 4 * R, 4 * H, V(c, -2 * R, -H))
-        # The cylinder's seam turned to x = -R, away from the segment: one top arc
-        cylinder = Part.makeCylinder(R, H)
-        cylinder.rotate(V(0, 0, 0), V(0, 0, 1), 180)
-        body = cylinder.common(keep).removeSplitter()
+        if self.wallSplit is None:
+            cylinder = Part.makeCylinder(R, H)
+            cylinder.rotate(V(0, 0, 0), V(0, 0, 1), self.seamTurn)
+            body = cylinder.common(keep).removeSplitter()
+        else:
+            low = Part.makeCylinder(R, H - self.wallSplit)
+            high = Part.makeCylinder(R, self.wallSplit, V(0, 0, H - self.wallSplit))
+            for piece in (low, high):
+                piece.rotate(V(0, 0, 0), V(0, 0, 1), self.seamTurn)
+            body = low.common(keep).fuse(high.common(keep))
         arcs = [
             e
             for e in body.Edges
@@ -6618,8 +6628,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
             and abs(e.Curve.Radius - R) < 1e-9
             and all(abs(v.Point.z - H) < 1e-9 for v in e.Vertexes)
         ]
-        self.assertEqual(len(arcs), 1)
-        return body, arcs[0]
+        self.assertEqual(len(arcs), self.pieces)
+        return body, arcs
 
     def ring(self, kind, d):
         """The section at the rim in the half-plane y = 0, x > 0, revolved a whole turn"""
@@ -6636,14 +6646,18 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     def check(self, kind, d):
         d *= self.unit
-        body, arc = self.body()
-        result = body.makeChamfer(d, [arc]) if kind == "chamfer" else body.makeFillet(d, [arc])
+        body, arcs = self.body()
+        result = body.makeChamfer(d, arcs) if kind == "chamfer" else body.makeFillet(d, arcs)
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         expected = body.cut(self.ring(kind, d))
         cube = self.unit**3
         self.assertLess(result.cut(expected).Volume, 1e-6 * cube)
         self.assertLess(expected.cut(result).Volume, 1e-6 * cube)
+        if self.wallSplit is not None:
+            # No sliver (the revolved ring's own seam splits the expected solid's faces, so its
+            # face count is no reference)
+            self.assertGreater(min(f.Area for f in result.Faces), 1e-2 * self.unit**2)
         tops = [
             f
             for f in result.Faces
@@ -6660,7 +6674,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
                 result, tops = self.check("chamfer", d)
                 self.assertEqual(tops, [])
                 # top face out, cone in: bottom, wall, chord, cone
-                self.assertEqual(len(result.Faces), 4)
+                if self.wallSplit is None:
+                    self.assertEqual(len(result.Faces), 4)
                 cones = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomCone"]
                 self.assertEqual(len(cones), 1)
                 self.assertAlmostEqual(
@@ -6672,13 +6687,15 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
                     for f in result.Faces
                     if f.Surface.TypeId == "Part::GeomPlane" and abs(f.normalAt(0, 0).x + 1) < 1e-9
                 ]
-                self.assertEqual(len(chord), 1)
-                self.assertTrue(any(e.Curve.TypeId != "Part::GeomLine" for e in chord[0].Edges))
+                # (two pieces where the wall is split)
+                self.assertEqual(len(chord), 1 if self.wallSplit is None else 2)
+                self.assertTrue(any(e.Curve.TypeId != "Part::GeomLine" for f in chord for e in f.Edges))
 
     def testRoundWiderThanTheSagittaConsumesTheTop(self):
         result, tops = self.check("fillet", 2.5)
         self.assertEqual(tops, [])
-        self.assertEqual(len(result.Faces), 4)
+        if self.wallSplit is None:
+            self.assertEqual(len(result.Faces), 4)
 
     def testChamferNarrowerThanTheSagittaKeepsTheTop(self):
         result, tops = self.check("chamfer", 1.5)
@@ -6690,6 +6707,139 @@ class ArcEndConsumedSegmentAt300Test(ArcEndConsumedSegmentTest):
 
     R, H, c = 300.0, 90.0, 240.0
     unit = 30.0
+
+
+class ArcEndConsumedSplitSegmentTest(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest with the cylinder's seam at x = R, inside the segment: the top arc
+    is two arcs of one circle meeting tangentially at the seam's vertex, both picked, a chain whose
+    free ends are on the chord plane (ringChains). The same result: the chain's one ring consumes
+    the top face (ops#898, FGF-FF1010 Case #48, ops#1246's segment split by the seam)"""
+
+    seamTurn, pieces = 0, 2
+
+
+class ArcEndConsumedSplitSegmentAt300Test(ArcEndConsumedSplitSegmentTest):
+    """ArcEndConsumedSplitSegmentTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    unit = 30.0
+
+
+class ArcEndConsumedSplitWallTest(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest with the boss's wall split 2 below the arc (two stacked pieces, as
+    two pads without refine give): the chamfer's leg on the wall, 2.1 to 2.9, runs past the split
+    onto the lower piece of the same cylinder and chord plane, a split Onshape's bodies never have.
+    The same result as the unsplit boss (ops#898, FGF-FF1010 Case #48: a 5.5 chamfer over a 5 mm
+    strip); the 1.5 control stays on the upper piece"""
+
+    H = 3.0
+    wallSplit = 2.0
+
+
+class ArcEndConsumedSplitWallSeamTest(ArcEndConsumedSplitWallTest):
+    """ArcEndConsumedSplitWallTest with the top arc split by the seam too, both picked (#48's form)"""
+
+    seamTurn, pieces = 0, 2
+
+
+class ArcEndConsumedSplitWallAt300Test(ArcEndConsumedSplitWallSeamTest):
+    """ArcEndConsumedSplitWallSeamTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    wallSplit = 60.0
+    unit = 30.0
+
+
+class SplitWallDressUpTest(unittest.TestCase):
+    """A block 10 x 10 x 8 of two stacked boxes (z 0..6 and 6..8, no refine): each side wall is two
+    coplanar faces split at z 6. The top edge at y = 0 chamfered or rounded at 2.5: the leg on the
+    wall runs past the split (z 5.5) onto the lower piece of the same plane, which is no wall
+    (ops#898). The result is the block less the prism of the dress-up's section along the edge, as
+    for the unsplit block; at 1.5 the leg stays on the upper piece"""
+
+    def body(self):
+        body = Part.makeBox(10, 10, 6).fuse(Part.makeBox(10, 10, 2, V(0, 0, 6)))
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(edges), 1)
+        return body, edges
+
+    def section(self, kind, d):
+        corner = Part.Face(Part.makePolygon([V(0, 0, 8), V(0, d, 8), V(0, 0, 8 - d), V(0, 0, 8)]))
+        if kind == "fillet":
+            square = Part.makePolygon([V(0, 0, 8), V(0, d, 8), V(0, d, 8 - d), V(0, 0, 8 - d), V(0, 0, 8)])
+            ball = Part.Face(Part.Wire(Part.makeCircle(d, V(0, d, 8 - d), V(1, 0, 0))))
+            corner = Part.Face(square).cut(ball)
+        return corner.extrude(V(10, 0, 0))
+
+    def check(self, kind, d):
+        body, edges = self.body()
+        result = body.makeChamfer(d, edges) if kind == "chamfer" else body.makeFillet(d, edges)
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        expected = body.cut(self.section(kind, d))
+        self.assertLess(result.cut(expected).Volume, 1e-6)
+        self.assertLess(expected.cut(result).Volume, 1e-6)
+        self.assertAlmostEqual(result.Volume, expected.Volume, delta=1e-6)
+        # No sliver: the faces of the block less the prism, built by a plain cut
+        self.assertEqual(len(result.Faces), len(expected.Faces))
+
+    def testChamferPastTheSplit(self):
+        # 2.0: the leg ends on the split edge
+        for d in (1.5, 2.0, 2.5, 4.0):
+            with self.subTest(size=d):
+                self.check("chamfer", d)
+
+    def testRoundPastTheSplit(self):
+        for d in (1.5, 2.0, 2.5, 4.0):
+            with self.subTest(size=d):
+                self.check("fillet", d)
+
+    def testChamferPastTwoSplits(self):
+        """Three stacked boxes (z 0..4, 4..6, 6..8): a chamfer 4.5 runs past both splits"""
+        body = (
+            Part.makeBox(10, 10, 4)
+            .fuse(Part.makeBox(10, 10, 2, V(0, 0, 4)))
+            .fuse(Part.makeBox(10, 10, 2, V(0, 0, 6)))
+        )
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        # 4.0: the leg ends on the lower split
+        for d in (4.0, 4.5):
+            with self.subTest(size=d):
+                result = body.makeChamfer(d, edges)
+                self.assertTrue(result.isValid())
+                expected = body.cut(self.section("chamfer", d))
+                self.assertLess(result.cut(expected).Volume, 1e-6)
+                self.assertLess(expected.cut(result).Volume, 1e-6)
+                self.assertEqual(len(result.Faces), len(expected.Faces))
+
+    def testLedgeBeyondTheSplitRefuses(self):
+        """A ledge in front of the lower piece (top at z 4): the leg of a chamfer 4.5 runs past the
+        split and into the ledge, which on the unsplit block trims it (Onshape's wall). The walls
+        beyond the piece past the split are not read: a loud refusal, never a plain cut"""
+        body, edges = self.body()
+        body = body.fuse(Part.makeBox(10, 5, 4, V(0, -5, 0)))
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(edges), 1)
+        with self.assertRaisesRegex(Part.OCCError, "exact construction refused"):
+            body.makeChamfer(4.5, edges)
 
 
 class ArcEndRingTest(unittest.TestCase):
