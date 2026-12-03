@@ -434,7 +434,7 @@ class TestRevolveApexSeam(unittest.TestCase):
         self.assertEqual(q[1], 0.0)
         q[1] = 6.123233995736766e-17
         sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(*q))
-        self.assertNotEqual(sk.Placement.toMatrix().A[1], 0.0)
+        self.assertEqual(sk.Placement.Rotation.Q[1], q[1])
         self.recomputeCapturingStderr(noisy.Document)
         self.assertEqual(exact.isValid(), noisy.isValid())
         if exact.isValid():
