@@ -407,7 +407,7 @@ struct ToolCollector
         std::vector<gp_Trsf> checks;
         std::string why;
     };
-    std::vector<Refusal> refusals;
+    std::vector<Refusal> refusals {};
 
     static bool sameTransforms(const std::vector<gp_Trsf>& a, const std::vector<gp_Trsf>& b)
     {
