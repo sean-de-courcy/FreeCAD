@@ -564,6 +564,8 @@ thread_local bool lastPlaneBuiltDirectly = false;
 // Refine counters for the tests (Part.refineCounters())
 std::atomic<unsigned long> directPlaneFacesCount {0};
 std::atomic<unsigned long> sewnFacesCount {0};
+std::atomic<unsigned long> cylinderRefusedCount {0};
+std::atomic<unsigned long> cylinderKeptByGapsCount {0};
 
 // Groups of at most this many wires get the shape check on their direct face; above it the
 // check, whose cost grows with the square of the wires (93-119 s at 5600 wires), is skipped
@@ -1196,18 +1198,65 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     return wire;
 }
 
+// How far a face's area read inside its curves on the surface can miss, from gaps where its curves
+// meet (ops#1323). At each vertex of each wire, in order, the curve ending there and the next one
+// starting there may stand apart by up to twice the vertex's tolerance; the integral then misses
+// the strip that closes the gap: at most 2 pi r |dv| for a gap along the axis and h r |du| for one
+// around it (h the face's extent along the axis). A gap past twice the tolerance counts nothing,
+// and a face with no curve on itself for an edge counts nothing.
+static double curveGapSlack(const TopoDS_Face& face, double radius)
+{
+    double umin = 0.0, umax = 0.0, vmin = 0.0, vmax = 0.0;
+    BRepTools::UVBounds(face, umin, umax, vmin, vmax);
+    const double height = vmax - vmin;
+    double slack = 0.0;
+    for (TopExp_Explorer xw(face, TopAbs_WIRE); xw.More(); xw.Next()) {
+        std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>> ends;
+        std::vector<TopoDS_Vertex> starts;
+        for (BRepTools_WireExplorer xp(TopoDS::Wire(xw.Current()), face); xp.More(); xp.Next()) {
+            const TopoDS_Edge& edge = xp.Current();
+            double first = 0.0, last = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            if (curve.IsNull()) {
+                return 0.0;
+            }
+            gp_Pnt2d from = curve->Value(first);
+            gp_Pnt2d to = curve->Value(last);
+            if (edge.Orientation() == TopAbs_REVERSED) {
+                std::swap(from, to);
+            }
+            ends.emplace_back(from, to);
+            starts.push_back(xp.CurrentVertex());
+        }
+        for (std::size_t index = 0; index < ends.size(); ++index) {
+            const std::size_t next = (index + 1) % ends.size();
+            const gp_Pnt2d& end = ends[index].second;
+            const gp_Pnt2d& start = ends[next].first;
+            const double du = std::fabs(std::remainder(start.X() - end.X(), 2.0 * std::numbers::pi));
+            const double dv = std::fabs(start.Y() - end.Y());
+            const double gap = std::hypot(radius * du, dv);
+            if (gap <= Precision::Confusion()
+                || gap > 2.0 * BRep_Tool::Tolerance(starts[next]) + Precision::Confusion()) {
+                continue;
+            }
+            slack += 2.0 * std::numbers::pi * radius * dv + height * radius * du;
+        }
+    }
+    return slack;
+}
+
 // A cylinder face built for a group outside the joined branch (which checks its own face): kept
 // when valid, with no tolerance of the group's grown past growthAllowed(), and covering the group's
 // area; else null, the group's tolerances put back. These branches returned their face unchecked.
 // Once the wire test stopped throwing (ops#1323), groups that used to fail the whole refine reach
 // them, and one (a full band over a partial one, sliver edges at the seam) came out 45 mm2 short of
 // its 998 mm2 group (FF1010 Case #35). The area: coversGroup() with the adaptive readout, or a
-// difference within what the face's vertices allow: a curve on the face may end anywhere within
-// its vertex's tolerance, and the area integrated inside the curves then misses at most one turn
-// (2 pi r) times that gap per vertex (capped at 1e-4 of the area, coversGroup()'s cap). FF1010 Case
-// #38's three rotated pattern copies carry a vertex of tolerance 7.3e-4 from the boolean (their
-// pieces have the same); their right merges read 0.026 mm2 short (pi r times the 7.2e-4 gap), where
-// a fine mesh of each merged face and of its pieces agree. A throw while checking refuses.
+// difference within the gaps of the curves at the vertices (curveGapSlack(), of the face and of its
+// pieces; capped at 1e-4 of the area, coversGroup()'s cap). FF1010 Case #38's three rotated
+// pattern copies carry a vertex of tolerance 7.27e-4 from the boolean (their pieces have the same):
+// the merged face's curves stand 7.22e-4 apart there in v, and its area reads 0.0261 mm2 short
+// (pi r times the gap), where a fine mesh of each merged face and of its pieces agree. A throw
+// while checking refuses.
 static TopoDS_Face keptCylinderFace(
     const FaceVectorType& faces,
     const Tolerances& before,
@@ -1220,24 +1269,25 @@ static TopoDS_Face keptCylinderFace(
         kept = !face.IsNull() && !before.grew() && BRepCheck_Analyzer(face).IsValid();
         if (kept && !coversGroup(faces, face, readoutFaceArea)) {
             double area = 0.0;
+            double slack = curveGapSlack(face, radius);
             for (const auto& f : faces) {
                 area += readoutFaceArea(f);
-            }
-            double vertexSlack = 0.0;
-            TopTools_IndexedMapOfShape vertices;
-            TopExp::MapShapes(face, TopAbs_VERTEX, vertices);
-            for (int index = 1; index <= vertices.Extent(); ++index) {
-                vertexSlack += 2.0 * std::numbers::pi * radius
-                    * BRep_Tool::Tolerance(TopoDS::Vertex(vertices(index)));
+                slack += curveGapSlack(f, radius);
             }
             kept = std::fabs(readoutFaceArea(face) - area)
-                <= 1e-7 * area + Precision::Confusion() + std::min(vertexSlack, 1e-4 * area);
+                <= 1e-7 * area + Precision::Confusion() + std::min(slack, 1e-4 * area);
+            if (kept) {
+                ++cylinderKeptByGapsCount;
+            }
         }
     }
     catch (Standard_Failure&) {
         kept = false;
     }
     if (!kept) {
+        if (!face.IsNull()) {
+            ++cylinderRefusedCount;
+        }
         before.putBack();
         return {};
     }
@@ -3898,6 +3948,12 @@ void ModelRefine::refineCounters(unsigned long& directPlaneFaces, unsigned long&
 {
     directPlaneFaces = directPlaneFacesCount.load();
     sewnFaces = sewnFacesCount.load();
+}
+
+void ModelRefine::cylinderCheckCounters(unsigned long& refused, unsigned long& keptByGaps)
+{
+    refused = cylinderRefusedCount.load();
+    keptByGaps = cylinderKeptByGapsCount.load();
 }
 
 void FaceUniter::fixOrientation(const TopoDS_Shell& shell)

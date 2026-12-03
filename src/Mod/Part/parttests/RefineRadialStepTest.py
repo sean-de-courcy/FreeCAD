@@ -8,7 +8,7 @@ ops#1323).
 B-spline edge along the axis at the circle's extreme point projects to steps towards the axis, so
 the moment is a null vector, and gp_Vec::IsOpposite() threw gp_VectorWithNullMagnitude. The throw
 failed the refine of the whole shape: in FF1010 Case every coplanar face of the body stayed split
-from feature 35 on. A null moment now counts as with the axis.
+from feature 35 on. A null moment is now not against the axis, and a radial piece adds nothing.
 
 With the throw gone such groups reach the branches of FaceTypedCylinder::buildFace() other than
 the joined one, which kept their face unchecked; they now keep it only when valid, with no
@@ -33,15 +33,20 @@ V = App.Vector
 R = 10.0
 
 
-def sewn():
-    return Part.refineCounters()["sewnFaces"]
+def counts():
+    c = Part.refineCounters()
+    return c["sewnFaces"], c["cylinderFacesRefused"]
 
 
-def refine(shape):
-    """The refined shape and how many faces the uniter sewed in"""
-    s0 = sewn()
+def refine(shape, test=None):
+    """The refined shape and how many faces the uniter sewed in; with a test, asserts that the
+    cylinder face check refused none"""
+    s0, r0 = counts()
     refined = shape.removeSplitter()
-    return refined, sewn() - s0
+    s1, r1 = counts()
+    if test is not None:
+        test.assertEqual(r1 - r0, 0)
+    return refined, s1 - s0
 
 
 def cylinders(shape):
@@ -86,7 +91,7 @@ class RefineRadialStepTest(unittest.TestCase):
         only the UnifySameDomain fallback merged them)"""
         shell = Part.Shell([half_band(0.0, 1.0, 1e-9), half_band(1.0, 2.0, 1e-9)])
         self.assertEqual(len(shell.Faces), 2)
-        refined, sewnFaces = refine(shell)
+        refined, sewnFaces = refine(shell, self)
         self.assertEqual(len(refined.Faces), 1)
         self.assertEqual(sewnFaces, 1)
         self.assertTrue(refined.isValid())
@@ -95,7 +100,7 @@ class RefineRadialStepTest(unittest.TestCase):
     def test_straight_edge_unchanged(self):
         """The same walls with a straight edge at angle 0 (no radial step): merged as before"""
         shell = Part.Shell([half_band(0.0, 1.0, 0.0), half_band(1.0, 2.0, 0.0)])
-        refined, sewnFaces = refine(shell)
+        refined, sewnFaces = refine(shell, self)
         self.assertEqual(len(refined.Faces), 1)
         self.assertEqual(sewnFaces, 1)
         self.assertAlmostEqual(refined.Area, math.pi * R * 2.0, places=6)
@@ -107,7 +112,7 @@ class RefineRadialStepTest(unittest.TestCase):
             with self.subTest(start=start, span=span):
                 solid = band_and_part(start, span)
                 self.assertEqual(len(cylinders(solid)), 2)
-                refined, sewnFaces = refine(solid)
+                refined, sewnFaces = refine(solid, self)
                 walls = cylinders(refined)
                 self.assertEqual(len(walls), 1)
                 self.assertGreaterEqual(sewnFaces, 1)
@@ -127,7 +132,7 @@ class RefineRadialStepTest(unittest.TestCase):
         box = Part.makeBox(4.0, 2.0, 0.4, V(-2.0, -R - 1.0, 1.3))
         cut = solid.cut(box)
         self.assertEqual(len(cylinders(cut)), 2)
-        refined, sewnFaces = refine(cut)
+        refined, sewnFaces = refine(cut, self)
         walls = cylinders(refined)
         self.assertEqual(len(walls), 1)
         # the face fix joins the two encircling loops along a new seam: one wire, and the window

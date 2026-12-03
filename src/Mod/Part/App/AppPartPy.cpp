@@ -539,7 +539,8 @@ public:
             &Module::refineCounters,
             "refineCounters() -- The refine's counts since the start, as a dict: directPlaneFaces "
             "(merged plane faces built directly and put in place) and sewnFaces (merged faces "
-            "sewn). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
+            "sewn), cylinderFacesRefused and cylinderFacesKeptByGaps (the cylinder face check, "
+            "ops#1323). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
         );
         add_varargs_method(
             "kernelCheck",
@@ -1206,9 +1207,14 @@ private:
         unsigned long direct = 0;
         unsigned long sewn = 0;
         ModelRefine::refineCounters(direct, sewn);
+        unsigned long refused = 0;
+        unsigned long keptByGaps = 0;
+        ModelRefine::cylinderCheckCounters(refused, keptByGaps);
         Py::Dict result;
         result.setItem("directPlaneFaces", Py::Long(direct));
         result.setItem("sewnFaces", Py::Long(sewn));
+        result.setItem("cylinderFacesRefused", Py::Long(refused));
+        result.setItem("cylinderFacesKeptByGaps", Py::Long(keptByGaps));
         return result;
     }
     Py::Object kernelCheck(const Py::Tuple& args)
