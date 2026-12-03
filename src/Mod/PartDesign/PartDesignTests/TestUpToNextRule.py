@@ -663,6 +663,27 @@ class TestUpToNextRule(unittest.TestCase):
             self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), 5.0, delta=1e-6)
         self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-4 * gaps[1].Volume)
 
+    def testTwoRegionsOnATangentMatchOnshape(self):
+        """T18g (ops#1310 oracle RB289): the same form at R 8, H 14 built in Onshape: up to next
+        with both regions adds 12.0562 per region (24.1121 in all), mirror images, the side faces
+        on x = +-8 exactly."""
+        body, post, regions = self.postUnderElbow(R=8.0, H=14.0)
+        part = post.Shape.copy()
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertTrue(f.isValid(), f.getStatusString())
+        # what the Pad added, by booleans: the fused body's own volume integral is off by up to
+        # ~1e-2 at the tangent wall (its tolerant vertex), its geometry is not (q14)
+        gaps = sorted(f.Shape.cut(part).Solids, key=lambda s: s.CenterOfMass.x)
+        self.assertEqual(len(gaps), 2)
+        self.assertEqual(len(part.cut(f.Shape).Solids), 0)
+        # OCCT's own split of the region inset by 1e-6 (Part level, no route) gives 12.0541 to
+        # 12.0548, as the route does: the 2e-3 to Onshape is the kernels', within the +-5e-3 of
+        # ops#1310's go criterion
+        for gap in gaps:
+            self.assertAlmostEqual(gap.Volume, 12.0562, delta=5e-3)
+        self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-3)
+        self.assertAlmostEqual(gaps[0].Volume + gaps[1].Volume, 24.1121, delta=1e-2)
+
     def testTwoRegionsOnATangentRouteOffFails(self):
         """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
         loud, never a partial or a blind result."""

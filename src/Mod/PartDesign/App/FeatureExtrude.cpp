@@ -5020,10 +5020,13 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 }
                 catch (const Base::ValueError& e) {
                     // ops#1310 (notes/uptonext-contact-inset-1310.md): a region the rule reads
-                    // Joined only because its side is tangent to a part cylinder at a contact
-                    // builds by the inset route, verified; it is then a built region like any
-                    // other. Additive, several regions, no offset or taper (skeptic 3, 4)
-                    if (why == UpToNextRefusal::Joined && regions > 1
+                    // Joined, or open by a line of sight that grazes the side (NothingAhead: the
+                    // oracle's R 8 form, RB289), only because its side is tangent to a part
+                    // cylinder at a contact builds by the inset route, verified; it is then a
+                    // built region like any other. A region that is really open stays open when
+                    // inset and keeps its refusal. Additive, several regions, no offset or taper
+                    if ((why == UpToNextRefusal::Joined || why == UpToNextRefusal::NothingAhead)
+                        && regions > 1
                         && addSubType != FeatureAddSub::Type::Subtractive
                         && std::abs(offsetVal) < Precision::Confusion()
                         && std::abs(taperAngleDeg) < Precision::Angular()) {
