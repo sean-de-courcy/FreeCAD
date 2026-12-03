@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-"""A cylinder group whose boundary has a piece that moves only radially is merged by the face uniter,
-and a cylinder face built from wires that encircle the axis is kept when it is right (FreeCAD-CH
-ops#1323).
+"""A cylinder group whose boundary has a piece that moves only radially is merged by the face
+uniter, and a cylinder face built from wires that encircle the axis is kept when it is right
+(FreeCAD-CH ops#1323).
 
 `wireEncirclesAxis()` signs each piece of a linearised edge by its moment about the axis. A short
 B-spline edge along the axis at the circle's extreme point projects to steps towards the axis, so
@@ -13,9 +13,9 @@ from feature 35 on. A null moment is now not against the axis, and a radial piec
 With the throw gone such groups reach the branches of FaceTypedCylinder::buildFace() other than
 the joined one, which kept their face unchecked; they now keep it only when valid, with no
 tolerance grown past the allowance, and covering the group's area (coversGroup(), or within what
-the measured gaps of its curves at the wire's vertices allow). The tests below show right merges kept through each of the
-three branches (the walls with the bulging edge: no encircling wire; band and part: two encircling
-wires; with the window: two encircling wires and an inner one).
+the measured gaps of its curves at the wire's vertices allow). The tests below show right merges
+kept through each of the three branches (the walls with the bulging edge: no encircling wire; band
+and part: two encircling wires; with the window: two encircling wires and an inner one).
 No designed case refuses: the measured wrong build (a full band over a partial one with sliver
 edges at the seam, 45 mm2 short) has no small designed equivalent yet.
 
@@ -57,7 +57,7 @@ def half_band(z0, z1, bulge):
     """A half cylinder wall, r 10 about z, angles 0..pi, from z0 to z1. Its edge at angle 0, on the
     x axis where the circle's tangent is along y, is a B-spline along the axis whose middle pole
     stands `bulge` off the wall, outwards: well within tolerance, and every step between its sample
-    points, projected on a plane normal to the axis, points along x, towards or away from the axis"""
+    points, projected on a plane normal to the axis, points along x, towards or away from it"""
     cylinder = Part.Cylinder()
     cylinder.Radius = R
     cylinder.Axis = V(0, 0, 1)
@@ -126,8 +126,9 @@ class RefineRadialStepTest(unittest.TestCase):
     def test_encircling_merge_with_a_window_kept(self):
         """Band and part (from 30 degrees) with a window cut through the band's wall (a box 4 wide,
         2 deep, z 1.3 to 1.7, at -y): the walls merge into one face with the window as a hole (built
-        from two encircling wires and an inner one). Wall area 2 pi r + pi r less r * theta * 0.4, theta = 2 asin(2 / r);
-        volume less 0.4 times the circular segment between y = -r and y = -r + 1, |x| <= 2"""
+        from two encircling wires and an inner one). Wall area 2 pi r + pi r less r * theta * 0.4,
+        theta = 2 asin(2 / r); volume less 0.4 times the circular segment between y = -r and
+        y = -r + 1, |x| <= 2"""
         solid = band_and_part(30.0, 180.0)
         box = Part.makeBox(4.0, 2.0, 0.4, V(-2.0, -R - 1.0, 1.3))
         cut = solid.cut(box)
