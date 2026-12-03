@@ -35,6 +35,10 @@ import Part
 V = App.Vector
 R, H = 10.0, 6.0
 Z0, HC, W = 2.0, 3.0, 2.0
+# ops#1324's elbow: hole radius, its centre's distance from the chord, the tool's and the removed
+# volumes (elbowModel())
+ER, ED = 12.125, 11.525
+ELBOW_TOOL, ELBOW_REMOVED = 4181.2257287, 5.874
 
 
 def outArea(r):
@@ -306,6 +310,68 @@ class TestRevolveApexSeam(unittest.TestCase):
         for label, build, args, kwargs in cases:
             rev, base, expected = build(*args, **kwargs)
             self.assertEqual(self.checkResult(rev, base, expected, label), "right", label)
+
+    def elbowModel(self, noise):
+        """ops#1324: a Groove joining two holes of radius ER, tangent to both along its arcs.
+
+        A block holds a vertical bore whose mouth is on the top face z = 0 and a hole through
+        the sketch plane, which contains the x axis and is tilted 45 degrees down. The profile is
+        that hole's section cut by the chord on the x axis (its major segment), so the arc's ends
+        are the revolution's poles. Turned 45 degrees about the chord, it ends as the bore's mouth.
+        The removed region is two horns at the poles, ELBOW_REMOVED (an integral over the tool in
+        its own coordinates: 5.87 to 5.91; Monte Carlo 5.849 +- 0.12). The sketch is turned by
+        `noise` radians about a skew axis, far inside the modeling tolerance."""
+        doc = self.newDoc()
+        s2 = math.sqrt(0.5)
+        u0 = V(0, s2, -s2)  # the sketch's y: down the tilted plane
+        n = V(0, s2, s2)  # the sketch normal, the tilted hole's axis
+        block = Part.makeBox(80, 80, 40, V(-40, -40, -40))
+        bore = Part.makeCylinder(ER, 25, V(0, ED, -25), V(0, 0, 1))
+        hole = Part.makeCylinder(ER, 30, u0 * ED - n * 15, n)
+        stock = doc.addObject("Part::Feature", "Stock")
+        stock.Shape = block.cut(bore).cut(hole)
+        body = doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = stock
+        doc.recompute()
+        baseVolume = stock.Shape.Volume
+        sk = body.newObject("Sketcher::SketchObject", "Elbow")
+        tilt = App.Rotation(V(1, 0, 0), -45)
+        if noise:
+            tilt = App.Rotation(V(0.3, 0.5, math.sqrt(0.66)), math.degrees(noise)).multiply(tilt)
+        sk.Placement = App.Placement(V(0, 0, 0), tilt)
+        a = math.sqrt(ER * ER - ED * ED)
+        start = math.atan2(-ED, a)
+        sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(0, ED, 0), V(0, 0, 1), ER), start, math.pi - start)
+        )
+        sk.addGeometry(Part.LineSegment(V(-a, 0, 0), V(a, 0, 0)))
+        doc.recompute()
+        groove = body.newObject("PartDesign::Groove", "Groove")
+        groove.Profile = sk
+        groove.ReferenceAxis = (sk, ["Edge2"])
+        groove.Angle = 45
+        doc.recompute()
+        return groove, baseVolume
+
+    def testGrooveTangentAtArcPoles(self):
+        """ops#1324: right (one valid solid, ELBOW_REMOVED taken away) or refused by the result checks;
+        never a wrong Up-to-date solid. The retry is skipped: the poles are an arc's ends."""
+        for noise in (0.0, 1e-15, 1e-13, 1e-11):
+            groove, base = self.elbowModel(noise)
+            label = "elbow noise %g" % noise
+            tool = groove.AddSubShape
+            self.assertAlmostEqual(tool.Volume, ELBOW_TOOL, delta=1e-6 * ELBOW_TOOL, msg=label)
+            # the tool turns towards the bore's mouth: it stays below the top face
+            self.assertLess(max(v.Point.z for v in tool.Vertexes), 1e-6, label)
+            if not groove.isValid():
+                self.assertIn(
+                    "Could not combine the revolution with the base", groove.getStatusString(), label
+                )
+                continue
+            shape = groove.Shape
+            self.assertTrue(shape.isValid(), label)
+            self.assertEqual(len(shape.Solids), 1, label)
+            self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
 
 
 if __name__ == "__main__":

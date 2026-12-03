@@ -2921,7 +2921,14 @@ Handle(Geom_Curve) analyticEdgeCurve(const TopoDS_Edge& edge, double& newFirst, 
 // cone) is made a degree-1 B-spline, so it revolves into a revolution surface. OCCT found no
 // intersection of such a cone with a cylinder wall whose seam ran 1e-12 to 1e-7 beside the apex;
 // the revolution surface's intersection is found (notes\kernel-robustness.md section 35).
-TopoShape freshAxisEdges(const TopoShape& profile, const gp_Ax1& axis, bool splineConeLines)
+// `coneLines`, when given, says whether the profile has such an edge, whatever `splineConeLines`
+// is: without one the retry builds the same tool (ops#1324: an arc's ends on the axis).
+TopoShape freshAxisEdges(
+    const TopoShape& profile,
+    const gp_Ax1& axis,
+    bool splineConeLines,
+    bool* coneLines = nullptr
+)
 {
     const gp_Lin line(axis);
     auto onAxis = [&](const TopoDS_Vertex& vertex) {
@@ -2931,12 +2938,11 @@ TopoShape freshAxisEdges(const TopoShape& profile, const gp_Ax1& axis, bool spli
     };
     // The degree-1 B-spline for an edge's curve between `first` and `last` when the edge would
     // revolve into a cone with its apex on the axis; null otherwise
-    auto coneLineSpline = [&](const TopoDS_Edge& edge,
-                              const Handle(Geom_Curve) & curve,
-                              double first,
-                              double last) -> Handle(Geom_Curve) {
-        if (!splineConeLines || curve.IsNull()) {
-            return {};
+    // Whether an edge with this curve is straight, has one end on the axis and is neither
+    // parallel nor perpendicular to it: it revolves into a cone with its apex on the axis
+    auto isConeLine = [&](const TopoDS_Edge& edge, const Handle(Geom_Curve) & curve) {
+        if (curve.IsNull()) {
+            return false;
         }
         Handle(Geom_Curve) basis = curve;
         while (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(basis)) {
@@ -2947,11 +2953,32 @@ TopoShape freshAxisEdges(const TopoShape& profile, const gp_Ax1& axis, bool spli
         TopoDS_Vertex v2;
         TopExp::Vertices(edge, v1, v2);
         if (straight.IsNull() || onAxis(v1) == onAxis(v2)) {
-            return {};
+            return false;
         }
         const gp_Dir direction = straight->Position().Direction();
-        if (direction.IsParallel(axis.Direction(), Precision::Angular())
-            || direction.IsNormal(axis.Direction(), Precision::Angular())) {
+        return !direction.IsParallel(axis.Direction(), Precision::Angular())
+            && !direction.IsNormal(axis.Direction(), Precision::Angular());
+    };
+    if (coneLines) {
+        *coneLines = false;
+        for (TopExp_Explorer ex(profile.getShape(), TopAbs_EDGE); ex.More() && !*coneLines;
+             ex.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(ex.Current());
+            double first = 0.0;
+            double last = 0.0;
+            // as the rebuild below takes the curve: a straight B-spline counts as a line
+            Handle(Geom_Curve) curve = analyticEdgeCurve(edge, first, last);
+            if (curve.IsNull()) {
+                curve = BRep_Tool::Curve(edge, first, last);
+            }
+            *coneLines = isConeLine(edge, curve);
+        }
+    }
+    auto coneLineSpline = [&](const TopoDS_Edge& edge,
+                              const Handle(Geom_Curve) & curve,
+                              double first,
+                              double last) -> Handle(Geom_Curve) {
+        if (!splineConeLines || !isConeLine(edge, curve)) {
             return {};
         }
         const gp_Pnt start = curve->Value(first);
@@ -3174,8 +3201,20 @@ App::DocumentObjectExecReturn* Revolved::executeRevolved(Part::RevolMode revolMo
     skipPointCheck = false;
     refusedVolume = -1.0;
     retriedVolume = -1.0;
+    profileConeLines = false;
     App::DocumentObjectExecReturn* first = executeRevolvedOnce(revolMode);
     if (!pointCheckRefused) {
+        return first;
+    }
+    // ops#1324: no straight edge of the profile ends on the axis (an arc's ends do), so the retry
+    // would build the same tool and the same refused result: the refusal stands
+    if (!profileConeLines) {
+        pointCheckRefused = false;
+        Base::Console().warning(
+            "%s: OCCT missed where the revolution's apex meets the base; no straight edge of the "
+            "profile ends on the axis, so it is not rebuilt with revolution surfaces (refused)\n",
+            getFullLabel().c_str()
+        );
         return first;
     }
     delete first;  // NOLINT: never StdReturn here (null), the refusal returned an error
@@ -3443,7 +3482,7 @@ App::DocumentObjectExecReturn* Revolved::tryExecuteRevolved(Part::RevolMode revo
     const bool profileTouchesAxis = !seatedProfile.getShape().IsSame(sketchshape.getShape());
     sketchshape = seatedProfile;
     // A free-form edge ending on the axis in a face taken from a solid: fresh edges (ops#640, #113)
-    sketchshape = freshAxisEdges(sketchshape, revolutionAxis, splineConeLines);
+    sketchshape = freshAxisEdges(sketchshape, revolutionAxis, splineConeLines, &profileConeLines);
     // Such a profile turned both ways from its plane is built as two sides from the plane only
     // where the base meets the profile (below). Elsewhere the one primitive is right and keeps
     // the revolved face whole, as Onshape does: two halves split it, and a reference to it kept
