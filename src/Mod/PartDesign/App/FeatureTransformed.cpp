@@ -398,6 +398,53 @@ struct ToolCollector
     /// instance re-run, so the copy rule (studioCopyRefusal) has nothing to refuse
     bool reapply = false;
 
+    /// ops#1194: the copy rule's verdicts so far, by step and transforms: the Reapply collector
+    /// and add() below ask the same question in one recompute, and its Through all check builds
+    /// a boolean per copy
+    struct Refusal
+    {
+        FeatureAddSub* step;
+        std::vector<gp_Trsf> checks;
+        std::string why;
+    };
+    std::vector<Refusal> refusals;
+
+    static bool sameTransforms(const std::vector<gp_Trsf>& a, const std::vector<gp_Trsf>& b)
+    {
+        return std::ranges::equal(a, b, [](const gp_Trsf& s, const gp_Trsf& t) {
+            if (s.Form() != t.Form() || s.ScaleFactor() != t.ScaleFactor()
+                || !s.TranslationPart().IsEqual(t.TranslationPart(), 0.0)) {
+                return false;
+            }
+            for (int row = 1; row <= 3; ++row) {
+                for (int col = 1; col <= 3; ++col) {
+                    if (s.Value(row, col) != t.Value(row, col)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        });
+    }
+
+    /// studioCopyRefusal() for step's tool (made by plain(), so the same for one step in one
+    /// recompute) against part, asked once per step and transforms (exactly equal)
+    std::string copyRefusal(
+        FeatureAddSub* step,
+        const Part::TopoShape& shape,
+        const std::vector<gp_Trsf>& checks
+    )
+    {
+        for (const Refusal& seen : refusals) {
+            if (seen.step == step && sameTransforms(seen.checks, checks)) {
+                return seen.why;
+            }
+        }
+        std::string why = studioCopyRefusal(step, shape, part, checks, fromDocument);
+        refusals.push_back({step, checks, why});
+        return why;
+    }
+
     /// original's tools into out; checks: the transforms they undergo (for the copy rule)
     std::string add(
         App::DocumentObject* original,
@@ -421,7 +468,7 @@ struct ToolCollector
             const Part::TopoShape& shape = tool.fuse.isNull() ? tool.cut : tool.fuse;
             if (std::string why = reapply
                     ? std::string()
-                    : studioCopyRefusal(step, shape, part, checks, fromDocument);
+                    : copyRefusal(step, shape, checks);
                 !why.empty()) {
                 return why;
             }
@@ -1110,7 +1157,7 @@ struct ReapplyCollector
             for (const gp_Trsf& t : outer) {
                 checks.push_back(t.Multiplied(inner));
             }
-            return studioCopyRefusal(seed, it.tool, tools.part, checks, fromDocument);
+            return tools.copyRefusal(seed, it.tool, checks);
         }
         // Re-run by the innermost patterns, whose Reapply is on; copied by the others
         if (std::string why = rerunItem(seed, computer, levels, out); !why.empty()) {

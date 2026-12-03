@@ -27,6 +27,9 @@
 # the fork builds and tests on the two platforms it ships, Windows and
 # macOS arm64, with the same pixi environment as the release builds.
 # This workflow runs Windows and Lint; macOS runs in CI_macos.yml (ops#533).
+# CI pacing (ops#1235, Ward 12-01): a draft PR runs nothing (its run's jobs are skipped);
+# marking it ready for review runs it. Windows runs on every push to a non-draft PR and
+# on every push to integration; macOS runs only when a PR is ready to merge (CI_macos.yml).
 
 name: FreeCAD CI primary
 
@@ -36,7 +39,7 @@ on:
     branches:
       - integration
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - integration
 
@@ -52,7 +55,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Skipped on a draft PR (ops#1235), and with it every job that needs it.
   Prepare:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/sub_prepare.yml
     with:
       artifactBasename: Prepare-${{ github.run_id }}
@@ -83,7 +88,7 @@ jobs:
         Pixi,
         Lint
       ]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     uses: ./.github/workflows/sub_wrapup.yml
     with:
       previousSteps: ${{ toJSON(needs) }}
