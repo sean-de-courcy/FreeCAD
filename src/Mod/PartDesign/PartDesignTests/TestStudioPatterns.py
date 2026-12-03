@@ -644,8 +644,8 @@ class TestStudioPatterns(unittest.TestCase):
 
     def testThroughAllHoleWithItsDrillPointOnThePlateIsCopied(self):
         """A Through all Hole with its 118 deg drill point on the plain plate: the cone lies below
-        the plate (Through all reaches past it), so every copy spans, whichever end is the
-        footprint."""
+        the plate (Through all reaches past it), so every copy spans: the start's disc is the
+        footprint, and the plate lies between the copy's start and its cone."""
         self.plate()
         sk = studioSketch(self.doc, self.S, "DrillSk", z=10, circles=((10, 10, HOLE_R),))
         hole = makeOwner(
