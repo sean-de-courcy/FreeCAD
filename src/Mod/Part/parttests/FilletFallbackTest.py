@@ -6814,12 +6814,15 @@ class SplitWallDressUpTest(unittest.TestCase):
             and abs(e.BoundBox.ZMax - 8) < 1e-9
             and abs(e.BoundBox.YMax) < 1e-9
         ]
-        result = body.makeChamfer(4.5, edges)
-        self.assertTrue(result.isValid())
-        expected = body.cut(self.section("chamfer", 4.5))
-        self.assertLess(result.cut(expected).Volume, 1e-6)
-        self.assertLess(expected.cut(result).Volume, 1e-6)
-        self.assertEqual(len(result.Faces), len(expected.Faces))
+        # 4.0: the leg ends on the lower split
+        for d in (4.0, 4.5):
+            with self.subTest(size=d):
+                result = body.makeChamfer(d, edges)
+                self.assertTrue(result.isValid())
+                expected = body.cut(self.section("chamfer", d))
+                self.assertLess(result.cut(expected).Volume, 1e-6)
+                self.assertLess(expected.cut(result).Volume, 1e-6)
+                self.assertEqual(len(result.Faces), len(expected.Faces))
 
     def testLedgeBeyondTheSplitRefuses(self):
         """A ledge in front of the lower piece (top at z 4): the leg of a chamfer 4.5 runs past the
@@ -6835,7 +6838,7 @@ class SplitWallDressUpTest(unittest.TestCase):
             and abs(e.BoundBox.YMax) < 1e-9
         ]
         self.assertEqual(len(edges), 1)
-        with self.assertRaises(Part.OCCError):
+        with self.assertRaisesRegex(Part.OCCError, "exact construction refused"):
             body.makeChamfer(4.5, edges)
 
 

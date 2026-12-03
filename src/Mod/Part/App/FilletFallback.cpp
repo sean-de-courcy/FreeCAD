@@ -13323,17 +13323,31 @@ bool checkRunOff(
         if (continuation && continued) {
             // With the further pieces of that surface the part off the face runs onto (three
             // stacked pads: the leg past two splits), so that the faces next to each may be cut
+            // (visited is this walk's own: a piece an earlier strip recorded is walked again
+            // against this strip's part off its face, review r2 finding 2)
             std::vector<TopoDS_Face> pending {next};
+            std::vector<TopoDS_Face> visited;
+            auto holds = [](const std::vector<TopoDS_Face>& list, const TopoDS_Face& face) {
+                return std::any_of(list.begin(), list.end(), [&](const TopoDS_Face& f) {
+                    return f.IsSame(face);
+                });
+            };
             while (!pending.empty()) {
                 const TopoDS_Face piece = pending.back();
                 pending.pop_back();
-                if (piece.IsSame(face)
-                    || std::any_of(continued->begin(), continued->end(), [&](const TopoDS_Face& f) {
-                           return f.IsSame(piece);
-                       })) {
+                if (piece.IsSame(face) || holds(visited, piece)) {
                     continue;
                 }
-                continued->push_back(piece);
+                visited.push_back(piece);
+                // Beyond the first piece only one the part off the face covers over an area,
+                // not one its boundary only ends on (review r2 finding 1)
+                if (!piece.IsSame(next)
+                    && areaOf(commonOf(piece, off)) <= areaToleranceOf(piece)) {
+                    continue;
+                }
+                if (!holds(*continued, piece)) {
+                    continued->push_back(piece);
+                }
                 for (TopExp_Explorer at(piece, TopAbs_EDGE); at.More(); at.Next()) {
                     const TopoDS_Edge& rim = TopoDS::Edge(at.Current());
                     const auto* across = edgeFaces.Seek(rim);
