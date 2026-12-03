@@ -2864,8 +2864,21 @@ TopoShape upToNextAtContact(
     const std::string& which
 )
 {
-    if (const char* raw = std::getenv("FREECAD_CH_CONTACT_INSET")) {
-        if (std::string(raw) == "off") {
+    {
+        std::string value;
+#ifdef _MSC_VER
+        char* raw = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&raw, &size, "FREECAD_CH_CONTACT_INSET") == 0 && raw) {
+            value = raw;
+            std::free(raw);
+        }
+#else
+        if (const char* raw = std::getenv("FREECAD_CH_CONTACT_INSET")) {
+            value = raw;
+        }
+#endif
+        if (value == "off") {
             return {};
         }
     }
