@@ -2936,8 +2936,6 @@ TopoShape freshAxisEdges(
             && line.Distance(BRep_Tool::Pnt(vertex))
             <= std::max(BRep_Tool::Tolerance(vertex), Precision::Confusion());
     };
-    // The degree-1 B-spline for an edge's curve between `first` and `last` when the edge would
-    // revolve into a cone with its apex on the axis; null otherwise
     // Whether an edge with this curve is straight, has one end on the axis and is neither
     // parallel nor perpendicular to it: it revolves into a cone with its apex on the axis
     auto isConeLine = [&](const TopoDS_Edge& edge, const Handle(Geom_Curve) & curve) {
@@ -2974,6 +2972,8 @@ TopoShape freshAxisEdges(
             *coneLines = isConeLine(edge, curve);
         }
     }
+    // The degree-1 B-spline for an edge's curve between `first` and `last` when the edge would
+    // revolve into a cone with its apex on the axis; null otherwise
     auto coneLineSpline = [&](const TopoDS_Edge& edge,
                               const Handle(Geom_Curve) & curve,
                               double first,
@@ -3206,13 +3206,15 @@ App::DocumentObjectExecReturn* Revolved::executeRevolved(Part::RevolMode revolMo
     if (!pointCheckRefused) {
         return first;
     }
-    // ops#1324: no straight edge of the profile ends on the axis (an arc's ends do), so the retry
-    // would build the same tool and the same refused result: the refusal stands
+    // ops#1324: no straight edge of the profile revolves into a cone with its apex on the axis (an
+    // arc's ends are the poles), so the retry would build the same tool and the same refused
+    // result: the refusal stands
     if (!profileConeLines) {
         pointCheckRefused = false;
         Base::Console().warning(
             "%s: OCCT missed where the revolution's apex meets the base; no straight edge of the "
-            "profile ends on the axis, so it is not rebuilt with revolution surfaces (refused)\n",
+            "profile revolves into a cone with its apex on the axis, so it is not rebuilt with "
+            "revolution surfaces (refused)\n",
             getFullLabel().c_str()
         );
         return first;

@@ -138,7 +138,8 @@ private:
     // that end on the axis into degree-1 B-splines (freshAxisEdges()), which OCCT intersects
     bool pointCheckRefused = false;
     bool splineConeLines = false;
-    // the first attempt's profile has such a straight edge (freshAxisEdges()); without one the
+    // the first attempt's profile has a straight edge that revolves into a cone with its apex on
+    // the axis (freshAxisEdges()); without one the
     // retry would build the same tool, so it is skipped (ops#1324)
     bool profileConeLines = false;
     // review r1: the refused first result (its volume, the base's, valid or not) and the retry's
