@@ -101,6 +101,10 @@ FaceTypedPlane& getPlaneObject();
 // The refine's counts since the start, for the tests (Part.refineCounters()): plane faces built
 // directly and put in place, and merged faces sewn (ops#1144)
 void refineCounters(unsigned long& directPlaneFaces, unsigned long& sewnFaces);
+// The cylinder face check's counts since the start (Part.refineCounters(), ops#1323): faces
+// refused (invalid, a tolerance grown, or not covering the group's area), and faces kept only by the
+// allowance for their curves' gaps at the wire's vertices
+void cylinderCheckCounters(unsigned long& refused, unsigned long& keptByGaps);
 
 class FaceTypedCylinder: public FaceTypedBase
 {
