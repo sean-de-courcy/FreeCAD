@@ -605,6 +605,11 @@ class TestSliverMergeVolume(unittest.TestCase):
         if os.environ.get(self.MERGE_ENV, "") in ("0", "off"):
             self.skipTest("FREECAD_CH_MERGE_SLIVERS turns the merge off")
         self.boolean = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+        self.oldMerge = (
+            self.boolean.GetBool("MergeTolerantSlivers")
+            if "MergeTolerantSlivers" in self.boolean.GetBools()
+            else None
+        )
         self.boolean.SetBool("MergeTolerantSlivers", True)
         handle, self.logPath = tempfile.mkstemp(suffix=".jsonl", prefix="t2-")
         os.close(handle)
@@ -619,7 +624,10 @@ class TestSliverMergeVolume(unittest.TestCase):
             os.environ.pop(self.LOG_ENV, None)
         else:
             os.environ[self.LOG_ENV] = self.oldLog
-        self.boolean.RemBool("MergeTolerantSlivers")
+        if self.oldMerge is None:
+            self.boolean.RemBool("MergeTolerantSlivers")
+        else:
+            self.boolean.SetBool("MergeTolerantSlivers", self.oldMerge)
         try:
             os.remove(self.logPath)
         except OSError:

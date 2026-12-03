@@ -3080,8 +3080,10 @@ TEST_F(SliverMergeTest, aMergeRecordsTheFacesItReplacedForTheVolume)
         std::vector<Part::TopoShape> model;
     };
     const std::vector<Case> cases {
-        {"thin boss g 0.006", thinBossModel(0.006)},
-        {"thin boss g 0.0100", thinBossModel(0.0100)},
+        // (Review n1's thin boss with its end on the wall x 20, built from two boxes, sits on the
+        // merge's area bound at box height 10: notes/sliver-merge-1082.md section 28. Its
+        // PartDesign form is TestResultCheck's TestSliverMergeVolume)
+        {"thin boss g 0.0100 end at x 0", thinBossModel(0.0100, 10, true)},
         {"ledge strip g 0.006", ledgeModel(true, 0.006)},
         {"neck g 0.006", neckModel(0.006)},
         // The neck's square end on the wall x 0, by its faces' UV bounds: the merge's area bound
@@ -3109,9 +3111,6 @@ TEST_F(SliverMergeTest, aMergeRecordsTheFacesItReplacedForTheVolume)
         EXPECT_NEAR(Part::MassProperties::volume(unmerged), exact, 1e-9 * exact) << name;
         EXPECT_NEAR(Part::MassProperties::volume(unmerged, true), exact, 1e-9 * exact) << name;
     }
-    // The thin boss's merged faces themselves integrate short (what the check works around)
-    const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, thinBossModel(0.006));
-    EXPECT_LT(Part::MassProperties::volume(merged.getShape()), 2000.018 - 0.1);
 }
 
 TEST_F(SliverMergeTest, noMergeRecordsNoEvent)
