@@ -2681,8 +2681,8 @@ TopoShape onExactSides(
 }
 
 /// Checks of the inset tool against the part (skeptic 4, 6; skeptic 1 only as below): no overlap
-/// with the part; rays from the region (a grid, and next to each moved side) stop at the tool's far face exactly where
-/// they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
+/// with the part; rays from the region (a grid, and next to each moved side) stop at the tool's
+/// far face exactly where they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
 /// sanity check of the section curves, loud only: it can't tell a slit from contact, since the
 /// edges are the tool's own intersection with the part). Empty when all hold, else what failed
 std::string contactToolFails(
@@ -2823,8 +2823,9 @@ std::string contactToolFails(
                     // of the part. The edge is the tool's own intersection with the part, so this
                     // reads the move plus the curve's deviation (up to 1.22 x the inset, q17) at
                     // any slit width for which a tool exists: it fails only on a loose section
-                    // curve, never on a slit. A slit narrower than the inset (1e-7 to 1e-6; Onshape
-                    // refuses from 1e-7, RB290-291) builds closed: debt, ops#1315 (review r3 F1)
+                    // curve, never on a slit. A slit narrower than the inset (Onshape refuses from
+                    // 1e-7, RB290-291; measured closed at 2e-7 and 5e-7) builds closed: debt,
+                    // ops#1315 (review r3 F1)
                     for (int k = 0; k <= 33; ++k) {
                         const gp_Pnt p =
                             curve.Value(c0 + (c1 - c0) * k / 33).Translated(-d * gp_Vec(side.inward));

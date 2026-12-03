@@ -676,7 +676,8 @@ class TestUpToNextRule(unittest.TestCase):
             self.assertLess(gap.BoundBox.ZMax, H + 1e-6)
             # the wall back on the exact plane x = +-R
             if abs(gap.CenterOfMass.x) > 0.5 * R:
-                self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), R, delta=1e-6)
+                # tighter than the inset (1e-6), so a wall left inset fails (review r6 X1)
+                self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), R, delta=1e-7)
         if mirror:
             self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-4 * gaps[1].Volume)
 
@@ -760,7 +761,16 @@ class TestUpToNextRule(unittest.TestCase):
         part = post.Shape.copy()
         f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
         self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertTrue(f.Shape.isValid())
         self.assertEqual(len(f.Shape.Solids), 1)
+        # nothing beyond the part's extent (the dropped solid below is unchecked otherwise; r6 X2)
+        for a, b in zip(
+            (f.Shape.BoundBox.XMin, f.Shape.BoundBox.YMin, f.Shape.BoundBox.ZMin,
+             f.Shape.BoundBox.XMax, f.Shape.BoundBox.YMax, f.Shape.BoundBox.ZMax),
+            (part.BoundBox.XMin, part.BoundBox.YMin, part.BoundBox.ZMin,
+             part.BoundBox.XMax, part.BoundBox.YMax, part.BoundBox.ZMax),
+        ):
+            self.assertAlmostEqual(a, b, delta=1e-6)
         # the cut by the part leaves the whole body as a third solid at this slit (the tolerant
         # vertex; ops#1315): keep the solids beside the post
         gaps = sorted((s for s in f.Shape.cut(part).Solids if s.BoundBox.XLength < 0.4 * R),
@@ -770,7 +780,7 @@ class TestUpToNextRule(unittest.TestCase):
             expected = self.rayGap(region, part)
             self.assertAlmostEqual(gap.Volume, expected, delta=2e-3 * expected)
             self.assertLess(gap.BoundBox.ZMax, H + 1e-6)
-        self.assertAlmostEqual(gaps[0].BoundBox.XMin, -R, delta=1e-6)
+        self.assertAlmostEqual(gaps[0].BoundBox.XMin, -R, delta=1e-7)
 
     def testTwoRegionsOnATangentRouteOffFails(self):
         """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
