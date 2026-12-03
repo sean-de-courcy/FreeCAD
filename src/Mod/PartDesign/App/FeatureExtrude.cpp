@@ -2787,7 +2787,6 @@ std::string contactToolFails(
             return "too few rays from the region";
         }
         // the closing faces reach the exact side along each moved wall's far edges
-        const gp_Dir normal = plane.Axis().Direction();
         int closures = 0;
         for (const ContactSide& side : sides) {
             const gp_Dir across(gp_Vec(side.along).Crossed(gp_Vec(dir)));
@@ -2816,19 +2815,20 @@ std::string contactToolFails(
                         && curve.Line().Direction().IsParallel(dir, Precision::Angular())) {
                         continue;  // the wall's ends
                     }
-                    // review r1 T2: on the exact side, the line along the sweep through each
-                    // station must touch the part (Onshape refuses a slit from 1e-7, RB290-291:
-                    // a part 1e-7 off the side lets that line through)
+                    // the closing faces reach the exact side at each station: a check for an
+                    // opening wider than the inset, not a slit detector. A slit of 1e-7 to ~1e-6
+                    // (Onshape refuses from 1e-7, RB290-291) can't be told from contact: the inset
+                    // run doesn't see it, and distances at a tangent contact read up to 1.22 x the
+                    // inset at a station, up to 1e-5 along a line (review r2 R1; debt, the note's
+                    // section 7)
                     for (int k = 0; k <= 33; ++k) {
                         const gp_Pnt p =
                             curve.Value(c0 + (c1 - c0) * k / 33).Translated(-d * gp_Vec(side.inward));
-                        const double back = gp_Vec(p, plane.Location()).Dot(gp_Vec(normal))
-                            / gp_Vec(dir).Dot(gp_Vec(normal));
-                        const gp_Pnt from = p.Translated(back * gp_Vec(dir));
-                        const TopoDS_Edge sight =
-                            BRepBuilderAPI_MakeEdge(from, from.Translated(reach * gp_Vec(dir))).Edge();
-                        BRepExtrema_DistShapeShape reachIt(sight, part.getShape());
-                        if (!reachIt.IsDone() || reachIt.Value() > Precision::Confusion()) {
+                        BRepExtrema_DistShapeShape reachIt(
+                            BRepBuilderAPI_MakeVertex(p).Vertex(),
+                            part.getShape()
+                        );
+                        if (!reachIt.IsDone() || reachIt.Value() > 1.5 * d) {
                             return "the part leaves an opening at a moved side";
                         }
                         ++closures;

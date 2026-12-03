@@ -706,13 +706,15 @@ class TestUpToNextRule(unittest.TestCase):
         """T18i (ops#1310 oracle RB290-291): Onshape refuses up to next once the elbow and the tube
         stand 1e-7 off the plane x = -R (a slit its per-point rule sees through), and builds as at
         exact tangency at 5e-8. A slit of 2e-6: loud. 5e-8: built, as T18. Between 1e-7 and about
-        1e-6 the fork builds closed (below what the inset and the kernel's distance tell apart):
-        debt, notes/uptonext-contact-inset-1310.md 7."""
-        body, post, regions = self.postUnderElbow(shift=2e-6)
-        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
-        self.assertFalse(f.isValid(), f.getStatusString())
-        App.closeDocument(self.doc.Name)
-        self.doc = App.newDocument("TestUpToNextRule")
+        1e-6 the fork builds closed: a line's distance to a surface tangent to it reads up to ~9.5e-7
+        at exact contact, so nothing here tells such a slit from contact (debt,
+        notes/uptonext-contact-inset-1310.md 7)."""
+        for shift in (2e-6,):
+            body, post, regions = self.postUnderElbow(shift=shift)
+            f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+            self.assertFalse(f.isValid(), "shift %g built" % shift)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestUpToNextRule")
         body, post, regions = self.postUnderElbow(shift=5e-8)
         part = post.Shape.copy()
         f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
