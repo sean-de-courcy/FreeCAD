@@ -75,6 +75,7 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <ShapeFix_Shape.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <ElSLib.hxx>
 #include <Bnd_Box.hxx>
 #include <gp.hxx>
@@ -2283,6 +2284,26 @@ TopoShape insetRegion(
             return {};
         }
     }
+    // review r1 T1: only the band along each side goes; a curve bulging past a side's line would
+    // lose its column silently
+    {
+        GProp_GProps before;
+        GProp_GProps after;
+        BRepGProp::SurfaceProperties(start, before);
+        BRepGProp::SurfaceProperties(face, after);
+        double band = 0.0;
+        for (const ContactSide& side : sides) {
+            band += inset * GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(side.edge));
+        }
+        double perimeter = 0.0;
+        for (TopExp_Explorer it(start, TopAbs_EDGE); it.More(); it.Next()) {
+            perimeter += GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(TopoDS::Edge(it.Current())));
+        }
+        if (before.Mass() - after.Mass() > band + Precision::Confusion() * perimeter
+            || after.Mass() > before.Mass() + Precision::Confusion() * perimeter) {
+            return {};
+        }
+    }
     TopTools_IndexedMapOfShape oldEdges;
     TopTools_IndexedMapOfShape newEdges;
     TopTools_IndexedMapOfShape oldVertices;
@@ -2328,6 +2349,7 @@ TopoShape insetRegion(
         edgeOf[i] = found;
     }
     std::vector<int> vertexOf(newVertices.Extent() + 1, 0);
+    std::vector<bool> cornerTaken(oldVertices.Extent() + 1, false);
     for (int i = 1; i <= newVertices.Extent(); ++i) {
         int found = oldVertices.FindIndex(newVertices(i));
         if (found == 0) {
@@ -2354,9 +2376,10 @@ TopoShape insetRegion(
             }
             found = oldVertices.FindIndex(shared);
         }
-        if (found == 0) {
-            return {};
+        if (found == 0 || cornerTaken[found]) {
+            return {};  // review r1 T5: two corners can't share one name
         }
+        cornerTaken[found] = true;
         vertexOf[i] = found;
     }
     TopoShape out(face);
@@ -2441,26 +2464,185 @@ TopoShape onExactSides(
     fix.SetMaxTolerance(4.0 * inset);
     fix.Perform();
     out = fix.Shape();
-    for (TopAbs_ShapeEnum type : {TopAbs_SOLID, TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
-        TopTools_IndexedMapOfShape a;
-        TopTools_IndexedMapOfShape b;
-        TopExp::MapShapes(tool.getShape(), type, a);
-        TopExp::MapShapes(out, type, b);
-        if (a.Extent() != b.Extent()) {
+    // review r1 T4: each element followed through the reshape and the fix (their histories, not
+    // the index: the fix reorders), then checked moved by at most the inset, its tolerance raised
+    // by at most the move; the element names go along the same map
+    const Handle(ShapeBuild_ReShape) fixed = fix.Context();
+    const Handle(BRepTools_History) movedBy = reshape.History();
+    const Handle(BRepTools_History) mended = fixed.IsNull() ? Handle(BRepTools_History)() : fixed->History();
+    // a shape's one image in a history: itself when untouched, null when removed or split
+    auto image = [](const Handle(BRepTools_History)& history, const TopoDS_Shape& shape) {
+        if (history.IsNull() || shape.IsNull()) {
+            return shape;
+        }
+        const TopTools_ListOfShape& modified = history->Modified(shape);
+        if (modified.Extent() == 1) {
+            return modified.First();
+        }
+        if (modified.IsEmpty() && !history->IsRemoved(shape)) {
+            return shape;
+        }
+        return TopoDS_Shape();
+    };
+    const double near = 4.0 * inset + Precision::Confusion();
+    std::vector<std::pair<const char*, std::vector<int>>> follow;
+    // faces, edges and corners by the histories; wires, shells and solids by their members
+    std::map<TopAbs_ShapeEnum, std::pair<TopTools_IndexedMapOfShape, TopTools_IndexedMapOfShape>> maps;
+    std::map<TopAbs_ShapeEnum, std::vector<int>> mapped;
+    const std::map<TopAbs_ShapeEnum, TopAbs_ShapeEnum> memberOf {
+        {TopAbs_WIRE, TopAbs_EDGE},
+        {TopAbs_SHELL, TopAbs_FACE},
+        {TopAbs_SOLID, TopAbs_SHELL}
+    };
+    for (auto [type, name] : {std::pair {TopAbs_VERTEX, "Vertex"},
+                              std::pair {TopAbs_EDGE, "Edge"},
+                              std::pair {TopAbs_FACE, "Face"},
+                              std::pair {TopAbs_WIRE, "Wire"},
+                              std::pair {TopAbs_SHELL, "Shell"},
+                              std::pair {TopAbs_SOLID, "Solid"}}) {
+        TopTools_IndexedMapOfShape& from = maps[type].first;
+        TopTools_IndexedMapOfShape& to = maps[type].second;
+        TopExp::MapShapes(tool.getShape(), type, from);
+        TopExp::MapShapes(out, type, to);
+        if (from.Extent() != to.Extent()) {
             failed = "the put-back changed the topology";
             return {};
         }
-        if (type == TopAbs_FACE) {
-            for (int k = 1; k <= a.Extent(); ++k) {
-                if (BRepAdaptor_Surface(TopoDS::Face(a(k))).GetType()
-                    != BRepAdaptor_Surface(TopoDS::Face(b(k))).GetType()) {
-                    failed = "the put-back reordered the faces";
+        std::vector<int> map(from.Extent() + 1, 0);
+        std::vector<bool> taken(to.Extent() + 1, false);
+        for (int k = 1; k <= from.Extent(); ++k) {
+            int j = 0;
+            auto member = memberOf.find(type);
+            if (member == memberOf.end()) {
+                const TopoDS_Shape now = image(mended, image(movedBy, from(k)));
+                j = now.IsNull() ? 0 : to.FindIndex(now);
+                if (j == 0 || taken[j]) {
+                    // the fix may rebuild an element without a history entry: then the one free
+                    // element of the type within the move, or none (two that near: refuse)
+                    j = 0;
+                    gp_Pnt at;
+                    if (type == TopAbs_VERTEX) {
+                        at = BRep_Tool::Pnt(TopoDS::Vertex(from(k)));
+                    }
+                    else if (type == TopAbs_EDGE) {
+                        BRepAdaptor_Curve curve(TopoDS::Edge(from(k)));
+                        at = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+                    }
+                    else {
+                        GProp_GProps props;
+                        BRepGProp::SurfaceProperties(from(k), props);
+                        at = props.CentreOfMass();
+                    }
+                    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(at).Vertex();
+                    const double reachOf = near + (type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(from(k))) : 0.0);
+                    double best = std::numeric_limits<double>::max();
+                    double next = std::numeric_limits<double>::max();
+                    for (int c = 1; c <= to.Extent(); ++c) {
+                        if (taken[c]) {
+                            continue;
+                        }
+                        BRepExtrema_DistShapeShape d(probe, to(c));
+                        if (!d.IsDone()) {
+                            continue;
+                        }
+                        if (d.Value() < best) {
+                            next = best;
+                            best = d.Value();
+                            j = c;
+                        }
+                        else if (d.Value() < next) {
+                            next = d.Value();
+                        }
+                    }
+                    if (best > reachOf || next <= std::max(10.0 * best, near)) {
+                        j = 0;
+                    }
+                }
+            }
+            else {
+                // the one new container holding exactly the images of the old one's members
+                const auto& [oldMembers, newMembers] = maps[member->second];
+                const std::vector<int>& memberMap = mapped[member->second];
+                std::vector<int> want;
+                for (TopExp_Explorer it(from(k), member->second); it.More(); it.Next()) {
+                    want.push_back(memberMap[oldMembers.FindIndex(it.Current())]);
+                }
+                std::sort(want.begin(), want.end());
+                for (int c = 1; c <= to.Extent() && j == 0; ++c) {
+                    std::vector<int> have;
+                    for (TopExp_Explorer it(to(c), member->second); it.More(); it.Next()) {
+                        have.push_back(newMembers.FindIndex(it.Current()));
+                    }
+                    std::sort(have.begin(), have.end());
+                    if (have == want) {
+                        j = c;
+                    }
+                }
+            }
+            if (j == 0 || taken[j]) {
+                char text[200];
+                const TopoDS_Shape step = image(movedBy, from(k));
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    " (%d of %d: moved %d removed %d, mended %d removed %d, taken %d)",
+                    k,
+                    from.Extent(),
+                    movedBy.IsNull() ? -1 : movedBy->Modified(from(k)).Extent(),
+                    movedBy.IsNull() ? -1 : int(movedBy->IsRemoved(from(k))),
+                    (mended.IsNull() || step.IsNull()) ? -1 : mended->Modified(step).Extent(),
+                    (mended.IsNull() || step.IsNull()) ? -1 : int(mended->IsRemoved(step)),
+                    j > 0 ? 1 : 0
+                );
+                failed = std::string("the put-back lost track of a ") + name + text;
+                return {};
+            }
+            taken[j] = true;
+            map[k] = j;
+            if (type == TopAbs_FACE) {
+                if (BRepAdaptor_Surface(TopoDS::Face(from(k))).GetType()
+                        != BRepAdaptor_Surface(TopoDS::Face(to(j))).GetType()
+                    || BRep_Tool::Tolerance(TopoDS::Face(to(j)))
+                        > BRep_Tool::Tolerance(TopoDS::Face(from(k))) + near) {
+                    failed = "the put-back changed a face past the move";
+                    return {};
+                }
+            }
+            else if (type == TopAbs_EDGE) {
+                // by distance, not curve type or parameter: the fix may rebuild a curve
+                BRepAdaptor_Curve curve(TopoDS::Edge(from(k)));
+                const gp_Pnt mid = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+                BRepExtrema_DistShapeShape onNew(BRepBuilderAPI_MakeVertex(mid).Vertex(), to(j));
+                const double was = BRep_Tool::Tolerance(TopoDS::Edge(from(k)));
+                const double now = BRep_Tool::Tolerance(TopoDS::Edge(to(j)));
+                if (!onNew.IsDone() || onNew.Value() > near + was || now > was + near) {
+                    char text[160];
+                    std::snprintf(
+                        text,
+                        sizeof(text),
+                        " (%.3g off, tolerance %.3g to %.3g)",
+                        onNew.IsDone() ? onNew.Value() : -1.0,
+                        was,
+                        now
+                    );
+                    failed = std::string("the put-back moved an edge past the move") + text;
+                    return {};
+                }
+            }
+            else if (type == TopAbs_VERTEX) {
+                const TopoDS_Vertex& va = TopoDS::Vertex(from(k));
+                const TopoDS_Vertex& vb = TopoDS::Vertex(to(j));
+                if (BRep_Tool::Pnt(va).Distance(BRep_Tool::Pnt(vb)) > near + BRep_Tool::Tolerance(va)
+                    || BRep_Tool::Tolerance(vb) > BRep_Tool::Tolerance(va) + near) {
+                    failed = "the put-back moved a corner past the move";
                     return {};
                 }
             }
         }
+        mapped[type] = map;
+        follow.emplace_back(name, std::move(map));
     }
-    if (!BRepCheck_Analyzer(out).IsValid()) {
+    if (!Part::KernelBudget::checkValid(out)) {
         failed = "the put-back tool is not valid";
         return {};
     }
@@ -2478,13 +2660,17 @@ TopoShape onExactSides(
     TopoShape result(out);
     result.Tag = tool.Tag;
     result.Hasher = tool.Hasher;
-    for (const char* type : {"Solid", "Shell", "Face", "Wire", "Edge", "Vertex"}) {
-        const int count = tool.countSubShapes(type);
-        for (int k = 1; k <= count; ++k) {
-            const auto element = Data::IndexedName::fromConst(type, k);
-            const auto names = tool.getElementMappedNames(element);
+    for (const auto& [name, map] : follow) {
+        for (std::size_t k = 1; k < map.size(); ++k) {
+            const auto names = tool.getElementMappedNames(Data::IndexedName::fromConst(name, static_cast<int>(k)));
             if (!names.empty()) {
-                result.setElementName(element, names.front().first, tool.Tag, &names.front().second, true);
+                result.setElementName(
+                    Data::IndexedName::fromConst(name, map[k]),
+                    names.front().first,
+                    tool.Tag,
+                    &names.front().second,
+                    true
+                );
             }
         }
     }
@@ -2509,7 +2695,7 @@ std::string contactToolFails(
 {
     try {
         if (tool.isNull() || tool.countSubShapes(TopAbs_SOLID) != 1
-            || !BRepCheck_Analyzer(tool.getShape()).IsValid()) {
+            || !Part::KernelBudget::checkValid(tool.getShape())) {
             return "the inset tool is not one valid solid";
         }
         const double size = std::abs(volumeOf(tool));
@@ -2630,15 +2816,19 @@ std::string contactToolFails(
                         && curve.Line().Direction().IsParallel(dir, Precision::Angular())) {
                         continue;  // the wall's ends
                     }
-                    (void)normal;
+                    // review r1 T2: on the exact side, the line along the sweep through each
+                    // station must touch the part (Onshape refuses a slit from 1e-7, RB290-291:
+                    // a part 1e-7 off the side lets that line through)
                     for (int k = 0; k <= 33; ++k) {
                         const gp_Pnt p =
                             curve.Value(c0 + (c1 - c0) * k / 33).Translated(-d * gp_Vec(side.inward));
-                        BRepExtrema_DistShapeShape reachIt(
-                            BRepBuilderAPI_MakeVertex(p).Vertex(),
-                            part.getShape()
-                        );
-                        if (!reachIt.IsDone() || reachIt.Value() > 1.5 * d) {
+                        const double back = gp_Vec(p, plane.Location()).Dot(gp_Vec(normal))
+                            / gp_Vec(dir).Dot(gp_Vec(normal));
+                        const gp_Pnt from = p.Translated(back * gp_Vec(dir));
+                        const TopoDS_Edge sight =
+                            BRepBuilderAPI_MakeEdge(from, from.Translated(reach * gp_Vec(dir))).Edge();
+                        BRepExtrema_DistShapeShape reachIt(sight, part.getShape());
+                        if (!reachIt.IsDone() || reachIt.Value() > Precision::Confusion()) {
                             return "the part leaves an opening at a moved side";
                         }
                         ++closures;
@@ -2691,21 +2881,20 @@ TopoShape upToNextAtContact(
         }
         for (const ContactSide& side : sides) {
             const gp_Lin line(side.point, side.along);
-            for (TopExp_Explorer it(profile.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
-                const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
-                bool own = false;
-                for (TopExp_Explorer o(start, TopAbs_EDGE); o.More() && !own; o.Next()) {
-                    own = o.Current().IsSame(edge);
-                }
-                if (own) {
+            // review r1 T6: any other face of the profile, its shared edges too
+            for (TopExp_Explorer f(profile.getShape(), TopAbs_FACE); f.More(); f.Next()) {
+                if (f.Current().IsSame(start)) {
                     continue;
                 }
+            for (TopExp_Explorer it(f.Current(), TopAbs_EDGE); it.More(); it.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
                 BRepAdaptor_Curve curve(edge);
                 if (curve.GetType() == GeomAbs_Line
                     && curve.Line().Direction().IsParallel(side.along, Precision::Angular())
                     && line.Distance(curve.Value(curve.FirstParameter())) <= Precision::Confusion()) {
                     return refuse("another region has an edge on the tangent side's line");
                 }
+            }
             }
         }
         const TopoShape inset = insetRegion(region, plane, sides, kContactInset);

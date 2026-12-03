@@ -684,6 +684,41 @@ class TestUpToNextRule(unittest.TestCase):
         self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-3)
         self.assertAlmostEqual(gaps[0].Volume + gaps[1].Volume, 24.1121, delta=1e-2)
 
+    def testRegionBulgingPastTheTangentSideFails(self):
+        """T18h (ops#1310 review r1 T1): region 1's tangent side on x = -5 is followed by an arc that
+        bulges past that line (to x = -5.25) and comes back. The column over the bulge meets
+        nothing ahead (beyond the elbow's reach), so Onshape's rule refuses (NO_DIVISION). The
+        inset may only take the band along the side: here it would take the bulge, so the route
+        refuses and the feature fails, loud, as before."""
+        body, post, regions = self.postUnderElbow()
+        p = [V(-5, 0, 0), V(-5, -2.704, 0), V(-5.25, -3, 0), V(-4.8, -3.26, 0), V(-4.6, -1.96, 0)]
+        wire = Part.Wire([
+            Part.LineSegment(p[0], p[1]).toShape(),
+            Part.Arc(p[1], p[2], p[3]).toShape(),
+            Part.LineSegment(p[3], p[4]).toShape(),
+            Part.Arc(p[4], V(-4.89960, -0.99680, 0), p[0]).toShape(),
+        ])
+        bulging = Part.Face(wire)
+        f = self.feature(body, "Pad", self.regionSketch(body, [bulging, regions[1]]), V(0, 0, 1))
+        self.assertFails(f, "meets nothing ahead")
+
+    def testTwoRegionsOnATangentSlitsAsOnshape(self):
+        """T18i (ops#1310 oracle RB290-291): Onshape refuses up to next once the elbow and the tube
+        stand 1e-7 off the plane x = -R (a slit its per-point rule sees through), and builds as at
+        exact tangency at 5e-8. A slit of 2e-6: loud. 5e-8: built, as T18. Between 1e-7 and about
+        1e-6 the fork builds closed (below what the inset and the kernel's distance tell apart):
+        debt, notes/uptonext-contact-inset-1310.md 7."""
+        body, post, regions = self.postUnderElbow(shift=2e-6)
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertFalse(f.isValid(), f.getStatusString())
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("TestUpToNextRule")
+        body, post, regions = self.postUnderElbow(shift=5e-8)
+        part = post.Shape.copy()
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertEqual(len(f.Shape.cut(part).Solids), 2)
+
     def testTwoRegionsOnATangentRouteOffFails(self):
         """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
         loud, never a partial or a blind result."""
