@@ -2144,8 +2144,8 @@ TopoShape ownerUpToNext(
 // The region's cut leaves the gap under the elbow joined to the air above through the sweep's side
 // wall, so the rule reads Joined, though every point of the region meets the elbow. Moved into the
 // region by kContactInset the side no longer touches the contact and the cut splits right (designed
-// model and the studio, both sides). The tool is built from that inset region, verified by rays
-// (overlap and far-face checks), and its wall put back on the exact side. Whether the region is
+// model and the studio, both sides). The tool is built from that inset region, checked against the
+// part (no overlap; rays stop at its far face), and its wall put back on the exact side. Whether the region is
 // closed at the contact rests on the inset run alone: a slit narrower than about the inset builds
 // closed (debt, ops#1315).
 
@@ -2680,7 +2680,7 @@ TopoShape onExactSides(
     return result;
 }
 
-/// Checks of the inset tool against the part (skeptic 1, 4, 6): no overlap with the part; rays
+/// Checks of the inset tool against the part (skeptic 4, 6; skeptic 1 only as below): no overlap with the part; rays
 /// from the region (a grid, and next to each moved side) stop at the tool's far face exactly where
 /// they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
 /// sanity check of the section curves, loud only: it can't tell a slit from contact, since the
@@ -2821,7 +2821,7 @@ std::string contactToolFails(
                     }
                     // a station of the edge, moved back by the inset, lies within 1.5 x the inset
                     // of the part. The edge is the tool's own intersection with the part, so this
-                    // reads the move plus the curve's deviation (1.0 to 1.22 x the inset, q17) at
+                    // reads the move plus the curve's deviation (up to 1.22 x the inset, q17) at
                     // any slit width for which a tool exists: it fails only on a loose section
                     // curve, never on a slit. A slit narrower than the inset (1e-7 to 1e-6; Onshape
                     // refuses from 1e-7, RB290-291) builds closed: debt, ops#1315 (review r3 F1)
