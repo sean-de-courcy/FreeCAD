@@ -9625,7 +9625,10 @@ bool planesMeetInside(const TrimPlane& a, const TrimPlane& b, const gp_Circ& cir
  * well: the construction refuses there, and OCCT's result (not Onshape's) is never returned
  * The arc is a chain of selected arcs of one circle (a circle split by a seam), span long in all;
  * at each free end, its section, its end plane and whether running on past it turns forward about
- * the axis
+ * the axis. consumedIsRing: a minor arc on one plane whose section is wholly beyond it (the face
+ * between the arc and the plane consumed, arcRunPast's -2) closes too; only the construction's
+ * chains ask (ringChains), never endsInRing, so OCCT's built results stand (ops#898, FGF-FF1010
+ * Case #48: ops#1246's segment, its arc split by the cylinder's seam)
  */
 bool closesIntoRing(
     const gp_Ax1& axis,
@@ -9633,7 +9636,8 @@ bool closesIntoRing(
     double span,
     const Section sections[2],
     const TrimPlane planes[2],
-    const bool forward[2]
+    const bool forward[2],
+    bool consumedIsRing = false
 )
 {
     const gp_Circ probe(gp_Ax2(axis.Location(), axis.Direction()), radius);
@@ -9668,7 +9672,16 @@ bool closesIntoRing(
     double past[2];
     for (int i = 0; i < 2; ++i) {
         double back = 0.0;
-        past[i] = arcRunPast(axis, sections[i], planes[i], forward[i], back, nullptr, true);
+        past[i] = arcRunPast(
+            axis,
+            sections[i],
+            planes[i],
+            forward[i],
+            back,
+            nullptr,
+            true,
+            consumedIsRing && span < pi
+        );
     }
     return past[0] < 0.0 || past[1] < 0.0 || span + past[0] + past[1] > 2 * pi - 0.15;
 }
@@ -12394,8 +12407,13 @@ struct RingChain
     double span = 0.0;
 };
 
-/// The chains of the selected arcs that close into a ring, each once (endsInRing, chainRingTool)
-std::vector<RingChain> ringChains(const Context& ctx, const std::vector<EdgeData>& data)
+/// The chains of the selected arcs that close into a ring, each once (endsInRing, chainRingTool).
+/// consumedIsRing: a consumed minor segment's chain too (closesIntoRing), for the construction only
+std::vector<RingChain> ringChains(
+    const Context& ctx,
+    const std::vector<EdgeData>& data,
+    bool consumedIsRing = false
+)
 {
     // Each open arc's ends by parameter, ends[0] at the first, as the construction takes them
     struct Arc
@@ -12508,7 +12526,15 @@ std::vector<RingChain> ringChains(const Context& ctx, const std::vector<EdgeData
                     forward[i] = turning.Dot(out) > 0;
                 }
                 if (usable
-                    && closesIntoRing(axis, start.data->circle.Radius(), span, sections, planes, forward)) {
+                    && closesIntoRing(
+                        axis,
+                        start.data->circle.Radius(),
+                        span,
+                        sections,
+                        planes,
+                        forward,
+                        consumedIsRing
+                    )) {
                     RingChain chain;
                     for (const auto* arc : visited) {
                         chain.arcs.push_back(arc->data);
@@ -18939,10 +18965,11 @@ TopoDS_Shape constructShape(
     std::vector<TopoDS_Vertex> convexCorners;
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> continuations;
     // A circle split by a seam that closes into a ring: one tool for its arcs (chainRingTool).
-    // Only where OCCT failed or its result is the ring's wrong one (Request::widerScope)
+    // Only where OCCT failed or its result is the ring's wrong one (Request::widerScope). A
+    // consumed minor segment's chain too (ops#898, FGF-FF1010 Case #48), as circleTool's one arc
     std::vector<RingChain> chains;
     if (request.widerScope) {
-        for (auto& chain : ringChains(ctx, data)) {
+        for (auto& chain : ringChains(ctx, data, true)) {
             if (chain.arcs.size() > 1) {
                 chains.push_back(std::move(chain));
             }

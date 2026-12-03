@@ -6603,13 +6603,14 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     R, H, c = 10.0, 3.0, 8.0
     unit = 1.0
+    # The cylinder's seam turned to x = -R, away from the segment: one top arc
+    seamTurn, pieces = 180, 1
 
     def body(self):
         R, H, c = self.R, self.H, self.c
         keep = Part.makeBox(4 * R, 4 * R, 4 * H, V(c, -2 * R, -H))
-        # The cylinder's seam turned to x = -R, away from the segment: one top arc
         cylinder = Part.makeCylinder(R, H)
-        cylinder.rotate(V(0, 0, 0), V(0, 0, 1), 180)
+        cylinder.rotate(V(0, 0, 0), V(0, 0, 1), self.seamTurn)
         body = cylinder.common(keep).removeSplitter()
         arcs = [
             e
@@ -6618,8 +6619,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
             and abs(e.Curve.Radius - R) < 1e-9
             and all(abs(v.Point.z - H) < 1e-9 for v in e.Vertexes)
         ]
-        self.assertEqual(len(arcs), 1)
-        return body, arcs[0]
+        self.assertEqual(len(arcs), self.pieces)
+        return body, arcs
 
     def ring(self, kind, d):
         """The section at the rim in the half-plane y = 0, x > 0, revolved a whole turn"""
@@ -6636,8 +6637,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     def check(self, kind, d):
         d *= self.unit
-        body, arc = self.body()
-        result = body.makeChamfer(d, [arc]) if kind == "chamfer" else body.makeFillet(d, [arc])
+        body, arcs = self.body()
+        result = body.makeChamfer(d, arcs) if kind == "chamfer" else body.makeFillet(d, arcs)
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         expected = body.cut(self.ring(kind, d))
@@ -6687,6 +6688,22 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
 class ArcEndConsumedSegmentAt300Test(ArcEndConsumedSegmentTest):
     """ArcEndConsumedSegmentTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    unit = 30.0
+
+
+class ArcEndConsumedSplitSegmentTest(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest with the cylinder's seam at x = R, inside the segment: the top arc
+    is two arcs of one circle meeting tangentially at the seam's vertex, both picked, a chain whose
+    free ends are on the chord plane (ringChains). The same result: the chain's one ring consumes
+    the top face (ops#898, FGF-FF1010 Case #48, ops#1246's segment split by the seam)"""
+
+    seamTurn, pieces = 0, 2
+
+
+class ArcEndConsumedSplitSegmentAt300Test(ArcEndConsumedSplitSegmentTest):
+    """ArcEndConsumedSplitSegmentTest at 30 times the size"""
 
     R, H, c = 300.0, 90.0, 240.0
     unit = 30.0
