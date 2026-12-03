@@ -314,7 +314,7 @@ class TestRevolveApexSeam(unittest.TestCase):
             rev, base, expected = build(*args, **kwargs)
             self.assertEqual(self.checkResult(rev, base, expected, label), "right", label)
 
-    def elbowModel(self, noise):
+    def elbowModel(self, noise, boreDepth=25.0, seam=0.0, unify=False):
         """ops#1324: a Groove joining two holes of radius ER, tangent to both along its arcs.
 
         A block holds a vertical bore whose mouth is on the top face z = 0 and a hole through
@@ -324,16 +324,24 @@ class TestRevolveApexSeam(unittest.TestCase):
         of the bore's mouth.
         The removed region is two horns at the poles, ELBOW_REMOVED (an integral over the tool in
         its own coordinates: 5.87 to 5.91; Monte Carlo 5.849 +- 0.12). The sketch is turned by
-        `noise` radians about a skew axis, far inside the modeling tolerance."""
+        `noise` radians about a skew axis, far inside the modeling tolerance. The bore's seam is
+        turned by `seam` degrees about its axis; `unify` merges the base's faces as the refine's
+        UnifySameDomain fallback does (ops#1323)."""
         doc = self.newDoc()
         s2 = math.sqrt(0.5)
         u0 = V(0, s2, -s2)  # the sketch's y: down the tilted plane
         n = V(0, s2, s2)  # the sketch normal, the tilted hole's axis
         block = Part.makeBox(80, 80, 40, V(-40, -40, -40))
-        bore = Part.makeCylinder(ER, 25, V(0, ED, -25), V(0, 0, 1))
+        bore = Part.makeCylinder(ER, boreDepth, V(0, ED, -boreDepth), V(0, 0, 1))
+        bore.rotate(V(0, ED, 0), V(0, 0, 1), seam)
         hole = Part.makeCylinder(ER, 30, u0 * ED - n * 15, n)
         stock = doc.addObject("Part::Feature", "Stock")
-        stock.Shape = block.cut(bore).cut(hole)
+        shape = block.cut(bore).cut(hole)
+        if unify:
+            unifier = Part.ShapeUpgrade.UnifySameDomain(shape)
+            unifier.build()
+            shape = unifier.shape()
+        stock.Shape = shape
         body = doc.addObject("PartDesign::Body", "Body")
         body.BaseFeature = stock
         doc.recompute()
@@ -383,7 +391,7 @@ class TestRevolveApexSeam(unittest.TestCase):
             label = "elbow noise %g" % noise
             log = self.recomputeCapturingStderr(groove.Document)
             self.assertNotIn("rebuilt with revolution surfaces at the apex (", log, label)
-            if "OCCT missed where the revolution's apex meets the base" in log:
+            if "OCCT missed where the revolution's apex meets the base; no straight" in log:
                 self.assertIn("so it is not rebuilt with revolution surfaces (refused)", log, label)
             tool = groove.AddSubShape
             self.assertAlmostEqual(tool.Volume, ELBOW_TOOL, delta=1e-6 * ELBOW_TOOL, msg=label)
@@ -401,6 +409,43 @@ class TestRevolveApexSeam(unittest.TestCase):
             # other compilers and libms round differently
             if sys.platform == "win32":
                 self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
+
+    def testGrooveOnBoreAcrossItsSeam(self):
+        """ops#1324: the elbow on a base whose bore is one face across its surface's u origin, with
+        no edge there (the refine's fallback merged FF1010 Case's bore so, and #77's cut then removed
+        nothing). A bore of depth 10 is open where the 45-degree hole takes its wall under the
+        chord, so the merge spans the seam. Every case is right (one valid solid, ELBOW_REMOVED taken
+        away) or refused by the result checks; a retry on the base split at the origin, which logs
+        its line, gives a right result."""
+        across = 0
+        for seam in (0, 60, 120, 180, 240, 300):
+            for noise in (0.0, 1e-15, 1e-13):
+                groove, base = self.elbowModel(noise, boreDepth=10.0, seam=seam, unify=True)
+                label = "seam %d noise %g" % (seam, noise)
+                bores = [
+                    f
+                    for f in groove.BaseFeature.Shape.Faces
+                    if f.Surface.__class__.__name__ == "Cylinder"
+                    and abs(abs(f.Surface.Axis.z) - 1) < 1e-9
+                    and abs(f.Surface.Radius - ER) < 1e-9
+                ]
+                across += any(
+                    f.ParameterRange[0] < -1e-6 or f.ParameterRange[1] > 2 * math.pi + 1e-6
+                    for f in bores
+                )
+                log = self.recomputeCapturingStderr(groove.Document)
+                if not groove.isValid():
+                    self.assertIn(
+                        "Could not combine the revolution with the base", groove.getStatusString(), label
+                    )
+                    continue
+                shape = groove.Shape
+                self.assertTrue(shape.isValid(), label)
+                self.assertEqual(len(shape.Solids), 1, label)
+                if sys.platform == "win32" or "periodic surfaces' origin" in log:
+                    self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
+        # the merged bore spans its seam in at least one of the turns (the case it guards)
+        self.assertGreaterEqual(across, 1)
 
     def testRotationRoundOffSnapped(self):
         """ops#1324: a quaternion component within 1e-15 of 0 (cos 90 deg round-off, as FF1010
