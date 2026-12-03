@@ -525,20 +525,20 @@ class TestUpToNextRule(unittest.TestCase):
 
     # -- T18 regions on a tangent: a post under an elbow (ops#1191) -------------------------------
 
-    def postUnderElbow(self, R=5.0, H=8.0):
+    def postUnderElbow(self, R=5.0, H=8.0, shift=0.0):
         """A team studio's form, designed: a slab (top z 0); a disc of radius R at z H revolved by
         45 degrees down about the x-parallel line through (0, -R, H) (an elbow whose bend radius is
         R); a tube padded from the elbow's end into the slab; a short tube on the disc (H to
         H + 3); a post of radius R padded from the disc down to the slab's top. Post, elbow and
         tube all reach x = -R and x = R: the plane x = +-R touches each of them, along a line or
-        a curve. Returns the body, its last feature, and the two regions on z 0 beside the post
-        under the elbow (each bounded by the post's circle, the line x = +-R and the tube's
-        footprint)."""
+        a curve. `shift` moves the elbow and the tube along +x (off the plane x = -R). Returns the
+        body, its last feature, and the two regions on z 0 beside the post under the elbow (each
+        bounded by the post's circle, the line x = +-R and the tube's footprint)."""
         body = self.body(box(-60, -90, -6, 60, 30, 0))
-        disc = self.sketch(body, V(0, 0, H), V(0, 0, 1), circles=[(V(0, 0, H), R)])
+        disc = self.sketch(body, V(shift, 0, H), V(0, 0, 1), circles=[(V(shift, 0, H), R)])
         axis = body.newObject("PartDesign::Line", "ElbowAxis")
         axis.MapMode = "Deactivated"
-        axis.Placement = App.Placement(V(0, -R, H), App.Rotation(V(0, 0, 1), V(1, 0, 0)))
+        axis.Placement = App.Placement(V(shift, -R, H), App.Rotation(V(0, 0, 1), V(1, 0, 0)))
         elbow = body.newObject("PartDesign::Revolution", "Elbow")
         elbow.Profile = disc
         elbow.ReferenceAxis = (axis, [""])
@@ -615,20 +615,130 @@ class TestUpToNextRule(unittest.TestCase):
         self.doc.recompute()
         return sk
 
-    def testTwoRegionsOnATangentFail(self):
-        """T18 (ops#1191, the form of a team studio's two-region Pad): each region's sweep,
-        cut by the part, comes out as one piece, the gap under the elbow joined to the air above
-        it along the line where the plane x = +-R touches the part, so each reads Joined. Today
-        the whole profile went blind to the short tube's top (z H + 3: +18.24, through the elbow
-        and the tube), with no error. Onshape ends each region on the elbow and the tube (here
-        about 1.81 each, the limit of the gaps of the region inset by 0.04 to 0.0025; unverified
-        on Onshape for this model). The fork can't tell those ends: the feature fails,
-        loud. Each region alone fails as before ("Must not intersect sketch!")."""
+    @staticmethod
+    def rayGap(face, part, n=60):
+        """The air under the first material above `face` (on z 0), by a midpoint rule on an n x n
+        grid of vertical rays: Onshape's per-point end, integrated (independent of the region's cut)."""
+        bb = face.BoundBox
+        dx = bb.XLength / n
+        dy = bb.YLength / n
+        total = 0.0
+        for i in range(n):
+            for j in range(n):
+                p = V(bb.XMin + (i + 0.5) * dx, bb.YMin + (j + 0.5) * dy, 0)
+                if not face.isInside(p, 1e-9, True):
+                    continue
+                hits = Part.makeLine(p + V(0, 0, 1e-6), p + V(0, 0, 100)).common(part)
+                if hits.Edges:
+                    total += min(min(v.Z for v in e.Vertexes) for e in hits.Edges) * dx * dy
+        return total
+
+    def testTwoRegionsOnATangentBuild(self):
+        """T18 (ops#1191, ops#1310; the form of a team studio's two-region Pad): each region's
+        sweep, cut by the part, came out as one piece, the gap under the elbow joined to the air
+        above it through the sweep's side wall where the plane x = +-R touches the post and the
+        elbow, so each read Joined and the feature failed. Today the whole profile went blind to
+        the short tube's top, through the elbow (silently wrong). Onshape's rule ends each point on
+        the elbow or the tube. With each tangent side moved in by 1e-6 the cut splits; the tool is
+        built from that, checked, and its wall put back on x = +-R (notes/uptonext-contact-inset-1310.md).
+        Expected: each region adds its gap, the ray integral of its first-material height; the two
+        are mirror images (equal)."""
         body, post, regions = self.postUnderElbow()
+        part = post.Shape.copy()
         sk = self.regionSketch(body, regions)
         self.assertEqual(len(sk.Shape.Wires), 2)
         f = self.feature(body, "Pad", sk, V(0, 0, 1))
-        self.assertFails(f, self.CANT_TELL)
+        self.assertTrue(f.isValid(), f.getStatusString())
+        self.assertEqual(len(f.Shape.Solids), 1)
+        added = f.Shape.cut(part)
+        self.assertEqual(len(added.Solids), 2)
+        self.assertEqual(len(part.cut(f.Shape).Solids), 0)
+        gaps = sorted(added.Solids, key=lambda s: s.CenterOfMass.x)
+        for region, gap in zip(sorted(regions, key=lambda r: r.CenterOfMass.x), gaps):
+            expected = self.rayGap(region, part)
+            self.assertAlmostEqual(gap.Volume, expected, delta=2e-3 * expected)
+            # nothing above the elbow: the gap stays under H
+            self.assertLess(gap.BoundBox.ZMax, 8.0 + 1e-6)
+            # the wall back on the exact plane x = +-R
+            self.assertAlmostEqual(abs(gap.BoundBox.XMin if gap.CenterOfMass.x < 0 else gap.BoundBox.XMax), 5.0, delta=1e-6)
+        self.assertAlmostEqual(gaps[0].Volume, gaps[1].Volume, delta=1e-4 * gaps[1].Volume)
+
+    def testTwoRegionsOnATangentRouteOffFails(self):
+        """T18b: with the route switched off (FREECAD_CH_CONTACT_INSET=off) T18 fails as before:
+        loud, never a partial or a blind result."""
+        import os
+        os.environ["FREECAD_CH_CONTACT_INSET"] = "off"
+        try:
+            body, post, regions = self.postUnderElbow()
+            f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+            self.assertFails(f, self.CANT_TELL)
+        finally:
+            del os.environ["FREECAD_CH_CONTACT_INSET"]
+
+    def testTwoRegionsBesideAnElbowOffTheTangentFail(self):
+        """T18c (ops#1310 skeptic, the slit ladder): the elbow and the tube moved 1e-5 and 1e-3 off
+        the plane x = -R, the post still tangent to it. Region B's points in the slit see past the
+        elbow, so the region is no closed gap: the inset run stays joined, and the feature fails
+        loud as before (never built as closed)."""
+        for shift in (1e-5, 1e-3):
+            body, post, regions = self.postUnderElbow(shift=shift)
+            f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+            self.assertFalse(f.isValid(), "shift %g built: %s" % (shift, f.getStatusString()))
+            self.doc.removeObject(f.Name)
+
+    def testTwoRegionsOnATangentPocketUnchanged(self):
+        """T18d: a Pocket from the same regions (into air: it removes nothing) is not taken by the
+        route (additive only): its result is the one with the route off."""
+        import os
+        statuses = []
+        for switch in (None, "off"):
+            if switch:
+                os.environ["FREECAD_CH_CONTACT_INSET"] = switch
+            try:
+                body, post, regions = self.postUnderElbow()
+                f = self.feature(body, "Pocket", self.regionSketch(body, regions), V(0, 0, 1))
+                statuses.append((f.isValid(), f.getStatusString(), round(f.Shape.Volume, 6) if f.isValid() else None))
+            finally:
+                os.environ.pop("FREECAD_CH_CONTACT_INSET", None)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestUpToNextRule")
+        self.assertEqual(statuses[0], statuses[1])
+
+    def testOneRegionOnATangentUnchanged(self):
+        """T18e: one region alone is not taken by the route (several regions only): its result is
+        the one with the route off."""
+        import os
+        statuses = []
+        for switch in (None, "off"):
+            if switch:
+                os.environ["FREECAD_CH_CONTACT_INSET"] = switch
+            try:
+                body, post, regions = self.postUnderElbow()
+                f = self.feature(body, "Pad", self.regionSketch(body, regions[:1]), V(0, 0, 1))
+                statuses.append((f.isValid(), f.getStatusString(), round(f.Shape.Volume, 6) if f.isValid() else None))
+            finally:
+                os.environ.pop("FREECAD_CH_CONTACT_INSET", None)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestUpToNextRule")
+        self.assertEqual(statuses[0], statuses[1])
+
+    def testTwoRegionsOnATangentNamesStable(self):
+        """T18f: the built faces keep their names over a recompute."""
+        body, post, regions = self.postUnderElbow()
+        f = self.feature(body, "Pad", self.regionSketch(body, regions), V(0, 0, 1))
+        self.assertTrue(f.isValid(), f.getStatusString())
+        def mapped(shape):
+            out = []
+            for i in range(len(shape.Faces)):
+                name = shape.getElementMappedName("Face%d" % (i + 1))
+                out.append(name if isinstance(name, str) else name[0])
+            return sorted(out)
+
+        names = mapped(f.Shape)
+        f.touch()
+        self.doc.recompute()
+        again = mapped(f.Shape)
+        self.assertEqual(names, again)
 
     # -- T19 a region partly inside the part beside built ones (ops#1191 review r2) ---------------
 
