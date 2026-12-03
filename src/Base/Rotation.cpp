@@ -160,6 +160,42 @@ void Rotation::getRawValue(Vector3d& axis, double& rfAngle) const
     axis.z = _axis.z;
 }
 
+namespace
+{
+// FreeCAD-CH ops#1324: a unit quaternion's components within 1e-15 of 0 taken as 0, when the
+// result is still unit length within 1e-15: a turn about an axis that is meant to be exact
+// (axis-aligned, or by 90 or 180 deg) carrying round-off, as cos 90 deg's 6.1e-17 in a Placement
+// read from a file. Such a component gives matrix terms of 1e-16 where the exact turn has 0, and
+// where a tool meets a part only in tangencies and coincidences OCCT's boolean flips on them (a
+// groove built at conversion was refused on every recompute: notes\revolve-tangent-poles-1324.md).
+// A true component that small is a turn under 2e-15 rad, which moves a point 1 km away by
+// 2e-12 mm. Only the matrix built from the rotation is snapped: the Rotation keeps its value, so
+// nothing saved changes.
+void snapRoundOff(double& x, double& y, double& z, double& w)
+{
+    constexpr double roundOff = 1e-15;
+    double q[4] = {x, y, z, w};
+    bool changed = false;
+    for (double& c : q) {
+        if (c != 0.0 && std::abs(c) < roundOff) {
+            c = 0.0;
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return;
+    }
+    const double norm = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (std::abs(norm - 1.0) >= roundOff) {
+        return;
+    }
+    x = q[0];
+    y = q[1];
+    z = q[2];
+    w = q[3];
+}
+}  // namespace
+
 /**
  * Returns this rotation in form of a matrix.
  */
@@ -171,10 +207,11 @@ void Rotation::getValue(Matrix4D& matrix) const
         this->quat[0] * this->quat[0] + this->quat[1] * this->quat[1]
         + this->quat[2] * this->quat[2] + this->quat[3] * this->quat[3]
     );
-    const double x = this->quat[0] / l;
-    const double y = this->quat[1] / l;
-    const double z = this->quat[2] / l;
-    const double w = this->quat[3] / l;
+    double x = this->quat[0] / l;
+    double y = this->quat[1] / l;
+    double z = this->quat[2] / l;
+    double w = this->quat[3] / l;
+    snapRoundOff(x, y, z, w);
 
     matrix[0][0] = 1.0 - 2.0 * (y * y + z * z);
     matrix[0][1] = 2.0 * (x * y - z * w);

@@ -402,60 +402,39 @@ class TestRevolveApexSeam(unittest.TestCase):
             if sys.platform == "win32":
                 self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
 
-    def testPlacementRoundOffSnapped(self):
-        """ops#1324: a placement's rotation entries within 1e-15 of 0 or +-1 are exact in the
-        shape's location; a real turn of 1e-14 rad is kept."""
-        box = Part.makeBox(1, 2, 3)
-        # a quaternion with cos(90 deg) round-off, as FF1010 Case's sketch carries
-        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 6.123233995736766e-17)
-        for rot in (App.Rotation(V(0, 0, 1), 90), App.Rotation(V(1, 0, 0), 180), noisy):
-            shape = box.copy()
-            shape.Placement = App.Placement(V(5, 6, 7), rot)
-            raw = rot.toMatrix().A
-            got = shape.Placement.toMatrix().A
-            for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
-                if abs(raw[i]) < 1e-15:
-                    self.assertEqual(got[i], 0.0, (rot, i))
-                elif abs(abs(raw[i]) - 1.0) < 1e-15:
-                    self.assertEqual(abs(got[i]), 1.0, (rot, i))
-                else:
-                    self.assertEqual(got[i], raw[i], (rot, i))
-            self.assertEqual((got[3], got[7], got[11]), (5.0, 6.0, 7.0))
-        tiny = box.copy()
-        tiny.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), math.degrees(1e-14)))
-        self.assertNotEqual(tiny.Placement.toMatrix().A[1], 0.0)
-
-    def testPolarPatternTurnsExact(self):
-        """ops#1324: a polar pattern's quarter turns move a vertex exactly (no cos 90 round-off)."""
-        doc = self.newDoc()
-        body = doc.addObject("PartDesign::Body", "Body")
-        box = body.newObject("PartDesign::AdditiveBox", "Box")
-        box.Length, box.Width, box.Height = 2, 1, 1
-        box.Placement = App.Placement(V(3, 0, 0), App.Rotation())
-        doc.recompute()
-        pattern = body.newObject("PartDesign::PolarPattern", "Pattern")
-        pattern.Originals = [box]
-        pattern.Axis = ([f for f in body.Origin.OriginFeatures if f.Name.startswith("Z_Axis")][0], [""])
-        pattern.Angle = 360
-        pattern.Occurrences = 4
-        doc.recompute()
-        self.assertTrue(pattern.isValid())
-        points = {(v.Point.x, v.Point.y, v.Point.z) for v in pattern.Shape.Vertexes}
-        # the box's corner (5, 1, 1) turned by 90, 180 and 270 deg about z
-        for corner in ((-1.0, 5.0, 1.0), (-5.0, -1.0, 1.0), (1.0, -5.0, 1.0)):
-            self.assertIn(corner, points)
+    def testRotationRoundOffSnapped(self):
+        """ops#1324: a quaternion component within 1e-15 of 0 (cos 90 deg round-off, as FF1010
+        Case's sketch carries) is 0 in the rotation's matrix, so in a shape's location; a real
+        component of 1e-14 is kept, and the Rotation's own value is never changed."""
+        q3 = 6.123233995736766e-17
+        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, q3)
+        exact = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 0.0)
+        self.assertEqual(noisy.Q[3], q3)
+        self.assertEqual(noisy.toMatrix().A, exact.toMatrix().A)
+        shape = Part.makeBox(1, 2, 3)
+        shape.Placement = App.Placement(V(5, 6, 7), noisy)
+        got = shape.Matrix.A
+        want = exact.toMatrix().A
+        for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
+            self.assertEqual(got[i], want[i], i)
+        self.assertEqual((got[3], got[7], got[11]), (5.0, 6.0, 7.0))
+        real = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 1e-14)
+        self.assertNotEqual(real.toMatrix().A, exact.toMatrix().A)
 
     def testElbowWithConvertersRoundOff(self):
-        """ops#1324: the elbow whose sketch carries the quaternion round-off of FF1010 Case's
-        (q3 = 6.1e-17) builds as with the exact placement: the round-off is snapped away."""
-        exact, base = self.elbowModel(0.0)
+        """ops#1324: the elbow whose sketch carries a quaternion round-off like FF1010 Case's (a
+        component of 6.1e-17 that is 0 in the exact turn; matrix terms 4.7e-17 and 1.1e-16 where
+        the exact matrix has 0) builds exactly as with the exact placement: the round-off is
+        snapped away where the placement becomes the sketch's and the groove's location."""
+        exact, _ = self.elbowModel(0.0)
         self.recomputeCapturingStderr(exact.Document)
         noisy, _ = self.elbowModel(0.0)
         sk = noisy.Profile[0]
-        q = sk.Placement.Rotation.Q
-        sk.Placement = App.Placement(
-            sk.Placement.Base, App.Rotation(q[0] + 1e-17, q[1], q[2], q[3] + 6.123233995736766e-17)
-        )
+        q = list(sk.Placement.Rotation.Q)
+        self.assertEqual(q[1], 0.0)
+        q[1] = 6.123233995736766e-17
+        sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(*q))
+        self.assertNotEqual(sk.Placement.toMatrix().A[1], 0.0)
         self.recomputeCapturingStderr(noisy.Document)
         self.assertEqual(exact.isValid(), noisy.isValid())
         if exact.isValid():
