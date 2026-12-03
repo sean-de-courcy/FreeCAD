@@ -121,9 +121,11 @@
 #include <Base/Console.h>
 #include <Base/Converter.h>
 #include <Base/Exception.h>
+#include <Base/Sequencer.h>
 #include <Base/Tools.h>
 #include <Base/Translation.h>
 #include <Mod/Part/App/FilletFallback.h>
+#include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/Tools.h>
 #include <Mod/Part/App/TopoShapeMapper.h>
@@ -2030,6 +2032,81 @@ bool toolAgreesAtPoles(
     return true;
 }
 
+// The u-iso lines that split the base's faces the tool touches where their parameter range holds
+// their periodic surface's u origin (a multiple of the period) inside it (ops#1324). The refine's
+// UnifySameDomain fallback (ops#1323) merges a bore's two halves into one face over u = 0 with no
+// edge there; a revolution's tool tangent to that bore along a whole arc, its pole on the bore's
+// rim, then cut nothing and left two solids (FF1010 Case #77), and with the bore split at u = 0
+// as before the merge the same cut was right
+TopoDS_Compound periodicOriginEdges(const TopoDS_Shape& base, const TopoDS_Shape& tool)
+{
+    // one compound, so the imprint names its edges Edge1..EdgeN in order (review r2)
+    TopoDS_Compound edges;
+    BRep_Builder builder;
+    builder.MakeCompound(edges);
+    Bnd_Box toolBox;
+    BRepBndLib::Add(tool, toolBox);
+    toolBox.Enlarge(Precision::Confusion());
+    for (TopExp_Explorer faces(base, TopAbs_FACE); faces.More(); faces.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(faces.Current());
+        const BRepAdaptor_Surface surface(face, false);
+        // surfaces whose u origin is their seam: an angle about an axis from 0 (review r1)
+        switch (surface.GetType()) {
+            case GeomAbs_Cylinder:
+            case GeomAbs_Cone:
+            case GeomAbs_Sphere:
+            case GeomAbs_Torus:
+            case GeomAbs_SurfaceOfRevolution:
+                break;
+            default:
+                continue;
+        }
+        if (!surface.IsUPeriodic()) {
+            continue;
+        }
+        Bnd_Box faceBox;
+        BRepBndLib::Add(face, faceBox);
+        if (faceBox.IsOut(toolBox)) {
+            continue;
+        }
+        BRepExtrema_DistShapeShape distance(face, tool);
+        if (!distance.IsDone() || distance.Value() > Precision::Confusion()) {
+            continue;
+        }
+        double uMin = 0.0;
+        double uMax = 0.0;
+        double vMin = 0.0;
+        double vMax = 0.0;
+        BRepTools::UVBounds(face, uMin, uMax, vMin, vMax);
+        if (Precision::IsInfinite(vMin) || Precision::IsInfinite(vMax)) {
+            continue;
+        }
+        // no sliver narrower than the modeling tolerance on either side, measured on the face
+        // (its own v range: a cone's or a revolution's resolution needs one; review r2)
+        const double margin = BRepAdaptor_Surface(face).UResolution(Precision::Confusion());
+        const double period = surface.UPeriod();
+        const double origin = std::ceil((uMin + margin) / period) * period;
+        if (origin >= uMax - margin) {
+            continue;
+        }
+        const Handle(Geom_Surface) geometry = BRep_Tool::Surface(face);
+        BRepBuilderAPI_MakeEdge line(geometry->UIso(origin), vMin, vMax);
+        if (!line.IsDone()) {
+            continue;
+        }
+        // only the line's part on the face: elsewhere it could cross the base's material and be
+        // imprinted as an internal edge (review r1)
+        BRepAlgoAPI_Common onFace(line.Edge(), face);
+        if (!onFace.IsDone()) {
+            continue;
+        }
+        for (TopExp_Explorer pieces(onFace.Shape(), TopAbs_EDGE); pieces.More(); pieces.Next()) {
+            builder.Add(edges, pieces.Current());
+        }
+    }
+    return edges;
+}
+
 // Whether a tool up to a face is built to the precision of its inputs: no vertex or edge
 // tolerance above 1e-3 of its size, or ten times its inputs' largest. Correct tools up to
 // B-spline walls reach 1.7e-4 of their size (an intersection curve's approximation: 5.5e-4 on a
@@ -3881,14 +3958,87 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
             }
             // OCCT missed where the tool's cone meets the base, inside the volume bounds
             // (ops#1048): refused here; the feature retries once with revolution surfaces
-            // (executeRevolved())
-            if (!skipPointCheck
-                && !toolAgreesAtPoles(
-                    base.getShape(),
-                    tool.getShape(),
-                    result.getShape(),
-                    getAddSubType() == FeatureAddSub::Type::Additive && !intersects
-                )) {
+            // (executeRevolved()). First the same tool once more on the base with its touched
+            // faces split at their periodic surfaces' u origin (ops#1324, periodicOriginEdges()):
+            // taken only if it passes the same checks
+            const bool fuse = getAddSubType() == FeatureAddSub::Type::Additive && !intersects;
+            bool agrees = skipPointCheck
+                || toolAgreesAtPoles(base.getShape(), tool.getShape(), result.getShape(), fuse);
+            if (!agrees) {
+                TopoShape retried;
+                if (base.countSubShapes(TopAbs_SOLID) == 1) {
+                    Part::KernelBudget::stopIfPastDeadline("The retry of the revolution's boolean");
+                    try {
+                        TopoShape origins = makeTopoShape(false);
+                        origins.setShape(periodicOriginEdges(base.getShape(), tool.getShape()));
+                        TopoShape imprinted = makeTopoShape(false);
+                        std::vector<std::vector<TopoShape>> modified;
+                        if (origins.countSubShapes(TopAbs_EDGE) > 0) {
+                            imprinted.makeElementGeneralFuse(
+                                {base, origins},
+                                modified,
+                                FuzzyTolerance.getValue()
+                            );
+                        }
+                        const std::vector<TopoShape> solids = imprinted.isNull()
+                            ? std::vector<TopoShape>()
+                            : imprinted.getSubTopoShapes(TopAbs_SOLID);
+                        // an edge imprinted inside the material, not on a face, is refused
+                        bool internal = false;
+                        if (solids.size() == 1) {
+                            for (TopExp_Explorer edges(solids.front().getShape(), TopAbs_EDGE);
+                                 edges.More() && !internal;
+                                 edges.Next()) {
+                                internal = edges.Current().Orientation() == TopAbs_INTERNAL;
+                            }
+                        }
+                        // one solid in and out: a groove that rightly splits the body (Allow
+                        // Compound) keeps the refusal
+                        if (solids.size() == 1 && !internal) {
+                            TopoShape candidate = makeShape(solids.front(), tool);
+                            // the checks below, which then take it, too: a candidate they would
+                            // refuse leaves the refusal as it was (review r1)
+                            if (!candidate.isNull() && candidate.countSubShapes(TopAbs_SOLID) == 1
+                                && BRepCheck_Analyzer(candidate.getShape()).IsValid()
+                                && withinBounds(precise(base), precise(tool), precise(candidate))
+                                && toolAgreesAtPoles(
+                                    base.getShape(),
+                                    tool.getShape(),
+                                    candidate.getShape(),
+                                    fuse
+                                )
+                                && (!checkVolume
+                                    || combinedWithinTolerance(
+                                        candidate.getShape(),
+                                        base.getShape(),
+                                        tool.getShape()
+                                    ))) {
+                                retried = candidate;
+                            }
+                        }
+                    }
+                    catch (Standard_Failure&) {
+                        // the refusal below stands
+                    }
+                    catch (Base::Exception&) {
+                        if (Base::Sequencer().wasCanceled()) {
+                            throw;
+                        }
+                        // the refusal below stands
+                    }
+                }
+                if (!retried.isNull()) {
+                    Base::Console().warning(
+                        "%s: OCCT missed where the revolution's apex meets the base; computed "
+                        "again with the base's faces split at their periodic surfaces' origin "
+                        "(built)\n",
+                        getFullLabel().c_str()
+                    );
+                    result = retried;
+                    agrees = true;
+                }
+            }
+            if (!agrees) {
                 pointCheckRefused = !splineConeLines;
                 if (pointCheckRefused) {
                     refusedVolume = precise(result).value;
