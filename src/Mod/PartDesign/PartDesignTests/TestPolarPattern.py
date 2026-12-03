@@ -666,3 +666,236 @@ class TestPolarPatternColumnUnderElbow(unittest.TestCase):
             self.assertAlmostEqual(
                 volumes[(None, reapply)][0], volumes[("off", reapply)][0], places=9
             )
+
+
+class TestPolarPatternReapplyDressUpChain(unittest.TestCase):
+    """FreeCAD-CH ops#1306: a dress-up among the originals of a pattern with Reapply on, on an
+    edge that refine merged on the seed (two pads side by side, Refine on) while the instance,
+    fused unrefined, holds it as a chain of edges. The instance is refined first, as the seed's
+    base was: Onshape builds every copy, and so does the pattern. An edge the instance still holds
+    in pieces fails loudly (matching it as a chain was silently wrong twice: reviews pri1306-r1
+    and r2)."""
+
+    def setUp(self):
+        self.Doc = FreeCAD.newDocument("PartDesignTestPolarPatternReapplyDressUpChain")
+        self.body = self.Doc.addObject("PartDesign::Body", "Body")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.Doc.Name)
+
+    def pad(self, name, geometry, length):
+        """A pad of \a geometry (closed, in the XY plane) by \a length up, Refine on"""
+        sketch = self.body.newObject("Sketcher::SketchObject", name + "Sketch")
+        sketch.AttachmentSupport = (self.body.Origin.OriginFeatures[3], [""])
+        sketch.MapMode = "FlatFace"
+        for geo in geometry:
+            sketch.addGeometry(geo)
+        pad = self.body.newObject("PartDesign::Pad", name)
+        pad.Profile = sketch
+        pad.Length = length
+        pad.Refine = True
+        return pad
+
+    def rect(self, x0, y0, x1, y1):
+        V = FreeCAD.Vector
+        points = [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+        return [Part.LineSegment(points[i], points[(i + 1) % 4]) for i in range(4)]
+
+    def edgesAt(self, shape, test):
+        return [
+            "Edge%d" % i
+            for i, edge in enumerate(shape.Edges, 1)
+            if all(test(vertex.Point) for vertex in edge.Vertexes)
+            and test(edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2))
+        ]
+
+    def pattern(self, originals):
+        pattern = self.body.newObject("PartDesign::PolarPattern", "Pattern")
+        pattern.Axis = (self.body.Origin.OriginFeatures[2], [""])
+        pattern.Angle = 360
+        pattern.Occurrences = 4
+        pattern.Reapply = True
+        pattern.Originals = originals
+        self.body.Tip = pattern
+        self.Doc.recompute()
+        self.assertTrue(pattern.isValid(), pattern.getStatusString())
+        self.assertEqual(len(pattern.Shape.Solids), 1)
+        return pattern
+
+    def lugs(self, cuts=(15, 25, 35)):
+        """A plate 30 x 30 x 5 at the origin and, against its +x side, pads 10 wide and 10 high
+        side by side between x \a cuts (15..25 and 25..35): the seed's top edge at y -5 is one
+        edge, 20 long"""
+        self.pad("Plate", self.rect(-15, -15, 15, 15), 5)
+        lugs = [
+            self.pad("Lug%d" % i, self.rect(x0, -5, x1, 5), 10)
+            for i, (x0, x1) in enumerate(zip(cuts, cuts[1:]))
+        ]
+        self.Doc.recompute()
+        edge = self.edgesAt(
+            lugs[-1].Shape, lambda p: abs(p.z - 10) < 1e-6 and abs(p.y + 5) < 1e-6
+        )
+        self.assertEqual(len(edge), 1)
+        self.assertAlmostEqual(lugs[-1].Shape.getElement(edge[0]).Length, 20, places=9)
+        return lugs, edge
+
+    def chamfer(self, lugs, edge, **properties):
+        chamfer = self.body.newObject("PartDesign::Chamfer", "Chamfer")
+        chamfer.Base = (lugs[-1], edge)
+        chamfer.Size = 1
+        chamfer.Refine = True
+        for name, value in properties.items():
+            setattr(chamfer, name, value)
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        return chamfer
+
+    def assertChamfered(self, pattern):
+        """Each instance lost the same 20 x 0.5 prism along its top edge"""
+        V = FreeCAD.Vector
+        self.assertAlmostEqual(pattern.Shape.Volume, 4500 + 4 * (2000 - 20 * 0.5), places=6)
+        for turn in range(4):
+            rotation = FreeCAD.Rotation(V(0, 0, 1), 90 * turn)
+            for x in (16, 22, 25, 29, 34):
+                # the corner the chamfer cut away, and a point just inside the chamfer
+                self.assertFalse(
+                    pattern.Shape.isInside(rotation.multVec(V(x, -4.9, 9.9)), 1e-9, True)
+                )
+                self.assertTrue(
+                    pattern.Shape.isInside(rotation.multVec(V(x, -4.4, 9.4)), 1e-9, True)
+                )
+
+    def refused(self, originals, *words):
+        pattern = self.body.newObject("PartDesign::PolarPattern", "Pattern")
+        pattern.Axis = (self.body.Origin.OriginFeatures[2], [""])
+        pattern.Angle = 360
+        pattern.Occurrences = 4
+        pattern.Reapply = True
+        pattern.Originals = originals
+        self.body.Tip = pattern
+        self.Doc.recompute()
+        self.assertFalse(pattern.isValid())
+        for word in words:
+            self.assertIn(word, pattern.getStatusString())
+
+    def testChamferOnAMergedStraightEdge(self):
+        """Chamfer 1 on the merged edge: each instance loses the same 20 x 0.5 prism"""
+        lugs, edge = self.lugs()
+        chamfer = self.chamfer(lugs, edge)
+        pattern = self.pattern(lugs + [chamfer])
+        self.assertChamfered(pattern)
+        self.assertInstancesAreTheSeed(pattern, chamfer)
+
+    def testChamferOnAnEdgeOfThreePieces(self):
+        """The same edge made of three pads (x 15..22, 22..29, 29..35): the same result"""
+        lugs, edge = self.lugs((15, 22, 29, 35))
+        chamfer = self.chamfer(lugs, edge)
+        pattern = self.pattern(lugs + [chamfer])
+        self.assertChamfered(pattern)
+        self.assertInstancesAreTheSeed(pattern, chamfer)
+
+    def assertInstancesAreTheSeed(self, pattern, seed):
+        """Each instance's lugs (the box x 15..35, y -5..5, z 0..10 turned with it) are the seed's
+        turned there: the same solid, so a two-distance chamfer's legs lie on the same faces"""
+        V = FreeCAD.Vector
+        region = Part.makeBox(20, 10, 10, V(15, -5, 0))
+        lugs = seed.Shape.common(region)
+        for turn in range(1, 4):
+            box = region.copy()
+            box.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+            expected = lugs.copy()
+            expected.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+            here = pattern.Shape.common(box)
+            self.assertAlmostEqual(here.Volume, expected.Volume, places=6)
+            self.assertLess(here.cut(expected).Volume + expected.cut(here).Volume, 1e-6)
+
+    def testTwoDistanceChamferWhoseFacesSwapIsRefused(self):
+        """A two-distance chamfer (1 and 3) on the merged edge: the refined instance lists the
+        edge's faces the other way round, so the sizes would swap faces there (each instance the
+        seed's mirrored across the edge, silently); the pattern fails loudly instead"""
+        lugs, edge = self.lugs()
+        chamfer = self.chamfer(lugs, edge, ChamferType="Two distances", Size2=3)
+        self.refused(lugs + [chamfer], "Chamfer", "instance 2", "swap faces")
+
+    def testPieceAtADifferentCornerIsRefused(self):
+        """A block (x 5..15, y 15..25, z 0..10, not patterned) flush against instance 2's first lug,
+        its top level with the lug's: there half the edge is no corner, so the pattern fails
+        loudly rather than chamfer half the edge"""
+        self.pad("Plate", self.rect(-15, -15, 15, 15), 5)
+        self.pad("Block", self.rect(5, 15, 15, 25), 10)
+        lugs = [
+            self.pad("Lug0", self.rect(15, -5, 25, 5), 10),
+            self.pad("Lug1", self.rect(25, -5, 35, 5), 10),
+        ]
+        self.Doc.recompute()
+        edge = self.edgesAt(
+            lugs[-1].Shape, lambda p: abs(p.z - 10) < 1e-6 and abs(p.y + 5) < 1e-6
+        )
+        self.assertEqual(len(edge), 1)
+        chamfer = self.chamfer(lugs, edge)
+        self.refused(lugs + [chamfer], "Chamfer", "instance 2", "aren't found")
+
+    def testFilletOnAMergedStraightEdge(self):
+        """Fillet 1 on the merged edge: each instance loses 20 x (1 - pi / 4)"""
+        lugs, edge = self.lugs()
+        fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (lugs[-1], edge)
+        fillet.Radius = 1
+        fillet.Refine = True
+        self.Doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        pattern = self.pattern(lugs + [fillet])
+        self.assertAlmostEqual(
+            pattern.Shape.Volume, 4500 + 4 * (2000 - 20 * (1 - math.pi / 4)), places=6
+        )
+
+    def bigPlateLugs(self, concave):
+        """Review pri1306-r1's ChainSameCorner / ChainConcavePiece: a plate 80 x 80 x 5 under two
+        lugs (x 15..25 and 25..35, y -5..5, 10 high), chamfer 1 on their merged top edge at y -5;
+        concave: a tower (x -15..5, y 25..35, 15 high) and a slab (x 5..15, y 25..35, 10 high)
+        make half of instance 2's edge (x 5, z 10, y 25..35) a concave corner whose faces have the
+        seed's convex corner's outward normals (+x, +z)"""
+        self.pad("Plate", self.rect(-40, -40, 40, 40), 5)
+        if concave:
+            self.pad("Tower", self.rect(-15, 25, 5, 35), 15)
+            self.pad("Slab", self.rect(5, 25, 15, 35), 10)
+        lugs = [
+            self.pad("Lug0", self.rect(15, -5, 25, 5), 10),
+            self.pad("Lug1", self.rect(25, -5, 35, 5), 10),
+        ]
+        self.Doc.recompute()
+        edge = self.edgesAt(
+            lugs[-1].Shape, lambda p: abs(p.z - 10) < 1e-6 and abs(p.y + 5) < 1e-6
+        )
+        self.assertEqual(len(edge), 1)
+        return lugs, edge
+
+    def testChainAtTheSeedsCornerOnABigPlate(self):
+        """The control: every instance is the seed's lugs and chamfer turned there"""
+        V = FreeCAD.Vector
+        lugs, edge = self.bigPlateLugs(False)
+        chamfer = self.chamfer(lugs, edge)
+        pattern = self.pattern(lugs + [chamfer])
+        lug = Part.makeBox(20, 10, 10, V(15, -5, 0))
+        wedge = Part.Face(
+            Part.makePolygon([V(15, -5, 9), V(15, -5, 10), V(15, -4, 10), V(15, -5, 9)])
+        ).extrude(V(20, 0, 0))
+        shapes = [Part.makeBox(80, 80, 5, V(-40, -40, 0))]
+        wedges = []
+        for turn in range(4):
+            for shape, out in ((lug, shapes), (wedge, wedges)):
+                copy = shape.copy()
+                copy.rotate(V(0, 0, 0), V(0, 0, 1), 90 * turn)
+                out.append(copy)
+        expected = shapes[0].multiFuse(shapes[1:]).cut(wedges[0].multiFuse(wedges[1:]))
+        self.assertAlmostEqual(pattern.Shape.Volume, expected.Volume, places=6)
+        self.assertLess(
+            pattern.Shape.cut(expected).Volume + expected.cut(pattern.Shape).Volume, 1e-6
+        )
+
+    def testConcavePieceWithTheSeedsNormalsIsRefused(self):
+        """Half of instance 2's edge is a concave corner with the seed's normals: the pattern
+        fails loudly rather than chamfer it (review pri1306-r1: it added the wedge, silently)"""
+        lugs, edge = self.bigPlateLugs(True)
+        chamfer = self.chamfer(lugs, edge)
+        self.refused(lugs + [chamfer], "Chamfer", "instance 2")

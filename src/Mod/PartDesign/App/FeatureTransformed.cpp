@@ -684,6 +684,31 @@ bool sameEdge(const TopoDS_Shape& a, const TopoDS_Shape& b, double tol)
     return true;
 }
 
+/// The outward normal of face at point (on it, or nearly), or none
+std::optional<gp_Dir> outwardNormal(const TopoDS_Face& face, const gp_Pnt& point)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (surface.IsNull()) {
+        return std::nullopt;
+    }
+    GeomAPI_ProjectPointOnSurf projection(point, surface);
+    if (!projection.IsDone() || projection.NbPoints() == 0) {
+        return std::nullopt;
+    }
+    double u = 0;
+    double v = 0;
+    projection.LowerDistanceParameters(u, v);
+    GeomLProp_SLProps props(surface, u, v, 1, Precision::Confusion());
+    if (!props.IsNormalDefined()) {
+        return std::nullopt;
+    }
+    gp_Dir normal = props.Normal();
+    if (face.Orientation() == TopAbs_REVERSED) {
+        normal.Reverse();
+    }
+    return normal;
+}
+
 /// The type of a feature as a person reads it ("Thickness" for PartDesign::Thickness)
 std::string typeName(const App::DocumentObject* obj)
 {
@@ -3306,6 +3331,19 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     );
                                     seedBase.locate(TopLoc_Location());
                                     const gp_Trsf move = full.Multiplied(seedFrame);
+                                    // ops#1306: the seed's dress-up ran on its base refined (Refine
+                                    // on), so its faces there are merged: refine the instance,
+                                    // fused unrefined, the same way first, so that it meets the
+                                    // same faces (a chamfer wider than a face refine merged on the
+                                    // seed overflows it here otherwise)
+                                    if (auto refined = freecad_cast<FeatureRefine*>(
+                                            item.dressUp->getBaseObject(/*silent=*/true)
+                                        );
+                                        refined && refined->Refine.getValue()) {
+                                        supportShape = supportShape.makeElementRefine(
+                                            nullptr, Part::RefineFail::shapeUntouched
+                                        );
+                                    }
                                     Bnd_Box partBox;
                                     BRepBndLib::Add(supportShape.getShape(), partBox);
                                     const double tol =
@@ -3313,6 +3351,45 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     const std::vector<Part::TopoShape> partEdges =
                                         supportShape.getSubTopoShapes(TopAbs_EDGE);
                                     std::vector<Part::TopoShape> edges;
+                                    // A chamfer whose two sides differ takes its first size on
+                                    // its edge's reference face: the first face the shape lists
+                                    // for it (the last, flipped). At the instance that must be the
+                                    // seed's face moved there, which the instance's order needn't
+                                    // give (ops#1306: the legs swapped on a refined instance)
+                                    const auto chamfer = freecad_cast<Chamfer*>(item.dressUp);
+                                    const bool sided =
+                                        chamfer && chamfer->ChamferType.getValue() != 0;
+                                    auto referenceFace = [&](const Part::TopoShape& shape,
+                                                             const TopoDS_Shape& e) {
+                                        if (chamfer->FlipDirection.getValue()) {
+                                            const auto faces =
+                                                shape.findAncestorsShapes(e, TopAbs_FACE);
+                                            return faces.empty() ? TopoDS_Shape() : faces.back();
+                                        }
+                                        return shape.findAncestorShape(e, TopAbs_FACE);
+                                    };
+                                    auto sameReference = [&](const Part::TopoShape& seedEdge,
+                                                             const Part::TopoShape& here) {
+                                        const TopoDS_Shape seedFace =
+                                            referenceFace(seedBase, seedEdge.getShape());
+                                        const TopoDS_Shape hereFace =
+                                            referenceFace(supportShape, here.getShape());
+                                        if (seedFace.IsNull() || hereFace.IsNull()) {
+                                            return false;
+                                        }
+                                        BRepAdaptor_Curve curve(TopoDS::Edge(here.getShape()));
+                                        const gp_Pnt middle = curve.Value(
+                                            (curve.FirstParameter() + curve.LastParameter()) / 2
+                                        );
+                                        const auto a = outwardNormal(
+                                            TopoDS::Face(
+                                                BRepBuilderAPI_Transform(seedFace, move, true).Shape()
+                                            ),
+                                            middle
+                                        );
+                                        const auto b = outwardNormal(TopoDS::Face(hereFace), middle);
+                                        return a && b && a->Dot(*b) > 1 - 1e-6;
+                                    };
                                     for (const auto& edge : item.dressUp->getContinuousEdges(seedBase)) {
                                         const TopoDS_Shape there =
                                             BRepBuilderAPI_Transform(edge.getShape(), move, true).Shape();
@@ -3322,14 +3399,29 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                                 return sameEdge(there, candidate.getShape(), tol);
                                             }
                                         );
-                                        if (found == partEdges.end()) {
-                                            return new App::DocumentObjectExecReturn(
-                                                quoted(item.named) + " at " + instance
-                                                    + ": its edges aren't found on the instance",
-                                                this
-                                            );
+                                        if (found != partEdges.end()) {
+                                            if (sided && !sameReference(edge, *found)) {
+                                                return new App::DocumentObjectExecReturn(
+                                                    quoted(item.named) + " at " + instance
+                                                        + ": the instance lists an edge's faces the "
+                                                          "other way round, so the chamfer's two "
+                                                          "sizes would swap faces there; re-running "
+                                                          "it so isn't available yet",
+                                                    this
+                                                );
+                                            }
+                                            edges.push_back(*found);
+                                            continue;
                                         }
-                                        edges.push_back(*found);
+                                        // An edge the instance holds only in pieces (refine merged
+                                        // it on the seed and couldn't on the instance) fails here:
+                                        // matching it as a chain gave silent wrong chamfers twice
+                                        // (ops#1306, reviews pri1306-r1 and r2)
+                                        return new App::DocumentObjectExecReturn(
+                                            quoted(item.named) + " at " + instance
+                                                + ": its edges aren't found on the instance",
+                                            this
+                                        );
                                     }
                                     if (edges.empty()) {
                                         return new App::DocumentObjectExecReturn(
