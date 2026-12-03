@@ -162,15 +162,16 @@ void Rotation::getRawValue(Vector3d& axis, double& rfAngle) const
 
 namespace
 {
-// FreeCAD-CH ops#1324: a unit quaternion's components within 1e-15 of 0 taken as 0, when the
-// result is still unit length within 1e-15: a turn about an axis that is meant to be exact
-// (axis-aligned, or by 90 or 180 deg) carrying round-off, as cos 90 deg's 6.1e-17 in a Placement
-// read from a file. Such a component gives matrix terms of 1e-16 where the exact turn has 0, and
-// where a tool meets a part only in tangencies and coincidences OCCT's boolean flips on them (a
-// groove built at conversion was refused on every recompute: notes\revolve-tangent-poles-1324.md).
-// A true component that small is a turn under 2e-15 rad, which moves a point 1 km away by
-// 2e-12 mm. Only the matrix built from the rotation is snapped: the Rotation keeps its value, so
-// nothing saved changes.
+// FreeCAD-CH ops#1324: a unit quaternion's components within 1e-15 of 0 taken as 0 in the
+// matrix built from it, when the result is still unit length within 1e-15 (it always is for a
+// unit quaternion; the check states the condition): a turn meant to be exact (axis-aligned, or by
+// 90 or 180 deg) carrying round-off, as cos 90 deg's 6.1e-17 in a Placement read from a file. Such
+// a component gives matrix terms of 1e-16 where the exact turn has 0, and where a tool meets a part
+// only in tangencies and coincidences OCCT's boolean flips on them (a groove built at conversion
+// was refused on every recompute: notes\revolve-tangent-poles-1324.md). A true component that
+// small is a turn under 2e-15 rad; a matrix term moves by 2.8e-15 at most. The Rotation keeps its
+// value. What reads the matrix sees the snap: shape locations and getEulerAngles(). multVec(),
+// Placement products and axis-angle paths are unchanged.
 void snapRoundOff(double& x, double& y, double& z, double& w)
 {
     constexpr double roundOff = 1e-15;

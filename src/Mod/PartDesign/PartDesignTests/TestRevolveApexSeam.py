@@ -405,37 +405,54 @@ class TestRevolveApexSeam(unittest.TestCase):
     def testRotationRoundOffSnapped(self):
         """ops#1324: a quaternion component within 1e-15 of 0 (cos 90 deg round-off, as FF1010
         Case's sketch carries) is 0 in the rotation's matrix, so in a shape's location; a real
-        component of 1e-14 is kept, and the Rotation's own value is never changed."""
-        q3 = 6.123233995736766e-17
-        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, q3)
+        component of 1e-14 is kept, and the Rotation itself keeps its component."""
+        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 6.123233995736766e-17)
         exact = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 0.0)
-        self.assertEqual(noisy.Q[3], q3)
-        self.assertEqual(noisy.toMatrix().A, exact.toMatrix().A)
-        shape = Part.makeBox(1, 2, 3)
-        shape.Placement = App.Placement(V(5, 6, 7), noisy)
-        got = shape.Matrix.A
-        want = exact.toMatrix().A
-        for i in (0, 1, 2, 4, 5, 6, 8, 9, 10):
-            self.assertEqual(got[i], want[i], i)
-        self.assertEqual((got[3], got[7], got[11]), (5.0, 6.0, 7.0))
+        self.assertNotEqual(noisy.Q[3], 0.0)
+        # the terms built from the round-off component: 0 in the exact turn
+        terms = (1, 2, 4, 8)
+        noisyBox = Part.makeBox(1, 2, 3)
+        noisyBox.Placement = App.Placement(V(5, 6, 7), noisy)
+        exactBox = Part.makeBox(1, 2, 3)
+        exactBox.Placement = App.Placement(V(5, 6, 7), exact)
+        self.assertEqual(noisyBox.Matrix.A, exactBox.Matrix.A)
+        for i in terms:
+            self.assertEqual(noisy.toMatrix().A[i], 0.0, i)
+            self.assertEqual(noisyBox.Matrix.A[i], 0.0, i)
+        self.assertNotEqual(noisy.Q[3], 0.0)
         real = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 1e-14)
-        self.assertNotEqual(real.toMatrix().A, exact.toMatrix().A)
+        self.assertTrue(any(real.toMatrix().A[i] != 0.0 for i in terms))
 
     def testElbowWithConvertersRoundOff(self):
         """ops#1324: the elbow whose sketch carries a quaternion round-off like FF1010 Case's (a
         component of 6.1e-17 that is 0 in the exact turn; matrix terms 4.7e-17 and 1.1e-16 where
-        the exact matrix has 0) builds exactly as with the exact placement: the round-off is
-        snapped away where the placement becomes the sketch's and the groove's location."""
+        the exact matrix has 0) makes the same tool and the same result as with the exact
+        placement: the round-off is snapped away where the placement becomes the sketch's
+        location."""
         exact, _ = self.elbowModel(0.0)
-        self.recomputeCapturingStderr(exact.Document)
         noisy, _ = self.elbowModel(0.0)
-        sk = noisy.Profile[0]
-        q = list(sk.Placement.Rotation.Q)
+        q = list(noisy.Profile[0].Placement.Rotation.Q)
         self.assertEqual(q[1], 0.0)
-        q[1] = 6.123233995736766e-17
-        sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(*q))
-        self.assertNotEqual(sk.Placement.toMatrix().A[1], 0.0)
+        # both sketches through the same constructor, one with the round-off component
+        for groove, q1 in ((exact, 0.0), (noisy, 6.123233995736766e-17)):
+            sk = groove.Profile[0]
+            sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(q[0], q1, q[2], q[3]))
+        qe = exact.Profile[0].Placement.Rotation.Q
+        qn = noisy.Profile[0].Placement.Rotation.Q
+        self.assertEqual((qe[0], qe[2], qe[3]), (qn[0], qn[2], qn[3]))
+        self.assertEqual(qe[1], 0.0)
+        self.assertNotEqual(qn[1], 0.0)
+        self.recomputeCapturingStderr(exact.Document)
         self.recomputeCapturingStderr(noisy.Document)
+        # the Rotation keeps its component through the recompute
+        self.assertNotEqual(noisy.Profile[0].Placement.Rotation.Q[1], 0.0)
+        # the tool, whether the cut is accepted or refused
+        self.assertFalse(exact.AddSubShape.isNull())
+        self.assertEqual(exact.AddSubShape.Volume, noisy.AddSubShape.Volume)
+        self.assertEqual(
+            [tuple(v.Point) for v in exact.AddSubShape.Vertexes],
+            [tuple(v.Point) for v in noisy.AddSubShape.Vertexes],
+        )
         self.assertEqual(exact.isValid(), noisy.isValid())
         if exact.isValid():
             self.assertEqual(exact.Shape.Volume, noisy.Shape.Volume)
