@@ -539,7 +539,14 @@ public:
             &Module::refineCounters,
             "refineCounters() -- The refine's counts since the start, as a dict: directPlaneFaces "
             "(merged plane faces built directly and put in place) and sewnFaces (merged faces "
-            "sewn). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
+            "sewn), cylinderFacesRefused and cylinderFacesKeptByGaps (the cylinder face check, "
+            "ops#1323). For tests: take the difference across one refine (FreeCAD-CH ops#1144)."
+        );
+        add_varargs_method(
+            "refineRefuseCylinders",
+            &Module::refineRefuseCylinders,
+            "refineRefuseCylinders(on) -- For tests: on this thread, the refine's cylinder face check "
+            "refuses every merged cylinder face (ops#1323). Returns the previous setting."
         );
         add_varargs_method(
             "kernelCheck",
@@ -1206,10 +1213,23 @@ private:
         unsigned long direct = 0;
         unsigned long sewn = 0;
         ModelRefine::refineCounters(direct, sewn);
+        unsigned long refused = 0;
+        unsigned long keptByGaps = 0;
+        ModelRefine::cylinderCheckCounters(refused, keptByGaps);
         Py::Dict result;
         result.setItem("directPlaneFaces", Py::Long(direct));
         result.setItem("sewnFaces", Py::Long(sewn));
+        result.setItem("cylinderFacesRefused", Py::Long(refused));
+        result.setItem("cylinderFacesKeptByGaps", Py::Long(keptByGaps));
         return result;
+    }
+    Py::Object refineRefuseCylinders(const Py::Tuple& args)
+    {
+        PyObject* on = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O!", &PyBool_Type, &on)) {
+            throw Py::Exception();
+        }
+        return Py::Boolean(ModelRefine::refuseCylindersForTests(on == Py_True));
     }
     Py::Object kernelCheck(const Py::Tuple& args)
     {

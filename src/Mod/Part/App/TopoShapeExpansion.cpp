@@ -14828,7 +14828,9 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
     // is named as from the shape.
     TopoShape input(shape);
     bool failed = false;
-    TopoShape partial;  // the uniter's result when it kept a compound's shell unrefined
+    TopoShape partial;  // the uniter's result when it kept a shell or a cylinder group unrefined
+    // only cylinder groups were kept split (ops#1323): the fallback must merge more than the uniter
+    bool refusedOnly = false;
     try {
         input.setShape(BRepBuilderAPI_Copy(shape.getShape(), false).Shape(), false);
         MyRefineMaker mkRefine(input.getShape());
@@ -14840,10 +14842,11 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
         // For some reason, refine operation may reverse the solid
         fixSolidOrientation();
         if (isClosed() == closed) {
-            if (!mkRefine.skippedShells()) {
+            if (!mkRefine.skippedShells() && !mkRefine.refusedCylinders()) {
                 return *this;
             }
             partial = *this;  // the fallback below, else this
+            refusedOnly = !mkRefine.skippedShells();
         }
     }
     catch (Standard_Failure&) {
@@ -14927,7 +14930,33 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
             }
             return n;
         };
-        if (!unified.IsNull() && count(unified, TopAbs_FACE) < count(shape.getShape(), TopAbs_FACE)
+        // A cylinder group the uniter's check refused (ops#1323) is left in all its pieces; the
+        // fallback, which merged it before that check, is taken when it ends with fewer cylinder
+        // faces than the uniter and no more of any other kind, so it never trades a merge only the
+        // uniter makes (B-splines on equal surfaces) for the cylinders (FF1010 Case #35: 212 faces
+        // from the uniter, 209 from the fallback, Onshape 208)
+        auto kinds = [](const TopoDS_Shape& s) {
+            std::map<int, int> n;
+            for (TopExp_Explorer xp(s, TopAbs_FACE); xp.More(); xp.Next()) {
+                ++n[static_cast<int>(BRepAdaptor_Surface(TopoDS::Face(xp.Current())).GetType())];
+            }
+            return n;
+        };
+        auto fewerByKind = [&kinds](const TopoDS_Shape& s, const TopoDS_Shape& than) {
+            std::map<int, int> a = kinds(s);
+            std::map<int, int> b = kinds(than);
+            const int cylinder = static_cast<int>(GeomAbs_Cylinder);
+            for (const auto& [kind, n] : a) {
+                if (kind != cylinder && n > b[kind]) {
+                    return false;
+                }
+            }
+            return a[cylinder] < b[cylinder];
+        };
+        const bool fewer = !unified.IsNull()
+            && (refusedOnly ? fewerByKind(unified, partial.getShape())
+                            : count(unified, TopAbs_FACE) < count(shape.getShape(), TopAbs_FACE));
+        if (!unified.IsNull() && fewer
             && count(unified, TopAbs_SOLID) == count(shape.getShape(), TopAbs_SOLID)
             && same(props(unified, false), props(shape.getShape(), false))
             && (!closed
@@ -14944,6 +14973,12 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
     }
     catch (Standard_Failure&) {
         // keep the shape as it was, below
+    }
+    catch (...) {
+        if (partial.isNull()) {
+            throw;
+        }
+        // the uniter's result stands (ops#1323: the fallback now runs after a good result too)
     }
     if (!partial.isNull()) {
         *this = partial;

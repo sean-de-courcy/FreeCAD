@@ -101,6 +101,14 @@ FaceTypedPlane& getPlaneObject();
 // The refine's counts since the start, for the tests (Part.refineCounters()): plane faces built
 // directly and put in place, and merged faces sewn (ops#1144)
 void refineCounters(unsigned long& directPlaneFaces, unsigned long& sewnFaces);
+// The cylinder face check's counts since the start (Part.refineCounters(), ops#1323): faces
+// refused (invalid, a tolerance grown, or not covering the group's area), and faces kept only by the
+// allowance for their curves' gaps at the wire's vertices
+void cylinderCheckCounters(unsigned long& refused, unsigned long& keptByGaps);
+// For tests (Part.refineRefuseCylinders(), ops#1323): on this thread, the cylinder face check
+// refuses every face it checks, so a test can reach what follows a refusal with designed
+// geometry. Returns the setting it replaces.
+bool refuseCylindersForTests(bool on);
 
 class FaceTypedCylinder: public FaceTypedBase
 {
@@ -292,10 +300,18 @@ public:
     {
         return mySkippedShells;
     }
+    // A cylinder group whose built face the face check refused stays split, in
+    // all its pieces, where the fallback merged them before the check (ops#1323, FF1010 Case #35:
+    // a tube wall in 5 pieces that Onshape and the fallback make 2 faces); this says whether any did
+    bool refusedCylinders() const
+    {
+        return myRefusedCylinders;
+    }
 
 private:
     void LogModifications(const ModelRefine::FaceUniter& uniter);
     bool mySkippedShells = false;
+    bool myRefusedCylinders = false;
 
 protected:
     TopTools_DataMapOfShapeListOfShape myModified;
