@@ -13271,7 +13271,8 @@ bool checkRunOff(
     const TopTools_IndexedMapOfShape& selected,
     const std::vector<TopoDS_Face>& surfaceEnds,
     std::vector<TopoDS_Face>& walls,
-    std::vector<std::pair<TopoDS_Face, TopoDS_Edge>>& surfaceWalls
+    std::vector<std::pair<TopoDS_Face, TopoDS_Edge>>& surfaceWalls,
+    std::vector<TopoDS_Face>* continued = nullptr
 )
 {
     BRepAlgoAPI_Cut outside(contact, face);
@@ -13314,7 +13315,45 @@ bool checkRunOff(
         BRepAdaptor_Curve curve(edge);
         double middle = (curve.FirstParameter() + curve.LastParameter()) / 2;
         gp_Dir away = inwardInAny(next, edge, middle);
-        if (away.Dot(outwardNormal(face, curve.Value(middle))) > -1e-6) {
+        // Onto the next piece of the strip face's own surface (coplanar planes, one cylinder),
+        // along a stretch: a split Onshape's bodies never have, no wall; the tool is cut plainly
+        // over both pieces (ops#898, FGF-FF1010 Case #48: a wall split 5 mm below a 5.5 chamfer)
+        const bool continuation = oneSurface(face, next, curve.Value(middle))
+            && lengthAlong(edge, off) > 1000 * linearTolerance;
+        if (continuation && continued) {
+            // With the further pieces of that surface the part off the face runs onto (three
+            // stacked pads: the leg past two splits), so that the faces next to each may be cut
+            std::vector<TopoDS_Face> pending {next};
+            while (!pending.empty()) {
+                const TopoDS_Face piece = pending.back();
+                pending.pop_back();
+                if (piece.IsSame(face)
+                    || std::any_of(continued->begin(), continued->end(), [&](const TopoDS_Face& f) {
+                           return f.IsSame(piece);
+                       })) {
+                    continue;
+                }
+                continued->push_back(piece);
+                for (TopExp_Explorer at(piece, TopAbs_EDGE); at.More(); at.Next()) {
+                    const TopoDS_Edge& rim = TopoDS::Edge(at.Current());
+                    const auto* across = edgeFaces.Seek(rim);
+                    if (!across || BRep_Tool::Degenerated(rim) || BRep_Tool::IsClosed(rim, piece)
+                        || !touch(rim, off) || lengthAlong(rim, off) <= 1000 * linearTolerance) {
+                        continue;
+                    }
+                    BRepAdaptor_Curve rimCurve(rim);
+                    const gp_Pnt rimMiddle = rimCurve.Value(
+                        (rimCurve.FirstParameter() + rimCurve.LastParameter()) / 2
+                    );
+                    for (const auto& other : *across) {
+                        if (!other.IsSame(piece) && oneSurface(piece, TopoDS::Face(other), rimMiddle)) {
+                            pending.push_back(TopoDS::Face(other));
+                        }
+                    }
+                }
+            }
+        }
+        if (!continuation && away.Dot(outwardNormal(face, curve.Value(middle))) > -1e-6) {
             if (!wallAlongNormal(face, next)) {
                 if (std::none_of(surfaceWalls.begin(), surfaceWalls.end(), [&](const auto& wall) {
                         return wall.first.IsSame(next) && wall.second.IsSame(edge);
@@ -13801,6 +13840,7 @@ bool checkStrips(
     std::vector<TopoDS_Face>& wallFaces,
     std::vector<FusedRun>& fusedRuns,
     std::vector<SurfaceWall>& surfaceWalls,
+    std::vector<TopoDS_Face>& continued,
     bool pastBothFaces,
     bool keptFarSide,
     const std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>>& overlapPairs = {}
@@ -13903,7 +13943,8 @@ bool checkStrips(
                                 selected,
                                 group.owners[k]->surfaceEnds,
                                 walls,
-                                leaning
+                                leaning,
+                                &continued
                             )
                             && std::find(pastLoop.begin(), pastLoop.end(), strip)
                                 == pastLoop.end()) {
@@ -19435,6 +19476,8 @@ TopoDS_Shape constructShape(
         && !(!data.empty() && std::all_of(data.begin(), data.end(), preferredRound)) && !notchEnds
         && !endInMaterial && !ctx.ranOnPast && !throughJoints;
     std::vector<SurfaceWall> surfaceWalls;
+    // The pieces of a strip face's own surface past a split that cut tools run onto (checkRunOff)
+    std::vector<TopoDS_Face> continued;
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> overlapPairs;
     for (const auto& corner : overlapCorners) {
         overlapPairs.emplace_back(corner.edges[0], corner.edges[1]);
@@ -19501,6 +19544,7 @@ TopoDS_Shape constructShape(
                              wallFaces,
                              fusedRuns,
                              surfaceWalls,
+                             continued,
                              // Chamfers (Onshape's DU1) and rounds (DU4: the DU1a rail rounded
                              // r 1.2, 1.5 and 2.5 builds, the same clipped construction)
                              request.pastBothFaces,
@@ -20772,17 +20816,25 @@ TopoDS_Shape constructShape(
         TopTools_IndexedMapOfShape allowed;
         TopTools_IndexedDataMapOfShapeListOfShape facesOfEdges;
         TopExp::MapShapesAndAncestors(base.getShape(), TopAbs_EDGE, TopAbs_FACE, facesOfEdges);
-        for (const auto& tool : tools) {
-            for (const auto& strip : tool.strips) {
-                allowed.Add(strip.face);
-                for (TopExp_Explorer it(strip.face, TopAbs_EDGE); it.More(); it.Next()) {
-                    if (const auto* next = facesOfEdges.Seek(it.Current())) {
-                        for (const auto& face : *next) {
-                            allowed.Add(face);
-                        }
+        auto allowAround = [&](const TopoDS_Face& face) {
+            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                if (const auto* next = facesOfEdges.Seek(it.Current())) {
+                    for (const auto& other : *next) {
+                        allowed.Add(other);
                     }
                 }
             }
+        };
+        for (const auto& tool : tools) {
+            for (const auto& strip : tool.strips) {
+                allowed.Add(strip.face);
+                allowAround(strip.face);
+            }
+        }
+        // A piece of a strip face's own surface past a split that a cut tool ran onto
+        // (checkRunOff's continuation, ops#898) is the strip face's too: the faces next to it
+        for (const auto& face : continued) {
+            allowAround(face);
         }
         for (TopExp_Explorer it(base.getShape(), TopAbs_FACE); it.More(); it.Next()) {
             auto images = imagesThrough(stages, 0, it.Current());
