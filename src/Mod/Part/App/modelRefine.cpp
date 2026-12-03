@@ -1200,23 +1200,26 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
 
 // How far a face's area read inside its curves on the surface can miss, from gaps where its curves
 // meet (ops#1323). At each vertex of each wire, in order, the curve ending there and the next one
-// starting there may stand apart by up to twice the vertex's tolerance; the integral then misses
-// the strip that closes the gap: at most 2 pi r |dv| for a gap along the axis and h r |du| for one
-// around it (h the face's extent along the axis). A gap past twice the tolerance counts nothing,
-// and a face with no curve on itself for an edge counts nothing.
+// starting there may stand apart by up to twice the vertex's tolerance. OCCT integrates u from the
+// face's least u across the domain and v along the curves, so a gap |dv| at u misses the strip
+// r (u - umin) |dv|, and a gap in u misses nothing (FF1010 Case #38: a gap of 7.22e-4 in v at
+// u = pi, umin 0, and the merged face read pi r times it, 0.0261 mm2, short). A gap past twice the
+// tolerance counts nothing; a wire the explorer walks only in part, or an edge with no curve on the
+// face, makes the face count nothing. The explorer is given no face, so it writes nothing into it.
 static double curveGapSlack(const TopoDS_Face& face, double radius)
 {
+    const TopoDS_Face forward = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
     double umin = 0.0, umax = 0.0, vmin = 0.0, vmax = 0.0;
-    BRepTools::UVBounds(face, umin, umax, vmin, vmax);
-    const double height = vmax - vmin;
+    BRepTools::UVBounds(forward, umin, umax, vmin, vmax);
     double slack = 0.0;
-    for (TopExp_Explorer xw(face, TopAbs_WIRE); xw.More(); xw.Next()) {
+    for (TopExp_Explorer xw(forward, TopAbs_WIRE); xw.More(); xw.Next()) {
+        const TopoDS_Wire& wire = TopoDS::Wire(xw.Current());
         std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>> ends;
         std::vector<TopoDS_Vertex> starts;
-        for (BRepTools_WireExplorer xp(TopoDS::Wire(xw.Current()), face); xp.More(); xp.Next()) {
+        for (BRepTools_WireExplorer xp(wire); xp.More(); xp.Next()) {
             const TopoDS_Edge& edge = xp.Current();
             double first = 0.0, last = 0.0;
-            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, forward, first, last);
             if (curve.IsNull()) {
                 return 0.0;
             }
@@ -1228,18 +1231,25 @@ static double curveGapSlack(const TopoDS_Face& face, double radius)
             ends.emplace_back(from, to);
             starts.push_back(xp.CurrentVertex());
         }
+        // the explorer, with no face, can stop short of a wire's last edges: every edge or none
+        int count = 0;
+        for (TopExp_Explorer xe(wire, TopAbs_EDGE); xe.More(); xe.Next()) {
+            ++count;
+        }
+        if (ends.size() != static_cast<std::size_t>(count)) {
+            return 0.0;
+        }
         for (std::size_t index = 0; index < ends.size(); ++index) {
             const std::size_t next = (index + 1) % ends.size();
             const gp_Pnt2d& end = ends[index].second;
             const gp_Pnt2d& start = ends[next].first;
-            const double du = std::fabs(std::remainder(start.X() - end.X(), 2.0 * std::numbers::pi));
             const double dv = std::fabs(start.Y() - end.Y());
-            const double gap = std::hypot(radius * du, dv);
+            const double gap = std::hypot(radius * (start.X() - end.X()), dv);
             if (gap <= Precision::Confusion()
                 || gap > 2.0 * BRep_Tool::Tolerance(starts[next]) + Precision::Confusion()) {
                 continue;
             }
-            slack += 2.0 * std::numbers::pi * radius * dv + height * radius * du;
+            slack += radius * (std::max(start.X(), end.X()) - umin) * dv;
         }
     }
     return slack;

@@ -13,7 +13,7 @@ from feature 35 on. A null moment is now not against the axis, and a radial piec
 With the throw gone such groups reach the branches of FaceTypedCylinder::buildFace() other than
 the joined one, which kept their face unchecked; they now keep it only when valid, with no
 tolerance grown past the allowance, and covering the group's area (coversGroup(), or within what
-the face's vertex tolerances allow). The tests below show right merges kept through each of the
+the measured gaps of its curves at the wire's vertices allow). The tests below show right merges kept through each of the
 three branches (the walls with the bulging edge: no encircling wire; band and part: two encircling
 wires; with the window: two encircling wires and an inner one).
 No designed case refuses: the measured wrong build (a full band over a partial one with sliver
