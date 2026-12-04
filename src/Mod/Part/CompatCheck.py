@@ -394,6 +394,7 @@ def restored(checked, migrated):
                     if dependant.Document is doc and dependant.Name not in notCompared:
                         notCompared[dependant.Name] = f"depends on {obj.Label} ({why})"
             state["notCompared"] = notCompared
+            state["invalidBefore"] = invalidNow(doc)
             # "same" is cached only when every exclusion is the file's own: one that comes from
             # another file, or that the next open may not repeat, leaves the file checked again
             state["cacheable"] = all(why in OWN_REASONS for why in reasons.values())
@@ -513,8 +514,17 @@ def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
     after = _record(doc)
+    halted = stopped(doc)
+    if halted:
+        _report(doc.Name, verdict="not checked")
+        _warn(
+            f"'{doc.Label}' not checked: its recompute was stopped ({', '.join(halted[:5])}); it is "
+            f"checked again at its next open",
+            doc.Name,
+        )
+        return
     notCompared = dict(state.get("notCompared", {}))
-    held = stillTouched(doc, notCompared)
+    held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)
         state["cacheable"] = False
@@ -686,7 +696,30 @@ def _legacyCopy(doc, state):
 # ---------------------------------------------------------------------------------------------
 
 
-def stillTouched(doc, already=()):
+# The status a stopped recompute leaves on the feature it stopped (Document::_recomputeFeature's
+# catch of Base::AbortException: an Esc on the progress bar)
+ABORT_STATUSES = ("User abort",)
+
+
+def stopped(doc):
+    """The objects of `doc` whose recompute the user stopped (ABORT_STATUSES): a stopped recompute
+    checks nothing (review pr323e-r3 R3-1)."""
+    found = []
+    for obj in doc.Objects:
+        try:
+            if obj.getStatusString() in ABORT_STATUSES:
+                found.append(obj.Name)
+        except Exception:
+            pass
+    return found
+
+
+def invalidNow(doc):
+    """The names of `doc`'s objects that are invalid now."""
+    return {obj.Name for obj in doc.Objects if "Invalid" in obj.State}
+
+
+def stillTouched(doc, already=(), invalidBefore=()):
     """{object name: why} of the objects of `doc` a recompute left touched, and what depends on
     them: features after a Body's roll-back bar, or a recompute stopped part way (review
     pr323e-r1 R1-1). Their saved results were not recomputed, so they can't be compared, and a
@@ -694,8 +727,11 @@ def stillTouched(doc, already=()):
     held = {}
     for obj in doc.Objects:
         # An invalid object ran and failed (a failure stays touched): it is compared, valid ->
-        # invalid being a result change (review pr323e-r2 R2-1)
-        if obj.Name not in already and "Touched" in obj.State and "Invalid" not in obj.State:
+        # invalid being a result change (review pr323e-r2 R2-1); unless it was invalid already
+        # before the recompute, when its state says nothing about this one (R3-2)
+        if obj.Name in already or "Touched" not in obj.State:
+            continue
+        if "Invalid" not in obj.State or obj.Name in invalidBefore:
             held[obj.Name] = "not recomputed (after a roll-back bar, or the recompute stopped)"
     for objName in list(held):
         obj = doc.getObject(objName)
@@ -729,13 +765,17 @@ def checkDocument(doc):
     {object: lines}, "notCompared": {object: why}}."""
     before = _record(doc)
     notCompared = notComparedOf(doc)
+    invalidBefore = invalidNow(doc)
     for obj in doc.Objects:
         if "Freeze" not in obj.State:
             obj.touch()
     doc.recompute()
     _solveAssemblies(doc)
     after = _record(doc)
-    notCompared.update(stillTouched(doc, notCompared))
+    notCompared.update(stillTouched(doc, notCompared, invalidBefore))
+    halted = stopped(doc)
+    if halted:
+        notCompared.update({o.Name: "the recompute was stopped" for o in doc.Objects})
     return {
         "before": before,
         "after": after,

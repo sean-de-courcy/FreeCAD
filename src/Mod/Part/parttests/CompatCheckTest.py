@@ -57,6 +57,28 @@ def _setRelease(path, release):
     os.replace(temp, path)
 
 
+class AbortingCopy:
+    """A Part::FeaturePython copy of its Source's shape whose recompute stops while `stop` is set
+    (the test treats its message as a stopped recompute's status)."""
+
+    stop = False
+
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyLink", "Source")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        if AbortingCopy.stop:
+            raise App.Base.FreeCADAbort("stopped by the test")
+        obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
 class CompatCheckTest(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheck-"))
@@ -318,6 +340,82 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("valid -> invalid", log)
         self.assertNotIn("Fillet", CompatCheck.reports[doc.Name].get("notCompared", {}))
         self.assertTrue(os.path.isfile(os.path.join(self._legacyFolder(path), os.path.basename(path))))
+
+    def testStoppedRecomputeIsNotChecked(self):
+        """A recompute stopped at the open checks nothing: no difference, no copy, nothing cached,
+        so the next open checks again (review pr323e-r3 R3-1). The model: a box 10 x 6 x 4, a
+        Python copy of it whose recompute is stopped, and a mirror of the copy."""
+        # Arrange
+        doc = App.newDocument("CompatCheckStopped")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        copy = doc.addObject("Part::FeaturePython", "Copy")
+        AbortingCopy(copy)
+        copy.Source = box
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = copy
+        doc.recompute()
+        self.assertAlmostEqual(mirror.Shape.Volume, 240, places=6)
+        path = os.path.join(self.dir, "CompatCheckStopped.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        self.addCleanup(setattr, AbortingCopy, "stop", False)
+        CompatCheck.beforeRecompute = lambda d: setattr(AbortingCopy, "stop", True)
+        # A Python feature's abort reaches the recompute as an ordinary error with its message;
+        # an Esc on the progress bar leaves "User abort" (Document::_recomputeFeature): the test
+        # gives its message that meaning
+        self.addCleanup(setattr, CompatCheck, "ABORT_STATUSES", CompatCheck.ABORT_STATUSES)
+        CompatCheck.ABORT_STATUSES = CompatCheck.ABORT_STATUSES + ("stopped by the test",)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        self.assertIn("its recompute was stopped", log)
+        self.assertNotIn("computes differently", log)
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
+        self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+
+    def testInvalidAfterBarIsNotCompared(self):
+        """A feature saved invalid after a Body's roll-back bar is not recomputed at the open:
+        it is not compared (review pr323e-r3 R3-2). The model: a Body with a box 10 x 6 x 4 and
+        a fillet r 5 of its four top edges (too large: it fails), the Tip on the box."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        # Arrange
+        doc = App.newDocument("CompatCheckInvalidHeld")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        doc.recompute()
+        top = [
+            f"Edge{i + 1}"
+            for i, e in enumerate(box.Shape.Edges)
+            if abs(e.BoundBox.ZMin - 4) < 1e-9 and abs(e.BoundBox.ZMax - 4) < 1e-9
+        ]
+        self.assertEqual(len(top), 4)
+        fillet = body.newObject("PartDesign::Fillet", "Fil")
+        fillet.Base = (box, top)
+        fillet.Radius = 5
+        doc.recompute()
+        self.assertIn("Invalid", fillet.State)
+        body.Tip = box
+        doc.recompute()
+        path = os.path.join(self.dir, "CompatCheckInvalidHeld.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("Fil", CompatCheck.reports[doc.Name].get("notCompared", {}))
 
     def testCheckDocument(self):
         """checkDocument on a document opened with the check off: the snapshot equals the
