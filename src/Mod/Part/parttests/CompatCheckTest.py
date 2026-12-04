@@ -299,6 +299,26 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("objects not compared", log)
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)), "not cached")
 
+    def testFailingFeatureIsDiffer(self):
+        """A feature that fails at the recompute stays touched; it ran, so it is compared: valid
+        -> invalid is a difference, and the copy is kept (review pr323e-r2 R2-1). The model's
+        fillet radius set to 5, more than the box's 4 mm height allows."""
+        # Arrange
+        path = self._saved()
+        CompatCheck.beforeRecompute = lambda doc: setattr(
+            doc.getObject("Fillet"), "Edges", [(e, 5.0, 5.0) for e, _, _ in doc.getObject("Fillet").Edges]
+        )
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("Invalid", doc.getObject("Fillet").State)
+        self.assertIn("computes differently", log)
+        self.assertIn("valid -> invalid", log)
+        self.assertNotIn("Fillet", CompatCheck.reports[doc.Name].get("notCompared", {}))
+        self.assertTrue(os.path.isfile(os.path.join(self._legacyFolder(path), os.path.basename(path))))
+
     def testCheckDocument(self):
         """checkDocument on a document opened with the check off: the snapshot equals the
         recompute for the unchanged model, and a changed tool shows."""

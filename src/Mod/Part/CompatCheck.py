@@ -525,7 +525,8 @@ def _finishOne(doc, state):
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
     if notCompared:
         _say(
-            f"'{doc.Label}': {len(notCompared)} objects not compared (inputs changed since saved)",
+            f"'{doc.Label}': {len(notCompared)} objects not compared (inputs changed since saved, "
+            f"or not recomputed)",
             doc.Name,
         )
     if not found:
@@ -692,7 +693,9 @@ def stillTouched(doc, already=()):
     "same" isn't cached."""
     held = {}
     for obj in doc.Objects:
-        if obj.Name not in already and "Touched" in obj.State:
+        # An invalid object ran and failed (a failure stays touched): it is compared, valid ->
+        # invalid being a result change (review pr323e-r2 R2-1)
+        if obj.Name not in already and "Touched" in obj.State and "Invalid" not in obj.State:
             held[obj.Name] = "not recomputed (after a roll-back bar, or the recompute stopped)"
     for objName in list(held):
         obj = doc.getObject(objName)

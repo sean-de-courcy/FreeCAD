@@ -439,6 +439,11 @@ class TestNamingGateFile(NamingGateTestBase):
         """A file opened and saved without its migration recompute keeps its old stamps, so it
         asks again at the next open (Q2); after the recompute every shape is stamped current,
         a plain Part::Feature (which the recompute doesn't rebuild) included."""
+        # the path without the naming migration at the open (B4, ops#417: MigrateNamingOnOpen
+        # off, as before B4; B4's own tests cover the migration at the open)
+        group = App.ParamGet("User parameter:BaseApp/Preferences/Document")
+        group.SetBool("MigrateNamingOnOpen", False)
+        self.addCleanup(group.RemBool, "MigrateNamingOnOpen")
         # Arrange
         path, faceC, faceD, shadowD = self.facePads(
             "V2",
