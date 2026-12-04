@@ -115,6 +115,7 @@ from PartDesignTests.TestLinearPattern import TestLinearPattern
 from PartDesignTests.TestPolarPattern import TestPolarPattern
 from PartDesignTests.TestPolarPattern import TestPolarPatternOverlappingCuts  # FreeCAD-CH, ops#901
 from PartDesignTests.TestPolarPattern import TestPolarPatternColumnUnderElbow  # FreeCAD-CH, ops#1208
+from PartDesignTests.TestPolarPattern import TestPolarPatternReapplyDressUpChain  # FreeCAD-CH, ops#1306
 from PartDesignTests.TestCurvePattern import TestCurvePattern
 from PartDesignTests.TestMultiTransform import TestMultiTransform
 from PartDesignTests.TestPatternRules import TestPatternRules  # FreeCAD-CH, ops#640
@@ -231,6 +232,7 @@ from PartDesignTests.TestSplitParts import TestSplitParts  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSurfaceUpToSplit import TestSurfaceUpToSplit  # FreeCAD-CH, ops#919
 from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-CH, ops#640
 from PartDesignTests.TestUpToNextRule import TestUpToNextRule  # FreeCAD-CH, ops#1167
+from PartDesignTests.TestUpToStrayFaces import TestUpToStrayFaces  # FreeCAD-CH, ops#1266
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
 from PartDesignTests.TestProfileJoin import TestProfileJoin, TestProfileJoinRevolved  # FreeCAD-CH, ops#1149, ops#1152
 from PartDesignTests.TestDerived import TestDerived  # FreeCAD-CH, ops#640 round 6
@@ -277,5 +279,6 @@ from PartDesignTests.TestConfigurations import TestConfigurations  # ops#671
 from PartDesignTests.Compat.TestCompatCorpus import TestCompatCorpus
 from PartDesignTests.Compat.TestCompatRecord import TestCompatRecord  # ops#343
 from PartDesignTests.Compat.TestCompatRecord import TestCompatDeltas, TestCompatNamesMeasure  # ops#640
+from PartDesignTests.Compat.TestCompatRecord import TestCompatExactDeltas  # ops#1223 E2
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855

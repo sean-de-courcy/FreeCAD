@@ -58,6 +58,8 @@
 #include <gp_Elips.hxx>
 #include <gp_Mat.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Trsf.hxx>
+#include <TopLoc_Location.hxx>
 #include <gp_Pnt2d.hxx>
 #include <gp_Vec2d.hxx>
 
@@ -842,4 +844,142 @@ TEST(MassProperties, forceAdaptive)
     GProp_GProps props;
     Part::MassProperties::volumeProperties(box, props, true);
     EXPECT_LT(props.CentreOfMass().Distance(gp_Pnt(10, 5, 2.5)), 1e-9);
+}
+
+namespace
+{
+
+// A tube (radii outer and inner, inner 0 for a rod) along z from 0 to length, minus a long cylinder
+// of radius cutterRadius whose axis meets the tube's at mid-length at angle degrees; long enough
+// that the cutter leaves through the side walls only
+TopoDS_Shape obliquelyCutTube(
+    double outer,
+    double inner,
+    double cutterRadius,
+    double angle,
+    double& length
+)
+{
+    const double a = angle * std::numbers::pi / 180.0;
+    length = 2 * ((std::cos(a) * outer + cutterRadius) / std::sin(a) + 5);
+    TopoDS_Shape stock = BRepPrimAPI_MakeCylinder(outer, length).Shape();
+    if (inner > 0) {
+        stock = BRepAlgoAPI_Cut(stock, BRepPrimAPI_MakeCylinder(inner, length).Shape()).Shape();
+    }
+    const gp_Dir axis(std::sin(a), 0, std::cos(a));
+    const double cutterLength = 4 * length;
+    const gp_Pnt base = gp_Pnt(0, 0, length / 2).Translated(gp_Vec(axis) * (-cutterLength / 2));
+    const TopoDS_Shape cutter
+        = BRepPrimAPI_MakeCylinder(gp_Ax2(base, axis), cutterRadius, cutterLength).Shape();
+    return BRepAlgoAPI_Cut(stock, cutter).Shape();
+}
+
+// Its volume: a line at constant z meets the cutter in an interval 2 sqrt(rc^2 - y^2) / sin(angle)
+// long for every x, so the cutter removes 4 / sin(angle) times the integral over |y| < rc of
+// sqrt(rc^2 - y^2) (sqrt(R^2 - y^2) - sqrt(r^2 - y^2)), here with y = rc sin(phi), a smooth
+// integrand when rc < r (or r is 0): Gauss-Legendre on 64 panels
+double obliquelyCutTubeVolume(
+    double outer,
+    double inner,
+    double cutterRadius,
+    double angle,
+    double length
+)
+{
+    const double pi = std::numbers::pi;
+    constexpr double nodes[]
+        = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
+    constexpr double weights[]
+        = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
+    const int panels = 64;
+    const double width = pi / panels;
+    double removed = 0;
+    for (int p = 0; p < panels; ++p) {
+        for (int k = 0; k < 4; ++k) {
+            const double phi = -pi / 2 + width * (p + (nodes[k] + 1) / 2);
+            const double y = cutterRadius * std::sin(phi);
+            const double c = cutterRadius * std::cos(phi);
+            const double wall = std::sqrt(outer * outer - y * y)
+                - (inner > 0 ? std::sqrt(inner * inner - y * y) : 0.0);
+            removed += weights[k] * width / 2 * c * c * wall;
+        }
+    }
+    removed *= 4 / std::sin(angle * pi / 180.0);
+    return pi * (outer * outer - inner * inner) * length - removed;
+}
+
+}  // namespace
+
+// Faces on cylinders bounded by B-spline intersection edges: OCCT's adaptive volume doesn't
+// converge on them, and a thin tube's faces' terms cancel to a 14th of their sum, so the readout
+// was 2e-5 of the volume off on a thin tube cut by a cylinder at 40 deg (ops#1265). Their volume
+// terms are boundary integrals now: within 1e-9 (1.7e-9 worst in an 80-case sweep, 2e-11 here)
+TEST(MassProperties, cylinderFacesWithSplineEdges)
+{
+    struct Case
+    {
+        double outer, inner, cutterRadius, angle;
+    };
+    const Case cases[] {{10, 9.5, 9, 40}, {10, 9.5, 9, 20}, {10, 8, 3, 20}, {10, 0, 9, 40}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(
+            testing::Message() << "r " << c.inner << " rc " << c.cutterRadius << " at " << c.angle
+        );
+        double length = 0;
+        const TopoDS_Shape body
+            = obliquelyCutTube(c.outer, c.inner, c.cutterRadius, c.angle, length);
+        const double exact
+            = obliquelyCutTubeVolume(c.outer, c.inner, c.cutterRadius, c.angle, length);
+        EXPECT_TRUE(Part::MassProperties::hasFreeForm(body));
+        EXPECT_LT(relativeError(Part::MassProperties::readoutVolume(body), exact), 1e-9);
+        // Away from the origin, and mirrored
+        gp_Trsf away;
+        away.SetTranslation(gp_Vec(1000, -2000, 3000));
+        const TopoDS_Shape moved = body.Moved(TopLoc_Location(away));
+        EXPECT_LT(relativeError(Part::MassProperties::readoutVolume(moved), exact), 1e-9);
+        gp_Trsf mirror;
+        mirror.SetMirror(gp_Ax2(gp_Pnt(1, 2, 3), gp_Dir(1, 0.3, 0.2)));
+        // A mirroring location turns the faces inside out: OCCT's own integrations read -V too
+        const TopoDS_Shape mirrored = body.Moved(TopLoc_Location(mirror));
+        EXPECT_LT(relativeError(-Part::MassProperties::readoutVolume(mirrored), exact), 1e-9);
+        // The readout's mass of the solid with its centre and inertia
+        GProp_GProps props;
+        Part::MassProperties::readoutVolumeProperties(body, props);
+        EXPECT_LT(relativeError(props.Mass(), exact), 1e-9);
+    }
+}
+
+// A face of another kind keeps OCCT's adaptive integration, about the same reference point. The
+// exact faces' integral of n dA isn't 0 here, so a different point would show as (R' - R).A n / 3:
+// a sphere cut off-centre by an oblique plane, adaptive by force (its edge is a circle), the plane
+// exact and the sphere by OCCT, against the cap formula; and a sphere drilled through its centre by
+// a tilted cylinder, the napkin ring 4/3 pi (R^2 - a^2)^(3/2)
+TEST(MassProperties, otherFacesKeepOCCT)
+{
+    const double pi = std::numbers::pi;
+    const TopoDS_Shape sphere = BRepPrimAPI_MakeSphere(gp_Pnt(1, 2, 3), 10).Shape();
+    {
+        SCOPED_TRACE("cap");
+        // The box beyond the plane at offset 4 from the centre: a cap of height 6 removed
+        const gp_Dir normal(0.3, -0.5, 0.8);
+        const gp_Pnt onPlane = gp_Pnt(1, 2, 3).Translated(gp_Vec(normal) * 4.0);
+        const gp_Ax2 frame(onPlane, normal);
+        const gp_Pnt corner = onPlane.Translated(
+            gp_Vec(frame.XDirection()) * -40 + gp_Vec(frame.YDirection()) * -40
+        );
+        const gp_Ax2 boxFrame(corner, normal, frame.XDirection());
+        const TopoDS_Shape beyond = BRepPrimAPI_MakeBox(boxFrame, 80, 80, 40).Shape();
+        const TopoDS_Shape body = BRepAlgoAPI_Cut(sphere, beyond).Shape();
+        const double rest = 4000.0 / 3.0 * pi - pi * 36.0 * (30.0 - 6.0) / 3.0;
+        // The sphere's term is OCCT's adaptive integral, within 1e-6 of that term (1.4e-8 of the
+        // volume measured); a reference point 1 mm off along the normal would read 2.4e-2 off
+        EXPECT_LT(relativeError(Part::MassProperties::volume(body, true), rest), 1e-7);
+    }
+    const double a = 0.5;
+    const gp_Dir axis(std::sin(a), 0, std::cos(a));
+    const gp_Ax2 drillAxis(gp_Pnt(1, 2, 3).Translated(gp_Vec(axis) * -30), axis);
+    const TopoDS_Shape drill = BRepPrimAPI_MakeCylinder(drillAxis, 4, 60).Shape();
+    const TopoDS_Shape body = BRepAlgoAPI_Cut(sphere, drill).Shape();
+    const double ring = 4.0 / 3.0 * pi * std::pow(100.0 - 16.0, 1.5);
+    EXPECT_LT(relativeError(Part::MassProperties::volume(body, true), ring), 1e-9);
 }

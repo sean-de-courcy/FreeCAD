@@ -10018,7 +10018,8 @@ App::DocumentObjectExecReturn* Pipe::execute()
             FuzzyTolerance.getValue(),
             Part::ElementMapPolicy::Propagate,
             booleanInputCheck(),
-            &booleanInputsValid
+            &booleanInputsValid,
+            Part::BooleanSliverMerge::Feature
         );
         // An Intersect that shares no volume with its base leaves the base as it was, healthy, with
         // Onshape's info, as a Revolve's and an Extrude's (hands-on R7, ops#640 rank 20, H3)

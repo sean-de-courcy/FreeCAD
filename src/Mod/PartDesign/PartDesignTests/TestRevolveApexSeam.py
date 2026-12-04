@@ -27,6 +27,9 @@ quarter-turn controls put the apex at (0, 10) on the wall, far from the seam.
 """
 
 import math
+import os
+import sys
+import tempfile
 import unittest
 
 import FreeCAD as App
@@ -35,6 +38,10 @@ import Part
 V = App.Vector
 R, H = 10.0, 6.0
 Z0, HC, W = 2.0, 3.0, 2.0
+# ops#1324's elbow: hole radius, its centre's distance from the chord, the tool's and the removed
+# volumes (elbowModel())
+ER, ED = 12.125, 11.525
+ELBOW_TOOL, ELBOW_REMOVED = 4181.2257287, 5.874
 
 
 def outArea(r):
@@ -306,6 +313,195 @@ class TestRevolveApexSeam(unittest.TestCase):
         for label, build, args, kwargs in cases:
             rev, base, expected = build(*args, **kwargs)
             self.assertEqual(self.checkResult(rev, base, expected, label), "right", label)
+
+    def elbowModel(self, noise, boreDepth=25.0, seam=0.0, unify=False):
+        """ops#1324: a Groove joining two holes of radius ER, tangent to both along its arcs.
+
+        A block holds a vertical bore whose mouth is on the top face z = 0 and a hole through
+        the sketch plane, which contains the x axis and is tilted 45 degrees down. The profile is
+        that hole's section cut by the chord on the x axis (its major segment), so the arc's ends
+        are the revolution's poles. Turned 45 degrees about the chord, it ends as the major segment
+        of the bore's mouth.
+        The removed region is two horns at the poles, ELBOW_REMOVED (an integral over the tool in
+        its own coordinates: 5.87 to 5.91; Monte Carlo 5.849 +- 0.12). The sketch is turned by
+        `noise` radians about a skew axis, far inside the modeling tolerance. The bore's seam is
+        turned by `seam` degrees about its axis; `unify` merges the base's faces as the refine's
+        UnifySameDomain fallback does (ops#1323)."""
+        doc = self.newDoc()
+        s2 = math.sqrt(0.5)
+        u0 = V(0, s2, -s2)  # the sketch's y: down the tilted plane
+        n = V(0, s2, s2)  # the sketch normal, the tilted hole's axis
+        block = Part.makeBox(80, 80, 40, V(-40, -40, -40))
+        bore = Part.makeCylinder(ER, boreDepth, V(0, ED, -boreDepth), V(0, 0, 1))
+        bore.rotate(V(0, ED, 0), V(0, 0, 1), seam)
+        hole = Part.makeCylinder(ER, 30, u0 * ED - n * 15, n)
+        stock = doc.addObject("Part::Feature", "Stock")
+        shape = block.cut(bore).cut(hole)
+        if unify:
+            unifier = Part.ShapeUpgrade.UnifySameDomain(shape)
+            unifier.build()
+            shape = unifier.shape()
+        stock.Shape = shape
+        body = doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = stock
+        doc.recompute()
+        baseVolume = stock.Shape.Volume
+        sk = body.newObject("Sketcher::SketchObject", "Elbow")
+        tilt = App.Rotation(V(1, 0, 0), -45)
+        if noise:
+            tilt = App.Rotation(V(0.3, 0.5, math.sqrt(0.66)), math.degrees(noise)).multiply(tilt)
+        sk.Placement = App.Placement(V(0, 0, 0), tilt)
+        a = math.sqrt(ER * ER - ED * ED)
+        start = math.atan2(-ED, a)
+        sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(0, ED, 0), V(0, 0, 1), ER), start, math.pi - start)
+        )
+        sk.addGeometry(Part.LineSegment(V(-a, 0, 0), V(a, 0, 0)))
+        doc.recompute()
+        groove = body.newObject("PartDesign::Groove", "Groove")
+        groove.Profile = sk
+        xAxis = [f for f in body.Origin.OriginFeatures if f.Name.startswith("X_Axis")][0]
+        groove.ReferenceAxis = (xAxis, [""])  # the chord's line
+        groove.Angle = 45
+        return groove, baseVolume
+
+    @staticmethod
+    def recomputeCapturingStderr(doc):
+        """Recompute, returning what went to the process's stderr meanwhile (the console's
+        warnings under FreeCADCmd; empty where the console goes elsewhere, as in the GUI)."""
+        with tempfile.TemporaryFile() as sink:
+            sys.stderr.flush()
+            saved = os.dup(2)
+            os.dup2(sink.fileno(), 2)
+            try:
+                doc.recompute()
+            finally:
+                sys.stderr.flush()
+                os.dup2(saved, 2)
+                os.close(saved)
+            sink.seek(0)
+            return sink.read().decode("utf-8", "replace")
+
+    def testGrooveTangentAtArcPoles(self):
+        """ops#1324: right (one valid solid, ELBOW_REMOVED taken away) or refused by the result checks;
+        never a wrong Up-to-date solid. The ops#1048 retry is skipped (the poles are an arc's ends,
+        no straight edge revolves into a cone): every refusal by the apex check says so."""
+        for noise in (0.0, 1e-15, 1e-13, 1e-11):
+            groove, base = self.elbowModel(noise)
+            label = "elbow noise %g" % noise
+            log = self.recomputeCapturingStderr(groove.Document)
+            self.assertNotIn("rebuilt with revolution surfaces at the apex (", log, label)
+            if "OCCT missed where the revolution's apex meets the base; no straight" in log:
+                self.assertIn("so it is not rebuilt with revolution surfaces (refused)", log, label)
+            tool = groove.AddSubShape
+            self.assertAlmostEqual(tool.Volume, ELBOW_TOOL, delta=1e-6 * ELBOW_TOOL, msg=label)
+            # the tool turns towards the bore's mouth: it stays below the top face
+            self.assertLess(max(v.Point.z for v in tool.Vertexes), 1e-6, label)
+            if not groove.isValid():
+                self.assertIn(
+                    "Could not combine the revolution with the base", groove.getStatusString(), label
+                )
+                continue
+            shape = groove.Shape
+            self.assertTrue(shape.isValid(), label)
+            self.assertEqual(len(shape.Solids), 1, label)
+            # Measured on Windows only: OCCT's cut here flips on the last bits (ops#1324), which
+            # other compilers and libms round differently
+            if sys.platform == "win32":
+                self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
+
+    def testGrooveOnBoreAcrossItsSeam(self):
+        """ops#1324: the elbow on a base whose bore is one face across its surface's u origin, with
+        no edge there (the refine's fallback merged FF1010 Case's bore so, and #77's cut then removed
+        nothing). A bore of depth 10 is open where the 45-degree hole takes its wall under the
+        chord, so the merge spans the seam. Every case is right (one valid solid, ELBOW_REMOVED taken
+        away) or refused by the result checks; a retry on the base split at the origin, which logs
+        its line, gives a right result."""
+        across = 0
+        for seam in (0, 60, 120, 180, 240, 300):
+            for noise in (0.0, 1e-15, 1e-13):
+                groove, base = self.elbowModel(noise, boreDepth=10.0, seam=seam, unify=True)
+                label = "seam %d noise %g" % (seam, noise)
+                bores = [
+                    f
+                    for f in groove.BaseFeature.Shape.Faces
+                    if f.Surface.__class__.__name__ == "Cylinder"
+                    and abs(abs(f.Surface.Axis.z) - 1) < 1e-9
+                    and abs(f.Surface.Radius - ER) < 1e-9
+                ]
+                across += any(
+                    f.ParameterRange[0] < -1e-6 or f.ParameterRange[1] > 2 * math.pi + 1e-6
+                    for f in bores
+                )
+                log = self.recomputeCapturingStderr(groove.Document)
+                if not groove.isValid():
+                    self.assertIn(
+                        "Could not combine the revolution with the base", groove.getStatusString(), label
+                    )
+                    continue
+                shape = groove.Shape
+                self.assertTrue(shape.isValid(), label)
+                self.assertEqual(len(shape.Solids), 1, label)
+                if sys.platform == "win32" or "periodic surfaces' origin" in log:
+                    self.assertAlmostEqual(base - shape.Volume, ELBOW_REMOVED, delta=0.06, msg=label)
+        # the merged bore spans its seam in at least one of the turns (the case it guards)
+        self.assertGreaterEqual(across, 1)
+
+    def testRotationRoundOffSnapped(self):
+        """ops#1324: a quaternion component within 1e-15 of 0 (cos 90 deg round-off, as FF1010
+        Case's sketch carries) is 0 in the rotation's matrix, so in a shape's location; a real
+        component of 1e-14 is kept, and the Rotation itself keeps its component."""
+        noisy = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 6.123233995736766e-17)
+        exact = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 0.0)
+        self.assertNotEqual(noisy.Q[3], 0.0)
+        # the terms built from the round-off component: 0 in the exact turn
+        terms = (1, 2, 4, 8)
+        noisyBox = Part.makeBox(1, 2, 3)
+        noisyBox.Placement = App.Placement(V(5, 6, 7), noisy)
+        exactBox = Part.makeBox(1, 2, 3)
+        exactBox.Placement = App.Placement(V(5, 6, 7), exact)
+        self.assertEqual(noisyBox.Matrix.A, exactBox.Matrix.A)
+        for i in terms:
+            self.assertEqual(noisy.toMatrix().A[i], 0.0, i)
+            self.assertEqual(noisyBox.Matrix.A[i], 0.0, i)
+        self.assertNotEqual(noisy.Q[3], 0.0)
+        real = App.Rotation(0.0, 0.3826834323650898, 0.9238795325112867, 1e-14)
+        self.assertTrue(any(real.toMatrix().A[i] != 0.0 for i in terms))
+
+    def testElbowWithConvertersRoundOff(self):
+        """ops#1324: the elbow whose sketch carries a quaternion round-off like FF1010 Case's (a
+        component of 6.1e-17 that is 0 in the exact turn; matrix terms 4.7e-17 and 1.1e-16 where
+        the exact matrix has 0) makes the same tool and the same result as with the exact
+        placement: the round-off is snapped away where the placement becomes the sketch's
+        location."""
+        exact, _ = self.elbowModel(0.0)
+        noisy, _ = self.elbowModel(0.0)
+        q = list(noisy.Profile[0].Placement.Rotation.Q)
+        self.assertEqual(q[1], 0.0)
+        # both sketches through the same constructor, one with the round-off component
+        for groove, q1 in ((exact, 0.0), (noisy, 6.123233995736766e-17)):
+            sk = groove.Profile[0]
+            sk.Placement = App.Placement(sk.Placement.Base, App.Rotation(q[0], q1, q[2], q[3]))
+        qe = exact.Profile[0].Placement.Rotation.Q
+        qn = noisy.Profile[0].Placement.Rotation.Q
+        self.assertEqual((qe[0], qe[2], qe[3]), (qn[0], qn[2], qn[3]))
+        self.assertEqual(qe[1], 0.0)
+        self.assertNotEqual(qn[1], 0.0)
+        self.recomputeCapturingStderr(exact.Document)
+        self.recomputeCapturingStderr(noisy.Document)
+        # the Rotation keeps its component through the recompute
+        self.assertNotEqual(noisy.Profile[0].Placement.Rotation.Q[1], 0.0)
+        # the tool, whether the cut is accepted or refused
+        self.assertFalse(exact.AddSubShape.isNull())
+        self.assertEqual(exact.AddSubShape.Volume, noisy.AddSubShape.Volume)
+        self.assertEqual(
+            [tuple(v.Point) for v in exact.AddSubShape.Vertexes],
+            [tuple(v.Point) for v in noisy.AddSubShape.Vertexes],
+        )
+        self.assertEqual(exact.isValid(), noisy.isValid())
+        if exact.isValid():
+            self.assertEqual(exact.Shape.Volume, noisy.Shape.Volume)
+            self.assertEqual(len(exact.Shape.Faces), len(noisy.Shape.Faces))
 
 
 if __name__ == "__main__":

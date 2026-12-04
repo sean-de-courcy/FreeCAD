@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -71,6 +72,10 @@
 #include <BRepFeat_MakePrism.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <ShapeFix_Shape.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <ElSLib.hxx>
 #include <Bnd_Box.hxx>
 #include <gp.hxx>
@@ -106,6 +111,7 @@
 #include <Base/Tools.h>
 #include <Mod/Part/App/DatumFeature.h>
 #include <Mod/Part/App/FilletFallback.h>
+#include <Mod/Part/App/FuzzyHelper.h>
 #include <Mod/Part/App/ExtrusionHelper.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
@@ -1721,6 +1727,17 @@ enum class UpToNextRefusal
     Joined,        ///< as NothingAhead by the cut's pieces, but the part stops every line of sight
 };
 
+/// A Mixed region's pieces, from the run that refused it (FreeCAD-CH ops#1191,
+/// notes/uptonext-multiregion-1191.md 5): what a Body feature's check of today's route compares
+struct MixedPieces
+{
+    std::vector<TopoShape> gap;       ///< the sweep's pieces outside the part that start on the region
+    std::vector<TopoShape> material;  ///< those inside it
+    bool gapColumnar = false;  ///< every gap piece lies over its own start (nothing runs sideways)
+    bool materialColumnar = false;
+    bool gapReachesFarEnd = false;  ///< the air part meets nothing ahead, by the pieces
+};
+
 /** A studio owner's "Up to next" for one region against the one part it meets (FreeCAD-CH ops#654
  * S2, notes/onshape-facts.md O8h), and a Body feature's (ops#1167, notes/uptonext-onshape-rule-1167.md):
  * the region's sweep ahead (reach long) split by the part, keeping the pieces that start on the
@@ -1738,7 +1755,8 @@ TopoShape ownerUpToNext(
     const gp_Dir& dir,
     double reach,
     const std::string& which,
-    UpToNextRefusal* why = nullptr
+    UpToNextRefusal* why = nullptr,
+    MixedPieces* mixed = nullptr
 )
 {
     auto refuse = [&](UpToNextRefusal reason, const std::string& text) {
@@ -1828,6 +1846,50 @@ TopoShape ownerUpToNext(
         pieces = std::move(material);
     }
     else {
+        if (mixed) {
+            // ops#1191 (notes/uptonext-multiregion-1191.md 5, skeptic 2): a piece certifies a
+            // point-by-point end only where it lies over its own start; one that runs sideways
+            // past it (air over a low step, a slot open to the gap) joins what each point alone
+            // would not reach
+            auto columnar = [&](const std::vector<TopoShape>& set) {
+                try {
+                    for (const TopoShape& piece : set) {
+                        BRep_Builder builder;
+                        TopoDS_Compound starts;
+                        builder.MakeCompound(starts);
+                        for (TopExp_Explorer it(piece.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                            if (areaOnStart(it.Current()) > tol) {
+                                builder.Add(starts, it.Current());
+                            }
+                        }
+                        BRepPrimAPI_MakePrism over(starts, reach * gp_Vec(dir));
+                        if (!over.IsDone()) {
+                            return false;
+                        }
+                        const TopoDS_Shape past =
+                            keepingInputs<BRepAlgoAPI_Cut>(piece.getShape(), over.Shape());
+                        const double size = std::abs(volumeOf(piece));
+                        if (past.IsNull()
+                            || std::abs(volumeOf(TopoShape(past))) > std::max(1e-6, 1e-6 * size)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                catch (const Standard_Failure&) {
+                    return false;
+                }
+            };
+            mixed->gapColumnar = columnar(gap);
+            mixed->materialColumnar = columnar(material);
+            for (const TopoShape& piece : gap) {
+                if (alongMax(piece.getShape()) >= s0 + reach - tol * 100) {
+                    mixed->gapReachesFarEnd = true;
+                }
+            }
+            mixed->gap = gap;
+            mixed->material = material;
+        }
         refuse(
             UpToNextRefusal::Mixed,
             which + " starts partly inside the part and partly outside it"
@@ -2075,6 +2137,840 @@ TopoShape ownerUpToNext(
     TopoShape tool = owner.makeTopoShape();
     tool.makeElementFuse(pieces, Part::OpCodes::Extrude);
     return tool;
+}
+
+// FreeCAD-CH ops#1310 (notes/uptonext-contact-inset-1310.md): a region's straight side tangent to a
+// part cylinder along the line through a point where another part face (a horn elbow) touches it.
+// The region's cut leaves the gap under the elbow joined to the air above through the sweep's side
+// wall, so the rule reads Joined, though every point of the region meets the elbow. Moved into the
+// region by kContactInset the side no longer touches the contact and the cut splits right (designed
+// model and the studio, both sides). The tool is built from that inset region, checked against
+// the part (no overlap; rays stop at its far face), and its wall put back on the exact side.
+// Whether the region is closed at the contact rests on the inset run alone: a slit narrower than
+// about the inset builds closed (debt, ops#1315).
+
+/// The inset of a tangent side, below the rule's tolerance (1e-6) in effect: from 1e-6 the cut
+/// splits on every model measured, at 3e-7 it does not (q12, q17)
+constexpr double kContactInset = 1e-6;
+
+/// A straight side of the region whose sweep is tangent to a part cylinder whose axis runs along
+/// the sweep, with the contact line on the side's segment and on the cylinder's face
+struct ContactSide
+{
+    TopoDS_Edge edge;
+    gp_Pnt point;   // a point of the side's line
+    gp_Dir along;   // the side's direction
+    gp_Dir inward;  // in the start plane, into the region
+};
+
+std::vector<ContactSide> tangentContactSides(
+    const TopoDS_Face& start,
+    const gp_Pln& plane,
+    const TopoShape& part,
+    const gp_Dir& dir,
+    double reach
+)
+{
+    const double tau = Precision::Confusion();  // skeptic 10: fixed, not tuned to a model
+    std::vector<ContactSide> sides;
+    const gp_Dir normal = plane.Axis().Direction();
+    std::vector<TopoDS_Face> cylinders;
+    for (TopExp_Explorer it(part.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(it.Current()));
+        if (surface.GetType() == GeomAbs_Cylinder
+            && surface.Cylinder().Axis().Direction().IsParallel(dir, Precision::Angular())) {
+            cylinders.push_back(TopoDS::Face(it.Current()));
+        }
+    }
+    if (cylinders.empty()) {
+        return sides;
+    }
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(start, TopAbs_EDGE, edges);
+    for (int k = 1; k <= edges.Extent(); ++k) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edges(k));
+        BRepAdaptor_Curve curve(edge);
+        if (curve.GetType() != GeomAbs_Line) {
+            continue;
+        }
+        const gp_Dir along = curve.Line().Direction();
+        const gp_Vec cross = gp_Vec(along).Crossed(gp_Vec(dir));
+        if (cross.Magnitude() < Precision::Angular()) {
+            continue;
+        }
+        const gp_Dir across(cross);  // normal of the side's swept plane
+        const gp_Pnt mid = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+        // into the region, in the start plane
+        gp_Dir inward(gp_Vec(normal).Crossed(gp_Vec(along)));
+        const double probeStep = std::max(
+            1e-4,
+            1e-3 * GCPnts_AbscissaPoint::Length(curve)
+        );
+        {
+            BRepClass_FaceClassifier inside(
+                start,
+                mid.Translated(probeStep * gp_Vec(inward)),
+                Precision::Confusion()
+            );
+            if (inside.State() != TopAbs_IN) {
+                inward.Reverse();
+            }
+        }
+        for (const TopoDS_Face& face : cylinders) {
+            BRepAdaptor_Surface surface(face);
+            const gp_Cylinder cylinder = surface.Cylinder();
+            const gp_Vec toAxis(mid, cylinder.Location());
+            const double offset = toAxis.Dot(gp_Vec(across));
+            if (std::abs(std::abs(offset) - cylinder.Radius()) > tau) {
+                continue;
+            }
+            // the contact line: the axis moved onto the swept plane, met on the start plane
+            const gp_Pnt onPlane = cylinder.Location().Translated(-offset * gp_Vec(across));
+            const gp_Lin ruling(onPlane, dir);
+            const double back = gp_Vec(ruling.Location(), plane.Location()).Dot(gp_Vec(normal))
+                / gp_Vec(dir).Dot(gp_Vec(normal));
+            const gp_Pnt foot = ElCLib::Value(back, ruling);
+            BRepExtrema_DistShapeShape toSide(BRepBuilderAPI_MakeVertex(foot).Vertex(), edge);
+            if (!toSide.IsDone() || toSide.Value() > tau) {
+                continue;
+            }
+            const TopoDS_Edge line =
+                BRepBuilderAPI_MakeEdge(foot, foot.Translated(reach * gp_Vec(dir))).Edge();
+            BRepExtrema_DistShapeShape toFace(line, face);
+            if (!toFace.IsDone() || toFace.Value() > tau) {
+                continue;
+            }
+            sides.push_back({edge, mid, along, inward});
+            break;
+        }
+    }
+    return sides;
+}
+
+/// \a region with \a sides moved into it by \a inset, carrying \a region's element names: an edge
+/// that is the same or a piece of one of \a region's takes its name, a moved side the side's, a
+/// new corner the corner it replaces. Null when the topology doesn't match one to one
+TopoShape insetRegion(
+    const TopoShape& region,
+    const gp_Pln& plane,
+    const std::vector<ContactSide>& sides,
+    double inset
+)
+{
+    const TopoDS_Face start = TopoDS::Face(region.getShape());
+    Bnd_Box box;
+    BRepBndLib::Add(start, box);
+    const double big = 4.0 * std::sqrt(box.SquareExtent()) + 1.0;
+    const gp_Dir normal = plane.Axis().Direction();
+    TopoDS_Shape face = start;
+    for (const ContactSide& side : sides) {
+        gp_Dir x = side.along;
+        if (gp_Vec(normal).Crossed(gp_Vec(x)).Dot(gp_Vec(side.inward)) < 0.0) {
+            x.Reverse();
+        }
+        const gp_Pnt corner = side.point.Translated(
+            inset * gp_Vec(side.inward) - big * gp_Vec(x) - big * gp_Vec(normal)
+        );
+        BRepPrimAPI_MakeBox keep(gp_Ax2(corner, normal, x), 2.0 * big, big, 2.0 * big);
+        const TopoDS_Shape common = keepingInputs<BRepAlgoAPI_Common>(face, keep.Shape());
+        if (common.IsNull()) {
+            return {};
+        }
+        TopExp_Explorer faces(common, TopAbs_FACE);
+        if (!faces.More()) {
+            return {};
+        }
+        face = faces.Current();
+        faces.Next();
+        if (faces.More()) {
+            return {};
+        }
+    }
+    // review r1 T1: only the band along each side goes; a curve bulging past a side's line would
+    // lose its column silently
+    {
+        GProp_GProps before;
+        GProp_GProps after;
+        BRepGProp::SurfaceProperties(start, before);
+        BRepGProp::SurfaceProperties(face, after);
+        double band = 0.0;
+        for (const ContactSide& side : sides) {
+            band += inset * GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(side.edge));
+        }
+        double perimeter = 0.0;
+        for (TopExp_Explorer it(start, TopAbs_EDGE); it.More(); it.Next()) {
+            perimeter += GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(TopoDS::Edge(it.Current())));
+        }
+        if (before.Mass() - after.Mass() > band + Precision::Confusion() * perimeter
+            || after.Mass() > before.Mass() + Precision::Confusion() * perimeter) {
+            return {};
+        }
+    }
+    TopTools_IndexedMapOfShape oldEdges;
+    TopTools_IndexedMapOfShape newEdges;
+    TopTools_IndexedMapOfShape oldVertices;
+    TopTools_IndexedMapOfShape newVertices;
+    TopExp::MapShapes(start, TopAbs_EDGE, oldEdges);
+    TopExp::MapShapes(face, TopAbs_EDGE, newEdges);
+    TopExp::MapShapes(start, TopAbs_VERTEX, oldVertices);
+    TopExp::MapShapes(face, TopAbs_VERTEX, newVertices);
+    if (oldEdges.Extent() != newEdges.Extent() || oldVertices.Extent() != newVertices.Extent()) {
+        return {};
+    }
+    // each new edge's counterpart
+    std::vector<int> edgeOf(newEdges.Extent() + 1, 0);
+    std::vector<bool> taken(oldEdges.Extent() + 1, false);
+    for (int i = 1; i <= newEdges.Extent(); ++i) {
+        const TopoDS_Edge& e = TopoDS::Edge(newEdges(i));
+        int found = oldEdges.FindIndex(e);
+        if (found == 0) {
+            BRepAdaptor_Curve c(e);
+            const gp_Pnt m = c.Value(0.5 * (c.FirstParameter() + c.LastParameter()));
+            const TopoDS_Vertex mv = BRepBuilderAPI_MakeVertex(m).Vertex();
+            for (int j = 1; j <= oldEdges.Extent() && found == 0; ++j) {
+                BRepExtrema_DistShapeShape on(mv, oldEdges(j));
+                if (on.IsDone() && on.Value() <= Precision::Confusion()) {
+                    found = j;
+                }
+            }
+            for (std::size_t s = 0; s < sides.size() && found == 0; ++s) {
+                // the moved side: on its line moved by the inset
+                const gp_Lin moved(
+                    sides[s].point.Translated(inset * gp_Vec(sides[s].inward)),
+                    sides[s].along
+                );
+                if (moved.Distance(m) <= Precision::Confusion()) {
+                    found = oldEdges.FindIndex(sides[s].edge);
+                }
+            }
+        }
+        if (found == 0 || taken[found]) {
+            return {};
+        }
+        taken[found] = true;
+        edgeOf[i] = found;
+    }
+    std::vector<int> vertexOf(newVertices.Extent() + 1, 0);
+    std::vector<bool> cornerTaken(oldVertices.Extent() + 1, false);
+    for (int i = 1; i <= newVertices.Extent(); ++i) {
+        int found = oldVertices.FindIndex(newVertices(i));
+        if (found == 0) {
+            // the corner both its edges' counterparts share
+            std::vector<int> around;
+            for (int k = 1; k <= newEdges.Extent(); ++k) {
+                TopoDS_Vertex a;
+                TopoDS_Vertex b;
+                TopExp::Vertices(TopoDS::Edge(newEdges(k)), a, b);
+                if (a.IsSame(newVertices(i)) || b.IsSame(newVertices(i))) {
+                    around.push_back(edgeOf[k]);
+                }
+            }
+            if (around.size() != 2) {
+                return {};
+            }
+            TopoDS_Vertex shared;
+            if (!TopExp::CommonVertex(
+                    TopoDS::Edge(oldEdges(around[0])),
+                    TopoDS::Edge(oldEdges(around[1])),
+                    shared
+                )) {
+                return {};
+            }
+            found = oldVertices.FindIndex(shared);
+        }
+        if (found == 0 || cornerTaken[found]) {
+            return {};  // review r1 T5: two corners can't share one name
+        }
+        cornerTaken[found] = true;
+        vertexOf[i] = found;
+    }
+    TopoShape out(face);
+    out.Tag = region.Tag;
+    out.Hasher = region.Hasher;
+    auto copy = [&](const char* type, int to, int from) {
+        const auto names = region.getElementMappedNames(Data::IndexedName::fromConst(type, from));
+        if (!names.empty()) {
+            out.setElementName(
+                Data::IndexedName::fromConst(type, to),
+                names.front().first,
+                region.Tag,
+                &names.front().second,
+                true
+            );
+        }
+    };
+    copy("Face", 1, 1);
+    for (int i = 1; i <= newEdges.Extent(); ++i) {
+        copy("Edge", i, edgeOf[i]);
+    }
+    for (int i = 1; i <= newVertices.Extent(); ++i) {
+        copy("Vertex", i, vertexOf[i]);
+    }
+    return out;
+}
+
+/// \a tool, built from the inset region, with its faces on the moved sides put back on the exact
+/// sides (their edges and corners with them, the tolerances raised to the move), each element's
+/// name following it through the reshape and fix histories (a unique nearest within the move as
+/// the fallback). Null when the result isn't valid or its topology changed
+TopoShape onExactSides(
+    const TopoShape& tool,
+    const gp_Pln& plane,
+    const std::vector<ContactSide>& sides,
+    const gp_Dir& dir,
+    double inset,
+    std::string& failed
+)
+{
+    BRepTools_ReShape reshape;
+    int moved = 0;
+    for (const ContactSide& side : sides) {
+        const gp_Dir across(gp_Vec(side.along).Crossed(gp_Vec(dir)));
+        const gp_Pln wall(side.point.Translated(inset * gp_Vec(side.inward)), across);
+        gp_Trsf back;
+        back.SetTranslation(-inset * gp_Vec(side.inward));
+        for (TopExp_Explorer it(tool.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(it.Current());
+            BRepAdaptor_Surface surface(face);
+            if (surface.GetType() != GeomAbs_Plane
+                || !surface.Plane().Axis().IsParallel(wall.Axis(), Precision::Angular())
+                || wall.Distance(surface.Plane().Location()) > Precision::Confusion()) {
+                continue;
+            }
+            BRepBuilderAPI_Transform copy(face, back, /*copy=*/Standard_True);
+            const TopoDS_Shape put = copy.Shape();
+            TopTools_IndexedMapOfShape from;
+            TopTools_IndexedMapOfShape to;
+            TopExp::MapShapes(face, from);
+            TopExp::MapShapes(put, to);
+            if (from.Extent() != to.Extent()) {
+                failed = "the put-back face's topology changed";
+                return {};
+            }
+            for (int k = 1; k <= from.Extent(); ++k) {
+                if (from(k).ShapeType() == TopAbs_FACE || from(k).ShapeType() == TopAbs_EDGE
+                    || from(k).ShapeType() == TopAbs_VERTEX) {
+                    reshape.Replace(from(k).Oriented(TopAbs_FORWARD), to(k).Oriented(TopAbs_FORWARD));
+                }
+            }
+            ++moved;
+        }
+    }
+    (void)plane;
+    if (moved == 0) {
+        failed = "no wall on a moved side";
+        return {};
+    }
+    TopoDS_Shape out = reshape.Apply(tool.getShape());
+    ShapeFix_Shape fix(out);
+    fix.SetPrecision(Precision::Confusion());
+    fix.SetMaxTolerance(4.0 * inset);
+    fix.Perform();
+    out = fix.Shape();
+    // review r1 T4: each element followed through the reshape and the fix (their histories, not
+    // the index: the fix reorders), then checked moved by at most the inset, its tolerance raised
+    // by at most the move; the element names go along the same map
+    const Handle(ShapeBuild_ReShape) fixed = fix.Context();
+    const Handle(BRepTools_History) movedBy = reshape.History();
+    const Handle(BRepTools_History) mended = fixed.IsNull() ? Handle(BRepTools_History)() : fixed->History();
+    // a shape's one image in a history: itself when untouched, null when removed or split
+    auto image = [](const Handle(BRepTools_History)& history, const TopoDS_Shape& shape) {
+        if (history.IsNull() || shape.IsNull()) {
+            return shape;
+        }
+        const TopTools_ListOfShape& modified = history->Modified(shape);
+        if (modified.Extent() == 1) {
+            return modified.First();
+        }
+        if (modified.IsEmpty() && !history->IsRemoved(shape)) {
+            return shape;
+        }
+        return TopoDS_Shape();
+    };
+    const double moveReach = 4.0 * inset + Precision::Confusion();
+    std::vector<std::pair<const char*, std::vector<int>>> follow;
+    // faces, edges and corners by the histories; wires, shells and solids by their members
+    std::map<TopAbs_ShapeEnum, std::pair<TopTools_IndexedMapOfShape, TopTools_IndexedMapOfShape>> maps;
+    std::map<TopAbs_ShapeEnum, std::vector<int>> mapped;
+    const std::map<TopAbs_ShapeEnum, TopAbs_ShapeEnum> memberOf {
+        {TopAbs_WIRE, TopAbs_EDGE},
+        {TopAbs_SHELL, TopAbs_FACE},
+        {TopAbs_SOLID, TopAbs_SHELL}
+    };
+    for (auto [type, name] : {std::pair {TopAbs_VERTEX, "Vertex"},
+                              std::pair {TopAbs_EDGE, "Edge"},
+                              std::pair {TopAbs_FACE, "Face"},
+                              std::pair {TopAbs_WIRE, "Wire"},
+                              std::pair {TopAbs_SHELL, "Shell"},
+                              std::pair {TopAbs_SOLID, "Solid"}}) {
+        TopTools_IndexedMapOfShape& from = maps[type].first;
+        TopTools_IndexedMapOfShape& to = maps[type].second;
+        TopExp::MapShapes(tool.getShape(), type, from);
+        TopExp::MapShapes(out, type, to);
+        if (from.Extent() != to.Extent()) {
+            failed = "the put-back changed the topology";
+            return {};
+        }
+        std::vector<int> map(from.Extent() + 1, 0);
+        std::vector<bool> taken(to.Extent() + 1, false);
+        for (int k = 1; k <= from.Extent(); ++k) {
+            int j = 0;
+            auto member = memberOf.find(type);
+            if (member == memberOf.end()) {
+                const TopoDS_Shape now = image(mended, image(movedBy, from(k)));
+                j = now.IsNull() ? 0 : to.FindIndex(now);
+                if (j == 0 || taken[j]) {
+                    // the fix may rebuild an element without a history entry: then the one free
+                    // element of the type within the move, or none (two that close: refuse)
+                    j = 0;
+                    gp_Pnt at;
+                    if (type == TopAbs_VERTEX) {
+                        at = BRep_Tool::Pnt(TopoDS::Vertex(from(k)));
+                    }
+                    else if (type == TopAbs_EDGE) {
+                        BRepAdaptor_Curve curve(TopoDS::Edge(from(k)));
+                        at = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+                    }
+                    else {
+                        GProp_GProps props;
+                        BRepGProp::SurfaceProperties(from(k), props);
+                        at = props.CentreOfMass();
+                    }
+                    const TopoDS_Vertex probe = BRepBuilderAPI_MakeVertex(at).Vertex();
+                    const double reachOf = moveReach + (type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(from(k))) : 0.0);
+                    double best = std::numeric_limits<double>::max();
+                    double next = std::numeric_limits<double>::max();
+                    for (int c = 1; c <= to.Extent(); ++c) {
+                        if (taken[c]) {
+                            continue;
+                        }
+                        BRepExtrema_DistShapeShape d(probe, to(c));
+                        if (!d.IsDone()) {
+                            continue;
+                        }
+                        if (d.Value() < best) {
+                            next = best;
+                            best = d.Value();
+                            j = c;
+                        }
+                        else if (d.Value() < next) {
+                            next = d.Value();
+                        }
+                    }
+                    if (best > reachOf || next <= std::max(10.0 * best, moveReach)) {
+                        j = 0;
+                    }
+                }
+            }
+            else {
+                // the one new container holding exactly the images of the old one's members
+                const auto& [oldMembers, newMembers] = maps[member->second];
+                const std::vector<int>& memberMap = mapped[member->second];
+                std::vector<int> want;
+                for (TopExp_Explorer it(from(k), member->second); it.More(); it.Next()) {
+                    want.push_back(memberMap[oldMembers.FindIndex(it.Current())]);
+                }
+                std::sort(want.begin(), want.end());
+                for (int c = 1; c <= to.Extent() && j == 0; ++c) {
+                    std::vector<int> have;
+                    for (TopExp_Explorer it(to(c), member->second); it.More(); it.Next()) {
+                        have.push_back(newMembers.FindIndex(it.Current()));
+                    }
+                    std::sort(have.begin(), have.end());
+                    if (have == want) {
+                        j = c;
+                    }
+                }
+            }
+            if (j == 0 || taken[j]) {
+                char text[200];
+                const TopoDS_Shape step = image(movedBy, from(k));
+                std::snprintf(
+                    text,
+                    sizeof(text),
+                    " (%d of %d: moved %d removed %d, mended %d removed %d, taken %d)",
+                    k,
+                    from.Extent(),
+                    movedBy.IsNull() ? -1 : movedBy->Modified(from(k)).Extent(),
+                    movedBy.IsNull() ? -1 : int(movedBy->IsRemoved(from(k))),
+                    (mended.IsNull() || step.IsNull()) ? -1 : mended->Modified(step).Extent(),
+                    (mended.IsNull() || step.IsNull()) ? -1 : int(mended->IsRemoved(step)),
+                    j > 0 ? 1 : 0
+                );
+                failed = std::string("the put-back lost track of a ") + name + text;
+                return {};
+            }
+            taken[j] = true;
+            map[k] = j;
+            if (type == TopAbs_FACE) {
+                if (BRepAdaptor_Surface(TopoDS::Face(from(k))).GetType()
+                        != BRepAdaptor_Surface(TopoDS::Face(to(j))).GetType()
+                    || BRep_Tool::Tolerance(TopoDS::Face(to(j)))
+                        > BRep_Tool::Tolerance(TopoDS::Face(from(k))) + moveReach) {
+                    failed = "the put-back changed a face past the move";
+                    return {};
+                }
+            }
+            else if (type == TopAbs_EDGE) {
+                // by distance, not curve type or parameter: the fix may rebuild a curve
+                BRepAdaptor_Curve curve(TopoDS::Edge(from(k)));
+                const gp_Pnt mid = curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+                BRepExtrema_DistShapeShape onNew(BRepBuilderAPI_MakeVertex(mid).Vertex(), to(j));
+                const double was = BRep_Tool::Tolerance(TopoDS::Edge(from(k)));
+                const double now = BRep_Tool::Tolerance(TopoDS::Edge(to(j)));
+                if (!onNew.IsDone() || onNew.Value() > moveReach + was || now > was + moveReach) {
+                    char text[160];
+                    std::snprintf(
+                        text,
+                        sizeof(text),
+                        " (%.3g off, tolerance %.3g to %.3g)",
+                        onNew.IsDone() ? onNew.Value() : -1.0,
+                        was,
+                        now
+                    );
+                    failed = std::string("the put-back moved an edge past the move") + text;
+                    return {};
+                }
+            }
+            else if (type == TopAbs_VERTEX) {
+                const TopoDS_Vertex& va = TopoDS::Vertex(from(k));
+                const TopoDS_Vertex& vb = TopoDS::Vertex(to(j));
+                if (BRep_Tool::Pnt(va).Distance(BRep_Tool::Pnt(vb)) > moveReach + BRep_Tool::Tolerance(va)
+                    || BRep_Tool::Tolerance(vb) > BRep_Tool::Tolerance(va) + moveReach) {
+                    failed = "the put-back moved a corner past the move";
+                    return {};
+                }
+            }
+        }
+        mapped[type] = map;
+        follow.emplace_back(name, std::move(map));
+    }
+    if (!Part::KernelBudget::checkValid(out)) {
+        failed = "the put-back tool is not valid";
+        return {};
+    }
+    ShapeAnalysis_ShapeTolerance tolerance;
+    const double was = tolerance.Tolerance(tool.getShape(), 1);
+    const double now = tolerance.Tolerance(out, 1);
+    // the move adds at most about the inset to a tolerance (the moved edges lie within 1.22 x the
+    // inset of the part, q17-q18: the move itself plus the section curve's deviation)
+    if (now > was + 4.0 * inset) {
+        char text[96];
+        std::snprintf(text, sizeof(text), " (%.3g to %.3g)", was, now);
+        failed = std::string("the put-back raised the tolerance past the move") + text;
+        return {};
+    }
+    TopoShape result(out);
+    result.Tag = tool.Tag;
+    result.Hasher = tool.Hasher;
+    for (const auto& [name, map] : follow) {
+        for (std::size_t k = 1; k < map.size(); ++k) {
+            const auto names = tool.getElementMappedNames(Data::IndexedName::fromConst(name, static_cast<int>(k)));
+            if (!names.empty()) {
+                result.setElementName(
+                    Data::IndexedName::fromConst(name, map[k]),
+                    names.front().first,
+                    tool.Tag,
+                    &names.front().second,
+                    true
+                );
+            }
+        }
+    }
+    return result;
+}
+
+/// Checks of the inset tool against the part (skeptic 4, 6; skeptic 1 only as below): no overlap
+/// with the part; rays from the region (a grid, and next to each moved side) stop at the tool's
+/// far face exactly where they first meet the part; the moved walls' far edges lie within 1.5 x the inset of the part (a
+/// sanity check of the section curves, loud only: it can't tell a slit from contact, since the
+/// edges are the tool's own intersection with the part). Empty when all hold, else what failed
+std::string contactToolFails(
+    const TopoShape& tool,
+    const TopoShape& region,
+    const TopoShape& inset,
+    const TopoShape& part,
+    const gp_Pln& plane,
+    const std::vector<ContactSide>& sides,
+    const gp_Dir& dir,
+    double reach,
+    double d
+)
+{
+    try {
+        if (tool.isNull() || tool.countSubShapes(TopAbs_SOLID) != 1
+            || !Part::KernelBudget::checkValid(tool.getShape())) {
+            return "the inset tool is not one valid solid";
+        }
+        const double size = std::abs(volumeOf(tool));
+        const TopoDS_Shape overlap = keepingInputs<BRepAlgoAPI_Common>(tool.getShape(), part.getShape());
+        if (overlap.IsNull() || std::abs(volumeOf(TopoShape(overlap))) > 1e-6 * size) {
+            return "the inset tool overlaps the part";
+        }
+        // rays
+        const TopoDS_Face exact = TopoDS::Face(region.getShape());
+        const TopoDS_Face moved = TopoDS::Face(inset.getShape());
+        IntCurvesFace_ShapeIntersector partHits;
+        partHits.Load(part.getShape(), Precision::Confusion());
+        IntCurvesFace_ShapeIntersector toolHits;
+        toolHits.Load(tool.getShape(), Precision::Confusion());
+        BRepClass3d_SolidClassifier inPart(part.getShape());
+        const double eps = 1e-6;
+        auto firstMaterial = [&](const gp_Pnt& from) {
+            const gp_Lin line(from, dir);
+            partHits.Perform(line, eps, reach);
+            std::vector<double> w;
+            for (int k = 1; partHits.IsDone() && k <= partHits.NbPnt(); ++k) {
+                w.push_back(partHits.WParameter(k));
+            }
+            std::sort(w.begin(), w.end());
+            for (double h : w) {
+                inPart.Perform(ElCLib::Value(h + 100 * eps, line), Precision::Confusion());
+                if (inPart.State() == TopAbs_IN) {
+                    return h;
+                }
+            }
+            return -1.0;
+        };
+        auto toolTop = [&](const gp_Pnt& from) {
+            const gp_Lin line(from, dir);
+            toolHits.Perform(line, -eps, reach);
+            double top = -1.0;
+            for (int k = 1; toolHits.IsDone() && k <= toolHits.NbPnt(); ++k) {
+                top = std::max(top, toolHits.WParameter(k));
+            }
+            return top;
+        };
+        std::vector<gp_Pnt> points;
+        {
+            double u0 = 0.0;
+            double u1 = 0.0;
+            double v0 = 0.0;
+            double v1 = 0.0;
+            BRepTools::UVBounds(exact, u0, u1, v0, v1);
+            BRepAdaptor_Surface surface(exact);
+            for (int i = 0; i < 7; ++i) {
+                for (int j = 0; j < 7; ++j) {
+                    points.push_back(surface.Value(
+                        u0 + (i + 0.5) / 7 * (u1 - u0),
+                        v0 + (j + 0.5) / 7 * (v1 - v0)
+                    ));
+                }
+            }
+        }
+        GProp_GProps startProps;
+        BRepGProp::SurfaceProperties(exact, startProps);
+        const double scale = std::sqrt(startProps.Mass());
+        for (const ContactSide& side : sides) {
+            BRepAdaptor_Curve curve(side.edge);
+            for (double off : {1e-3 * scale, 1e-2 * scale}) {
+                for (int j = 0; j < 15; ++j) {
+                    const double t = curve.FirstParameter()
+                        + (j + 0.5) / 15 * (curve.LastParameter() - curve.FirstParameter());
+                    points.push_back(curve.Value(t).Translated(off * gp_Vec(side.inward)));
+                }
+            }
+        }
+        int samples = 0;
+        for (const gp_Pnt& p : points) {
+            BRepClass_FaceClassifier in(moved, p, Precision::Confusion());
+            if (in.State() != TopAbs_IN) {
+                continue;
+            }
+            const double hm = firstMaterial(p);
+            const double ht = toolTop(p);
+            if (hm < 0.0 || ht < 0.0) {
+                return "a ray from the region meets no part or no tool";
+            }
+            if (std::abs(hm - ht) > 1e-6 + 1e-9 * reach) {
+                return "a ray from the region meets the part off the tool's far face";
+            }
+            ++samples;
+        }
+        if (samples < 25) {
+            return "too few rays from the region";
+        }
+        // each moved wall's far edges lie on the part (within 1.5 x the inset)
+        int closures = 0;
+        for (const ContactSide& side : sides) {
+            const gp_Dir across(gp_Vec(side.along).Crossed(gp_Vec(dir)));
+            const gp_Pln wall(side.point.Translated(d * gp_Vec(side.inward)), across);
+            for (TopExp_Explorer it(tool.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                const TopoDS_Face& face = TopoDS::Face(it.Current());
+                BRepAdaptor_Surface surface(face);
+                if (surface.GetType() != GeomAbs_Plane
+                    || !surface.Plane().Axis().IsParallel(wall.Axis(), Precision::Angular())
+                    || wall.Distance(surface.Plane().Location()) > Precision::Confusion()) {
+                    continue;
+                }
+                for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+                    BRepAdaptor_Curve curve(TopoDS::Edge(e.Current()));
+                    const double c0 = curve.FirstParameter();
+                    const double c1 = curve.LastParameter();
+                    const gp_Pnt a = curve.Value(c0);
+                    const gp_Pnt b = curve.Value(c1);
+                    const gp_Pnt m = curve.Value(0.5 * (c0 + c1));
+                    if (plane.Distance(a) <= Precision::Confusion()
+                        && plane.Distance(b) <= Precision::Confusion()
+                        && plane.Distance(m) <= Precision::Confusion()) {
+                        continue;  // on the start plane
+                    }
+                    if (curve.GetType() == GeomAbs_Line
+                        && curve.Line().Direction().IsParallel(dir, Precision::Angular())) {
+                        continue;  // the wall's ends
+                    }
+                    // a station of the edge, moved back by the inset, lies within 1.5 x the inset
+                    // of the part. The edge is the tool's own intersection with the part, so this
+                    // reads the move plus the curve's deviation (up to 1.22 x the inset, q17) at
+                    // any slit width for which a tool exists: it fails only on a loose section
+                    // curve, never on a slit. A slit narrower than the inset (Onshape refuses from
+                    // 1e-7, RB290-291; measured closed at 2e-7 and 5e-7) builds closed: debt,
+                    // ops#1315 (review r3 F1)
+                    for (int k = 0; k <= 33; ++k) {
+                        const gp_Pnt p =
+                            curve.Value(c0 + (c1 - c0) * k / 33).Translated(-d * gp_Vec(side.inward));
+                        BRepExtrema_DistShapeShape reachIt(
+                            BRepBuilderAPI_MakeVertex(p).Vertex(),
+                            part.getShape()
+                        );
+                        if (!reachIt.IsDone() || reachIt.Value() > 1.5 * d) {
+                            return "the part leaves an opening at a moved side";
+                        }
+                        ++closures;
+                    }
+                }
+            }
+        }
+        if (closures == 0) {
+            return "no closing edge on a moved side";
+        }
+        return {};
+    }
+    catch (const Standard_Failure& e) {
+        return std::string("the kernel failed: ") + e.GetMessageString();
+    }
+}
+
+/// FreeCAD-CH ops#1310: the region's tool by the inset route, or null (with a log line) where it
+/// doesn't apply or any check fails; the region then keeps its reading. \a profile's other regions
+/// must have no edge on a moved side's line (skeptic 5)
+TopoShape upToNextAtContact(
+    const FeatureExtrude& owner,
+    const TopoShape& region,
+    const TopoShape& profile,
+    const TopoShape& part,
+    const gp_Dir& dir,
+    double reach,
+    const std::string& which
+)
+{
+    {
+        std::string value;
+#ifdef _MSC_VER
+        char* raw = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&raw, &size, "FREECAD_CH_CONTACT_INSET") == 0 && raw) {
+            value = raw;
+            std::free(raw);
+        }
+#else
+        if (const char* raw = std::getenv("FREECAD_CH_CONTACT_INSET")) {
+            value = raw;
+        }
+#endif
+        if (value == "off") {
+            return {};
+        }
+    }
+    auto refuse = [&](const std::string& why) {
+        Base::Console().log("%s: the tangent-contact route refused: %s (ops#1310)\n", which.c_str(), why.c_str());
+        return TopoShape();
+    };
+    try {
+        const TopoDS_Face start = TopoDS::Face(region.getShape());
+        BRepAdaptor_Surface startSurface(start);
+        if (startSurface.GetType() != GeomAbs_Plane) {
+            return {};
+        }
+        const gp_Pln plane = startSurface.Plane();
+        const std::vector<ContactSide> sides = tangentContactSides(start, plane, part, dir, reach);
+        if (sides.empty()) {
+            return {};
+        }
+        for (const ContactSide& side : sides) {
+            const gp_Lin line(side.point, side.along);
+            // review r1 T6: any other face of the profile, its shared edges too
+            for (TopExp_Explorer f(profile.getShape(), TopAbs_FACE); f.More(); f.Next()) {
+                if (f.Current().IsSame(start)) {
+                    continue;
+                }
+            for (TopExp_Explorer it(f.Current(), TopAbs_EDGE); it.More(); it.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+                BRepAdaptor_Curve curve(edge);
+                if (curve.GetType() == GeomAbs_Line
+                    && curve.Line().Direction().IsParallel(side.along, Precision::Angular())
+                    && line.Distance(curve.Value(curve.FirstParameter())) <= Precision::Confusion()) {
+                    return refuse("another region has an edge on the tangent side's line");
+                }
+            }
+            }
+        }
+        const TopoShape inset = insetRegion(region, plane, sides, kContactInset);
+        if (inset.isNull()) {
+            return refuse("the inset region's topology doesn't match the region's");
+        }
+        UpToNextRefusal why = UpToNextRefusal::None;
+        TopoShape tool;
+        try {
+            // without the booleans' auto fuzzy: scaled by the probe's reach (here ~7e-5 for a
+            // ~750 mm sweep) it is wider than the inset and joins the cut again (fx1310 2, q20-q24).
+            // The checks below verify the result
+            struct FuzzyOff
+            {
+                double was = Part::FuzzyHelper::getBooleanFuzzy();
+                FuzzyOff()
+                {
+                    Part::FuzzyHelper::setBooleanFuzzy(0.0);
+                }
+                ~FuzzyOff()
+                {
+                    Part::FuzzyHelper::setBooleanFuzzy(was);
+                }
+            } fuzzyOff;
+            tool = ownerUpToNext(owner, inset, part, dir, reach, which, &why);
+        }
+        catch (const Base::ValueError& e) {
+            return refuse(std::string("the inset region is refused too: ") + e.what());
+        }
+        const std::string failed =
+            contactToolFails(tool, region, inset, part, plane, sides, dir, reach, kContactInset);
+        if (!failed.empty()) {
+            return refuse(failed);
+        }
+        std::string putFailed;
+        TopoShape exact = onExactSides(tool, plane, sides, dir, kContactInset, putFailed);
+        if (exact.isNull()) {
+            return refuse(putFailed);
+        }
+        Base::Console().log(
+            "%s: built by the tangent-contact route, %d side(s) (ops#1310)\n",
+            which.c_str(),
+            static_cast<int>(sides.size())
+        );
+        return exact;
+    }
+    catch (const Standard_Failure& e) {
+        if (Part::KernelBudget::pastDeadline()) {
+            throw;
+        }
+        return refuse(std::string("the kernel failed: ") + e.GetMessageString());
+    }
+    catch (const Base::Exception& e) {
+        if (Part::KernelBudget::pastDeadline()) {
+            throw;
+        }
+        return refuse(e.what());
+    }
 }
 
 /** A studio owner's "Up to next" (UpToFirst) or "Up to last", Onshape's rule (FreeCAD-CH ops#654
@@ -3954,7 +4850,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     FuzzyTolerance.getValue(),
                     Part::ElementMapPolicy::Propagate,
                     booleanInputCheck(),
-                    &booleanInputsValid
+                    &booleanInputsValid,
+                    Part::BooleanSliverMerge::Feature
                 );
             }
             catch (Standard_Failure&) {
@@ -3992,7 +4889,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                             FuzzyTolerance.getValue(),
                             Part::ElementMapPolicy::Propagate,
                             booleanInputCheck(),
-                            &valid
+                            &valid,
+                            Part::BooleanSliverMerge::Feature
                         );
                         return again;
                     },
@@ -4047,7 +4945,8 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                                 FuzzyTolerance.getValue(),
                                 Part::ElementMapPolicy::Propagate,
                                 booleanInputCheck(),
-                                &valid
+                                &valid,
+                                Part::BooleanSliverMerge::Feature
                             );
                             const char* refused = "the switch";
                             if (!ladder.refuse
@@ -4297,18 +5196,63 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         UpToNextRefusal why = UpToNextRefusal::None;
         std::string refused;
         TopoShape rule;
+        const int regions = sketchshape.countSubShapes(TopAbs_FACE);
+        int index = 0;
+        bool fusing = false;
+        // ops#1191 (notes/uptonext-multiregion-1191.md 5): with several regions, the built ones
+        // and the Mixed ones, each with its region, for the check of today's route
+        std::vector<std::pair<TopoShape, TopoShape>> built;
+        struct Mixed
+        {
+            int index;
+            TopoShape region;
+            MixedPieces pieces;
+        };
+        std::vector<Mixed> mixedRegions;
         try {
             std::vector<TopoShape> tools;
-            int index = 0;
             std::string joined;
             for (const TopoShape& region : sketchshape.getSubTopoShapes(TopAbs_FACE)) {
                 ++index;
                 const std::string which = "Up to next: region " + std::to_string(index)
                     + " of the profile";
+                MixedPieces pieces;
+                why = UpToNextRefusal::None;  // each region's own reading (skeptic 2, 8)
                 try {
-                    tools.push_back(ownerUpToNext(*this, region, base, dir, reach, which, &why));
+                    tools.push_back(ownerUpToNext(
+                        *this, region, base, dir, reach, which, &why,
+                        regions > 1 ? &pieces : nullptr
+                    ));
+                    built.emplace_back(region, tools.back());
                 }
                 catch (const Base::ValueError& e) {
+                    // ops#1310 (notes/uptonext-contact-inset-1310.md): a region the rule reads
+                    // Joined, or open by a line of sight that grazes the side (NothingAhead: the
+                    // oracle's R 8 form, RB289), only because its side is tangent to a part
+                    // cylinder at a contact builds by the inset route, verified; it is then a
+                    // built region like any other. A region that is really open stays open when
+                    // inset and keeps its refusal. Additive, several regions, no offset or taper
+                    if ((why == UpToNextRefusal::Joined || why == UpToNextRefusal::NothingAhead)
+                        && regions > 1
+                        && addSubType != FeatureAddSub::Type::Subtractive
+                        && std::abs(offsetVal) < Precision::Confusion()
+                        && std::abs(taperAngleDeg) < Precision::Angular()) {
+                        TopoShape atContact =
+                            upToNextAtContact(*this, region, sketchshape, base, dir, reach, which);
+                        if (!atContact.isNull()) {
+                            tools.push_back(atContact);
+                            built.emplace_back(region, tools.back());
+                            why = UpToNextRefusal::None;
+                            continue;
+                        }
+                    }
+                    if (why == UpToNextRefusal::Mixed && regions > 1) {
+                        // the rule's own Mixed refusal (a kernel failure stops below): checked
+                        // after the loop, the later regions still tested
+                        mixedRegions.push_back({index, region, std::move(pieces)});
+                        why = UpToNextRefusal::None;
+                        continue;
+                    }
                     if (why != UpToNextRefusal::Joined) {
                         throw;
                     }
@@ -4324,10 +5268,14 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
                 why = UpToNextRefusal::Joined;
                 throw Base::ValueError(joined);
             }
-            if (tools.size() == 1) {
+            if (!mixedRegions.empty()) {
+                tools.clear();  // the check below decides
+            }
+            else if (tools.size() == 1) {
                 rule = tools.front();
             }
             else {
+                fusing = true;
                 rule = makeTopoShape();
                 rule.makeElementFuse(tools, Part::OpCodes::Extrude);
             }
@@ -4349,6 +5297,134 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         if (why == UpToNextRefusal::NothingAhead) {
             // Onshape's EXTRUDE_UPTO_NEXT_NO_DIVISION (RB29), also where today builds a blind prism
             throw Base::ValueError(refused);
+        }
+        if (why == UpToNextRefusal::None && !mixedRegions.empty()) {
+            // ops#1191 review r2 (notes/uptonext-multiregion-1191.md 5): a region that starts
+            // partly inside the part (a rib drawn into a wall, a pocket past a roof's edge) beside
+            // others. A single one keeps today's route; here today's tool is kept only where, in
+            // each region's sweep, it does to the base what the rule's pieces do: the built
+            // regions' tools, and the Mixed region's pieces outside the part (a Pad, which adds
+            // nothing inside it) or inside it (a Pocket, which removes nothing in air), each lying
+            // over its own start. Otherwise the feature fails, loud
+            const bool adds = addSubType != FeatureAddSub::Type::Subtractive;
+            auto fails = [&](const Mixed& m, const std::string& reason) {
+                return Base::ValueError(
+                    "Up to next: region " + std::to_string(m.index)
+                    + " of the profile starts partly inside the part and partly outside it, and "
+                    + reason + "; in a profile of several regions its end can't be told (ops#1191)"
+                );
+            };
+            const Mixed& first = mixedRegions.front();
+            for (const Mixed& m : mixedRegions) {
+                if (m.pieces.gapReachesFarEnd) {
+                    throw fails(m, "part of it meets nothing ahead");
+                }
+                if (!(adds ? m.pieces.gapColumnar : m.pieces.materialColumnar)) {
+                    throw fails(m, "its sweep runs past its own start");
+                }
+            }
+            if (std::abs(offsetVal) >= Precision::Confusion()) {
+                throw Base::ValueError(
+                    "Up to next: an offset over a region partly inside the part, in a profile of "
+                    "several regions, is not supported yet (ops#1191)"
+                );
+            }
+            TopoShape plain;
+            try {
+                plain = today(0.0);
+            }
+            catch (const Base::Exception& e) {
+                passStop();
+                throw fails(first, std::string("today's route refuses it (") + e.what() + ")");
+            }
+            catch (const Standard_Failure& e) {
+                passStop();
+                throw fails(first, std::string("today's route refuses it (") + e.GetMessageString() + ")");
+            }
+            // what a tool does to the base within one region's sweep: outside the part for a Pad,
+            // inside it for a Pocket (raw booleans that leave the base as it is, fx1167 4)
+            auto effect = [&](const TopoDS_Shape& tool, const TopoShape& region) -> TopoShape {
+                TopoShape sweep = makeTopoShape();
+                sweep.makeElementPrism(region, reach * gp_Vec(dir));
+                const TopoDS_Shape within = keepingInputs<BRepAlgoAPI_Common>(tool, sweep.getShape());
+                if (within.IsNull()) {
+                    return {};
+                }
+                const TopoDS_Shape done = adds
+                    ? keepingInputs<BRepAlgoAPI_Cut>(within, base.getShape())
+                    : keepingInputs<BRepAlgoAPI_Common>(within, base.getShape());
+                return done.IsNull() ? TopoShape() : TopoShape(done);
+            };
+            auto compound = [](const std::vector<TopoShape>& pieces) {
+                BRep_Builder builder;
+                TopoDS_Compound all;
+                builder.MakeCompound(all);
+                for (const TopoShape& piece : pieces) {
+                    builder.Add(all, piece.getShape());
+                }
+                return TopoDS_Shape(all);
+            };
+            // each region against its own tolerance (skeptic 2, 7: a small region beside a large
+            // one); the regions' sweeps hold all of today's tool, so together they judge it whole
+            const Mixed* wrong = nullptr;
+            try {
+                for (const auto& [region, tool] : built) {
+                    if (!sameSolid(effect(plain.getShape(), region), effect(tool.getShape(), region))) {
+                        wrong = &first;
+                        break;
+                    }
+                }
+                for (const Mixed& m : mixedRegions) {
+                    if (wrong) {
+                        break;
+                    }
+                    const TopoDS_Shape pieces =
+                        compound(adds ? m.pieces.gap : m.pieces.material);
+                    if (!sameSolid(effect(plain.getShape(), m.region), effect(pieces, m.region))) {
+                        wrong = &m;
+                    }
+                }
+            }
+            catch (const Base::Exception&) {
+                passStop();
+                wrong = &first;
+            }
+            catch (const Standard_Failure&) {
+                passStop();
+                wrong = &first;
+            }
+            if (wrong) {
+                throw fails(*wrong, "today's end is not the rule's");
+            }
+            return plain;
+        }
+        if (why != UpToNextRefusal::None && regions > 1) {
+            // ops#1191 (a team studio's two-region Pad, notes/uptonext-multiregion-1191.md): today's
+            // route takes the one face on the whole profile's centre line, for every region at
+            // once, and nothing checks it against the regions the rule did build: there it built
+            // blind prisms through the part, silently (a Joined region on one run, a refusal of
+            // another kind on another). Onshape ends each region on its own; where the rule can't
+            // tell one region's end, the feature fails, loud
+            const std::string region = "Up to next: region " + std::to_string(index)
+                + " of the profile";
+            std::string text;
+            if (why == UpToNextRefusal::Joined) {
+                text = refused.substr(0, refused.find(": part of it meets nothing ahead"))
+                    + ": the part closes it only where it touches the sweep's side, or by "
+                      "winding round it";
+            }
+            else if (refused.rfind("Up to next: region ", 0) == 0) {
+                text = refused;  // the rule's own refusal names its region
+            }
+            else if (fusing) {
+                text = "Up to next: the regions' tools could not be joined (" + refused + ")";
+            }
+            else {
+                text = region + ": the geometry kernel failed (" + refused + ")";
+            }
+            throw Base::ValueError(
+                text + "; in a profile of several regions its end can't be told (ops#1191)"
+            );
         }
         if (why == UpToNextRefusal::Joined) {
             // the rule's pieces can't tell this region's tool (ops#1167, fx1167 4): today's route

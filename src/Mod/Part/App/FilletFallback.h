@@ -136,6 +136,11 @@ struct Request
     /// refusal before any Boolean unless every selected edge ends at two corners of
     /// mitreCircleCorner() (closed loops of that corner kind)
     bool mitreOnly = false;
+    /// A fillet through a merged joint only (ops#1082 L1, notes/sliver-merge-1082.md sections
+    /// 21-22): asked before OCCT's maker where hasMergedJoint() says so. The construction by
+    /// Booleans alone, with OCCT's contour edges that meet the selection at a merged joint added,
+    /// and taken only where it built through such a joint; else OCCT's result stands as today
+    bool mergedJointOnly = false;
     /// The route under an overhang tries once more with fuzzy Booleans where it refused (ops#1053).
     /// Off where OCCT's result comes after the construction's refusal and stood before: the
     /// preferred construction, tried before OCCT's maker
@@ -143,6 +148,11 @@ struct Request
     /// The run-off check of a fused strip samples more points of each piece left off its face
     /// (ops#1139). Set only by construct() itself, for its last try where every route refused
     bool morePoints = false;
+    /// A Boolean stage's cut that leaves a tool's face lying on a face next to its edge
+    /// (contactLeftRefusal) is redone once with a fuzzy value of Parasolid's linear resolution,
+    /// every check of the stage run again on its result (ops#1215). Set only by the caller's last
+    /// try, where OCCT failed and every route refused with that reason
+    bool contactFuzzy = false;
     /// A chamfer by equal distances whose every edge is a closed contour of its own, one of them
     /// of varying angle (variesAlongLoneEdge()): the construction takes a closed ellipse between
     /// a plane and a cylinder (ops#942). Set by makeElementChamfer only for the construction it
@@ -215,6 +225,13 @@ PartExport std::vector<double> chainSetbacks(
  * @return The copies, in the order of the shapes
  */
 PartExport std::vector<TopoShape> makerInputs(const std::vector<TopoShape>& shapes);
+
+/** Whether a selected edge ends at a merged joint (ops#1082 L1): a vertex where the sliver merge
+ * closed a step narrower than its tolerance, the edge and a tangent edge of the base apart there
+ * by a distance d normal to them (notes/sliver-merge-1082.md section 21). A cheap test on the
+ * caller's thread: the fillet asks the construction first where it holds (Request::mergedJointOnly)
+ */
+PartExport bool hasMergedJoint(const TopoDS_Shape& base, const std::vector<TopoDS_Shape>& edges);
 
 /** Builds the dress-up by the exact construction.
  *
@@ -348,6 +365,15 @@ PartExport MitreOff mitreOff(
 /// left to OCCT, so that the ask stays well within the feature's time
 constexpr std::size_t mitreCap = 64;
 
+/// The refusal where a Boolean stage leaves a tool's contact face in the result (ops#1215:
+/// Request::contactFuzzy)
+constexpr const char* contactLeftRefusal
+    = "a tool's face on a face next to its edge is left in the result";
+
+/// The fuzzy value of Request::contactFuzzy: Parasolid's linear resolution, 1e-8 m. Geometry within
+/// it of the limit is at the limit in Onshape
+constexpr double contactFuzzyValue = 1e-5;
+
 /// How far the construction's own mitre may be off (both of mitreOff()), for a radius: five times
 /// its worst as measured, never under 1e-5
 PartExport double mitreThreshold(double radius);
@@ -393,6 +419,9 @@ struct PartExport Construction
     /// (Request::morePoints, ops#1139); newRule is set too. The caller's fuzzy try under an
     /// overhang, where it builds, still comes first
     bool morePoints {false};
+    /// Built only by the caller's last try with Request::contactFuzzy (ops#1215); newRule is set
+    /// too. Every route that built the dress-up before is asked first
+    bool contactFuzzy {false};
 };
 
 /** build() in two steps, so that the long one can run on a worker thread (KernelBudget::run()):

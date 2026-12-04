@@ -1,0 +1,21 @@
+{
+ "approved": "standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02",
+ "changes": {
+  "MitreRunOnOctagonSphere": {
+   "BaseFeature.shape.volume": {
+    "new": 8852.082868110681,
+    "old": 8852.082873661959,
+    "rel": 1e-09
+   },
+   "RimmedOctagon.shape.volume": {
+    "new": 8852.082868110681,
+    "old": 8852.082873661959,
+    "rel": 1e-09
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1265",
+ "label": "compat-change",
+ "why": "Shape.Volume: exact boundary integrals for plane, cylinder and extrusion faces (OCCT's adaptive integration read up to 2e-5 off on cylinders bounded by B-spline edges); volumes move by at most 1.0e-7 relative, StadiumPad to its closed form"
+}

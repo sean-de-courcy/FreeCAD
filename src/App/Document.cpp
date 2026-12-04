@@ -225,7 +225,11 @@ namespace
 // 27: ops#1223 E1, a fuse whose inputs miss by a hair at a corner leaves no corner triangle (legs
 // up to 2.5e-5): the triangle, its edges and its new vertices are gone, and the two edges split at
 // it are whole again with new names.
-constexpr int ForkNamingRevision = 27;
+// 28: ops#1223 E2, a cut across an extruded ellipse (a surface of linear extrusion) whose curve
+// crosses the ellipse's parameter origin is one edge, not two: the two pieces and the vertex between
+// them are gone, the joined edge is named from both pieces' sources, and a later feature's face on
+// it is one face.
+constexpr int ForkNamingRevision = 28;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).

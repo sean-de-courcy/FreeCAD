@@ -398,6 +398,53 @@ struct ToolCollector
     /// instance re-run, so the copy rule (studioCopyRefusal) has nothing to refuse
     bool reapply = false;
 
+    /// ops#1194: the copy rule's verdicts so far, by step and transforms: the Reapply collector
+    /// and add() below ask the same question in one recompute, and its Through all check builds
+    /// a boolean per copy
+    struct Refusal
+    {
+        FeatureAddSub* step;
+        std::vector<gp_Trsf> checks;
+        std::string why;
+    };
+    std::vector<Refusal> refusals {};
+
+    static bool sameTransforms(const std::vector<gp_Trsf>& a, const std::vector<gp_Trsf>& b)
+    {
+        return std::ranges::equal(a, b, [](const gp_Trsf& s, const gp_Trsf& t) {
+            if (s.Form() != t.Form() || s.ScaleFactor() != t.ScaleFactor()
+                || !s.TranslationPart().IsEqual(t.TranslationPart(), 0.0)) {
+                return false;
+            }
+            for (int row = 1; row <= 3; ++row) {
+                for (int col = 1; col <= 3; ++col) {
+                    if (s.Value(row, col) != t.Value(row, col)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        });
+    }
+
+    /// studioCopyRefusal() for step's tool (made by plain(), so the same for one step in one
+    /// recompute) against part, asked once per step and transforms (exactly equal)
+    std::string copyRefusal(
+        FeatureAddSub* step,
+        const Part::TopoShape& shape,
+        const std::vector<gp_Trsf>& checks
+    )
+    {
+        for (const Refusal& seen : refusals) {
+            if (seen.step == step && sameTransforms(seen.checks, checks)) {
+                return seen.why;
+            }
+        }
+        std::string why = studioCopyRefusal(step, shape, part, checks, fromDocument);
+        refusals.push_back({step, checks, why});
+        return why;
+    }
+
     /// original's tools into out; checks: the transforms they undergo (for the copy rule)
     std::string add(
         App::DocumentObject* original,
@@ -421,7 +468,7 @@ struct ToolCollector
             const Part::TopoShape& shape = tool.fuse.isNull() ? tool.cut : tool.fuse;
             if (std::string why = reapply
                     ? std::string()
-                    : studioCopyRefusal(step, shape, part, checks, fromDocument);
+                    : copyRefusal(step, shape, checks);
                 !why.empty()) {
                 return why;
             }
@@ -682,6 +729,31 @@ bool sameEdge(const TopoDS_Shape& a, const TopoDS_Shape& b, double tol)
         }
     }
     return true;
+}
+
+/// The outward normal of face at point (on it, or nearly), or none
+std::optional<gp_Dir> outwardNormal(const TopoDS_Face& face, const gp_Pnt& point)
+{
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    if (surface.IsNull()) {
+        return std::nullopt;
+    }
+    GeomAPI_ProjectPointOnSurf projection(point, surface);
+    if (!projection.IsDone() || projection.NbPoints() == 0) {
+        return std::nullopt;
+    }
+    double u = 0;
+    double v = 0;
+    projection.LowerDistanceParameters(u, v);
+    GeomLProp_SLProps props(surface, u, v, 1, Precision::Confusion());
+    if (!props.IsNormalDefined()) {
+        return std::nullopt;
+    }
+    gp_Dir normal = props.Normal();
+    if (face.Orientation() == TopAbs_REVERSED) {
+        normal.Reverse();
+    }
+    return normal;
 }
 
 /// The type of a feature as a person reads it ("Thickness" for PartDesign::Thickness)
@@ -1085,7 +1157,7 @@ struct ReapplyCollector
             for (const gp_Trsf& t : outer) {
                 checks.push_back(t.Multiplied(inner));
             }
-            return studioCopyRefusal(seed, it.tool, tools.part, checks, fromDocument);
+            return tools.copyRefusal(seed, it.tool, checks);
         }
         // Re-run by the innermost patterns, whose Reapply is on; copied by the others
         if (std::string why = rerunItem(seed, computer, levels, out); !why.empty()) {
@@ -3003,7 +3075,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                 -1.0,
                 Part::ElementMapPolicy::Propagate,
                 inputCheck,
-                &valid
+                &valid,
+                Part::BooleanSliverMerge::Feature
             );
     };
     auto isPadSeed = [](const App::DocumentObject* seed) {
@@ -3305,6 +3378,19 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     );
                                     seedBase.locate(TopLoc_Location());
                                     const gp_Trsf move = full.Multiplied(seedFrame);
+                                    // ops#1306: the seed's dress-up ran on its base refined (Refine
+                                    // on), so its faces there are merged: refine the instance,
+                                    // fused unrefined, the same way first, so that it meets the
+                                    // same faces (a chamfer wider than a face refine merged on the
+                                    // seed overflows it here otherwise)
+                                    if (auto refined = freecad_cast<FeatureRefine*>(
+                                            item.dressUp->getBaseObject(/*silent=*/true)
+                                        );
+                                        refined && refined->Refine.getValue()) {
+                                        supportShape = supportShape.makeElementRefine(
+                                            nullptr, Part::RefineFail::shapeUntouched
+                                        );
+                                    }
                                     Bnd_Box partBox;
                                     BRepBndLib::Add(supportShape.getShape(), partBox);
                                     const double tol =
@@ -3312,6 +3398,45 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     const std::vector<Part::TopoShape> partEdges =
                                         supportShape.getSubTopoShapes(TopAbs_EDGE);
                                     std::vector<Part::TopoShape> edges;
+                                    // A chamfer whose two sides differ takes its first size on
+                                    // its edge's reference face: the first face the shape lists
+                                    // for it (the last, flipped). At the instance that must be the
+                                    // seed's face moved there, which the instance's order needn't
+                                    // give (ops#1306: the legs swapped on a refined instance)
+                                    const auto chamfer = freecad_cast<Chamfer*>(item.dressUp);
+                                    const bool sided =
+                                        chamfer && chamfer->ChamferType.getValue() != 0;
+                                    auto referenceFace = [&](const Part::TopoShape& shape,
+                                                             const TopoDS_Shape& e) {
+                                        if (chamfer->FlipDirection.getValue()) {
+                                            const auto faces =
+                                                shape.findAncestorsShapes(e, TopAbs_FACE);
+                                            return faces.empty() ? TopoDS_Shape() : faces.back();
+                                        }
+                                        return shape.findAncestorShape(e, TopAbs_FACE);
+                                    };
+                                    auto sameReference = [&](const Part::TopoShape& seedEdge,
+                                                             const Part::TopoShape& here) {
+                                        const TopoDS_Shape seedFace =
+                                            referenceFace(seedBase, seedEdge.getShape());
+                                        const TopoDS_Shape hereFace =
+                                            referenceFace(supportShape, here.getShape());
+                                        if (seedFace.IsNull() || hereFace.IsNull()) {
+                                            return false;
+                                        }
+                                        BRepAdaptor_Curve curve(TopoDS::Edge(here.getShape()));
+                                        const gp_Pnt middle = curve.Value(
+                                            (curve.FirstParameter() + curve.LastParameter()) / 2
+                                        );
+                                        const auto a = outwardNormal(
+                                            TopoDS::Face(
+                                                BRepBuilderAPI_Transform(seedFace, move, true).Shape()
+                                            ),
+                                            middle
+                                        );
+                                        const auto b = outwardNormal(TopoDS::Face(hereFace), middle);
+                                        return a && b && a->Dot(*b) > 1 - 1e-6;
+                                    };
                                     for (const auto& edge : item.dressUp->getContinuousEdges(seedBase)) {
                                         const TopoDS_Shape there =
                                             BRepBuilderAPI_Transform(edge.getShape(), move, true).Shape();
@@ -3321,14 +3446,29 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                                 return sameEdge(there, candidate.getShape(), tol);
                                             }
                                         );
-                                        if (found == partEdges.end()) {
-                                            return new App::DocumentObjectExecReturn(
-                                                quoted(item.named) + " at " + instance
-                                                    + ": its edges aren't found on the instance",
-                                                this
-                                            );
+                                        if (found != partEdges.end()) {
+                                            if (sided && !sameReference(edge, *found)) {
+                                                return new App::DocumentObjectExecReturn(
+                                                    quoted(item.named) + " at " + instance
+                                                        + ": the instance lists an edge's faces the "
+                                                          "other way round, so the chamfer's two "
+                                                          "sizes would swap faces there; re-running "
+                                                          "it so isn't available yet",
+                                                    this
+                                                );
+                                            }
+                                            edges.push_back(*found);
+                                            continue;
                                         }
-                                        edges.push_back(*found);
+                                        // An edge the instance holds only in pieces (refine merged
+                                        // it on the seed and couldn't on the instance) fails here:
+                                        // matching it as a chain gave silent wrong chamfers twice
+                                        // (ops#1306, reviews pri1306-r1 and r2)
+                                        return new App::DocumentObjectExecReturn(
+                                            quoted(item.named) + " at " + instance
+                                                + ": its edges aren't found on the instance",
+                                            this
+                                        );
                                     }
                                     if (edges.empty()) {
                                         return new App::DocumentObjectExecReturn(
@@ -3366,6 +3506,20 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                         ? reapplyExtrusion(item.rerun, toSeed, base, partName, item.own, why)
                                         : reapplyHole(item.hole, toSeed, base, item.own != 0, why);
                                     if (made.isNull()) {
+                                        if (why.find("(ops#1191)") != std::string::npos) {
+                                            // ops#1191 (notes/uptonext-multiregion-1191.md 5,
+                                            // reviews r2 and r3): up to next refused a profile
+                                            // of several regions because the fork can't tell an
+                                            // end, not because the instance can't be made.
+                                            // Dropping it would leave the pattern short with a
+                                            // warning only, where integration built it: the
+                                            // pattern fails, loud (a second silent find in one
+                                            // path takes the literal rule)
+                                            return new App::DocumentObjectExecReturn(
+                                                quoted(item.named) + " at " + instance + ": " + why,
+                                                this
+                                            );
+                                        }
                                         // An instance that fails contributes nothing, with no
                                         // message (oracle 9, R2)
                                         if (failed[index]++ == 0) {
@@ -3425,7 +3579,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                     -1.0,
                                     Part::ElementMapPolicy::Propagate,
                                     inputCheck,
-                                    &booleanInputsValid
+                                    &booleanInputsValid,
+                                    Part::BooleanSliverMerge::Feature
                                 );
                                 // ops#1208: the Pad's fuse in sectors for this copy. One that stays
                                 // refused for its volume, or lost material, fails here: a pattern
@@ -3585,7 +3740,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                         -1.0,
                         Part::ElementMapPolicy::Propagate,
                         inputCheck,
-                        &booleanInputsValid
+                        &booleanInputsValid,
+                        Part::BooleanSliverMerge::Feature
                     );
                     copiesTried += shapes.size() - 1;
                     // the copies the fuse holds: all, or those left after the floating ones
@@ -3624,7 +3780,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                                 -1.0,
                                 Part::ElementMapPolicy::Propagate,
                                 inputCheck,
-                                &booleanInputsValid
+                                &booleanInputsValid,
+                                Part::BooleanSliverMerge::Feature
                             );
                         }
                         else {
@@ -3766,7 +3923,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                             -1.0,
                             Part::ElementMapPolicy::Propagate,
                             inputCheck,
-                            &booleanInputsValid
+                            &booleanInputsValid,
+                            Part::BooleanSliverMerge::Feature
                         );
                     };
                     supportShape = cutCopies();
@@ -3852,7 +4010,8 @@ App::DocumentObjectExecReturn* Transformed::execute()
                 -1.0,
                 Part::ElementMapPolicy::Propagate,
                 inputCheck,
-                &booleanInputsValid
+                &booleanInputsValid,
+                Part::BooleanSliverMerge::Feature
             );
             break;
         }

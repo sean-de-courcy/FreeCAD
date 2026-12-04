@@ -43,6 +43,12 @@ from parttests.FilletFallbackTest import (
     ArcEndPlaneAt600Test,
     ArcEndConsumedSegmentTest,  # ops#1246
     ArcEndConsumedSegmentAt300Test,
+    ArcEndConsumedSplitSegmentTest,  # ops#898 FF1010 #48
+    ArcEndConsumedSplitSegmentAt300Test,
+    ArcEndConsumedSplitWallTest,
+    ArcEndConsumedSplitWallSeamTest,
+    ArcEndConsumedSplitWallAt300Test,
+    SplitWallDressUpTest,
     ArcEndRingTest,
     ArcEndTwoWallsTest,
     BaseToleranceTest,
@@ -62,6 +68,8 @@ from parttests.FilletFallbackTest import (
     NotchMouthBallTest,  # ops#1202
     NotchMouthMeetTest,  # ops#1202
     NotchMouthUnderFaceTest,  # ops#898 E
+    LipRoundAtItsWallsHeightTest,  # ops#1215
+    NotchMouthsInOneSelectionTest,  # ops#1233
     InvalidResultWiderScopeTest,  # ops#989
     RuledChamferTest,  # ops#987
     MitreRunOnTest,  # ops#918
@@ -128,6 +136,7 @@ from parttests.FlatFaceAxesTest import FlatFaceAxesTest
 from parttests.RefineFuseEdgesTest import RefineFuseEdgesTest
 from parttests.RefinePlaneHolesTest import RefinePlaneHolesTest
 from parttests.RefineDirectPlanesTest import RefineDirectPlanesTest
+from parttests.RefineRadialStepTest import RefineRadialStepTest
 from parttests.RefineInternalVertexTest import RefineInternalVertexTest
 from parttests.RefineSplitWallsTest import RefineSplitWallsTest  # ops#1044
 from parttests.RefineSplitWallsTest import RefineSplitWallReferenceTest  # ops#1044
@@ -136,10 +145,12 @@ from parttests.RefineSplitWallsTest import RefineMergedWallHoledInEachHalfRefere
 from parttests.RefineNotchedBandTest import RefineNotchedBandTest  # ops#1223
 from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  # ops#1223, class M
 from parttests.RefineSphereCornerTest import RefineSphereCornerTest  # ops#1223, class R
+from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest
 from parttests.BooleanLostToolTest import BooleanLostToolTest
+from parttests.CylinderWrapTest import CylinderWrapTest  # ops#1082
 from parttests.KernelBudgetTest import KernelBudgetTest  # FreeCAD-CH kernel safety S1
 from parttests.KernelBudgetTest import KernelCheckTest  # FreeCAD-CH kernel-9
 from parttests.KernelBudgetTest import NarrowCheckTest  # FreeCAD-CH perf profile 3

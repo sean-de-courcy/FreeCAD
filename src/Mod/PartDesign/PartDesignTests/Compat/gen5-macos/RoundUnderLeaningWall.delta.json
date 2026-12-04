@@ -1,0 +1,334 @@
+{
+ "approved": "ops#1223 E2: coordinator c882, 12-02, ruling (a) under R3 (before the first release, no compatibility work); ops#1265 volumes: standing rule, a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02",
+ "changes": {
+  "RoundUnderLeaningWall": {
+   "Body.shape.area": {
+    "new": 19360.273619276453,
+    "old": 19225.590138555603,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[0]": {
+    "new": 5.1107884887492805,
+    "old": 5.115056248819695,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[1]": {
+    "new": 4.335269276166288,
+    "old": 4.335963999390215,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[2]": {
+    "new": 9.14730720138561,
+    "old": 9.139223703521324,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.counts[1]": {
+    "exact": true,
+    "new": 12,
+    "old": 15,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[2]": {
+    "exact": true,
+    "new": 28,
+    "old": 32,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.volume": {
+    "new": 62853.98163391325,
+    "old": 62993.64576746599,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.volume @open": {
+    "new": 62993.645769417584,
+    "old": 62993.64576746599,
+    "rel": 1e-09
+   },
+   "FootRound.Base[0] (Edge17 -> ?Edge17).broken": {
+    "exact": true,
+    "new": true,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[0] (Edge17 -> ?Edge17).centre": {
+    "exact": true,
+    "old": [
+     27.866197723789497,
+     -5.366197719820678,
+     4.999999999999999
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[0] (Edge17 -> ?Edge17).ends": {
+    "exact": true,
+    "old": [
+     [
+      21.5,
+      -9.0,
+      5.0
+     ],
+     [
+      31.5,
+      1.0000000000009748,
+      5.0
+     ]
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[0] (Edge17 -> ?Edge17).kind": {
+    "exact": true,
+    "old": "Edge",
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[0] (Edge17 -> ?Edge17).length": {
+    "exact": true,
+    "old": 15.707963262834086,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[1] (Edge18 -> ?Edge18).broken": {
+    "exact": true,
+    "new": true,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[1] (Edge18 -> ?Edge18).centre": {
+    "exact": true,
+    "old": [
+     27.86619771960793,
+     7.366197723725735,
+     5.0
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[1] (Edge18 -> ?Edge18).ends": {
+    "exact": true,
+    "old": [
+     [
+      21.5,
+      11.0,
+      5.0
+     ],
+     [
+      31.5,
+      1.0000000000009748,
+      5.0
+     ]
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[1] (Edge18 -> ?Edge18).kind": {
+    "exact": true,
+    "old": "Edge",
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.Base[1] (Edge18 -> ?Edge18).length": {
+    "exact": true,
+    "old": 15.707963262481716,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound._FailurePassedThrough": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.invalid": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.shape.area": {
+    "new": 19360.273619276453,
+    "old": 19225.590138912547,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "FootRound.shape.centre[0]": {
+    "new": 5.1107884887492805,
+    "old": 5.115056249567314,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "FootRound.shape.centre[1]": {
+    "new": 4.335269276166288,
+    "old": 4.335964000602619,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "FootRound.shape.centre[2]": {
+    "new": 9.14730720138561,
+    "old": 9.139223704471412,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "FootRound.shape.counts[1]": {
+    "exact": true,
+    "new": 12,
+    "old": 15,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.shape.counts[2]": {
+    "exact": true,
+    "new": 28,
+    "old": 32,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "FootRound.shape.volume": {
+    "new": 62853.98163391325,
+    "old": 62993.64578392674,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "FootRound.shape.volume @open": {
+    "new": 62993.645768911905,
+    "old": 62993.64578392674,
+    "rel": 1e-09
+   },
+   "LeaningBoss.shape.area": {
+    "new": 19360.273619276453,
+    "old": 19360.27361938228,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "LeaningBoss.shape.centre[0]": {
+    "new": 5.1107884887492805,
+    "old": 5.110788498193712,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "LeaningBoss.shape.centre[1]": {
+    "new": 4.335269276166288,
+    "old": 4.33526927125879,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "LeaningBoss.shape.centre[2]": {
+    "new": 9.14730720138561,
+    "old": 9.14730720503653,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "LeaningBoss.shape.counts[2]": {
+    "exact": true,
+    "new": 28,
+    "old": 29,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "LeaningBoss.shape.counts[3]": {
+    "exact": true,
+    "new": 20,
+    "old": 21,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "LeaningBoss.shape.volume": {
+    "new": 62853.98163391325,
+    "old": 62853.98190456642,
+    "rel": 1e-09
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1223 E2, ops#1265",
+ "label": "compat-change",
+ "why": "ops#1223 E2: the leaning boss's foot is four edges, not five (the arc about (20, 0) is one edge); the saved FootRound references the two pieces, which the naming migration can't find, so FootRound fails on these pre-release files (the built passes). ops#1265: Shape.Volume exact boundary integrals for plane, cylinder and extrusion faces; volumes move by at most 1.0e-7 relative (the open pass reads the saved shape with it)"
+}

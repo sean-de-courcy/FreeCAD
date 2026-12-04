@@ -33,6 +33,12 @@
 #include <Geom_Line.hxx>
 #include <Geom_Conic.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
+#include <ShapeAnalysis_Surface.hxx>
+#include <ShapeFix_Edge.hxx>
+#include <ElCLib.hxx>
+#include <GeomAPI.hxx>
 #include <gce_MakeCirc.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_CylindricalSurface.hxx>
@@ -8791,7 +8797,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
     const FilletFallback::Request& request,
     const char* what,
     bool prefer = false,
-    bool reflex = false
+    bool reflex = false,
+    bool mergedJointFirst = false
 )
 {
     auto outcome = std::make_shared<DressUpOutcome>();
@@ -8812,6 +8819,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          outcome,
          prefer,
          reflex,
+         mergedJointFirst,
          refusedScope,
          name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
@@ -8842,6 +8850,28 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // ops#942: the ellipse kind is the preferred construction's alone; OCCT's checks
                 // below analyse the edges as before
                 request.varyingAngle = false;
+            }
+            if (mergedJointFirst && !prefer) {
+                // ops#1082 L1: a fillet through a merged joint is two exact rounds, as Onshape's;
+                // OCCT's is one. The construction by Booleans first (Request::mergedJointOnly),
+                // taken only where it built through the joint; where it refuses, everything below
+                // runs exactly as without the joint
+                FilletFallback::Request joint(request);
+                joint.mergedJointOnly = true;
+                joint.overhangFuzzy = false;
+                for (int i = 1; i <= maker->NbContours(); ++i) {
+                    for (int j = 1; j <= maker->NbEdges(i); ++j) {
+                        joint.contour.push_back(maker->Edge(i, j));
+                    }
+                }
+                if (FilletFallback::construct(base, edges, joint, out.construction, &out.reason)) {
+                    out.preferred = true;
+                    out.constructed = true;
+                    return;
+                }
+                FC_LOG("a fillet through a merged joint stays OCCT's: " << out.reason);
+                out.construction = FilletFallback::Construction();
+                out.reason.clear();
             }
             out.failed = buildDressUpFailed(*maker, out.occtError, request.contour, out.nullRead);
             if (out.nullRead != KernelBudget::NullRead::None) {
@@ -9011,6 +9041,30 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                             out.construction = FilletFallback::Construction();
                             out.reason = widerReason;
                         }
+                    }
+                }
+                // ops#1215: last, where OCCT failed outright and every try above refused because a
+                // Boolean stage left a tool's face on a face next to its edge (a round as high as
+                // its wall, its far side landing on the wall's far edges within Parasolid's
+                // resolution): once more with such cuts redone with a fuzzy value. Built so, every
+                // route that built the dress-up before is asked first (Construction::contactFuzzy).
+                // Not at a reflex corner, a ring or a wrong-way pick, whose own routes and errors
+                // come after
+                if (out.failed && !out.constructed && !out.reflexFirst && !out.ring && !out.turns
+                    && out.wrongWay.empty() && fuzzyBefore
+                    && out.reason.find(FilletFallback::contactLeftRefusal) != std::string::npos) {
+                    FilletFallback::Request last = request;
+                    last.overhangFuzzy = false;  // (asked above on the same edges)
+                    last.morePoints = false;
+                    last.contactFuzzy = true;
+                    FilletFallback::Construction fuzzy;
+                    std::string fuzzyReason;
+                    if (FilletFallback::construct(base, edges, last, fuzzy, &fuzzyReason)) {
+                        out.constructed = true;
+                        out.construction = std::move(fuzzy);
+                    }
+                    else {
+                        FC_LOG("fillet: the last try with fuzzy cuts refused too: " << fuzzyReason);
                     }
                 }
                 // ops#1053: built only by a further, fuzzy try under an overhang: where OCCT's
@@ -10927,6 +10981,8 @@ TopoShape& TopoShape::makeElementFillet(
     }
     FilletFallback::takeInvalidResult();
     bool prefer = FilletFallback::preferConstruction(input.getShape(), edgeShapes, request);
+    // ops#1082 L1: a selected edge through a merged joint asks the construction first
+    const bool mergedJointFirst = !prefer && FilletFallback::hasMergedJoint(input.getShape(), edgeShapes);
     gp_Pnt reflexAt;
     const bool reflex = FilletFallback::reflexCircleCorner(input.getShape(), edgeShapes, &reflexAt);
     // FreeCAD-CH (ops#806): a contact line running along part of a face's boundary crashes OCCT's
@@ -11192,7 +11248,9 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
-    auto outcome = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", prefer, reflex);
+    auto outcome = buildDressUp(
+        mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
+    );
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
         // returned silently (decision 150)
@@ -11281,7 +11339,8 @@ TopoShape& TopoShape::makeElementFillet(
         // below came after the construction's refusal before it, and stand where they build;
         // review pri1139-r2 T3)
         const bool fuzzyLast = outcome->failed && outcome->constructed
-            && (outcome->construction.fuzzy || outcome->construction.morePoints);
+            && (outcome->construction.fuzzy || outcome->construction.morePoints
+                || outcome->construction.contactFuzzy);
         if (!fuzzyLast && finishConstruction(*this, *outcome, input, op)) {
             return *this;
         }
@@ -13584,6 +13643,46 @@ TopoShape joinPrisms(const TopoShape& blank, const std::vector<TopoShape>& piece
     joined.makeElementCompound(parts);
     return joined;
 }
+
+// What of `prism`'s solids bounds none of them (ops#1266): faces oriented INTERNAL or EXTERNAL, a
+// shell made only of them whole. BRepFeat_MakePrism on the retry's base of its own (the up-to face
+// swept one unit along the direction) left two open shells of internal faces in the solid of a
+// pocket up to first; the cut kept their pieces inside the part, faces Onshape doesn't have. The
+// faces that bound the solid are untouched, so their names stay
+std::vector<TopoShape> facesBoundingNothing(const TopoShape& prism)
+{
+    auto boundsNothing = [](const TopoDS_Shape& face) {
+        return face.Orientation() == TopAbs_INTERNAL || face.Orientation() == TopAbs_EXTERNAL;
+    };
+    std::vector<TopoShape> found;
+    for (TopExp_Explorer solid(prism.getShape(), TopAbs_SOLID); solid.More(); solid.Next()) {
+        for (TopoDS_Iterator it(solid.Current()); it.More(); it.Next()) {
+            const TopoDS_Shape& shell = it.Value();
+            if (shell.ShapeType() != TopAbs_SHELL) {
+                continue;
+            }
+            std::vector<TopoDS_Shape> inner;
+            int faces = 0;
+            for (TopExp_Explorer face(shell, TopAbs_FACE); face.More(); face.Next()) {
+                ++faces;
+                if (boundsNothing(face.Current())) {
+                    inner.push_back(face.Current());
+                }
+            }
+            if (inner.empty()) {
+                continue;
+            }
+            if (static_cast<int>(inner.size()) == faces) {
+                found.emplace_back(shell);
+                continue;
+            }
+            for (const TopoDS_Shape& face : inner) {
+                found.emplace_back(face);
+            }
+        }
+    }
+    return found;
+}
 }  // namespace
 
 namespace
@@ -14075,6 +14174,14 @@ TopoShape& TopoShape::makeElementPrismUntil(
             }
             result = *made;
         }
+    }
+    // A prism's solids bound material: what lies inside them bounds nothing, and a Boolean with
+    // the base keeps its pieces (ops#1266). Removed here, before the base, whose own stay. On a
+    // shape of this one's Tag: the one-argument removeElementShape() gives V1 a Tag of 0
+    if (const std::vector<TopoShape> inner = facesBoundingNothing(result); !inner.empty()) {
+        TopoShape kept(Tag, Hasher, historyAlgorithm);
+        kept.removeElementShape(result, inner);
+        result = kept;
     }
 
     if (!_base.isNull() && Mode != PrismMode::None) {
@@ -14721,7 +14828,9 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
     // is named as from the shape.
     TopoShape input(shape);
     bool failed = false;
-    TopoShape partial;  // the uniter's result when it kept a compound's shell unrefined
+    TopoShape partial;  // the uniter's result when it kept a shell or a cylinder group unrefined
+    // only cylinder groups were kept split (ops#1323): the fallback must merge more than the uniter
+    bool refusedOnly = false;
     try {
         input.setShape(BRepBuilderAPI_Copy(shape.getShape(), false).Shape(), false);
         MyRefineMaker mkRefine(input.getShape());
@@ -14733,10 +14842,11 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
         // For some reason, refine operation may reverse the solid
         fixSolidOrientation();
         if (isClosed() == closed) {
-            if (!mkRefine.skippedShells()) {
+            if (!mkRefine.skippedShells() && !mkRefine.refusedCylinders()) {
                 return *this;
             }
             partial = *this;  // the fallback below, else this
+            refusedOnly = !mkRefine.skippedShells();
         }
     }
     catch (Standard_Failure&) {
@@ -14820,7 +14930,33 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
             }
             return n;
         };
-        if (!unified.IsNull() && count(unified, TopAbs_FACE) < count(shape.getShape(), TopAbs_FACE)
+        // A cylinder group the uniter's check refused (ops#1323) is left in all its pieces; the
+        // fallback, which merged it before that check, is taken when it ends with fewer cylinder
+        // faces than the uniter and no more of any other kind, so it never trades a merge only the
+        // uniter makes (B-splines on equal surfaces) for the cylinders (FF1010 Case #35: 212 faces
+        // from the uniter, 209 from the fallback, Onshape 208)
+        auto kinds = [](const TopoDS_Shape& s) {
+            std::map<int, int> n;
+            for (TopExp_Explorer xp(s, TopAbs_FACE); xp.More(); xp.Next()) {
+                ++n[static_cast<int>(BRepAdaptor_Surface(TopoDS::Face(xp.Current())).GetType())];
+            }
+            return n;
+        };
+        auto fewerByKind = [&kinds](const TopoDS_Shape& s, const TopoDS_Shape& than) {
+            std::map<int, int> a = kinds(s);
+            std::map<int, int> b = kinds(than);
+            const int cylinder = static_cast<int>(GeomAbs_Cylinder);
+            for (const auto& [kind, n] : a) {
+                if (kind != cylinder && n > b[kind]) {
+                    return false;
+                }
+            }
+            return a[cylinder] < b[cylinder];
+        };
+        const bool fewer = !unified.IsNull()
+            && (refusedOnly ? fewerByKind(unified, partial.getShape())
+                            : count(unified, TopAbs_FACE) < count(shape.getShape(), TopAbs_FACE));
+        if (!unified.IsNull() && fewer
             && count(unified, TopAbs_SOLID) == count(shape.getShape(), TopAbs_SOLID)
             && same(props(unified, false), props(shape.getShape(), false))
             && (!closed
@@ -14837,6 +14973,12 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
     }
     catch (Standard_Failure&) {
         // keep the shape as it was, below
+    }
+    catch (...) {
+        if (partial.isNull()) {
+            throw;
+        }
+        // the uniter's result stands (ops#1323: the fallback now runs after a good result too)
     }
     if (!partial.isNull()) {
         *this = partial;
@@ -15827,6 +15969,143 @@ bool TopoShape::fixSolidOrientation()
     return false;
 }
 
+namespace
+{
+/** The sliver merge's history (ops#1082), from the Boolean's result as it is with the merge off
+ * to the merged shape: a sub-shape the merge replaced is modified into what replaced it, one it
+ * removed is gone, and the rest pass unchanged (mapSubElement copies their names). A one-to-one
+ * replacement takes its source's names as they are, so the merged shape's elements keep the names
+ * they have with the merge off, ordinals included: removing the old side never renames the other
+ * pieces of its input edge (review fx1082 r1, F1) */
+struct MapperSliverMerge: TopoShape::Mapper
+{
+    const TopTools_DataMapOfShapeListOfShape& images;
+    explicit MapperSliverMerge(const TopTools_DataMapOfShapeListOfShape& images)
+        : images(images)
+    {}
+
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
+    {
+        _res.clear();
+        if (const TopTools_ListOfShape* now = images.Seek(s)) {
+            for (const TopoDS_Shape& image : *now) {
+                if (!image.IsSame(s)) {
+                    _res.push_back(image);
+                }
+            }
+        }
+        return _res;
+    }
+};
+
+/** A boolean's result with the pieces of one iso curve joined (FreeCAD-CH, ops#1223 E2) */
+struct IsoCurveJoin
+{
+    TopoDS_Shape shape;
+    Handle(BRepTools_History) history;  // the joins': the faces rebuilt, each piece modified into its edge
+};
+IsoCurveJoin joinPiecesOfOneIsoCurve(
+    const TopoDS_Shape& shape,
+    BRepBuilderAPI_MakeShape& maker,
+    const std::vector<Part::TopoShape>& inputs
+);
+
+/** The maker's history followed by the joins' (ops#1223 E2): a shape the maker made and the join
+ * replaced maps to its replacement, so the joined edge is named from both pieces' sources, as the
+ * unsplit edge is named from its own */
+struct MapperBooleanJoin: Part::TopoShape::Mapper
+{
+    BRepBuilderAPI_MakeShape& maker;
+    Handle(BRepTools_History) joins;
+    MapperBooleanJoin(BRepBuilderAPI_MakeShape& maker, const Handle(BRepTools_History)& joins)
+        : maker(maker)
+        , joins(joins)
+    {}
+    void add(const TopoDS_Shape& shape) const
+    {
+        for (const TopoDS_Shape& s : _res) {
+            if (s.IsSame(shape)) {
+                return;
+            }
+        }
+        _res.push_back(shape);
+    }
+    void follow(const TopTools_ListOfShape& made) const
+    {
+        for (const TopoDS_Shape& shape : made) {
+            const TopTools_ListOfShape& next = joins->Modified(shape);
+            if (!next.IsEmpty()) {
+                for (const TopoDS_Shape& s : next) {
+                    add(s);
+                }
+            }
+            else if (!joins->IsRemoved(shape)) {
+                add(shape);
+            }
+        }
+    }
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
+    {
+        _res.clear();
+        try {
+            follow(maker.Modified(s));
+            // a shape the boolean kept as it was and the join rebuilt
+            for (const TopoDS_Shape& made : joins->Modified(s)) {
+                add(made);
+            }
+        }
+        catch (const Standard_Failure& e) {
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                FC_WARN("Exception on shape mapper: " << e.GetMessageString());
+            }
+        }
+        return _res;
+    }
+    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override
+    {
+        _res.clear();
+        try {
+            follow(maker.Generated(s));
+        }
+        catch (const Standard_Failure& e) {
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                FC_WARN("Exception on shape mapper: " << e.GetMessageString());
+            }
+        }
+        return _res;
+    }
+};
+}  // namespace
+
+TopoShape& makeElementBooleanResult(
+    TopoShape& result,
+    BRepAlgoAPI_BooleanOperation& maker,
+    const std::vector<TopoShape>& inputs,
+    const char* op,
+    ElementMapPolicy elementMapPolicy
+)
+{
+    // Joined before the naming, so the edge is named as the unsplit edge of a neighbouring size
+    IsoCurveJoin join;
+    try {
+        join = joinPiecesOfOneIsoCurve(maker.Shape(), maker, inputs);
+    }
+    catch (const Standard_Failure& e) {
+        FC_LOG("The join of split iso curves failed: " << e.GetMessageString());
+        join = IsoCurveJoin();
+    }
+    if (join.history.IsNull()) {
+        return result.makeElementShape(maker, inputs, op, elementMapPolicy);
+    }
+    return result.makeShapeWithElementMap(
+        join.shape,
+        MapperBooleanJoin(maker, join.history),
+        inputs,
+        op,
+        elementMapPolicy
+    );
+}
+
 TopoShape& TopoShape::makeElementBoolean(
     const char* maker,
     const TopoShape& shape,
@@ -15847,7 +16126,8 @@ TopoShape& TopoShape::makeElementBoolean(
     double tolerance,
     ElementMapPolicy elementMapPolicy,
     BooleanInputCheck inputCheck,
-    bool* inputsValid
+    bool* inputsValid,
+    BooleanSliverMerge sliverMerge
 )
 {
     if (inputsValid) {
@@ -16157,7 +16437,36 @@ TopoShape& TopoShape::makeElementBoolean(
             spots = removeSpotFaces(mk->Shape(), fixedInputs, spotMode == SpotFaceMode::LogOnly);
         }
     }
-    makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    // The faces Onshape's Boolean never makes, between two sides crossing within a few micrometres
+    // (ops#1082, off by default): named once, from the Boolean's history and the merge's
+    SliverMerge sliverMerged;
+    if (buildShell && sliverMerge == BooleanSliverMerge::Feature
+        && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0
+            || strcmp(maker, Part::OpCodes::Common) == 0)
+        && mergeTolerantSliversEnabled()) {
+        sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
+    }
+    if (!sliverMerged.shape.IsNull()) {
+        // Named as with the merge off, then carried through the merge: every element the merge
+        // leaves or replaces one to one keeps that name (review fx1082 r1, F1)
+        TopoShape unmerged(Tag, Hasher);
+        unmerged.makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+        makeShapeWithElementMap(
+            sliverMerged.shape,
+            MapperSliverMerge(sliverMerged.images),
+            {unmerged},
+            op,
+            elementMapPolicy
+        );
+    }
+    else if (buildShell) {
+        // The split iso curves joined (ops#1223 E2); not after a sliver merge, whose images are
+        // the unjoined result's
+        makeElementBooleanResult(*this, *mk, fixedInputs, op, elementMapPolicy);
+    }
+    else {
+        makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+    }
     if (!spots.corners.empty()) {
         // An input's vertex a spot went into: a new one, the same point with the reach the
         // merged edges need, takes its place; the input keeps its own. Same order, same names
@@ -16595,6 +16904,405 @@ Handle(BRepTools_History) joinPiecesOfOneCurve(
     return history;
 }
 }  // namespace
+
+namespace Part
+{
+namespace
+{
+/** The surface of linear extrusion under a face (through a trimmed surface), or null */
+Handle(Geom_SurfaceOfLinearExtrusion) extrusionOf(const TopoDS_Face& face, TopLoc_Location& location)
+{
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+    while (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        surface = trimmed->BasisSurface();
+    }
+    return Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(surface);
+}
+
+/** One piece of a joint read on the wall: its span measured from the joint along the basis */
+struct IsoPiece
+{
+    TopoDS_Edge edge;     // FORWARD
+    TopoDS_Vertex outer;  // its end away from the joint
+    double reach = 0;     // u at the outer end less u at the joint, unwrapped across the period
+    bool up = true;       // the piece, FORWARD, runs toward larger u
+};
+
+/** A joint's two pieces joined into one edge on the wall's iso curve, or a null edge */
+struct IsoJoint
+{
+    TopoDS_Edge whole;  // FORWARD runs toward larger u
+    IsoPiece low;       // the piece below the joint in u
+    IsoPiece high;
+    TopoDS_Face wall;
+    TopoDS_Face other;
+};
+
+/** Reads a candidate joint (conditions 3 and 4 of `notes\ellipse-seam-e2-1223.md`) and builds its
+ * edge: both pieces on one iso curve of `wall`'s surface of linear extrusion, their u-spans found
+ * by projecting onto the basis and unwrapped across the period, meeting at the joint */
+IsoJoint joinOnWall(
+    const TopoDS_Vertex& joint,
+    const TopoDS_Edge& a,
+    const TopoDS_Edge& b,
+    const TopoDS_Face& wall,
+    const TopoDS_Face& other
+)
+{
+    IsoJoint result;
+    TopLoc_Location location;
+    const Handle(Geom_SurfaceOfLinearExtrusion) surface = extrusionOf(wall, location);
+    if (surface.IsNull() || BRep_Tool::IsClosed(a, wall) || BRep_Tool::IsClosed(b, wall)) {
+        return result;
+    }
+    Handle(Geom_Curve) basis = surface->BasisCurve();
+    while (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(basis)) {
+        basis = trimmed->BasisCurve();
+    }
+    const double period = basis->IsPeriodic() ? basis->Period() : 0.0;
+    const double tolerance = std::max(BRep_Tool::Tolerance(a), BRep_Tool::Tolerance(b));
+    const gp_Trsf toWall = location.Transformation().Inverted();
+    ShapeAnalysis_Surface analysis(surface);
+    auto uvOf = [&](const gp_Pnt& p) {
+        return analysis.ValueOfUV(p.Transformed(toWall), tolerance);
+    };
+    const gp_Pnt2d jointUV = uvOf(BRep_Tool::Pnt(joint));
+    const double u0 = jointUV.X();
+    const double v0 = jointUV.Y();
+    // into [low, low + period)
+    auto wrap = [period](double u, double low) {
+        return low + std::fmod(std::fmod(u - low, period) + period, period);
+    };
+    auto read = [&](const TopoDS_Edge& edge, IsoPiece& piece) {
+        piece.edge = TopoDS::Edge(edge.Oriented(TopAbs_FORWARD));
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(piece.edge, first, last);
+        const bool fromJoint = first.IsSame(joint);
+        if (!fromJoint && !last.IsSame(joint)) {
+            return false;
+        }
+        piece.outer = fromJoint ? last : first;
+        BRepAdaptor_Curve curve(piece.edge);
+        const double f = curve.FirstParameter();
+        const double l = curve.LastParameter();
+        // The ends and five inner points on the iso curve v = v0, within the pieces' tolerance
+        std::vector<double> inner;
+        for (int k = 0; k <= 6; ++k) {
+            const gp_Pnt p = curve.Value(f + (l - f) * k / 6.0);
+            const gp_Pnt2d uv = uvOf(p);
+            if (surface->Value(uv.X(), v0).Distance(p.Transformed(toWall)) > tolerance) {
+                return false;
+            }
+            if (k > 0 && k < 6) {
+                inner.push_back(uv.X());
+            }
+        }
+        const double mid = inner[2] - u0;
+        const double side = period > 0 ? wrap(mid, -period / 2) : mid;
+        if (std::fabs(side) <= Precision::PConfusion()) {
+            return false;
+        }
+        const bool above = side > 0;
+        auto offset = [&](double u) {
+            if (period <= 0) {
+                return u - u0;
+            }
+            return above ? wrap(u - u0, 0.0) : -wrap(u0 - u, 0.0);
+        };
+        piece.reach = offset(uvOf(BRep_Tool::Pnt(piece.outer)).X());
+        if ((piece.reach > 0) != above || std::fabs(piece.reach) <= Precision::PConfusion()) {
+            return false;
+        }
+        for (double u : inner) {
+            const double o = offset(u);
+            if ((o > 0) != above || std::fabs(o) >= std::fabs(piece.reach)) {
+                return false;
+            }
+        }
+        // FORWARD from the joint toward the outer end goes up when the outer end is above
+        piece.up = fromJoint == above;
+        return true;
+    };
+    IsoPiece pa;
+    IsoPiece pb;
+    if (!read(a, pa) || !read(b, pb) || (pa.reach > 0) == (pb.reach > 0) || pa.outer.IsSame(pb.outer)) {
+        return result;
+    }
+    IsoPiece& low = pa.reach < 0 ? pa : pb;
+    IsoPiece& high = pa.reach < 0 ? pb : pa;
+    double first = u0 + low.reach;
+    double last = u0 + high.reach;
+    if (period > 0) {
+        if (last - first >= period - Precision::PConfusion()) {
+            return result;  // a closed loop: filed, not joined
+        }
+        // inside the face's own u band
+        double umin = 0;
+        double umax = 0;
+        double vmin = 0;
+        double vmax = 0;
+        BRepTools::UVBounds(wall, umin, umax, vmin, vmax);
+        const double shift = std::round(((umin + umax) - (first + last)) / 2 / period) * period;
+        first += shift;
+        last += shift;
+    }
+    else if (first < basis->FirstParameter() - Precision::PConfusion()
+             || last > basis->LastParameter() + Precision::PConfusion()) {
+        return result;
+    }
+    // The basis curve moved by v0 along the direction, in the wall's place
+    Handle(Geom_Curve) curve = Handle(Geom_Curve)::DownCast(basis->Copy());
+    curve->Translate(gp_Vec(surface->Direction()) * v0);
+    if (!location.IsIdentity()) {
+        curve->Transform(location.Transformation());
+    }
+    // The edge's own parameters on the curve: a periodic B-spline starts again at the low end, so
+    // the edge lies inside the curve's bounds (a range across the curve's end integrates wrongly
+    // over its knot spans); the wall's line is shifted to match
+    double c0 = first;
+    double c1 = last;
+    if (auto spline = Handle(Geom_BSplineCurve)::DownCast(curve); !spline.IsNull() && spline->IsPeriodic()) {
+        spline->SetOrigin(
+            ElCLib::InPeriod(first, spline->FirstParameter(), spline->LastParameter()),
+            Precision::PConfusion()
+        );
+        c0 = spline->FirstParameter();
+        c1 = c0 + (last - first);
+    }
+    // The pieces' inner points on the joined curve
+    for (const IsoPiece* piece : {&low, &high}) {
+        BRepAdaptor_Curve along(piece->edge);
+        for (int k = 1; k <= 5; ++k) {
+            const gp_Pnt p = along.Value(
+                along.FirstParameter() + (along.LastParameter() - along.FirstParameter()) * k / 6.0
+            );
+            GeomAPI_ProjectPointOnCurve onto(p, curve, c0, c1);
+            if (onto.NbPoints() == 0 || onto.LowerDistance() > tolerance) {
+                return result;
+            }
+        }
+    }
+    // The outer vertices reused, never widened
+    if (curve->Value(c0).Distance(BRep_Tool::Pnt(low.outer)) > BRep_Tool::Tolerance(low.outer)
+        || curve->Value(c1).Distance(BRep_Tool::Pnt(high.outer)) > BRep_Tool::Tolerance(high.outer)) {
+        return result;
+    }
+    BRep_Builder builder;
+    TopoDS_Edge whole;
+    builder.MakeEdge(whole, curve, tolerance);
+    builder.Add(whole, low.outer.Oriented(TopAbs_FORWARD));
+    builder.Add(whole, high.outer.Oriented(TopAbs_REVERSED));
+    builder.Range(whole, c0, c1);
+    builder.UpdateEdge(whole, new Geom2d_Line(gp_Pnt2d(first - c0, v0), gp_Dir2d(1.0, 0.0)), wall, tolerance);
+    TopLoc_Location otherLocation;
+    Handle(Geom_Surface) otherSurface = BRep_Tool::Surface(other, otherLocation);
+    while (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(otherSurface)) {
+        otherSurface = trimmed->BasisSurface();
+    }
+    if (auto plane = Handle(Geom_Plane)::DownCast(otherSurface)) {
+        Handle(Geom_Curve) local = Handle(Geom_Curve)::DownCast(curve->Copy());
+        if (!otherLocation.IsIdentity()) {
+            local->Transform(otherLocation.Transformation().Inverted());
+        }
+        // exact: the curve lies in the plane (a projection approximates a B-spline)
+        const Handle(Geom2d_Curve) pcurve = GeomAPI::To2d(local, plane->Pln());
+        if (pcurve.IsNull()) {
+            return result;
+        }
+        builder.UpdateEdge(whole, pcurve, other, tolerance);
+    }
+    else {
+        ShapeFix_Edge fix;
+        if (!fix.FixAddPCurve(whole, other, false, tolerance)) {
+            return result;
+        }
+    }
+    builder.SameRange(whole, true);
+    builder.SameParameter(whole, false);
+    BRepLib::SameParameter(whole, tolerance);
+    if (!BRep_Tool::SameParameter(whole) || BRep_Tool::Tolerance(whole) > tolerance * (1 + 1e-9)
+        || [&] { double f = 0, l = 0; return BRep_Tool::CurveOnSurface(whole, other, f, l).IsNull(); }()) {
+        return result;
+    }
+    result.whole = whole;
+    result.low = low;
+    result.high = high;
+    result.wall = wall;
+    result.other = other;
+    return result;
+}
+
+/** The pieces of one cut curve that OCCT split at a vertex no argument has (a plane square to an
+ * extruded ellipse whose range is centred on the ellipse's parameter origin: ops#1223 E2), joined
+ * into one edge on the wall's iso curve before the boolean's result is named. A joint is a vertex
+ * of two different open edges bounding the same two different faces, made by the boolean (not an
+ * argument's vertex nor one it modified), both edges on one iso curve of a face on a surface of
+ * linear extrusion, their spans meeting at it. The join is kept only if the changed faces are
+ * valid, edges and vertices are one fewer per joint, faces and solids the same, area and volume
+ * within 1e-6; otherwise the boolean's result stands. Returns a null history when nothing is
+ * joined. */
+IsoCurveJoin joinPiecesOfOneIsoCurve(
+    const TopoDS_Shape& shape,
+    BRepBuilderAPI_MakeShape& maker,
+    const std::vector<Part::TopoShape>& inputs
+)
+{
+    IsoCurveJoin none;
+    bool anyWall = false;
+    for (TopExp_Explorer xp(shape, TopAbs_FACE); xp.More() && !anyWall; xp.Next()) {
+        TopLoc_Location location;
+        anyWall = !extrusionOf(TopoDS::Face(xp.Current()), location).IsNull();
+    }
+    if (!anyWall) {
+        return none;
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    // The arguments' vertices and what the boolean made of them, read when a candidate appears
+    TopTools_MapOfShape sourced;
+    bool sourcedRead = false;
+    auto hasSource = [&](const TopoDS_Shape& vertex) {
+        if (!sourcedRead) {
+            sourcedRead = true;
+            for (const Part::TopoShape& input : inputs) {
+                TopTools_IndexedMapOfShape vertices;
+                TopExp::MapShapes(input.getShape(), TopAbs_VERTEX, vertices);
+                for (int i = 1; i <= vertices.Extent(); ++i) {
+                    sourced.Add(vertices(i));
+                    for (const TopoDS_Shape& made : maker.Modified(vertices(i))) {
+                        sourced.Add(made);
+                    }
+                }
+            }
+        }
+        return sourced.Contains(vertex);
+    };
+    auto directChildOf = [](const TopoDS_Shape& vertex, const TopoDS_Shape& face) {
+        for (TopoDS_Iterator it(face); it.More(); it.Next()) {
+            if (it.Value().IsSame(vertex)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::vector<IsoJoint> joints;
+    TopTools_MapOfShape used;
+    for (int i = 1; i <= vertexEdges.Extent(); ++i) {
+        const TopTools_ListOfShape& edges = vertexEdges(i);
+        if (edges.Extent() != 2) {
+            continue;
+        }
+        const TopoDS_Vertex& joint = TopoDS::Vertex(vertexEdges.FindKey(i));
+        const TopoDS_Edge& a = TopoDS::Edge(edges.First());
+        const TopoDS_Edge& b = TopoDS::Edge(edges.Last());
+        if (a.IsSame(b) || used.Contains(a) || used.Contains(b) || BRep_Tool::Degenerated(a)
+            || BRep_Tool::Degenerated(b) || TopExp::FirstVertex(a).IsSame(TopExp::LastVertex(a))
+            || TopExp::FirstVertex(b).IsSame(TopExp::LastVertex(b))) {
+            continue;
+        }
+        const TopTools_ListOfShape& fa = edgeFaces.FindFromKey(a);
+        const TopTools_ListOfShape& fb = edgeFaces.FindFromKey(b);
+        if (fa.Extent() != 2 || fb.Extent() != 2 || fa.First().IsSame(fa.Last())
+            || !((fa.First().IsSame(fb.First()) && fa.Last().IsSame(fb.Last()))
+                 || (fa.First().IsSame(fb.Last()) && fa.Last().IsSame(fb.First())))) {
+            continue;
+        }
+        const TopoDS_Face& f1 = TopoDS::Face(fa.First());
+        const TopoDS_Face& f2 = TopoDS::Face(fa.Last());
+        TopLoc_Location location;
+        if ((extrusionOf(f1, location).IsNull() && extrusionOf(f2, location).IsNull())
+            || directChildOf(joint, f1) || directChildOf(joint, f2) || hasSource(joint)) {
+            continue;
+        }
+        IsoJoint made = joinOnWall(joint, a, b, f1, f2);
+        if (made.whole.IsNull()) {
+            made = joinOnWall(joint, a, b, f2, f1);
+        }
+        if (made.whole.IsNull()) {
+            continue;
+        }
+        used.Add(a);
+        used.Add(b);
+        joints.push_back(made);
+    }
+    if (joints.empty()) {
+        return none;
+    }
+    BRepTools_ReShape reshape;
+    for (const IsoJoint& joint : joints) {
+        // The pieces keep their orientation in each wire: the low piece's FORWARD runs as the
+        // joined edge's FORWARD when it runs up
+        reshape.Replace(joint.low.edge, joint.low.up ? joint.whole : TopoDS::Edge(joint.whole.Reversed()));
+        reshape.Remove(joint.high.edge);
+    }
+    const TopoDS_Shape result = reshape.Apply(shape);
+    Handle(BRepTools_History) history = reshape.History();
+    auto holds = [](const TopTools_ListOfShape& list, const TopoDS_Shape& shape) {
+        return std::any_of(list.begin(), list.end(), [&](const TopoDS_Shape& s) {
+            return s.IsSame(shape);
+        });
+    };
+    for (const IsoJoint& joint : joints) {
+        for (const TopoDS_Shape& piece : {joint.low.edge, joint.high.edge}) {
+            if (!holds(history->Modified(piece), joint.whole)) {
+                history->AddModified(piece, joint.whole);
+            }
+        }
+    }
+    // The gate: the changed faces valid, one edge and one vertex fewer per joint, the same faces
+    // and solids, the same area and volume
+    auto count = [](const TopoDS_Shape& s, TopAbs_ShapeEnum type) {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(s, type, map);
+        return map.Extent();
+    };
+    // The area adaptively: the plain Gauss rule misses a B-spline face's area by up to 4e-3 (a
+    // periodic B-spline wall), and differently over a long edge than over its two pieces. The
+    // volume can't be had to 1e-6 on the boolean's raw shape by either rule (4e-4 apart on that
+    // wall, split and joined, though the faces keep their surfaces and the joined edge lies on the
+    // pieces' curve, checked above), so it only catches a face lost or doubled (1e-3)
+    auto area = [](const TopoDS_Shape& s) {
+        GProp_GProps gprops;
+        BRepGProp::SurfaceProperties(s, gprops, 1e-9);
+        return gprops.Mass();
+    };
+    auto volume = [](const TopoDS_Shape& s) {
+        GProp_GProps gprops;
+        BRepGProp::VolumeProperties(s, gprops);
+        return std::fabs(gprops.Mass());
+    };
+    auto within = [](double x, double y, double relative) {
+        return std::fabs(x - y) <= relative * std::fabs(y) + Precision::Confusion();
+    };
+    const int n = static_cast<int>(joints.size());
+    bool valid = !result.IsNull();
+    for (const IsoJoint& joint : joints) {
+        for (const TopoDS_Shape& face : {joint.wall, joint.other}) {
+            for (const TopoDS_Shape& made : history->Modified(face)) {
+                valid = valid && BRepCheck_Analyzer(made).IsValid();
+            }
+        }
+    }
+    const bool solid = count(shape, TopAbs_SOLID) > 0;
+    if (!valid || count(result, TopAbs_FACE) != count(shape, TopAbs_FACE)
+        || count(result, TopAbs_SOLID) != count(shape, TopAbs_SOLID)
+        || count(result, TopAbs_EDGE) != count(shape, TopAbs_EDGE) - n
+        || count(result, TopAbs_VERTEX) != count(shape, TopAbs_VERTEX) - n
+        || !within(area(result), area(shape), 1e-6)
+        || (solid && !within(volume(result), volume(shape), 1e-3))) {
+        FC_LOG("The boolean's " << n << " split iso curve(s) were left as they were: the join failed its check");
+        return none;
+    }
+    IsoCurveJoin join;
+    join.shape = result;
+    join.history = history;
+    return join;
+}
+}  // namespace
+}  // namespace Part
 
 namespace
 {

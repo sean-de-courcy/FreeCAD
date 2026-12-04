@@ -43,6 +43,7 @@
 
 #include <Mod/Part/PartGlobal.h>
 
+class BRepAlgoAPI_BooleanOperation;
 class BRepAlgoAPI_Splitter;
 class BRepBuilderAPI_MakeShape;
 class BRepTools_History;
@@ -51,6 +52,18 @@ class ShapeFix_Root;
 
 namespace Part
 {
+
+/** Names a boolean's result as `makeElementShape(maker, ...)` does, after joining the pieces of one
+ * iso curve that the boolean split at a vertex of its own (FreeCAD-CH ops#1223 E2: a plane square
+ * to an extruded ellipse whose range is centred on the ellipse's parameter origin). The join is
+ * checked; when it fails its check the boolean's result is named as it is. */
+PartExport TopoShape& makeElementBooleanResult(
+    TopoShape& result,
+    BRepAlgoAPI_BooleanOperation& maker,
+    const std::vector<TopoShape>& inputs,
+    const char* op,
+    ElementMapPolicy elementMapPolicy = ElementMapPolicy::Propagate
+);
 
 /// Shape hasher that ignore orientation
 struct ShapeHasher
