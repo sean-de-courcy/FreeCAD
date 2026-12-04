@@ -262,6 +262,43 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn(os.path.join("CompatCheck", "legacy"), log)
         self.assertNotIn("no copy of the file as it was could be made", log)
 
+    def testRolledBackBodyIsNotSame(self):
+        """Features after a Body's roll-back bar aren't recomputed at the open, so their saved
+        results can't be compared: they are listed as not compared and the file isn't cached
+        "same", whatever a later release would compute for them (review pr323e-r1 R1-1). The
+        model: a Body with a box 10 x 6 x 4 and a cylinder r 1 h 2 cut at (5, 3, 2), saved with
+        its Tip on the box; the stand-in change widens the cut to r 1.5."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        # Arrange
+        doc = App.newDocument("CompatCheckRolledBack")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        hole = body.newObject("PartDesign::SubtractiveCylinder", "Hole")
+        hole.Radius, hole.Height = 1, 2
+        hole.Placement.Base = App.Vector(5, 3, 2)
+        doc.recompute()
+        self.assertAlmostEqual(body.Shape.Volume, 240 - 2 * math.pi, places=6)
+        body.Tip = box
+        doc.recompute()
+        path = os.path.join(self.dir, "CompatCheckRolledBack.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: setattr(d.getObject("Hole"), "Radius", 1.5)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertIn("Hole", report.get("notCompared", {}))
+        self.assertIn("objects not compared", log)
+        self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)), "not cached")
+
     def testCheckDocument(self):
         """checkDocument on a document opened with the check off: the snapshot equals the
         recompute for the unchanged model, and a changed tool shows."""

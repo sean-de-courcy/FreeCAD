@@ -309,7 +309,7 @@ def snapshot(doc):
                 doc.Name,
             )
             return LEGACY
-        if not _enabled() or getattr(doc, "Temporary", False):
+        if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
             return SKIP
         release = App.getForkRelease(doc)
         if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
@@ -340,6 +340,30 @@ def restored(checked, migrated):
     recomputed = set(checked) | set(migrated)
     build = App.getForkRelease()
     still = []
+    others = {}  # another document's name -> {object name: why its dependants aren't compared}
+
+    def outside(other):
+        """Why each object of `other` that a checked document may depend on leaves its
+        dependants out: a restore touch of its own (and what depends on it there), an unsaved
+        change in a document this open doesn't recompute, a partial older document."""
+        if other.Name in others:
+            return others[other.Name]
+        found = {}
+        if other.Partial and App.getForkRelease(other) < build:
+            found = {o.Name: f"'{other.Label}' was loaded partially" for o in other.Objects}
+        else:
+            touches = notComparedOf(other)
+            for objName, why in touches.items():
+                found[objName] = f"'{other.Label}': {why}"
+            if other.Name not in recomputed:
+                for objName in edited(other):
+                    found.setdefault(objName, f"depends on an unsaved change in '{other.Label}'")
+                for o in other.Objects:
+                    if "Touched" in o.State:
+                        found.setdefault(o.Name, f"depends on an unsaved change in '{other.Label}'")
+        others[other.Name] = found
+        return found
+
     for name in list(checked):
         state = _state.get(name)
         doc = App.getDocument(name) if name in App.listDocuments() else None
@@ -357,13 +381,9 @@ def restored(checked, migrated):
                     other = dep.Document
                     if other is None or other.Name == name:
                         continue
-                    if other.Partial and App.getForkRelease(other) < build:
-                        reasons[obj.Name] = f"'{other.Label}' was loaded partially"
-                        break
-                    if other.Name not in recomputed and (
-                        "Touched" in dep.State or dep.Name in edited(other)
-                    ):
-                        reasons[obj.Name] = f"depends on an unsaved change in '{other.Label}'"
+                    why = outside(other).get(dep.Name)
+                    if why:
+                        reasons[obj.Name] = why
                         break
             notCompared = dict(reasons)
             for objName, why in reasons.items():
@@ -493,7 +513,11 @@ def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
     after = _record(doc)
-    notCompared = state.get("notCompared", {})
+    notCompared = dict(state.get("notCompared", {}))
+    held = stillTouched(doc, notCompared)
+    if held:
+        notCompared.update(held)
+        state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
     old = releaseName(state["release"])
     new = buildName()
@@ -661,6 +685,23 @@ def _legacyCopy(doc, state):
 # ---------------------------------------------------------------------------------------------
 
 
+def stillTouched(doc, already=()):
+    """{object name: why} of the objects of `doc` a recompute left touched, and what depends on
+    them: features after a Body's roll-back bar, or a recompute stopped part way (review
+    pr323e-r1 R1-1). Their saved results were not recomputed, so they can't be compared, and a
+    "same" isn't cached."""
+    held = {}
+    for obj in doc.Objects:
+        if obj.Name not in already and "Touched" in obj.State:
+            held[obj.Name] = "not recomputed (after a roll-back bar, or the recompute stopped)"
+    for objName in list(held):
+        obj = doc.getObject(objName)
+        for dependant in obj.InListRecursive:
+            if dependant.Document is doc and dependant.Name not in already:
+                held.setdefault(dependant.Name, f"depends on {obj.Label} (not recomputed)")
+    return held
+
+
 def notComparedOf(doc):
     """{object name: why} of what a check of `doc` leaves out, from what its restore recorded
     alone: objects touched at the restore for a reason other than a naming migration, frozen
@@ -691,6 +732,7 @@ def checkDocument(doc):
     doc.recompute()
     _solveAssemblies(doc)
     after = _record(doc)
+    notCompared.update(stillTouched(doc, notCompared))
     return {
         "before": before,
         "after": after,

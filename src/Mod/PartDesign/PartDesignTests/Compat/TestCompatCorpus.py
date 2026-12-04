@@ -338,9 +338,9 @@ class _Step:
                 allDeltas=False,
             )
             lines += [f"{stem}: as read: {line}" for line in found]
-            differing = CompatCheck.compareRecords(
-                before, CompatCheck._record(doc), CompatCheck.notComparedOf(doc)
-            )
+            notCompared = CompatCheck.notComparedOf(doc)
+            notCompared.update(CompatCheck.stillTouched(doc, notCompared))
+            differing = CompatCheck.compareRecords(before, CompatCheck._record(doc), notCompared)
             expected = expectedCheckObjects(self.intended.get(stem))
             for name in sorted(set(differing) - expected):
                 lines += [f"{stem}: check found {name}: {line}" for line in differing[name][:5]]

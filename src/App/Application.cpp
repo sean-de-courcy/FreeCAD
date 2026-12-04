@@ -1279,12 +1279,13 @@ bool inLegacyFolder(const Document* doc)
 
 // Before `doc`'s afterRestore(): CompatCheck.snapshot(doc) records the file's results as read.
 // Only a file of an older release, or one in a legacy folder, costs a call.
-CompatAnswer compatSnapshot(Document* doc)
+CompatAnswer compatSnapshot(Document* doc, bool& asked)
 {
     if (doc->testStatus(Document::PartialDoc) || doc->FileName.getStrValue().empty()
         || (forkReleaseOf(doc) >= ForkRelease && !inLegacyFolder(doc))) {
         return CompatAnswer::Skip;
     }
+    asked = true;  // the module keeps state for this open: finish() clears it
     Base::PyGILStateLocker lock;
     PyObject* args = Py_BuildValue("(N)", doc->getPyObject());
     PyObject* result = callCompatCheck("snapshot", args);
@@ -1372,7 +1373,8 @@ bool touchStale(Document* doc)
 // depends on; documents outside C and M are not recomputed.
 static void recomputeAtOpen(const std::vector<DocumentT>& opened,
                             const std::set<std::string>& snapshotChecked,
-                            const std::set<std::string>& legacy)
+                            const std::set<std::string>& legacy,
+                            bool asked)
 {
     ParameterGrp::handle hGrp =
         App::GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
@@ -1387,11 +1389,16 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
         if (snapshotChecked.count(doc->getName()) != 0) {
             checked.push_back(doc);
         }
-        if (migrate && legacy.count(doc->getName()) == 0 && touchStale(doc)) {
+        // A newer file is left as read (beta-compatibility.md 2.3): no migration here
+        if (migrate && legacy.count(doc->getName()) == 0 && !isNewerFormat(doc)
+            && touchStale(doc)) {
             migrated.push_back(doc);
         }
     }
     if (checked.empty() && migrated.empty()) {
+        if (asked) {
+            compatFinish({}, {});  // clears what snapshot() kept (review pr323e-r1 R1-2)
+        }
         return;
     }
     const std::set<std::string> still = compatRestored(checked, migrated);
@@ -1425,6 +1432,7 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
         }
     }
     const std::set<Document*> checkedSet(checked.begin(), checked.end());
+    std::vector<Document*> migratedClean;  // migrated without a recompute error
     for (auto doc : docs) {
         if (members.count(doc) == 0) {
             continue;  // open before, or not one of ours: not recomputed here
@@ -1432,11 +1440,17 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
         const auto start = std::chrono::steady_clock::now();
         bool hasError = false;
         try {
-            doc->recompute({}, false, &hasError);
+            // Its own objects only: a touched object of another open document is the user's
+            // state, not this open's (review pr323e-r1 R1-4); the members it depends on were
+            // recomputed before it
+            doc->recompute({}, false, &hasError, Document::DepNoXLinked);
         }
         catch (Base::Exception& e) {
             e.reportException();
             hasError = true;
+        }
+        if (!hasError && checkedSet.count(doc) == 0) {
+            migratedClean.push_back(doc);
         }
         // The GUI's "Recompute now?" would only repeat it
         doc->setStatus(Document::RecomputeOnRestore, false);
@@ -1448,7 +1462,9 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
                             time.count(),
                             hasError ? " (with errors)" : "");
     }
-    compatFinish(checked, migrated);
+    if (asked || !checked.empty()) {
+        compatFinish(checked, migratedClean);
+    }
 }
 
 std::vector<Document*> Application::openDocuments(const std::vector<std::string> &filenames,
@@ -1485,6 +1501,7 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
     std::vector<DocumentT> openedDocs;
     std::set<std::string> compatChecked;  // PR E1: the documents CompatCheck checks
     std::set<std::string> compatLegacy;   // and the legacy copies, which open as saved
+    bool compatAsked = false;             // whether CompatCheck was called in this open
 
     int pass = 0;
     do {
@@ -1615,7 +1632,7 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
 
             // PR E1 (ops#323): an older release's file is recorded as read, before
             // afterRestore() runs its expressions and onDocumentRestored()
-            switch (compatSnapshot(doc)) {
+            switch (compatSnapshot(doc, compatAsked)) {
                 case CompatAnswer::Check:
                     compatChecked.insert(doc->getName());
                     break;
@@ -1668,7 +1685,7 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
     PropertyLinkBase::updateAllElementReferences();
     _isRestoring = false;
 
-    recomputeAtOpen(openedDocs, compatChecked, compatLegacy);
+    recomputeAtOpen(openedDocs, compatChecked, compatLegacy, compatAsked);
 
     signalFinishOpenDocument();
     return res;
