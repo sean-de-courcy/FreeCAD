@@ -131,6 +131,7 @@
 #include "ExpressionParser.h"
 #include "FeatureTest.h"
 #include "FeaturePython.h"
+#include "ForkRelease.h"
 #include "GeoFeature.h"
 #include "GeoFeatureGroupExtension.h"
 #include "ImagePlane.h"
@@ -1222,52 +1223,212 @@ Document *Application::getDocumentByPath(const char *path, PathMatchMode checkCa
     return nullptr;
 }
 
-// B4 (ops#417, notes/b4-edit-before-recompute.md): the naming migration recompute of the
-// documents an open restored with shapes whose element map version differs from this build's
-// (PropertyPartShape::Restore() leaves the file's version on them, so that their first rebuild
-// re-derives the references into them from geometry). Run here, before the user or a script can
-// edit, it is a plain open's migration: decision 217 refuses a place pick after any edit, so an
-// edit made before a later first recompute broke the references whose index shifted. Off with
-// BaseApp/Preferences/Document/MigrateNamingOnOpen.
-static void migrateNamingOnOpen(const std::vector<DocumentT>& opened)
+namespace
+{
+// The difference check at the open of an older release's file (ops#323 PR E1;
+// notes/beta-compatibility.md 2.6 and notes/upgrade-check-e1.md in the ops repo). Its logic is
+// Part's CompatCheck module, which the gate shares; App only calls its hooks. Without that
+// module (a build without Part) nothing is checked.
+enum class CompatAnswer
+{
+    Skip = 0,
+    Check = 1,
+    Legacy = 2,
+};
+
+// Calls CompatCheck.<function>(*args); the result, or null after reporting why (a hook that
+// fails leaves its documents unchecked, never "same")
+PyObject* callCompatCheck(const char* function, PyObject* args)
+{
+    PyObject* module = PyImport_ImportModule("CompatCheck");
+    if (!module) {
+        PyErr_Clear();
+        return nullptr;
+    }
+    PyObject* result = nullptr;
+    PyObject* callable = PyObject_GetAttrString(module, function);
+    if (callable) {
+        result = PyObject_CallObject(callable, args);
+        Py_DECREF(callable);
+    }
+    Py_DECREF(module);
+    if (!result) {
+        Base::PyException e;
+        e.reportException();
+    }
+    return result;
+}
+
+PyObject* namesOf(const std::vector<Document*>& docs)
+{
+    PyObject* list = PyList_New(0);
+    for (auto doc : docs) {
+        PyObject* name = PyUnicode_FromString(doc->getName());
+        PyList_Append(list, name);
+        Py_DECREF(name);
+    }
+    return list;
+}
+
+// Whether the file lies in a legacy copy's folder (`legacy-before-...`): the module decides
+bool inLegacyFolder(const Document* doc)
+{
+    const std::string folder = Base::FileInfo(doc->FileName.getValue()).dirPath();
+    return Base::FileInfo(folder).fileName().rfind("legacy-before-", 0) == 0;
+}
+
+// Before `doc`'s afterRestore(): CompatCheck.snapshot(doc) records the file's results as read.
+// Only a file of an older release, or one in a legacy folder, costs a call.
+CompatAnswer compatSnapshot(Document* doc)
+{
+    if (doc->testStatus(Document::PartialDoc) || doc->FileName.getStrValue().empty()
+        || (forkReleaseOf(doc) >= ForkRelease && !inLegacyFolder(doc))) {
+        return CompatAnswer::Skip;
+    }
+    Base::PyGILStateLocker lock;
+    PyObject* args = Py_BuildValue("(N)", doc->getPyObject());
+    PyObject* result = callCompatCheck("snapshot", args);
+    Py_XDECREF(args);
+    if (!result) {
+        return CompatAnswer::Skip;
+    }
+    const long answer = PyLong_Check(result) ? PyLong_AsLong(result) : 0;
+    Py_DECREF(result);
+    if (answer == static_cast<long>(CompatAnswer::Check)) {
+        return CompatAnswer::Check;
+    }
+    if (answer == static_cast<long>(CompatAnswer::Legacy)) {
+        return CompatAnswer::Legacy;
+    }
+    return CompatAnswer::Skip;
+}
+
+// CompatCheck.restored(checked, migrated): the documents still checked (the others failed)
+std::set<std::string> compatRestored(const std::vector<Document*>& checked,
+                                     const std::vector<Document*>& migrated)
+{
+    std::set<std::string> still;
+    if (checked.empty()) {
+        return still;
+    }
+    Base::PyGILStateLocker lock;
+    PyObject* args = Py_BuildValue("(NN)", namesOf(checked), namesOf(migrated));
+    PyObject* result = callCompatCheck("restored", args);
+    Py_XDECREF(args);
+    if (!result) {
+        return still;
+    }
+    if (PyList_Check(result)) {
+        for (Py_ssize_t i = 0; i < PyList_Size(result); ++i) {
+            if (const char* name = PyUnicode_AsUTF8(PyList_GetItem(result, i))) {
+                still.insert(name);
+            }
+        }
+    }
+    PyErr_Clear();
+    Py_DECREF(result);
+    return still;
+}
+
+void compatFinish(const std::vector<Document*>& checked, const std::vector<Document*>& migrated)
+{
+    Base::PyGILStateLocker lock;
+    PyObject* args = Py_BuildValue("(NN)", namesOf(checked), namesOf(migrated));
+    PyObject* result = callCompatCheck("finish", args);
+    Py_XDECREF(args);
+    Py_XDECREF(result);
+}
+
+// Whether `doc` holds shapes whose element map version differs from this build's
+// (PropertyPartShape::Restore() leaves the file's version on them for a migration); touches them
+bool touchStale(Document* doc)
+{
+    bool stale = false;
+    for (auto obj : doc->getObjects()) {
+        auto geo = freecad_cast<GeoFeature*>(obj);
+        if (!geo || !geo->getPropertyOfGeometry()) {
+            continue;
+        }
+        const std::string& version = geo->_ElementMapVersion.getStrValue();
+        if (!version.empty() && version != geo->getCorrectElementMapVersion()) {
+            geo->touch();
+            stale = true;
+        }
+    }
+    return stale;
+}
+}  // namespace
+
+// The recompute at the end of an open (notes/upgrade-check-e1.md section 1), for two reasons:
+// - B4 (ops#417, notes/b4-edit-before-recompute.md): the naming migration of the documents whose
+//   shapes carry another element map version (M). Run here, before the user or a script can edit,
+//   it is a plain open's migration: decision 217 refuses a place pick after any edit, so an edit
+//   made before a later first recompute broke the references whose index shifted. Off with
+//   BaseApp/Preferences/Document/MigrateNamingOnOpen. A legacy copy is left as saved.
+// - PR E1 (ops#323): the documents of an older release that CompatCheck checks (C) have every
+//   object but frozen ones touched and recomputed, and are then compared with their saved
+//   results. This recompute migrates their names too.
+// One pass over C and M in dependency order, so that no document is recomputed before one it
+// depends on; documents outside C and M are not recomputed.
+static void recomputeAtOpen(const std::vector<DocumentT>& opened,
+                            const std::set<std::string>& snapshotChecked,
+                            const std::set<std::string>& legacy)
 {
     ParameterGrp::handle hGrp =
         App::GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
-    if (!hGrp->GetBool("MigrateNamingOnOpen", true)) {
-        return;
-    }
-    std::vector<Document*> docs;
+    const bool migrate = hGrp->GetBool("MigrateNamingOnOpen", true);
+    std::vector<Document*> checked;
+    std::vector<Document*> migrated;
     for (const auto& entry : opened) {
         auto doc = entry.getDocument();
         if (!doc || doc->testStatus(Document::PartialDoc)) {
             continue;
         }
-        bool stale = false;
-        for (auto obj : doc->getObjects()) {
-            auto geo = freecad_cast<GeoFeature*>(obj);
-            if (!geo || !geo->getPropertyOfGeometry()) {
-                continue;
-            }
-            const std::string& version = geo->_ElementMapVersion.getStrValue();
-            if (!version.empty() && version != geo->getCorrectElementMapVersion()) {
-                geo->touch();
-                stale = true;
-            }
+        if (snapshotChecked.count(doc->getName()) != 0) {
+            checked.push_back(doc);
         }
-        if (stale) {
-            docs.push_back(doc);
+        if (migrate && legacy.count(doc->getName()) == 0 && touchStale(doc)) {
+            migrated.push_back(doc);
         }
     }
-    if (docs.empty()) {
+    if (checked.empty() && migrated.empty()) {
         return;
     }
+    const std::set<std::string> still = compatRestored(checked, migrated);
+    checked.erase(std::remove_if(checked.begin(),
+                                 checked.end(),
+                                 [&](Document* doc) { return still.count(doc->getName()) == 0; }),
+                  checked.end());
+
+    std::set<Document*> members(checked.begin(), checked.end());
+    members.insert(migrated.begin(), migrated.end());
+    std::vector<Document*> docs(members.begin(), members.end());
     try {
         docs = Document::getDependentDocuments(docs, true);
     }
     catch (Base::Exception& e) {
+        // A cycle between documents: no order, so nothing is compared (the migration still runs)
         e.reportException();
+        if (!checked.empty()) {
+            Base::Console().warning("Compatibility check: not checked: the documents link to each "
+                                    "other in a cycle\n");
+            checked.clear();
+        }
+        docs.assign(migrated.begin(), migrated.end());
+        members = std::set<Document*>(migrated.begin(), migrated.end());
     }
+    for (auto doc : checked) {
+        for (auto obj : doc->getObjects()) {
+            if (!obj->isFreezed()) {
+                obj->touch();
+            }
+        }
+    }
+    const std::set<Document*> checkedSet(checked.begin(), checked.end());
     for (auto doc : docs) {
+        if (members.count(doc) == 0) {
+            continue;  // open before, or not one of ours: not recomputed here
+        }
         const auto start = std::chrono::steady_clock::now();
         bool hasError = false;
         try {
@@ -1277,12 +1438,17 @@ static void migrateNamingOnOpen(const std::vector<DocumentT>& opened)
             e.reportException();
             hasError = true;
         }
+        // The GUI's "Recompute now?" would only repeat it
+        doc->setStatus(Document::RecomputeOnRestore, false);
         const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
-        Base::Console().log("%s naming migration recompute at open: %f s%s\n",
+        Base::Console().log("%s %s at open: %f s%s\n",
                             doc->getName(),
+                            checkedSet.count(doc) != 0 ? "compatibility check recompute"
+                                                       : "naming migration recompute",
                             time.count(),
                             hasError ? " (with errors)" : "");
     }
+    compatFinish(checked, migrated);
 }
 
 std::vector<Document*> Application::openDocuments(const std::vector<std::string> &filenames,
@@ -1317,6 +1483,8 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
     Base::TimeTracker tracker("Application::openDocuments");
 
     std::vector<DocumentT> openedDocs;
+    std::set<std::string> compatChecked;  // PR E1: the documents CompatCheck checks
+    std::set<std::string> compatLegacy;   // and the legacy copies, which open as saved
 
     int pass = 0;
     do {
@@ -1445,6 +1613,19 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
             auto &timing = timings[doc];
             std::chrono::high_resolution_clock::time_point startTime = std::chrono::high_resolution_clock::now();
 
+            // PR E1 (ops#323): an older release's file is recorded as read, before
+            // afterRestore() runs its expressions and onDocumentRestored()
+            switch (compatSnapshot(doc)) {
+                case CompatAnswer::Check:
+                    compatChecked.insert(doc->getName());
+                    break;
+                case CompatAnswer::Legacy:
+                    compatLegacy.insert(doc->getName());
+                    break;
+                case CompatAnswer::Skip:
+                    compatChecked.erase(doc->getName());
+                    break;
+            }
             // Finalize document restoring with the correct order
             if(doc->afterRestore(true)) {
                 openedDocs.emplace_back(doc);
@@ -1487,7 +1668,7 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
     PropertyLinkBase::updateAllElementReferences();
     _isRestoring = false;
 
-    migrateNamingOnOpen(openedDocs);
+    recomputeAtOpen(openedDocs, compatChecked, compatLegacy);
 
     signalFinishOpenDocument();
     return res;

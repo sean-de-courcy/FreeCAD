@@ -92,6 +92,7 @@ import zipfile
 
 import FreeCAD as App
 
+import CompatCheck
 import CompatRecord
 
 # Size budget of the committed corpus (3.1): raising it is the coordinator's call.
@@ -129,7 +130,7 @@ HALVES = {"": "win32", "-macos": "darwin"}
 # (ops#883, coordinator c813, D2): a varying-angle chamfer's approximated surfaces leave a centre
 # residue near 0 that differs by platform (gen6 ChamferVaryingAngle: 1.3e-6 mm on a 40 mm body),
 # which no relative bound can pass; 1e-5 mm is far below any modelling meaning.
-CROSS_PLATFORM_TOLERANCE = (1e-8, 1e-5)
+CROSS_PLATFORM_TOLERANCE = CompatRecord.CROSS_PLATFORM_TOLERANCE
 CROSS_PLATFORM_FROM = 5
 GENERATION_FOLDER = re.compile(r"gen(\d+)(-macos)?")
 
@@ -282,6 +283,10 @@ class _Step:
         self.compare(
             "open", docs, self.opened, stage, names, touched=stage != "rehearsal" and not self.older
         )
+        # pass 5 (PR E1): the difference check's own record of the file as read
+        checkBefore = (
+            {stem: CompatCheck._record(doc) for stem, doc in docs.items()} if roundTrip else None
+        )
         _mark(self.label + "/recompute")
         t1 = time.perf_counter()
         everything = list(App.listDocuments().values())
@@ -295,6 +300,8 @@ class _Step:
         recomputed = time.perf_counter()
         recomputeStage = "recompute" if stage == "open" else stage
         self.compare("recompute", docs, self.recomputed, recomputeStage, names)
+        if checkBefore is not None:
+            self.checkPass5(docs, checkBefore)
         self.result["seconds"] = {"open": openSeconds, "recompute": recomputed - t1}
         if roundTrip:
             _mark(self.label + "/roundtrip")
@@ -310,6 +317,36 @@ class _Step:
                 self.rollForwardPass(docs, names)
         _mark(self.label + "/end")
         _closeAll()
+
+    def checkPass5(self, docs, checkBefore):
+        """Pass 5 (3.3, PR E1): the difference check's comparison of the file as read with this
+        recompute (CompatCheck.compareRecords, at its tolerance, its objects left out) finds
+        exactly the objects whose delta entries change a value between the open and the
+        recompute pass by more than that tolerance; and its record of the file as read equals the
+        generation's at-open record."""
+        lines = []
+        for stem, doc in docs.items():
+            before = checkBefore[stem]
+            opened = CompatCheck._reduced(json.loads(json.dumps(self.opened[stem])))
+            found, _ = CompatRecord.compare(
+                opened,
+                before,
+                "open",
+                names=False,
+                touched=False,
+                deltas=CompatRecord.deltasFor(self.intended.get(stem), "open"),
+                allDeltas=False,
+            )
+            lines += [f"{stem}: as read: {line}" for line in found]
+            differing = CompatCheck.compareRecords(
+                before, CompatCheck._record(doc), CompatCheck.notComparedOf(doc)
+            )
+            expected = expectedCheckObjects(self.intended.get(stem))
+            for name in sorted(set(differing) - expected):
+                lines += [f"{stem}: check found {name}: {line}" for line in differing[name][:5]]
+            for name in sorted(expected - set(differing)):
+                lines.append(f"{stem}: check missed {name} (its delta changes it at the recompute)")
+        self.result["check"] = {"differences": lines, "drift": None}
 
     def rollForwardPass(self, docs, names):
         """Features the recompute pass can't reach (held below the reorder bar) recomputed by
@@ -351,6 +388,33 @@ class _Step:
             "drift": max(drifts, key=lambda d: d["abs"]) if drifts else None,
             "objects": held,
         }
+
+
+def expectedCheckObjects(deltas):
+    """The objects the difference check must find in a generation file (pass 5): those with a
+    field whose value at the open (the delta's open-pass entry, else the saved value) and after
+    the recompute (its recompute-pass entry, else the saved value) differ by more than the
+    check's tolerance."""
+    openDeltas = CompatRecord.deltasFor(deltas, "open") or {}
+    recomputeDeltas = CompatRecord.deltasFor(deltas, "recompute") or {}
+    rel, floor = CompatRecord.CROSS_PLATFORM_TOLERANCE
+    found = set()
+    for where in set(openDeltas) | set(recomputeDeltas):
+        o, r = openDeltas.get(where), recomputeDeltas.get(where)
+        if o is not None and r is not None:
+            a, b = o.get("new", CompatRecord.ABSENT), r.get("new", CompatRecord.ABSENT)
+        else:
+            entry = o or r
+            old = entry.get("old", CompatRecord.ABSENT)
+            new = entry.get("new", CompatRecord.ABSENT)
+            a, b = (new, old) if o is not None else (old, new)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+            if abs(a - b) <= max(floor, rel * max(abs(a), abs(b))):
+                continue
+        elif CompatRecord.sameValue(a, b):
+            continue
+        found.add(re.split(r"[.:\s\[]", where, maxsplit=1)[0])
+    return found
 
 
 def _guessKey(guess):
@@ -482,6 +546,9 @@ def childMain(outPath):
 CHILD_SCRIPT = """\
 import os, traceback
 try:
+    import FreeCAD
+    FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document").SetBool(
+        "MigrateNamingOnOpen", False)
     from PartDesignTests.Compat import TestCompatCorpus
     TestCompatCorpus.childMain(os.environ["FREECAD_COMPAT_CHILD_OUT"])
 except Exception:
@@ -559,6 +626,9 @@ def runChildren(corpus, kinds, work, offset=0):
         env["FREECAD_COMPAT_CORPUS"] = corpus
         env["FREECAD_COMPAT_WORK"] = work
         env["FREECAD_COMPAT_CHILD"] = kind
+        # passes 1-4 read the file as it was saved: no check and no naming migration at the open
+        # (3.3; CHILD_SCRIPT turns MigrateNamingOnOpen off); pass 5 runs the check's comparison
+        env["FREECAD_COMPAT_CHECK"] = "0"
         if kind == "rehearsal":
             env["FREECAD_TEST_NAMING_REVISION_OFFSET"] = str(offset + 1)
         elif offset:
@@ -968,6 +1038,11 @@ class TestCompatCorpus(unittest.TestCase):
     def testRecompute(self):
         """Pass 2: after touching every object and recomputing, every record matches."""
         self.checkPass("gate", "recompute")
+
+    def testDifferenceCheck(self):
+        """Pass 5 (PR E1): the check at an open finds, in every generation file, exactly the
+        changes its delta entries make at the recompute (TestCompatCorpus._Step.checkPass5)."""
+        self.checkPass("gate", "check")
 
     def testRoundTrip(self):
         """Pass 3: saved by this build and reopened, the file has this build's release and its
