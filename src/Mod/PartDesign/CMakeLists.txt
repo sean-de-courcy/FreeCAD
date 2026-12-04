@@ -1732,6 +1732,125 @@ set(PartDesign_CompatGen7
     PartDesignTests/Compat/gen7/VarSetDriven.oracle.json
 )
 
+# The macOS half of gen7: saved by the macOS CI build of the tag fork-2.0.0 (e2a1ddf23f, CI_macos.yml run 47270882586).
+set(PartDesign_CompatGen7Macos
+    PartDesignTests/Compat/gen7-macos/MANIFEST
+    PartDesignTests/Compat/gen7-macos/AsmEdited.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmEditedPart.oracle.json
+    PartDesignTests/Compat/gen7-macos/AsmEditedParts.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmFastened.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmFastened.oracle.json
+    PartDesignTests/Compat/gen7-macos/AsmFastenedParts.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmMotion.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmMotion.oracle.json
+    PartDesignTests/Compat/gen7-macos/AsmOnshapeFrames.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmOnshapeFrames.oracle.json
+    PartDesignTests/Compat/gen7-macos/AsmOnshapeFramesParts.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmSubAssembly.FCStd
+    PartDesignTests/Compat/gen7-macos/AsmSubAssembly.oracle.json
+    PartDesignTests/Compat/gen7-macos/Binders.FCStd
+    PartDesignTests/Compat/gen7-macos/Binders.oracle.json
+    PartDesignTests/Compat/gen7-macos/BodyFromFeature.FCStd
+    PartDesignTests/Compat/gen7-macos/BodyFromFeature.oracle.json
+    PartDesignTests/Compat/gen7-macos/ChamferVaryingAngle.FCStd
+    PartDesignTests/Compat/gen7-macos/ChamferVaryingAngle.oracle.json
+    PartDesignTests/Compat/gen7-macos/DatumPlane.FCStd
+    PartDesignTests/Compat/gen7-macos/DatumPlane.oracle.json
+    PartDesignTests/Compat/gen7-macos/DraftThickness.FCStd
+    PartDesignTests/Compat/gen7-macos/DraftThickness.oracle.json
+    PartDesignTests/Compat/gen7-macos/ExternalGeometry.FCStd
+    PartDesignTests/Compat/gen7-macos/ExternalGeometry.oracle.json
+    PartDesignTests/Compat/gen7-macos/FacePatternCentered.FCStd
+    PartDesignTests/Compat/gen7-macos/FacePatternCentered.oracle.json
+    PartDesignTests/Compat/gen7-macos/FilletChamfer.FCStd
+    PartDesignTests/Compat/gen7-macos/FilletChamfer.oracle.json
+    PartDesignTests/Compat/gen7-macos/GuessRecord.FCStd
+    PartDesignTests/Compat/gen7-macos/GuessRecord.oracle.json
+    PartDesignTests/Compat/gen7-macos/HoleFeature.FCStd
+    PartDesignTests/Compat/gen7-macos/HoleFeature.oracle.json
+    PartDesignTests/Compat/gen7-macos/HolePatternCopied.FCStd
+    PartDesignTests/Compat/gen7-macos/HolePatternCopied.oracle.json
+    PartDesignTests/Compat/gen7-macos/IndexToldGroups.FCStd
+    PartDesignTests/Compat/gen7-macos/IndexToldGroups.oracle.json
+    PartDesignTests/Compat/gen7-macos/LoftNormalToProfile.FCStd
+    PartDesignTests/Compat/gen7-macos/LoftNormalToProfile.oracle.json
+    PartDesignTests/Compat/gen7-macos/LoftPipe.FCStd
+    PartDesignTests/Compat/gen7-macos/LoftPipe.oracle.json
+    PartDesignTests/Compat/gen7-macos/MergeAccepted.FCStd
+    PartDesignTests/Compat/gen7-macos/MergeAccepted.oracle.json
+    PartDesignTests/Compat/gen7-macos/MirroredMultiTransform.FCStd
+    PartDesignTests/Compat/gen7-macos/MirroredMultiTransform.oracle.json
+    PartDesignTests/Compat/gen7-macos/MitreAtLobeCorners.FCStd
+    PartDesignTests/Compat/gen7-macos/MitreAtLobeCorners.oracle.json
+    PartDesignTests/Compat/gen7-macos/MitreRunOnHexagon.FCStd
+    PartDesignTests/Compat/gen7-macos/MitreRunOnHexagon.oracle.json
+    PartDesignTests/Compat/gen7-macos/MitreRunOnOctagonSphere.FCStd
+    PartDesignTests/Compat/gen7-macos/MitreRunOnOctagonSphere.oracle.json
+    PartDesignTests/Compat/gen7-macos/PadPocket.FCStd
+    PartDesignTests/Compat/gen7-macos/PadPocket.oracle.json
+    PartDesignTests/Compat/gen7-macos/PartBooleans.FCStd
+    PartDesignTests/Compat/gen7-macos/PartBooleans.oracle.json
+    PartDesignTests/Compat/gen7-macos/PartFilletChamfer.FCStd
+    PartDesignTests/Compat/gen7-macos/PartFilletChamfer.oracle.json
+    PartDesignTests/Compat/gen7-macos/PartLoftSweep.FCStd
+    PartDesignTests/Compat/gen7-macos/PartLoftSweep.oracle.json
+    PartDesignTests/Compat/gen7-macos/PartPrimitives.FCStd
+    PartDesignTests/Compat/gen7-macos/PartPrimitives.oracle.json
+    PartDesignTests/Compat/gen7-macos/PartProfiles.FCStd
+    PartDesignTests/Compat/gen7-macos/PartProfiles.oracle.json
+    PartDesignTests/Compat/gen7-macos/Patterns.FCStd
+    PartDesignTests/Compat/gen7-macos/Patterns.oracle.json
+    PartDesignTests/Compat/gen7-macos/PipeCorners.FCStd
+    PartDesignTests/Compat/gen7-macos/PipeCorners.oracle.json
+    PartDesignTests/Compat/gen7-macos/ReorderBar.FCStd
+    PartDesignTests/Compat/gen7-macos/ReorderBar.oracle.json
+    PartDesignTests/Compat/gen7-macos/RevolutionGroove.FCStd
+    PartDesignTests/Compat/gen7-macos/RevolutionGroove.oracle.json
+    PartDesignTests/Compat/gen7-macos/RevolveFreeFormProfile.FCStd
+    PartDesignTests/Compat/gen7-macos/RevolveFreeFormProfile.oracle.json
+    PartDesignTests/Compat/gen7-macos/RoundOnSpline.FCStd
+    PartDesignTests/Compat/gen7-macos/RoundOnSpline.oracle.json
+    PartDesignTests/Compat/gen7-macos/RoundUnderLeaningWall.FCStd
+    PartDesignTests/Compat/gen7-macos/RoundUnderLeaningWall.oracle.json
+    PartDesignTests/Compat/gen7-macos/ScriptCompound.FCStd
+    PartDesignTests/Compat/gen7-macos/ScriptCompound.oracle.json
+    PartDesignTests/Compat/gen7-macos/SiblingCuts.FCStd
+    PartDesignTests/Compat/gen7-macos/SiblingCuts.oracle.json
+    PartDesignTests/Compat/gen7-macos/SidedVariants.FCStd
+    PartDesignTests/Compat/gen7-macos/SidedVariants.oracle.json
+    PartDesignTests/Compat/gen7-macos/SketchCarbonCopy.FCStd
+    PartDesignTests/Compat/gen7-macos/SketchCarbonCopy.oracle.json
+    PartDesignTests/Compat/gen7-macos/SketchConstraints.FCStd
+    PartDesignTests/Compat/gen7-macos/SketchConstraints.oracle.json
+    PartDesignTests/Compat/gen7-macos/SketchCurves.FCStd
+    PartDesignTests/Compat/gen7-macos/SketchCurves.oracle.json
+    PartDesignTests/Compat/gen7-macos/SketchPatterns.FCStd
+    PartDesignTests/Compat/gen7-macos/SketchPatterns.oracle.json
+    PartDesignTests/Compat/gen7-macos/SketchUnderConstrained.FCStd
+    PartDesignTests/Compat/gen7-macos/SketchUnderConstrained.oracle.json
+    PartDesignTests/Compat/gen7-macos/SplitHalves.FCStd
+    PartDesignTests/Compat/gen7-macos/SplitHalves.oracle.json
+    PartDesignTests/Compat/gen7-macos/StudioNewPart.FCStd
+    PartDesignTests/Compat/gen7-macos/StudioNewPart.oracle.json
+    PartDesignTests/Compat/gen7-macos/SubShapeBinder.FCStd
+    PartDesignTests/Compat/gen7-macos/SubShapeBinder.oracle.json
+    PartDesignTests/Compat/gen7-macos/SurfaceTubeSplit.FCStd
+    PartDesignTests/Compat/gen7-macos/SurfaceTubeSplit.oracle.json
+    PartDesignTests/Compat/gen7-macos/TwoDocuments.FCStd
+    PartDesignTests/Compat/gen7-macos/TwoDocuments.oracle.json
+    PartDesignTests/Compat/gen7-macos/TwoDocumentsPart.FCStd
+    PartDesignTests/Compat/gen7-macos/UpToCylinderBeside.FCStd
+    PartDesignTests/Compat/gen7-macos/UpToCylinderBeside.oracle.json
+    PartDesignTests/Compat/gen7-macos/UpToFace.FCStd
+    PartDesignTests/Compat/gen7-macos/UpToFace.oracle.json
+    PartDesignTests/Compat/gen7-macos/UpToTwins.FCStd
+    PartDesignTests/Compat/gen7-macos/UpToTwins.oracle.json
+    PartDesignTests/Compat/gen7-macos/VarSetCopyDriven.FCStd
+    PartDesignTests/Compat/gen7-macos/VarSetCopyDriven.oracle.json
+    PartDesignTests/Compat/gen7-macos/VarSetDriven.FCStd
+    PartDesignTests/Compat/gen7-macos/VarSetDriven.oracle.json
+)
+
 set(PartDesign_GearScripts
     fcgear/__init__.py
     fcgear/fcgear.py
@@ -1780,6 +1899,7 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CompatGen6}
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
+    ${PartDesign_CompatGen7Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -1809,6 +1929,7 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CompatGen6}
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
+    ${PartDesign_CompatGen7Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -1965,6 +2086,13 @@ INSTALL(
         ${PartDesign_CompatGen7}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat/gen7
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen7Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen7-macos
        )
 
 INSTALL(
