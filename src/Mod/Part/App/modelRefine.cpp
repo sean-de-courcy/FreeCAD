@@ -550,6 +550,7 @@ GeomAbs_SurfaceType FaceTypedPlane::getType() const
 namespace
 {
 double faceArea(const TopoDS_Shape& shape);
+double readoutFaceArea(const TopoDS_Shape& shape);
 bool coversGroup(
     const FaceVectorType& faces,
     const TopoDS_Face& face,
@@ -563,6 +564,13 @@ thread_local bool lastPlaneBuiltDirectly = false;
 // Refine counters for the tests (Part.refineCounters())
 std::atomic<unsigned long> directPlaneFacesCount {0};
 std::atomic<unsigned long> sewnFacesCount {0};
+std::atomic<unsigned long> cylinderRefusedCount {0};
+std::atomic<unsigned long> cylinderKeptByGapsCount {0};
+// The cylinder faces this thread's refines built and the check refused, leaving their groups split
+// (ops#1323): BRepBuilderAPI_RefineModel::refusedCylinders() reads its change over one Build()
+thread_local unsigned long cylinderNotKeptHere = 0;
+// ModelRefine::refuseCylindersForTests()
+thread_local bool refuseCylindersHere = false;
 
 // Groups of at most this many wires get the shape check on their direct face; above it the
 // check, whose cost grows with the square of the wires (93-119 s at 5600 wires), is skipped
@@ -910,6 +918,17 @@ const TopoDS_Face fixFace(const TopoDS_Face& f)
     return faceFixer.Face();
 }
 
+// Whether a piece of a wire turns against the cylinder's axis: its moment about the axis is
+// opposite to it. A null moment (a piece that moves only radially) is not against it.
+// gp_Vec::IsOpposite() threw gp_VectorWithNullMagnitude on a null moment, and the throw failed the
+// refine of the whole shape (ops#1323: a short B-spline edge along the axis at the circle's extreme
+// point projects to steps towards the axis; from FF1010 Case #35 on, every coplanar face of the body
+// stayed split). Otherwise the test is IsOpposite()'s, as before.
+static bool againstAxis(const gp_Vec& moment, const gp_Vec& axis)
+{
+    return moment.Magnitude() > gp::Resolution() && moment.IsOpposite(axis, Precision::Confusion());
+}
+
 // Detect whether a wire encircles the cylinder axis or not. This is done by calculating the
 // wire length, oriented with respect to the cylinder axis
 bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSurface) & cylinder)
@@ -950,7 +969,7 @@ bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSur
             // Check orientation in relation to cylinder axis
             GeomAPI_ProjectPointOnSurf proj(segFirst, plane);
             gp_Vec bv = gp_Vec(proj.Point(1).X(), proj.Point(1).Y(), proj.Point(1).Z());
-            if ((bv - cv).Crossed(segTangent).IsOpposite(av, Precision::Confusion())) {
+            if (againstAxis((bv - cv).Crossed(segTangent), av)) {
                 length = -length;
             }
         }
@@ -986,8 +1005,13 @@ bool wireEncirclesAxis(const TopoDS_Wire& wire, const Handle(Geom_CylindricalSur
                     double dist = dv.Magnitude();
 
                     if (dist > 0) {
-                        // Check orientation of this piece in relation to cylinder axis
-                        if ((bv - cv).Crossed(dv).IsOpposite(av, Precision::Confusion())) {
+                        // Check orientation of this piece in relation to cylinder axis. A piece
+                        // that moves only radially turns nothing (ops#1323)
+                        const gp_Vec moment = (bv - cv).Crossed(dv);
+                        if (moment.Magnitude() <= gp::Resolution()) {
+                            dist = 0.0;
+                        }
+                        else if (againstAxis(moment, av)) {
                             dist = -dist;
                         }
 
@@ -1179,6 +1203,125 @@ static TopoDS_Wire joinedAtVertex(const TopoDS_Wire& one, const TopoDS_Wire& two
     return wire;
 }
 
+// How far a face's area read inside its curves on the surface can miss, from gaps where its curves
+// meet (ops#1323). At each vertex of each wire, in order, the curve ending there and the next one
+// starting there may stand apart by up to twice the vertex's tolerance. OCCT integrates u from the
+// face's least u across the domain and v along the curves, so a gap |dv| at u misses the strip
+// r (u - umin) |dv|, and a gap in u misses nothing (FF1010 Case #38: a gap of 7.22e-4 in v at
+// u = pi, umin 0, and the merged face read pi r times it, 0.0261 mm2, short). A gap past twice the
+// tolerance counts nothing; a wire the explorer walks only in part, or an edge with no curve on the
+// face, makes the face count nothing. The explorer is given no face, so it writes nothing into it.
+static double curveGapSlack(const TopoDS_Face& face, double radius)
+{
+    const TopoDS_Face forward = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+    double umin = 0.0, umax = 0.0, vmin = 0.0, vmax = 0.0;
+    BRepTools::UVBounds(forward, umin, umax, vmin, vmax);
+    double slack = 0.0;
+    for (TopExp_Explorer xw(forward, TopAbs_WIRE); xw.More(); xw.Next()) {
+        const TopoDS_Wire& wire = TopoDS::Wire(xw.Current());
+        std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>> ends;
+        std::vector<TopoDS_Vertex> starts;
+        for (BRepTools_WireExplorer xp(wire); xp.More(); xp.Next()) {
+            const TopoDS_Edge& edge = xp.Current();
+            double first = 0.0, last = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, forward, first, last);
+            if (curve.IsNull()) {
+                return 0.0;
+            }
+            gp_Pnt2d from = curve->Value(first);
+            gp_Pnt2d to = curve->Value(last);
+            if (edge.Orientation() == TopAbs_REVERSED) {
+                std::swap(from, to);
+            }
+            ends.emplace_back(from, to);
+            starts.push_back(xp.CurrentVertex());
+        }
+        // the explorer, with no face, can stop short of a wire's last edges: every edge or none
+        int count = 0;
+        for (TopExp_Explorer xe(wire, TopAbs_EDGE); xe.More(); xe.Next()) {
+            ++count;
+        }
+        if (ends.size() != static_cast<std::size_t>(count)) {
+            return 0.0;
+        }
+        for (std::size_t index = 0; index < ends.size(); ++index) {
+            const std::size_t next = (index + 1) % ends.size();
+            const gp_Pnt2d& end = ends[index].second;
+            const gp_Pnt2d& start = ends[next].first;
+            const double dv = std::fabs(start.Y() - end.Y());
+            const double gap = std::hypot(radius * (start.X() - end.X()), dv);
+            if (gap <= Precision::Confusion()
+                || gap > 2.0 * BRep_Tool::Tolerance(starts[next]) + Precision::Confusion()) {
+                continue;
+            }
+            slack += radius * (std::max(start.X(), end.X()) - umin) * dv;
+        }
+    }
+    return slack;
+}
+
+// A cylinder face built for a group outside the joined branch (which checks its own face): kept
+// when valid, with no tolerance of the group's grown past growthAllowed(), and covering the group's
+// area; else null, the group's tolerances put back. These branches returned their face unchecked.
+// Once the wire test stopped throwing (ops#1323), groups that used to fail the whole refine reach
+// them, and one (a full band over a partial one, sliver edges at the seam) came out 45 mm2 short of
+// its 998 mm2 group (FF1010 Case #35). The area: coversGroup() with the adaptive readout, or a
+// difference within the gaps of the curves at the vertices (curveGapSlack(), of the face and of its
+// pieces; capped at 1e-4 of the area, coversGroup()'s cap). FF1010 Case #38's three rotated
+// pattern copies carry a vertex of tolerance 7.27e-4 from the boolean (their pieces have the same):
+// the merged face's curves stand 7.22e-4 apart there in v, and its area reads 0.0261 mm2 short
+// (pi r times the gap), where a fine mesh of each merged face and of its pieces agree. A throw
+// while checking refuses.
+static TopoDS_Face keptCylinderFace(
+    const FaceVectorType& faces,
+    const Tolerances& before,
+    const TopoDS_Face& face,
+    double radius
+)
+{
+    bool kept = false;
+    try {
+        kept = !refuseCylindersHere && !face.IsNull() && !before.grew()
+            && BRepCheck_Analyzer(face).IsValid();
+        if (kept && !coversGroup(faces, face, readoutFaceArea)) {
+            double area = 0.0;
+            double slack = curveGapSlack(face, radius);
+            for (const auto& f : faces) {
+                area += readoutFaceArea(f);
+                slack += curveGapSlack(f, radius);
+            }
+            kept = std::fabs(readoutFaceArea(face) - area)
+                <= 1e-7 * area + Precision::Confusion() + std::min(slack, 1e-4 * area);
+            if (kept) {
+                ++cylinderKeptByGapsCount;
+            }
+        }
+    }
+    catch (Standard_Failure&) {
+        kept = false;
+    }
+    if (!kept) {
+        if (!face.IsNull()) {
+            ++cylinderRefusedCount;
+            ++cylinderNotKeptHere;
+        }
+        before.putBack();
+        return {};
+    }
+    return face;
+}
+
+static TopoDS_Compound groupCompound(const FaceVectorType& faces)
+{
+    TopoDS_Compound group;
+    BRep_Builder builder;
+    builder.MakeCompound(group);
+    for (const auto& f : faces) {
+        builder.Add(group, f);
+    }
+    return group;
+}
+
 TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
 {
     static TopoDS_Face dummy;
@@ -1228,6 +1371,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     if (encirclingWires.empty()) {
+        const Tolerances before(groupCompound(faces));
         // We can use the result of the bounding box sort. First wire is the outer wire
         wireIt = allWires.begin();
         BRepBuilderAPI_MakeFace faceMaker(surface, *wireIt);
@@ -1243,7 +1387,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             }
         }
 
-        return withinOnePeriod(fixFace(faceMaker.Face()));
+        return keptCylinderFace(
+            faces,
+            before,
+            withinOnePeriod(fixFace(faceMaker.Face())),
+            surface->Radius()
+        );
     }
     else {
         if (encirclingWires.size() != 2) {
@@ -1282,6 +1431,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
             return face;
         }
 
+        const Tolerances before(groupCompound(faces));
         if (innerWires.empty()) {
             // We have just two outer boundaries
             BRepBuilderAPI_MakeFace faceMaker(surface, encirclingWires.front());
@@ -1293,7 +1443,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return withinOnePeriod(fixFace(faceMaker.Face()));
+            return keptCylinderFace(
+                faces,
+                before,
+                withinOnePeriod(fixFace(faceMaker.Face())),
+                surface->Radius()
+            );
         }
         else {
             // Add the inner wires first, because otherwise those that cut the seam edge will fail
@@ -1321,7 +1476,12 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
                 return dummy;
             }
 
-            return withinOnePeriod(fixFace(faceMaker.Face()));
+            return keptCylinderFace(
+                faces,
+                before,
+                withinOnePeriod(fixFace(faceMaker.Face())),
+                surface->Radius()
+            );
         }
     }
 }
@@ -3807,6 +3967,19 @@ void ModelRefine::refineCounters(unsigned long& directPlaneFaces, unsigned long&
     sewnFaces = sewnFacesCount.load();
 }
 
+void ModelRefine::cylinderCheckCounters(unsigned long& refused, unsigned long& keptByGaps)
+{
+    refused = cylinderRefusedCount.load();
+    keptByGaps = cylinderKeptByGapsCount.load();
+}
+
+bool ModelRefine::refuseCylindersForTests(bool on)
+{
+    const bool was = refuseCylindersHere;
+    refuseCylindersHere = on;
+    return was;
+}
+
 void FaceUniter::fixOrientation(const TopoDS_Shell& shell)
 {
     // a shell whose sense process() set from the input's volume keeps it: the orientation flags
@@ -3863,6 +4036,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
     if (myShape.IsNull()) {
         throw Standard_Failure("Cannot remove splitter from empty shape");
     }
+    const unsigned long notKeptBefore = cylinderNotKeptHere;
 
     if (myShape.ShapeType() == TopAbs_SOLID) {
         const TopoDS_Solid& solid = TopoDS::Solid(myShape);
@@ -3958,6 +4132,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
         myShape = comp;
     }
 
+    myRefusedCylinders = cylinderNotKeptHere != notKeptBefore;
     Done();
 }
 

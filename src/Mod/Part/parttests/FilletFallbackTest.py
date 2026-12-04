@@ -6603,14 +6603,24 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     R, H, c = 10.0, 3.0, 8.0
     unit = 1.0
+    # The cylinder's seam turned to x = -R, away from the segment: one top arc
+    seamTurn, pieces = 180, 1
+    # The wall split this far below the arc (two stacked pieces, no refine), or not at all
+    wallSplit = None
 
     def body(self):
         R, H, c = self.R, self.H, self.c
         keep = Part.makeBox(4 * R, 4 * R, 4 * H, V(c, -2 * R, -H))
-        # The cylinder's seam turned to x = -R, away from the segment: one top arc
-        cylinder = Part.makeCylinder(R, H)
-        cylinder.rotate(V(0, 0, 0), V(0, 0, 1), 180)
-        body = cylinder.common(keep).removeSplitter()
+        if self.wallSplit is None:
+            cylinder = Part.makeCylinder(R, H)
+            cylinder.rotate(V(0, 0, 0), V(0, 0, 1), self.seamTurn)
+            body = cylinder.common(keep).removeSplitter()
+        else:
+            low = Part.makeCylinder(R, H - self.wallSplit)
+            high = Part.makeCylinder(R, self.wallSplit, V(0, 0, H - self.wallSplit))
+            for piece in (low, high):
+                piece.rotate(V(0, 0, 0), V(0, 0, 1), self.seamTurn)
+            body = low.common(keep).fuse(high.common(keep))
         arcs = [
             e
             for e in body.Edges
@@ -6618,8 +6628,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
             and abs(e.Curve.Radius - R) < 1e-9
             and all(abs(v.Point.z - H) < 1e-9 for v in e.Vertexes)
         ]
-        self.assertEqual(len(arcs), 1)
-        return body, arcs[0]
+        self.assertEqual(len(arcs), self.pieces)
+        return body, arcs
 
     def ring(self, kind, d):
         """The section at the rim in the half-plane y = 0, x > 0, revolved a whole turn"""
@@ -6636,14 +6646,18 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
 
     def check(self, kind, d):
         d *= self.unit
-        body, arc = self.body()
-        result = body.makeChamfer(d, [arc]) if kind == "chamfer" else body.makeFillet(d, [arc])
+        body, arcs = self.body()
+        result = body.makeChamfer(d, arcs) if kind == "chamfer" else body.makeFillet(d, arcs)
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
         expected = body.cut(self.ring(kind, d))
         cube = self.unit**3
         self.assertLess(result.cut(expected).Volume, 1e-6 * cube)
         self.assertLess(expected.cut(result).Volume, 1e-6 * cube)
+        if self.wallSplit is not None:
+            # No sliver (the revolved ring's own seam splits the expected solid's faces, so its
+            # face count is no reference)
+            self.assertGreater(min(f.Area for f in result.Faces), 1e-2 * self.unit**2)
         tops = [
             f
             for f in result.Faces
@@ -6660,7 +6674,8 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
                 result, tops = self.check("chamfer", d)
                 self.assertEqual(tops, [])
                 # top face out, cone in: bottom, wall, chord, cone
-                self.assertEqual(len(result.Faces), 4)
+                if self.wallSplit is None:
+                    self.assertEqual(len(result.Faces), 4)
                 cones = [f for f in result.Faces if f.Surface.TypeId == "Part::GeomCone"]
                 self.assertEqual(len(cones), 1)
                 self.assertAlmostEqual(
@@ -6672,13 +6687,15 @@ class ArcEndConsumedSegmentTest(unittest.TestCase):
                     for f in result.Faces
                     if f.Surface.TypeId == "Part::GeomPlane" and abs(f.normalAt(0, 0).x + 1) < 1e-9
                 ]
-                self.assertEqual(len(chord), 1)
-                self.assertTrue(any(e.Curve.TypeId != "Part::GeomLine" for e in chord[0].Edges))
+                # (two pieces where the wall is split)
+                self.assertEqual(len(chord), 1 if self.wallSplit is None else 2)
+                self.assertTrue(any(e.Curve.TypeId != "Part::GeomLine" for f in chord for e in f.Edges))
 
     def testRoundWiderThanTheSagittaConsumesTheTop(self):
         result, tops = self.check("fillet", 2.5)
         self.assertEqual(tops, [])
-        self.assertEqual(len(result.Faces), 4)
+        if self.wallSplit is None:
+            self.assertEqual(len(result.Faces), 4)
 
     def testChamferNarrowerThanTheSagittaKeepsTheTop(self):
         result, tops = self.check("chamfer", 1.5)
@@ -6690,6 +6707,139 @@ class ArcEndConsumedSegmentAt300Test(ArcEndConsumedSegmentTest):
 
     R, H, c = 300.0, 90.0, 240.0
     unit = 30.0
+
+
+class ArcEndConsumedSplitSegmentTest(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest with the cylinder's seam at x = R, inside the segment: the top arc
+    is two arcs of one circle meeting tangentially at the seam's vertex, both picked, a chain whose
+    free ends are on the chord plane (ringChains). The same result: the chain's one ring consumes
+    the top face (ops#898, FGF-FF1010 Case #48, ops#1246's segment split by the seam)"""
+
+    seamTurn, pieces = 0, 2
+
+
+class ArcEndConsumedSplitSegmentAt300Test(ArcEndConsumedSplitSegmentTest):
+    """ArcEndConsumedSplitSegmentTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    unit = 30.0
+
+
+class ArcEndConsumedSplitWallTest(ArcEndConsumedSegmentTest):
+    """ArcEndConsumedSegmentTest with the boss's wall split 2 below the arc (two stacked pieces, as
+    two pads without refine give): the chamfer's leg on the wall, 2.1 to 2.9, runs past the split
+    onto the lower piece of the same cylinder and chord plane, a split Onshape's bodies never have.
+    The same result as the unsplit boss (ops#898, FGF-FF1010 Case #48: a 5.5 chamfer over a 5 mm
+    strip); the 1.5 control stays on the upper piece"""
+
+    H = 3.0
+    wallSplit = 2.0
+
+
+class ArcEndConsumedSplitWallSeamTest(ArcEndConsumedSplitWallTest):
+    """ArcEndConsumedSplitWallTest with the top arc split by the seam too, both picked (#48's form)"""
+
+    seamTurn, pieces = 0, 2
+
+
+class ArcEndConsumedSplitWallAt300Test(ArcEndConsumedSplitWallSeamTest):
+    """ArcEndConsumedSplitWallSeamTest at 30 times the size"""
+
+    R, H, c = 300.0, 90.0, 240.0
+    wallSplit = 60.0
+    unit = 30.0
+
+
+class SplitWallDressUpTest(unittest.TestCase):
+    """A block 10 x 10 x 8 of two stacked boxes (z 0..6 and 6..8, no refine): each side wall is two
+    coplanar faces split at z 6. The top edge at y = 0 chamfered or rounded at 2.5: the leg on the
+    wall runs past the split (z 5.5) onto the lower piece of the same plane, which is no wall
+    (ops#898). The result is the block less the prism of the dress-up's section along the edge, as
+    for the unsplit block; at 1.5 the leg stays on the upper piece"""
+
+    def body(self):
+        body = Part.makeBox(10, 10, 6).fuse(Part.makeBox(10, 10, 2, V(0, 0, 6)))
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(edges), 1)
+        return body, edges
+
+    def section(self, kind, d):
+        corner = Part.Face(Part.makePolygon([V(0, 0, 8), V(0, d, 8), V(0, 0, 8 - d), V(0, 0, 8)]))
+        if kind == "fillet":
+            square = Part.makePolygon([V(0, 0, 8), V(0, d, 8), V(0, d, 8 - d), V(0, 0, 8 - d), V(0, 0, 8)])
+            ball = Part.Face(Part.Wire(Part.makeCircle(d, V(0, d, 8 - d), V(1, 0, 0))))
+            corner = Part.Face(square).cut(ball)
+        return corner.extrude(V(10, 0, 0))
+
+    def check(self, kind, d):
+        body, edges = self.body()
+        result = body.makeChamfer(d, edges) if kind == "chamfer" else body.makeFillet(d, edges)
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        expected = body.cut(self.section(kind, d))
+        self.assertLess(result.cut(expected).Volume, 1e-6)
+        self.assertLess(expected.cut(result).Volume, 1e-6)
+        self.assertAlmostEqual(result.Volume, expected.Volume, delta=1e-6)
+        # No sliver: the faces of the block less the prism, built by a plain cut
+        self.assertEqual(len(result.Faces), len(expected.Faces))
+
+    def testChamferPastTheSplit(self):
+        # 2.0: the leg ends on the split edge
+        for d in (1.5, 2.0, 2.5, 4.0):
+            with self.subTest(size=d):
+                self.check("chamfer", d)
+
+    def testRoundPastTheSplit(self):
+        for d in (1.5, 2.0, 2.5, 4.0):
+            with self.subTest(size=d):
+                self.check("fillet", d)
+
+    def testChamferPastTwoSplits(self):
+        """Three stacked boxes (z 0..4, 4..6, 6..8): a chamfer 4.5 runs past both splits"""
+        body = (
+            Part.makeBox(10, 10, 4)
+            .fuse(Part.makeBox(10, 10, 2, V(0, 0, 4)))
+            .fuse(Part.makeBox(10, 10, 2, V(0, 0, 6)))
+        )
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        # 4.0: the leg ends on the lower split
+        for d in (4.0, 4.5):
+            with self.subTest(size=d):
+                result = body.makeChamfer(d, edges)
+                self.assertTrue(result.isValid())
+                expected = body.cut(self.section("chamfer", d))
+                self.assertLess(result.cut(expected).Volume, 1e-6)
+                self.assertLess(expected.cut(result).Volume, 1e-6)
+                self.assertEqual(len(result.Faces), len(expected.Faces))
+
+    def testLedgeBeyondTheSplitRefuses(self):
+        """A ledge in front of the lower piece (top at z 4): the leg of a chamfer 4.5 runs past the
+        split and into the ledge, which on the unsplit block trims it (Onshape's wall). The walls
+        beyond the piece past the split are not read: a loud refusal, never a plain cut"""
+        body, edges = self.body()
+        body = body.fuse(Part.makeBox(10, 5, 4, V(0, -5, 0)))
+        edges = [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(edges), 1)
+        with self.assertRaisesRegex(Part.OCCError, "exact construction refused"):
+            body.makeChamfer(4.5, edges)
 
 
 class ArcEndRingTest(unittest.TestCase):
@@ -12649,6 +12799,215 @@ class NotchMouthMeetTest(unittest.TestCase):
         self.assertEqual(len(floor), 1)
 
 
+class NotchMouthsInOneSelectionTest(unittest.TestCase):
+    """ops#1233 (RB245-246): several of NotchMouthMeetTest's V-notch mouths filleted in one selection.
+    Block x, y -20..20, z -10..10; n notches on the face y -20 centred at x = c, each the triangle
+    (c+1.113, -20) (c, -16.247) (c-1.113, -20) cut from z 2 up through the top, q 1 on its two slanted
+    floor lines; R 2 on every mouth's five-edge chain on y -20, all in one selection. Variant P: a slab
+    x -20..20, y -24..-10, z 10..16 over the mouths, so each flank line ends under its plane underside.
+
+    Expected, geometrically: mouths apart give the one-mouth fillets together: one valid solid, +3/+6/+3
+    per mouth, the removed volume the sum of the one-mouth removals, and no difference from the mouths
+    filleted one at a time. Two mouths 4.5 apart ("meet") overlap on the front face between their inner
+    flank lines; the result is the base less both mouths' removals (Onshape builds it, in one feature and
+    one mouth at a time alike: +6/+11/+5, removed 16.285559 against FreeCAD's 1.9e-5 relative larger
+    fillet surfaces). The inner flank cylinders meet in the line x = 0 and F stays one face."""
+
+    R = 2.0
+
+    def base(self, centres, slab=False, ceiling=()):
+        top = 16.0 if ceiling else 10.0
+        box = Part.makeBox(40, 40, top + 10.0, V(-20, -20, -10))
+        if slab:
+            pts = [V(-20, -20, 10), V(-20, -24, 10), V(-20, -24, 16), V(-20, -10, 16), V(-20, -10, 10), V(-20, -20, 10)]
+            box = box.fuse(Part.Face(Part.makePolygon(pts)).extrude(V(40, 0, 0))).removeSplitter()
+        for c in tuple(centres) + tuple(ceiling):
+            pts = [V(c + 1.113, -20.0, 2.0), V(c, -16.247, 2.0), V(c - 1.113, -20.0, 2.0)]
+            d0 = pts[0] - pts[1]
+            d0.normalize()
+            d1 = pts[-1] - pts[-2]
+            d1.normalize()
+            poly = [pts[0] + d0 * (5.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (5.0 / abs(d1.y))]
+            height = 8.0 if c in ceiling else 15.0 + top
+            notch = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, height))
+            box = box.cut(notch).removeSplitter()
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+        ]
+        self.assertEqual(len(floor), 2 * (len(centres) + len(ceiling)))
+        return box.makeFillet(1.0, floor)
+
+    def mouth(self, shape, c, top=10.0):
+        chain = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-7
+            and abs(e.BoundBox.YMax + 20) < 1e-7
+            and 2 - 1e-6 < e.BoundBox.ZMin < top - 1e-6
+            and e.BoundBox.ZMax < top + 1e-7
+            and not (e.BoundBox.ZMin > 2 + 1e-6 and e.BoundBox.ZMax - e.BoundBox.ZMin < 1e-7)
+            and abs(e.BoundBox.Center.x - c) < 1.5
+        ]
+        self.assertEqual(len(chain), 5, c)
+        return chain
+
+    @staticmethod
+    def counts(a, b):
+        return (len(a.Faces) - len(b.Faces), len(a.Edges) - len(b.Edges), len(a.Vertexes) - len(b.Vertexes))
+
+    def inTurn(self, base, centres):
+        shape = base
+        for c in centres:
+            shape = shape.makeFillet(self.R, self.mouth(shape, c))
+        return shape
+
+    def testMouthsApartBuildAsOneAtATime(self):
+        # Each fillet here takes several seconds (OCCT's attempt and the routes before this one): F two and
+        # P two only; three mouths are in the designed case (scripts/repro_1233_multi_mouth.py, ops repo)
+        for slab, centres in ((False, (-8.0, 8.0)), (True, (-8.0, 8.0))):
+            label = (slab, centres)
+            base = self.base(centres, slab)
+            n = len(centres)
+            result = base.makeFillet(self.R, [e for c in centres for e in self.mouth(base, c)])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Solids), 1, label)
+            self.assertEqual(self.counts(result, base), (3 * n, 6 * n, 3 * n), label)
+            # Apart, the mouths in turn remove each one's own volume: the sum of the one-mouth removals
+            turn = self.inTurn(base, centres)
+            self.assertEqual(self.counts(turn, base), (3 * n, 6 * n, 3 * n), label)
+            self.assertAlmostEqual(base.Volume - result.Volume, base.Volume - turn.Volume, delta=1e-5, msg=label)
+            self.assertLess(result.cut(turn).Volume + turn.cut(result).Volume, 1e-6, label)
+
+    def testMeetingMouthsBuildAsOnshape(self):
+        base = self.base((-2.25, 2.25))
+        result = base.makeFillet(self.R, self.mouth(base, -2.25) + self.mouth(base, 2.25))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertEqual(self.counts(result, base), (6, 11, 5))
+        self.assertAlmostEqual(base.Volume - result.Volume, 16.285559, delta=2.5e-5 * 16.285559)
+        # The inner flank cylinders meet in the line x = 0 (Onshape: x -1.561..0 and 0..1.561)
+        inner = [
+            f
+            for f in result.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder" and f.BoundBox.ZMax > 9.0 and abs(f.BoundBox.Center.x) < 1.0
+        ]
+        self.assertEqual(len(inner), 2)
+        shared = [e for e in inner[0].Edges if any(e.isSame(x) for x in inner[1].Edges)]
+        self.assertEqual(len(shared), 1)
+        self.assertAlmostEqual(shared[0].BoundBox.XMin, 0.0, delta=1e-6)
+        self.assertAlmostEqual(shared[0].BoundBox.XMax, 0.0, delta=1e-6)
+        # One mouth at a time: the second mouth meets the first's rounds (+3/+5/+2, as Onshape's second
+        # mouth), and the result is the one-selection result (both orders give it; one is run here)
+        for order in ((2.25, -2.25),):
+            first = base.makeFillet(self.R, self.mouth(base, order[0]))
+            second = first.makeFillet(self.R, self.mouth(first, order[1]))
+            self.assertTrue(second.isValid(), order)
+            self.assertEqual(self.counts(second, first), (3, 5, 2), order)
+            self.assertLess(result.cut(second).Volume + second.cut(result).Volume, 1e-6, order)
+
+    def testOneMouthRefusedRefusesTheSelectionByItsCause(self):
+        # A free mouth at x -8 and one at x 8 whose notch stops at z 10 inside the block (a flat ceiling,
+        # no Onshape row, refused alone): the selection is refused as a whole, never the free mouth
+        # alone, and the message names the refused mouth's own cause, not the strip between its floor
+        # rounds (narrowStrip's "would overflow a strip")
+        base = self.base((-8.0,), ceiling=(8.0,))
+        chain = self.mouth(base, -8.0, top=16.0) + self.mouth(base, 8.0, top=10.0 + 1e-6)
+        with self.assertRaises(Part.OCCError) as caught:
+            base.makeFillet(self.R, chain)
+        message = str(caught.exception)
+        self.assertIn("of 2 notch mouths in one selection, the one at (8, -20, 2): ", message)
+        self.assertNotIn("overflow", message)
+
+    @staticmethod
+    def notch(box, points, outward, height):
+        # a V notch: the triangle (a point on the block's face, the apex, a point on the face) carried 5 past the face
+        d0 = points[0] - points[1]
+        d0.normalize()
+        d1 = points[-1] - points[-2]
+        d1.normalize()
+        poly = [points[0] + d0 * (5.0 / abs(d0.dot(outward)))] + points
+        poly += [points[-1] + d1 * (5.0 / abs(d1.dot(outward)))]
+        prism = Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, height))
+        return box.cut(prism).removeSplitter()
+
+    @staticmethod
+    def floorRounds(box, levels):
+        floor = []
+        for e in box.Edges:
+            bb = e.BoundBox
+            if e.Curve.TypeId != "Part::GeomLine":
+                continue
+            if not any(abs(bb.ZMin - z) < 1e-9 and abs(bb.ZMax - z) < 1e-9 for z in levels):
+                continue
+            mid = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            if abs(mid.x) < 20 - 1e-6 and abs(mid.y) < 20 - 1e-6:
+                floor.append(e)
+        return box.makeFillet(1.0, floor)
+
+    def testRoundOverflowingOntoAnotherMouthsFaceRefused(self):
+        # Mouth A on y -20 with its right flank line at x 19.2: its flank round touches F 1.493 past the
+        # flank line (the wall's 106.5 degree corner), at x 20.69, past the block's edge, so it would cut
+        # the face x 20 (refused alone: a face beyond its chain's). Mouth B on that face x 20, far from A,
+        # must not make that face A's own: the selection is refused, naming A (review of ops#1233, P1)
+        c = 19.2 - 1.113
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        box = self.notch(box, [V(c + 1.113, -20, 2), V(c, -16.247, 2), V(c - 1.113, -20, 2)], V(0, -1, 0), 15.0)
+        box = self.notch(box, [V(20, 1.113, 2), V(16.247, 0, 2), V(20, -1.113, 2)], V(1, 0, 0), 15.0)
+        base = self.floorRounds(box, (2.0,))
+        a = self.mouth(base, c)
+        b = [
+            e
+            for e in base.Edges
+            if abs(e.BoundBox.XMin - 20) < 1e-7
+            and abs(e.BoundBox.XMax - 20) < 1e-7
+            and 2 - 1e-6 < e.BoundBox.ZMin < 10 - 1e-6
+            and e.BoundBox.ZMax < 10 + 1e-7
+            and abs(e.BoundBox.Center.y) < 1.5
+        ]
+        self.assertEqual(len(b), 5)
+        with self.assertRaises(Part.OCCError) as caught:
+            base.makeFillet(self.R, a + b)
+        message = str(caught.exception)
+        self.assertIn("of 2 notch mouths in one selection, the one at (18.087, -20, 2): ", message)
+        self.assertIn("a notch mouth's round reaches a face beyond its chain's", message)
+
+    def testMouthsOnOneFlankAxisBuildAsOneAtATime(self):
+        # A notch from the top (floor z 2) and one from the bottom (floor z -2) at x -8: their flank rounds
+        # share axis lines, and each round goes to its own mouth by where it lies along its flank line
+        # (review of ops#1233, P2)
+        box = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        box = self.notch(box, [V(-6.887, -20, 2), V(-8, -16.247, 2), V(-9.113, -20, 2)], V(0, -1, 0), 15.0)
+        box = self.notch(box, [V(-6.887, -20, -2), V(-8, -16.247, -2), V(-9.113, -20, -2)], V(0, -1, 0), -15.0)
+        base = self.floorRounds(box, (2.0, -2.0))
+
+        def down(shape):
+            chain = [
+                e
+                for e in shape.Edges
+                if abs(e.BoundBox.YMin + 20) < 1e-7
+                and abs(e.BoundBox.YMax + 20) < 1e-7
+                and -10 + 1e-6 < e.BoundBox.ZMax < -2 + 1e-6
+                and e.BoundBox.ZMin > -10 - 1e-7
+                and abs(e.BoundBox.Center.x + 8) < 1.5
+            ]
+            self.assertEqual(len(chain), 5)
+            return chain
+
+        result = base.makeFillet(self.R, self.mouth(base, -8.0) + down(base))
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertEqual(self.counts(result, base), (6, 12, 6))
+        first = base.makeFillet(self.R, self.mouth(base, -8.0))
+        turn = first.makeFillet(self.R, down(first))
+        self.assertLess(result.cut(turn).Volume + turn.cut(result).Volume, 1e-6)
+
+
 class NotchMouthUnderFaceTest(unittest.TestCase):
     """ops#898 E (RB199-RB201): NotchMouthMeetTest's V notch with a slab over its mouth, the notch cut on
     up through the slab (z 2..17), so that each flank line (x +-1.113, y -20, z 2..10) ends under the
@@ -12761,6 +13120,13 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         result = base.makeFillet(self.R, self.mouth(base))
         self.assertTrue(result.isValid(), kind)
         self.assertEqual(len(result.Faces) - len(base.Faces), 3, kind)
+        # ops#1234: the old corner vertex goes for every E, the cylinder's (its two arcs of one ellipse) too
+        self.assertEqual(len(result.Edges) - len(base.Edges), 6, kind)
+        self.assertEqual(len(result.Vertexes) - len(base.Vertexes), 3, kind)
+        if kind != "S":
+            # Part's BOP check too: the joined edge's tolerance covers its pcurves (review T1). S's corner
+            # edges, concatenated B-splines, fail it before ops#1234 as after (debt)
+            result.check(True)
         self.assertEqual(len(self.undersideFaces(result)), len(self.undersideFaces(base)), kind)
         ends = self.endVertices(result)
         self.assertEqual(len(ends), 2, kind)
@@ -12801,6 +13167,27 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
             self.assertTrue(result.isValid(), label)
             self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
             self.assertAlmostEqual(shape.Volume - result.Volume, control, delta=1e-5, msg=label)
+
+    def testCylinderTurnedAndPlaced(self):
+        # ops#1234: the cylinder row in a general orientation, turned and as a placed copy (edges with a
+        # location): the old corner's two ellipse arcs still join, +3 faces, +6 edges, +3 vertices, and
+        # the volume the unturned cylinder row removes
+        base = self.base(self.slab("C"))
+        index = [i for i, e in enumerate(base.Edges) if any(e.isSame(c) for c in self.mouth(base))]
+        removed = base.Volume - base.makeFillet(self.R, self.mouth(base)).Volume
+        turn = FreeCAD.Placement(V(3, -2, 5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        geometry = base.copy()
+        geometry.transformShape(turn.toMatrix(), True)
+        placed = base.copy()
+        placed.Placement = turn
+        for label, shape in (("geometry", geometry), ("placed", placed)):
+            result = shape.makeFillet(self.R, [shape.Edges[i] for i in index])
+            self.assertTrue(result.isValid(), label)
+            self.assertEqual(len(result.Faces) - len(shape.Faces), 3, label)
+            self.assertEqual(len(result.Edges) - len(shape.Edges), 6, label)
+            self.assertEqual(len(result.Vertexes) - len(shape.Vertexes), 3, label)
+            result.check(True)
+            self.assertAlmostEqual(shape.Volume - result.Volume, removed, delta=1e-5, msg=label)
 
     def testTwoMouthsUnderOneFaceInSequence(self):
         # sk898e guard 4: two notches at x -5 and 5 under one B-spline underside; the piece of E
@@ -12885,3 +13272,102 @@ class NotchMouthUnderFaceTest(unittest.TestCase):
         self.refuses(fallingBase, self.mouth(fallingBase), "E falling away from F")
         short = self.base(self.slab("P", x0=-2.0, x1=2.0))
         self.refuses(short, self.mouth(short), "E's edge shorter than the footprint")
+
+
+class LipRoundAtItsWallsHeightTest(unittest.TestCase):
+    """ops#1215: a round of radius 1 along a slab's lower outline (a line, a corner arc of radius 1,
+    the scoop's arc of radius 8, a corner arc of radius 1, a line), the slab as thick as the radius,
+    over a pocket whose strip under the slab is 0.98 wide, narrower than the radius. The round takes
+    the whole wall: its far side lands on the wall's far edges, over the corner arcs a sphere whose
+    centre lies on the arc's axis in the slab's top face, along the scoop a torus.
+
+    Where the slab is thinner than the radius by less than Parasolid's linear resolution (1e-5 mm),
+    Onshape is at the limit and builds the same round; the trimmed tools' cuts left a wall of the
+    outline in the result, so the construction refused. A last pass redoes such a cut once with a
+    fuzzy value of that resolution, every check run again on its result."""
+
+    R = 1.0
+    SCOOP = 8.0
+    STRIP = 0.98
+    C = V(3, 3, 0)
+
+    def turned(self, tool):
+        tool.rotate(V(self.C.x, self.C.y, 0), V(0, 0, 1), 225)
+        return tool
+
+    def model(self, thick):
+        """The block with its scooped corner, the slab thick high; its corner arcs (r 1) are the
+        base's. The pocket is about the block's corner, the strip 0.98 wide on the diagonal"""
+        R, C = self.R, self.C
+        slab = Part.makeBox(30, 30, thick).cut(self.turned(Part.makeCylinder(self.SCOOP, thick, V(C.x, C.y, 0))))
+        corners = [
+            e
+            for e in slab.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.Length - thick) < 1e-9
+            and abs(e.Vertexes[0].Point.x - e.Vertexes[1].Point.x) < 1e-9
+            and abs(e.Vertexes[0].Point.y - e.Vertexes[1].Point.y) < 1e-9
+            and abs(V(e.Vertexes[0].Point.x - C.x, e.Vertexes[0].Point.y - C.y, 0).Length - self.SCOOP) < 1e-6
+        ]
+        self.assertEqual(len(corners), 2)
+        slab = slab.makeFillet(R, corners)
+        pocket = Part.makeCylinder(self.SCOOP + self.STRIP + math.hypot(C.x, C.y), 10, V(0, 0, -10))
+        pocket.rotate(V(0, 0, 0), V(0, 0, 1), 225)
+        base = slab.fuse(Part.makeBox(30, 30, 10, V(0, 0, -10)).cut(pocket)).removeSplitter()
+        chain = []
+        for e in base.Edges:
+            if any(abs(v.Point.z) > 1e-7 for v in e.Vertexes):
+                continue
+            mid = e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+            if e.Curve.TypeId == "Part::GeomCircle":
+                if abs(e.Curve.Radius - R) < 1e-6 or abs(e.Curve.Radius - self.SCOOP) < 1e-6:
+                    chain.append(e)
+            elif e.Curve.TypeId == "Part::GeomLine" and e.Length < 2 and (abs(mid.x) < 1e-7 or abs(mid.y) < 1e-7):
+                chain.append(e)
+        self.assertEqual(len(chain), 5)
+        return base, chain
+
+    def walls_left(self, shape, thick):
+        """Vertical cylinders of the slab's outline still between z 0 and its top (expected none)"""
+        return [
+            f
+            for f in shape.Faces
+            if f.Surface.TypeId == "Part::GeomCylinder"
+            and abs(abs(f.Surface.Axis.z) - 1) < 1e-9
+            and f.BoundBox.ZMin > -1e-4
+            and f.BoundBox.ZMax < thick + 1e-4
+        ]
+
+    def round(self, thick):
+        base, chain = self.model(thick)
+        shape = base.makeFillet(self.R, chain)
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(self.walls_left(shape, thick), [])
+        kinds = sorted(f.Surface.TypeId for f in shape.Faces if f.Surface.TypeId in ("Part::GeomSphere", "Part::GeomToroid"))
+        self.assertEqual(kinds, ["Part::GeomSphere", "Part::GeomSphere", "Part::GeomToroid"])
+        return base, shape
+
+    def testAtTheWallsHeight(self):
+        base, shape = self.round(self.R)
+        self.assertEqual(len(shape.Faces), 14)
+
+    def testThinnerByLessThanTheResolution(self):
+        exactBase, exact = self.round(self.R)
+        removed = exactBase.Volume - exact.Volume
+        # (At 3e-7 the construction refuses by the merged-face check before any contact face is
+        # left, at 1e-6 by its walls before any Boolean: not this case, filed under ops#1215)
+        for d in (1e-7, 6e-7):
+            with self.subTest(d=d):
+                base, shape = self.round(self.R - d)
+                self.assertEqual(len(shape.Faces), len(exact.Faces))
+                # What the round removes moves with the wall's height by about d times the
+                # section's width along the chain (about 20 mm): within 1e-4 of the exact
+                self.assertAlmostEqual(base.Volume - shape.Volume, removed, delta=1e-4)
+
+    def testThinnerPastTheResolutionIsNotBuilt(self):
+        # 2e-5 thinner than the radius, past Parasolid's resolution: no round of radius 1 fits the
+        # wall, and nothing is merged to make one
+        base, chain = self.model(self.R - 2e-5)
+        with self.assertRaises(Part.OCCError):
+            base.makeFillet(self.R, chain)

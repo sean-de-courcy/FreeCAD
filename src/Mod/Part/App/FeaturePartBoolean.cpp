@@ -42,6 +42,7 @@
 #include "FeaturePartBoolean.h"
 #include "KernelBudget.h"
 #include "TopoShapeOpCode.h"
+#include "TopoShapeMapper.h"
 #include "modelRefine.h"
 
 
@@ -224,7 +225,8 @@ App::DocumentObjectExecReturn* Boolean::execute()
         throwIfInvalidIfCheckModel(resShape);
 
         TopoShape res = makeTopoShape(0, false);
-        res.makeElementShape(*mkBool, shapes, opCode());
+        // The pieces of one iso curve the boolean split, joined before the naming (ops#1223 E2)
+        makeElementBooleanResult(res, *mkBool, shapes, opCode());
         if (this->Refine.getValue()) {
             res = res.makeElementRefine();
         }

@@ -132,7 +132,8 @@ TopoShape Revolution::makeShape(const TopoShape& base, const TopoShape& revolve)
         -1.0,
         Part::ElementMapPolicy::Propagate,
         booleanInputCheck(),
-        &booleanInputsValid
+        &booleanInputsValid,
+        Part::BooleanSliverMerge::Feature
     );
 }
 

@@ -617,7 +617,8 @@ names it.
 | `fix/i1216-pieces` | fix | ops#1216 | PR 623 | `fix/i1216-freeform` `f36ae09150` | (fork PR 640, train 4) | when a chamfer's rim in pieces changes |
 | `fix/i1246-chamfer-arc-runpast` | fix | ops#1246 | - | `integration` `bc1da649b0` | (fork PR 640, train 4) | when the fillet fallback stops consuming a face for a minor arc dressed wider than its sagitta |
 | `ci/train-1204` | infra | ops#1217 | - | `integration` `9ba7d771b7` | `276033af12` (fork PR 640), 2026-12-02 | never (a train's merge branch; the topics' own rows say when each goes) |
-| `infra/i1235-ci-pacing` | infra | ops#1235 | - | `integration` `94fadb3b99` | (fork PR 607) | never (fork CI) |
+| `infra/i1235-ci-pacing` | infra | ops#1235 | - | `integration` `94fadb3b99` | `029d0124ae` (fork PR 607), 2026-12-02 | never (fork CI) |
+| `infra/merge-fork-2.0.0` | infra | ops#1338 | - | `integration` `029d0124ae` | (fork PR 659) | never (release merge of fork-2.0.0, tag e2a1ddf23f) |
 
 ## Fork-only commits in carried topics
 

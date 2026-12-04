@@ -14,6 +14,7 @@
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
 #include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_BezierCurve.hxx>
 #include <Geom2d_Line.hxx>
@@ -24,7 +25,9 @@
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <Geom_OffsetCurve.hxx>
+#include <Geom_CylindricalSurface.hxx>
 #include <Geom_OffsetSurface.hxx>
+#include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
 #include <Geom_SurfaceOfLinearExtrusion.hxx>
 #include <Geom_SurfaceOfRevolution.hxx>
@@ -41,6 +44,7 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp.hxx>
 #include <gp_Mat.hxx>
 #include <gp_Pnt.hxx>
@@ -487,6 +491,18 @@ TopoDS_Shape offCentreReference(const TopoDS_Shape& shape)
     return withVertexMeanAt(shape, best, mean, count);
 }
 
+bool exactFacesVolume(const TopoDS_Shape& shape, double tolerance, double& volume);
+
+// Props holding a volume alone
+class MassOnly: public GProp_GProps
+{
+public:
+    explicit MassOnly(double mass)
+    {
+        dim = mass;
+    }
+};
+
 // The adaptive volume properties into props, with the centre of mass and inertia when everything
 // is set; false, with props unchanged, when the integration failed
 bool adaptiveVolume(
@@ -497,6 +513,12 @@ bool adaptiveVolume(
     bool offCentre = false
 )
 {
+    // The volume alone: the faces on planes, cylinders and extrusions exactly (exactFacesVolume)
+    double exact = 0.0;
+    if (!everything && exactFacesVolume(shape, tolerance, exact)) {
+        props = MassOnly(exact);
+        return true;
+    }
     GProp_GProps adaptive = props;
     const bool onlyClosed = false;
     // One integration per knot span. Without, the volume a cut removed from a 500- or 1000-span
@@ -639,7 +661,10 @@ private:
 // point, the integral of g |S_u x d| over the face's domain is, by Green's theorem in (u, v), the
 // integral of -G |S_u x d| du along its boundary, G the integral of g along v from v0. With s = v -
 // v0 and b the point at v0 on the same ruling: G = s for the area, s b + s^2 / 2 d for the first
-// moments, s b b^T + s^2 / 2 (b d^T + d b^T) + s^3 / 3 d d^T for the second
+// moments, s b b^T + s^2 / 2 (b d^T + d b^T) + s^3 / 3 d d^T for the second.
+// With volume set, the face's volume term about the reference point R alone, in moments[0]: the
+// integral of (S - R).(S_u x S_v) / 3 over the domain, whose integrand doesn't depend on v on such
+// a surface (S_v is d and S_u a function of u), so G = s (S - R).(S_u x S_v) / 3
 struct Integrand
 {
     Handle(Geom_Surface) surface;
@@ -647,6 +672,8 @@ struct Integrand
     gp_XYZ direction;
     double v0 = 0.0;
     Handle(Geom2d_Curve) pcurve;
+    bool volume = false;
+    gp_XYZ reference;
 
     Moments operator()(double t) const
     {
@@ -664,6 +691,14 @@ struct Integrand
         point.Transform(transformation);
         alongU.Transform(transformation);
         const double s = uv.Y() - v0;
+        if (volume) {
+            alongV.Transform(transformation);
+            const gp_XYZ normal = alongU.XYZ().Crossed(alongV.XYZ());
+            moments[0] = -(point.XYZ() - reference).Dot(normal) * s * tangent.X() / 3.0;
+            // The face's area, a check of its boundary: not positive when the loops don't bound it
+            moments[1] = -normal.Modulus() * s * tangent.X();
+            return moments;
+        }
         const gp_XYZ& d = direction;
         const gp_XYZ b = point.XYZ() - s * d;
         const double w = -alongU.XYZ().Crossed(d).Modulus() * tangent.X();
@@ -715,14 +750,18 @@ constexpr double agreement = 1e-11;
 constexpr double faceAgreement = 1e-14;
 // Integrand evaluations per face before the boundary integral gives up for OCCT's adaptive area
 constexpr long evaluationBudget = 2000000;
+// The volume terms' budget per face (exactFacesVolume): a face past it goes to OCCT's adaptive
+// integration, so a hard face costs little before it does
+constexpr long volumeEvaluationBudget = 200000;
 
 // Gauss-Legendre on intervals over which the integrand is smooth: first on each interval, which
 // gives the face's magnitude, then on the halves of each, halving further where they disagree
 class BoundaryIntegral
 {
 public:
-    explicit BoundaryIntegral(const Integrand& integrand)
+    explicit BoundaryIntegral(const Integrand& integrand, long budget = evaluationBudget)
         : f(integrand)
+        , budget(budget)
     {}
 
     // The first estimate over [a, b], its terms' magnitudes added to the face's
@@ -739,7 +778,7 @@ public:
 
     bool withinBudget() const
     {
-        return evaluations <= evaluationBudget;
+        return evaluations <= budget;
     }
 
 private:
@@ -784,6 +823,7 @@ private:
     }
 
     const Integrand& f;
+    long budget;
     Moments faceSize {};
     long evaluations = 0;
 };
@@ -844,28 +884,16 @@ std::vector<double> pieces(const Handle(Geom2d_Curve) & pcurve, double a, double
     return result;
 }
 
-// The moments of a face on an extrusion or on an offset surface of one, exact for any basis curve
-// up to the integration's tolerance; false when the face has an edge without a pcurve, or its
-// boundary integral isn't positive or takes too long
-bool extrusionMoments(const TopoDS_Face& face, Moments& moments)
+// The integrand's boundary integral over the face's domain (Integrand), its surface, transformation
+// and direction set; false when the face has an edge without a pcurve or the integral takes too
+// long. basisBreaks are the u where the surface's S_u may jump
+bool boundaryIntegral(
+    const TopoDS_Face& face,
+    Integrand& integrand,
+    const Breaks& basisBreaks,
+    Moments& moments
+)
 {
-    TopLoc_Location location;
-    const auto surface = BRep_Tool::Surface(face, location);
-    if (!surface) {
-        return false;
-    }
-    auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(unwrapped(surface));
-    if (!extrusion) {
-        return false;
-    }
-    Integrand integrand;
-    integrand.surface = surface;
-    integrand.transformation = location.Transformation();
-    gp_Vec direction(extrusion->Direction());
-    direction.Transform(integrand.transformation);
-    integrand.direction = direction.XYZ();
-    const Breaks basisBreaks(extrusion->BasisCurve());
-
     // Along the edges of the face taken forward, their pcurves bound its domain anticlockwise
     struct Boundary
     {
@@ -889,14 +917,18 @@ bool extrusionMoments(const TopoDS_Face& face, Moments& moments)
         if (!boundary.pcurve) {
             return false;
         }
-        if (boundaries.empty()) {
+        if (boundaries.empty() && !integrand.volume) {
             integrand.v0 = boundary.pcurve->Value(a).Y();
         }
         boundary.sense = edge.Orientation() == TopAbs_REVERSED ? -1.0 : 1.0;
         boundary.ts = pieces(boundary.pcurve, a, b, basisBreaks);
         boundaries.push_back(std::move(boundary));
     }
-    BoundaryIntegral integral(integrand);
+    if (boundaries.empty()) {
+        return false;
+    }
+    const long budget = integrand.volume ? volumeEvaluationBudget : evaluationBudget;
+    BoundaryIntegral integral(integrand, budget);
     for (auto& boundary : boundaries) {
         integrand.pcurve = boundary.pcurve;
         for (std::size_t i = 0; i + 1 < boundary.ts.size(); ++i) {
@@ -917,10 +949,232 @@ bool extrusionMoments(const TopoDS_Face& face, Moments& moments)
             return false;
         }
     }
-    if (!(total[0] > 0.0)) {
+    moments = total;
+    return true;
+}
+
+// The moments of a face on an extrusion or on an offset surface of one, exact for any basis curve
+// up to the integration's tolerance; false when the face has an edge without a pcurve, or its
+// boundary integral isn't positive or takes too long
+bool extrusionMoments(const TopoDS_Face& face, Moments& moments)
+{
+    TopLoc_Location location;
+    const auto surface = BRep_Tool::Surface(face, location);
+    if (!surface) {
+        return false;
+    }
+    auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(unwrapped(surface));
+    if (!extrusion) {
+        return false;
+    }
+    Integrand integrand;
+    integrand.surface = surface;
+    integrand.transformation = location.Transformation();
+    gp_Vec direction(extrusion->Direction());
+    direction.Transform(integrand.transformation);
+    integrand.direction = direction.XYZ();
+    Moments total {};
+    const Breaks basisBreaks(extrusion->BasisCurve());
+    if (!boundaryIntegral(face, integrand, basisBreaks, total) || !(total[0] > 0.0)) {
         return false;
     }
     moments = total;
+    return true;
+}
+
+// The gaps in (u, v) between consecutive pcurves along each wire of the face taken forward, from
+// one pcurve's end to the next one's start: the boundary integral of the volume weighs a gap by
+// v - v0, so a gap of 1e-6 in u along a fillet's B-spline edge read its face's term 2e-4 off. False
+// when a wire can't be followed edge to edge or a gap is past limit
+bool loopGaps(
+    const TopoDS_Face& face,
+    double limit,
+    std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>>& gaps
+)
+{
+    const TopoDS_Face forward = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
+    for (TopExp_Explorer wires(forward, TopAbs_WIRE); wires.More(); wires.Next()) {
+        const TopoDS_Wire& wire = TopoDS::Wire(wires.Current());
+        int edges = 0;
+        for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+            ++edges;
+        }
+        int followed = 0;
+        bool first = true;
+        gp_Pnt2d start;
+        gp_Pnt2d previous;
+        for (BRepTools_WireExplorer it(wire, forward); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = it.Current();
+            if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) {
+                return false;
+            }
+            double a = 0.0;
+            double b = 0.0;
+            const auto pcurve = BRep_Tool::CurveOnSurface(edge, forward, a, b);
+            if (!pcurve) {
+                return false;
+            }
+            const bool reversed = edge.Orientation() == TopAbs_REVERSED;
+            const gp_Pnt2d from = pcurve->Value(reversed ? b : a);
+            const gp_Pnt2d to = pcurve->Value(reversed ? a : b);
+            if (first) {
+                start = from;
+                first = false;
+            }
+            else {
+                gaps.emplace_back(previous, from);
+            }
+            previous = to;
+            ++followed;
+        }
+        if (followed != edges) {
+            return false;
+        }
+        if (!first) {
+            gaps.emplace_back(previous, start);
+        }
+    }
+    for (const auto& gap : gaps) {
+        if (gap.first.Distance(gap.second) > limit) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A face's volume term about the reference point, (S - R).n / 3 integrated over the face, n its
+// outward normal, by its boundary integral (Integrand), when the face lies on a plane, a cylinder
+// or an extrusion (or an offset surface of one, through trimmed wrappers): there S_v is constant
+// and S_u a function of u alone. False on other faces, on an edge without a pcurve, or past the
+// integral's budget
+bool volumeTerm(const TopoDS_Face& face, const gp_XYZ& reference, double& term)
+{
+    TopLoc_Location location;
+    const auto surface = BRep_Tool::Surface(face, location);
+    if (!surface) {
+        return false;
+    }
+    const auto inner = unwrapped(surface);
+    Breaks basisBreaks(std::vector<double> {}, 0.0);
+    if (auto extrusion = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(inner)) {
+        basisBreaks = Breaks(extrusion->BasisCurve());
+    }
+    else if (!inner->IsKind(STANDARD_TYPE(Geom_Plane))
+             && !inner->IsKind(STANDARD_TYPE(Geom_CylindricalSurface))) {
+        return false;
+    }
+    double u0 = 0.0;
+    double u1 = 0.0;
+    double v0 = 0.0;
+    double v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    if (Precision::IsInfinite(u0) || Precision::IsInfinite(u1) || Precision::IsInfinite(v0)
+        || Precision::IsInfinite(v1)) {
+        return false;
+    }
+    // The pcurves' small gaps closed by straight segments, v0 mid-face to keep their weight small
+    std::vector<std::pair<gp_Pnt2d, gp_Pnt2d>> gaps;
+    const double limit = 1e-4 * std::hypot(u1 - u0, v1 - v0);
+    if (!loopGaps(face, limit, gaps)) {
+        return false;
+    }
+    Integrand integrand;
+    integrand.surface = surface;
+    integrand.transformation = location.Transformation();
+    integrand.volume = true;
+    integrand.reference = reference;
+    integrand.v0 = (v0 + v1) / 2;
+    Moments total {};
+    if (!boundaryIntegral(face, integrand, basisBreaks, total)) {
+        return false;
+    }
+    for (const auto& [from, to] : gaps) {
+        // Midpoint rule on a gap's segment: its error is second order in the gap's length
+        const gp_Pnt2d middle((from.XY() + to.XY()) / 2);
+        gp_Pnt point;
+        gp_Vec alongU;
+        gp_Vec alongV;
+        surface->D1(middle.X(), middle.Y(), point, alongU, alongV);
+        point.Transform(integrand.transformation);
+        alongU.Transform(integrand.transformation);
+        alongV.Transform(integrand.transformation);
+        const gp_XYZ normal = alongU.XYZ().Crossed(alongV.XYZ());
+        const double weight = -(middle.Y() - integrand.v0) * (to.X() - from.X());
+        total[0] += weight * (point.XYZ() - reference).Dot(normal) / 3.0;
+        total[1] += weight * normal.Modulus();
+    }
+    if (!std::isfinite(total[0]) || !(total[1] > 0.0)) {
+        return false;
+    }
+    // A reversed face's outward normal is -(S_u x S_v)
+    term = face.Orientation() == TopAbs_REVERSED ? -total[0] : total[0];
+    return true;
+}
+
+// The volume of the shape: the faces on planes, cylinders and extrusions by their boundary
+// integrals (volumeTerm), the others by OCCT's adaptive integration, all about the reference point
+// adaptiveVolume would use. OCCT's adaptive integration doesn't converge on a cylinder bounded by
+// B-spline intersection edges, and returns anyway: a thin tube cut by a cylinder at 40 deg read
+// 2e-5 of its volume off, the cutter's patch 1e-4 of its own term off with an error estimate of
+// 5e-3 against the tolerance 1e-6 (ops#1265). False, volume unchanged, when no face is of those
+// kinds or OCCT's integration fails
+bool exactFacesVolume(const TopoDS_Shape& shape, double tolerance, double& volume)
+{
+    int count = 0;
+    const gp_XYZ reference = vertexMean(withClearReference(shape), count);
+    if (count == 0) {
+        return false;
+    }
+    BRep_Builder builder;
+    TopoDS_Compound others;
+    builder.MakeCompound(others);
+    double sum = 0.0;
+    bool anyExact = false;
+    bool anyOther = false;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        double term = 0.0;
+        bool done = false;
+        try {
+            // An internal or external face is left to OCCT, as OCCT treats it
+            done = (face.Orientation() == TopAbs_FORWARD || face.Orientation() == TopAbs_REVERSED)
+                && volumeTerm(face, reference, term);
+        }
+        catch (const Standard_Failure&) {
+            // OCCT's adaptive integration for this face
+        }
+        if (done) {
+            sum += term;
+            anyExact = true;
+        }
+        else {
+            builder.Add(others, face);
+            anyOther = true;
+        }
+    }
+    if (!anyExact) {
+        return false;
+    }
+    if (anyOther) {
+        // OCCT integrates about the mean of the vertices: put it at the same reference point
+        int otherCount = 0;
+        const gp_XYZ mean = vertexMean(others, otherCount);
+        GProp_GProps rest;
+        if (BRepGProp::VolumePropertiesGK(
+                withVertexMeanAt(others, reference, mean, otherCount),
+                rest,
+                tolerance,
+                false,
+                !anyOutsideItsSurface(others),
+                false,
+                false
+            )
+            < 0.0) {
+            return false;
+        }
+        sum += rest.Mass();
+    }
+    volume = sum;
     return true;
 }
 

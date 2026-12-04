@@ -9,6 +9,7 @@
 # (y 3..5, z 8..10, (5 - y) + (10 - z) <= 2): 2 * integral of (2 - s) (10 + sqrt(25 - (5 - s)^2)), s 0..2 = 49.120.
 
 import math
+import random
 import unittest
 
 import FreeCAD
@@ -635,6 +636,36 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertEqual(len(backFlares), 2)
         for face in backFlares:
             self.assertLess(face.BoundBox.YMin, self.NUB_Y0 - 1e-3)
+
+    def testOffOnANubsBothFacesInAnyOrder(self):
+        """ops#1247 (FGF-FF1010 #118): which of OCCT's builds of the kept rounds (all but the back flares) comes back
+        done, done but invalid, or not done depends on the order the edges are picked in, and a done-but-invalid one
+        says nothing about the material in a run-on's column: it is checked per group like a refused one. Every order
+        builds one valid solid of the same volume, for the nub of the per-group test and a thicker one (5 r). A
+        regression guard: no order of this nub stopped before the change either (the studio's body is needed for
+        that, not shared here)."""
+        radius = 0.4
+        for thickness in (1.0, 2.025):
+            pad, front, back = self.nubPad(thickness)
+            edges = front + back
+            rng = random.Random(1247)
+            volume = None
+            for k in range(12):
+                order = list(edges)
+                if k:
+                    rng.shuffle(order)
+                fillet = self.fillet(pad, order, radius=radius, TangentPropagation=False)
+                self.assertTrue(fillet.isValid(), (thickness, order, fillet.getStatusString()))
+                shape = fillet.Shape
+                self.assertTrue(shape.isValid(), (thickness, order))
+                self.assertEqual(len(shape.Solids), 1, (thickness, order))
+                if volume is None:
+                    volume = shape.Volume
+                self.assertAlmostEqual(shape.Volume, volume, delta=1e-4, msg=(thickness, order))
+                self.body.removeObject(fillet)
+                self.doc.removeObject(fillet.Name)
+            self.tearDown()
+            self.setUp()
 
     def testOffOnAThinNubsBothFacesStops(self):
         """The nub thinner than 2 r: the front and back rounds meet through the side walls, and a back round

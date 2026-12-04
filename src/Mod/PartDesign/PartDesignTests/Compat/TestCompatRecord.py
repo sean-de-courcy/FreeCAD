@@ -499,6 +499,243 @@ class TestCompatMovedBody(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    # ops#1223 E2 with ops#1265: the open pass reads the saved shape with one change (a volume
+    # readout), a recompute builds another (a fillet that fails): one field, two new values
+
+    def volumeRecords(self):
+        def rec(volume):
+            return {"objects": {"Body": {"type": "PartDesign::Body", "props": {},
+                                         "shape": {"volume": volume}}}}
+        return rec(62993.64576746202), rec(62993.6457694176), rec(62853.98163391325)
+
+    def testAPassKeyHoldsInItsPassOnly(self):
+        old, opened, built = self.volumeRecords()
+        deltas = {
+            "Body.shape.volume @open": {"old": old["objects"]["Body"]["shape"]["volume"],
+                                        "new": opened["objects"]["Body"]["shape"]["volume"], "rel": 1e-9},
+            "Body.shape.volume": {"old": old["objects"]["Body"]["shape"]["volume"],
+                                  "new": built["objects"]["Body"]["shape"]["volume"], "rel": 1e-9,
+                                  "passes": ["recompute", "roundtrip"]}}
+        for passName, actual in (("open", opened), ("recompute", built), ("roundtrip", built)):
+            held = CompatRecord.deltasFor(deltas, passName)
+            self.assertEqual(list(held), ["Body.shape.volume"])
+            self.assertEqual(CompatRecord.compare(old, actual, passName if passName == "open" else "recompute",
+                                                  deltas=held)[0], [], passName)
+        # each pass's value is red in the other pass
+        self.assertNotEqual(CompatRecord.compare(old, built, "open",
+                                                 deltas=CompatRecord.deltasFor(deltas, "open"))[0], [])
+        self.assertNotEqual(CompatRecord.compare(old, opened, "recompute",
+                                                 deltas=CompatRecord.deltasFor(deltas, "recompute"))[0], [])
+
+    def testTwoEntriesForOneFieldInOnePassAreAnError(self):
+        entry = {"old": 1.0, "new": 2.0, "rel": 1e-9}
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.shape.volume @open": entry, "X.shape.volume": entry}, "open")
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.shape.volume @open": dict(entry, passes=["open"])}, "open")
+        # a bare entry kept out of the open pass beside an @open one is no clash
+        held = CompatRecord.deltasFor({"X.shape.volume @open": entry,
+                                       "X.shape.volume": dict(entry, passes=["recompute"])}, "recompute")
+        self.assertEqual(list(held), ["X.shape.volume"])
+
+    def testMakeDeltaSplitsTheOpenPassValue(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, opened, built = self.volumeRecords()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_split_")
+        try:
+            # both orders, as the gate runs a model of several documents (alone sorts first)
+            for order in ("alone", "ordered"):
+                for passName, actual in (("open", opened), ("recompute", built), ("roundtrip", built)):
+                    stem = f"gen1-Model-{order}.{passName}.Doc"
+                    for rec, kind in ((old, "expected"), (actual, "actual")):
+                        with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                            json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            self.assertEqual(sorted(held), ["Body.shape.volume", "Body.shape.volume @open"])
+            self.assertEqual(make_delta.entryOf(held["Body.shape.volume @open"])["new"],
+                             opened["objects"]["Body"]["shape"]["volume"])
+            self.assertNotIn("passes", make_delta.entryOf(held["Body.shape.volume @open"]))
+            self.assertEqual(make_delta.entryOf(held["Body.shape.volume"])["passes"], ["recompute", "roundtrip"])
+            # the second order's open pass is held to the first's
+            moved = json.loads(json.dumps(opened))
+            moved["objects"]["Body"]["shape"]["volume"] = 62993.7
+            with open(os.path.join(folder, "gen1-Model-ordered.open.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(moved, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("volume's new" in p for p in problems), problems)
+            with open(os.path.join(folder, "gen1-Model-ordered.open.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(opened, fh)
+            # built passes that disagree with each other still stop it
+            other = json.loads(json.dumps(built))
+            other["objects"]["Body"]["shape"]["volume"] = 62800.0
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("volume's new" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class TestCompatExactDeltas(unittest.TestCase):
+    """An intended change of a value that isn't a float (ops#1223 E2, coordinator c882 under R3):
+    a count, a flag or a field present on one side only is recordable as an exact entry, held
+    exactly; without its entry it is red, and every other non-float change still can't be a
+    delta. Hand-made records of a fillet whose two referenced edges became one."""
+
+    def records(self):
+        old = {"objects": {"Round": {
+            "type": "PartDesign::Fillet", "id": 7, "invalid": False,
+            "props": {"Flag": ["App::PropertyBool", False], "Label": ["App::PropertyString", "Round"]},
+            "refs": {"Base[0]": {"target": "Boss", "sub": "Edge17",
+                                 "key": {"kind": "Edge", "length": 15.707963261788251,
+                                         "centre": [27.8661977237039, -5.366197719109437, 5.0]}}},
+            "shape": {"counts": [1, 15, 32, 20], "volume": 62993.64576746202}}}}
+        new = json.loads(json.dumps(old))
+        r = new["objects"]["Round"]
+        r["invalid"] = True
+        r["props"]["Flag"][1] = True
+        r["refs"]["Base[0]"]["sub"] = "?Edge17"
+        r["refs"]["Base[0]"]["key"] = {"broken": True}
+        r["shape"]["counts"] = [1, 12, 28, 20]
+        r["shape"]["volume"] = 62853.98164367756
+        return old, new
+
+    def lines(self, old, new, deltas=None, allDeltas=True):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas, allDeltas=allDeltas)[0]
+
+    def testWithoutEntriesEveryChangeIsRed(self):
+        text = "\n".join(self.lines(*self.records()))
+        for where in ("Round.invalid", "Round.Flag", "Round.shape.counts[1]", "Round.shape.counts[2]",
+                      "Round.shape.volume", "(Edge17 -> ?Edge17).broken", "(Edge17 -> ?Edge17).length",
+                      "(Edge17 -> ?Edge17).kind", "(Edge17 -> ?Edge17).centre"):
+            self.assertIn(where, text)
+
+    def testTheEntriesMadeOfTheChangeHoldIt(self):
+        old, new = self.records()
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        ref = "Round.Base[0] (Edge17 -> ?Edge17)"
+        self.assertEqual(entries["Round.invalid"], {"exact": True, "old": False, "new": True})
+        self.assertEqual(entries["Round.Flag"], {"exact": True, "old": False, "new": True})
+        self.assertEqual(entries["Round.shape.counts[1]"], {"exact": True, "old": 15, "new": 12})
+        self.assertEqual(entries[ref + ".broken"], {"exact": True, "new": True})
+        self.assertEqual(entries[ref + ".kind"], {"exact": True, "old": "Edge"})
+        self.assertEqual(entries[ref + ".length"], {"exact": True, "old": 15.707963261788251})
+        # the float keeps its float entry and tolerance
+        self.assertEqual(entries["Round.shape.volume"]["rel"], CompatRecord.DELTA_TOLERANCE[0])
+        self.assertNotIn("exact", entries["Round.shape.volume"])
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testAnotherNewValueIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        for change, where in (
+            (lambda r: r["shape"]["counts"].__setitem__(1, 13), "Round.shape.counts[1] (the delta's new value)"),
+            (lambda r: r.__setitem__("invalid", False), "Round.invalid (the delta's new value)"),
+            (lambda r: r["props"]["Flag"].__setitem__(1, 1), "Round.Flag (the delta's new value)"),
+            (lambda r: r["refs"]["Base[0]"]["key"].__setitem__("kind", "Edge"),
+             "(Edge17 -> ?Edge17).kind (the delta's new value)"),
+            # absent on both sides: nothing compares the entry
+            (lambda r: r["refs"]["Base[0]"]["key"].pop("broken"),
+             "(Edge17 -> ?Edge17).broken: a delta entry that nothing compared"),
+        ):
+            wrong = json.loads(json.dumps(new))
+            change(wrong["objects"]["Round"])
+            lines = self.lines(old, wrong, entries)
+            self.assertEqual(len(lines), 1, lines)
+            self.assertIn(where, lines[0])
+
+    def testAnotherOldValueIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Round.shape.counts[1]"]["old"] = 16
+        entries["Round.invalid"] = {"exact": True, "new": True}  # the record has it: not absent
+        lines = self.lines(old, new, entries)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(all("the delta's old value" in line for line in lines), lines)
+
+    def testOnlyCountsFlagsAndFieldsThatComeOrGoAreRecordable(self):
+        A = CompatRecord.ABSENT
+        for old, new in ((15, 12), (False, True), (A, True), (A, "Edge"), (15.7, A), ([1.0], A)):
+            self.assertTrue(CompatRecord.exactRecordable(old, new), (old, new))
+        for old, new in ((1.0, 2.0), (1, 2.0), (False, 1), ("Edge", "Face"), ([1], [2]), (A, A)):
+            self.assertFalse(CompatRecord.exactRecordable(old, new), (old, new))
+
+    def testOtherNonFloatChangesStayRed(self):
+        old, new = self.records()
+        new["objects"]["Round"]["props"]["Label"][1] = "Rounded"
+        new["objects"]["Round"]["type"] = "PartDesign::Chamfer"
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Round.Label", entries)
+        self.assertNotIn("Round.type", entries)
+        self.assertTrue(any(line.startswith("Round.Label") for line in others), others)
+        self.assertTrue(any(line.startswith("Round.type") for line in others), others)
+        # a hand-written exact entry can't hold them either
+        entries["Round.Label"] = {"exact": True, "old": "Round", "new": "Rounded"}
+        entries["Round.type"] = {"exact": True, "old": "PartDesign::Fillet", "new": "PartDesign::Chamfer"}
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any("Round.Label (a delta can't hold this change)" in line for line in lines), lines)
+        self.assertTrue(any(line.startswith("Round.type:") for line in lines), lines)
+        self.assertIn("Round.type: a delta entry that nothing compared", lines)
+
+    def testAListThatChangesLengthStaysRed(self):
+        old, new = self.records()
+        new["objects"]["Round"]["shape"]["counts"].append(4)
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Round.shape.counts (length)", entries)
+        self.assertTrue(any(line.startswith("Round.shape.counts (length)") for line in others), others)
+
+    def testAnExactEntryOnAFloatIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Round.shape.volume"] = {"exact": True, "old": 62993.64576746202, "new": 62853.98164367756}
+        lines = self.lines(old, new, entries)
+        self.assertEqual(lines, ["Round.shape.volume (a delta can't hold this change): expected "
+                                 "62993.64576746202, got 62853.98164367756"])
+
+    def testAStaleExactEntryIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Gone.shape.counts[1]"] = {"exact": True, "old": 1, "new": 2}
+        self.assertEqual(self.lines(old, new, entries), ["Gone.shape.counts[1]: a delta entry that nothing compared"])
+
+    def testMakeDeltaWritesExactEntries(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_exact_")
+        try:
+            for passName in ("recompute", "roundtrip"):
+                stem = f"gen1-Model-ordered.{passName}.Doc"
+                for rec, kind in ((old, "expected"), (new, "actual")):
+                    with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            self.assertEqual(
+                make_delta.entryOf(held["Round.Base[0] (Edge17 -> ?Edge17).broken"]),
+                {"exact": True, "new": True, "passes": ["recompute", "roundtrip"]})
+            self.assertEqual(
+                make_delta.entryOf(held["Round.shape.counts[1]"]),
+                {"exact": True, "old": 15, "new": 12, "passes": ["recompute", "roundtrip"]})
+            # two passes that disagree on an exact change stop it
+            other = json.loads(json.dumps(new))
+            other["objects"]["Round"]["shape"]["counts"][1] = 13
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("counts[1]'s new" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
 
 class TestCompatReopenBoxGap(unittest.TestCase):
     """make_generation's reopen check (ops#785): a reopened shape that differs from the saved one

@@ -79,6 +79,7 @@ set(Part_tests
     parttests/BooleanLostToolTest.py
     parttests/BRep_tests.py
     parttests/CompoundFilterTest.py
+    parttests/CylinderWrapTest.py
     parttests/Geom2d_tests.py
     parttests/part_test_objects.py
     parttests/regression_tests.py
@@ -86,6 +87,7 @@ set(Part_tests
     parttests/RefineFuseEdgesTest.py
     parttests/RefinePlaneHolesTest.py
     parttests/RefineDirectPlanesTest.py
+    parttests/RefineRadialStepTest.py
     parttests/RefineInternalVertexTest.py
     parttests/RefineSplitWallsTest.py
     parttests/RefineNotchedBandTest.py
@@ -108,6 +110,7 @@ set(Part_tests
     parttests/ForkReleaseTest.py
     parttests/ForkReleaseGuiTest.py
     parttests/SweepFrenetTest.py
+    parttests/IsoCurveJoinTest.py
     parttests/TestTangentMode3-0.21.FCStd
     parttests/TestPartMirror.py
     parttests/TestFaceMakerUnifiedPlanar.py

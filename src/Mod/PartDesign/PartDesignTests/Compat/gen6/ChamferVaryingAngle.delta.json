@@ -1,0 +1,59 @@
+{
+ "approved": "standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02",
+ "changes": {
+  "ChamferVaryingAngle": {
+   "BaseFeature.shape.volume": {
+    "abs": 1e-05,
+    "new": 114283.18530716925,
+    "old": 114283.18530197846,
+    "rel": 1e-08
+   },
+   "BaseFeature001.shape.volume": {
+    "abs": 1e-05,
+    "new": 20037.079354494803,
+    "old": 20037.079355940878,
+    "rel": 1e-08
+   },
+   "Body.shape.volume": {
+    "abs": 1e-05,
+    "new": 114355.8256789502,
+    "old": 114355.82582247851,
+    "rel": 1e-08
+   },
+   "Body001.shape.volume": {
+    "abs": 1e-05,
+    "new": 20002.742633363618,
+    "old": 20002.74263072626,
+    "rel": 1e-08
+   },
+   "Body001Base.shape.volume": {
+    "abs": 1e-05,
+    "new": 20037.079354494803,
+    "old": 20037.079355940878,
+    "rel": 1e-08
+   },
+   "BodyBase.shape.volume": {
+    "abs": 1e-05,
+    "new": 114283.18530716925,
+    "old": 114283.18530197846,
+    "rel": 1e-08
+   },
+   "Chamfer.shape.volume": {
+    "abs": 1e-05,
+    "new": 114355.8256789502,
+    "old": 114355.82582247851,
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.volume": {
+    "abs": 1e-05,
+    "new": 20002.742633363618,
+    "old": 20002.74263072626,
+    "rel": 1e-08
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1265",
+ "label": "compat-change",
+ "why": "Shape.Volume: exact boundary integrals for plane, cylinder and extrusion faces (OCCT's adaptive integration read up to 2e-5 off on cylinders bounded by B-spline edges); volumes move by at most 1.0e-7 relative, StadiumPad to its closed form; held at the gate's cross-platform tolerance (1e-8, 1e-5 mm): a varying-angle chamfer's approximated surfaces recompute 2.4e-9 apart on macOS from run to run"
+}
