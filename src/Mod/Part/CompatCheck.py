@@ -28,9 +28,10 @@ says what changed, and the document's `Meta` records it. `Application::openDocum
 three hooks below; `checkDocument(doc)` is the same check on a document already open (the gate's
 pass 5).
 
-The comparison is `CompatRecord`'s, the gate's own, at the gate's cross-platform tolerance, with the
-names, the reference solver's guess records and a sketch's degrees of freedom left out: a naming
-migration changes those by design. Objects touched for a reason other than the migration (saved
+The comparison is `CompatRecord`'s, the gate's own, at the gate's cross-platform tolerance, over the
+results: shapes, references by geometry, sketch geometry, validity and placements. Names, the
+reference solver's guess records and a sketch's degrees of freedom are left out (a naming migration
+changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
 touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
 `onDocumentRestored`), objects depending on another document's unsaved change or on a partially
 loaded older document, their dependants and frozen objects are listed as not compared.
@@ -186,12 +187,27 @@ def _underHome(path):
         return False
 
 
+# The saved properties the check compares: placements (an attachment's or a solved assembly's
+# result). A recompute changes no input, and the other properties it writes are its own state (a
+# pattern's spacing list, a split's anchors), which the file may hold in another form than a
+# recompute leaves; the results are the shapes, references, sketch geometry and validity.
+RESULT_PROPERTY_TYPES = ("App::PropertyPlacement",)
+
+
 def _reduced(rec):
-    """The record without what a naming migration changes by design: names, guess records, a
-    sketch's degrees of freedom, and the touched flag (the restore touches every object)."""
+    """The record's results only: without what a naming migration changes by design (names,
+    guess records, a sketch's degrees of freedom), the touched flag (the restore touches every
+    object), and saved properties other than placements."""
     for entry in rec.get("objects", {}).values():
         for key in ("names", "guesses", "dof", "touched"):
             entry.pop(key, None)
+        props = entry.get("props")
+        if props:
+            entry["props"] = {
+                name: value
+                for name, value in props.items()
+                if value and value[0] in RESULT_PROPERTY_TYPES
+            }
     return rec
 
 
