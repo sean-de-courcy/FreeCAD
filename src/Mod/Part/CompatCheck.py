@@ -305,6 +305,7 @@ def snapshot(doc):
         cached = _cacheEntry(key)
         if cached is not None:
             state["cached"] = cached.get("verdict")
+            state["copy"] = cached.get("copy")
             if state["cached"] == "same":
                 return SKIP
         state["before"] = _record(doc)
@@ -498,7 +499,7 @@ def _finishOne(doc, state):
         _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in found})
         _warn(
             f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-            f"{len(found)} objects (warned before; copy {state.get('copy') or 'see Meta'})",
+            f"{len(found)} objects (warned before; the file as it was: {state.get('copy') or 'none'})",
             doc.Name,
         )
         return

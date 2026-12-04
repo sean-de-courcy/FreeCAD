@@ -698,7 +698,7 @@ class TestNamingGateFile(NamingGateTestBase):
         # Assert
         pad = doc.getObject("Pad")
         self.assertEqual(pad._ElementMapVersion, pad.getCorrectElementMapVersion())
-        self.assertFalse(pad.isTouched())
+        self.assertNotIn("Touched", pad.State)
 
     def testMigrationAtOpenOff(self):
         """B4's switch: with MigrateNamingOnOpen off, the open leaves the file's element map version
