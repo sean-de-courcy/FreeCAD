@@ -725,19 +725,28 @@ def stillTouched(doc, already=(), invalidBefore=()):
     pr323e-r1 R1-1). Their saved results were not recomputed, so they can't be compared, and a
     "same" isn't cached."""
     held = {}
+    unrun = set()
     for obj in doc.Objects:
         # An invalid object ran and failed (a failure stays touched): it is compared, valid ->
         # invalid being a result change (review pr323e-r2 R2-1); unless it was invalid already
         # before the recompute, when its state says nothing about this one (R3-2)
         if obj.Name in already or "Touched" not in obj.State:
             continue
-        if "Invalid" not in obj.State or obj.Name in invalidBefore:
+        if "Invalid" not in obj.State:
             held[obj.Name] = "not recomputed (after a roll-back bar, or the recompute stopped)"
+            unrun.add(obj.Name)
+        elif obj.Name in invalidBefore:
+            held[obj.Name] = "invalid in the file and after the recompute"
     for objName in list(held):
         obj = doc.getObject(objName)
         for dependant in obj.InListRecursive:
-            if dependant.Document is doc and dependant.Name not in already:
-                held.setdefault(dependant.Name, f"depends on {obj.Label} (not recomputed)")
+            if dependant.Document is not doc or dependant.Name in already:
+                continue
+            # An object that may have run and failed again passes the hold on only to what the
+            # recompute left touched: a dependant that ran is compared, its valid -> invalid
+            # being a result change (review pr323e-r4 R4-1)
+            if objName in unrun or "Touched" in dependant.State:
+                held.setdefault(dependant.Name, f"depends on {obj.Label} ({held[objName]})")
     return held
 
 

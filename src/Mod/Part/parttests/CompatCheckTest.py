@@ -42,19 +42,29 @@ import CompatCheck
 FORK_RELEASE = re.compile(r'(<Document\b[^>]*\bForkRelease=")(\d+)(")')
 
 
-def _setRelease(path, release):
-    """Rewrites the file's `ForkRelease` in place, every other entry byte for byte."""
+def _editDocumentXml(path, edit):
+    """Rewrites the file's Document.xml in place with `edit(text)`, every other entry byte for
+    byte."""
     temp = path + ".tmp"
     with zipfile.ZipFile(path) as zin, zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "Document.xml":
                 text = data.decode("utf-8")
-                text, count = FORK_RELEASE.subn(lambda m: f"{m[1]}{release}{m[3]}", text, count=1)
-                assert count == 1, "no ForkRelease in Document.xml"
-                data = text.encode("utf-8")
+                data = edit(text).encode("utf-8")
             zout.writestr(item, data)
     os.replace(temp, path)
+
+
+def _setRelease(path, release):
+    """Rewrites the file's `ForkRelease` in place, every other entry byte for byte."""
+
+    def edit(text):
+        text, count = FORK_RELEASE.subn(lambda m: f"{m[1]}{release}{m[3]}", text, count=1)
+        assert count == 1, "no ForkRelease in Document.xml"
+        return text
+
+    _editDocumentXml(path, edit)
 
 
 class AbortingCopy:
@@ -378,6 +388,64 @@ class CompatCheckTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self._legacyFolder(path)))
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
         self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+
+    def testInvalidBeforeDependantIsCompared(self):
+        """An object saved invalid that fails again at the open is not compared, but a dependant
+        saved valid that now fails is: valid -> invalid is a difference (review pr323e-r4 R4-1;
+        a file of a release before ops#579 kept the dependants of a failed feature valid). The
+        model: a box 10 x 6 x 4, a fillet r 0.5 of its four top edges, a mirror of the fillet;
+        the file says the fillet failed, and the open sets its radius to 5 (too large)."""
+        # Arrange
+        doc = App.newDocument("CompatCheckInvalidBefore")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        doc.recompute()
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = box
+        top = [
+            i + 1
+            for i, e in enumerate(box.Shape.Edges)
+            if abs(e.BoundBox.ZMin - 4) < 1e-9 and abs(e.BoundBox.ZMax - 4) < 1e-9
+        ]
+        self.assertEqual(len(top), 4)
+        fillet.Edges = [(i, 0.5, 0.5) for i in top]
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = fillet
+        mirror.Normal, mirror.Base = App.Vector(1, 0, 0), App.Vector(20, 0, 0)
+        doc.recompute()
+        self.assertTrue(mirror.Shape.isValid())
+        path = os.path.join(self.dir, "CompatCheckInvalidBefore.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        def savedFailed(text):
+            # as a release before ops#579 saved it: the fillet failed, the mirror valid
+            text, count = re.subn(
+                r'(<Object [^>]*name="Fillet"[^>]*?)(/?>)',
+                lambda m: m[1] + ' Invalid="1" Error="old failure" ' + m[2],
+                text,
+                count=1,
+            )
+            assert count == 1, "no Fillet object in Document.xml"
+            return text
+
+        _editDocumentXml(path, savedFailed)
+        CompatCheck.beforeRecompute = lambda d: setattr(
+            d.getObject("Fillet"), "Edges", [(e, 5.0, 5.0) for e, _, _ in d.getObject("Fillet").Edges]
+        )
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertIn("Invalid", doc.getObject("Mirror").State)
+        self.assertIn("Fillet", report.get("notCompared", {}))
+        self.assertNotIn("Mirror", report.get("notCompared", {}))
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIn("valid -> invalid", log)
+        self.assertTrue(os.path.isfile(os.path.join(self._legacyFolder(path), os.path.basename(path))))
 
     def testInvalidAfterBarIsNotCompared(self):
         """A feature saved invalid after a Body's roll-back bar is not recomputed at the open:
