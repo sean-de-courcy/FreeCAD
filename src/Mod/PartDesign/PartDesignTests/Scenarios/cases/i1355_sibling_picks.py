@@ -117,6 +117,15 @@ class TwoRimsRuledADeleted(_TwoRimsRuled):
         doc.HoleSketch.delGeometry(1)
 
 
+class TwoRimsRuledADeletedNear(TwoRimsRuledADeleted):
+    """As TwoRimsRuledADeleted on a plate 1500 long: B's ruled face, 9 away, lies within tier 3's
+    reach (1% of the model's diagonal), not only G2's."""
+
+    SIZE = 1500
+    SCALE = 0.4
+    L = 1500.0
+
+
 class TwoRimsRuledARedrawn(_TwoRimsRuled):
     """Control: A's circle deleted and redrawn 1 nearer the round (d 1.5 -> 0.5), B's twin
     distance: A's ruled face and rim are A's own (a new sketch entity), B's shape 9 away."""
@@ -250,9 +259,11 @@ class _TaperPair(Scenario):
     def expectA(self):
         return BROKEN if self.gone else self.coneAt(self.xA)
 
+    L = 100.0
+
     def build(self, doc):
         body = m.body(doc)
-        m.pad(body, m.sketch(doc, "Profile", m.rectangle(0, 0, *self.s(100, 30)), body),
+        m.pad(body, m.sketch(doc, "Profile", m.rectangle(0, 0, *self.s(self.L, 30)), body),
               self.s(10))
         doc.recompute()
         sk = m.sketch(doc, "HoleSketch",
@@ -276,6 +287,15 @@ class TaperDeleteAKeep(_TaperPair):
     def edit(self, doc):
         self.gone = True
         doc.HoleSketch.delGeometry(0)
+
+
+class TaperDeleteAKeepNear(TaperDeleteAKeep):
+    """As TaperDeleteAKeep on a plate 1000 long: B's cone, 4.5 away, lies within tier 3's reach
+    (1% of the model's diagonal)."""
+
+    SIZE = 1000
+    SCALE = 0.6
+    L = 1000.0
 
 
 class TaperRedrawAFarKeep(_TaperPair):
