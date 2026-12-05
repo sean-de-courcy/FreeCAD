@@ -1,0 +1,793 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# ***************************************************************************
+# *                                                                         *
+# *   This file is part of FreeCAD.                                         *
+# *                                                                         *
+# *   FreeCAD is free software: you can redistribute it and/or modify it    *
+# *   under the terms of the GNU Lesser General Public License as           *
+# *   published by the Free Software Foundation, either version 2.1 of the  *
+# *   License, or (at your option) any later version.                       *
+# *                                                                         *
+# *   FreeCAD is distributed in the hope that it will be useful, but        *
+# *   WITHOUT ANY WARRANTY; without even the implied warranty of            *
+# *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU      *
+# *   Lesser General Public License for more details.                       *
+# *                                                                         *
+# *   You should have received a copy of the GNU Lesser General Public      *
+# *   License along with FreeCAD. If not, see                               *
+# *   <https://www.gnu.org/licenses/>.                                      *
+# *                                                                         *
+# ***************************************************************************
+"""The difference check at the open of a file saved by an older fork release (FreeCAD-CH ops#323
+PR E1; notes/beta-compatibility.md 2.6 and notes/upgrade-check-e1.md in the ops repo).
+
+A file whose `ForkRelease` is below this build's is recomputed at its open, and its results are
+compared with the ones it was saved with (the shapes, properties and placements the file holds). If
+they differ, a copy of the file as it was is kept in `legacy-before-<build>` beside it, the report
+says what changed, and the document's `Meta` records it. `Application::openDocuments` calls the
+three hooks below; `checkDocument(doc)` is the same check on a document already open (the gate's
+pass 5).
+
+The comparison is `CompatRecord`'s, the gate's own, at the gate's cross-platform tolerance, over the
+results: shapes, references by geometry, sketch geometry, validity and placements. Names, the
+reference solver's guess records and a sketch's degrees of freedom are left out (a naming migration
+changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
+touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
+`onDocumentRestored`), objects depending on another document's unsaved change or on a partially
+loaded older document, their dependants and frozen objects are listed as not compared.
+
+`FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+
+import FreeCAD as App
+
+import CompatRecord
+
+# What snapshot() answers Application::openDocuments
+SKIP, CHECK, LEGACY = 0, 1, 2
+
+# The beta, fork-0.7.0: files of earlier releases are not checked (decision 58)
+BETA_RELEASE = 8
+
+# The tag of each release number (ForkRelease.h), appended by the release routine (WORKFLOW 6)
+RELEASE_TAGS = {
+    8: "fork-0.7.0",
+    9: "fork-0.8.1",
+    10: "fork-0.9.0",
+    11: "fork-0.10.0",
+    12: "fork-1.0.0",
+    13: "fork-1.0.1 to fork-1.0.3",
+    14: "fork-1.0.4 to fork-1.0.10",
+    15: "fork-2.0.0",
+}
+
+# The registry of result changes: one entry per change, added by the PR that makes it (a
+# `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
+# types whose results it changes, "text": what changed, for the user}
+RESULT_CHANGES = []
+
+# The cache's size: the entries used least recently go first
+CACHE_LIMIT = 4000
+
+# The folder of a legacy copy, and its record
+LEGACY_FOLDER = re.compile(r"^legacy-before-(fork-[0-9][0-9.]*|release-[0-9]+)$")
+LEGACY_RECORD = "LEGACY.txt"
+
+# A test may change a document between the snapshot and the recompute (a stand-in for a result
+# change, as probe P3 did): beforeRecompute(doc) is called once per checked document
+beforeRecompute = None
+
+# The reasons for leaving an object out that the file itself holds: a "same" with only these is
+# cached
+OWN_REASONS = ("saved touched", "frozen")
+
+_state = {}  # document name -> what the hooks found, for one openDocuments call
+
+# The check's report of each document since this session started, by document name: "verdict"
+# ("same", "differ", "differ, warned before", "legacy", "not checked"), "lines" (what the report
+# view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
+# registry's texts). E2's dialog and the tests read it.
+reports = {}
+_PREFIX = "Compatibility check: "
+
+
+# ---------------------------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------------------------
+
+
+def _enabled():
+    return os.environ.get("FREECAD_COMPAT_CHECK", "1") != "0"
+
+
+def releaseName(release):
+    """A release number as the user knows it."""
+    if release in RELEASE_TAGS:
+        return RELEASE_TAGS[release]
+    return f"release {release}"
+
+
+def buildName():
+    """This build's release as the user knows it: its tag, or its number and commit."""
+    release = App.getForkRelease()
+    if release in RELEASE_TAGS:
+        return RELEASE_TAGS[release]
+    version = App.Version()
+    commit = version[-1][:10] if version and len(version[-1]) >= 10 else ""
+    return f"release {release} ({commit})" if commit else f"release {release}"
+
+
+def _folderTag():
+    """The build's tag in a legacy folder's name: `fork-2.1.0`, or `release-16` before its tag."""
+    release = App.getForkRelease()
+    tag = RELEASE_TAGS.get(release)
+    if tag and re.fullmatch(r"fork-[0-9][0-9.]*", tag):
+        return tag
+    return f"release-{release}"
+
+
+def _report(name, **fields):
+    entry = reports.setdefault(name, {"lines": []})
+    entry.update(fields)
+    return entry
+
+
+def _say(text, name=None):
+    App.Console.PrintMessage(_PREFIX + text + "\n")
+    if name:
+        _report(name)["lines"].append(text)
+
+
+def _warn(text, name=None):
+    App.Console.PrintWarning(_PREFIX + text + "\n")
+    if name:
+        _report(name)["lines"].append(text)
+
+
+def _canonical(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def fileKey(path):
+    """The file's identity for the cache: canonical path, size, mtime and SHA-256 of its bytes."""
+    st = os.stat(path)
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return {
+        "path": _canonical(path),
+        "size": st.st_size,
+        "mtime": st.st_mtime_ns,
+        "sha256": digest.hexdigest(),
+    }
+
+
+def isLegacyCopy(path):
+    """Whether `path` lies in a legacy folder that holds its record."""
+    folder = os.path.dirname(os.path.abspath(path))
+    return bool(LEGACY_FOLDER.match(os.path.basename(folder))) and os.path.isfile(
+        os.path.join(folder, LEGACY_RECORD)
+    )
+
+
+def _underHome(path):
+    """A file of the build itself (examples, test data) is not the user's: not checked."""
+    try:
+        home = _canonical(App.getHomePath())
+        return os.path.commonpath([home, _canonical(path)]) == home
+    except (ValueError, OSError):
+        return False
+
+
+# The saved properties the check compares: placements (an attachment's or a solved assembly's
+# result). A recompute changes no input, and the other properties it writes are its own state (a
+# pattern's spacing list, a split's anchors), which the file may hold in another form than a
+# recompute leaves; the results are the shapes, references, sketch geometry and validity.
+RESULT_PROPERTY_TYPES = ("App::PropertyPlacement",)
+
+
+def _reduced(rec):
+    """The record's results only: without what a naming migration changes by design (names,
+    guess records, a sketch's degrees of freedom), the touched flag (the restore touches every
+    object), and saved properties other than placements."""
+    for entry in rec.get("objects", {}).values():
+        for key in ("names", "guesses", "dof", "touched"):
+            entry.pop(key, None)
+        props = entry.get("props")
+        if props:
+            entry["props"] = {
+                name: value
+                for name, value in props.items()
+                if value and value[0] in RESULT_PROPERTY_TYPES
+            }
+    return rec
+
+
+def edited(doc):
+    """The names of `doc`'s objects edited since it was opened (ops#475's record, which a recompute
+    doesn't clear)."""
+    try:
+        return set(App.getEditsSinceOpen(doc))
+    except Exception:
+        return set()
+
+
+def _record(doc):
+    return _reduced(CompatRecord.record(doc, names=False))
+
+
+# ---------------------------------------------------------------------------------------------
+# The cache (one file per user, notes/beta-compatibility.md 2.6 "The per-user cache")
+# ---------------------------------------------------------------------------------------------
+
+
+def cachePath():
+    return os.path.join(App.getUserAppDataDir(), "CompatCheck", "cache.json")
+
+
+def _loadCache():
+    try:
+        with open(cachePath(), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) and isinstance(data.get("entries"), dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _cacheEntry(key):
+    """The cache's entry for this file's key and this build's release, or None."""
+    data = _loadCache()
+    if not data:
+        return None
+    entry = data["entries"].get(key["path"])
+    if not isinstance(entry, dict):
+        return None
+    for field in ("size", "mtime", "sha256"):
+        if entry.get(field) != key[field]:
+            return None
+    if entry.get("release") != App.getForkRelease():
+        return None
+    return entry
+
+
+def _storeCache(key, verdict, copy=None):
+    data = _loadCache() or {"format": 1, "entries": {}}
+    entry = dict(key)
+    entry.update(
+        {
+            "release": App.getForkRelease(),
+            "verdict": verdict,
+            "used": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+    )
+    if copy:
+        entry["copy"] = copy
+    entries = data["entries"]
+    entries[key["path"]] = entry
+    if len(entries) > CACHE_LIMIT:
+        for path in sorted(entries, key=lambda p: str(entries[p].get("used", "")))[
+            : len(entries) - CACHE_LIMIT
+        ]:
+            del entries[path]
+    path = cachePath()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, temp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=1, sort_keys=True)
+        os.replace(temp, path)
+    except OSError as e:
+        _warn(f"the record of checked files could not be written ({e})")
+
+
+# ---------------------------------------------------------------------------------------------
+# The hooks Application::openDocuments calls
+# ---------------------------------------------------------------------------------------------
+
+
+def snapshot(doc):
+    """Before `doc`'s afterRestore(): whether it is checked (CHECK), a legacy copy (LEGACY, which
+    the naming migration at the open leaves as saved too) or neither (SKIP). A checked document's
+    record is taken now, from the file as read."""
+    try:
+        path = doc.FileName
+        if not path:
+            return SKIP
+        if isLegacyCopy(path):
+            reports[doc.Name] = {"lines": [], "verdict": "legacy"}
+            _say(
+                f"'{doc.Label}' is a legacy copy: shown as saved, not checked; it recomputes in "
+                f"this build's code (edit it in the build of the release that saved it)",
+                doc.Name,
+            )
+            return LEGACY
+        if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
+            return SKIP
+        release = App.getForkRelease(doc)
+        if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
+            return SKIP
+        key = fileKey(path)
+        state = {"path": path, "release": release, "key": key, "label": doc.Label}
+        _state[doc.Name] = state
+        reports[doc.Name] = {"lines": [], "verdict": "not checked"}
+        cached = _cacheEntry(key)
+        if cached is not None:
+            state["cached"] = cached.get("verdict")
+            state["copy"] = cached.get("copy")
+            if state["cached"] == "same":
+                return SKIP
+        state["before"] = _record(doc)
+        return CHECK
+    except Exception as e:  # never "same" on a failure: not checked
+        _state.pop(getattr(doc, "Name", None), None)
+        _warn(f"'{getattr(doc, 'Label', '?')}' not checked ({type(e).__name__}: {e})")
+        return SKIP
+
+
+def restored(checked, migrated):
+    """After the open's reference pass, before the recompute at the open: which objects of each
+    checked document are not compared, and why. `checked` and `migrated` are the names of the
+    documents the open recomputes (C and M). Returns the names still checked: a document whose
+    hook failed is not."""
+    recomputed = set(checked) | set(migrated)
+    build = App.getForkRelease()
+    still = []
+    others = {}  # another document's name -> {object name: why its dependants aren't compared}
+
+    def outside(other):
+        """Why each object of `other` that a checked document may depend on leaves its
+        dependants out: a restore touch of its own (and what depends on it there), an unsaved
+        change in a document this open doesn't recompute, a partial older document."""
+        if other.Name in others:
+            return others[other.Name]
+        found = {}
+        if other.Partial and App.getForkRelease(other) < build:
+            found = {o.Name: f"'{other.Label}' was loaded partially" for o in other.Objects}
+        else:
+            touches = notComparedOf(other)
+            for objName, why in touches.items():
+                found[objName] = f"'{other.Label}': {why}"
+            if other.Name not in recomputed:
+                for objName in edited(other):
+                    found.setdefault(objName, f"depends on an unsaved change in '{other.Label}'")
+                for o in other.Objects:
+                    if "Touched" in o.State:
+                        found.setdefault(o.Name, f"depends on an unsaved change in '{other.Label}'")
+        others[other.Name] = found
+        return found
+
+    for name in list(checked):
+        state = _state.get(name)
+        doc = App.getDocument(name) if name in App.listDocuments() else None
+        if not state or doc is None or "before" not in state:
+            continue
+        try:
+            reasons = dict(App.getRestoreTouches(doc))
+            for obj in doc.Objects:
+                if obj.Name in reasons:
+                    continue
+                if "Freeze" in obj.State:
+                    reasons[obj.Name] = "frozen"
+                    continue
+                for dep in obj.OutListRecursive:
+                    other = dep.Document
+                    if other is None or other.Name == name:
+                        continue
+                    why = outside(other).get(dep.Name)
+                    if why:
+                        reasons[obj.Name] = why
+                        break
+            notCompared = dict(reasons)
+            for objName, why in reasons.items():
+                obj = doc.getObject(objName)
+                if obj is None:
+                    continue
+                for dependant in obj.InListRecursive:
+                    if dependant.Document is doc and dependant.Name not in notCompared:
+                        notCompared[dependant.Name] = f"depends on {obj.Label} ({why})"
+            state["notCompared"] = notCompared
+            state["invalidBefore"] = invalidNow(doc)
+            # "same" is cached only when every exclusion is the file's own: one that comes from
+            # another file, or that the next open may not repeat, leaves the file checked again
+            state["cacheable"] = all(why in OWN_REASONS for why in reasons.values())
+            if beforeRecompute is not None:
+                beforeRecompute(doc)
+            still.append(name)
+        except Exception as e:
+            _state.pop(name, None)
+            _warn(f"'{state.get('label', name)}' not checked ({type(e).__name__}: {e})")
+    return still
+
+
+def finish(checked, migrated):
+    """After the recompute at the open: compare and report each checked document; reset the
+    modified flag of a migrated document the cache vouches for."""
+    try:
+        for name in checked:
+            state = _state.get(name)
+            if not state or "before" not in state or name not in App.listDocuments():
+                continue
+            try:
+                _finishOne(App.getDocument(name), state)
+            except Exception as e:
+                _warn(f"'{state.get('label', name)}' not checked ({type(e).__name__}: {e})")
+        for name in migrated:
+            state = _state.get(name)
+            if state and state.get("cached") == "same" and name in App.listDocuments():
+                _resetModified(App.getDocument(name))
+    finally:
+        _state.clear()
+
+
+# ---------------------------------------------------------------------------------------------
+# The comparison and its report
+# ---------------------------------------------------------------------------------------------
+
+
+def _solveAssemblies(doc):
+    for obj in doc.Objects:
+        if obj.TypeId == "Assembly::AssemblyObject" and "Freeze" not in obj.State:
+            try:
+                obj.solve()
+            except Exception as e:
+                _warn(f"'{doc.Label}': {obj.Label} could not be solved ({e})")
+
+
+def compareRecords(before, after, notCompared=()):
+    """{object name: [difference lines]} between two reduced records, leaving out `notCompared`."""
+    skip = set(notCompared)
+    b = {"objects": {k: v for k, v in before.get("objects", {}).items() if k not in skip}}
+    a = {"objects": {k: v for k, v in after.get("objects", {}).items() if k not in skip}}
+    lines, _drift = CompatRecord.compare(
+        b,
+        a,
+        "recompute",
+        tolerance=CompatRecord.CROSS_PLATFORM_TOLERANCE,
+        names=False,
+        touched=False,
+        allDeltas=False,
+    )
+    found = {}
+    for line in lines:
+        objName = re.split(r"[.:\s\[]", line, maxsplit=1)[0]
+        found.setdefault(objName, []).append(line)
+    return found
+
+
+def _percent(old, new):
+    if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
+        return None
+    if abs(old) < 1e-12:
+        return None if abs(new) < 1e-12 else float("inf")
+    return 100.0 * (new - old) / abs(old)
+
+
+def summary(objName, before, after):
+    """One line for an object that differs: label; volume and area in %; counts before -> after;
+    the largest box shift; references whose element moved; valid -> invalid."""
+    e = before.get("objects", {}).get(objName, {})
+    a = after.get("objects", {}).get(objName, {})
+    parts = []
+    es, as_ = e.get("shape") or {}, a.get("shape") or {}
+    for field, label in (("volume", "volume"), ("area", "area")):
+        p = _percent(es.get(field), as_.get(field))
+        if p is not None and abs(p) > 0:
+            parts.append(f"{label} {p:+.4g} %")
+    if es.get("counts") != as_.get("counts") and (es.get("counts") or as_.get("counts")):
+        parts.append(f"solids/faces/edges/vertices {es.get('counts')} -> {as_.get('counts')}")
+    eb, ab = es.get("box"), as_.get("box")
+    if isinstance(eb, list) and isinstance(ab, list) and len(eb) == len(ab):
+        shift = max(abs(x - y) for x, y in zip(eb, ab))
+        if shift > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
+            parts.append(f"bounding box moved up to {shift:.4g} mm")
+    moved = []
+    for ref, er in (e.get("refs") or {}).items():
+        ar = (a.get("refs") or {}).get(ref)
+        if ar is None or er.get("key") != ar.get("key"):
+            moved.append(f"{ref} ({er.get('sub')})")
+    if moved:
+        parts.append("references moved: " + ", ".join(moved[:5]) + (" ..." if len(moved) > 5 else ""))
+    if e.get("invalid") is False and a.get("invalid") is True:
+        parts.append("valid -> invalid")
+    return "; ".join(parts) if parts else "properties changed"
+
+
+def explanations(types, release):
+    """The registry's texts for the changes after `release` that touch any of `types`."""
+    build = App.getForkRelease()
+    return [
+        f"{releaseName(c['release'])}: {c['text']} ({c['issue']})"
+        for c in RESULT_CHANGES
+        if release < c["release"] <= build and set(c.get("types", ())) & set(types)
+    ]
+
+
+def _finishOne(doc, state):
+    _solveAssemblies(doc)
+    before = state["before"]
+    after = _record(doc)
+    halted = stopped(doc)
+    if halted:
+        _report(doc.Name, verdict="not checked")
+        _warn(
+            f"'{doc.Label}' not checked: its recompute was stopped ({', '.join(halted[:5])}); it is "
+            f"checked again at its next open",
+            doc.Name,
+        )
+        return
+    notCompared = dict(state.get("notCompared", {}))
+    held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
+    if held:
+        notCompared.update(held)
+        state["cacheable"] = False
+    found = compareRecords(before, after, notCompared)
+    old = releaseName(state["release"])
+    new = buildName()
+    for objName, why in sorted(notCompared.items()):
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
+    if notCompared:
+        _say(
+            f"'{doc.Label}': {len(notCompared)} objects not compared (inputs changed since saved, "
+            f"or not recomputed)",
+            doc.Name,
+        )
+    if not found:
+        _report(doc.Name, verdict="same", notCompared=notCompared)
+        _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
+        if state.get("cacheable", True):
+            _storeCache(state["key"], "same")
+        _resetModified(doc)
+        return
+    if state.get("cached") == "differ":
+        _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in found})
+        _warn(
+            f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
+            f"{len(found)} objects (warned before; the file as it was: {state.get('copy') or 'none'})",
+            doc.Name,
+        )
+        return
+    copy, where = _legacyCopy(doc, state)
+    labels = []
+    types = set()
+    objects = {}
+    _report(doc.Name, verdict="differ", objects=objects, notCompared=notCompared, copy=copy)
+    _warn(
+        f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects",
+        doc.Name,
+    )
+    for objName in sorted(found):
+        obj = doc.getObject(objName)
+        label = obj.Label if obj is not None else objName
+        labels.append(label)
+        if obj is not None:
+            types.add(obj.TypeId)
+        objects[objName] = summary(objName, before, after)
+        _warn(f"  {label}: {objects[objName]}", doc.Name)
+        for line in found[objName][:8]:
+            App.Console.PrintLog(f"{_PREFIX}    {line}\n")
+    texts = explanations(types, state["release"])
+    _report(doc.Name, explained=texts)
+    for text in texts:
+        _warn(f"  {text}", doc.Name)
+    if not texts:
+        _warn("  not explained by a listed change: report it", doc.Name)
+    if copy:
+        _warn(f"  the file as it was is kept as {copy}", doc.Name)
+    else:
+        _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
+    try:
+        meta = dict(doc.Meta)
+        meta[f"ForkCH.Upgrade.{old}"] = (
+            f"to {new}; legacy copy {copy if copy else 'none'}; features: {', '.join(labels)}"
+        )
+        doc.Meta = meta
+    except Exception as e:
+        _warn(f"  the record in the document could not be written ({e})")
+    _storeCache(state["key"], "differ", copy)
+
+
+def _resetModified(doc):
+    if not App.GuiUp:
+        return
+    try:
+        import FreeCADGui
+
+        guiDoc = FreeCADGui.getDocument(doc.Name)
+        if guiDoc is not None:
+            guiDoc.Modified = False
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------------------------
+# The legacy copy
+# ---------------------------------------------------------------------------------------------
+
+
+def _unchanged(path, key):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return st.st_size == key["size"] and st.st_mtime_ns == key["mtime"]
+
+
+def _freeName(folder, base):
+    stem, ext = os.path.splitext(base)
+    candidate = os.path.join(folder, base)
+    n = 2
+    while os.path.exists(candidate):
+        candidate = os.path.join(folder, f"{stem}.{n}{ext}")
+        n += 1
+    return candidate
+
+
+def _copySet(folder, files):
+    """Copies `files` [(path, release)] into `folder` (made if needed), never overwriting, and
+    appends LEGACY.txt. Returns {source path: copy path}."""
+    os.makedirs(folder, exist_ok=True)
+    copies = {}
+    for path, _release in files:
+        target = _freeName(folder, os.path.basename(path))
+        shutil.copy2(path, target)
+        copies[path] = target
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    with open(os.path.join(folder, LEGACY_RECORD), "a", encoding="utf-8") as fh:
+        for path, release in files:
+            fh.write(
+                f"{os.path.basename(copies[path])}\tsaved by {releaseName(release)}\t"
+                f"copied {stamp} by {buildName()}\n"
+            )
+    return copies
+
+
+def _legacyCopy(doc, state):
+    """The file as it was, with every other older-release document of the open from its folder
+    (their relative links resolve among the copies). Beside the file first, in the user's FreeCAD
+    folder if that fails. Returns (copy path or None, why not)."""
+    path = state["path"]
+    if not _unchanged(path, state["key"]):
+        return None, "the file changed on disk since it was read"
+    folder = os.path.dirname(os.path.abspath(path))
+    files = [(path, state["release"])]
+    for other in _state.values():
+        p = other.get("path")
+        if (
+            p
+            and p != path
+            and os.path.dirname(os.path.abspath(p)) == folder
+            and _unchanged(p, other["key"])
+        ):
+            files.append((p, other["release"]))
+    reasons = []
+    beside = os.path.join(folder, f"legacy-before-{_folderTag()}")
+    try:
+        copies = _copySet(beside, files)
+        state["copy"] = copies[path]
+        return copies[path], ""
+    except OSError as e:
+        reasons.append(f"beside the file: {e}")
+    fallback = os.path.join(
+        App.getUserAppDataDir(),
+        "CompatCheck",
+        "legacy",
+        state["key"]["sha256"][:12],
+        f"legacy-before-{_folderTag()}",
+    )
+    try:
+        copies = _copySet(fallback, files)
+        state["copy"] = copies[path]
+        return copies[path], ""
+    except OSError as e:
+        reasons.append(f"in the FreeCAD folder: {e}")
+    return None, "; ".join(reasons)
+
+
+# ---------------------------------------------------------------------------------------------
+# The check on a document already open (the gate's pass 5, scripts)
+# ---------------------------------------------------------------------------------------------
+
+
+# The status a stopped recompute leaves on the feature it stopped (Document::_recomputeFeature's
+# catch of Base::AbortException: an Esc on the progress bar)
+ABORT_STATUSES = ("User abort",)
+
+
+def stopped(doc):
+    """The objects of `doc` whose recompute the user stopped (ABORT_STATUSES): a stopped recompute
+    checks nothing (review pr323e-r3 R3-1)."""
+    found = []
+    for obj in doc.Objects:
+        try:
+            if obj.getStatusString() in ABORT_STATUSES:
+                found.append(obj.Name)
+        except Exception:
+            pass
+    return found
+
+
+def invalidNow(doc):
+    """The names of `doc`'s objects that are invalid now."""
+    return {obj.Name for obj in doc.Objects if "Invalid" in obj.State}
+
+
+def stillTouched(doc, already=(), invalidBefore=()):
+    """{object name: why} of the objects of `doc` a recompute left touched, and what depends on
+    them: features after a Body's roll-back bar, or a recompute stopped part way (review
+    pr323e-r1 R1-1). Their saved results were not recomputed, so they can't be compared, and a
+    "same" isn't cached."""
+    held = {}
+    unrun = set()
+    for obj in doc.Objects:
+        # An invalid object ran and failed (a failure stays touched): it is compared, valid ->
+        # invalid being a result change (review pr323e-r2 R2-1); unless it was invalid already
+        # before the recompute, when its state says nothing about this one (R3-2)
+        if obj.Name in already or "Touched" not in obj.State:
+            continue
+        if "Invalid" not in obj.State:
+            held[obj.Name] = "not recomputed (after a roll-back bar, or the recompute stopped)"
+            unrun.add(obj.Name)
+        elif obj.Name in invalidBefore:
+            held[obj.Name] = "invalid in the file and after the recompute"
+    for objName in list(held):
+        obj = doc.getObject(objName)
+        for dependant in obj.InListRecursive:
+            if dependant.Document is not doc or dependant.Name in already:
+                continue
+            # An object that may have run and failed again passes the hold on only to what the
+            # recompute left touched: a dependant that ran is compared, its valid -> invalid
+            # being a result change (review pr323e-r4 R4-1)
+            if objName in unrun or "Touched" in dependant.State:
+                held.setdefault(dependant.Name, f"depends on {obj.Label} ({held[objName]})")
+    return held
+
+
+def notComparedOf(doc):
+    """{object name: why} of what a check of `doc` leaves out, from what its restore recorded
+    alone: objects touched at the restore for a reason other than a naming migration, frozen
+    objects, and what depends on them in `doc`."""
+    reasons = dict(App.getRestoreTouches(doc))
+    for obj in doc.Objects:
+        if "Freeze" in obj.State:
+            reasons.setdefault(obj.Name, "frozen")
+    notCompared = dict(reasons)
+    for objName, why in reasons.items():
+        obj = doc.getObject(objName)
+        for dependant in obj.InListRecursive if obj is not None else ():
+            if dependant.Document is doc:
+                notCompared.setdefault(dependant.Name, f"depends on {obj.Label} ({why})")
+    return notCompared
+
+
+def checkDocument(doc):
+    """Checks `doc`, opened and not yet recomputed, against its recompute: records it now, touches
+    every object but frozen ones, recomputes, solves its assemblies, records again and compares.
+    Makes no copy, writes no cache and no `Meta`. Returns {"before", "after", "differences":
+    {object: lines}, "notCompared": {object: why}}."""
+    before = _record(doc)
+    notCompared = notComparedOf(doc)
+    invalidBefore = invalidNow(doc)
+    for obj in doc.Objects:
+        if "Freeze" not in obj.State:
+            obj.touch()
+    doc.recompute()
+    _solveAssemblies(doc)
+    after = _record(doc)
+    notCompared.update(stillTouched(doc, notCompared, invalidBefore))
+    halted = stopped(doc)
+    if halted:
+        notCompared.update({o.Name: "the recompute was stopped" for o in doc.Objects})
+    return {
+        "before": before,
+        "after": after,
+        "differences": compareRecords(before, after, notCompared),
+        "notCompared": notCompared,
+    }

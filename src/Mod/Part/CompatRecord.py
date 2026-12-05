@@ -81,6 +81,12 @@ TOLERANCE = {
     "rehearsal": (1e-14, 1e-11),
 }
 
+# A file saved on the other platform, after a recompute (ops#855, ops#883): free-form shapes differ
+# by platform up to 4.0e-9 relative, and an approximated surface's centre near 0 by 1.3e-6 mm. The
+# gate's other-platform passes and the difference check at an open (CompatCheck, ops#323 PR E1)
+# compare at it.
+CROSS_PLATFORM_TOLERANCE = (1e-8, 1e-5)
+
 # Properties left out of the record: derived, not content.
 SKIPPED_PROPERTIES = {
     # the element map's version: the reading build's own (the names are compared instead)
