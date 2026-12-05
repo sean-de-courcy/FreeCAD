@@ -3636,6 +3636,22 @@ const char* otherOriginOf(const std::vector<std::string>& names,
     return nullptr;
 }
 
+// The chamfer that generated \a name (ops#1232): the iteration tag of a top-level section whose
+// op code is `CHF` and whose mapper flags hold `GEN`, e.g. `{Chamfer}` in
+// `...;_;{Chamfer};CHF;0;F;0;GEN;_`; empty otherwise. A face a chamfer only modified (`MOD`), or one
+// made by any other feature, gives none; linked names inside a section are not followed.
+static std::string chamferMakerOf(std::string_view name)
+{
+    for (std::string_view section : NameAncestry::splitSections(name)) {
+        const auto& decoded = decodeSection(section);
+        if (decoded.opCode == "CHF" && decoded.hasMapperFlag("GEN")
+            && decoded.iterationTag != Data::EMPTY_VALUE && !decoded.iterationTag.empty()) {
+            return decoded.iterationTag;
+        }
+    }
+    return {};
+}
+
 bool mayBeQuietAtPlace(const std::vector<std::string>& names,
                        std::string_view oldName,
                        bool sameMaker)
@@ -7328,17 +7344,27 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // ops#1232: a chamfer's cone whose semi-angle follows the geometry around it (class
             // C's law along a hole's rim over a round: the legs change with the hole's distance
             // from the round) keeps no tier-2 survivor once its generator is drawn again. Under
-            // G2 only, so a pick is always a warned guess, the semi-angle is left out for a cone
-            // when nothing else survives: kind, axis and radius count, and G2's own tests (the
-            // shared source of policy D, the order, the wide reach, its gap and size) decide.
+            // G2 only, so a pick is always a warned guess, the semi-angle is left out when
+            // nothing else survives, for a cone the same chamfer generated (chamferMakerOf())
+            // as it generated the saved one: kind and axis count, and G2's own tests (the shared
+            // source of policy D, the order, the wide reach, its gap and size) decide. Cones of
+            // other makers keep tier 2's semi-angle (review mac1232-r1: a Revolution's other
+            // cone, of another slope, was guessed for a cone its sketch replaced by a step).
             // Neither tier 3 nor XP takes such a cone (`coneAngleOpen`), only the guess.
             bool coneAngleOpen = false;
-            if (agree.empty() && guessing && input.guessNoStructure && saved->type == 'F'
-                && saved->kind == "Cone") {
+            const std::string savedChamfer = agree.empty() && guessing && input.guessNoStructure
+                    && saved->type == 'F' && saved->kind == "Cone"
+                ? chamferMakerOf(oldName)
+                : std::string();
+            if (!savedChamfer.empty()) {
                 for (int k : open) {
                     ElementFingerprint now = fingerprintOf(pool.elements[k]);
+                    const auto& names = pool.elements[k].names;
                     if (now.type == 'F' && now.kind == "Cone"
-                        && now.radii.size() == saved->radii.size()) {
+                        && now.radii.size() == saved->radii.size()
+                        && std::any_of(names.begin(), names.end(), [&](const auto& name) {
+                               return chamferMakerOf(name) == savedChamfer;
+                           })) {
                         now.radii = saved->radii;
                         if (intrinsicAgrees(*saved, now, input.tolerances)) {
                             agree.push_back(k);
