@@ -1220,14 +1220,17 @@ class TestChamfer(unittest.TestCase):
         return shape.removeSplitter()
 
     def _coneWallChamfer(self, width, a=None):
-        """The test's own measure of one hole's chamfer (no fork code): the ball of radius
-        d = width tan(a / 2) rolled round the rim, at a, or at the narrowest or widest angle
-        (a = "narrowest" / "widest"), found by sampling. Its centre at each angle theta about the
-        hole's axis lies on that ruling of the cylinder of radius r + d and d inside the cone (by
+        """The test's own measure of one hole's chamfer (no fork code): two constant offsets, dWall
+        from the hole's wall and dFace from the cone (Onshape's construction, ops#1216), solved by
+        Newton so that both legs are width at the narrowest or widest angle's station (a =
+        "narrowest" / "widest"), found by sampling and a golden section; a leg runs from the rim's
+        point E to where a contact curve crosses E's normal plane. In the plane of symmetry x = 0
+        that is one ball, d = width tan(a / 2). The centre at each angle theta about the hole's axis
+        lies on that ruling of the cylinder of radius r + dWall and dFace inside the cone (by
         Newton); W, L and E are its contacts and the rim's point. The volume of the region between
         the three patches (E W on the cylinder, W L ruled, L E on the cone) by the divergence
         theorem: trapezoid rule in theta (periodic), Gauss in the patches' other parameter.
-        Returns (volume, d, a)"""
+        Returns (volume, (dWall, dFace), a)"""
         r, zc = self.HOLE_R, 10.0
         ta, ca = math.tan(self.CONE_DRAFT), math.cos(self.CONE_DRAFT)
 
@@ -1255,17 +1258,62 @@ class TestChamfer(unittest.TestCase):
             n1 = normal(ruling(theta, r, 0.0))
             return pi - math.acos(max(-1.0, min(1.0, sum(p * q for p, q in zip(n0, n1)))))
 
-        if a in ("narrowest", "widest"):
-            angles = [angleAt(2 * pi * k / 3600) for k in range(3600)]
-            a = min(angles) if a == "narrowest" else max(angles)
-        d = width * math.tan(a / 2)
+        sign = -1 if a == "narrowest" else 1
+        k0 = max(range(3600), key=lambda k: sign * angleAt(2 * pi * k / 3600))
+        lo, hi = 2 * pi * (k0 - 1) / 3600, 2 * pi * (k0 + 1) / 3600
+        golden = (math.sqrt(5) - 1) / 2
+        for _ in range(50):
+            p, q = hi - golden * (hi - lo), lo + golden * (hi - lo)
+            lo, hi = (lo, q) if sign * angleAt(p) > sign * angleAt(q) else (p, hi)
+        theta0 = (lo + hi) / 2
+        a = angleAt(theta0)
+        d0 = width * math.tan(a / 2)
+        offsets = [d0, d0]
 
-        def points(theta):
+        def points(theta, dWall=None, dFace=None):
+            dWall = offsets[0] if dWall is None else dWall
+            dFace = offsets[1] if dFace is None else dFace
             e = ruling(theta, r, 0.0)
-            c = ruling(theta, r + d, -d)
+            c = ruling(theta, r + dWall, -dFace)
             n = normal(c)
             return e, (r * math.cos(theta), c[1], zc + r * math.sin(theta)), \
-                tuple(ci + d * ni for ci, ni in zip(c, n))
+                tuple(ci + dFace * ni for ci, ni in zip(c, n))
+
+        def legs(dWall, dFace):
+            """Both legs at theta0: from E to where W's and L's curves cross E's normal plane"""
+            E = points(theta0, dWall, dFace)[0]
+            ahead = points(theta0 + 1e-6, dWall, dFace)[0]
+            behind = points(theta0 - 1e-6, dWall, dFace)[0]
+            T = [p - q for p, q in zip(ahead, behind)]
+            T = [x / math.sqrt(sum(y * y for y in T)) for x in T]
+            out = []
+            for k in (1, 2):
+                def g(t):
+                    return sum((p - q) * u for p, q, u in zip(points(t, dWall, dFace)[k], E, T))
+                t0, t1 = theta0 - 0.02, theta0 + 0.02
+                g0, g1 = g(t0), g(t1)
+                for _ in range(60):
+                    if g1 == g0 or abs(g1) < 1e-15:
+                        break
+                    t0, g0, t1 = t1, g1, t1 - g1 * (t1 - t0) / (g1 - g0)
+                    g1 = g(t1)
+                out.append(math.sqrt(sum((p - q) ** 2 for p, q in zip(points(t1, dWall, dFace)[k], E))))
+            return out
+
+        # Newton on both legs = width (differences of 1e-7)
+        for _ in range(20):
+            lw, lf = legs(*offsets)
+            fw, ff = lw - width, lf - width
+            if abs(fw) < 1e-12 and abs(ff) < 1e-12:
+                break
+            h = 1e-7
+            aw, af = legs(offsets[0] + h, offsets[1])
+            bw, bf = legs(offsets[0], offsets[1] + h)
+            j11, j21, j12, j22 = (aw - lw) / h, (af - lf) / h, (bw - lw) / h, (bf - lf) / h
+            det = j11 * j22 - j12 * j21
+            offsets[0] -= (fw * j22 - j12 * ff) / det
+            offsets[1] -= (j11 * ff - j21 * fw) / det
+        d = tuple(offsets)
 
         def onCone(p):
             n, f = normal(p), off(p)
@@ -1343,18 +1391,99 @@ class TestChamfer(unittest.TestCase):
     # angle varying round it, symmetric in the plane x = 0 only
     CONE_RIM_CENTRE = (0.0, 160.0)
 
-    def _coneRimHole(self):
+    def _coneRimHole(self, centre=None, pieces=1):
         V = FreeCAD.Vector
-        x, y = self.CONE_RIM_CENTRE
+        x, y = self.CONE_RIM_CENTRE if centre is None else centre
         shape = Part.makeCone(200, 140, 12).cut(Part.makeCylinder(3, 40, V(x, y, -10)))
         rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
                if not e.Degenerated
                and all(abs(math.hypot(p.x - x, p.y - y) - 3) < 1e-5 and p.z > 1 for p in e.discretize(8))]
-        self.assertEqual(len(rim), 1)
+        self.assertEqual(len(rim), pieces)
         edge = shape.Edges[int(rim[0][4:]) - 1]
-        self.assertTrue(edge.isClosed())
+        self.assertEqual(edge.isClosed(), pieces == 1)
         cone = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomCone"][0].Surface
         return shape, rim, edge, cone
+
+    def testChamferConeRimAtItsVertexAndOpposite(self):
+        # The reference at the rim's own vertex and at the point opposite it (the stations' march
+        # from the vertex both ways round, and the angle's branch at 180 deg): both legs w there
+        V = FreeCAD.Vector
+        shape, rim, edge, cone = self._coneRimHole()
+        cx, cy = self.CONE_RIM_CENTRE
+        centre = V(cx, cy, 0)
+        w = 0.75
+        vertex = edge.Vertexes[0].Point
+        opposite = self._rimPoint(edge, 2 * cx - vertex.x, 2 * cy - vertex.y)
+        for point in (vertex, opposite):
+            with self.subTest(point=point):
+                base, chamfer = self._varyingChamfer(shape, 2, rim, w)
+                chamfer.WidthPoints = [point]
+                self.Doc.recompute()
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                dWall, dFace, spread = self._twoOffsets(cone, chamfer.Shape, centre, 3, z=1)
+                self.assertLess(spread, 1e-6, (dWall, dFace))
+                legs = self._legsAt(chamfer.Shape, centre, 3, edge, point, z=1)
+                self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
+                self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+
+    def testChamferConeRimInPiecesIsTheOneEdgeRim(self):
+        # The same hole turned 90 deg about the cone's axis to (160, 0), across the cone's seam: the
+        # rim in two pieces. Its chamfer at the turned reference point has the one-edge rim's two
+        # offsets, and both legs w there. (Its volume is not compared: measured 4.209547 against the
+        # one-edge rim's 4.207637 with the same offsets, a rim-in-pieces matter of its own, ops#1216)
+        V = FreeCAD.Vector
+        cx, cy = self.CONE_RIM_CENTRE
+        w = 0.75
+        shape, rim, edge, cone = self._coneRimHole()
+        point = self._rimPoint(edge, cx + 3 * math.cos(math.radians(60)), cy + 3 * math.sin(math.radians(60)))
+        base, chamfer = self._varyingChamfer(shape, 2, rim, w)
+        chamfer.WidthPoints = [point]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        one = self._twoOffsets(cone, chamfer.Shape, V(cx, cy, 0), 3, z=1)
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        turned, rim2, edge2, cone2 = self._coneRimHole((cy, -cx), pieces=2)
+        point2 = V(point.y, -point.x, point.z)
+        base, chamfer = self._varyingChamfer(turned, 2, rim2, w)
+        chamfer.WidthPoints = [point2, point2]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        dWall, dFace, spread = self._twoOffsets(cone2, chamfer.Shape, V(cy, -cx, 0), 3, z=1)
+        self.assertLess(spread, 1e-6)
+        self.assertAlmostEqual(dWall, one[0], delta=1e-6)
+        self.assertAlmostEqual(dFace, one[1], delta=1e-6)
+        piece = min((turned.Edges[int(name[4:]) - 1] for name in rim2),
+                    key=lambda e: e.distToShape(Part.Vertex(point2))[0])
+        legs = self._legsAt(chamfer.Shape, V(cy, -cx, 0), 3, piece, point2, z=1)
+        self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
+        self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
+
+    def testChamferConeRimConcaveBothLegsW(self):
+        # A rod of radius 3 standing on the cone at (0, 160): the rim at its foot is concave, the
+        # ball in the air. Not measured on Onshape for this kind (the free-form kind refuses a
+        # concave rim); the construction's rule is the convex one's: both legs w at the reference
+        # point (60 deg round the rod), the test's own crossing of the rails with the normal plane
+        V = FreeCAD.Vector
+        cx, cy = self.CONE_RIM_CENTRE
+        w = 0.75
+        shape = Part.makeCone(200, 140, 12).fuse(Part.makeCylinder(3, 20, V(cx, cy, 0))).removeSplitter()
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated
+               and all(abs(math.hypot(p.x - cx, p.y - cy) - 3) < 1e-5 and 1 < p.z < 12 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        edge = shape.Edges[int(rim[0][4:]) - 1]
+        point = self._rimPoint(edge, cx + 3 * math.cos(math.radians(60)), cy + 3 * math.sin(math.radians(60)))
+        base, chamfer = self._varyingChamfer(shape, 2, rim, w)
+        chamfer.WidthPoints = [point]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        self.assertGreater(chamfer.Shape.Volume, base.Shape.Volume)
+        legs = self._legsAt(chamfer.Shape, V(cx, cy, 0), 3, edge, point, z=1)
+        self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
+        self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
 
     def testChamferConeRimBothLegsWAtTheStation(self):
         # At a reference point off the plane of symmetry (60 deg round the hole from +x), and at the

@@ -2071,7 +2071,8 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge, bool rimPiece = fa
              && ctx.request.chamferType == ChamferType::equalDistance && (data.closed || rimPiece)
              && ((s0.GetType() == GeomAbs_Cylinder && s1.GetType() == GeomAbs_Cone)
                  || (s0.GetType() == GeomAbs_Cone && s1.GetType() == GeomAbs_Cylinder))) {
-        // ops#942 section 4 point 12: a hole through a drafted wall, one ball rolled round it
+        // ops#942 section 4 point 12: a hole through a drafted wall, a ball rolled round it (two
+        // offsets since ops#1216: cylinderConeTool)
         data.line = false;
         data.cylinderCone = true;
         data.coneFace = s0.GetType() == GeomAbs_Cone ? 0 : 1;
@@ -11636,9 +11637,12 @@ TopoDS_Shape freeFormBeyond(
 
 /** The tool of a chamfer by equal distances along a closed edge between a cylinder and a cone it
  * is not coaxial with (a hole through a drafted wall; ops#942, notes/chamfer-varying-angle-942.md
- * section 4 point 12): one ball of radius d = w tan(a / 2) rolled round the edge, as ellipseTool's,
- * with no closed form. The ball's centre runs where the cylinder offset by d (radius R + s d) meets
- * the cone offset by d (the same axis and angle). The stations are angles about the cylinder's
+ * section 4 point 12): a ball rolled round the edge, as ellipseTool's, with no closed form; since
+ * ops#1216 (notes/chamfer-rim-freeform-1216.md 13, Onshape's construction) two constant offsets,
+ * dWall from the cylinder and dFace from the cone, solved so that both legs are w at the reference
+ * station (one ball d = w tan(a / 2) where that station lies in a plane of symmetry). The ball's
+ * centre runs where the cylinder offset by dWall (radius R + s dWall) meets the cone offset by
+ * dFace (the same axis and angle). The stations are angles about the cylinder's
  * axis from the edge's vertex: at each, the centre lies on that ruling of the offset cylinder, found
  * by Newton on the offset cone from the station before; the wall's contact W is the centre moved
  * radially back onto the cylinder (the same ruling as the edge's point E there), the cone's L the
@@ -11799,9 +11803,11 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
     // ops#1216 PR 2 (notes/chamfer-rim-freeform-1216.md 13, RB235, VA-H): Onshape's chamfer is two
     // constant offsets, dWall from the cylinder and dFace from the other face, set so that both
     // legs are w at the reference station (a leg: from the edge's point E to where its contact
-    // curve crosses E's normal plane). The plane and cone kinds keep one ball of d = w tan(a / 2),
-    // which that rule gives where both faces are flat across the edge in a plane of symmetry; the
-    // free-form kind solves the two offsets from it below
+    // curve crosses E's normal plane). The plane kind keeps one ball of d = w tan(a / 2), which
+    // that rule gives where both faces are flat across the edge in a plane of symmetry; the cone
+    // and free-form kinds solve the two offsets from it below (the cone kind since the fork's
+    // probe of ops#1216: one ball at Onshape's station missed its rails by up to 1.9 times the
+    // harness's tolerance)
     const double d = width * std::tan(angle / 2);
     double dWall = d;
     double dFace = d;
@@ -11874,13 +11880,16 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                             : "a chamfer's ball offset past its cone's apex");
         }
     };
-    // ops#1216 PR 2 (section 13, skeptic 14): the free-form kind's two offsets, by Newton on the two
-    // legs at the reference station from d for both. The stations are tracked from the vertex the
-    // short way round to the reference, and each contact curve's crossing of E's normal plane is
-    // bracketed on both sides of it. A failed solve keeps d, so that the checks below give their
-    // own refusals first, and then refuses
+    // ops#1216 PR 2 (section 13, skeptic 14): the two offsets (the free-form kind's, and the cone
+    // kind's since ops#1216's cone-legs fix), by Newton on the two legs at the reference station
+    // from d for both. The stations are tracked from the vertex the short way round to the
+    // reference, and each contact curve's crossing of E's normal plane is bracketed on both sides
+    // of it. A failed solve keeps d, so that the stations' and the free-form kind's checks below
+    // give their own refusals first, and then refuses with the solve's reason (never one ball
+    // built silently: TopoShapeExpansion fails it at every WidthAt)
     bool legsUnsolved = false;
-    if (freeForm) {
+    std::string legsReason;
+    {
         gp_Vec toReference(origin, referenceAt);
         const double phiReference
             = std::atan2(toReference.Dot(gp_Vec(y0)), toReference.Dot(gp_Vec(x0)));  // (-pi, pi]
@@ -12065,11 +12074,13 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
             }
             if (!solved) {
                 legsUnsolved = true;
+                legsReason = "the solve did not converge";
             }
         }
         catch (const Refusal& refusal) {
             FC_LOG("chamfer of varying angle: legs not solved (" << refusal.reason << ")");
             legsUnsolved = true;
+            legsReason = refusal.reason;
         }
         if (legsUnsolved) {
             dWall = d;
@@ -12203,7 +12214,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         }
     }
     if (legsUnsolved) {
-        refuse("a chamfer whose legs are its width could not be found");
+        refuse("a chamfer whose legs are its width could not be found (" + legsReason + ")");
     }
     // The edge itself is the stations' E: the analysis is the base's (an intersection edge on a
     // free-form face lies off it by up to its tolerance)
