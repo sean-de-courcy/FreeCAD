@@ -1193,7 +1193,7 @@ struct Representations
                 Point kept;
                 kept.point = point;
                 kept.parameter = point->Parameter();
-                if (point->IsPointOnCurveOnSurface()) {
+                if (point->IsPointOnSurface()) {
                     kept.parameter2 = point->Parameter2();
                 }
                 saved.points.push_back(kept);
@@ -1224,7 +1224,7 @@ struct Representations
             points.Clear();
             for (const auto& kept : saved.points) {
                 kept.point->Parameter(kept.parameter);
-                if (kept.point->IsPointOnCurveOnSurface()) {
+                if (kept.point->IsPointOnSurface()) {
                     kept.point->Parameter2(kept.parameter2);
                 }
                 points.Append(kept.point);

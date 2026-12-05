@@ -704,6 +704,7 @@ class TestHelix(unittest.TestCase):
 
         foot = half(0, 0.5).fuse(half(0.5, 1))
         self.assertEqual(len(bumps(foot)), 2)
+        self.assertAlmostEqual(foot.Volume, 8 * 8 * (2 + 0.5 / 9), delta=1e-6)
         tube = ring(low, cut).fuse(ring(cut, top))
         tube.rotate(Base.Vector(0, 0, 0), Base.Vector(0, 0, 1), 50)
         tube = tube.fuse(foot)
