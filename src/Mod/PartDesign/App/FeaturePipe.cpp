@@ -4410,14 +4410,18 @@ enum class DroppedPiece
 /// than that; and, for a stub, at least half of it lies past the plane. Sampled points alone missed
 /// slivers (ops#1289). The loose pieces seen stay 0.04 to
 /// 0.07 clear of the plane (notes/pipe-kink-corner-1098.md 12). A boolean that comes back empty
-/// makes the readings disagree, never a loose piece
+/// makes the readings disagree, never a loose piece.  envelope is the other leg's straight
+/// extension with its section filled (its bore included): a would-be stub on its own leg's side of
+/// the bisector plane and inside it is the leg's wall where the other leg's bore leaves the corner
+/// open, and is kept (ops#1098 review r8)
 DroppedPiece droppedPieceKind(
     const TopoDS_Shape& piece,
     double pieceVolume,
     const TopoDS_Shape& plain,
     const SpineKink& kink,
     double reach,
-    bool before
+    bool before,
+    const TopoDS_Shape& envelope
 )
 {
     if (plain.IsNull() || pieceVolume <= 0) {
@@ -4504,6 +4508,24 @@ DroppedPiece droppedPieceKind(
         // 0.3 % to 4 %) is neither: dropped, the arc leg lost 0.0066 at "out" 5 with the circle
         // 0.9 off outside (review r7, OutsideCircleOut5)
         if (past && extended && beyondPlain && extension >= pieceVolume / 2) {
+            // On its own side and inside the other leg's extended envelope: with a hollow profile
+            // outside the turn, the other leg's bore there leaves nothing in its place, so dropped,
+            // the corner's outer wall had a hole (review r8, AnnulusOutsideOut75WallHole; Onshape
+            // closes it, RB303). A solid profile's extension cuts every such piece away, so only
+            // a hollow profile's pieces read here
+            if (!envelope.IsNull() && pastPlane <= (1 - mitrePastPlaneShare) / 6 * pieceVolume) {
+                BRepAlgoAPI_Common inEnvelope(piece, envelope);
+                if (!inEnvelope.IsDone()) {
+                    return DroppedPiece::Unsure;
+                }
+                const double enveloped = volumeOf(inEnvelope.Shape());
+                if (enveloped >= mitrePastPlaneShare * pieceVolume) {
+                    return DroppedPiece::Loose;
+                }
+                if (enveloped > (1 - mitrePastPlaneShare) / 6 * pieceVolume) {
+                    return DroppedPiece::Unsure;
+                }
+            }
             return DroppedPiece::Stub;
         }
         // Loose: on its own leg's side of the bisector plane, as RB286's loose piece lies. Kept, a
@@ -4967,6 +4989,25 @@ Part::TopoShape sweepLegsAndMitre(
         std::vector<Part::TopoShape> keptBefore;
         std::vector<Part::TopoShape> keptAfter;
         double keptAfterVolume = 0;
+        // Each leg's straight extension with its section filled: the other side's envelope
+        TopoDS_Shape envelopes[2];
+        try {
+            for (int which = 0; which < 2; ++which) {
+                const TopoDS_Face section = TopoDS::Face(
+                    which == 0 ? kinkFaces[k] : kinkFaces[k].Moved(TopLoc_Location(turns[k]))
+                );
+                const gp_Vec along = which == 0 ? gp_Vec(kink.before) * extensions[k]
+                                                : gp_Vec(kink.after) * -extensions[k];
+                BRepBuilderAPI_MakeFace filled(BRepTools::OuterWire(section), true);
+                if (!filled.IsDone()) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
+                envelopes[which] = BRepPrimAPI_MakePrism(filled.Face(), along).Shape();
+            }
+        }
+        catch (const Standard_Failure&) {
+            return refuse(MitreRefusal::Reason::Join, kink);
+        }
         for (const auto* side : {&before, &after}) {
             for (size_t i = 1; i < side->size(); ++i) {
                 if (!within((*side)[i].second, kink.at, reaches[k])) {
@@ -4988,7 +5029,8 @@ Part::TopoShape sweepLegsAndMitre(
                     plains[beforeSide ? k : k + 1].getShape(),
                     kink,
                     reaches[k],
-                    beforeSide
+                    beforeSide,
+                    envelopes[beforeSide ? 1 : 0]
                 );
                 if (kind == DroppedPiece::Unsure) {
                     return refuse(MitreRefusal::Reason::Join, kink);

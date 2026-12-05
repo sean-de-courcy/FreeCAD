@@ -6980,6 +6980,33 @@ class TestPipeKinkCorner(unittest.TestCase):
                 if (kind, degrees) in onshape:
                     self.assertAlmostEqual(pipe.Shape.Volume, onshape[(kind, degrees)], delta=1e-5)
 
+    def testAHollowProfileOutsideTheTurnKeepsItsWall(self):
+        """Review r8, AnnulusOutsideOut75WallHole: the annulus r 0.5 / bore 0.2 of the test above set
+        0.6 off on the outside of the turn. One leg's extension wall inside the other leg's extended
+        bore, on its own side of the bisector plane, read as a stub and was dropped: a hole through
+        the corner's outer wall, 0.08 to 0.09 short, one valid shell. Onshape closes the wall (RB303):
+        "out" 75 10.726557477, "out" 60 10.576161608, "in" 60 11.819159743, each 0.0017 to 0.0023
+        under the bisector mitre on the arc's side; the fork builds the mitre (10.728272, 10.577871,
+        11.821441), so within 0.0025 of Onshape, never the hole's 0.08."""
+        c45 = math.cos(math.pi / 4)
+        kink = V(4, 0, 4)
+        onshape = {("out", 75): 10.726557477, ("out", 60): 10.576161608, ("in", 60): 11.819159743}
+        for (kind, degrees), volume in onshape.items():
+            with self.subTest(kind=kind, degrees=degrees):
+                self.renew()
+                a = math.radians(degrees)
+                d = V(math.cos(a), 0, math.sin(a) if kind == "out" else -math.sin(a))
+                edges = [
+                    Part.LineSegment(kink + d * 10, kink),
+                    Part.Arc(kink, V(4 - 4 * c45, 0, 4 * c45), V(0, 0, 0)),
+                ]
+                at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
+                x = -0.6 if kind == "out" else 0.6
+                pipe = self.pipe(edges, at=at, geometry=[models.circle(x, 0, 0.5), models.circle(x, 0, 0.2)])
+                self.assertValidSolid(pipe)
+                self.assertEqual(len(pipe.Shape.Shells), 1)
+                self.assertAlmostEqual(pipe.Shape.Volume, volume, delta=0.0025)
+
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line
         of 10 turned 10 degrees in builds; turned 10 degrees oblique (in and +Y at once), the line's
