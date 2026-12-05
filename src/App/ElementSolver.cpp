@@ -7325,6 +7325,28 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
             std::vector<int> agree = intrinsicSurvivors(open);
+            // ops#1232: a chamfer's cone whose semi-angle follows the geometry around it (class
+            // C's law along a hole's rim over a round: the legs change with the hole's distance
+            // from the round) keeps no tier-2 survivor once its generator is drawn again. Under
+            // G2 only, so a pick is always a warned guess, the semi-angle is left out for a cone
+            // when nothing else survives: kind, axis and radius count, and G2's own tests (the
+            // shared source of policy D, the order, the wide reach, its gap and size) decide.
+            // Neither tier 3 nor XP takes such a cone (`coneAngleOpen`), only the guess.
+            bool coneAngleOpen = false;
+            if (agree.empty() && guessing && input.guessNoStructure && saved->type == 'F'
+                && saved->kind == "Cone") {
+                for (int k : open) {
+                    ElementFingerprint now = fingerprintOf(pool.elements[k]);
+                    if (now.type == 'F' && now.kind == "Cone"
+                        && now.radii.size() == saved->radii.size()) {
+                        now.radii = saved->radii;
+                        if (intrinsicAgrees(*saved, now, input.tolerances)) {
+                            agree.push_back(k);
+                        }
+                    }
+                }
+                coneAngleOpen = !agree.empty();
+            }
             // The twin clause's source checks below (the origin, T1''s test) run for a twin
             // record of two or more as well, as if tier 1 had kept a twin: the literal stop of
             // PR 390 round 2f, its fifth silent find. Two circles of one sketch, one Pocket, one
@@ -7334,6 +7356,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool twinClause = state.twinSurvivor >= 0 || saved->twinCount >= 2;
             if (!agree.empty()) {
                 Nearest nearest = nearestOf(agree);
+                if (coneAngleOpen) {
+                    nearest.index = -1;
+                }
                 // XP: the board's top edge drawn again where it was, its other top edge within
                 // d_max (ops#394)
                 const auto place = nearest.index < 0 ? atPlaceAmong(agree) : std::vector<int>();
@@ -7516,7 +7541,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                   ? "guess: no structural candidate"
                                   : "guess: no structural candidate, redrawn in the same source"
                           )
-                        + ", tier 3 wide: " + describeNearest(wide) + derivedText(state, nullptr);
+                        + ", tier 3 wide: " + describeNearest(wide)
+                        + (coneAngleOpen ? ", the cone's semi-angle changed" : "")
+                        + derivedText(state, nullptr);
                     for (int k : agree) {
                         if (k != pick) {
                             state.guessAlternatives.push_back(k);
