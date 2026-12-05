@@ -142,6 +142,7 @@ from PartDesignTests.TestAttachAcrossContainers import TestAttachAcrossContainer
 # dressup features
 from PartDesignTests.TestFillet import TestFillet
 from PartDesignTests.TestFillet import TestSmoothEdgePicks  # FreeCAD-CH, ops#1005
+from PartDesignTests.TestFillet import TestFilletArcCorners  # FreeCAD-CH, ops#1343
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
