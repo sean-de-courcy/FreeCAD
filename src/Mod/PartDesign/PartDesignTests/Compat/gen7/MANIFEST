@@ -1,0 +1,296 @@
+{
+ "build": "26 3 0 52629 (Git) https://github.com/sean-de-courcy/FreeCAD 2026/12/03 16:08:34 origin/infra/release-head-c899,origin/fix/i1324-revolve-tangent-poles e2a1ddf23fd0736fc6f1a8f5a872a7e7821a5b5a",
+ "date": "2026-12-04 05:15 UTC",
+ "files": {
+  "AsmEdited.FCStd": "3df9b08e9cbe6f506d09cebf59c3005874e4532118dfac8a705562b152f736eb",
+  "AsmEditedPart.oracle.json": "2b5f075db7b8bd2c8baf4b0e795cc2e20761dda7c4b3e677f5ef676890c5606d",
+  "AsmEditedParts.FCStd": "ad5629c9338f71fa64a1b6d919ab359f462b4128fa4d3e0c7a8ba8c1579945a9",
+  "AsmFastened.FCStd": "f5c285a8c8774a2f3cc721ca6a995cfa12aa52086980b13550662cbf447d5687",
+  "AsmFastened.oracle.json": "24757923c58d744d582fbbefae7742848a1b9476c0e592657fc706c6d9b3c0f1",
+  "AsmFastenedParts.FCStd": "87171bd590d2d87cd08ae394c58463d9f443e72b8c917161727df5d5d24e1d95",
+  "AsmMotion.FCStd": "39924da90f070695f46e826d0da1ace24974c3ba4cd12b834bd57c816d44f812",
+  "AsmMotion.oracle.json": "0ae04e44d28ae258ac897d8342e6abae0fa3c5cebc9c68ee99093490bdbae6fe",
+  "AsmOnshapeFrames.FCStd": "62cb31ca0e8b44499a8d9d27ae1cb3c1c2768aca429e94c2f2c17465321aab11",
+  "AsmOnshapeFrames.oracle.json": "d19e672e58fadd1d3d5648424e59cd1a0f574d48fa72a97bb85131ca8533968d",
+  "AsmOnshapeFramesParts.FCStd": "6fbaa533184ad2dff832d395c99e098daf091a146742cfe661b5039a65469534",
+  "AsmSubAssembly.FCStd": "894ed4d53140c3b3ea1809a13ccfc91b1975e01a206ccfc07543d14acbaf5e43",
+  "AsmSubAssembly.oracle.json": "c82eb10b57438b478f1d08b2d0b3666944bf319a7b18789512b07e3e71682031",
+  "Binders.FCStd": "ee2cc45326e84feb5c175c1a53dc841de19d1b5bebdf8ef5160c041235ac0670",
+  "Binders.oracle.json": "abcaae77569fed63dba80446f9ec4ce3924c1ac56098c23c7b4bc56bdf062e94",
+  "BodyFromFeature.FCStd": "4d94b411994e8bb89c68194aaa0af867d8c04a004352a5f784dafb3bbf9600ff",
+  "BodyFromFeature.oracle.json": "9b4c46e7a0f254b9ea9af06fd8c4da87e89333bbd6f89a520a9342854c904305",
+  "ChamferVaryingAngle.FCStd": "0d5dd70e4377241e5f7b4d541500fe57e75a94c88cb112876439d7fc6c78799b",
+  "ChamferVaryingAngle.oracle.json": "3303eaf59feeeb6c42c846f3f2335ad2b7bcf015be8fbc72529a9f1ddb38cef2",
+  "DatumPlane.FCStd": "540284c2389f3e84ab93ae81626d8b04132c06bd62bef0d0f0f3194aca5b5b41",
+  "DatumPlane.oracle.json": "d54d3143afc5f4c793067c5d654608be0cbc52aa37cad858482a4d6d032c289f",
+  "DraftThickness.FCStd": "8ecb0025003074c565d9a3c3a2563bc8e5fbbc335d126f71713fbba6b1b2e83a",
+  "DraftThickness.oracle.json": "adf7057052e01a5dfb8e453f964aea69261b673eef0837e46c06d86178bb53d1",
+  "ExternalGeometry.FCStd": "4d778658185dc3ba435a4d82c0fa81f6b59b58a48a7164249a6eb1f200c24203",
+  "ExternalGeometry.oracle.json": "da7b9da83dee2e983a91c8a0bd618c6c807c1bd4a8f86227ab76b63de69b966a",
+  "FacePatternCentered.FCStd": "a5884e13d4d31cdcca7ed9cddb8e21f10da912fd2e7cd7211d6bec4b924b4dcd",
+  "FacePatternCentered.oracle.json": "bed050d63fe4eff6d292b4d195a635fed2b3fb692c0fd4e862b4c93fee3c51bc",
+  "FilletChamfer.FCStd": "2d2dacccff0b079b334b1413a569e31f2d43ab0133ba73810186c46ddf26f1c6",
+  "FilletChamfer.oracle.json": "fc56a674bffba680f0c1c40f1aed0595a9d6e96b1c1fa5a76da57a6df37f1bfd",
+  "GuessRecord.FCStd": "eff6893a3aabd7a20a55ecd4a36c22edc829d19f9c87b737b6e082debea4bdea",
+  "GuessRecord.oracle.json": "cb2c0ab7163ea11c8ac13b1ef93de82049d7e34fa981439eba1c1bdec0a9671c",
+  "HoleFeature.FCStd": "ba0901b26cc271e1f18b4e33b52ab944af8aafc94f7e084f36f33e0b0a777cfb",
+  "HoleFeature.oracle.json": "18aa30066f32d37f6717c2438d8ca402922d3208218a44a90c09383981bfd3f7",
+  "HolePatternCopied.FCStd": "fc732191981c45058974d1b670798d4a7d2cb6d70d61b83af41b474eb8390cac",
+  "HolePatternCopied.oracle.json": "f740397668177205e848bd05bbfee5fd0a82a5d0e31f41e70e54ac48cd7b4e6a",
+  "IndexToldGroups.FCStd": "adbea703f902a1a9d8787bf53ebdc05229fd109217af8011d5801aadbc51f2cb",
+  "IndexToldGroups.oracle.json": "f9b9cefab6afabdde437866201223444e135570d76868a06605260ac110b1d4c",
+  "LoftNormalToProfile.FCStd": "1423181b69c7a62abd6e6c8eb4c338d237dfc0565dcdc404ee75ce32ab02d4c8",
+  "LoftNormalToProfile.oracle.json": "37be30d17d084fcfd9c850ad62c9b8527a1818bda228b40d495a8fca29abfc35",
+  "LoftPipe.FCStd": "984aeb3343aa28da18a0ec7f418e658facf70254abaa242a79ef7106ec3c9e55",
+  "LoftPipe.oracle.json": "ae2339301e20f28eae13e6b1f2f1fbf9128886399ef23d438b4ce07b4c927e89",
+  "MergeAccepted.FCStd": "ef424c6dbd4d81dc877958dbaddf9849a9f1cfa9470727e1b1897edc5f14e32e",
+  "MergeAccepted.oracle.json": "ab2951b587ec6d8423da05516b25cb6508bc421005083bbd7439b4ca26407e20",
+  "MirroredMultiTransform.FCStd": "f80ae3e63a516e48a6619cf62ee1918564c5b254050482af453d7b5dfe8a3d09",
+  "MirroredMultiTransform.oracle.json": "a8b3e57a12f858f2af84ca10e3c3105a4c9f9f3aa5f7971c8fcf073077acc19f",
+  "MitreAtLobeCorners.FCStd": "572514f4e4366d8acd27ace003b23e7ae8c73c0abfac4739472e2b2b2121b4c4",
+  "MitreAtLobeCorners.oracle.json": "e7a7460ce6aaaee526369fcbf77aefad6357dd8bef95e9e06a97f78c3df81cb0",
+  "MitreRunOnHexagon.FCStd": "3d8d09ab08997532cc451b775fd232bc877c144543bb7139cf0b3c3481ee8c4f",
+  "MitreRunOnHexagon.oracle.json": "237f6b99d5c1d1c3de543a5ea66bd6fc2e2df36bc84c742d410a08576b16d6cd",
+  "MitreRunOnOctagonSphere.FCStd": "ecd811263819e75ca651f42fbd989a8d621857766197a4e9c7f41a8eea364810",
+  "MitreRunOnOctagonSphere.oracle.json": "951297e026991db6456691021e5302f88feb92a6132f4f1547329c8c79d9a4bd",
+  "PadPocket.FCStd": "9feca82486da815e4e2650705e5a5691d86831dc2ec27f1d48a4c63d37d98558",
+  "PadPocket.oracle.json": "22f7023f67852ce54dc20ac3cc3c6d16e5430b2f736130e23f24d4feaae738f8",
+  "PartBooleans.FCStd": "ab12a550f15ab16d87b8b0da7a3640fd1c7a40eae34b667b16165571f9c865c2",
+  "PartBooleans.oracle.json": "26cb208a369991acefcf34e89fd4ed0f157a10ded77699d9addb204bc13c5af3",
+  "PartFilletChamfer.FCStd": "208368b83bcb5d32086c6dab7fe40d7e0fe3d9a26b6eae3e1af63655f93ce40c",
+  "PartFilletChamfer.oracle.json": "450fd1305c51d9ef347726a0b18c70bbc0ca03889d0bdb9f021f1d5e664e906f",
+  "PartLoftSweep.FCStd": "ee04327cff09fdac62b8d2bc4fb3a159d11c8c1d1018259dca48b34cc4f88ec5",
+  "PartLoftSweep.oracle.json": "3896d2b04f1900135397b8b6d2d89942f8d7cb2a5daae9d8aef846dd62d029d9",
+  "PartPrimitives.FCStd": "90633baee446a6dbedd992bb8324be66f791721631310266d8a6a6c13fd60770",
+  "PartPrimitives.oracle.json": "6a839cd91298b4c5e5a9a07506b292d7eaf4b0025c324a8165e34f3de9a7c2d2",
+  "PartProfiles.FCStd": "8a228dd8364b95ef23d38186eaa8602ffdf4df3c03f49fb9e100776469bdabef",
+  "PartProfiles.oracle.json": "322ea3041c2f2e455a587e1a6eb14b342e8c185799c6d3856149d3977d809ef5",
+  "Patterns.FCStd": "1eea4cd47c86cdabb30f740684265fc2db9c6a281c6ca123f0c01af4e02a4db6",
+  "Patterns.oracle.json": "69377787fde2071d482b2a769979a890937dc1542779f6c9d9e6b609525f029e",
+  "PipeCorners.FCStd": "03323ce31837e9c735276b198e4b24366a414ccf79b7de78277395e77b57b6f3",
+  "PipeCorners.oracle.json": "ef2ee1198f314a02833d0b7c04c8ff6f6f888e1bc2930d281d0af4eb5a34c793",
+  "ReorderBar.FCStd": "3c5f0fa572bc33b29ceb973159378f7c28caf30a6e21bd65d07b5667af309b45",
+  "ReorderBar.oracle.json": "01df6cff6673dd39efeef6d70a2af773ddc1bd2118a5d3473430b7e54dac9a16",
+  "RevolutionGroove.FCStd": "b5d171ce1d36c979784fe006446fe088e59bbf98366d5a082643732e95357932",
+  "RevolutionGroove.oracle.json": "fb671ec42cf97a52b4935e154cb278a21b6689461a96c411fd040b3240e1b3f3",
+  "RevolveFreeFormProfile.FCStd": "4c80af42ce68168b9d5cf7b297a93c9034770c93310e30aac1efcc3d9db9751a",
+  "RevolveFreeFormProfile.oracle.json": "21d7bbb9f452b9817e64f03257f35cea2ec14a76ce0f4d3bbdec0d1f4099d17a",
+  "RoundOnSpline.FCStd": "a05c131eb912800d6c0ba75afef98a6d7d4038e9e9eab21be115fa4df38b59ee",
+  "RoundOnSpline.oracle.json": "f2c9495bbac827082472926ee1a4c8dbc6fbaef45f7799bc351ccc9322ab67a1",
+  "RoundUnderLeaningWall.FCStd": "2c152fd81c0da2b3ba29aba2fe465aa890f728503d321b7544ba1d0698764d12",
+  "RoundUnderLeaningWall.oracle.json": "82480e646addd85ce761213fe4f899221de142b223e7dce2a953b95a4edc19ed",
+  "ScriptCompound.FCStd": "1ce5c540124f0007b81bf84d262db6bf8c6437a831f1684676109ba905b5f222",
+  "ScriptCompound.oracle.json": "86053de5a075cc6340223cb28c46a5a109590ce6850e976444a046d259032804",
+  "SiblingCuts.FCStd": "b187cf0240a80cd2f423d3b8bc08e90748bca22b2ddca99f6bfe26487f24faad",
+  "SiblingCuts.oracle.json": "61ddcb9d51b73c53ad6818090e48ee46a65be728e400f865fd8997acc83edc1b",
+  "SidedVariants.FCStd": "9127025edbd6841d18d9965fe02b4cd079543f2d26fb857f640bd5e91372a585",
+  "SidedVariants.oracle.json": "8633333680cae842f3c91878acf172d24afa278c16c2add67b7a70fed885954b",
+  "SketchCarbonCopy.FCStd": "5a9081d3f57c8c0a173b927edc27895c450c759c3705496dc11fd8a80ba3c872",
+  "SketchCarbonCopy.oracle.json": "31303a71fb5f07d559301351dca747f64a9d29e5d987f7ea622fda71bcdbc959",
+  "SketchConstraints.FCStd": "f1e3a052763c7cfd93eb068544f3da28b440063f2699f79bc90c950697ffd172",
+  "SketchConstraints.oracle.json": "f434cf8dfc99a4d19a71907b601807453cf5b607f8c2e659c5c7b96291cb90f6",
+  "SketchCurves.FCStd": "ec6bf7b030c8caec841167df1935db51b827710148b621c90cd8c214922ae903",
+  "SketchCurves.oracle.json": "07e923508a1684969e06e1f8057cf06faa28cb7638a82c6fd2eeb80211d27355",
+  "SketchPatterns.FCStd": "601c462dd80f740fc1cda4808db7b1faaff654ff3081603e39552323f98ad393",
+  "SketchPatterns.oracle.json": "336b92f613ca3e88925e6f54bd966f5f466ecf52545cd78dbe43e9e0813fdf4a",
+  "SketchUnderConstrained.FCStd": "48ce34a501c9f216c0991adefb09fe91c852954fdf8f9aeb1ccc0402aff25fe0",
+  "SketchUnderConstrained.oracle.json": "abe05e8395aaed2d989af17a3e836ff79d1fa9ab6b87d928c2b74001985714e6",
+  "SplitHalves.FCStd": "dc5b20dc4ec82f779ae9b468d542c361384bba48d2f28a7f1b9db920e2465873",
+  "SplitHalves.oracle.json": "a64caf9d35b0f99439b2a9f8d2f3cff0a73d54f96a0f11c6b1052de92b589d42",
+  "StudioNewPart.FCStd": "e7e27087a5d7ee3cc5983ed2c55dbabff520db2c8f253017b2d22fc4e8e78a5f",
+  "StudioNewPart.oracle.json": "14c38342345911105bae9ad7d61bb6cbc4cae82c30bae40683180dfbfb219e88",
+  "SubShapeBinder.FCStd": "e0a954d927589f7716b09df1fabe82498a91787dd18c769e5e21500762560401",
+  "SubShapeBinder.oracle.json": "b0d1c7150e1590cbb285d661c849af9dc0a457a54527d4faed6b4aee61537ee3",
+  "SurfaceTubeSplit.FCStd": "b27157ecefbab743a31d9b9feba971fce558b8d3fc87f600269936773f801058",
+  "SurfaceTubeSplit.oracle.json": "09f21eb00593e7925035674e7b81c36da3ddffbc5e537dc1b7d404ab4dec845a",
+  "TwoDocuments.FCStd": "a0eda7e2c41a2fea43408bf8e54b08f5c6a8c2feb05628da9f65d4fe65d687ea",
+  "TwoDocuments.oracle.json": "b0dbc3292d5eb87346dd4496b32245418aea4e973c0abfc572d139245947577a",
+  "TwoDocumentsPart.FCStd": "b6dad47c32c667743ae5cc3bd8ec20ef9fd49bb327eeef9a85d1ffc288519c04",
+  "UpToCylinderBeside.FCStd": "8a738de8873bea01ee9d3b7bca27b37aa7629471b0bfbde878d2918d7cf84c61",
+  "UpToCylinderBeside.oracle.json": "7668b9491682edcb763d1ed5d31b3fb9152da8198c0e79b470ff19915b1708bd",
+  "UpToFace.FCStd": "78e37f52b114f066137104aa32f1a851d70b99090270a4b7572ca4a104367f75",
+  "UpToFace.oracle.json": "664185f1adc10c469da7b97637d333914c8bde8d34e446d39e3382cb485bcd60",
+  "UpToTwins.FCStd": "ab579261e790213517758960e6999422d5988d058508704b54b61fd9360d51e1",
+  "UpToTwins.oracle.json": "29a0638a42503c9f3210c2f8bded39657602c1450eb9a5a3e91f85ce2ad8eb3b",
+  "VarSetCopyDriven.FCStd": "ff8fe340c1927d9a5bc056184fad13273cfcd180659e3a9670e58cc93f79f0e2",
+  "VarSetCopyDriven.oracle.json": "744e173e2052e10fe2a5f7ad91257a5e4755644e5c52cb8c761042e4138841f9",
+  "VarSetDriven.FCStd": "b2ae3e5e0311d69cd259ab1c329e76aa7e39b4b2ea3973b48d30ff085ddec05c",
+  "VarSetDriven.oracle.json": "f25997b83ed51d165becf9a39e2ec51bd65e1b28ef458983c3c2e58465bc642f"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 7,
+ "models": {
+  "AsmEditedPart": [
+   "AsmEditedParts",
+   "AsmEdited"
+  ],
+  "AsmFastened": [
+   "AsmFastenedParts",
+   "AsmFastened"
+  ],
+  "AsmMotion": [
+   "AsmMotion"
+  ],
+  "AsmOnshapeFrames": [
+   "AsmOnshapeFramesParts",
+   "AsmOnshapeFrames"
+  ],
+  "AsmSubAssembly": [
+   "AsmSubAssembly"
+  ],
+  "Binders": [
+   "Binders"
+  ],
+  "BodyFromFeature": [
+   "BodyFromFeature"
+  ],
+  "ChamferVaryingAngle": [
+   "ChamferVaryingAngle"
+  ],
+  "DatumPlane": [
+   "DatumPlane"
+  ],
+  "DraftThickness": [
+   "DraftThickness"
+  ],
+  "ExternalGeometry": [
+   "ExternalGeometry"
+  ],
+  "FacePatternCentered": [
+   "FacePatternCentered"
+  ],
+  "FilletChamfer": [
+   "FilletChamfer"
+  ],
+  "GuessRecord": [
+   "GuessRecord"
+  ],
+  "HoleFeature": [
+   "HoleFeature"
+  ],
+  "HolePatternCopied": [
+   "HolePatternCopied"
+  ],
+  "IndexToldGroups": [
+   "IndexToldGroups"
+  ],
+  "LoftNormalToProfile": [
+   "LoftNormalToProfile"
+  ],
+  "LoftPipe": [
+   "LoftPipe"
+  ],
+  "MergeAccepted": [
+   "MergeAccepted"
+  ],
+  "MirroredMultiTransform": [
+   "MirroredMultiTransform"
+  ],
+  "MitreAtLobeCorners": [
+   "MitreAtLobeCorners"
+  ],
+  "MitreRunOnHexagon": [
+   "MitreRunOnHexagon"
+  ],
+  "MitreRunOnOctagonSphere": [
+   "MitreRunOnOctagonSphere"
+  ],
+  "PadPocket": [
+   "PadPocket"
+  ],
+  "PartBooleans": [
+   "PartBooleans"
+  ],
+  "PartFilletChamfer": [
+   "PartFilletChamfer"
+  ],
+  "PartLoftSweep": [
+   "PartLoftSweep"
+  ],
+  "PartPrimitives": [
+   "PartPrimitives"
+  ],
+  "PartProfiles": [
+   "PartProfiles"
+  ],
+  "Patterns": [
+   "Patterns"
+  ],
+  "PipeCorners": [
+   "PipeCorners"
+  ],
+  "ReorderBar": [
+   "ReorderBar"
+  ],
+  "RevolutionGroove": [
+   "RevolutionGroove"
+  ],
+  "RevolveFreeFormProfile": [
+   "RevolveFreeFormProfile"
+  ],
+  "RoundOnSpline": [
+   "RoundOnSpline"
+  ],
+  "RoundUnderLeaningWall": [
+   "RoundUnderLeaningWall"
+  ],
+  "ScriptCompound": [
+   "ScriptCompound"
+  ],
+  "SiblingCuts": [
+   "SiblingCuts"
+  ],
+  "SidedVariants": [
+   "SidedVariants"
+  ],
+  "SketchCarbonCopy": [
+   "SketchCarbonCopy"
+  ],
+  "SketchConstraints": [
+   "SketchConstraints"
+  ],
+  "SketchCurves": [
+   "SketchCurves"
+  ],
+  "SketchPatterns": [
+   "SketchPatterns"
+  ],
+  "SketchUnderConstrained": [
+   "SketchUnderConstrained"
+  ],
+  "SplitHalves": [
+   "SplitHalves"
+  ],
+  "StudioNewPart": [
+   "StudioNewPart"
+  ],
+  "SubShapeBinder": [
+   "SubShapeBinder"
+  ],
+  "SurfaceTubeSplit": [
+   "SurfaceTubeSplit"
+  ],
+  "TwoDocuments": [
+   "TwoDocumentsPart",
+   "TwoDocuments"
+  ],
+  "UpToCylinderBeside": [
+   "UpToCylinderBeside"
+  ],
+  "UpToFace": [
+   "UpToFace"
+  ],
+  "UpToTwins": [
+   "UpToTwins"
+  ],
+  "VarSetCopyDriven": [
+   "VarSetCopyDriven"
+  ],
+  "VarSetDriven": [
+   "VarSetDriven"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "win32"
+}
