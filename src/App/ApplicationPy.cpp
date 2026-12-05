@@ -1767,6 +1767,54 @@ PyObject* ApplicationPy::sGetRestoreTouches(PyObject* /*self*/, PyObject* args)
     PY_CATCH;
 }
 
+PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    const char* name = nullptr;
+    const char* message = nullptr;
+    int bound = 0;
+    if (!PyArg_ParseTuple(args, "O!ss|p", &DocumentPy::Type, &pyDoc, &name, &message, &bound)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        const std::string flag(name);
+        if (flag != "LegacyCopy" && flag != "NoLegacyCopy") {
+            PyErr_Format(PyExc_ValueError, "Unknown flag '%s' (LegacyCopy, NoLegacyCopy)", name);
+            return nullptr;
+        }
+        setCompatFlag(doc, flag, message, bound != 0);
+        Py_Return;
+    }
+    PY_CATCH;
+}
+
+PyObject* ApplicationPy::sGetCompatFlag(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    const char* name = nullptr;
+    if (!PyArg_ParseTuple(args, "O!s", &DocumentPy::Type, &pyDoc, &name)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        return Py::new_reference_to(Py::String(compatFlag(doc, name)));
+    }
+    PY_CATCH;
+}
+
 PyObject* ApplicationPy::sGetEditsSinceOpen(PyObject* /*self*/, PyObject* args)
 {
     PyObject* pyDoc = nullptr;
