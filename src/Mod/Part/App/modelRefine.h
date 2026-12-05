@@ -245,10 +245,22 @@ private:
     std::vector<ShapePairType> modifiedShapes;
     ShapeVectorType deletedShapes;
     bool modifiedSignal;
-    // ops#1106: the B-spline groups merged in this pass with their faces as built, and the faces of
-    // the groups a later pass leaves as they are
-    std::vector<std::pair<FaceVectorType, TopoDS_Face>> bsplineMerges;
+    // ops#1106, ops#1334: the groups merged and sewn in this pass with their faces as built, and
+    // the faces of the groups a later pass leaves as they are
+    struct SewnMerge
+    {
+        FaceVectorType group;
+        TopoDS_Face face;
+        bool bspline = false;
+        bool cylinder = false;
+    };
+    std::vector<SewnMerge> sewnMerges;
     FaceVectorType refusedFaces;
+    // the merged faces of a pass in the finished shell that fail their check, and the merges next
+    // to a face the sewing or the fuse spoiled (ops#1334): their groups' faces
+    FaceVectorType badMergeFaces() const;
+    // a failed cylinder group's sub-groups that build, each with its face (ops#1334, class T)
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>> grownCylinderGroups(const FaceVectorType& group);
 };
 
 // The edges of the cone, torus and sphere faces of `shape` that the face uniter would leave
