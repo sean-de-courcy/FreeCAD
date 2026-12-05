@@ -8160,6 +8160,13 @@ std::vector<SolveOutcome> solveOwner(const SolveInput& input)
                 list(index, "name");
             }
         }
+        // A missing reference's stored index, if the target has it (ops#1345)
+        if (!entry.storedIndex.empty() && names.find(entry.storedIndex) != names.end()
+            && !listed(entry.storedIndex)
+            && std::find(entry.excluded.begin(), entry.excluded.end(), entry.storedIndex)
+                == entry.excluded.end()) {
+            list(entry.storedIndex, "index");
+        }
         const Base::Placement& motion = judge.turned ? entry.turned->motion : *entry.frame;
         // (a record without sources only knows its frame moved)
         const bool piece = judge.turned && entry.turned->followed;

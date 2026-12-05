@@ -3965,3 +3965,41 @@ class TestNamingSolver(unittest.TestCase):
             sketch.addProperty("App::PropertyString", "Added")
 
         self._checkDigestCacheSees(change)
+
+    def testMigrationBreakKeepsStoredIndexAtNextSolve(self):
+        """ops#1345: a reference a naming migration broke loudly keeps the expected element among
+        its candidates at the target's next solve. Designed geometry (review557o_r2h's Migrated
+        model): a 20 x 10 x 10 pad turned onto itself, 180 deg about Z by its sketch's
+        AttachmentOffset, saved touched, its stamps aged; the holder's references to the front wall
+        and the edge at (10, -5) break loudly at the migration. The turn carried them to the wall
+        at y = +5 and the edge at (-10, 5): the stored index's elements (`?Face1`, `?Edge2`). After
+        the next solve of the Pad (touch all, recompute) the break lists the element where the
+        reference was (role `frame`), then the stored index's (role `index`)."""
+        from PartDesignTests.Scenarios.cases import review557o_r2h as r2h
+
+        def touchAll(self, doc):
+            for obj in doc.Objects:
+                obj.touch()
+
+        for base in (
+            r2h.RhMigratedTurnSaved,
+            r2h.RhMigratedRenamedTurnSaved,
+            r2h.RhMigratedSwappedTurnSaved,
+        ):
+            case = type(
+                base.__name__ + "NextSolve",
+                (base,),
+                {"steps": ("migrate", "touchAll"), "abstract": False, "touchAll": touchAll},
+            )
+            results = case("V2s").run()
+            for ref in ("front", "corner_edge"):
+                with self.subTest(case=base.__name__, ref=ref):
+                    migrate, after = results[ref].results
+                    self.assertEqual(migrate.verdict, "broken", migrate.message())
+                    record = after.record
+                    expected = record["expected_subs"]
+                    self.assertEqual(record["subs"], ["?" + name for name in expected])
+                    self.assertEqual(after.verdict, "broken", after.message())
+                    self.assertEqual(record["candidate_roles"], [["frame", "index"]])
+                    self.assertEqual(record["candidates"][0][1:], expected)
+                    self.assertNotIn(expected[0], record["candidates"][0][:1])
