@@ -35,6 +35,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 
 
+#include <App/Document.h>
 #include <SignalException.h>
 #include "FeatureChamfer.h"
 #include "FilletFallback.h"
@@ -110,6 +111,7 @@ App::DocumentObjectExecReturn* Chamfer::execute()
             return s == sizes.front();
         });
         Part::FilletFallback::Recorder recorder;
+        Part::FilletFallback::takeCornerBlend();
         TopoShape res = makeTopoShape();
         if (sameSizes && !edgeShapes.empty()) {
             // The same maker as below (the reference face is the edge's first ancestor), and the
@@ -179,6 +181,16 @@ App::DocumentObjectExecReturn* Chamfer::execute()
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
         recorder.report(Label.getValue());
         this->Shape.setValue(res);
+        // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
+        if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+            if (auto doc = getDocument()) {
+                const char* previous = doc->getWarningDescription(this);
+                doc->setWarning(
+                    this,
+                    previous && *previous ? std::string(previous) + "\n" + note : note
+                );
+            }
+        }
         return Part::FilletBase::execute();
     }
     catch (Base::Exception& e) {
