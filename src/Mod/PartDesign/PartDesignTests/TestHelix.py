@@ -659,17 +659,54 @@ class TestHelix(unittest.TestCase):
         circle with the band. All of them lie on one cylinder and touch, so the face uniter saw
         one group past one period, refused it whole, and the band stayed split; the band and the
         first strip alone make one face within one period, as Onshape's.
+        Under the tube sits a foot (8 x 8, 2 high) whose underside is a B-spline bump (a 3 x 3
+        quadratic patch, its middle pole 0.5 lower) made as two halves on two equal copies of
+        the surface. The face uniter merges the halves (one surface, as Onshape's); OCCT's
+        UnifySameDomain leaves them apart, so refine's UnifySameDomain fallback is refused here,
+        and the band merges only by the uniter's own grouping of the cylinder's faces.
         Expected: the shape is valid; each wall face spans at most one period; no wall face lies
         wholly below the circle, and the one face reaching down to z = -3 reaches above it; the
-        volume is the tube's plus the profile's area swept round its centroid (Pappus)."""
+        foot's underside is one face; the volume is the tube's, plus the foot's (8 * 8 * (2 +
+        0.5 / 9)), plus the profile's area swept round its centroid (Pappus)."""
         r, top, cut, low, z0, pitch = 76.5, 6.6, -1.0, -3.0, -0.3, 2.5
 
         def ring(z1, z2):
             at = Base.Vector(0, 0, z1)
             return Part.makeCylinder(r, z2 - z1, at).cut(Part.makeCylinder(r - 1, z2 - z1, at))
 
+        def bump():
+            surface = Part.BSplineSurface()
+            poles = [
+                [Base.Vector(72 + 4 * i, -4 + 4 * j, -5.5 if i == j == 1 else -5) for j in range(3)]
+                for i in range(3)
+            ]
+            surface.buildFromPolesMultsKnots(poles, [3, 3], [3, 3], [0, 1], [0, 1], False, False, 2, 2)
+            return surface
+
+        def half(u0, u1):
+            # a prism from the half [u0, u1] of a fresh copy of the bump up to the tube's bottom
+            under = bump().toShape(u0, u1, 0, 1)
+            faces = [under]
+            for edge in under.OuterWire.Edges:
+                p0, p1 = (v.Point for v in edge.Vertexes)
+                q0, q1 = Base.Vector(p0.x, p0.y, low), Base.Vector(p1.x, p1.y, low)
+                sides = [Part.LineSegment(a, b).toShape() for a, b in ((p0, q0), (q0, q1), (q1, p1))]
+                faces.append(Part.Face(Part.Wire(Part.__sortEdges__([edge] + sides))))
+            ring_ = [Base.Vector(v.Point.x, v.Point.y, low) for v in under.OuterWire.OrderedVertexes]
+            faces.append(Part.Face(Part.makePolygon(ring_ + ring_[:1])))
+            shell = Part.Shell(faces)
+            shell.sewShape()
+            return Part.Solid(Part.Shell(shell.Faces))
+
+        def bumps(shape):
+            return [f for f in shape.Faces if f.Surface.__class__.__name__ == "BSplineSurface"
+                    and f.BoundBox.ZMax < low - 1]
+
+        foot = half(0, 0.5).fuse(half(0.5, 1))
+        self.assertEqual(len(bumps(foot)), 2)
         tube = ring(low, cut).fuse(ring(cut, top))
         tube.rotate(Base.Vector(0, 0, 0), Base.Vector(0, 0, 1), 50)
+        tube = tube.fuse(foot)
 
         def walls(shape):
             return [
@@ -713,6 +750,7 @@ class TestHelix(unittest.TestCase):
         lowest = [f for f in faces if f.BoundBox.ZMin < low + 1e-6]
         self.assertEqual(len(lowest), 1)
         self.assertGreater(lowest[0].BoundBox.ZMax, cut + 0.1)
+        self.assertEqual(len(bumps(shape)), 1)
         area = centroid = 0.0
         for i in range(4):
             (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 4]
@@ -720,7 +758,7 @@ class TestHelix(unittest.TestCase):
             area += cross / 2
             centroid += (x1 + x2) * cross / 6
         centroid /= area
-        volume = pi * (r**2 - (r - 1) ** 2) * (top - low)
+        volume = pi * (r**2 - (r - 1) ** 2) * (top - low) + 8 * 8 * (2 + 0.5 / 9)
         volume += abs(area) * 2 * pi * centroid * height / pitch
         self.assertAlmostEqual(shape.Volume, volume, delta=1e-3)
 
