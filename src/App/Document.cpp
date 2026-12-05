@@ -699,6 +699,7 @@ struct CompatFlag
     std::string message;
     std::string file;
     int release;  // the release that saved the file: a legacy copy's saves keep it
+    std::optional<FileStamp> stamp;  // the file as it was when the flag was set
 };
 std::map<const Document*, std::map<std::string, CompatFlag>> compatFlags;
 }  // namespace
@@ -718,7 +719,8 @@ void App::setCompatFlag(const Document* doc, const std::string& name, const std:
         }
         return;
     }
-    compatFlags[doc][name] = CompatFlag {message, doc->FileName.getStrValue(), forkReleaseOf(doc)};
+    const std::string file = doc->FileName.getStrValue();
+    compatFlags[doc][name] = CompatFlag {message, file, forkReleaseOf(doc), stampOf(file)};
 }
 
 std::string App::compatFlag(const Document* doc, const std::string& name)
@@ -741,6 +743,47 @@ void App::forgetCompatFlags(const Document* doc)
 {
     compatFlags.erase(doc);
 }
+
+namespace
+{
+// The message of another open document's legacy copy whose file is \a file (a flag that still
+// holds), or "": a save or a copy onto it is refused (ops#323 E2, review r1 p1 and r2 Q1-Q2)
+std::string otherLegacyCopyAt(const Document* doc, const std::string& file)
+{
+    for (const auto& entry : compatFlags) {
+        const Document* other = entry.first;
+        if (other == doc) {
+            continue;
+        }
+        const std::string message = compatFlag(other, "LegacyCopy");
+        if (!message.empty() && samePath(other->FileName.getStrValue(), file)) {
+            return "it is the file of the open legacy copy '" + other->Label.getStrValue()
+                + "': " + message;
+        }
+    }
+    return {};
+}
+
+// A restore of \a doc from \a file keeps a flag only when it reads the file the flag was set for,
+// unchanged (a Revert); another file, or the same path holding another version (Reload,
+// Take Theirs), is not what the flag described (ops#323 E2, review r2 Q3)
+void keepCompatFlagsFor(const Document* doc, const std::string& file)
+{
+    auto it = compatFlags.find(doc);
+    if (it == compatFlags.end()) {
+        return;
+    }
+    const auto now = stampOf(file);
+    for (auto flag = it->second.begin(); flag != it->second.end();) {
+        const auto& was = flag->second.stamp;
+        const bool same = samePath(flag->second.file, file) && was && now && sameStamp(*was, *now);
+        flag = same ? std::next(flag) : it->second.erase(flag);
+    }
+    if (it->second.empty()) {
+        compatFlags.erase(it);
+    }
+}
+}  // namespace
 
 namespace
 {
@@ -3814,6 +3857,12 @@ bool Document::saveCopy(const char* file) const
     if (samePath(this->FileName.getStrValue(), checked)) {
         return false;
     }
+    // Nor over another open document's legacy copy (ops#323 E2, review r2 Q1)
+    if (const std::string legacy = otherLegacyCopyAt(this, checked); !legacy.empty()) {
+        throw Base::FileException(("No copy of '" + Label.getStrValue() + "' is saved there: "
+                                   + legacy).c_str(),
+                                  Base::FileInfo(checked));
+    }
     // FreeCAD-CH (ops#640, A1): the copy gets an id of its own; the open document keeps its id
     copyUids[this] = Base::Uuid::createUuid();
     struct Forget
@@ -4031,13 +4080,8 @@ bool Document::save()
         // Save As to another file is allowed (the flag holds for its own file only)
         std::string legacy = compatFlag(this, "LegacyCopy");
         // Another open document's legacy copy is not saved over either (a Save As onto it)
-        for (const auto& [other, flags] : compatFlags) {
-            auto flag = flags.find("LegacyCopy");
-            if (legacy.empty() && other != this && flag != flags.end()
-                && samePath(flag->second.file, FileName.getStrValue())) {
-                legacy = "it is the file of the open legacy copy '" + other->Label.getStrValue()
-                    + "': " + flag->second.message;
-            }
+        if (legacy.empty()) {
+            legacy = otherLegacyCopyAt(this, FileName.getStrValue());
         }
         if (!legacy.empty()) {
             throw Base::FileException(
@@ -4467,9 +4511,10 @@ void Document::restore(const char* filename,
     GetApplication().signalStartRestoreDocument(*this);
     App::forgetEditsSinceOpen(this);
     App::forgetRestoreTouches(this);
-    // A Revert reads the same file again: a legacy copy stays one (its flag holds while the file
-    // is the same; an open's new document has none). NoLegacyCopy was this open's (ops#323 E2)
-    App::setCompatFlag(this, "NoLegacyCopy", "");
+    // A Revert reads the same file again, unchanged: its flags stay (a legacy copy stays one; with
+    // no copy of the file as it was, the GUI still asks). Another file or version drops them; an
+    // open's new document has none (ops#323 E2)
+    keepCompatFlagsFor(this, filename);
     setStatus(Document::Restoring, true);
 
     d->partialLoadObjects.clear();

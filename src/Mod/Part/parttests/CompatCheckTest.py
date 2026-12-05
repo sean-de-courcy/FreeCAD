@@ -404,6 +404,91 @@ class CompatCheckTest(unittest.TestCase):
         with self.assertRaises(Exception):
             legacy.save()
 
+    def testLegacyCopyIsNotOverwrittenBySaveCopy(self):
+        """Another document's Save a Copy onto the legacy copy's file is refused too (review r2
+        Q1)."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        copy = CompatCheck.reports[doc.Name]["copy"]
+        App.closeDocument(doc.Name)
+        self._open(copy)
+        with open(copy, "rb") as fh:
+            original = fh.read()
+        other = App.newDocument("CompatCheckOther")
+        other.addObject("Part::Box", "Box")
+
+        # Act
+        with self.assertRaises(Exception) as refused:
+            other.saveCopy(copy)
+
+        # Assert
+        self.assertIn("open legacy copy", str(refused.exception))
+        with open(copy, "rb") as fh:
+            self.assertEqual(fh.read(), original)
+
+    def testStaleAsSavedFlagDoesNotBlockTheFile(self):
+        """A document reopened as saved and then saved elsewhere no longer holds the user's file:
+        the file opened again saves normally (review r2 Q2)."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        shown = CompatCheck.reopenAsSaved(doc.Name)
+        shown.saveAs(os.path.join(self.dir, "CompatCheckB.FCStd"))
+        CompatCheck.beforeRecompute = None
+        again, _ = self._open(path)
+
+        # Act
+        again.getObject("Box").Length = 11
+        again.recompute()
+        again.save()
+
+        # Assert
+        self.assertEqual(App.getCompatFlag(again, "LegacyCopy"), "")
+
+    def testReloadOfAnotherVersionDropsTheFlags(self):
+        """A restore that reads another version under the same path (Reload, Take Theirs) drops
+        the shown-as-saved flag; a Revert of the unchanged file keeps NoLegacyCopy (review r2
+        Q3, Q4)."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        shown = CompatCheck.reopenAsSaved(doc.Name)
+        self.assertTrue(App.getCompatFlag(shown, "LegacyCopy"))
+        writer = App.newDocument("CompatCheckWriter")
+        writer.addObject("Part::Box", "Box")
+        version = os.path.join(self.dir, "version.FCStd")
+        writer.saveCopy(version)
+        shutil.copyfile(version, path)  # another version under the same path (the sync)
+
+        # Act
+        shown.restore()
+
+        # Assert
+        self.assertEqual(App.getCompatFlag(shown, "LegacyCopy"), "")
+
+    def testRevertKeepsNoLegacyCopy(self):
+        """With no copy of the file as it was, a Revert of the unchanged file keeps the flag, so
+        the GUI still asks before a save in place (review r2 Q4)."""
+        # Arrange
+        path = self._saved()
+        with open(self._legacyFolder(path), "w") as fh:
+            fh.write("in the way\n")
+        userLegacy = os.path.join(App.getUserAppDataDir(), "CompatCheck", "legacy")
+        os.makedirs(userLegacy, exist_ok=True)
+        blocker = os.path.join(userLegacy, CompatCheck.fileKey(path)["sha256"][:12])
+        with open(blocker, "w") as fh:
+            fh.write("in the way\n")
+        self.addCleanup(os.remove, blocker)
+        doc = self._differ(path)
+        self.assertTrue(App.getCompatFlag(doc, "NoLegacyCopy"))
+
+        # Act
+        doc.restore()
+
+        # Assert
+        self.assertTrue(App.getCompatFlag(doc, "NoLegacyCopy"))
+
     def testReopenAsSavedKeepsLinksToIt(self):
         """A document of this release linking to the model: after the model is reopened as saved,
         the link finds the reopened model's box (App relinks by path)."""
