@@ -117,6 +117,17 @@ class TwoRimsRuledADeleted(_TwoRimsRuled):
         doc.HoleSketch.delGeometry(1)
 
 
+class TwoRimsRuledARedrawn(_TwoRimsRuled):
+    """Control: A's circle deleted and redrawn 1 nearer the round (d 1.5 -> 0.5), B's twin
+    distance: A's ruled face and rim are A's own (a new sketch entity), B's shape 9 away."""
+
+    def edit(self, doc):
+        self.dA = 0.5
+        c = self.centre(self.xA, self.dA)
+        doc.HoleSketch.delGeometry(1)
+        doc.HoleSketch.addGeometry(m.circle(c.x, c.y, self.s(self.rh)), False)
+
+
 # 2. A Revolution's cone (review mac1232-r1)
 
 
@@ -172,13 +183,16 @@ class _RevCones(Scenario):
         doc.recompute()
         self.ref("cone_point", doc.ConePoint, "AttachmentSupport", self.expectA, Attached())
 
-    def edit(self, doc):
-        """Line A (geometry 2, (40,2)-(38,4)) replaced by a step (40,2) (40,4) (38,4): cone A is
-        gone (BROKEN)."""
-        self.gone = True
+    def replaceLineA(self, doc, new):
+        """Line A (geometry 2, (40,2)-(38,4)) deleted and the lines `new` (unscaled) added."""
         sk = doc.Prof
         sk.delGeometry(2)
-        sk.addGeometry(m.polyline([self.s(*p) for p in [(40, 2), (40, 4), (38, 4)]]), False)
+        sk.addGeometry(m.polyline([self.s(*p) for p in new]), False)
+
+    def edit(self, doc):
+        """Line A replaced by a step (40,2) (40,4) (38,4): cone A is gone (BROKEN)."""
+        self.gone = True
+        self.replaceLineA(doc, [(40, 2), (40, 4), (38, 4)])
 
 
 class RevConeSteppedTwin(_RevCones):
@@ -187,6 +201,15 @@ class RevConeSteppedTwin(_RevCones):
 
     def points(self):
         return [(0, 0), (40, 0), (40, 2), (38, 4), (38, 5), (36, 7), (0, 7)]
+
+
+class RevConeTwinResloped(RevConeSteppedTwin):
+    """Control: as RevConeSteppedTwin, line A redrawn (40,2) to (38,3.2) then up to (38,4): the
+    new cone (a new sketch entity, another semi-angle) is A's own, the pick (guessed)."""
+
+    def edit(self, doc):
+        self.aTop = (38.0, 3.2)
+        self.replaceLineA(doc, [(40, 2), (38, 3.2), (38, 4)])
 
 
 # 3. A tapered pocket's cone (review mac1232-r1)
@@ -253,3 +276,15 @@ class TaperDeleteAKeep(_TaperPair):
     def edit(self, doc):
         self.gone = True
         doc.HoleSketch.delGeometry(0)
+
+
+class TaperRedrawAFarKeep(_TaperPair):
+    """Control: A's circle deleted and redrawn at x 10 (10 from its old place, B's cone 4.5 from
+    it), the taper kept: the redrawn hole's cone (a new sketch entity) is the user's pick, or a
+    break; never B's."""
+
+    def edit(self, doc):
+        sk = doc.HoleSketch
+        sk.delGeometry(0)
+        self.xA = 10.0
+        sk.addGeometry(m.circle(*self.s(self.xA, self.y, self.r)), False)
