@@ -12099,9 +12099,13 @@ TopoShape& TopoShape::makeElementChamfer(
             // A rim on a free-form face (freeFormRim above) or a rim in pieces fails at every WidthAt
             // where the construction refuses: OCCT's width all round there was never a varying
             // edge's chamfer before ops#1216 PR 3, and P2 wants no silent fallback (the Mac
-            // coordinator's ruling, ops#673 7330738649; c879's)
+            // coordinator's ruling, ops#673 7330738649; c879's). So does a rim whose two offsets
+            // could not be solved (ops#1216's cone-legs fix, skeptic change 1): it built one ball
+            // before, and OCCT's width all round would be a larger silent error
+            const bool legsUnsolved = !outcome->preferred
+                && outcome->reason.find("legs are its width could not be found") != std::string::npos;
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
-                || freeFormRim || rimInPieces) {
+                || freeFormRim || rimInPieces || legsUnsolved) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "
