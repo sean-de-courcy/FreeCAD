@@ -4865,10 +4865,11 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // pocket up to first kept a closed void of 4 faces inside the part at radius 400,
             // where Onshape has one shell). A cut that leaves more shells than its base had is
             // made again with the prism as built, and kept when that one adds no shell, removed
-            // material and is valid. Only there: elsewhere the cut with the prism as built ends
-            // with fewer edges than Onshape (straight-spline logos, ops#1223 class L), so a cut
-            // that builds today is unchanged. A pocket that rightly makes a void (a sketch inside
-            // the part) pays the second cut and keeps its first, which the second can't better
+            // material, holds no more than the first cut and is valid. Only there: elsewhere the
+            // cut with the prism as built ends with fewer edges than Onshape (straight-spline
+            // logos, ops#1223 class L), so a cut that builds today is unchanged. A pocket that
+            // rightly makes a void (a sketch inside the part) pays the second cut and keeps its
+            // first, which the second can't better
             if (cuts && booleanOperation == BooleanOperation::Subtraction && !apart
                 && !result.isNull() && !builtPrism.getShape().IsSame(prism.getShape())
                 && result.countSubShapes(TopAbs_SHELL) > base.countSubShapes(TopAbs_SHELL)) {
@@ -4895,8 +4896,16 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                              > base.countSubShapes(TopAbs_SHELL)) {
                         refused = "a new shell too";
                     }
-                    else if (cutRemovedNothing(builtPrism, base, again)) {
+                    else if (volumeOf(base) - volumeOf(again)
+                             <= 1e-6 * std::fabs(volumeOf(builtPrism))) {
+                        // signed: a cut that grew the part removed nothing either (review r1 F1)
                         refused = "it removed nothing";
+                    }
+                    else if (volumeOf(again)
+                             > volumeOf(result) + 1e-6 * std::fabs(volumeOf(builtPrism))) {
+                        // the first cut's broken outer shell reads high (it lacks the void's
+                        // faces); the cut that replaces it holds no more
+                        refused = "it removed less than the first";
                     }
                     else if (!again.isValid()) {
                         refused = "an invalid shape";
