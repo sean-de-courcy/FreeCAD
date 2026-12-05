@@ -68,7 +68,12 @@ AppExport bool takeNewerFormatNotice(const Document* doc);
  * it was set for, and holds only while the document has that file; a save to it clears both.
  * An empty \a message clears the flag.
  */
-AppExport void setCompatFlag(const Document* doc, const std::string& name, const std::string& message);
+/// With \a bound, the flag belongs to the place (a file in a legacy folder is a legacy copy
+/// whatever version is there): it outlives a restore that reads another version of that path.
+AppExport void setCompatFlag(const Document* doc,
+                             const std::string& name,
+                             const std::string& message,
+                             bool bound = false);
 /// The message of \a doc's flag \a name, or "" when it isn't set (or the document has another file).
 AppExport std::string compatFlag(const Document* doc, const std::string& name);
 /// Clears every flag of \a doc.

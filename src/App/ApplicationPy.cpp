@@ -1772,7 +1772,8 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
     PyObject* pyDoc = nullptr;
     const char* name = nullptr;
     const char* message = nullptr;
-    if (!PyArg_ParseTuple(args, "O!ss", &DocumentPy::Type, &pyDoc, &name, &message)) {
+    int bound = 0;
+    if (!PyArg_ParseTuple(args, "O!ss|p", &DocumentPy::Type, &pyDoc, &name, &message, &bound)) {
         return nullptr;
     }
 
@@ -1788,7 +1789,7 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
             PyErr_Format(PyExc_ValueError, "Unknown flag '%s' (LegacyCopy, NoLegacyCopy)", name);
             return nullptr;
         }
-        setCompatFlag(doc, flag, message);
+        setCompatFlag(doc, flag, message, bound != 0);
         Py_Return;
     }
     PY_CATCH;

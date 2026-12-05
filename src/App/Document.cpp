@@ -700,11 +700,15 @@ struct CompatFlag
     std::string file;
     int release;  // the release that saved the file: a legacy copy's saves keep it
     std::optional<FileStamp> stamp;  // the file as it was when the flag was set
+    bool bound = false;  // of the place (a legacy folder), not of one version (review r3 R3-1)
 };
 std::map<const Document*, std::map<std::string, CompatFlag>> compatFlags;
 }  // namespace
 
-void App::setCompatFlag(const Document* doc, const std::string& name, const std::string& message)
+void App::setCompatFlag(const Document* doc,
+                        const std::string& name,
+                        const std::string& message,
+                        bool bound)
 {
     if (!doc) {
         return;
@@ -720,7 +724,7 @@ void App::setCompatFlag(const Document* doc, const std::string& name, const std:
         return;
     }
     const std::string file = doc->FileName.getStrValue();
-    compatFlags[doc][name] = CompatFlag {message, file, forkReleaseOf(doc), stampOf(file)};
+    compatFlags[doc][name] = CompatFlag {message, file, forkReleaseOf(doc), stampOf(file), bound};
 }
 
 std::string App::compatFlag(const Document* doc, const std::string& name)
@@ -776,7 +780,8 @@ void keepCompatFlagsFor(const Document* doc, const std::string& file)
     const auto now = stampOf(file);
     for (auto flag = it->second.begin(); flag != it->second.end();) {
         const auto& was = flag->second.stamp;
-        const bool same = samePath(flag->second.file, file) && was && now && sameStamp(*was, *now);
+        const bool samePlace = samePath(flag->second.file, file);
+        const bool same = samePlace && (flag->second.bound || (was && now && sameStamp(*was, *now)));
         flag = same ? std::next(flag) : it->second.erase(flag);
     }
     if (it->second.empty()) {
@@ -797,6 +802,11 @@ int forkReleaseToSave(const Document* doc)
     if (it != compatFlags.end()) {
         auto legacy = it->second.find("LegacyCopy");
         if (legacy != it->second.end()) {
+            // The release of the version read last (a Reload of a legacy folder's file reads
+            // another one); after a save its record is gone, and the flag's own stays
+            if (auto read = documentForkReleases.find(doc); read != documentForkReleases.end()) {
+                legacy->second.release = read->second.release;
+            }
             return std::min(ForkRelease, legacy->second.release);
         }
     }

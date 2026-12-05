@@ -321,7 +321,9 @@ def snapshot(doc):
                 "path": _canonical(path),
             }
             _say(f"'{doc.Label}' is {message}", doc.Name)
-            _flag(doc, "LegacyCopy", message)
+            # A legacy folder's file is one whatever version is there; "reopened as saved"
+            # describes the version read
+            _flag(doc, "LegacyCopy", message, bound=not asSaved)
             return LEGACY
         if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
             return SKIP
@@ -644,11 +646,11 @@ def documentState(doc):
     return state
 
 
-def _flag(doc, name, message):
+def _flag(doc, name, message, bound=False):
     """Sets the document flag `name` (App.setCompatFlag, ops#323 PR E2): `LegacyCopy` refuses a
     save in place, `NoLegacyCopy` makes the GUI ask first."""
     try:
-        App.setCompatFlag(doc, name, message)
+        App.setCompatFlag(doc, name, message, bound)
     except Exception as e:  # a build without the flags
         App.Console.PrintLog(f"{_PREFIX}no {name} flag ({e})\n")
 

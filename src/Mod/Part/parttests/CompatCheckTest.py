@@ -467,6 +467,39 @@ class CompatCheckTest(unittest.TestCase):
         # Assert
         self.assertEqual(App.getCompatFlag(shown, "LegacyCopy"), "")
 
+    def testReloadOfALegacyFolderFileKeepsTheFlag(self):
+        """A file in a legacy folder stays a legacy copy whatever version is there (review r3
+        R3-1): after a restore that reads its file touched, or replaced by another old-release
+        version, a save in place is still refused, and a Save As elsewhere carries the release of
+        the version read."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        copy = CompatCheck.reports[doc.Name]["copy"]
+        App.closeDocument(doc.Name)
+        legacy, _ = self._open(copy)
+        stat = os.stat(copy)
+        os.utime(copy, (stat.st_atime, stat.st_mtime + 10))  # a sync touching it
+
+        # Act
+        legacy.restore()
+
+        # Assert
+        self.assertIn("legacy copy", App.getCompatFlag(legacy, "LegacyCopy"))
+        with self.assertRaises(Exception):
+            legacy.save()
+        other = self._saved("CompatCheckOther", release=App.getForkRelease() - 2)
+        shutil.copyfile(other, copy)  # another old-release version arrives
+        legacy.restore()
+        self.assertIn("legacy copy", App.getCompatFlag(legacy, "LegacyCopy"))
+        with self.assertRaises(Exception):
+            legacy.save()
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        kept = os.path.join(elsewhere, "Kept.FCStd")
+        legacy.saveAs(kept)
+        self.assertEqual(_savedRelease(kept), App.getForkRelease() - 2)
+
     def testRevertKeepsNoLegacyCopy(self):
         """With no copy of the file as it was, a Revert of the unchanged file keeps the flag, so
         the GUI still asks before a save in place (review r2 Q4)."""
