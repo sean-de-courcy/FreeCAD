@@ -1,0 +1,510 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# ***************************************************************************
+# *                                                                         *
+# *   This file is part of FreeCAD.                                         *
+# *                                                                         *
+# *   FreeCAD is free software: you can redistribute it and/or modify it    *
+# *   under the terms of the GNU Lesser General Public License as           *
+# *   published by the Free Software Foundation, either version 2.1 of the  *
+# *   License, or (at your option) any later version.                       *
+# *                                                                         *
+# *   FreeCAD is distributed in the hope that it will be useful, but        *
+# *   WITHOUT ANY WARRANTY; without even the implied warranty of            *
+# *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU      *
+# *   Lesser General Public License for more details.                       *
+# *                                                                         *
+# *   You should have received a copy of the GNU Lesser General Public      *
+# *   License along with FreeCAD. If not, see                               *
+# *   <https://www.gnu.org/licenses/>.                                      *
+# *                                                                         *
+# ***************************************************************************
+"""The difference check at the open of an older release's file (FreeCAD-CH ops#323 PR E1,
+CompatCheck.py).
+
+The model: a box 10 x 6 x 4 with a blind hole, a cylinder r 1 from z = 2 to z = 4 cut from it, and
+the cut's four top edges filleted. Saved by this build, its `ForkRelease` is rewritten one below
+this build's, so the open treats it as a file of the previous release. The stand-in for a result
+change (probe P3's): the cylinder moved down to z = 1 between the snapshot and the recompute, so the
+hole is 3 deep and the cut's volume falls by pi (one more unit of the r 1 hole)."""
+
+import math
+import os
+import re
+import shutil
+import tempfile
+import unittest
+import zipfile
+
+import FreeCAD as App
+
+import CompatCheck
+
+FORK_RELEASE = re.compile(r'(<Document\b[^>]*\bForkRelease=")(\d+)(")')
+
+
+def _editDocumentXml(path, edit):
+    """Rewrites the file's Document.xml in place with `edit(text)`, every other entry byte for
+    byte."""
+    temp = path + ".tmp"
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "Document.xml":
+                text = data.decode("utf-8")
+                data = edit(text).encode("utf-8")
+            zout.writestr(item, data)
+    os.replace(temp, path)
+
+
+def _setRelease(path, release):
+    """Rewrites the file's `ForkRelease` in place, every other entry byte for byte."""
+
+    def edit(text):
+        text, count = FORK_RELEASE.subn(lambda m: f"{m[1]}{release}{m[3]}", text, count=1)
+        assert count == 1, "no ForkRelease in Document.xml"
+        return text
+
+    _editDocumentXml(path, edit)
+
+
+class AbortingCopy:
+    """A Part::FeaturePython copy of its Source's shape whose recompute stops while `stop` is set
+    (the test treats its message as a stopped recompute's status)."""
+
+    stop = False
+
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyLink", "Source")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        if AbortingCopy.stop:
+            raise App.Base.FreeCADAbort("stopped by the test")
+        obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class CompatCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheck-"))
+        self.cache = os.path.join(self.dir, "cache", "cache.json")
+        self._cachePath = CompatCheck.cachePath
+        CompatCheck.cachePath = lambda: self.cache
+        self._env = os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        CompatCheck.cachePath = self._cachePath
+        CompatCheck.beforeRecompute = None
+        if self._env is not None:
+            os.environ["FREECAD_COMPAT_CHECK"] = self._env
+        else:
+            os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        for name in list(App.listDocuments()):
+            if name.startswith("CompatCheck"):
+                App.closeDocument(name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    # -- the model ---------------------------------------------------------------------------
+
+    def _saved(self, name="CompatCheckModel", folder=None, release=None):
+        """The model saved in `folder`, its ForkRelease set to `release` (default: this build's
+        minus 1). Returns the path."""
+        doc = App.newDocument(name)
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 2
+        tool.Placement.Base = App.Vector(5, 3, 2)
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = cut
+        top = [
+            i + 1
+            for i, e in enumerate(cut.Shape.Edges)
+            if abs(e.BoundBox.ZMin - 4) < 1e-9 and abs(e.BoundBox.ZMax - 4) < 1e-9
+            and e.Curve.TypeId == "Part::GeomLine"
+        ]
+        self.assertEqual(len(top), 4)
+        fillet.Edges = [(i, 0.5, 0.5) for i in top]
+        doc.recompute()
+        self.assertTrue(fillet.Shape.isValid())
+        folder = folder or self.dir
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1 if release is None else release)
+        return path
+
+    def _open(self, path):
+        """The opened document and the check's report lines for it (CompatCheck.reports)."""
+        CompatCheck.reports.clear()
+        doc = App.openDocument(path)
+        entry = CompatCheck.reports.get(doc.Name, {})
+        return doc, "".join(line + chr(10) for line in entry.get("lines", []))
+
+    @staticmethod
+    def _legacyFolder(path):
+        return os.path.join(os.path.dirname(path), f"legacy-before-{CompatCheck._folderTag()}")
+
+    # -- the tests ---------------------------------------------------------------------------
+
+    def testUnchangedIsSameAndCached(self):
+        """A file whose recompute gives its saved results: "same", no copy, a cache entry, and the
+        next open of the unchanged file skips the check."""
+        # Arrange
+        path = self._saved()
+
+        # Act
+        doc, log = self._open(path)
+        App.closeDocument(doc.Name)
+        again, log2 = self._open(path)
+
+        # Assert
+        self.assertIn("against", log)
+        self.assertRegex(log, r"Checked 'CompatCheckModel' \(saved by .*\) against .*: same")
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertTrue(os.path.isfile(self.cache))
+        self.assertNotIn("Checked 'CompatCheckModel'", log2, "the cache skips the second check")
+        self.assertNotIn("ForkCH.Upgrade", "".join(again.Meta.keys()))
+
+    def testResultChangeIsReportedAndCopied(self):
+        """The stand-in change: "differ" with the cut, the fillet and the tool listed, the cut's
+        volume down by pi; the copy is the file's bytes; LEGACY.txt and Meta are written; the next
+        open reports one line, still recomputed."""
+        # Arrange
+        path = self._saved()
+        with open(path, "rb") as fh:
+            original = fh.read()
+        volumes = {}
+
+        def moveTool(doc):
+            volumes["before"] = doc.getObject("Cut").Shape.Volume
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        CompatCheck.beforeRecompute = moveTool
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("computes differently", log)
+        for label in ("Cut", "Fillet", "Tool"):
+            self.assertRegex(log, rf"\n?.*  {label}: ", label)
+        self.assertNotRegex(log, r"  Box: ")
+        cut = doc.getObject("Cut").Shape.Volume
+        self.assertAlmostEqual(volumes["before"] - cut, math.pi, places=6)
+        self.assertAlmostEqual(cut, 240 - 3 * math.pi, places=6)
+        self.assertIn("not explained by a listed change", log)
+        folder = self._legacyFolder(path)
+        copy = os.path.join(folder, os.path.basename(path))
+        with open(copy, "rb") as fh:
+            self.assertEqual(fh.read(), original)
+        record = open(os.path.join(folder, CompatCheck.LEGACY_RECORD), encoding="utf-8").read()
+        self.assertIn(os.path.basename(path), record)
+        meta = [v for k, v in doc.Meta.items() if k.startswith("ForkCH.Upgrade.")]
+        self.assertEqual(len(meta), 1)
+        self.assertIn("Cut", meta[0])
+        App.closeDocument(doc.Name)
+
+        CompatCheck.beforeRecompute = moveTool
+        doc, log2 = self._open(path)
+        self.assertIn("warned before", log2)
+        self.assertAlmostEqual(doc.getObject("Cut").Shape.Volume, 240 - 3 * math.pi, places=6)
+        self.assertFalse(os.path.exists(os.path.join(folder, "CompatCheckModel.2.FCStd")))
+
+    def testSavedTouchedIsNotCompared(self):
+        """An object saved touched, and what depends on it, are not compared: the tool moved
+        and saved touched gives no difference, and the log names them."""
+        # Arrange
+        doc = App.newDocument("CompatCheckTouched")
+        box = doc.addObject("Part::Box", "Box")
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 20
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        tool.Radius = 2  # an edit saved without a recompute
+        path = os.path.join(self.dir, "CompatCheckTouched.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertRegex(log, r"Checked 'CompatCheckTouched' .*: same")
+        self.assertIn("'CompatCheckTouched': 2 objects not compared", log)
+        self.assertEqual(
+            sorted(CompatCheck.notComparedOf(doc)), ["Cut", "Tool"], "the tool and what uses it"
+        )
+
+    def testNotChecked(self):
+        """No check: a release-0 file, a pre-beta file, the switch off, a legacy copy."""
+        cases = {
+            "CompatCheckZero": dict(release=0),
+            "CompatCheckPreBeta": dict(release=CompatCheck.BETA_RELEASE - 1),
+        }
+        for name, kwargs in cases.items():
+            with self.subTest(name):
+                path = self._saved(name, **kwargs)
+                doc, log = self._open(path)
+                self.assertNotIn("Checked '", log)
+                App.closeDocument(doc.Name)
+        with self.subTest("switch off"):
+            path = self._saved("CompatCheckOff")
+            os.environ["FREECAD_COMPAT_CHECK"] = "0"
+            doc, log = self._open(path)
+            os.environ.pop("FREECAD_COMPAT_CHECK")
+            self.assertNotIn("Checked '", log)
+            App.closeDocument(doc.Name)
+        with self.subTest("legacy copy"):
+            folder = os.path.join(self.dir, f"legacy-before-{CompatCheck._folderTag()}")
+            path = self._saved("CompatCheckLegacy", folder=folder)
+            with open(os.path.join(folder, CompatCheck.LEGACY_RECORD), "w") as fh:
+                fh.write("x\n")
+            doc, log = self._open(path)
+            self.assertNotIn("Checked '", log)
+            self.assertIn("is a legacy copy", log)
+
+    def testCopyFallsBackToTheUserFolder(self):
+        """When the copy beside the file can't be made (a file stands where the legacy folder
+        would go), the copy goes to the FreeCAD folder and the report names it."""
+        # Arrange
+        path = self._saved()
+        with open(self._legacyFolder(path), "w") as fh:
+            fh.write("in the way\n")
+        CompatCheck.beforeRecompute = lambda doc: setattr(doc.getObject("Tool"), "Height", 1.5)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("computes differently", log)
+        self.assertIn(os.path.join("CompatCheck", "legacy"), log)
+        self.assertNotIn("no copy of the file as it was could be made", log)
+
+    def testRolledBackBodyIsNotSame(self):
+        """Features after a Body's roll-back bar aren't recomputed at the open, so their saved
+        results can't be compared: they are listed as not compared and the file isn't cached
+        "same", whatever a later release would compute for them (review pr323e-r1 R1-1). The
+        model: a Body with a box 10 x 6 x 4 and a cylinder r 1 h 2 cut at (5, 3, 2), saved with
+        its Tip on the box; the stand-in change widens the cut to r 1.5."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        # Arrange
+        doc = App.newDocument("CompatCheckRolledBack")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        hole = body.newObject("PartDesign::SubtractiveCylinder", "Hole")
+        hole.Radius, hole.Height = 1, 2
+        hole.Placement.Base = App.Vector(5, 3, 2)
+        doc.recompute()
+        self.assertAlmostEqual(body.Shape.Volume, 240 - 2 * math.pi, places=6)
+        body.Tip = box
+        doc.recompute()
+        path = os.path.join(self.dir, "CompatCheckRolledBack.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: setattr(d.getObject("Hole"), "Radius", 1.5)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertIn("Hole", report.get("notCompared", {}))
+        self.assertIn("objects not compared", log)
+        self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)), "not cached")
+
+    def testFailingFeatureIsDiffer(self):
+        """A feature that fails at the recompute stays touched; it ran, so it is compared: valid
+        -> invalid is a difference, and the copy is kept (review pr323e-r2 R2-1). The model's
+        fillet radius set to 5, more than the box's 4 mm height allows."""
+        # Arrange
+        path = self._saved()
+        CompatCheck.beforeRecompute = lambda doc: setattr(
+            doc.getObject("Fillet"), "Edges", [(e, 5.0, 5.0) for e, _, _ in doc.getObject("Fillet").Edges]
+        )
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("Invalid", doc.getObject("Fillet").State)
+        self.assertIn("computes differently", log)
+        self.assertIn("valid -> invalid", log)
+        self.assertNotIn("Fillet", CompatCheck.reports[doc.Name].get("notCompared", {}))
+        self.assertTrue(os.path.isfile(os.path.join(self._legacyFolder(path), os.path.basename(path))))
+
+    def testStoppedRecomputeIsNotChecked(self):
+        """A recompute stopped at the open checks nothing: no difference, no copy, nothing cached,
+        so the next open checks again (review pr323e-r3 R3-1). The model: a box 10 x 6 x 4, a
+        Python copy of it whose recompute is stopped, and a mirror of the copy."""
+        # Arrange
+        doc = App.newDocument("CompatCheckStopped")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        copy = doc.addObject("Part::FeaturePython", "Copy")
+        AbortingCopy(copy)
+        copy.Source = box
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = copy
+        doc.recompute()
+        self.assertAlmostEqual(mirror.Shape.Volume, 240, places=6)
+        path = os.path.join(self.dir, "CompatCheckStopped.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        self.addCleanup(setattr, AbortingCopy, "stop", False)
+        CompatCheck.beforeRecompute = lambda d: setattr(AbortingCopy, "stop", True)
+        # A Python feature's abort reaches the recompute as an ordinary error with its message;
+        # an Esc on the progress bar leaves "User abort" (Document::_recomputeFeature): the test
+        # gives its message that meaning
+        self.addCleanup(setattr, CompatCheck, "ABORT_STATUSES", CompatCheck.ABORT_STATUSES)
+        CompatCheck.ABORT_STATUSES = CompatCheck.ABORT_STATUSES + ("stopped by the test",)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        self.assertIn("its recompute was stopped", log)
+        self.assertNotIn("computes differently", log)
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
+        self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+
+    def testInvalidBeforeDependantIsCompared(self):
+        """An object saved invalid that fails again at the open is not compared, but a dependant
+        saved valid that now fails is: valid -> invalid is a difference (review pr323e-r4 R4-1;
+        a file of a release before ops#579 kept the dependants of a failed feature valid). The
+        model: a box 10 x 6 x 4, a fillet r 0.5 of its four top edges, a mirror of the fillet;
+        the file says the fillet failed, and the open sets its radius to 5 (too large)."""
+        # Arrange
+        doc = App.newDocument("CompatCheckInvalidBefore")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        doc.recompute()
+        fillet = doc.addObject("Part::Fillet", "Fillet")
+        fillet.Base = box
+        top = [
+            i + 1
+            for i, e in enumerate(box.Shape.Edges)
+            if abs(e.BoundBox.ZMin - 4) < 1e-9 and abs(e.BoundBox.ZMax - 4) < 1e-9
+        ]
+        self.assertEqual(len(top), 4)
+        fillet.Edges = [(i, 0.5, 0.5) for i in top]
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = fillet
+        mirror.Normal, mirror.Base = App.Vector(1, 0, 0), App.Vector(20, 0, 0)
+        doc.recompute()
+        self.assertTrue(mirror.Shape.isValid())
+        path = os.path.join(self.dir, "CompatCheckInvalidBefore.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        def savedFailed(text):
+            # as a release before ops#579 saved it: the fillet failed, the mirror valid
+            text, count = re.subn(
+                r'(<Object [^>]*name="Fillet"[^>]*?)(/?>)',
+                lambda m: m[1] + ' Invalid="1" Error="old failure" ' + m[2],
+                text,
+                count=1,
+            )
+            assert count == 1, "no Fillet object in Document.xml"
+            return text
+
+        _editDocumentXml(path, savedFailed)
+        CompatCheck.beforeRecompute = lambda d: setattr(
+            d.getObject("Fillet"), "Edges", [(e, 5.0, 5.0) for e, _, _ in d.getObject("Fillet").Edges]
+        )
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertIn("Invalid", doc.getObject("Mirror").State)
+        self.assertIn("Fillet", report.get("notCompared", {}))
+        self.assertNotIn("Mirror", report.get("notCompared", {}))
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIn("valid -> invalid", log)
+        self.assertTrue(os.path.isfile(os.path.join(self._legacyFolder(path), os.path.basename(path))))
+
+    def testInvalidAfterBarIsNotCompared(self):
+        """A feature saved invalid after a Body's roll-back bar is not recomputed at the open:
+        it is not compared (review pr323e-r3 R3-2). The model: a Body with a box 10 x 6 x 4 and
+        a fillet r 5 of its four top edges (too large: it fails), the Tip on the box."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        # Arrange
+        doc = App.newDocument("CompatCheckInvalidHeld")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        doc.recompute()
+        top = [
+            f"Edge{i + 1}"
+            for i, e in enumerate(box.Shape.Edges)
+            if abs(e.BoundBox.ZMin - 4) < 1e-9 and abs(e.BoundBox.ZMax - 4) < 1e-9
+        ]
+        self.assertEqual(len(top), 4)
+        fillet = body.newObject("PartDesign::Fillet", "Fil")
+        fillet.Base = (box, top)
+        fillet.Radius = 5
+        doc.recompute()
+        self.assertIn("Invalid", fillet.State)
+        body.Tip = box
+        doc.recompute()
+        path = os.path.join(self.dir, "CompatCheckInvalidHeld.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertIn("Fil", CompatCheck.reports[doc.Name].get("notCompared", {}))
+
+    def testCheckDocument(self):
+        """checkDocument on a document opened with the check off: the snapshot equals the
+        recompute for the unchanged model, and a changed tool shows."""
+        # Arrange
+        path = self._saved()
+        os.environ["FREECAD_COMPAT_CHECK"] = "0"
+        doc, _ = self._open(path)
+        os.environ.pop("FREECAD_COMPAT_CHECK")
+
+        # Act
+        same = CompatCheck.checkDocument(doc)
+        doc.getObject("Tool").Height = 3
+        doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+        changed = CompatCheck.checkDocument(doc)
+
+        # Assert
+        self.assertEqual(same["differences"], {})
+        self.assertIn("Cut", changed["differences"])
+        self.assertNotIn("Box", changed["differences"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -505,6 +505,11 @@ class ConsumerPassTestBase(NamingGateTestBase):
     def savedBeforeTheMigration(self, config):
         """A and B opened together and B saved without the migration recompute (the dialog
         answered No): B's revision is lowered to A's, so the pass still runs once A is migrated."""
+        # the path without the naming migration at the open (B4, ops#417: MigrateNamingOnOpen
+        # off, as before B4; B4's own tests cover the migration at the open)
+        group = App.ParamGet("User parameter:BaseApp/Preferences/Document")
+        group.SetBool("MigrateNamingOnOpen", False)
+        self.addCleanup(group.RemBool, "MigrateNamingOnOpen")
         # Arrange
         pathA, pathB, faceC, faceD = self.twoFiles(config)
         self.editFiles(pathA, pathB, faceC, faceD)
