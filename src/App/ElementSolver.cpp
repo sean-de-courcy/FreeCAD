@@ -7383,7 +7383,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // cone; a tapered pocket's other cone), not the element drawn again, whose ID is new.
         // Judged wherever it is (placeVerdict() judges a pick at the saved place only), and on
         // those sources alone: an ID of another object says nothing of the deleted element.
-        // False without marks, with a positional or undatable ID, or with a new one.
+        // Positional IDs are skipped (they date nothing); false without marks, with an undatable
+        // or a new ID, or with no dated one.
         auto siblingWasThere = [&](int k) {
             if (!saved || saved->marks.empty() || saved->marksPartial || !lostOldSource(k)) {
                 return false;
@@ -8063,7 +8064,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // The record's verdict on a pick at the saved place (ops#526 D2, placeVerdict()): its
         // sides, and, when it lost the old name's sources (T1''s test), its sources' marks. Under
         // T1' only; Unjudged for a pick elsewhere. \a why gets the evidence.
-        auto verdictAt = [&](int position, std::string& why, bool withMap = false) {
+        // \a withMap: verdictOf()'s; \a pooled: T1''s test as `integration` runs it
+        // (takenOnIntegration()).
+        auto verdictAt =
+            [&](int position, std::string& why, bool withMap = false, bool pooled = false) {
             why.clear();
             if (!saved || !input.sameSource
                 || !atSamePlace(*saved,
@@ -8075,7 +8079,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             return verdictOf(fingerprintOf(pool.elements[position]),
                              pool.elements[position].names,
-                             lostOldSource(position),
+                             pooled ? lostSourcesOf(position, pooledOldSources)
+                                    : lostOldSource(position),
                              &why,
                              withMap);
         };
@@ -8205,7 +8210,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             std::string why;
             // verdictAt() with ops#824's sideless verdict: newer than `integration`'s rules here
-            const PlaceVerdict verdict = verdictAt(position, why);
+            const PlaceVerdict verdict = verdictAt(position, why, false, true);
             return !reach
                 || (verdict != PlaceVerdict::OtherSide && verdict != PlaceVerdict::WasThere
                     && verdict != PlaceVerdict::SourceGone);
