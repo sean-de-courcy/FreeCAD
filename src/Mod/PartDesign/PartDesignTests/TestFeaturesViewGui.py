@@ -1096,10 +1096,12 @@ class TestFeaturesViewGui(unittest.TestCase):
     # --------------------------------------------- ops#640 round 3 (ranks 32, 33, 34, 35, 40)
 
     def eyePoint(self, label):
-        """The centre of a row's eye (FeatureList::eyeRect: 16 px, 3 px from the right end)."""
+        """The centre of a row's eye (FeatureList::eyeRect: 16 px, 3 px from the row's right end
+        or the viewport's, whichever is nearer; ops#1348)."""
         rect = self.rowRect(label)
         size = min(16, rect.height())
-        return QtCore.QPoint(rect.right() - size - 3 + size // 2, rect.center().y())
+        right = min(rect.right(), self.list.viewport().rect().right())
+        return QtCore.QPoint(max(rect.left(), right - size - 3) + size // 2, rect.center().y())
 
     def clickEye(self, label):
         viewport = self.list.viewport()
@@ -1283,6 +1285,51 @@ class TestFeaturesViewGui(unittest.TestCase):
         self.assertEqual(self.list.selectedItems(), [])
         self.clickEye("SkA")
         self.assertTrue(waitFor(lambda: self.skA.Visibility == before))
+
+    def eyeOf(self, label):
+        """A row's EyeRole value, None while the row is not listed yet."""
+        for i in range(self.list.count()):
+            if self.list.item(i).type() != BAR and self.list.item(i).text() == label:
+                return self.list.item(i).data(EYE)
+        return None
+
+    def testEyeInViewAtNarrowWidth(self):
+        """ops#1348: in a narrow panel a long-named sketch row's eye is inside the viewport (the
+        label is elided, nothing scrolls sideways), and a click on it shows or hides the sketch."""
+        self.skA.Label = "SkA" + " very long sketch name" * 6
+        self.assertTrue(waitFor(lambda: self.eyeOf(self.skA.Label) in (1, 2)))
+        try:
+            for width in (140, 220):
+                self.list.setFixedWidth(width)
+                pump(0.2)
+                viewport = self.list.viewport().rect()
+                point = self.eyePoint(self.skA.Label)
+                self.assertTrue(viewport.contains(point), (width, point, viewport))
+                self.assertGreater(point.x(), viewport.right() - 20)
+                before = self.skA.Visibility
+                self.clickEye(self.skA.Label)
+                self.assertTrue(waitFor(lambda: self.skA.Visibility != before))
+                self.assertEqual(self.list.selectedItems(), [])
+                self.list.horizontalScrollBar().setValue(50)
+                self.assertEqual(self.list.horizontalScrollBar().value(), 0)
+        finally:
+            self.list.setMinimumWidth(0)
+            self.list.setMaximumWidth(16777215)
+            pump()
+
+    def testEyeOnDatumLineAndPointRows(self):
+        """ops#1348: datum line and datum point rows have an eye, as datum planes and sketches;
+        a click on it hides and shows the datum."""
+        line = self.body1.newObject("PartDesign::Line", "DLine")
+        point = self.body1.newObject("PartDesign::Point", "DPoint")
+        plane = self.body1.newObject("PartDesign::Plane", "DPlane")
+        self.doc.recompute()
+        for obj in (line, point, plane):
+            self.assertTrue(waitFor(lambda: self.eyeOf(obj.Label) in (1, 2)), obj.Label)
+            before = obj.Visibility
+            self.clickEye(obj.Label)
+            self.assertTrue(waitFor(lambda: obj.Visibility != before), obj.Label)
+            self.assertTrue(waitFor(lambda: self.eyeOf(obj.Label) == (1 if obj.Visibility else 2)))
 
     def testFilterBox(self):
         """Rank 33: Onshape's filter box: rows by name or type; ':errors' only the failed ones."""
