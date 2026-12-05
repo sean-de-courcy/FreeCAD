@@ -147,6 +147,7 @@ from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  #
 from parttests.RefineSphereCornerTest import RefineSphereCornerTest  # ops#1223, class R
 from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
 from parttests.RefineSeamPairTest import RefineSeamPairTest  # ops#1223, BACKUP seam pairs
+from parttests.RefineRevolutionTest import RefineRevolutionTest  # ops#1334, Main Layer
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest

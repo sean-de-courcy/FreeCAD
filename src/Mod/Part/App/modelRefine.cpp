@@ -71,6 +71,7 @@
 #include <Geom_Line.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SurfaceOfRevolution.hxx>
 #include <Geom_SphericalSurface.hxx>
 #include <Geom_SurfaceOfLinearExtrusion.hxx>
 #include <Geom_Surface.hxx>
@@ -2502,6 +2503,218 @@ static FaceTypedBase& getSphereObject()
     return object;
 }
 
+namespace
+{
+// The face's surface of revolution (a trimmed one's basis), or null
+Handle(Geom_SurfaceOfRevolution) revolutionSurface(const TopoDS_Face& face)
+{
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    Handle(Geom_RectangularTrimmedSurface)
+        trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+    if (!trimmed.IsNull()) {
+        surface = trimmed->BasisSurface();
+    }
+    return Handle(Geom_SurfaceOfRevolution)::DownCast(surface);
+}
+
+// Two surfaces of revolution with the same parametrization: the same axis line and sense, and
+// basis curves over the same range through the same points (nine samples). Curves on one are then
+// curves on the other
+bool sameRevolution(const Handle(Geom_SurfaceOfRevolution) & one, const Handle(Geom_SurfaceOfRevolution) & two)
+{
+    if (one.IsNull() || two.IsNull()) {
+        return false;
+    }
+    if (one == two) {
+        return true;
+    }
+    if (!one->Axis().IsCoaxial(two->Axis(), Precision::Angular(), Precision::Confusion())) {
+        return false;
+    }
+    const Handle(Geom_Curve) c1 = one->BasisCurve();
+    const Handle(Geom_Curve) c2 = two->BasisCurve();
+    const double first = c1->FirstParameter();
+    const double last = c1->LastParameter();
+    if (Precision::IsInfinite(first) || Precision::IsInfinite(last)
+        || std::fabs(first - c2->FirstParameter()) > Precision::PConfusion()
+        || std::fabs(last - c2->LastParameter()) > Precision::PConfusion()) {
+        return false;
+    }
+    constexpr int samples = 8;
+    for (int i = 0; i <= samples; ++i) {
+        const double t = first + i * (last - first) / samples;
+        if (c1->Value(t).Distance(c2->Value(t)) > Precision::Confusion()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Pieces of a surface of revolution (ops#1334, FF1010 Case's Main Layer: a corner swept about an
+// axis from a circle whose plane holds the axis and whose centre is not farther from it than its
+// radius, so not a torus; in 45-degree sectors meeting the axis at an apex edge, and slivers a cut
+// split off them). The uniter had no type for this surface, so the pieces stayed apart where
+// Onshape has one face. Faces on surfaces with the same parametrization (sameRevolution()) are
+// equal; a group is built on a copy of the first face's surface, every boundary edge (the apex's
+// degenerated edges too) taking the curve it has on its own face, which is a curve on the copy.
+// The face must stay within one period in u, be valid, cover the group's area, have the group's
+// centre and lie on the group, as the revolved kinds' faces; a face whose fix raised a tolerance
+// of the group's past growthAllowed() is refused
+class FaceTypedRevolution: public FaceTypedBase
+{
+public:
+    FaceTypedRevolution()
+        : FaceTypedBase(GeomAbs_SurfaceOfRevolution)
+    {}
+
+    bool isEqual(const TopoDS_Face& faceOne, const TopoDS_Face& faceTwo) const override
+    {
+        try {
+            return sameRevolution(revolutionSurface(faceOne), revolutionSurface(faceTwo));
+        }
+        catch (Standard_Failure&) {
+            return false;
+        }
+    }
+
+    GeomAbs_SurfaceType getType() const override
+    {
+        return surfaceType;
+    }
+
+    TopoDS_Face buildFace(const FaceVectorType& faces) const override
+    {
+        TopoDS_Compound group;
+        BRep_Builder builder;
+        builder.MakeCompound(group);
+        for (const auto& f : faces) {
+            builder.Add(group, f);
+        }
+        const Tolerances before(group);
+        try {
+            TopoDS_Face face = build(faces);
+            if (!face.IsNull() && !before.grew()) {
+                return face;
+            }
+        }
+        catch (Standard_Failure&) {
+        }
+        before.putBack();
+        return {};
+    }
+
+private:
+    TopoDS_Face build(const FaceVectorType& faces) const
+    {
+        const Handle(Geom_SurfaceOfRevolution) first = revolutionSurface(faces.at(0));
+        if (first.IsNull()) {
+            return {};
+        }
+        std::vector<EdgeVectorType> boundaries;
+        boundarySplit(faces, boundaries);
+        EdgeVectorType edges;
+        ModelRefine::boundaryEdges(faces, edges);
+        std::size_t inBoundaries = 0;
+        for (const auto& boundary : boundaries) {
+            inBoundaries += boundary.size();
+        }
+        if (boundaries.empty() || inBoundaries != edges.size()) {
+            return {};
+        }
+        const Handle(Geom_SurfaceOfRevolution) surface
+            = Handle(Geom_SurfaceOfRevolution)::DownCast(first->Copy());
+
+        // each boundary edge's curve on its own face, put on the copy
+        TopTools_IndexedMapOfShape boundary;
+        for (const auto& edge : edges) {
+            boundary.Add(edge);
+        }
+        TopTools_IndexedMapOfShape seeded;
+        BRep_Builder builder;
+        for (const auto& face : faces) {
+            if (!sameRevolution(revolutionSurface(face), first)) {
+                return {};
+            }
+            for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+                if (!boundary.Contains(edge) || seeded.Contains(edge)) {
+                    continue;
+                }
+                if (BRep_Tool::IsClosed(edge, face)) {
+                    return {};  // a seam of a piece on the group's boundary: not built here
+                }
+                double from = 0.0, to = 0.0;
+                const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, from, to);
+                if (curve.IsNull()) {
+                    return {};
+                }
+                builder.UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+                builder.Range(edge, surface, TopLoc_Location(), from, to);
+                seeded.Add(edge);
+            }
+        }
+        if (seeded.Extent() != boundary.Extent()) {
+            return {};
+        }
+
+        std::vector<TopoDS_Wire> wires;
+        for (const auto& loop : boundaries) {
+            BRepLib_MakeWire wireMaker;
+            for (const auto& edge : loop) {
+                wireMaker.Add(edge);
+            }
+            if (wireMaker.Error() != BRepLib_WireDone) {
+                return {};
+            }
+            wires.push_back(wireMaker.Wire());
+        }
+        std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+
+        // the wires as they run, or each reversed: which bounds the group depends on the pieces'
+        // orientations, as for the revolved kinds (buildRevolvedFaceOn())
+        for (const bool reverse : {false, true}) {
+            auto run = [reverse](const TopoDS_Wire& wire) {
+                return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
+            };
+            BRepBuilderAPI_MakeFace maker(surface, run(wires.front()), true);
+            if (!maker.IsDone()) {
+                continue;
+            }
+            bool done = true;
+            for (std::size_t i = 1; i < wires.size() && done; ++i) {
+                maker.Add(run(wires[i]));
+                done = maker.IsDone();
+            }
+            if (!done) {
+                continue;
+            }
+            TopoDS_Face face = fixFace(maker.Face());
+            if (face.IsNull() || !withinThePeriod(face, true) || !BRepCheck_Analyzer(face).IsValid()
+                || !coversGroup(faces, face) || !sameCentre(faces, face)) {
+                continue;
+            }
+            switch (sideOnGroup(faces, face)) {
+                case Side::Same:
+                    return face;
+                case Side::Opposite:
+                    face.Reverse();
+                    return face;
+                case Side::Unchecked:
+                case Side::Unknown:
+                    break;
+            }
+        }
+        return {};
+    }
+};
+}  // namespace
+
+static FaceTypedBase& getRevolutionObject()
+{
+    static FaceTypedRevolution object;
+    return object;
+}
+
 // FreeCAD-CH (ops#931, review pri931-r1 F1): makeElementRefine's UnifySameDomain fallback merges
 // cone, torus and sphere faces only where the face uniter would: each shell's faces of these kinds
 // are grouped as FaceUniter::process() groups them (by kind, by surface, by adjacency), and the
@@ -3519,6 +3732,7 @@ bool FaceUniter::processOnce()
     typeObjects.push_back(&getConeObject());
     typeObjects.push_back(&getTorusObject());
     typeObjects.push_back(&getSphereObject());
+    typeObjects.push_back(&getRevolutionObject());
     typeObjects.push_back(&getBSplineObject());
     // add more face types.
 
