@@ -500,6 +500,28 @@ class CompatCheckTest(unittest.TestCase):
         legacy.saveAs(kept)
         self.assertEqual(_savedRelease(kept), App.getForkRelease() - 2)
 
+    def testNewerMergeAfterSaveAsKeepsLegacyRelease(self):
+        """A legacy copy saved elsewhere keeps the old release at its next save even after objects
+        of a newer build's file are merged in (review r4 R4-1): only a file read sets it."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        copy = CompatCheck.reports[doc.Name]["copy"]
+        App.closeDocument(doc.Name)
+        legacy, _ = self._open(copy)
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+        kept = os.path.join(elsewhere, "Kept.FCStd")
+        legacy.saveAs(kept)
+        newer = self._saved("CompatCheckNewer", release=App.getForkRelease() + 1)
+
+        # Act
+        legacy.mergeProject(newer)
+        legacy.save()
+
+        # Assert
+        self.assertEqual(_savedRelease(kept), App.getForkRelease() - 1)
+
     def testRevertKeepsNoLegacyCopy(self):
         """With no copy of the file as it was, a Revert of the unchanged file keeps the flag, so
         the GUI still asks before a save in place (review r2 Q4)."""

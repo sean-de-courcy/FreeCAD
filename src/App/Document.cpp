@@ -788,6 +788,19 @@ void keepCompatFlagsFor(const Document* doc, const std::string& file)
         compatFlags.erase(it);
     }
 }
+
+// After a restore read \a doc's file: a flag kept for its place takes the release of the version
+// just read (review r4 R4-1: only a file read sets it, never a later merge or paste)
+void readCompatRelease(const Document* doc)
+{
+    auto it = compatFlags.find(doc);
+    if (it == compatFlags.end()) {
+        return;
+    }
+    for (auto& flag : it->second) {
+        flag.second.release = forkReleaseOf(doc);
+    }
+}
 }  // namespace
 
 namespace
@@ -802,11 +815,6 @@ int forkReleaseToSave(const Document* doc)
     if (it != compatFlags.end()) {
         auto legacy = it->second.find("LegacyCopy");
         if (legacy != it->second.end()) {
-            // The release of the version read last (a Reload of a legacy folder's file reads
-            // another one); after a save its record is gone, and the flag's own stays
-            if (auto read = documentForkReleases.find(doc); read != documentForkReleases.end()) {
-                legacy->second.release = read->second.release;
-            }
             return std::min(ForkRelease, legacy->second.release);
         }
     }
@@ -4542,6 +4550,7 @@ void Document::restore(const char* filename,
         Base::Console().error("Invalid Document.xml: %s\n", e.what());
         setStatus(Document::RestoreError, true);
     }
+    readCompatRelease(this);  // the flags keepCompatFlagsFor() kept (ops#323 E2)
 
     d->partialLoadObjects.clear();
     d->programVersion = reader.ProgramVersion;
