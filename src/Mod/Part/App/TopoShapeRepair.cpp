@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <iterator>
@@ -13,6 +14,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -105,6 +107,7 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
 
 #include <App/Application.h>
 #include <App/ElementMap.h>
@@ -5734,6 +5737,63 @@ bool mergeTolerantSliversEnabled()
     return App::GetApplication()
         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
         ->GetBool("MergeTolerantSlivers", false);
+}
+
+namespace
+{
+std::mutex sliverMergeEventsMutex;
+std::deque<SliverMergeEvent> sliverMergeEvents;
+// A body's recompute after an edit: one per merging Boolean. An event that fell out is a miss,
+// and a miss leaves the check as it is without the events
+constexpr std::size_t sliverMergeEventsKept = 64;
+}  // namespace
+
+void recordSliverMerge(
+    const SliverMerge& merge,
+    const TopoDS_Shape& booleanResult,
+    const TopoDS_Shape& finalResult
+)
+{
+    if (merge.shape.IsNull() || booleanResult.IsNull() || finalResult.IsNull()) {
+        return;
+    }
+    SliverMergeEvent event;
+    // The Boolean's faces the merge replaced or removed, oriented as in their solids
+    TopTools_MapOfShape seen;
+    for (TopExp_Explorer it(booleanResult, TopAbs_FACE); it.More(); it.Next()) {
+        if (merge.images.IsBound(it.Current()) && seen.Add(it.Current())) {
+            event.originals.push_back(it.Current());
+        }
+    }
+    TopTools_MapOfShape images;
+    for (TopTools_DataMapOfShapeListOfShape::Iterator it(merge.images); it.More(); it.Next()) {
+        if (it.Key().ShapeType() != TopAbs_FACE) {
+            continue;
+        }
+        for (const TopoDS_Shape& image : it.Value()) {
+            images.Add(image);
+        }
+    }
+    TopTools_MapOfShape found;
+    for (TopExp_Explorer it(finalResult, TopAbs_FACE); it.More(); it.Next()) {
+        if (images.Contains(it.Current()) && found.Add(it.Current())) {
+            event.merged.push_back(it.Current());
+        }
+    }
+    if (event.originals.empty() || event.merged.empty() || found.Extent() != images.Extent()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(sliverMergeEventsMutex);
+    sliverMergeEvents.push_back(std::move(event));
+    while (sliverMergeEvents.size() > sliverMergeEventsKept) {
+        sliverMergeEvents.pop_front();
+    }
+}
+
+std::vector<SliverMergeEvent> recentSliverMerges()
+{
+    std::lock_guard<std::mutex> lock(sliverMergeEventsMutex);
+    return {sliverMergeEvents.begin(), sliverMergeEvents.end()};
 }
 
 SliverMerge mergeTolerantSlivers(

@@ -3030,3 +3030,108 @@ TEST_F(SliverMergeTest, aFilletWithoutAMergedJointIsOcctsOwn)
             << "s " << s << " g " << g << " merge " << merge;
     }
 }
+
+namespace
+{
+/// Review n1's thin boss (T2): the box and a boss x 5..20, y g..2g, z 10..10.2: a neck with a
+/// square end on the wall x 20; \a height the box's
+std::vector<Part::TopoShape> thinBossModel(double g, double height = 10, bool endAtX0 = false)
+{
+    return {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, height).Shape(), 1),
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(endAtX0 ? 0 : 5, g, height), 15, g, 0.2).Shape(), 2)
+    };
+}
+
+/// The merged result's faces with the event's merged ones replaced by its originals
+TopoDS_Compound unmergedFaces(const TopoDS_Shape& merged, const Part::SliverMergeEvent& event)
+{
+    TopTools_IndexedMapOfShape replaced;
+    for (const TopoDS_Shape& face : event.merged) {
+        replaced.Add(face);
+    }
+    BRep_Builder builder;
+    TopoDS_Compound faces;
+    builder.MakeCompound(faces);
+    for (TopExp_Explorer it(merged, TopAbs_FACE); it.More(); it.Next()) {
+        if (!replaced.Contains(it.Current())) {
+            builder.Add(faces, it.Current());
+        }
+    }
+    for (const TopoDS_Shape& face : event.originals) {
+        builder.Add(faces, face);
+    }
+    return faces;
+}
+}  // namespace
+
+TEST_F(SliverMergeTest, aMergeRecordsTheFacesItReplacedForTheVolume)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    SliverMergeSwitch on(true);
+    // ops#1082 T2 (notes/sliver-merge-1082.md section 27): OCCT integrates the merged faces short
+    // (the thin boss: whole V 1999.7266 against 2000.018). The event's originals in place of its
+    // merged faces give the unmerged Boolean's volume exactly, by both integrations
+    struct Case
+    {
+        const char* name;
+        std::vector<Part::TopoShape> model;
+    };
+    const std::vector<Case> cases {
+        // (Review n1's thin boss with its end on the wall x 20, built from two boxes, sits on the
+        // merge's area bound at box height 10: notes/sliver-merge-1082.md section 28. Its
+        // PartDesign form is TestResultCheck's TestSliverMergeVolume)
+        {"thin boss g 0.0100 end at x 0", thinBossModel(0.0100, 10, true)},
+        {"ledge strip g 0.006", ledgeModel(true, 0.006)},
+        {"neck g 0.006", neckModel(0.006)},
+        // The neck's square end on the wall x 0, by its faces' UV bounds: the merge's area bound
+        // passes with room here at both box heights (at x 20 it sits on the bound at height 10 and
+        // refuses at 20: notes/sliver-merge-1082.md section 28)
+        {"thin boss end at x 0, box 10 high", thinBossModel(0.006, 10, true)},
+        {"thin boss end at x 0, box 20 high", thinBossModel(0.006, 20, true)},
+    };
+    for (const auto& [name, model] : cases) {
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+        const auto events = Part::recentSliverMerges();
+        ASSERT_FALSE(events.empty()) << name;
+        // The newest event is this Boolean's: its merged faces are this result's (an older event's
+        // are another result's, whatever the registry's size)
+        const Part::SliverMergeEvent& event = events.back();
+        ASSERT_FALSE(event.merged.empty()) << name;
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(merged.getShape(), TopAbs_FACE, faces);
+        for (const TopoDS_Shape& face : event.merged) {
+            ASSERT_TRUE(faces.Contains(face)) << name;
+        }
+        const double exact = Part::MassProperties::volume(off.getShape(), true);
+        const TopoDS_Compound unmerged = unmergedFaces(merged.getShape(), event);
+        EXPECT_NEAR(Part::MassProperties::volume(unmerged), exact, 1e-9 * exact) << name;
+        EXPECT_NEAR(Part::MassProperties::volume(unmerged, true), exact, 1e-9 * exact) << name;
+    }
+}
+
+TEST_F(SliverMergeTest, noMergeRecordsNoEvent)
+{
+    if (environmentDecides()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
+    }
+    // Merging off, and a Boolean with nothing to merge, add no event
+    const auto model = thinBossModel(0.006);
+    const auto before = Part::recentSliverMerges();
+    {
+        SliverMergeSwitch off(false);
+        booleanOf(Part::OpCodes::Fuse, model);
+    }
+    {
+        SliverMergeSwitch on(true);
+        booleanOf(Part::OpCodes::Fuse, thinBossModel(0.5));
+    }
+    const auto after = Part::recentSliverMerges();
+    ASSERT_EQ(after.size(), before.size());
+    if (!before.empty()) {
+        EXPECT_TRUE(after.back().merged.front().IsEqual(before.back().merged.front()));
+    }
+}
