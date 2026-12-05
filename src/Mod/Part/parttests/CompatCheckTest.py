@@ -377,6 +377,33 @@ class CompatCheckTest(unittest.TestCase):
         doc.save()
         self.assertEqual(App.getCompatFlag(doc, "NoLegacyCopy"), "")
 
+    def testLegacyCopyIsNotSavedOverByAnotherDocument(self):
+        """Another open document's Save As onto the legacy copy's file is refused (review r1 p1),
+        and a Revert of the legacy copy keeps it a legacy copy (p2)."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        copy = CompatCheck.reports[doc.Name]["copy"]
+        App.closeDocument(doc.Name)
+        legacy, _ = self._open(copy)
+        with open(copy, "rb") as fh:
+            original = fh.read()
+        other = App.newDocument("CompatCheckOther")
+        other.addObject("Part::Box", "Box")
+
+        # Act
+        with self.assertRaises(Exception) as refused:
+            other.saveAs(copy)
+        legacy.restore()  # Std_Revert
+
+        # Assert
+        self.assertIn("open legacy copy", str(refused.exception))
+        with open(copy, "rb") as fh:
+            self.assertEqual(fh.read(), original)
+        self.assertIn("legacy copy", App.getCompatFlag(legacy, "LegacyCopy"))
+        with self.assertRaises(Exception):
+            legacy.save()
+
     def testReopenAsSavedKeepsLinksToIt(self):
         """A document of this release linking to the model: after the model is reopened as saved,
         the link finds the reopened model's box (App relinks by path)."""

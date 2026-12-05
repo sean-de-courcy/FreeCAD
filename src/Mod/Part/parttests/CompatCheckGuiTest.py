@@ -171,6 +171,32 @@ class CompatCheckGuiTest(unittest.TestCase):
         self.assertNotIn(goneName, CompatCheck.reports)
         self.assertTrue(CompatCheck.reports[doc.Name]["shown"])
 
+    def testLateAfterDeletionOrAddedObjectShowsNoDialog(self):
+        """Changes the edit record doesn't hold (review r1 R1): a feature deleted, an object added
+        with its defaults. Either makes the report late: no dialog, so no Reopen as saved that
+        would drop the change."""
+        # Arrange
+        deleted = self._saved("CompatCheckDeleted")
+        added = self._saved("CompatCheckAdded")
+        plain = self._saved("CompatCheckPlain", release=App.getForkRelease())
+        self._standIn()
+        one = App.openDocument(deleted)
+        one.removeObject("Fillet")
+        two = App.openDocument(added)
+        two.addObject("Part::Box", "Extra")
+        CompatCheck.beforeRecompute = None
+        self.assertEqual(CompatCheck.reports[one.Name]["verdict"], "differ")
+        self.assertEqual(CompatCheck.reports[two.Name]["verdict"], "differ")
+
+        # Act
+        _, seen = self._loaded(plain)
+
+        # Assert
+        self.assertEqual(seen, [], "no dialog")
+        self.assertTrue(CompatCheck.reports[one.Name]["shown"])
+        self.assertTrue(CompatCheck.reports[two.Name]["shown"])
+        self.assertIsNone(one.getObject("Fillet"), "the deletion kept")
+
     def testOpenShowsTheDialogOnce(self):
         """The first GUI open of a file that computes differently shows the dialog; the next open
         of the same file (warned before) shows none."""

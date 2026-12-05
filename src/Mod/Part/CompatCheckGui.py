@@ -76,12 +76,17 @@ def _current(name, report):
 def _late(doc, report):
     """Whether the document was edited after its check (the dialog would come late: a macro's
     open shown at the next File > Open): then only the notification, and no Reopen as saved,
-    which would drop the edits."""
-    try:
-        edits = set(App.getEditsSinceOpen(doc))
-    except Exception:
-        return False
-    return bool(edits - set(report.get("edits") or []))
+    which would drop the edits. Any difference from the state the check left counts: a property
+    edit, an object deleted or added, a GUI command (CompatCheck.documentState)."""
+    before = report.get("edits")
+    if not isinstance(before, dict):
+        return True  # no record of the state at the check: never offer to drop the document
+    now = CompatCheck.documentState(doc)
+    return (
+        bool(set(now["edits"]) - set(before.get("edits") or []))
+        or now["names"] != before.get("names")
+        or now["undo"] != before.get("undo")
+    )
 
 
 def afterOpen():

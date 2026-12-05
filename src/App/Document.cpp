@@ -4029,7 +4029,16 @@ bool Document::save()
         // FreeCAD-CH (ops#323 PR E2): a legacy copy, the file as an older release saved it, is
         // not saved in place, by a script either: it would no longer be the file as it was. A
         // Save As to another file is allowed (the flag holds for its own file only)
-        const std::string legacy = compatFlag(this, "LegacyCopy");
+        std::string legacy = compatFlag(this, "LegacyCopy");
+        // Another open document's legacy copy is not saved over either (a Save As onto it)
+        for (const auto& [other, flags] : compatFlags) {
+            auto flag = flags.find("LegacyCopy");
+            if (legacy.empty() && other != this && flag != flags.end()
+                && samePath(flag->second.file, FileName.getStrValue())) {
+                legacy = "it is the file of the open legacy copy '" + other->Label.getStrValue()
+                    + "': " + flag->second.message;
+            }
+        }
         if (!legacy.empty()) {
             throw Base::FileException(
                 ("'" + Label.getStrValue() + "' is not saved in place: " + legacy).c_str(),
@@ -4458,7 +4467,9 @@ void Document::restore(const char* filename,
     GetApplication().signalStartRestoreDocument(*this);
     App::forgetEditsSinceOpen(this);
     App::forgetRestoreTouches(this);
-    App::forgetCompatFlags(this);
+    // A Revert reads the same file again: a legacy copy stays one (its flag holds while the file
+    // is the same; an open's new document has none). NoLegacyCopy was this open's (ops#323 E2)
+    App::setCompatFlag(this, "NoLegacyCopy", "");
     setStatus(Document::Restoring, true);
 
     d->partialLoadObjects.clear();

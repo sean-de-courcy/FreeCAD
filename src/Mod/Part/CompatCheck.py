@@ -592,7 +592,7 @@ def _finishOne(doc, state):
         objects=objects,
         notCompared=notCompared,
         copy=copy,
-        edits=_editsNow(doc),
+        edits=documentState(doc),
     )
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects",
@@ -630,13 +630,18 @@ def _finishOne(doc, state):
     _storeCache(state["key"], "differ", copy)
 
 
-def _editsNow(doc):
-    """The objects edited since the open, as the check leaves them: the GUI tells a later edit
-    (the user's) from these (CompatCheck's own stand-in, the recompute's tail)."""
+def documentState(doc):
+    """What the GUI compares to tell a later change (the user's) from the document as the check
+    leaves it: the objects edited since the open (CompatCheck's own stand-in, the recompute's
+    tail), the object names (a deletion, an object added with its defaults) and the undo count (a
+    GUI command's transaction)."""
+    state = {"names": sorted(o.Name for o in doc.Objects)}
     try:
-        return sorted(App.getEditsSinceOpen(doc))
+        state["edits"] = sorted(App.getEditsSinceOpen(doc))
     except Exception:
-        return []
+        state["edits"] = []
+    state["undo"] = getattr(doc, "UndoCount", 0)
+    return state
 
 
 def _flag(doc, name, message):
