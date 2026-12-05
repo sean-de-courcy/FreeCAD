@@ -7343,14 +7343,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             std::vector<int> agree = intrinsicSurvivors(open);
             // ops#1232: a chamfer's cone whose semi-angle follows the geometry around it (class
             // C's law along a hole's rim over a round: the legs change with the hole's distance
-            // from the round) keeps no tier-2 survivor once its generator is drawn again. Under
-            // G2 only, so a pick is always a warned guess, the semi-angle is left out when
-            // nothing else survives, for a cone the same chamfer generated (chamferMakerOf())
-            // as it generated the saved one: kind and axis count, and G2's own tests (the shared
-            // source of policy D, the order, the wide reach, its gap and size) decide. Cones of
-            // other makers keep tier 2's semi-angle (review mac1232-r1: a Revolution's other
-            // cone, of another slope, was guessed for a cone its sketch replaced by a step).
-            // Neither tier 3 nor XP takes such a cone (`coneAngleOpen`), only the guess.
+            // from the round) keeps no tier-2 survivor once its generator is drawn again, and the
+            // reference broke with no candidate listed. Under G2, the cones the same chamfer
+            // generated (chamferMakerOf()) with the saved axis are let through with the
+            // semi-angle left out, but only to be listed in the break: neither tier 3, XP nor G2
+            // picks one (`coneAngleOpen`). Guessing them was wrong twice (reviews mac1232-r1: a
+            // Revolution's other cone; mac1232-r2: another rim's cone of the same chamfer), so
+            // the literal rule holds: the reference breaks, with the right cone among the
+            // candidates where it is within reach.
             bool coneAngleOpen = false;
             const std::string savedChamfer = agree.empty() && guessing && input.guessNoStructure
                     && saved->type == 'F' && saved->kind == "Cone"
@@ -7515,7 +7515,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     // the reference breaks with the candidates by distance. G2' (ops#167): the
                     // pick must also come from the old element's maker.
                     Nearest wide;
-                    if (guessing && input.guessNoStructure) {
+                    // A cone opened past its semi-angle is never picked (ops#1232, below)
+                    if (guessing && input.guessNoStructure && !coneAngleOpen) {
                         wide = wideNearestOf(agree);
                     }
                     std::string otherSource;
@@ -7548,7 +7549,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     if (wide.index < 0) {
                         state.decided = true;
                         state.outcome.evidence = "no structural candidate, tier 3 found none: "
-                            + describeNearest(nearest) + otherSource
+                            + describeNearest(nearest)
+                            + (coneAngleOpen ? ", the same chamfer's cones listed, their "
+                                               "semi-angle changed"
+                                             : "")
+                            + otherSource
                             + derivedText(state, &agree) + otherMakerText(state);
                         listDerivedFirst(state, agree);
                         listDropped(state);
@@ -7567,9 +7572,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                   ? "guess: no structural candidate"
                                   : "guess: no structural candidate, redrawn in the same source"
                           )
-                        + ", tier 3 wide: " + describeNearest(wide)
-                        + (coneAngleOpen ? ", the cone's semi-angle changed" : "")
-                        + derivedText(state, nullptr);
+                        + ", tier 3 wide: " + describeNearest(wide) + derivedText(state, nullptr);
                     for (int k : agree) {
                         if (k != pick) {
                             state.guessAlternatives.push_back(k);
