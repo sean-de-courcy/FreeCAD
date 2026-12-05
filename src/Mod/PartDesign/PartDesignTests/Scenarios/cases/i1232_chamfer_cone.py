@@ -96,3 +96,13 @@ class RimOverRoundHoleRedrawn(_RimOverRound):
         sketch = doc.HoleSketch
         sketch.delGeometry(0)
         sketch.addGeometry(m.circle(c.x, c.y, self.s(self.rh)), False)
+
+
+class RimOverRoundHoleMoved(_RimOverRound):
+    """The hole's circle moved (not redrawn) 1 nearer the round (d 1.5 -> 0.5): the same edit
+    of geometry as RimOverRoundHoleRedrawn, the circle keeping its sketch identity. Onshape
+    (RB302, ops#1232) keeps every reference and follows the cone (26.5 -> 8.1 deg)."""
+
+    def edit(self, doc):
+        self.d = 0.5
+        doc.HoleSketch.moveGeometry(0, 3, self.axis())
