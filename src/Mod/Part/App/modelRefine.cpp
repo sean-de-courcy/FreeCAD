@@ -3684,35 +3684,10 @@ bool FaceUniter::process()
             return false;
         }
         const std::size_t refused = refusedFaces.size();
-        for (const auto& merge : bsplineMerges) {
-            const FaceVectorType& group = merge.first;
-            TopoDS_Shape result = merge.second;
-            for (const auto& pair : modifiedShapes) {
-                if (pair.first.IsSame(group.front())) {
-                    result = pair.second;
-                    break;
-                }
-            }
-            if (result.IsNull() || result.ShapeType() != TopAbs_FACE) {
-                continue;
-            }
-            double area = 0.0;
-            for (const auto& face : group) {
-                area += readoutFaceArea(face);
-            }
-            bool bad = true;
-            try {
-                bad = !BRepCheck_Analyzer(result).IsValid()
-                    || std::fabs(readoutFaceArea(result) - area) > 1e-4 * area;
-            }
-            catch (Standard_Failure&) {
-            }
-            if (bad) {
-                refusedFaces.insert(refusedFaces.end(), group.begin(), group.end());
-            }
-        }
+        const FaceVectorType bad = badMergeFaces();
+        refusedFaces.insert(refusedFaces.end(), bad.begin(), bad.end());
         // each pass refuses at least one more group; FeatureRefine's check stays the backstop
-        if (refusedFaces.size() == refused || pass >= 4) {
+        if (refusedFaces.size() == refused || pass >= 8) {
             return true;
         }
         workShell = input;
@@ -3721,11 +3696,223 @@ bool FaceUniter::process()
     }
 }
 
+// A cylinder group whose face fails, in sub-groups that build (ops#1334, class T). A group is all
+// or nothing: 8_ Seal, Inner's band shares a circle with the first of nine one-turn strips of a
+// thread, so the adjacency puts the band into the strips' group; nine turns are past one period
+// (withinOnePeriod()), the group fails, and the band stays split with them, where the band and that
+// strip alone merge. In the group's order (the shell's face order, so the same every time), each
+// face not yet used starts a set, and each other unused face of the group that shares an edge with
+// the set is added when the set with it builds, until none can be; every set of two or more is
+// built once more and merged, the rest stay. Two strips never build together (two turns), so the
+// band goes with the first strip it meets in that order. A trial's face is thrown away and the
+// tolerances its fix raised are put back. Groups of more than 16 faces stay whole or nothing (a
+// group of n costs up to n squared builds)
+std::vector<std::pair<FaceVectorType, TopoDS_Face>>
+FaceUniter::grownCylinderGroups(const FaceVectorType& group)
+{
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>> merges;
+    const std::size_t count = group.size();
+    if (count <= 2 || count > 16) {
+        return merges;
+    }
+    TopoDS_Compound compound;
+    BRep_Builder builder;
+    builder.MakeCompound(compound);
+    for (const auto& face : group) {
+        builder.Add(compound, face);
+    }
+    const Tolerances tolerances(compound);
+    std::vector<TopTools_IndexedMapOfShape> edges(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        TopExp::MapShapes(group[index], TopAbs_EDGE, edges[index]);
+    }
+    auto touches = [&edges](std::size_t one, std::size_t two) {
+        for (int index = 1; index <= edges[one].Extent(); ++index) {
+            if (edges[two].Contains(edges[one](index))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    FaceTypedBase& cylinder = getCylinderObject();
+    std::vector<bool> used(count, false);
+    for (std::size_t start = 0; start < count; ++start) {
+        if (used[start]) {
+            continue;
+        }
+        used[start] = true;
+        std::vector<std::size_t> members {start};
+        bool grown = true;
+        while (grown) {
+            grown = false;
+            for (std::size_t next = 0; next < count; ++next) {
+                if (used[next]
+                    || std::none_of(members.begin(), members.end(), [&](std::size_t member) {
+                           return touches(member, next);
+                       })) {
+                    continue;
+                }
+                FaceVectorType trial;
+                for (std::size_t member : members) {
+                    trial.push_back(group[member]);
+                }
+                trial.push_back(group[next]);
+                const bool builds = !cylinder.buildFace(trial).IsNull();
+                tolerances.putBack();
+                if (builds) {
+                    members.push_back(next);
+                    used[next] = true;
+                    grown = true;
+                }
+            }
+        }
+        if (members.size() < 2) {
+            continue;
+        }
+        FaceVectorType faces;
+        for (std::size_t member : members) {
+            faces.push_back(group[member]);
+        }
+        const TopoDS_Face face = cylinder.buildFace(faces);
+        if (!face.IsNull()) {
+            merges.emplace_back(faces, face);
+        }
+        else {
+            tolerances.putBack();
+        }
+    }
+    return merges;
+}
+
+// The faces of the groups whose merge spoiled the finished shell (ops#1106, ops#1334). After the
+// builds the sewing (which also rewrites sub-shapes of faces it did not merge) and the fuse of
+// edges with its face fix still change faces, and their checks read 3D points only: a curve on a
+// periodic surface one period off, or a wire that no longer closes in (u, v), passes them. FF1010
+// Case #84 (Main Layer) came out with two invalid faces, one of them of a type the uniter never
+// builds, and FeatureRefine then kept the unrefined shape: all ten merges were lost for one bad
+// face. So, in the finished shell:
+// - each merged face (found through the list of modifications) must be valid; a B-spline one also
+//   covers its group's area, as before;
+// - each other face that is not one of the input's (the sewing or the fuse changed it) and not a
+//   plane must be valid, unless the input already had an invalid face; for one that is not, every
+//   merged face sharing an edge with it is refused, or, with none, every one sharing a vertex.
+// A refused group stays as it was on the rerun, and with all its merged neighbours refused a
+// spoiled face's edges are neither free for the sewing nor fusable, so it comes out as it went in.
+// A refused cylinder group counts as not kept here, so makeElementRefine's UnifySameDomain
+// fallback gets its turn
+FaceVectorType FaceUniter::badMergeFaces() const
+{
+    FaceVectorType bad;
+    if (!modifiedSignal || sewnMerges.empty()) {
+        return bad;
+    }
+    std::vector<TopoDS_Shape> results(sewnMerges.size());
+    TopTools_IndexedMapOfShape resultFaces;
+    std::vector<bool> refuse(sewnMerges.size(), false);
+    for (std::size_t index = 0; index < sewnMerges.size(); ++index) {
+        const SewnMerge& merge = sewnMerges[index];
+        TopoDS_Shape result = merge.face;
+        for (const auto& pair : modifiedShapes) {
+            if (pair.first.IsSame(merge.group.front())) {
+                result = pair.second;
+                break;
+            }
+        }
+        if (result.IsNull() || result.ShapeType() != TopAbs_FACE) {
+            continue;
+        }
+        results[index] = result;
+        resultFaces.Add(result);
+        try {
+            bool kept = BRepCheck_Analyzer(result).IsValid();
+            if (kept && merge.bspline) {
+                double area = 0.0;
+                for (const auto& face : merge.group) {
+                    area += readoutFaceArea(face);
+                }
+                kept = std::fabs(readoutFaceArea(result) - area) <= 1e-4 * area;
+            }
+            refuse[index] = !kept;
+        }
+        catch (Standard_Failure&) {
+            refuse[index] = true;
+        }
+    }
+
+    // the faces the sewing or the fuse changed, not merged here and not planes
+    TopTools_IndexedMapOfShape inputFaces;
+    TopExp::MapShapes(inputShell, TopAbs_FACE, inputFaces);
+    bool inputValid = true;
+    std::vector<TopoDS_Face> spoiled;
+    for (TopExp_Explorer xf(workShell, TopAbs_FACE); xf.More(); xf.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+        if (inputFaces.Contains(face) || resultFaces.Contains(face)) {
+            continue;
+        }
+        const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+        if (surface.IsNull() || GeomAdaptor_Surface(surface).GetType() == GeomAbs_Plane) {
+            continue;
+        }
+        bool valid = false;
+        try {
+            valid = BRepCheck_Analyzer(face).IsValid();
+        }
+        catch (Standard_Failure&) {
+        }
+        if (!valid) {
+            spoiled.push_back(face);
+        }
+    }
+    if (!spoiled.empty()) {
+        try {
+            inputValid = BRepCheck_Analyzer(inputShell).IsValid();
+        }
+        catch (Standard_Failure&) {
+            inputValid = false;
+        }
+    }
+    if (inputValid && !spoiled.empty()) {
+        for (const auto& face : spoiled) {
+            for (TopAbs_ShapeEnum kind : {TopAbs_EDGE, TopAbs_VERTEX}) {
+                TopTools_IndexedMapOfShape own;
+                TopExp::MapShapes(face, kind, own);
+                bool found = false;
+                for (std::size_t index = 0; index < results.size(); ++index) {
+                    if (results[index].IsNull()) {
+                        continue;
+                    }
+                    for (TopExp_Explorer xs(results[index], kind); xs.More(); xs.Next()) {
+                        if (own.Contains(xs.Current())) {
+                            refuse[index] = true;
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (found) {
+                    break;
+                }
+            }
+        }
+    }
+    for (std::size_t index = 0; index < sewnMerges.size(); ++index) {
+        if (!refuse[index]) {
+            continue;
+        }
+        const FaceVectorType& group = sewnMerges[index].group;
+        bad.insert(bad.end(), group.begin(), group.end());
+        if (sewnMerges[index].cylinder) {
+            ++cylinderNotKeptHere;
+        }
+    }
+    return bad;
+}
+
 bool FaceUniter::processOnce()
 {
     modifiedShapes.clear();
     deletedShapes.clear();
-    bsplineMerges.clear();
+    sewnMerges.clear();
     typeObjects.clear();
     typeObjects.push_back(&getPlaneObject());
     typeObjects.push_back(&getCylinderObject());
@@ -3782,15 +3969,26 @@ bool FaceUniter::processOnce()
                 if (refused) {
                     continue;
                 }
-                TopoDS_Face newFace = (*typeIt)->buildFace(candidates);
-                const bool direct = !newFace.IsNull() && *typeIt == &getPlaneObject()
-                    && getPlaneObject().builtDirectly();
-                if (!newFace.IsNull() && *typeIt == &getBSplineObject()) {
-                    bsplineMerges.emplace_back(candidates, newFace);
+                std::vector<std::pair<FaceVectorType, TopoDS_Face>> merges;
+                TopoDS_Face whole = (*typeIt)->buildFace(candidates);
+                if (!whole.IsNull()) {
+                    merges.emplace_back(candidates, whole);
                 }
-                if (!newFace.IsNull()) {
+                else if (*typeIt == &getCylinderObject()) {
+                    merges = grownCylinderGroups(candidates);
+                }
+                for (const auto& [faces, newFace] : merges) {
+                    const bool direct = *typeIt == &getPlaneObject()
+                        && getPlaneObject().builtDirectly();
+                    if (!direct) {
+                        sewnMerges.push_back(
+                            {faces,
+                             newFace,
+                             *typeIt == &getBSplineObject(),
+                             *typeIt == &getCylinderObject()}
+                        );
+                    }
                     // the created face should have the same orientation as the input faces
-                    const FaceVectorType& faces = adjacencySplitter.getGroup(adjacentIndex);
                     if (!faces.empty() && newFace.Orientation() != faces[0].Orientation()) {
                         checkFinalShell = true;
                     }
@@ -3799,19 +3997,7 @@ bool FaceUniter::processOnce()
                     }
                     else {
                         facesToSew.push_back(newFace);
-                    }
-
-                    // This reserve is probably not actually an improvement over letting
-                    // emplace_back allocate as needed. Leaving the code here for study if someone
-                    // wants to measure it. Coverity issue 356645. - chennes, March 2025
-                    // if (facesToRemove.capacity() <= facesToRemove.size() +
-                    // adjacencySplitter.getGroup(adjacentIndex).size())
-                    //    facesToRemove.reserve(facesToRemove.size() +
-                    //    adjacencySplitter.getGroup(adjacentIndex).size());
-
-                    FaceVectorType temp = adjacencySplitter.getGroup(adjacentIndex);
-                    if (!direct) {
-                        facesToRemove.insert(facesToRemove.end(), temp.begin(), temp.end());
+                        facesToRemove.insert(facesToRemove.end(), faces.begin(), faces.end());
                     }
                     // the first shape will be marked as modified, i.e. replaced by newFace, all
                     // others are marked as deleted jrheinlaender: IMHO this is not correct because
@@ -3820,10 +4006,8 @@ bool FaceUniter::processOnce()
                     // marked as modified, producing one single new face. This is the inverse
                     // behaviour to faces that are split e.g. by a boolean cut, where one old shape
                     // is marked as modified, producing multiple new shapes
-                    if (!temp.empty()) {
-                        for (const auto& f : temp) {
-                            modifiedShapes.emplace_back(f, newFace);
-                        }
+                    for (const auto& f : faces) {
+                        modifiedShapes.emplace_back(f, newFace);
                     }
                 }
             }
