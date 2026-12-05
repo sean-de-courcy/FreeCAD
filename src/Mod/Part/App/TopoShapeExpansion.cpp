@@ -11340,9 +11340,11 @@ TopoShape& TopoShape::makeElementFillet(
             return *this;
         }
         // Naming it failed: today's path whole, as without the vertex mitres (the preference as
-        // computed, the reverse-order retry below)
-        outcome
-            = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", prefer, reflex);
+        // computed, the merged joints' construction first where it applies, the reverse-order
+        // retry below)
+        outcome = buildDressUp(
+            mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
+        );
     }
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
