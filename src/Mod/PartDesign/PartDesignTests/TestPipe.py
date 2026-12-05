@@ -6943,11 +6943,13 @@ class TestPipeKinkCorner(unittest.TestCase):
         crossing as a piece of about 0.04 past the bisector plane, in the line's bore. It read as
         loose (no extension, wholly in its plain leg) and was kept: one solid with two shells, the
         bore sealed (the bisector mitre leaves it open). A loose piece lies wholly on its own leg's
-        side of the plane (RB286's does); this one refuses. "in" 30 makes no such piece: it builds,
-        the bore open (one shell). Onshape unmeasured on hollow profiles here."""
+        side of the plane (RB286's does); this one lies wholly on the other leg's side: dropped, as
+        the mitre drops it. Onshape builds "in" 45 and 75 with the bore open, one shell, six faces
+        (RB297, RB298; ops#1304). "in" 30 makes no such piece."""
         c45 = math.cos(math.pi / 4)
         kink = V(4, 0, 4)
-        for kind, degrees, refused in (("in", 75, True), ("out", 85, True), ("in", 30, False)):
+        onshape = {("in", 45): 9.789746901, ("in", 75): 9.492258659}
+        for kind, degrees in (("in", 75), ("in", 45), ("out", 85), ("in", 30)):
             with self.subTest(kind=kind, degrees=degrees):
                 self.renew()
                 a = math.radians(degrees)
@@ -6959,11 +6961,24 @@ class TestPipeKinkCorner(unittest.TestCase):
                 at = App.Placement(kink + d * 10, App.Rotation(V(0, 0, 1), d * -1))
                 x = 0.6 if kind == "out" else -0.6
                 pipe = self.pipe(edges, at=at, geometry=[models.circle(x, 0, 0.5), models.circle(x, 0, 0.2)])
-                if refused:
-                    self.assertRefuses(pipe, "couldn't be trimmed")
-                else:
-                    self.assertValidSolid(pipe)
-                    self.assertEqual(len(pipe.Shape.Shells), 1)
+                self.assertValidSolid(pipe)
+                # The bore open: one shell, and the line leg's bore axis, from its far end to 0.02
+                # short of where the bisector plane first meets the bore, holds no material
+                self.assertEqual(len(pipe.Shape.Shells), 1)
+                along = d * -1
+                start = kink + d * 10 + at.Rotation.multVec(V(x, 0, 0))
+                normal = (along + V(-1, 0, 0)).normalize()
+                v = along.cross(V(0, 1, 0)).normalize()
+                reach = min(
+                    (kink - (start + (V(0, 1, 0) * math.cos(t) + v * math.sin(t)) * 0.2)).dot(normal)
+                    / along.dot(normal)
+                    for t in (math.radians(i) for i in range(360))
+                ) - 0.02
+                for i in range(41):
+                    point = start + along * (reach * i / 40)
+                    self.assertFalse(pipe.Shape.isInside(point, 1e-7, True), (i, point))
+                if (kind, degrees) in onshape:
+                    self.assertAlmostEqual(pipe.Shape.Volume, onshape[(kind, degrees)], delta=1e-5)
 
     def testNoWedgeOfTheExtensionPastTheCorner(self):
         """Review r2, RectObliqueSliver: arc R 4 (0, 0, 0) to (4, 0, 4), a rectangle 1.6 x 1.0. A line

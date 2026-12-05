@@ -4134,6 +4134,10 @@ constexpr double mitreFloorDegrees = 5.0;
 /// plain union of its legs (ops#1098): the torus-torus seams are walked, and the join was good to
 /// about 2e-6 by every route the skeptic tried (sk1098)
 constexpr double mitreVolumeTolerance = 5e-6;
+/// The share of a piece the mitre's trim drops at a kink that must lie past the turn's bisector
+/// plane for it to read as the other leg's (dropped); a kept loose piece lies at most a sixth of
+/// the rest past it (ops#1304)
+constexpr double mitrePastPlaneShare = 0.97;
 /// A turn at a spine vertex under this is smooth for the mitre: the edges there stay one leg, which
 /// OCCT sweeps as it does today (a tangent arc drawn through three points meets its line within
 /// about 1e-9)
@@ -4390,6 +4394,9 @@ enum class DroppedPiece
     /// It holds none of it and lies wholly in the plain leg, on its own side of the turn's bisector
     /// plane: cut loose by the other leg's extension
     Loose,
+    /// It holds none of it and lies wholly on the other leg's side of the bisector plane: the
+    /// bisector mitre removes it, as Onshape does (ops#1304)
+    Across,
     /// The readings disagree
     Unsure
 };
@@ -4464,6 +4471,34 @@ DroppedPiece droppedPieceKind(
         const double extension = volumeOf(inExtension.Shape());
         const bool extended = extension > allowed;
         const bool beyondPlain = volumeOf(inPlain.Shape()) < pieceVolume - allowed;
+        // The part of it past the turn's bisector plane, on the other leg's side (within the box)
+        const gp_Vec bisector = gp_Vec(kink.before) + gp_Vec(kink.after);
+        if (bisector.Magnitude() <= Precision::Confusion()) {
+            return DroppedPiece::Unsure;
+        }
+        const gp_Dir across = before ? gp_Dir(bisector) : gp_Dir(bisector.Reversed());
+        const gp_Ax2 plane(kink.at, across);
+        const gp_Pnt start = kink.at.Translated(
+            gp_Vec(plane.XDirection()) * -size + gp_Vec(plane.YDirection()) * -size
+        );
+        const TopoDS_Shape otherSide
+            = BRepPrimAPI_MakeBox(gp_Ax2(start, across, plane.XDirection()), 2 * size, 2 * size, size)
+                  .Shape();
+        BRepAlgoAPI_Common onOtherSide(piece, otherSide);
+        if (!onOtherSide.IsDone()) {
+            return DroppedPiece::Unsure;
+        }
+        const double pastPlane = volumeOf(onOtherSide.Shape());
+        // Past the plane: what the bisector mitre itself removes of this leg. A hollow profile
+        // inside a sharp turn leaves a piece of one leg's wall in the other leg's bore there;
+        // Onshape builds the bore open (RB297-RB299, ops#1304): dropped, whatever its share of the
+        // extension (at "in" 45 it holds some, under half). Such pieces read 98.4 % to 100 % past
+        // the plane (the boolean's volume and the pieces' edge at the seam), never less, in the
+        // annulus cases at "in" 35-75 and "out" 45-85; dropped, the result is Onshape's within
+        // 4.4e-6 (fx1098 11). A piece further across refuses
+        if (pastPlane >= mitrePastPlaneShare * pieceVolume) {
+            return DroppedPiece::Across;
+        }
         // A stub is mostly extension: in the kink tests every stub holds 67 % or more of it. A
         // piece of the plain leg holding a sliver of its extension (a profile outside the turn,
         // 0.3 % to 4 %) is neither: dropped, the arc leg lost 0.0066 at "out" 5 with the circle
@@ -4471,27 +4506,12 @@ DroppedPiece droppedPieceKind(
         if (past && extended && beyondPlain && extension >= pieceVolume / 2) {
             return DroppedPiece::Stub;
         }
-        if (!past && !extended && !beyondPlain) {
-            // Wholly on its own leg's side of the bisector plane, as RB286's loose piece lies. A
-            // hollow profile inside a sharp turn leaves a piece of one leg's wall in the other
-            // leg's bore past the plane: kept, it sealed the bore (review r7b,
-            // AnnulusInsideIn75BorePlugged). The sixth silent find in this path: refused
-            const gp_Vec bisector = gp_Vec(kink.before) + gp_Vec(kink.after);
-            if (bisector.Magnitude() <= Precision::Confusion()) {
-                return DroppedPiece::Unsure;
-            }
-            const gp_Dir across = before ? gp_Dir(bisector) : gp_Dir(bisector.Reversed());
-            const gp_Ax2 plane(kink.at, across);
-            const gp_Pnt start = kink.at.Translated(
-                gp_Vec(plane.XDirection()) * -size + gp_Vec(plane.YDirection()) * -size
-            );
-            const TopoDS_Shape otherSide
-                = BRepPrimAPI_MakeBox(gp_Ax2(start, across, plane.XDirection()), 2 * size, 2 * size, size)
-                      .Shape();
-            BRepAlgoAPI_Common onOtherSide(piece, otherSide);
-            if (!onOtherSide.IsDone() || volumeOf(onOtherSide.Shape()) > allowed) {
-                return DroppedPiece::Unsure;
-            }
+        // Loose: on its own leg's side of the bisector plane, as RB286's loose piece lies. Kept, a
+        // piece across the plane sealed the bore (review r7b, AnnulusInsideIn75BorePlugged): across
+        // it, refused. The loose pieces seen reach at most 0.17 % past the plane (touching it
+        // where the legs' walls meet)
+        if (!past && !extended && !beyondPlain
+            && pastPlane <= (1 - mitrePastPlaneShare) / 6 * pieceVolume) {
             return DroppedPiece::Loose;
         }
         return DroppedPiece::Unsure;
@@ -4957,7 +4977,10 @@ Part::TopoShape sweepLegsAndMitre(
                 // (RB283-RB285, RB288; notes/pipe-kink-corner-1098.md section 12). A piece cut
                 // loose by the other leg's extension holds none of it and lies wholly in the plain
                 // leg: dropped, the arc leg lost 0.008 at "out" 5 with the circle 0.9 off (review
-                // r4). Onshape holds it (RB286): kept. Readings that disagree refuse
+                // r4). Onshape holds it (RB286): kept. A piece wholly on the other leg's side of
+                // the bisector plane (a hollow profile's wall in the other leg's bore) is what the
+                // mitre removes: dropped, the bore open as in Onshape (RB297-RB299, ops#1304).
+                // Readings that disagree refuse
                 const bool beforeSide = side == &before;
                 const DroppedPiece kind = droppedPieceKind(
                     (*side)[i].second.getShape(),
