@@ -649,6 +649,81 @@ class TestHelix(unittest.TestCase):
         # 1.4e-7 of the part: the crest joined across the turns' cuts (ops#895) moved it by 5e-4
         self.assertAlmostEqual(shape.Volume, volume, delta=1e-3)
 
+    def testRefineMergesBandWithFirstThreadStrip(self):
+        """A band of a threaded wall merges with the wall's first strip (ops#1334, class T).
+
+        A tube (r 75.5..76.5) is made of two stacked rings, so its outer wall is split by a
+        circle at z = -1: a band below it, from z = -3, and the wall above. An outer thread of
+        about 2.6 turns starts above the circle and ends below the top. The wall between the
+        turns comes in strips of at most one turn; the strip below the first turn shares the
+        circle with the band. All of them lie on one cylinder and touch, so the face uniter saw
+        one group past one period, refused it whole, and the band stayed split; the band and the
+        first strip alone make one face within one period, as Onshape's.
+        Expected: the shape is valid; each wall face spans at most one period; no wall face lies
+        wholly below the circle, and the one face reaching down to z = -3 reaches above it; the
+        volume is the tube's plus the profile's area swept round its centroid (Pappus)."""
+        r, top, cut, low, z0, pitch = 76.5, 6.6, -1.0, -3.0, -0.3, 2.5
+
+        def ring(z1, z2):
+            at = Base.Vector(0, 0, z1)
+            return Part.makeCylinder(r, z2 - z1, at).cut(Part.makeCylinder(r - 1, z2 - z1, at))
+
+        tube = ring(low, cut).fuse(ring(cut, top))
+        tube.rotate(Base.Vector(0, 0, 0), Base.Vector(0, 0, 1), 50)
+
+        def walls(shape):
+            return [
+                f
+                for f in shape.Faces
+                if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Radius - r) < 1e-9
+            ]
+
+        # the model: the wall is split at the circle before the thread comes
+        self.assertEqual(len(walls(tube)), 2)
+        base = self.Doc.addObject("Part::Feature", "Tube")
+        base.Shape = tube
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        planes = {f.Role: f for f in body.Origin.OriginFeatures}
+        profile = body.newObject("Sketcher::SketchObject", "ThreadProfile")
+        profile.AttachmentSupport = [(planes["XZ_Plane"], "")]
+        profile.MapMode = "FlatFace"
+        corners = [(r, z0), (r, z0 + 0.7), (r + 0.75, z0 + 0.1), (r + 0.8, z0)]
+        for i in range(4):
+            (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 4]
+            profile.addGeometry(Part.LineSegment(Base.Vector(x1, y1, 0), Base.Vector(x2, y2, 0)))
+        height = top - z0 - 0.5
+        thread = body.newObject("PartDesign::AdditiveHelix", "Thread")
+        thread.Profile = profile
+        thread.ReferenceAxis = (planes["Z_Axis"], [""])
+        thread.Mode = "pitch-height-angle"
+        thread.Pitch = pitch
+        thread.Height = height
+        thread.Refine = True
+        self.Doc.recompute()
+
+        self.assertTrue(thread.isValid(), thread.getStatusString())
+        shape = thread.Shape
+        self.assertTrue(shape.isValid())
+        faces = walls(shape)
+        spans = [f.ParameterRange[1] - f.ParameterRange[0] for f in faces]
+        self.assertTrue(all(s <= 2 * pi + 1e-9 for s in spans), spans)
+        below = [f for f in faces if f.BoundBox.ZMax <= cut + 1e-6]
+        self.assertEqual(below, [], "the band stayed split from the first strip")
+        lowest = [f for f in faces if f.BoundBox.ZMin < low + 1e-6]
+        self.assertEqual(len(lowest), 1)
+        self.assertGreater(lowest[0].BoundBox.ZMax, cut + 0.1)
+        area = centroid = 0.0
+        for i in range(4):
+            (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 4]
+            cross = x1 * y2 - x2 * y1
+            area += cross / 2
+            centroid += (x1 + x2) * cross / 6
+        centroid /= area
+        volume = pi * (r**2 - (r - 1) ** 2) * (top - low)
+        volume += abs(area) * 2 * pi * centroid * height / pitch
+        self.assertAlmostEqual(shape.Volume, volume, delta=1e-3)
+
     # ops#895: a helix has one face per profile edge, as Onshape's (a 10-turn thread there has 9
     # faces in all), not one per turn. A tube r 10..20 carries a triangular thread profile
     # (r 20, z 5) .. (r 20, z 6) .. (r 20.8, z 5.5) on its wall, pitch 2.5; the edge on the wall
