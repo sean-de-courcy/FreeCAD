@@ -2268,16 +2268,66 @@ TopoDS_Face buildRevolvedFaceOn(
     return face;
 }
 
+namespace
+{
+// An edge with no length: its ends and its middle within its tolerance of each other (Runner Clamp
+// #10's corner spheres carry such edges, straight and circular, not flagged degenerated, ops#1344).
+// Its ends are joined by geometry when the wire is made, so it can be left out of a boundary
+bool pointEdge(const TopoDS_Edge& edge)
+{
+    TopoDS_Vertex first, last;
+    TopExp::Vertices(edge, first, last);
+    if (first.IsNull() || last.IsNull()) {
+        return false;
+    }
+    const double tolerance = std::max(
+        BRep_Tool::Tolerance(edge),
+        std::max(BRep_Tool::Tolerance(first), BRep_Tool::Tolerance(last))
+    );
+    const gp_Pnt start = BRep_Tool::Pnt(first);
+    if (start.Distance(BRep_Tool::Pnt(last)) > tolerance) {
+        return false;
+    }
+    try {
+        BRepAdaptor_Curve curve(edge);
+        const double middle = 0.5 * (curve.FirstParameter() + curve.LastParameter());
+        return start.Distance(curve.Value(middle)) <= tolerance;
+    }
+    catch (Standard_Failure&) {
+        return false;
+    }
+}
+
+// The angle between a direction and the half great circle from `axis` through `towards` to minus
+// `axis` (all unit vectors, `towards` square to `axis`)
+double angleToHalfCircle(const gp_Vec& d, const gp_Vec& axis, const gp_Vec& towards)
+{
+    const double along = d.Dot(axis);
+    const double out = d.Dot(towards);
+    const double side = d.Dot(axis.Crossed(towards));
+    if (out >= 0.0) {
+        return std::asin(std::min(1.0, std::fabs(side)));
+    }
+    return std::acos(std::min(1.0, std::fabs(along)));
+}
+}  // namespace
+
 // A sphere patch in pieces whose frame puts a pole on its boundary or its seam across it (ops#1223,
 // class R): a fillet's corner sphere revolved about an axis through a corner of the patch, in two
 // faces split along a quarter circle (Runner Clamp #10: three such corners, where Onshape has one
 // face each). On the first face's frame the group is refused (a boundary running into a pole, a
-// pole of another face's frame, a wire round the axis). A patch lying within 80 degrees of the
-// direction w from the centre to the group's centre of mass is built instead on the same sphere
-// framed with its axis square to w and its seam opposite w, as FilletFallback's cornerTool frames
-// a corner, so neither pole nor seam touches it; the degenerated edges at the old poles are
-// dropped from its boundary. Hemispheres and larger stay refused, and every check of the normal
-// path applies; a face whose fix raised a tolerance of the group's past growthAllowed() is refused
+// pole of another face's frame, a wire round the axis). The group is built instead on the same
+// sphere framed with its axis square to the direction w from the centre to the group's centre of
+// mass and its seam opposite w, as FilletFallback's cornerTool frames a corner. Of the axes square
+// to w, the one farthest from the boundary is taken: the least angle from a boundary sample to
+// either pole or to the seam's half circle is largest. The group is refused unless that angle is
+// at least 10 degrees, so neither pole nor seam touches the patch. A quarter sphere in two octants
+// (a 90-degree lune, ops#1344: its corners lie 90 degrees from w, and the 80-degree cone this
+// replaces refused it) gets the axis w x corner, 45 degrees clear. A hemisphere's boundary holds
+// every axis square to w and a sphere with a small hole crosses every seam, so both stay refused.
+// The degenerated edges at the old poles and edges with no length are dropped from its boundary.
+// Every check of the normal path applies; a face whose fix raised a tolerance of the group's past
+// growthAllowed() is refused
 TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
 {
     auto sphere = Handle(Geom_SphericalSurface)::DownCast(elementarySurface(faces.at(0)));
@@ -2299,24 +2349,24 @@ TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<Ed
         return {};
     }
     const gp_Dir w(toMass);
-    const double limit = std::cos(80.0 * std::numbers::pi / 180.0);
     std::vector<EdgeVectorType> kept;
+    std::vector<gp_Vec> samples;
     for (const auto& boundary : boundaries) {
         EdgeVectorType edges;
         for (const auto& edge : boundary) {
-            if (BRep_Tool::Degenerated(edge)) {
+            if (BRep_Tool::Degenerated(edge) || pointEdge(edge)) {
                 continue;
             }
             BRepAdaptor_Curve curve(edge);
             const double first = curve.FirstParameter();
             const double last = curve.LastParameter();
-            constexpr int samples = 8;
-            for (int i = 0; i <= samples; ++i) {
-                const gp_Vec d(centre, curve.Value(first + i * (last - first) / samples));
-                if (d.Magnitude() < Precision::Confusion()
-                    || d.Normalized().Dot(gp_Vec(w)) < limit) {
+            constexpr int count = 8;
+            for (int i = 0; i <= count; ++i) {
+                const gp_Vec d(centre, curve.Value(first + i * (last - first) / count));
+                if (d.Magnitude() < Precision::Confusion()) {
                     return {};
                 }
+                samples.push_back(d.Normalized());
             }
             edges.push_back(edge);
         }
@@ -2327,10 +2377,35 @@ TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<Ed
     if (kept.empty()) {
         return {};
     }
-    const gp_Dir axis = w.IsParallel(gp::DZ(), 0.1) ? gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DX())))
-                                                     : gp_Dir(gp_Vec(w).Crossed(gp_Vec(gp::DZ())));
+    // the axes square to w, a half turn of them (an axis and its opposite give the same poles and
+    // seam), every degree
+    const gp_Vec away = gp_Vec(w).Reversed();
+    const gp_Dir any = w.IsParallel(gp::DZ(), 0.1) ? gp::DX() : gp::DZ();
+    const gp_Vec e1 = gp_Vec(w).Crossed(gp_Vec(any)).Normalized();
+    const gp_Vec e2 = gp_Vec(w).Crossed(e1);
+    double bestClearance = -1.0;
+    gp_Vec bestAxis = e1;
+    constexpr int steps = 180;
+    for (int k = 0; k < steps; ++k) {
+        const double angle = k * std::numbers::pi / steps;
+        const gp_Vec axis = e1 * std::cos(angle) + e2 * std::sin(angle);
+        double clearance = std::numbers::pi;
+        for (const auto& d : samples) {
+            clearance = std::min(clearance, angleToHalfCircle(d, axis, away));
+            if (clearance <= bestClearance) {
+                break;
+            }
+        }
+        if (clearance > bestClearance) {
+            bestClearance = clearance;
+            bestAxis = axis;
+        }
+    }
+    if (bestClearance < 10.0 * std::numbers::pi / 180.0) {
+        return {};
+    }
     Handle(Geom_SphericalSurface) framed
-        = new Geom_SphericalSurface(gp_Ax3(centre, axis, w.Reversed()), sphere->Radius());
+        = new Geom_SphericalSurface(gp_Ax3(centre, gp_Dir(bestAxis), w.Reversed()), sphere->Radius());
 
     TopoDS_Compound compound;
     BRep_Builder builder;
