@@ -26,6 +26,7 @@
 
 #include <list>
 #include <map>
+#include <functional>
 #include <vector>
 
 #include <BRepBuilderAPI_MakeShape.hxx>
@@ -258,7 +259,7 @@ private:
     FaceVectorType refusedFaces;
     // the merged faces of a pass in the finished shell that fail their check, and the merges next
     // to a face the sewing or the fuse spoiled (ops#1334): their groups' faces
-    FaceVectorType badMergeFaces() const;
+    FaceVectorType badMergeFaces(const std::function<bool()>& inputWasValid) const;
     // a failed cylinder group's sub-groups that build, each with its face (ops#1334, class T)
     std::vector<std::pair<FaceVectorType, TopoDS_Face>> grownCylinderGroups(const FaceVectorType& group);
 };
