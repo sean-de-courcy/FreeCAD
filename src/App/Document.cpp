@@ -4071,7 +4071,9 @@ bool Document::saveToFile(const char* filename) const
         }
         writer.putNextEntry("Document.xml");
 
-        if (hGrp->GetBool("SaveBinaryBrep", false)) {
+        // FreeCAD-CH (ops#1349): shapes are stored in OCCT's binary form by default. Writing them
+        // as text was three quarters of a save; every build reads both (by the entry's extension)
+        if (hGrp->GetBool("SaveBinaryBrep", true)) {
             writer.setMode("BinaryBrep");
         }
 
