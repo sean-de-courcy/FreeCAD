@@ -2271,34 +2271,6 @@ TopoDS_Face buildRevolvedFaceOn(
 
 namespace
 {
-// An edge with no length: its ends and its middle within its tolerance of each other (Runner Clamp
-// #10's corner spheres carry such edges, straight and circular, not flagged degenerated, ops#1344).
-// Its ends are joined by geometry when the wire is made, so it can be left out of a boundary
-bool pointEdge(const TopoDS_Edge& edge)
-{
-    TopoDS_Vertex first, last;
-    TopExp::Vertices(edge, first, last);
-    if (first.IsNull() || last.IsNull()) {
-        return false;
-    }
-    const double tolerance = std::max(
-        BRep_Tool::Tolerance(edge),
-        std::max(BRep_Tool::Tolerance(first), BRep_Tool::Tolerance(last))
-    );
-    const gp_Pnt start = BRep_Tool::Pnt(first);
-    if (start.Distance(BRep_Tool::Pnt(last)) > tolerance) {
-        return false;
-    }
-    try {
-        BRepAdaptor_Curve curve(edge);
-        const double middle = 0.5 * (curve.FirstParameter() + curve.LastParameter());
-        return start.Distance(curve.Value(middle)) <= tolerance;
-    }
-    catch (Standard_Failure&) {
-        return false;
-    }
-}
-
 // The angle between a direction and the half great circle from `axis` through `towards` to minus
 // `axis` (all unit vectors, `towards` square to `axis`)
 double angleToHalfCircle(const gp_Vec& d, const gp_Vec& axis, const gp_Vec& towards)
@@ -2326,7 +2298,7 @@ double angleToHalfCircle(const gp_Vec& d, const gp_Vec& axis, const gp_Vec& towa
 // (a 90-degree lune, ops#1344: its corners lie 90 degrees from w, and the 80-degree cone this
 // replaces refused it) gets the axis w x corner, 45 degrees clear. A hemisphere's boundary holds
 // every axis square to w and a sphere with a small hole crosses every seam, so both stay refused.
-// The degenerated edges at the old poles and edges with no length are dropped from its boundary.
+// The degenerated edges at the old poles are dropped from its boundary.
 // Every check of the normal path applies; a face whose fix raised a tolerance of the group's past
 // growthAllowed() is refused
 TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<EdgeVectorType>& boundaries)
@@ -2355,7 +2327,7 @@ TopoDS_Face reframedSphereFace(const FaceVectorType& faces, const std::vector<Ed
     for (const auto& boundary : boundaries) {
         EdgeVectorType edges;
         for (const auto& edge : boundary) {
-            if (BRep_Tool::Degenerated(edge) || pointEdge(edge)) {
+            if (BRep_Tool::Degenerated(edge)) {
                 continue;
             }
             BRepAdaptor_Curve curve(edge);
@@ -2591,8 +2563,10 @@ public:
             builder.Add(group, f);
         }
         const Tolerances before(group);
+        Handle(Geom_Surface) surface;
+        TopTools_IndexedMapOfShape seeded;
         try {
-            TopoDS_Face face = build(faces);
+            TopoDS_Face face = build(faces, before, surface, seeded);
             if (!face.IsNull() && !before.grew()) {
                 return face;
             }
@@ -2600,11 +2574,28 @@ public:
         catch (Standard_Failure&) {
         }
         before.putBack();
+        // the curves put on the copy go again: the group's edges are the input's
+        BRep_Builder builder;
+        for (int index = 1; index <= seeded.Extent(); ++index) {
+            const TopoDS_Edge& edge = TopoDS::Edge(seeded(index));
+            builder.UpdateEdge(
+                edge,
+                Handle(Geom2d_Curve)(),
+                surface,
+                TopLoc_Location(),
+                BRep_Tool::Tolerance(edge)
+            );
+        }
         return {};
     }
 
 private:
-    TopoDS_Face build(const FaceVectorType& faces) const
+    TopoDS_Face build(
+        const FaceVectorType& faces,
+        const Tolerances& before,
+        Handle(Geom_Surface) & copy,
+        TopTools_IndexedMapOfShape& seeded
+    ) const
     {
         const Handle(Geom_SurfaceOfRevolution) first = revolutionSurface(faces.at(0));
         if (first.IsNull()) {
@@ -2623,13 +2614,13 @@ private:
         }
         const Handle(Geom_SurfaceOfRevolution) surface
             = Handle(Geom_SurfaceOfRevolution)::DownCast(first->Copy());
+        copy = surface;
 
         // each boundary edge's curve on its own face, put on the copy
         TopTools_IndexedMapOfShape boundary;
         for (const auto& edge : edges) {
             boundary.Add(edge);
         }
-        TopTools_IndexedMapOfShape seeded;
         BRep_Builder builder;
         for (const auto& face : faces) {
             if (!sameRevolution(revolutionSurface(face), first)) {
@@ -2648,7 +2639,15 @@ private:
                 if (curve.IsNull()) {
                     return {};
                 }
-                builder.UpdateEdge(edge, curve, surface, TopLoc_Location(), BRep_Tool::Tolerance(edge));
+                // a copy: the face fix moves the new face's curves in place, and the piece's own
+                // curve must stay where it is (review pr622-r4 T1)
+                builder.UpdateEdge(
+                    edge,
+                    Handle(Geom2d_Curve)::DownCast(curve->Copy()),
+                    surface,
+                    TopLoc_Location(),
+                    BRep_Tool::Tolerance(edge)
+                );
                 builder.Range(edge, surface, TopLoc_Location(), from, to);
                 seeded.Add(edge);
             }
@@ -2673,6 +2672,7 @@ private:
         // the wires as they run, or each reversed: which bounds the group depends on the pieces'
         // orientations, as for the revolved kinds (buildRevolvedFaceOn())
         for (const bool reverse : {false, true}) {
+            before.putBack();
             auto run = [reverse](const TopoDS_Wire& wire) {
                 return reverse ? TopoDS::Wire(wire.Reversed()) : wire;
             };
@@ -3721,7 +3721,9 @@ FaceUniter::grownCylinderGroups(const FaceVectorType& group)
     for (const auto& face : group) {
         builder.Add(compound, face);
     }
-    const Tolerances tolerances(compound);
+    // put back to after the last set merged: its face's fix raised tolerances it shares with the
+    // group, and a later trial must not undo them
+    auto tolerances = std::make_unique<Tolerances>(compound);
     std::vector<TopTools_IndexedMapOfShape> edges(count);
     for (std::size_t index = 0; index < count; ++index) {
         TopExp::MapShapes(group[index], TopAbs_EDGE, edges[index]);
@@ -3758,7 +3760,7 @@ FaceUniter::grownCylinderGroups(const FaceVectorType& group)
                 }
                 trial.push_back(group[next]);
                 const bool builds = !cylinder.buildFace(trial).IsNull();
-                tolerances.putBack();
+                tolerances->putBack();
                 if (builds) {
                     members.push_back(next);
                     used[next] = true;
@@ -3776,9 +3778,10 @@ FaceUniter::grownCylinderGroups(const FaceVectorType& group)
         const TopoDS_Face face = cylinder.buildFace(faces);
         if (!face.IsNull()) {
             merges.emplace_back(faces, face);
+            tolerances = std::make_unique<Tolerances>(compound);
         }
         else {
-            tolerances.putBack();
+            tolerances->putBack();
         }
     }
     return merges;
