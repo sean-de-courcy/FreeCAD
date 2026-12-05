@@ -1991,19 +1991,30 @@ double ballResidual(const TopoDS_Face& blend, const TopoDS_Face& wall1, const To
 
 namespace
 {
-Report correctNow(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFaces, double radius, bool cubicOnSlip);
+Report correctNow(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Face>& blendFaces,
+    double radius,
+    bool cubicOnSlip,
+    double toleranceBound
+);
 
 /// The compact fit first, as it is; if a contact edge then has a tolerance above its bound, again with the
 /// cubic through every station wherever the compact surface slips against the walls' compact pcurves. Not
 /// the cubic on every slip: SameParameter absorbs a slip along the contact curve mostly, and the cubic runs
 /// on past an end otherwise (Case Base #103's round in front of the face its edge ends against, a slip of
 /// 5.6e-6, then overflows a strip of 0.024 mm)
-Report correctEither(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFaces, double radius)
+Report correctEither(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Face>& blendFaces,
+    double radius,
+    double toleranceBound
+)
 {
-    Report report = correctNow(shape, blendFaces, radius, false);
+    Report report = correctNow(shape, blendFaces, radius, false, toleranceBound);
     if (report.outcome == Outcome::Refused
         && report.reason.rfind("the corrected body has a tolerance above its bound", 0) == 0) {
-        Report again = correctNow(shape, blendFaces, radius, true);
+        Report again = correctNow(shape, blendFaces, radius, true, toleranceBound);
         if (again.outcome == Outcome::Corrected) {
             return again;
         }
@@ -2012,7 +2023,12 @@ Report correctEither(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& 
 }
 }
 
-Report correct(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFaces, double radius)
+Report correct(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Face>& blendFaces,
+    double radius,
+    double toleranceBound
+)
 {
     // FREECAD_CH_ROLLINGBALL=off leaves every fillet as OCCT built it; =trace reports each call on
     // stderr. For measuring and bisecting only
@@ -2034,10 +2050,10 @@ Report correct(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendF
         return report;
     }
     if (mode != "trace") {
-        return correctEither(shape, blendFaces, radius);
+        return correctEither(shape, blendFaces, radius, toleranceBound);
     }
     const auto start = std::chrono::steady_clock::now();
-    const Report report = correctEither(shape, blendFaces, radius);
+    const Report report = correctEither(shape, blendFaces, radius, toleranceBound);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(
         stderr,
@@ -2061,7 +2077,13 @@ Report correct(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendF
 
 namespace
 {
-Report correctNow(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFaces, double radius, bool cubicOnSlip)
+Report correctNow(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Face>& blendFaces,
+    double radius,
+    bool cubicOnSlip,
+    double toleranceBound
+)
 {
     Report report;
     if (shape.IsNull() || blendFaces.empty() || radius <= Precision::Confusion()) {
@@ -2542,7 +2564,10 @@ Report correctNow(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& ble
                     throw Refusal {"the corrected body has its topology in another order"};
                 }
                 const auto old = before.of.find(was(i).TShape().get());
-                if (old != before.of.end() && toleranceOf(now) > std::max(resultBound, old->second)) {
+                // A tool's correction (toleranceBound > 0) is checked by its caller against that bound; the
+                // user's own fillets keep the ratchet (ops#1136, mac1136f: h6b r 9's scratch wedge)
+                if (old != before.of.end()
+                    && toleranceOf(now) > std::max(toleranceBound > 0 ? toleranceBound : resultBound, old->second)) {
                     throw Refusal {
                         std::string("the corrected body has a tolerance above its bound (")
                         + (kind == TopAbs_FACE ? "a face" : kind == TopAbs_EDGE ? "an edge" : "a vertex") + ": "

@@ -14151,7 +14151,8 @@ class RingMitreTest(unittest.TestCase):
         from the loft's patch extended); every crease on both rounds and in the vertical plane
         through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
         does not integrate the lofts adaptively). r 8, 10 and 20 (3.9 x the edge, #22's ratio) build;
-        r 6, 7 and 9 are refused today (ops#1136, mac1136e)"""
+        r 6, 7 and 9 are refused today: r 6 by its face count, r 7 and 9 as not one solid (the hip
+        wedge, notes 9.13; ops#1136, mac1136f)"""
         base, picks = rm_ring_h6b()
         eave, ring = rm_h6b_points()
         lofts = []

@@ -23743,6 +23743,16 @@ bool onlyAlreadyBall(const std::string& reason)
     }
 }
 
+/** Check 4's bound (9.4), per mm of radius: the creases are general curves, approximated by the
+ * Booleans, and their tolerance grows with the radius. Measured (mac1136c, 12-02): h6u 2.0e-5 at
+ * r 2 and 1.1e-4 at r 20, h6x 3.2e-5 at r 5, h6b 1.9e-5 at r 2 and 3.1e-5 at r 5; #22's loose
+ * corner patches were 5 mm. Below r 2 it does not shrink with r (review mac1136d, 2: h6u 1.1e-4 at
+ * r 1, 5.7e-5 at r 0.5), hence the floor
+ */
+constexpr double corner2PartTolerance = 2e-5;
+
+constexpr double corner2PartToleranceFloor = 2e-4;
+
 C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
 {
     if (!edge.loft) {
@@ -23863,7 +23873,14 @@ C2pRound wedgeRound(const RuledEdge& edge, double t0, double t1, double radius)
     if (faces.empty()) {
         refuse("Corner2Part: OCCT's round of a wedge has no face");
     }
-    const RollingBallBlend::Report ball = RollingBallBlend::correct(rounded, faces, radius);
+    // A scratch wedge's round: the final result takes check 4, so the correction may loosen a vertex
+    // up to check 4's bound (h6b r 9: 7.495e-6 -> under 8e-6, refused by the user's-fillet ratchet)
+    const RollingBallBlend::Report ball = RollingBallBlend::correct(
+        rounded,
+        faces,
+        radius,
+        corner2PartToleranceFloor + corner2PartTolerance * radius
+    );
     FC_LOG("Corner2Part: a loft's round: ball " << int(ball.outcome) << " " << ball.reason << ", residual "
                                                 << ball.residualBefore << " -> " << ball.residualAfter);
     if (ball.outcome == RollingBallBlend::Outcome::Refused) {
@@ -24002,16 +24019,6 @@ bool corner2PartRing(
         return false;
     }
 }
-
-/** Check 4's bound (9.4), per mm of radius: the creases are general curves, approximated by the
- * Booleans, and their tolerance grows with the radius. Measured (mac1136c, 12-02): h6u 2.0e-5 at
- * r 2 and 1.1e-4 at r 20, h6x 3.2e-5 at r 5, h6b 1.9e-5 at r 2 and 3.1e-5 at r 5; #22's loose
- * corner patches were 5 mm. Below r 2 it does not shrink with r (review mac1136d, 2: h6u 1.1e-4 at
- * r 1, 5.7e-5 at r 0.5), hence the floor
- */
-constexpr double corner2PartTolerance = 2e-5;
-
-constexpr double corner2PartToleranceFloor = 2e-4;
 
 /** Corner2Part's construction of a ring that corner2PartRing() takes (9.4). Refuses (9.5) where a
  * check fails, so that today's outcome stands
