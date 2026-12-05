@@ -35,6 +35,7 @@
 #include <iterator>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_PointRepresentation.hxx>
 #include <BRep_TEdge.hxx>
 #include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
@@ -1144,10 +1145,18 @@ struct Representations
         bool sameParameter = false;
         bool sameRange = false;
     };
+    // a point representation has no Copy(), and OCCT's builder sets its parameters in place: the
+    // representations are kept with their parameters, which are put back with them (review r2 R1)
+    struct Point
+    {
+        Handle(BRep_PointRepresentation) point;
+        double parameter = 0.0;
+        double parameter2 = 0.0;
+    };
     struct Vertex
     {
         Handle(BRep_TVertex) vertex;
-        std::decay_t<decltype(std::declval<BRep_TVertex>().Points())> points;
+        std::vector<Point> points;
         gp_Pnt point;
     };
     std::vector<Edge> edges;
@@ -1180,12 +1189,24 @@ struct Representations
             if (saved.vertex.IsNull()) {
                 continue;
             }
-            saved.points = saved.vertex->Points();
+            for (const auto& point : saved.vertex->Points()) {
+                Point kept;
+                kept.point = point;
+                kept.parameter = point->Parameter();
+                if (point->IsPointOnCurveOnSurface()) {
+                    kept.parameter2 = point->Parameter2();
+                }
+                saved.points.push_back(kept);
+            }
             saved.point = saved.vertex->Pnt();
             vertices.push_back(std::move(saved));
         }
     }
-    // each put back gets copies of its own, so a later pass's in-place change never reaches them
+    // each put back gets copies of its own curve representations and the saved parameters of its
+    // point representations, so a later pass's in-place change never reaches them. The geometry the
+    // curve representations hold (curves, curves on surfaces, surfaces) is shared, as it already is
+    // with the shape the uniter's input was copied from: the face fixes replace it, they are not
+    // known to change it in place (review r2 R2)
     void putBack() const
     {
         for (const auto& saved : edges) {
@@ -1199,7 +1220,15 @@ struct Representations
             saved.edge->Modified(true);
         }
         for (const auto& saved : vertices) {
-            saved.vertex->ChangePoints() = saved.points;
+            auto& points = saved.vertex->ChangePoints();
+            points.Clear();
+            for (const auto& kept : saved.points) {
+                kept.point->Parameter(kept.parameter);
+                if (kept.point->IsPointOnCurveOnSurface()) {
+                    kept.point->Parameter2(kept.parameter2);
+                }
+                points.Append(kept.point);
+            }
             saved.vertex->Pnt(saved.point);
             saved.vertex->Modified(true);
         }
