@@ -74,6 +74,7 @@ from parttests.FilletFallbackTest import (
     RuledChamferTest,  # ops#987
     MitreRunOnTest,  # ops#918
     MitreRunOnAngleTest,  # ops#1020
+    RingMitreTest,  # ops#1136
     EndOnTangentWallTest,  # ops#999
     ShallowRidgeTest,  # ops#999
     SmoothEdgeTest,  # ops#999

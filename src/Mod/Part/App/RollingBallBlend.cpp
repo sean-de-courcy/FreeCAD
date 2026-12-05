@@ -569,7 +569,28 @@ double residualOfSurface(
     const Blend* seeds = nullptr
 )
 {
+    // A row's first foot starts from the corrected stations' foot nearest the centre where there
+    // are stations: OCCT's seeds lie on the old face only, and from a run-on's far end (13-45 mm away
+    // on h6b at r 8-20, ops#1136 mac1136d) Newton on an extended loft lands on another stationary
+    // point and reads ~2 r for a true ball. Without stations (the "before" residual), the seeds alone
     auto first = [&](int side, const gp_Pnt& centre) {
+        if (seeds && !seeds->stations.empty()) {
+            const Station* nearest = nullptr;
+            double least = Precision::Infinite();
+            for (const Station& station : seeds->stations) {
+                const double distance = station.centre.SquareDistance(centre);
+                if (station.ok && station.feet[side].ok && distance < least) {
+                    least = distance;
+                    nearest = &station;
+                }
+            }
+            if (nearest) {
+                const Foot found = foot(walls[side], centre, &nearest->feet[side]);
+                if (found.ok) {
+                    return found;
+                }
+            }
+        }
         return foot(walls[side], centre, seeds ? seeds->seed(side, centre) : nullptr);
     };
     // The side of the ball: once, at the middle
@@ -1506,7 +1527,10 @@ void solveStations(const Context& context, Blend& blend, int interior)
 void solveEnd(Blend& blend, int which)
 {
     FaceEnd& end = blend.ends[which];
-    const int count = 32;
+    // The end edge's 3D curve and pcurve are interpolated through these points; their gap, the edge's
+    // tolerance, grows with the radius and falls 16-fold per doubling: 32 gave 3e-6 at r 20, over
+    // resultBound (ops#1136, mac1136d: a Corner2Part loft round's end edge); 128 about 1e-8
+    const int count = 128;
     end.across.clear();
     end.along.clear();
     end.points.clear();
@@ -2154,6 +2178,8 @@ Report correctNow(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& ble
                     exact += r < alreadyBall ? 1 : 0;
                 }
                 if (before < alreadyBall) {
+                    // Measured: callers that accept "already" read it (Corner2Part's check 6)
+                    report.residualBefore = std::max(report.residualBefore, before);
                     throw NotRecognised {"a rolling ball already"};
                 }
                 if (exact > 0) {
