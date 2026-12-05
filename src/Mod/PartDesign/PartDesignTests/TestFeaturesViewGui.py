@@ -1298,6 +1298,7 @@ class TestFeaturesViewGui(unittest.TestCase):
         label is elided, nothing scrolls sideways), and a click on it shows or hides the sketch."""
         self.skA.Label = "SkA" + " very long sketch name" * 6
         self.assertTrue(waitFor(lambda: self.eyeOf(self.skA.Label) in (1, 2)))
+        saved = (self.list.minimumWidth(), self.list.maximumWidth())
         try:
             for width in (140, 220):
                 self.list.setFixedWidth(width)
@@ -1313,8 +1314,8 @@ class TestFeaturesViewGui(unittest.TestCase):
                 self.list.horizontalScrollBar().setValue(50)
                 self.assertEqual(self.list.horizontalScrollBar().value(), 0)
         finally:
-            self.list.setMinimumWidth(0)
-            self.list.setMaximumWidth(16777215)
+            self.list.setMinimumWidth(saved[0])
+            self.list.setMaximumWidth(saved[1])
             pump()
 
     def testEyeOnDatumLineAndPointRows(self):
