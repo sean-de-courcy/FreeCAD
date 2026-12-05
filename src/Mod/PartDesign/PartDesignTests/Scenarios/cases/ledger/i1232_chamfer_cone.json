@@ -1,5 +1,8 @@
 {
 "entries": {
+"RimOverRoundHoleMoved|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
+"RimOverRoundHoleMoved|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
+"RimOverRoundHoleMoved|ruled_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
 "RimOverRoundHoleRedrawn|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
 "RimOverRoundHoleRedrawn|chamfer_rim|V2s:s4000": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
 "RimOverRoundHoleRedrawn|chamfer_rim|V2s:s60": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review pr603-r1", "issue": "ops#1232", "tier": "F"},
