@@ -2104,8 +2104,9 @@ EdgeData analyse(const Context& ctx, const TopoDS_Edge& edge, bool rimPiece = fa
              && ctx.request.chamferType == ChamferType::equalDistance && (data.closed || rimPiece)
              && ((s0.GetType() == GeomAbs_Cylinder && !closedFormSurface(s1.GetType()))
                  || (!closedFormSurface(s0.GetType()) && s1.GetType() == GeomAbs_Cylinder))) {
-        // ops#1216 (notes/chamfer-rim-freeform-1216.md 2 a): a hole through a free-form face, one
-        // ball rolled round it as for a cone (cylinderConeTool), the face read by projection
+        // ops#1216 (notes/chamfer-rim-freeform-1216.md 2 a): a hole through a free-form face, a
+        // ball of two offsets rolled round it as for a cone (cylinderConeTool), the face read by
+        // projection
         data.line = false;
         data.cylinderSurface = true;
         data.coneFace = s0.GetType() == GeomAbs_Cylinder ? 1 : 0;
@@ -10439,8 +10440,8 @@ double angleExtremum(const EdgeData& data, bool widest, gp_Pnt* at = nullptr)
     }
     const double v = std::max(bestValue, std::max(fa, fb));
     if (at) {
-        // The extremum's station on the edge (ops#1216 PR 2: the free-form kind's legs are solved
-        // there)
+        // The extremum's station on the edge (ops#1216: the cone and free-form kinds' legs are
+        // solved there)
         *at = curve.Value(wrap(v == bestValue ? best : (v == fa ? a : b)));
     }
     return widest ? v : -v;
@@ -11643,11 +11644,11 @@ TopoDS_Shape freeFormBeyond(
  * axis from the edge's vertex: at each, the centre lies on that ruling of the offset cylinder, found
  * by Newton on the offset cone from the station before; the wall's contact W is the centre moved
  * radially back onto the cylinder (the same ruling as the edge's point E there), the cone's L the
- * centre moved by d along the cone's normal. W, L, E and the run-on curves are interpolated with
+ * centre moved by dFace along the cone's normal. W, L, E and the run-on curves are interpolated with
  * the same parameters and end tangents, so that their poles combine as the points do and the
  * chamfer face is ruled between the two contacts of one ball. The region is closed and cut to the
  * ball's side of the cylinder and of the cone as ellipseTool's; its volume is measured, and
- * stations between the interpolated ones check the rails: on their surfaces, at d from the centre,
+ * stations between the interpolated ones check the rails: on their surfaces, at dWall and dFace from the centre,
  * the normals through it (skeptic 6).
  */
 Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
@@ -11910,7 +11911,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         };
         auto legs = [&](double trialWall, double trialFace, double& legWall, double& legFace) {
             if (trialWall <= 0 || trialFace <= 0 || radius + sCylinder * trialWall <= linearTolerance) {
-                refuse("a chamfer whose legs are its width could not be found");
+                refuse("a trial offset of zero or less, or a ball as large as its cylinder");
             }
             dWall = trialWall;
             dFace = trialFace;
@@ -11926,7 +11927,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
             march(atReference, phiReference, phiReference - h, em, ignore1, ignore2);
             const gp_Vec chord(em, ep);
             if (chord.Magnitude() < linearTolerance * h) {
-                refuse("a chamfer whose legs are its width could not be found");
+                refuse("the edge has no tangent at the reference station");
             }
             const gp_Dir tangent(chord);
             // One contact (0: W, 1: L): its crossing of E's normal plane, bracketed outward from the
@@ -11988,7 +11989,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                     gLower = gNextLower;
                 }
                 if (!found) {
-                    refuse("a chamfer whose legs are its width could not be found");
+                    refuse("a contact curve does not cross the reference station's normal plane within a quarter turn");
                 }
                 const double phiFrom = a;
                 int side = 0;
@@ -12015,7 +12016,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
                         side = 1;
                     }
                 }
-                refuse("a chamfer whose legs are its width could not be found");
+                refuse("a contact curve's crossing of the normal plane did not converge");
                 return 0.0;
             };
             legWall = crossing(0);
@@ -12211,7 +12212,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         }
     }
     if (legsUnsolved) {
-        refuse("a chamfer whose legs are its width could not be found (" + legsReason + ")");
+        refuse(std::string(legsUnsolvedRefusal) + " (" + legsReason + ")");
     }
     // The edge itself is the stations' E: the analysis is the base's (an intersection edge on a
     // free-form face lies off it by up to its tolerance)
@@ -33734,7 +33735,9 @@ double longestLeg(
         for (const auto& data : varyingEdges(ctx, edges)) {
             if (data.varying()) {
                 // The ball's leg in a wedge of angle a is d / tan(a / 2): longest at the
-                // narrowest angle (on a cylinder and a cone, to first order: section 4 point 9)
+                // narrowest angle (on a cylinder and a cone, to first order: section 4 point 9).
+                // An estimate: the cone and free-form kinds' two offsets (ops#1216) differ from d
+                // by up to about 2 % (RB304), so a leg may run that much past it
                 const double d = request.size1 * std::tan(referenceAngle(ctx, data) / 2);
                 const double narrowest
                     = data.ellipse ? pi / 2 - data.tilt : angleExtremum(data, false);

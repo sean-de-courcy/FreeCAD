@@ -11846,7 +11846,8 @@ TopoShape& TopoShape::makeElementChamfer(
         }
         // FreeCAD-CH ops#942 (notes/chamfer-varying-angle-942.md 3 c, 4): every picked edge a
         // closed contour of its own, one of them along which the faces' angle varies: Onshape's
-        // chamfer is one ball rolled round it, which the construction builds before OCCT, with
+        // chamfer is a ball rolled round it (two offsets on a cone or free-form face, ops#1216),
+        // which the construction builds before OCCT, with
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
@@ -12103,7 +12104,7 @@ TopoShape& TopoShape::makeElementChamfer(
             // could not be solved (ops#1216's cone-legs fix, skeptic change 1): it built one ball
             // before, and OCCT's width all round would be a larger silent error
             const bool legsUnsolved = !outcome->preferred
-                && outcome->reason.find("legs are its width could not be found") != std::string::npos;
+                && outcome->reason.find(FilletFallback::legsUnsolvedRefusal) != std::string::npos;
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
                 || freeFormRim || rimInPieces || legsUnsolved) {
                 FC_THROWM(
@@ -12118,7 +12119,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 );
             }
             // The narrowest angle: OCCT's chamfer, the width on both faces all round, stands where
-            // it builds, as before (a chamfer that builds today never starts failing)
+            // it builds, as before (a chamfer that builds today never starts failing; except, since
+            // ops#1216's cone-legs fix, a cone rim whose two offsets can't be solved: above)
             if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
                 std::vector<TopoDS_Shape> plain;
                 for (const auto& edge : inputEdges) {

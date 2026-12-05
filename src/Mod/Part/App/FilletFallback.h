@@ -432,6 +432,10 @@ constexpr std::size_t mitreCap = 64;
 constexpr const char* contactLeftRefusal
     = "a tool's face on a face next to its edge is left in the result";
 
+/// The refusal where a varying-angle chamfer's two offsets (both legs w at the reference station)
+/// cannot be solved: the chamfer fails at every WidthAt, never OCCT's width all round (ops#1216)
+constexpr const char* legsUnsolvedRefusal = "a chamfer whose legs are its width could not be found";
+
 /// The fuzzy value of Request::contactFuzzy: Parasolid's linear resolution, 1e-8 m. Geometry within
 /// it of the limit is at the limit in Onshape
 constexpr double contactFuzzyValue = 1e-5;

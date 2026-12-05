@@ -1420,11 +1420,12 @@ class TestChamfer(unittest.TestCase):
         return TestChamfer._crossing(wall, q, tangent), TestChamfer._crossing(cone, q, tangent)
 
     def testChamferConeRimMatchesOnshapeRB304(self):
-        # RB304 (notes/onshape-facts.md, oracle 12-05; reading corrected, work/i1216/rb304-compare.md):
+        # RB304 (notes/onshape-facts.md, oracle 12-05; its reading corrected 12-05):
         # Onshape's chamfer on the two designed rims, the fork's reference point at Onshape's rim
         # parameter 0.5. Both legs there are Onshape's (w to 1e-4 / 2.3e-4); the two offsets are
-        # Onshape's, recovered from its rails' start section (the wall's and the cone's normals meet
-        # there to 1e-6): A 0.636408 / 0.637977, B 0.788956 / 0.803056. One ball (0.636014, 0.812339)
+        # Onshape's, recovered from its rails' start section by the wall's and the cone's normals'
+        # closest approach (they meet there to 1e-6; a script on RB304's tabled
+        # rails): A 0.636408 / 0.637977, B 0.788958 / 0.803056. One ball (0.636014, 0.812339)
         # misses both. Onshape's spline face approximates the construction to about 2e-3 on the legs
         # elsewhere and its volume by -0.27 % / +1.37 % (its rails sag toward the rim): not compared
         V = FreeCAD.Vector
@@ -1503,8 +1504,8 @@ class TestChamfer(unittest.TestCase):
     def testChamferConeRimInPiecesIsTheOneEdgeRim(self):
         # The same hole turned 90 deg about the cone's axis to (160, 0), across the cone's seam: the
         # rim in two pieces. Its chamfer at the turned reference point has the one-edge rim's two
-        # offsets, and both legs w there. (Its volume is not compared: measured 4.209547 against the
-        # one-edge rim's 4.207637 with the same offsets, a rim-in-pieces matter of its own, ops#1216)
+        # offsets, both legs w there, and its cut the one-edge rim's (measured alone: the bodies'
+        # volumes, about 1.1e6, carry more than the difference). The one-ball build refused this rim
         V = FreeCAD.Vector
         cx, cy = self.CONE_RIM_CENTRE
         w = 0.75
@@ -1515,6 +1516,7 @@ class TestChamfer(unittest.TestCase):
         self.Doc.recompute()
         self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
         one = self._twoOffsets(cone, chamfer.Shape, V(cx, cy, 0), 3, z=1)
+        cut = shape.cut(chamfer.Shape).Volume
         for name in ("Chamfer", "Body", "Base"):
             self.Doc.removeObject(name)
         turned, rim2, edge2, cone2 = self._coneRimHole((cy, -cx), pieces=2)
@@ -1527,6 +1529,8 @@ class TestChamfer(unittest.TestCase):
         self.assertLess(spread, 1e-6)
         self.assertAlmostEqual(dWall, one[0], delta=1e-6)
         self.assertAlmostEqual(dFace, one[1], delta=1e-6)
+        # 1.2e-5 apart measured: the pieces' tools are cut separately (the body's measure is 1e-5)
+        self.assertLess(abs(turned.cut(chamfer.Shape).Volume - cut), 2e-5 * cut)
         piece = min((turned.Edges[int(name[4:]) - 1] for name in rim2),
                     key=lambda e: e.distToShape(Part.Vertex(point2))[0])
         legs = self._legsAt(chamfer.Shape, V(cy, -cx, 0), 3, piece, point2, z=1)
@@ -1597,21 +1601,99 @@ class TestChamfer(unittest.TestCase):
         # In the plane of symmetry x = 0 the rim's normal plane holds the cone's axis: the cone's
         # section there is a straight generator, both faces flat across the rim, and both legs w is
         # one ball, dWall = dFace = w tan(a / 2) (a the material angle there): the reference point
-        # over (0, 163), the rim's far side from the apex
+        # over (0, 163), the rim's far side from the apex, and over (0, 157), its near side
         V = FreeCAD.Vector
         shape, rim, edge, cone = self._coneRimHole()
         cx, cy = self.CONE_RIM_CENTRE
         w = 0.75
-        point = self._rimPoint(edge, cx, cy + 3)
-        (a,) = self._rimAngles(shape, edge, [point])
+        for y in (cy + 3, cy - 3):
+            with self.subTest(y=y):
+                point = self._rimPoint(edge, cx, y)
+                (a,) = self._rimAngles(shape, edge, [point])
+                base, chamfer = self._varyingChamfer(shape, 2, rim, w)
+                chamfer.WidthPoints = [point]
+                self.Doc.recompute()
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                dWall, dFace, spread = self._twoOffsets(cone, chamfer.Shape, V(cx, cy, 0), 3, z=1)
+                self.assertLess(spread, 1e-6)
+                self.assertAlmostEqual(dWall, w * math.tan(a / 2), delta=1e-6)
+                self.assertAlmostEqual(dFace, w * math.tan(a / 2), delta=1e-6)
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
+
+    def testChamferConeRimRodEndBothLegsW(self):
+        # A rod (the cylinder's inside the material, the ball inside it: sCylinder -1) of radius 3 at
+        # (0, 160) up to the cone's side: its top rim between the rod and the cone, convex. Both legs
+        # w at a reference point 60 deg round the rod (the test's own crossing of the rails with the
+        # rim's normal plane), the offsets constant
+        V = FreeCAD.Vector
+        cx, cy = self.CONE_RIM_CENTRE
+        w = 0.75
+        shape = Part.makeCylinder(3, 40, V(cx, cy, -10)).common(Part.makeCone(200, 140, 12))
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated
+               and all(abs(math.hypot(p.x - cx, p.y - cy) - 3) < 1e-5 and p.z > 1 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        edge = shape.Edges[int(rim[0][4:]) - 1]
+        point = self._rimPoint(edge, cx + 3 * math.cos(math.radians(60)), cy + 3 * math.sin(math.radians(60)))
         base, chamfer = self._varyingChamfer(shape, 2, rim, w)
         chamfer.WidthPoints = [point]
         self.Doc.recompute()
         self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
-        dWall, dFace, spread = self._twoOffsets(cone, chamfer.Shape, V(cx, cy, 0), 3, z=1)
-        self.assertLess(spread, 1e-6)
-        self.assertAlmostEqual(dWall, w * math.tan(a / 2), delta=1e-6)
-        self.assertAlmostEqual(dFace, w * math.tan(a / 2), delta=1e-6)
+        self.assertLess(chamfer.Shape.Volume, base.Shape.Volume)
+
+        def onWall(p):
+            return abs(math.hypot(p.x - cx, p.y - cy) - 3) < 1e-5
+
+        def onCone(p):
+            return abs(math.hypot(p.x, p.y) - (200 - 5 * p.z)) < 1e-4
+
+        legs = self._railLegs(chamfer.Shape, edge, point, onWall, onCone)
+        self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
+        self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
+
+    def testChamferConeRimTiltedHoleBothLegsW(self):
+        # The hole's axis tilted 5 deg about x and 3 deg about y: no plane of symmetry, no station
+        # where one ball would do. Both legs w at the reference point (60 deg round), and at the
+        # narrowest and widest stations (the test's own sampling)
+        V = FreeCAD.Vector
+        cx, cy = self.CONE_RIM_CENTRE
+        w = 0.75
+        axis = FreeCAD.Rotation(V(0, 1, 0), 3).multiply(FreeCAD.Rotation(V(1, 0, 0), 5)).multVec(V(0, 0, 1))
+        foot = V(cx, cy, 8) - axis * 18
+        shape = Part.makeCone(200, 140, 12).cut(Part.makeCylinder(3, 40, foot, axis))
+
+        def fromAxis(p):
+            d = p - foot
+            return (d - axis * d.dot(axis)).Length
+
+        def onWall(p):
+            return abs(fromAxis(p) - 3) < 1e-5
+
+        def onCone(p):
+            return abs(math.hypot(p.x, p.y) - (200 - 5 * p.z)) < 1e-4
+
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated and all(onWall(p) and p.z > 1 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        edge = shape.Edges[int(rim[0][4:]) - 1]
+        self.assertTrue(edge.isClosed())
+        start = edge.Vertexes[0].Point
+        points = {0: self._extremumStation(shape, edge, False), 1: self._extremumStation(shape, edge, True),
+                  2: edge.valueAt(edge.FirstParameter + (edge.LastParameter - edge.FirstParameter) / 6)}
+        self.assertGreater(points[2].distanceToPoint(start), 1)
+        for widthAt in (0, 1, 2):
+            with self.subTest(widthAt=widthAt):
+                base, chamfer = self._varyingChamfer(shape, widthAt, rim, w)
+                if widthAt == 2:
+                    chamfer.WidthPoints = [points[2]]
+                    self.Doc.recompute()
+                self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+                legs = self._railLegs(chamfer.Shape, edge, points[widthAt], onWall, onCone)
+                self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=(widthAt, legs))
+                self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=(widthAt, legs))
+                for name in ("Chamfer", "Body", "Base"):
+                    self.Doc.removeObject(name)
 
     def testChamferVaryingAngleSeveralEdges(self):
         # Section 4 point 12: four holes round the cone, each rim a closed edge of its own: one tool
@@ -2148,7 +2230,7 @@ class TestChamfer(unittest.TestCase):
 
     @staticmethod
     def _wallBall(top, chamfered, r, z=5):
-        """One ball's radius d (the plane and cone kinds; a free-form rim has two offsets:
+        """One ball's radius d (the plane kind; a cone or free-form rim has two offsets:
         _twoOffsets). The ball radius d at 24 stations of a chamfer's contact on a vertical hole wall (axis z,
         radius r) above height z: the centre out from the wall at d from the top surface"""
         V = FreeCAD.Vector
