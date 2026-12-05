@@ -1404,6 +1404,78 @@ class TestChamfer(unittest.TestCase):
         cone = [f for f in shape.Faces if f.Surface.TypeId == "Part::GeomCone"][0].Surface
         return shape, rim, edge, cone
 
+    @staticmethod
+    def _railLegs(chamfered, edge, point, onWall, onCone):
+        """Both legs (wall, cone) at the rim's point nearest point, any hole axis: from it to where
+        the chamfer face's rails (edges all on the wall, all on the cone) cross its normal plane"""
+        q = edge.distToShape(Part.Vertex(point))[1][0][0]
+        u = edge.Curve.parameter(q)
+        tangent = edge.tangentAt(u)
+        tangent.normalize()
+        q = edge.valueAt(u)
+        faces = [f for f in chamfered.Faces if f.Surface.TypeId == "Part::GeomBSplineSurface"]
+        wall = [e for f in faces for e in f.Edges if all(onWall(p) for p in e.discretize(6))]
+        cone = [e for f in faces for e in f.Edges
+                if all(onCone(p) for p in e.discretize(6)) and not all(onWall(p) for p in e.discretize(6))]
+        return TestChamfer._crossing(wall, q, tangent), TestChamfer._crossing(cone, q, tangent)
+
+    def testChamferConeRimMatchesOnshapeRB304(self):
+        # RB304 (notes/onshape-facts.md, oracle 12-05; reading corrected, work/i1216/rb304-compare.md):
+        # Onshape's chamfer on the two designed rims, the fork's reference point at Onshape's rim
+        # parameter 0.5. Both legs there are Onshape's (w to 1e-4 / 2.3e-4); the two offsets are
+        # Onshape's, recovered from its rails' start section (the wall's and the cone's normals meet
+        # there to 1e-6): A 0.636408 / 0.637977, B 0.788956 / 0.803056. One ball (0.636014, 0.812339)
+        # misses both. Onshape's spline face approximates the construction to about 2e-3 on the legs
+        # elsewhere and its volume by -0.27 % / +1.37 % (its rails sag toward the rim): not compared
+        V = FreeCAD.Vector
+        # A: the frustum R 200 to 140 over 12, hole r 3 along z at (0, 160), w 0.75
+        shape, rim, edge, cone = self._coneRimHole()
+        point = V(1.685941, 162.481452, 7.50196)
+        base, chamfer = self._varyingChamfer(shape, 2, rim, 0.75)
+        chamfer.WidthPoints = [point]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        dWall, dFace, spread = self._twoOffsets(cone, chamfer.Shape, V(0, 160, 0), 3, z=1)
+        self.assertLess(spread, 1e-6)
+        self.assertAlmostEqual(dWall, 0.636408, delta=2e-4)
+        self.assertAlmostEqual(dFace, 0.637977, delta=2e-4)
+        legs = self._legsAt(chamfer.Shape, V(0, 160, 0), 3, edge, point, z=1)
+        self.assertAlmostEqual(legs[0], 0.749983, delta=3e-4, msg=legs)
+        self.assertAlmostEqual(legs[1], 0.749902, delta=3e-4, msg=legs)
+        for name in ("Chamfer", "Body", "Base"):
+            self.Doc.removeObject(name)
+        # B: the cone R 20 at z 0 leaning in 10 deg, hole r 3 along +x at z 10 (the cone turned so
+        # that its seam runs clear of the hole), w 1
+        ta = math.tan(self.CONE_DRAFT)
+        wallCone = Part.makeCone(self.CONE_R0, self.CONE_R0 - 20 * ta, 20)
+        wallCone.rotate(V(0, 0, 0), V(0, 0, 1), 90)
+        shape = wallCone.cut(Part.makeCylinder(self.HOLE_R, 20, V(10, 0, 10), V(1, 0, 0))).removeSplitter()
+
+        def onWall(p):
+            return abs(math.hypot(p.y, p.z - 10) - 3) < 1e-5
+
+        def onCone(p):
+            return abs(math.hypot(p.x, p.y) - (self.CONE_R0 - p.z * ta)) < 1e-4
+
+        rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+               if not e.Degenerated and e.isClosed() and all(onWall(p) and p.x > 12 for p in e.discretize(8))]
+        self.assertEqual(len(rim), 1)
+        edge = shape.Edges[int(rim[0][4:]) - 1]
+        point = V(17.735219, 2.102323, 12.140149)
+        base, chamfer = self._varyingChamfer(shape, 2, rim, 1.0)
+        chamfer.WidthPoints = [point]
+        self.Doc.recompute()
+        self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
+        legs = self._railLegs(chamfer.Shape, edge, point, onWall, onCone)
+        self.assertAlmostEqual(legs[0], 1.000229, delta=3e-4, msg=legs)
+        self.assertAlmostEqual(legs[1], 1.000090, delta=3e-4, msg=legs)
+        # At the symmetric stations th 0 (the hole's top, z 13) and th 180 (its bottom, z 7) the legs
+        # differ as two offsets' do (Onshape's Lw - Lo 0.012052 / 0.016863; one ball's 0)
+        for z, difference in ((13.0, 0.012052), (7.0, 0.016863)):
+            p = edge.distToShape(Part.makeLine(V(0, 0, z), V(30, 0, z)))[1][0][0]
+            lw, lo = self._railLegs(chamfer.Shape, edge, p, onWall, onCone)
+            self.assertAlmostEqual(lw - lo, difference, delta=1e-3, msg=(p, lw, lo))
+
     def testChamferConeRimAtItsVertexAndOpposite(self):
         # The reference at the rim's own vertex and at the point opposite it (the stations' march
         # from the vertex both ways round, and the angle's branch at 180 deg): both legs w there
