@@ -79,7 +79,9 @@
 #include <Mod/Part/App/PartFeature.h>
 #include <Mod/Part/Gui/ViewProviderExt.h>
 #include <Mod/PartDesign/App/Body.h>
+#include <Mod/PartDesign/App/DatumLine.h>
 #include <Mod/PartDesign/App/DatumPlane.h>
+#include <Mod/PartDesign/App/DatumPoint.h>
 #include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
 #include <Mod/PartDesign/App/FeatureChamfer.h>
@@ -707,12 +709,13 @@ std::vector<std::pair<App::DocumentObject*, QString>> defaultGeometry(App::Docum
     return rows;
 }
 
-/// A row with an eye (ops#640 rank 33): a sketch, a plane (a datum plane, a default plane or the
-/// origin) or a binder, as Onshape's; a solid's visibility follows the bar
+/// A row with an eye (ops#640 rank 33): a sketch, a datum plane, line or point (ops#1348), a
+/// default plane or the origin, or a binder, as Onshape's; a solid's visibility follows the bar
 bool hasEye(const App::DocumentObject* obj)
 {
     return obj
         && (obj->isDerivedFrom<Part::Part2DObject>() || obj->isDerivedFrom<PartDesign::Plane>()
+            || obj->isDerivedFrom<PartDesign::Line>() || obj->isDerivedFrom<PartDesign::Point>()
             || obj->isDerivedFrom<App::Plane>() || obj->isDerivedFrom<App::Point>()
             || obj->isDerivedFrom<PartDesign::ShapeBinder>()
             || obj->isDerivedFrom<PartDesign::SubShapeBinder>());
@@ -970,7 +973,18 @@ bool suppressOwnerRows(App::Document* doc, const std::vector<App::DocumentObject
 
 FeatureList::FeatureList(QWidget* parent)
     : QListWidget(parent)
-{}
+{
+    // A narrow panel elides the labels rather than scrolling sideways, so a row's eye stays in
+    // view (ops#1348)
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setTextElideMode(Qt::ElideRight);
+    // Rows as wide as the longest label could still scroll sideways (scrollTo, a shift-wheel)
+    connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
+        if (max != 0) {
+            horizontalScrollBar()->setRange(0, 0);
+        }
+    });
+}
 
 QListWidgetItem* FeatureList::barItem() const
 {
@@ -982,10 +996,17 @@ QListWidgetItem* FeatureList::barItem() const
     return nullptr;
 }
 
-QRect FeatureList::eyeRect(const QRect& row)
+QRect FeatureList::eyeRect(const QRect& row, const QRect& visible)
 {
+    // At the visible right end, however wide the row's label makes the row (ops#1348)
     const int size = std::min(16, row.height());
-    return {row.right() - size - 3, row.center().y() - size / 2, size, size};
+    const int right = std::min(row.right(), visible.right());
+    return {std::max(row.left(), right - size - 3), row.center().y() - size / 2, size, size};
+}
+
+QRect FeatureList::eyeRect(const QRect& row) const
+{
+    return eyeRect(row, viewport()->rect());
 }
 
 int FeatureList::dropRowAt(const QPoint& pos) const
@@ -1170,13 +1191,38 @@ void FeatureBarDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
     auto list = qobject_cast<const FeatureList*>(parent());
     auto item = list ? list->item(index.row()) : nullptr;
     if (!item || item->type() != FeatureList::BarType) {
-        QStyledItemDelegate::paint(painter, option, index);
-        // The eye of a sketch, plane or binder row (ops#640 rank 33): always while hidden, on
-        // hover while shown, as Onshape's
+        // The label ends at the visible edge, short of an eye row's eye, and is elided there:
+        // the eye stays in view at every panel width (ops#1348)
         const int eye = item ? item->data(FeatureList::EyeRole).toInt() : 0;
-        if (eye == 2 || (eye == 1 && (option.state & QStyle::State_MouseOver))) {
+        QStyleOptionViewItem textOption(option);
+        if (list) {
+            const QRect visible = list->viewport()->rect();
+            int right = std::min(option.rect.right(), visible.right());
+            if (eye != 0) {
+                right = std::min(right, FeatureList::eyeRect(option.rect, visible).left() - 2);
+            }
+            textOption.rect.setRight(std::max(option.rect.left(), right));
+        }
+        QStyledItemDelegate::paint(painter, textOption, index);
+        // The row's selection or hover background on past the label, under the eye
+        if (list && textOption.rect.right() < option.rect.right()) {
+            QStyleOptionViewItem panel(option);
+            initStyleOption(&panel, index);
+            const QRect visible = list->viewport()->rect();
+            QRect strip(textOption.rect.right() + 1, option.rect.top(),
+                        std::min(option.rect.right(), visible.right()) - textOption.rect.right(),
+                        option.rect.height());
+            painter->save();
+            painter->setClipRect(strip);
+            QStyle* style = panel.widget ? panel.widget->style() : QApplication::style();
+            style->drawPrimitive(QStyle::PE_PanelItemViewItem, &panel, painter, panel.widget);
+            painter->restore();
+        }
+        // The eye of a sketch, datum or binder row (ops#640 rank 33): always while hidden, on
+        // hover while shown, as Onshape's
+        if (list && (eye == 2 || (eye == 1 && (option.state & QStyle::State_MouseOver)))) {
             QIcon icon(Gui::BitmapFactory().pixmap(eye == 1 ? "TreeItemVisible" : "TreeItemInvisible"));
-            icon.paint(painter, FeatureList::eyeRect(option.rect));
+            icon.paint(painter, FeatureList::eyeRect(option.rect, list->viewport()->rect()));
         }
         return;
     }
