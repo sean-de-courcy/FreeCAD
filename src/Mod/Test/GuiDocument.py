@@ -597,8 +597,12 @@ class TestGuiDocument(unittest.TestCase):
             path = os.path.join(temp_dir, "timer_pass.FCStd")
             self._setAutoSaveTimer(1000)
             try:
-                self.doc.saveAs(path)
-                self.assertFalse(FreeCADGui.getDocument(self.doc.Name).Modified)
+                self.doc.saveAs(path)  # names the file
+                # Ctrl+S's own path (App's saveAs leaves the window's Modified flag as it was)
+                gdoc = FreeCADGui.getDocument(self.doc.Name)
+                gdoc.Modified = True
+                self.assertTrue(gdoc.save())
+                self.assertFalse(gdoc.Modified)
                 self._removeRecoveryArchive()
                 # Three timer passes, and the soon pass of the save's own change
                 self._processEventsUntil(lambda: False, 3.5)
