@@ -2575,7 +2575,6 @@ public:
         }
         before.putBack();
         // the curves put on the copy go again: the group's edges are the input's
-        BRep_Builder builder;
         for (int index = 1; index <= seeded.Extent(); ++index) {
             const TopoDS_Edge& edge = TopoDS::Edge(seeded(index));
             builder.UpdateEdge(
