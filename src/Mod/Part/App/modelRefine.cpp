@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <numbers>
 #include <iterator>
@@ -1123,6 +1124,84 @@ struct Tolerances
             else {
                 Handle(BRep_TVertex)::DownCast(shape.TShape())->Tolerance(values[index - 1]);
             }
+        }
+    }
+};
+
+// What a face fix may rewrite in place on a shell's edges and vertices beyond their tolerances: an
+// edge's curve representations (curves on surfaces added, replaced or re-ranged) and its flags, a
+// vertex's place and its points on curves and surfaces. Read once and put back before a rerun of
+// the uniter (ops#1334, Main Layer (1)): FF1010 Case #84's first pass moved vertices of three faces
+// it did not merge, in place, and their tolerances were put back: the rerun, which merged nothing
+// next to them, found them invalid (a vertex off its edge), and so did the first pass's check of
+// the input, which then refused nothing
+struct Representations
+{
+    struct Edge
+    {
+        Handle(BRep_TEdge) edge;
+        std::decay_t<decltype(std::declval<BRep_TEdge>().Curves())> curves;
+        bool sameParameter = false;
+        bool sameRange = false;
+    };
+    struct Vertex
+    {
+        Handle(BRep_TVertex) vertex;
+        std::decay_t<decltype(std::declval<BRep_TVertex>().Points())> points;
+        gp_Pnt point;
+    };
+    std::vector<Edge> edges;
+    std::vector<Vertex> vertices;
+
+    explicit Representations(const TopoDS_Shape& shape)
+    {
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape, TopAbs_EDGE, map);
+        edges.reserve(map.Extent());
+        for (int index = 1; index <= map.Extent(); ++index) {
+            Edge saved;
+            saved.edge = Handle(BRep_TEdge)::DownCast(map(index).TShape());
+            if (saved.edge.IsNull()) {
+                continue;
+            }
+            for (const auto& curve : saved.edge->Curves()) {
+                saved.curves.Append(curve->Copy());
+            }
+            saved.sameParameter = saved.edge->SameParameter();
+            saved.sameRange = saved.edge->SameRange();
+            edges.push_back(std::move(saved));
+        }
+        map.Clear();
+        TopExp::MapShapes(shape, TopAbs_VERTEX, map);
+        vertices.reserve(map.Extent());
+        for (int index = 1; index <= map.Extent(); ++index) {
+            Vertex saved;
+            saved.vertex = Handle(BRep_TVertex)::DownCast(map(index).TShape());
+            if (saved.vertex.IsNull()) {
+                continue;
+            }
+            saved.points = saved.vertex->Points();
+            saved.point = saved.vertex->Pnt();
+            vertices.push_back(std::move(saved));
+        }
+    }
+    // each put back gets copies of its own, so a later pass's in-place change never reaches them
+    void putBack() const
+    {
+        for (const auto& saved : edges) {
+            auto& curves = saved.edge->ChangeCurves();
+            curves.Clear();
+            for (const auto& curve : saved.curves) {
+                curves.Append(curve->Copy());
+            }
+            saved.edge->SameParameter(saved.sameParameter);
+            saved.edge->SameRange(saved.sameRange);
+            saved.edge->Modified(true);
+        }
+        for (const auto& saved : vertices) {
+            saved.vertex->ChangePoints() = saved.points;
+            saved.vertex->Pnt(saved.point);
+            saved.vertex->Modified(true);
         }
     }
 };
@@ -3677,13 +3756,31 @@ bool FaceUniter::process()
     // rerun starts from the input's, or a refused group keeps its attempt's (ops#1120: 125 times
     // its edges' own on a group built across a seam and refused)
     const Tolerances tolerances(input);
+    const Representations representations(input);
     refusedFaces.clear();
     for (int pass = 0;; ++pass) {
         if (!processOnce()) {
             return false;
         }
         const std::size_t refused = refusedFaces.size();
-        const FaceVectorType bad = badMergeFaces();
+        // whether the input was valid before this pass: its face fixes change the input's edges and
+        // vertices in place, so they are put back for the check and the pass's state after it
+        const auto inputWasValid = [&]() {
+            const Tolerances passTolerances(input);
+            const Representations passRepresentations(input);
+            tolerances.putBack();
+            representations.putBack();
+            bool valid = false;
+            try {
+                valid = BRepCheck_Analyzer(input).IsValid();
+            }
+            catch (Standard_Failure&) {
+            }
+            passTolerances.putBack();
+            passRepresentations.putBack();
+            return valid;
+        };
+        const FaceVectorType bad = badMergeFaces(inputWasValid);
         refusedFaces.insert(refusedFaces.end(), bad.begin(), bad.end());
         // each pass refuses at least one more group; FeatureRefine's check stays the backstop
         if (refusedFaces.size() == refused || pass >= 8) {
@@ -3691,6 +3788,7 @@ bool FaceUniter::process()
         }
         workShell = input;
         tolerances.putBack();
+        representations.putBack();
         modifiedSignal = false;
     }
 }
@@ -3802,7 +3900,7 @@ FaceUniter::grownCylinderGroups(const FaceVectorType& group)
 // spoiled face's edges are neither free for the sewing nor fusable, so it comes out as it went in.
 // A refused cylinder group counts as not kept here, so makeElementRefine's UnifySameDomain
 // fallback gets its turn
-FaceVectorType FaceUniter::badMergeFaces() const
+FaceVectorType FaceUniter::badMergeFaces(const std::function<bool()>& inputWasValid) const
 {
     FaceVectorType bad;
     if (!modifiedSignal || sewnMerges.empty()) {
@@ -3866,12 +3964,7 @@ FaceVectorType FaceUniter::badMergeFaces() const
         }
     }
     if (!spoiled.empty()) {
-        try {
-            inputValid = BRepCheck_Analyzer(inputShell).IsValid();
-        }
-        catch (Standard_Failure&) {
-            inputValid = false;
-        }
+        inputValid = inputWasValid();
     }
     if (inputValid && !spoiled.empty()) {
         for (const auto& face : spoiled) {
