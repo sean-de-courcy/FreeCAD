@@ -11345,6 +11345,8 @@ TopoShape& TopoShape::makeElementFillet(
         outcome = buildDressUp(
             mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
         );
+        // The corner-blend warning still says why the mitres are not in the result (P2)
+        outcome->vertexMitreReason = "their result could not be named";
     }
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
@@ -12087,6 +12089,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 "The chamfer",
                 varying
             );
+            // The corner-blend warning still says why the mitres are not in the result (P2)
+            outcome->vertexMitreReason = "their result could not be named";
         }
         if (varying) {
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
