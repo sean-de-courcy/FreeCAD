@@ -2951,6 +2951,8 @@ bool solveElementReferences(DocumentObject* feature,
             }
             else {
                 item.oldName = plainOld(entry->oldName);
+                // A break lists the stored index after the place (ops#1345)
+                item.storedIndex = entry->oldIndex;
                 // An edge or vertex named after its faces (UPP on its making section, the
                 // first): the merged-neighbour test needs the target's faces (ops#446). One
                 // generated from such an edge or vertex (GEN, the linked name's making section
