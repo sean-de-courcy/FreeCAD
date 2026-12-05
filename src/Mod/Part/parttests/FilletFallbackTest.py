@@ -13924,8 +13924,9 @@ class RingMitreTest(unittest.TestCase):
         cylinders = [f for f in new if f.Surface.TypeId == "Part::GeomCylinder"]
         self.assertEqual(len(cylinders), 4)
         self.assertEqual(len(new), 5)
-        # OCCT's result as today (2026-12-02 probe; Onshape's sphere gives -377.668098)
-        self.assertAlmostEqual(result.Volume - base.Volume, -375.348564, delta=1e-3)
+        # OCCT's result as today (2026-12-02 probe on macOS; Onshape's sphere gives -377.668098).
+        # OCCT's vertex blend differs by about 1e-5 relative between platforms (Windows -375.344677)
+        self.assertAlmostEqual(result.Volume - base.Volume, -375.348564, delta=1e-2)
 
     def testBoxCornerControl(self):
         """8. A box corner with two picked edges: two rounds mitred, as today"""
