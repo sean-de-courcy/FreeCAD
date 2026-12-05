@@ -322,8 +322,9 @@ App::DocumentObjectExecReturn* Chamfer::build()
                 reach = std::max(reach, setback);
                 setbacksDiffer = setbacksDiffer || setback != size;
             }
-            // One ball rolled round each edge (ops#942): its longest leg is the width at the
-            // narrowest angle, and more with the width elsewhere
+            // A ball rolled round each edge (ops#942; two offsets on a cone or free-form face,
+            // ops#1216): its longest leg about the width at the narrowest angle, and more with the
+            // width elsewhere
             Part::FilletFallback::Request request;
             request.kind = Part::FilletFallback::Kind::Chamfer;
             request.size1 = size;
@@ -554,8 +555,12 @@ App::DocumentObjectExecReturn* Chamfer::build()
     // Along an edge of varying angle (ops#942) the same, with the width at the narrowest angle
     // only: with the width elsewhere, the result with w on both faces is far from the one asked
     // for, and the chamfer fails instead (notes/chamfer-varying-angle-942.md 4, point 10)
+    // ops#1216's cone-legs fix: never where the two offsets could not be solved (a rim that built one
+    // ball before; OCCT's width all round would be a larger silent error)
+    const bool legsUnsolved = result != App::DocumentObject::StdReturn
+        && result->Why.find(Part::FilletFallback::legsUnsolvedRefusal) != std::string::npos;
     const bool retry = setbacksDiffer
-        || (varying && width.at == Part::FilletFallback::WidthAt::narrowest);
+        || (varying && width.at == Part::FilletFallback::WidthAt::narrowest && !legsUnsolved);
     if (result != App::DocumentObject::StdReturn && retry) {
         FC_LOG(
             getFullName() << ": the chain's setbacks or the rolling ball failed (" << result->Why
