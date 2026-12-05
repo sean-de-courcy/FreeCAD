@@ -820,6 +820,8 @@ void Application::open(const char* FileName, const char* Module)
                     if (filepath == fi) {
                         handled = true;
                         Command::doCommand(Command::App, "FreeCADGui.reload('%s')", doc->getName());
+                        // The reloaded file is opened again: the upgrade check's dialog (ops#323 E2)
+                        Gui::Application::checkForRecomputes();
                         break;
                     }
                 }
@@ -1294,6 +1296,28 @@ void Application::checkForRecomputes()
                     "this build doesn't know for good: save a copy instead."
                 )
         );
+    }
+
+    // The upgrade check at the open (ops#323 PR E2): a dialog for a file that computes differently
+    // in this build, notifications for the rest (Part's CompatCheckGui; nothing without Part)
+    if (getMainWindow()) {
+        WaitCursor wc;
+        wc.restoreCursor();  // the open's wait cursor isn't the dialog's
+        try {
+            Base::Interpreter().runString(
+                "def _compatCheckAfterOpen():\n"
+                "    try:\n"
+                "        import CompatCheckGui\n"
+                "    except ImportError:\n"
+                "        return\n"
+                "    CompatCheckGui.afterOpen()\n"
+                "_compatCheckAfterOpen()\n"
+                "del _compatCheckAfterOpen\n"
+            );
+        }
+        catch (const Base::Exception& e) {
+            e.reportException();
+        }
     }
 
     std::vector<App::Document*> docs;

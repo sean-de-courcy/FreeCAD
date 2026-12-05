@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""The GUI side of the upgrade check at the open (ops#323 PR E2, ops repo
+`notes/upgrade-check-e2.md`): the dialog for a file that computes differently, "Reopen as saved",
+and the save prompts of a `LegacyCopy` and a `NoLegacyCopy` document. The model and the stand-in
+result change are CompatCheckTest's (designed geometry: a box cut by a cylinder, filleted; the
+cylinder made higher between the snapshot and the recompute)."""
+
+import os
+import shutil
+import tempfile
+import unittest
+
+import FreeCAD as App
+import FreeCADGui as Gui
+from PySide import QtWidgets
+
+import CompatCheck
+import CompatCheckGui
+from parttests import CompatCheckTest as compatTests
+from parttests import ForkReleaseGuiTest as forkReleaseGuiTests
+
+_waitWritable = forkReleaseGuiTests._waitWritable
+
+
+def _readBytes(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _blockCopies(test, path):
+    """Makes both legacy copies of `path` fail: a file where the folder beside it would go, and one
+    where the user-folder fallback would go."""
+    with open(compatTests.CompatCheckTest._legacyFolder(path), "w") as fh:
+        fh.write("in the way\n")
+    userLegacy = os.path.join(App.getUserAppDataDir(), "CompatCheck", "legacy")
+    os.makedirs(userLegacy, exist_ok=True)
+    blocker = os.path.join(userLegacy, CompatCheck.fileKey(path)["sha256"][:12])
+    test.assertFalse(os.path.exists(blocker))
+    with open(blocker, "w") as fh:
+        fh.write("in the way\n")
+    test.addCleanup(os.remove, blocker)
+
+
+class CompatCheckGuiTest(unittest.TestCase):
+    # The model and the modal-box answerer of the App and newer-file tests
+    _saved = compatTests.CompatCheckTest._saved
+    answering = forkReleaseGuiTests.ForkReleaseGuiTest.answering
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheckgui-"))
+        self.cache = os.path.join(self.dir, "cache", "cache.json")
+        self._cachePath = CompatCheck.cachePath
+        CompatCheck.cachePath = lambda: self.cache
+        self._env = os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        self._suppress = App.ConfigGet("SuppressRecomputeRequiredDialog")
+        App.ConfigSet("SuppressRecomputeRequiredDialog", "")
+        CompatCheck.reports.clear()
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        CompatCheck.cachePath = self._cachePath
+        CompatCheck.beforeRecompute = None
+        App.ConfigSet("SuppressRecomputeRequiredDialog", self._suppress)
+        if self._env is not None:
+            os.environ["FREECAD_COMPAT_CHECK"] = self._env
+        for name in list(App.listDocuments()):
+            if name.startswith("CompatCheck"):
+                App.closeDocument(name)
+        CompatCheck.reports.clear()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _standIn(self):
+        """The stand-in result change at every check until the test ends: the tool 1.5 high."""
+        CompatCheck.beforeRecompute = lambda doc: setattr(doc.getObject("Tool"), "Height", 1.5)
+
+    def _loaded(self, path, *answers):
+        """Opens `path` as the GUI does (File > Open), answering its modal boxes with `answers`.
+        Returns the document and the boxes seen."""
+        with self.answering(*answers) as seen:
+            Gui.loadFile(path)
+        for doc in App.listDocuments().values():
+            if doc.FileName and os.path.realpath(doc.FileName) == os.path.realpath(path):
+                return doc, seen
+        self.fail("not open: " + path)
+
+    # -- the dialog ---------------------------------------------------------------------------
+
+    def testDialogShowsWhatChangedAndSelects(self):
+        """Built from a "differ" report without showing it: one row per changed feature, the
+        explanation line, where the copy went; Select selects the changed features and keeps the
+        dialog open."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+        doc = App.openDocument(path)  # App's open: the check runs, no GUI hook
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ")
+
+        # Act
+        dialog = CompatCheckGui.UpgradeDialog([(doc, report)])
+
+        # Assert
+        labels = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())]
+        self.assertEqual(labels, sorted(doc.getObject(n).Label for n in report["objects"]))
+        self.assertIn("Tool", labels)
+        self.assertIn("Fillet", labels)
+        for r in range(dialog.table.rowCount()):
+            self.assertTrue(dialog.table.item(r, 1).text(), "each row says what changed")
+        text = dialog.text.text()
+        self.assertIn("Not explained by a listed change", text)
+        self.assertIn(report["copy"], text)
+        dialog.selectButton.click()
+        selected = sorted(o.Name for o in Gui.Selection.getSelection(doc.Name))
+        self.assertEqual(selected, sorted(report["objects"]))
+        self.assertFalse(dialog.documents.isVisibleTo(dialog.dialog), "one document: no list")
+        self.assertIsNone(dialog.reopen)
+        dialog.reopenButton.click()
+        self.assertEqual(dialog.reopen, doc.Name)
+        Gui.Selection.clearSelection()
+
+    def testOneDialogForTheDocumentsOfAnOpen(self):
+        """Two documents that compute differently: one dialog with a list of both; picking the
+        second shows its features, and Select and Reopen as saved act on it."""
+        # Arrange
+        first = self._saved("CompatCheckFirst")
+        second = self._saved("CompatCheckSecond")
+        self._standIn()
+        docs = [App.openDocument(first), App.openDocument(second)]
+        items = [(d, CompatCheck.reports[d.Name]) for d in docs]
+
+        # Act
+        dialog = CompatCheckGui.UpgradeDialog(items)
+        dialog.documents.setCurrentIndex(1)
+
+        # Assert
+        self.assertTrue(dialog.documents.isVisibleTo(dialog.dialog))
+        self.assertEqual(dialog.documents.count(), 2)
+        self.assertIs(dialog.doc, docs[1])
+        self.assertIn(docs[1].Label, dialog.dialog.windowTitle())
+        dialog.selectButton.click()
+        self.assertEqual(
+            sorted(o.Name for o in Gui.Selection.getSelection(docs[1].Name)),
+            sorted(items[1][1]["objects"]),
+        )
+        self.assertEqual(Gui.Selection.getSelection(docs[0].Name), [])
+        dialog.reopenButton.click()
+        self.assertEqual(dialog.reopen, docs[1].Name)
+        Gui.Selection.clearSelection()
+
+    def testStaleAndLateReportsShowNoDialog(self):
+        """A report of a document closed before the GUI saw it is dropped; a document edited
+        since its check (a macro's open) gets only its notification, no dialog."""
+        # Arrange
+        closed = self._saved("CompatCheckClosed")
+        edited = self._saved("CompatCheckEdited")
+        plain = self._saved("CompatCheckPlain", release=App.getForkRelease())
+        self._standIn()
+        gone = App.openDocument(closed)
+        goneName = gone.Name
+        App.closeDocument(goneName)
+        doc = App.openDocument(edited)
+        doc.getObject("Box").Length = 11  # the user's edit after the check
+        CompatCheck.beforeRecompute = None
+
+        # Act
+        _, seen = self._loaded(plain)
+
+        # Assert
+        self.assertEqual(seen, [], "no dialog")
+        self.assertNotIn(goneName, CompatCheck.reports)
+        self.assertTrue(CompatCheck.reports[doc.Name]["shown"])
+
+    def testOpenShowsTheDialogOnce(self):
+        """The first GUI open of a file that computes differently shows the dialog; the next open
+        of the same file (warned before) shows none."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+
+        # Act
+        doc, seen = self._loaded(path, "OK")
+
+        # Assert
+        self.assertEqual(len(seen), 1, seen)
+        self.assertEqual(seen[0][0], "Computes Differently: " + doc.Label)
+        self.assertTrue(CompatCheck.reports[doc.Name]["shown"])
+        App.closeDocument(doc.Name)
+        again, seen = self._loaded(path)
+        self.assertEqual(seen, [])
+        self.assertEqual(CompatCheck.reports[again.Name]["verdict"], "differ, warned before")
+
+    # -- Reopen as saved and the LegacyCopy save ----------------------------------------------
+
+    def testReopenAsSavedRefusesASaveInPlace(self):
+        """Reopen as saved from the dialog: the file opens again unchecked, with its saved values;
+        Save asks with Save As / Cancel only, and Cancel leaves the file as it was; Save All
+        leaves it too."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+
+        def reopen(dialog):
+            for button in dialog.findChildren(QtWidgets.QPushButton):
+                if button.text().replace("&", "") == "Reopen as Saved":
+                    button.click()
+                    return
+            dialog.reject()
+
+        # Act
+        doc, seen = self._loaded(path, reopen)
+
+        # Assert
+        self.assertEqual(len(seen), 1, seen)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "legacy")
+        self.assertTrue(CompatCheck.reports[doc.Name]["asSaved"])
+        self.assertAlmostEqual(doc.getObject("Tool").Height, 2.0, places=9)
+        self.assertIn("reopened without the check", App.getCompatFlag(doc, "LegacyCopy"))
+        original = _readBytes(path)
+        gdoc = Gui.getDocument(doc.Name)
+        _waitWritable(path)
+        with self.answering("Cancel") as seen:
+            self.assertFalse(gdoc.save())
+        self.assertEqual(len(seen), 1, seen)
+        title, text, buttons, _ = seen[0]
+        self.assertEqual(title, "Legacy Copy")
+        self.assertIn("not saved in place", text)
+        self.assertEqual(buttons, ["Cancel", "Save As…"])
+        Gui.runCommand("Std_SaveAll")
+        self.assertEqual(_readBytes(path), original, "the file as it was")
+
+    def testLegacyCopySaveAsElsewhereIsItsOwnFile(self):
+        """A legacy copy opened in the GUI: Save As to another folder saves it there and clears the
+        flag; Save then saves without asking."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+        doc, _ = self._loaded(path, "OK")
+        copy = CompatCheck.reports[doc.Name]["copy"]
+        App.closeDocument(doc.Name)
+        legacy, seen = self._loaded(copy)
+        self.assertEqual(seen, [])
+        self.assertIn("legacy copy", App.getCompatFlag(legacy, "LegacyCopy"))
+        elsewhere = os.path.join(self.dir, "elsewhere")
+        os.makedirs(elsewhere)
+
+        # Act
+        legacy.saveAs(os.path.join(elsewhere, "Kept.FCStd"))
+
+        # Assert
+        self.assertEqual(App.getCompatFlag(legacy, "LegacyCopy"), "")
+        _waitWritable(legacy.FileName)
+        with self.answering() as seen:
+            self.assertTrue(Gui.getDocument(legacy.Name).save())
+        self.assertEqual(seen, [])
+
+    # -- NoLegacyCopy -------------------------------------------------------------------------
+
+    def testNoCopyAsksBeforeASaveInPlace(self):
+        """No copy of the file as it was could be made: the dialog says so; Save asks with Save As
+        / Save Anyway / Cancel; Cancel keeps the file, Save Anyway saves it and clears the flag."""
+        # Arrange
+        path = self._saved()
+        _blockCopies(self, path)
+        self._standIn()
+        doc, seen = self._loaded(path, "OK")
+        self.assertEqual(len(seen), 1, seen)
+        self.assertIsNone(CompatCheck.reports[doc.Name]["copy"])
+        original = _readBytes(path)
+        gdoc = Gui.getDocument(doc.Name)
+
+        # Act
+        _waitWritable(path)
+        with self.answering("Cancel") as cancelled:
+            self.assertFalse(gdoc.save())
+        kept = _readBytes(path)
+        _waitWritable(path)
+        with self.answering("Save Anyway") as saved:
+            self.assertTrue(gdoc.save())
+
+        # Assert
+        self.assertEqual(len(cancelled), 1, cancelled)
+        title, text, buttons, _ = cancelled[0]
+        self.assertIn("no copy of the file as it was could be made", text)
+        self.assertEqual(buttons, ["Cancel", "Save Anyway", "Save As…"])
+        self.assertEqual(kept, original, "Cancel keeps the file as it was")
+        self.assertEqual(len(saved), 1, saved)
+        self.assertNotEqual(_readBytes(path), original)
+        self.assertEqual(App.getCompatFlag(doc, "NoLegacyCopy"), "")

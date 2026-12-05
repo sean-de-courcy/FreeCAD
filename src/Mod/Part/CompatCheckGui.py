@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+# ***************************************************************************
+# *                                                                         *
+# *   This file is part of FreeCAD.                                         *
+# *                                                                         *
+# *   FreeCAD is free software: you can redistribute it and/or modify it    *
+# *   under the terms of the GNU Lesser General Public License as           *
+# *   published by the Free Software Foundation, either version 2.1 of the  *
+# *   License, or (at your option) any later version.                       *
+# *                                                                         *
+# *   FreeCAD is distributed in the hope that it will be useful, but        *
+# *   WITHOUT ANY WARRANTY; without even the implied warranty of            *
+# *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU      *
+# *   Lesser General Public License for more details.                       *
+# *                                                                         *
+# *   You should have received a copy of the GNU Lesser General Public      *
+# *   License along with FreeCAD. If not, see                               *
+# *   <https://www.gnu.org/licenses/>.                                      *
+# *                                                                         *
+# ***************************************************************************
+
+"""What the user sees of the upgrade check at the open (ops#323 PR E2; ops repo
+`notes/upgrade-check-e2.md` 4, `notes/beta-compatibility.md` 2.6).
+
+`Gui::Application::checkForRecomputes()` calls `afterOpen()` after every open in the GUI. It reads
+`CompatCheck.reports` and, once per report:
+- "differ": one dialog for the open's documents (what changed per feature, why, where the copy of
+  the file as it was went; Select / Reopen as saved / OK) and a notification entry each; only the
+  entry for a document edited since its check (a macro's open, shown at the next GUI open);
+- "differ, warned before": a notification entry;
+- "legacy" (a legacy copy, or reopened as saved): a notification entry.
+FreeCADCmd shows CompatCheck's report lines only."""
+
+import FreeCAD as App
+import FreeCADGui as Gui
+
+import CompatCheck
+
+COLUMNS = ("Feature", "What changed")
+
+
+def _translate(text):
+    try:
+        return App.Qt.translate("CompatCheck", text)
+    except Exception:
+        return text
+
+
+def _notify(doc, text):
+    try:
+        App.Console.PrintNotification(doc.Label, text + "\n")
+    except Exception:
+        App.Console.PrintWarning(f"{doc.Label}: {text}\n")
+
+
+def _modalAllowed():
+    """No modal dialog where tests open old files (the recompute prompt's switch too)."""
+    try:
+        return not App.ConfigGet("SuppressRecomputeRequiredDialog")
+    except Exception:
+        return True
+
+
+def _current(name, report):
+    """The open document the report is about, or None: gone, or another file under its name."""
+    doc = App.listDocuments().get(name)
+    if doc is None:
+        return None
+    path = report.get("path")
+    if path and doc.FileName and CompatCheck._canonical(doc.FileName) != path:
+        return None
+    return doc
+
+
+def _late(doc, report):
+    """Whether the document was edited after its check (the dialog would come late: a macro's
+    open shown at the next File > Open): then only the notification, and no Reopen as saved,
+    which would drop the edits."""
+    try:
+        edits = set(App.getEditsSinceOpen(doc))
+    except Exception:
+        return False
+    return bool(edits - set(report.get("edits") or []))
+
+
+def afterOpen():
+    """Shows each open document's new report once (see the module's docstring): one dialog for
+    all the documents of this open that compute differently."""
+    differ = []
+    for name, report in list(CompatCheck.reports.items()):
+        if report.get("shown"):
+            continue
+        doc = _current(name, report)
+        if doc is None:
+            CompatCheck.reports.pop(name, None)  # of a document closed, or of another file
+            continue
+        report["shown"] = True
+        verdict = report.get("verdict")
+        lines = report.get("lines") or []
+        if verdict == "differ":
+            _notify(doc, lines[0] if lines else _translate("computes differently in this build"))
+            if not _late(doc, report):
+                differ.append((doc, report))
+        elif verdict == "differ, warned before":
+            _notify(doc, lines[0] if lines else _translate("computes differently in this build"))
+        elif verdict == "legacy":
+            message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
+            _notify(doc, message)
+    if differ and _modalAllowed():
+        dialog = UpgradeDialog(differ)
+        dialog.exec()
+        if dialog.reopen:
+            _reopen(dialog.reopen)
+
+
+def _reopen(name):
+    try:
+        CompatCheck.reopenAsSaved(name)
+    except Exception as e:
+        App.Console.PrintError(f"Reopen as saved failed: {e}\n")
+        return
+    afterOpen()  # the reopened document's own notification
+
+
+def _summaryText(doc, report):
+    """The dialog's text above the table: the first report line, the explanations, the copy."""
+    lines = report.get("lines") or []
+    parts = [lines[0] if lines else f"'{doc.Label}' computes differently in this build."]
+    explained = report.get("explained") or []
+    if explained:
+        parts.append(_translate("Why:") + "\n" + "\n".join(f"- {t}" for t in explained))
+    else:
+        parts.append(_translate("Not explained by a listed change: please report it."))
+    if report.get("copy"):
+        parts.append(_translate("The file as it was is kept as:") + "\n" + report["copy"])
+    else:
+        noCopy = App.getCompatFlag(doc, "NoLegacyCopy")
+        parts.append(
+            _translate("No copy of the file as it was could be made")
+            + (f" ({noCopy})" if noCopy else "")
+            + ". "
+            + _translate("Saving it in place replaces the file as it was.")
+        )
+    return "\n\n".join(parts)
+
+
+def _rows(doc, report):
+    """[(label, what changed)] of the changed features, by label."""
+    rows = []
+    for objName, what in (report.get("objects") or {}).items():
+        obj = doc.getObject(objName)
+        rows.append((obj.Label if obj is not None else objName, what))
+    return sorted(rows)
+
+
+def _notComparedText(doc, report):
+    notCompared = report.get("notCompared") or {}
+    if not notCompared:
+        return ""
+    items = []
+    for objName, why in sorted(notCompared.items()):
+        obj = doc.getObject(objName)
+        items.append(f"{obj.Label if obj is not None else objName}: {why}")
+    return _translate("Not compared:") + "\n" + "\n".join(items)
+
+
+class UpgradeDialog:
+    """The dialog for the documents of one open that compute differently, `items` [(doc,
+    report)]: built by the constructor, shown by exec() (a test builds it without showing it).
+    With more than one document a list on top picks the one shown. `reopen` is the name of the
+    document to reopen as saved after the dialog, or None."""
+
+    def __init__(self, items, parent=None):
+        from PySide import QtWidgets
+
+        self.items = list(items)
+        self.reopen = None
+        self.dialog = QtWidgets.QDialog(parent or Gui.getMainWindow())
+        layout = QtWidgets.QVBoxLayout(self.dialog)
+
+        self.documents = QtWidgets.QComboBox()
+        self.documents.addItems([doc.Label for doc, _ in self.items])
+        self.documents.setVisible(len(self.items) > 1)
+        layout.addWidget(self.documents)
+
+        self.text = QtWidgets.QLabel()
+        self.text.setWordWrap(True)
+        self.text.setTextInteractionFlags(self.text.textInteractionFlags() | _selectable())
+        layout.addWidget(self.text)
+
+        self.table = QtWidgets.QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels([_translate(c) for c in COLUMNS])
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table)
+
+        self.note = QtWidgets.QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+
+        buttons = QtWidgets.QDialogButtonBox()
+        self.selectButton = buttons.addButton(_translate("Select"), QtWidgets.QDialogButtonBox.ActionRole)
+        self.reopenButton = buttons.addButton(
+            _translate("Reopen as Saved"), QtWidgets.QDialogButtonBox.DestructiveRole
+        )
+        self.reopenButton.setToolTip(
+            _translate(
+                "Close this document and open its file again as it was saved: not checked, "
+                "not saved in place (a legacy copy)"
+            )
+        )
+        self.okButton = buttons.addButton(QtWidgets.QDialogButtonBox.Ok)
+        self.selectButton.clicked.connect(self.select)
+        self.reopenButton.clicked.connect(self._reopenClicked)
+        self.okButton.clicked.connect(self.dialog.accept)
+        layout.addWidget(buttons)
+        self.documents.currentIndexChanged.connect(self._show)
+        self._show(0)
+        self.dialog.resize(720, 420)
+
+    def _show(self, index):
+        """Fills the dialog with the document `index` of `items`."""
+        from PySide import QtWidgets
+
+        self.doc, self.report = self.items[index]
+        self.objects = list((self.report.get("objects") or {}).keys())
+        self.dialog.setWindowTitle(_translate("Computes Differently: ") + self.doc.Label)
+        self.text.setText(_summaryText(self.doc, self.report))
+        rows = _rows(self.doc, self.report)
+        self.table.setRowCount(len(rows))
+        for row, (label, what) in enumerate(rows):
+            self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(label))
+            self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(what))
+        self.table.resizeColumnToContents(0)
+        notCompared = _notComparedText(self.doc, self.report)
+        self.note.setText(notCompared)
+        self.note.setVisible(bool(notCompared))
+
+    def select(self):
+        """Selects the shown document's changed features in the tree (the dialog stays open)."""
+        Gui.Selection.clearSelection()
+        for objName in self.objects:
+            if self.doc.getObject(objName) is not None:
+                Gui.Selection.addSelection(self.doc.Name, objName)
+
+    def _reopenClicked(self):
+        self.reopen = self.doc.Name
+        self.dialog.accept()
+
+    def exec(self):
+        return self.dialog.exec()
+
+
+def _selectable():
+    from PySide import QtCore
+
+    return QtCore.Qt.TextSelectableByMouse
