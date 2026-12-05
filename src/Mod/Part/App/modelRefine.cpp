@@ -762,7 +762,7 @@ TopoDS_Face FaceTypedPlane::buildFace(const FaceVectorType& faces) const
         wires.push_back(currentWire);
     }
 
-    std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+    std::stable_sort(wires.begin(), wires.end(), ModelRefine::WireSort());
 
     BRepLib_MakeFace faceMaker(wires.at(0), Standard_True);
     if (faceMaker.Error() != BRepLib_FaceDone) {
@@ -1479,7 +1479,7 @@ TopoDS_Face FaceTypedCylinder::buildFace(const FaceVectorType& faces) const
     }
 
     // Sort wires by size, that is, the innermost wire comes last
-    std::sort(allWires.begin(), allWires.end(), ModelRefine::WireSort());
+    std::stable_sort(allWires.begin(), allWires.end(), ModelRefine::WireSort());
 
     // Find outer boundary wires that cut the cylinder into segments. This will be the case f we
     // have removed the seam edges of a complete (360 degrees) cylindrical face
@@ -2224,7 +2224,7 @@ TopoDS_Face buildRevolvedFaceOn(
             }
             wires.push_back(wireMaker.Wire());
         }
-        std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+        std::stable_sort(wires.begin(), wires.end(), ModelRefine::WireSort());
 
         // Wires that go round the axis, or round a torus' tube, cut the surface into bands
         const gp_Ax3 frame = basis->Position();
@@ -2778,7 +2778,7 @@ private:
             }
             wires.push_back(wireMaker.Wire());
         }
-        std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+        std::stable_sort(wires.begin(), wires.end(), ModelRefine::WireSort());
 
         // the wires as they run, or each reversed: which bounds the group depends on the pieces'
         // orientations, as for the revolved kinds (buildRevolvedFaceOn())
@@ -3658,7 +3658,7 @@ TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
                 }
                 wires.push_back(wireMaker.Wire());
             }
-            std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+            std::stable_sort(wires.begin(), wires.end(), ModelRefine::WireSort());
             Handle(Geom_BSplineSurface) surface = copyOfSurface(
                 Handle(Geom_BSplineSurface)::DownCast(BRep_Tool::Surface(faces.at(0)))
             );
@@ -3716,7 +3716,7 @@ TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
         wires.push_back(currentWire);
     }
 
-    std::sort(wires.begin(), wires.end(), ModelRefine::WireSort());
+    std::stable_sort(wires.begin(), wires.end(), ModelRefine::WireSort());
 
     // make face from surface and outer wire.
     Handle(Geom_BSplineSurface) surface = copyOfSurface(
