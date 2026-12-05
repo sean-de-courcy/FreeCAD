@@ -1135,7 +1135,11 @@ struct Tolerances
 // the uniter (ops#1334, Main Layer (1)): FF1010 Case #84's first pass moved vertices of three faces
 // it did not merge, in place, and their tolerances were put back: the rerun, which merged nothing
 // next to them, found them invalid (a vertex off its edge), and so did the first pass's check of
-// the input, which then refused nothing
+// the input, which then refused nothing. The move is BRepLib_MakeWire's, in a plane group's
+// wire: an edge whose end vertex is not a wire vertex but lies within the tolerance of one, or
+// holds one within its own, moves that wire vertex onto the centre of a sphere holding both
+// tolerance spheres (BRep_Builder::UpdateVertex), and the group's merge was then refused
+// (RefineRerunTest)
 struct Representations
 {
     struct Edge
