@@ -14150,8 +14150,8 @@ class RingMitreTest(unittest.TestCase):
         rounds, F38 -> F50; each loft round a rolling ball's surface (its centre r from a plane and
         from the loft's patch extended); every crease on both rounds and in the vertical plane
         through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
-        does not integrate the lofts adaptively). r 8 and 10 build; r 6, 7, 9 and 20
-        (3.9 x the edge) are refused today (ops#1136, mac1136d hand-off)"""
+        does not integrate the lofts adaptively). r 8, 10 and 20 (3.9 x the edge, #22's ratio) build;
+        r 6, 7 and 9 are refused today (ops#1136, mac1136e)"""
         base, picks = rm_ring_h6b()
         eave, ring = rm_h6b_points()
         lofts = []
@@ -14163,7 +14163,8 @@ class RingMitreTest(unittest.TestCase):
             lofts.append(Part.Face(rm_bilinear(p(-2, -2), p(3, -2), p(-2, 3), p(3, 3))))
         planes = [g.Surface for g in base.Faces if g.Surface.TypeId == "Part::GeomPlane"]
         # r 10 (1.9 x the edge) has no Onshape row (O16): its rounds, creases and ball are asserted
-        for r, onshape in ((2.0, 43.817802005), (5.0, 290.065512308), (10.0, None)):
+        # r 20: check 5 cut the block by all airs in one Boolean, which OCCT returned whole (mac1136e)
+        for r, onshape in ((2.0, 43.817802005), (5.0, 290.065512308), (10.0, None), (20.0, 5937.363167762)):
             with self.subTest(r=r):
                 result = base.makeFillet(r, picks)
                 new, creases = self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=r > 5)

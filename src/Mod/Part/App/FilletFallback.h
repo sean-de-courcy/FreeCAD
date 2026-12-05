@@ -385,8 +385,9 @@ PartExport bool mitreVertices(
 );
 
 /// The warning of a vertex of mitreVertices() where OCCT's result stands, for the kinds where
-/// Onshape's rounds meet in a crease (cornerBlendAt())
-PartExport std::string cornerBlendWarning(const gp_Pnt& at);
+/// Onshape's rounds meet in a crease (cornerBlendAt()); with why the vertex mitres refused, where
+/// they were asked (never silent: the user sees what was not built)
+PartExport std::string cornerBlendWarning(const gp_Pnt& at, const std::string& refused = {});
 
 /// Whether OCCT's corner blend at a vertex of mitreVertices() differs from Onshape's crease:
 /// Meeting, PartingMirrored and PartingUnmirrored, never OutOfScope

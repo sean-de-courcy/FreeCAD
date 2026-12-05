@@ -24154,7 +24154,18 @@ TopoDS_Shape constructCorner2Part(
         }
         const double blockVolume = (x1 - x0) * (y1 - y0) * (z1 - z0);
         const double material = volumeOf(c2pBoolean<BRepAlgoAPI_Common>(baseShape, {block}, "the base near a fill"));
-        const double wedges = volumeOf(c2pBoolean<BRepAlgoAPI_Cut>(block, around, "the wedges near a fill"));
+        // One air at a time: at a large r the loft airs are long and fan out (h6b r 20: boxes of
+        // 2500 mm on a 5 mm edge), and one Boolean with them all as tools returns the block whole,
+        // valid and silently (mac1136e). The round's own air always holds its fill, so a cut by it
+        // that leaves the block whole is that failure, not geometry
+        TopoDS_Shape left = block;
+        for (size_t k = 0; k < around.size(); ++k) {
+            left = c2pBoolean<BRepAlgoAPI_Cut>(left, {around[k]}, "the wedges near a fill");
+            if (k == 0 && volumeOf(left) > (1.0 - 1e-9) * blockVolume) {
+                refuse("Corner2Part: OCCT failed on the wedges near a fill (a round's air cut nothing)");
+            }
+        }
+        const double wedges = volumeOf(left);
         if (std::abs(material - wedges) > 1e-5 * blockVolume) {
             refuse("Corner2Part: the base near a round is not the common part of the rounds' wedges ("
                    + describe(material) + " for " + describe(wedges) + ")");
@@ -24354,10 +24365,17 @@ bool cornerBlendAt(const MitreVertex& vertex)
         || vertex.kind == MitreKind::PartingUnmirrored;
 }
 
-std::string cornerBlendWarning(const gp_Pnt& at)
+std::string cornerBlendWarning(const gp_Pnt& at, const std::string& refused)
 {
-    return "the corner at " + pointText(at)
+    std::string text = "the corner at " + pointText(at)
         + " has OCCT's corner blend; Onshape's rounds meet in a crease there";
+    if (refused == "refused") {
+        text += " (the vertex mitres refused)";
+    }
+    else if (!refused.empty()) {
+        text += " (the vertex mitres refused: " + refused + ")";
+    }
+    return text;
 }
 
 double mitreThreshold(double radius)

@@ -11631,7 +11631,9 @@ TopoShape& TopoShape::makeElementFillet(
     }
     for (const auto& vertex : creaseVertices) {
         if (FilletFallback::cornerBlendAt(vertex)) {
-            FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+            FilletFallback::noteCornerBlend(
+                FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+            );
         }
     }
     makeElementShape(*mkFillet, input, op);
@@ -12190,7 +12192,9 @@ TopoShape& TopoShape::makeElementChamfer(
         keepOcctNarrowest();
         for (const auto& vertex : creaseVertices) {
             if (FilletFallback::cornerBlendAt(vertex)) {
-                FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+                FilletFallback::noteCornerBlend(
+                    FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+                );
             }
         }
         return makeElementShape(mkChamfer, input, op);
