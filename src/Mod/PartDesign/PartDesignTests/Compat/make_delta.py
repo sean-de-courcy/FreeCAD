@@ -5,7 +5,9 @@ model that changed, each float the gate found changed with the record's old valu
 build's new one.
 
     1. Run the gate on the PR's build with FREECAD_COMPAT_REPORT=<report>: every pass that
-       differs dumps `<label>.<pass>.<stem>.expected.json` and `.actual.json` there.
+       differs dumps `<label>.<pass>.<stem>.expected.json` and `.actual.json` there. Run the
+       whole TestCompatCorpus (both children): the rehearsal dumps as `rehearsal-<label>...`, and
+       a generation it rehearses needs its own entries, "<where> @rehearsal-<pass>" (ops#1216).
     2. python make_delta.py <report> <corpus> --issue ops#n --label compat-change
            --approved "<who, when>" --why "<the change>" [--rel 1e-9]
        (<corpus> is the folder holding gen<k>/; CompatRecord.py must be importable: run it with
@@ -34,7 +36,7 @@ import sys
 import CompatRecord
 
 REPORT = re.compile(
-    r"(?P<gen>gen\d+(?:-macos)?)-(?P<model>.+)-(?P<order>ordered|alone)"
+    r"(?P<rehearsal>rehearsal-)?(?P<gen>gen\d+(?:-macos)?)-(?P<model>.+)-(?P<order>ordered|alone)"
     r"\.(?P<pass>open|recompute|roundtrip)\.(?P<stem>[^.]+)\.expected\.json"
 )
 PREFERRED = {"recompute": 0, "roundtrip": 1, "open": 2}
@@ -52,12 +54,25 @@ def collect(report, rel):
             os.path.join(report, fileName.replace(".expected.json", ".actual.json"))
         )
         stage = "recompute" if m["pass"] != "open" else "open"
+        if m["rehearsal"]:
+            stage = "rehearsal"
+        elif hasNames(expected) and not hasNames(actual):
+            # a gate pass that compared no names: a generation of an older naming revision, which
+            # the gate compares in its older form (guess records the migration adds left out;
+            # ops#1216, gen6's broken datums gain tier3 guesses at the round trip)
+            from PartDesignTests.Compat.TestCompatCorpus import olderForm
+
+            expected, actual = olderForm(expected, actual, atOpen=m["pass"] == "open")
         # The open pass's touched flags aren't compared by the gate for an older generation, whose
         # open migrates it; a real difference there still shows when the gate is rerun (step 3)
         entries, others = CompatRecord.deltaEntries(
             expected, actual, stage, rel, touched=m["pass"] != "open"
         )
         problems += [f"{fileName}: {line}" for line in others]
+        if m["rehearsal"]:
+            # the rehearsal's own entries (ops#1216): "<where> @rehearsal-<pass>", held in that
+            # pass of the rehearsal alone (CompatRecord.deltasFor)
+            entries = {f"{where} @rehearsal-{m['pass']}": e for where, e in entries.items()}
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
         held = stems.setdefault(m["stem"], {})
         for where, entry in entries.items():
@@ -89,6 +104,10 @@ def collect(report, rel):
             if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                 held[where] = entry
     return found, problems
+
+
+def hasNames(rec):
+    return any("names" in obj for obj in rec.get("objects", {}).values())
 
 
 def whole(entry):
@@ -137,11 +156,12 @@ def splitOpen(held, where, known, entry, rel, fileName):
     return []
 
 
-def entryOf(e):
+def entryOf(e, where=""):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
-    holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
+    holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`); a key
+    with its pass ("<where> @<pass>") holds there alone already."""
     out = {k: e[k] for k in ("exact", "old", "new", "lines", "rel", "abs") if k in e}
-    if "open" not in e["seen"]:
+    if "open" not in e["seen"] and not CompatRecord.PASS_KEY.fullmatch(where):
         out["passes"] = sorted(e["seen"])
     return out
 
@@ -164,7 +184,7 @@ def main(argv):
     for gen, models in sorted(found.items()):
         for model, stems in sorted(models.items()):
             changes = {
-                stem: {where: entryOf(e) for where, e in sorted(held.items())}
+                stem: {where: entryOf(e, where) for where, e in sorted(held.items())}
                 for stem, held in sorted(stems.items())
                 if held
             }

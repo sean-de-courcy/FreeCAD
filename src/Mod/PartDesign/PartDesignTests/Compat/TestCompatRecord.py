@@ -832,6 +832,100 @@ class TestCompatExactDeltas(unittest.TestCase):
         entries["Gone.shape.counts[1]"] = {"exact": True, "old": 1, "new": 2}
         self.assertEqual(self.lines(old, new, entries), ["Gone.shape.counts[1]: a delta entry that nothing compared"])
 
+    def rehearsalEntries(self, old, new):
+        entries, others = CompatRecord.deltaEntries(old, new, "rehearsal")
+        self.assertEqual(others, [])
+        return {f"{where} @rehearsal-recompute": e for where, e in entries.items()}
+
+    def testARehearsalKeyHoldsInTheRehearsalAlone(self):
+        # ops#1216 (c909): a reference the rehearsal's forced migration breaks, recorded for the
+        # rehearsal; the gate's pass, which must keep it, still finds it red
+        old, new = self.records()
+        deltas = self.rehearsalEntries(old, new)
+        held = CompatRecord.deltasFor(deltas, "recompute", rehearsal=True)
+        self.assertIn("Round.Base[0] (Edge17 -> ?Edge17).broken", held)
+        self.assertEqual(CompatRecord.compare(old, new, "rehearsal", deltas=held)[0], [])
+        for passName in ("open", "recompute", "roundtrip"):
+            self.assertEqual(CompatRecord.deltasFor(deltas, passName), {}, passName)
+        self.assertEqual(CompatRecord.deltasFor(deltas, "open", rehearsal=True), {})
+        gate = CompatRecord.compare(old, new, "recompute", deltas=CompatRecord.deltasFor(deltas, "recompute"))[0]
+        self.assertTrue(any("(Edge17 -> ?Edge17).broken" in line for line in gate), gate)
+        # the gate's own entries don't hold in the rehearsal
+        plain, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(CompatRecord.deltasFor(plain, "recompute", rehearsal=True), {})
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.invalid @rehearsal-recompute": {"exact": True, "old": False, "new": True,
+                                                                       "passes": ["recompute"]}}, "recompute", True)
+
+    def testMakeDeltaKeysTheRehearsalDumps(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        same = json.loads(json.dumps(old))
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_rehearsal_")
+        try:
+            # the gate's pass keeps everything (no dump); the rehearsal's breaks the reference
+            for name, after in (("rehearsal-gen1-Model-ordered.recompute.Doc", new),
+                                ("gen1-Model-ordered.roundtrip.Doc", same)):
+                for rec, kind in ((old, "expected"), (after, "actual")):
+                    with open(os.path.join(folder, f"{name}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            self.assertTrue(held and all(k.endswith(" @rehearsal-recompute") for k in held), sorted(held))
+            where = "Round.Base[0] (Edge17 -> ?Edge17).broken @rehearsal-recompute"
+            self.assertEqual(make_delta.entryOf(held[where], where), {"exact": True, "new": True})
+            written = {k: make_delta.entryOf(e, k) for k, e in held.items()}
+            self.assertEqual(CompatRecord.compare(
+                old, new, "rehearsal", deltas=CompatRecord.deltasFor(written, "recompute", True))[0], [])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testATouchedStateIsAnExactEntry(self):
+        # ops#1216: a feature that now fails stays Touched after the round trip
+        old, new = self.records()
+        old["objects"]["Round"]["touched"] = False
+        new["objects"]["Round"]["touched"] = True
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(entries["Round.touched"], {"exact": True, "old": False, "new": True})
+        self.assertEqual(self.lines(old, new, entries), [])
+        del entries["Round.touched"]
+        self.assertIn("Round.touched: expected false, got true", self.lines(old, new, entries))
+        # a pass that leaves Touched out (an older generation's open) records none
+        entries, others = CompatRecord.deltaEntries(old, new, "open", touched=False)
+        self.assertNotIn("Round.touched", entries)
+        self.assertEqual(others, [])
+
+    def testMakeDeltaComparesAnOlderGenerationInItsOlderForm(self):
+        # a gate pass without names (an older naming revision): guess records the migration adds
+        # are left out, as the gate leaves them (TestCompatCorpus.olderForm)
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        old["objects"]["Round"]["names"] = ["Face c=(0.0000,0.0000,0.0000) m=1.0000 : n"]
+        new["objects"]["Round"]["guesses"] = [{"alternatives": [], "index": 0, "kind": "tier3",
+                                               "original": "Edge17", "property": "Base"}]
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_older_")
+        try:
+            for rec, kind in ((old, "expected"), (new, "actual")):
+                with open(os.path.join(folder, f"gen1-Model-ordered.roundtrip.Doc.{kind}.json"), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            self.assertIn("Round.Base[0] (Edge17 -> ?Edge17).broken", found["gen1"]["Model"]["Doc"])
+            # with names on both sides (the build's own revision) the added guess still stops it
+            new["objects"]["Round"]["names"] = old["objects"]["Round"]["names"]
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(new, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Round.guesses" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def testMakeDeltaWritesExactEntries(self):
         from PartDesignTests.Compat import make_delta
 
