@@ -411,8 +411,9 @@ def FilletBandRing(make):
     for ops#1136's band: Corner2Part lowers the fills' vertex tolerances before its fuse; notes
     9.20-9.22).
 
-    Before: both refused (fork-2.0.0's corner blends, and PRs 648, 674 and 676: the fuse of the
-    rounds gives no solid at 6.5 and two solids at 9). After: each 50 faces, one valid solid; the
+    Before: both refused (fork-2.0.0: its exact construction refuses a straight edge between
+    faces that are not planes or cylinders; PRs 648, 674 and 676: Corner2Part's fuse of the rounds
+    gives no solid at 6.5 and two solids at 9). After: each 50 faces, one valid solid; the
     rounds' volume 503.903351 (6.5) and 1009.815438 (9), an independent build of the construction
     with only the plane fills' inflated vertex lowered (note 9.20 M2b)."""
     doc = make("FilletBandRing")
