@@ -102,6 +102,7 @@ enum class SolverSite
     FpResolve,         // its resolveElement()
     FpGet,             // its getElementFingerprint()
     FpTwin,            // elementTwinCentroid()
+    FpCodeSiblings,    // elementCodeSiblings()
     FpUpTo,            // elementUpToFaces()
     FpClosure,         // the closure and its marks
     FpSources,         // placementSources()

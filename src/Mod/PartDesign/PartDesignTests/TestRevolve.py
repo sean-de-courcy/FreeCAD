@@ -3293,7 +3293,19 @@ class TestRevolve(unittest.TestCase):
         self.assertTrue(names)
         binder = self.Doc.addObject("PartDesign::SubShapeBinder", "OuterWall")
         binder.Support = [(revolution, outerFace)]
+        # A binder of each of the outer wall's edges (its circles and the profile edge's sweep
+        # ends, named after the wall's edge): an edge of the inner wall is no successor of
+        # one (ops#1334, code siblings)
+        edgeBinders = []
+        for edge in shape.getElement(outerFace).Edges:
+            index = next(i for i, other in enumerate(shape.Edges, 1) if other.isSame(edge))
+            edgeBinder = self.Doc.addObject("PartDesign::SubShapeBinder", f"OuterWallEdge{index}")
+            edgeBinder.Support = [(revolution, f"Edge{index}")]
+            edgeBinders.append(edgeBinder)
+        self.assertGreaterEqual(len(edgeBinders), 3)
         self.Doc.recompute()
+        for edgeBinder in edgeBinders:
+            self.assertTrue(edgeBinder.isValid(), edgeBinder.getStatusString())
 
         def assertOuterWall(top):
             face = self.wallFaceAt(revolution.Shape, outer)
@@ -3326,6 +3338,10 @@ class TestRevolve(unittest.TestCase):
         self.assertIn("Invalid", binder.State)
         self.assertIn("Missing face reference", binder.getStatusString())
         self.assertEqual(self.facesAtRadius(binder.Shape, inner), [])
+        # So do the binders of its edges
+        for edgeBinder in edgeBinders:
+            self.assertFalse(edgeBinder.isValid(), edgeBinder.Label)
+            self.assertIn("Missing edge reference", edgeBinder.getStatusString())
 
     # A wall with three folds: first contact jumps at r 1.652, 2.300 and 2.901 (after the
     # interpolation's overshoot), and all three walls are images of the face itself
