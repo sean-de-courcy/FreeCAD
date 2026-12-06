@@ -620,7 +620,8 @@ names it.
 | `infra/i1235-ci-pacing` | infra | ops#1235 | - | `integration` `94fadb3b99` | `029d0124ae` (fork PR 607), 2026-12-02 | never (fork CI) |
 | `infra/merge-fork-2.0.0` | infra | ops#1338 | - | `integration` `029d0124ae` | `8e1f82d945` (fork PR 659), 2026-12-04 | never (release merge of fork-2.0.0, tag e2a1ddf23f) |
 | `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | `bec6f90267` (fork PR 660), 2026-12-05 | never (fork-2.0.0's compat generation) |
-| `infra/417-moving-case` | infra | ops#417 | - | `infra/gen7-fork-2.0.0` `16adec177f` (fork PR 660) | (fork PR 662) | with `infra/323-upgrade-check` (fork PR 661): a corpus case expectation |
+| `infra/417-moving-case` | infra | ops#417 | - | `infra/gen7-fork-2.0.0` `16adec177f` (fork PR 660) | `ba29d660ff` (fork PR 662), 2026-12-05 | with `infra/323-upgrade-check` (fork PR 661): a corpus case expectation |
+| `infra/1340-mac-quarantine-note` | infra | ops#1340 | - | `integration` `bec6f90267` | (fork PR 664) | when the macOS release builds are notarized (no quarantine verify at the first launch) |
 
 ## Fork-only commits in carried topics
 
