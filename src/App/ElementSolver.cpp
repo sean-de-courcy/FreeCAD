@@ -394,6 +394,21 @@ std::vector<SourceSection> requiredSourcesOf(std::string_view oldName)
     return own.empty() ? knownSourcesOf(oldName) : own;
 }
 
+// True if \a name's maker section is a fillet's or a chamfer's generated element (`FLT` or `CHF`,
+// GEN): a dress-up's face made from an edge of an earlier feature (ops#1355, Onshape RB307: such a
+// face follows its remaining input, the sibling's edge, silently, while a face made by the deleted
+// entity's own feature goes missing). Part's op codes (TopoShapeOpCode.h), spelled here.
+bool generatedByDressUp(std::string_view name)
+{
+    const auto sections = NameAncestry::splitSections(name);
+    if (sections.empty()) {
+        return false;
+    }
+    const auto maker = decodeSection(sections.front());
+    return (maker.opCode == "FLT" || maker.opCode == "CHF")
+        && maker.hasMapperFlag(MAPPER_FLAG_GENERATED);
+}
+
 // \a sources without their positional (IDX) sections of a tag and type that a geometry source
 // has too (ops#1355): a tapered pocket's cone of a hole's circle `g1` also carries its sketch
 // wire's `Edge1`, as the other circle's cone does (`Edge1` and `g2`), and lostASource() pools
@@ -6591,9 +6606,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // Judged wherever it is (placeVerdict() judges a pick at the saved place only), and on
         // those sources alone: an ID of another object says nothing of the deleted element.
         // Positional IDs are skipped (they date nothing); false without marks, with an undatable
-        // or a new ID, or with no dated one.
+        // or a new ID, or with no dated one. Not for a dress-up's generated face (Onshape moves it
+        // to the sibling's: generatedByDressUp()), which keeps G2's warned guess.
+        const bool oldFromDressUp = generatedByDressUp(oldName);
         auto siblingWasThere = [&](int k) {
-            if (!saved || saved->marks.empty() || saved->marksPartial || !lostOldSource(k)) {
+            if (oldFromDressUp || !saved || saved->marks.empty() || saved->marksPartial
+                || !lostOldSource(k)) {
                 return false;
             }
             auto markOf = [&](const std::string& tag) -> const ElementFingerprint::Mark* {

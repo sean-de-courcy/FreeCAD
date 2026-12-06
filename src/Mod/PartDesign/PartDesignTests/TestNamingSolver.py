@@ -1960,11 +1960,12 @@ class TestNamingSolver(unittest.TestCase):
         entry = self.assertWarnedInPlace(fillet, "Edge", bottom)
         self.assertTrue(entry["evidence"].startswith("no structural candidate"), entry["evidence"])
 
-    def testDeletedCircleWithinReachIsAWarnedGuess(self):
-        """ops#173 under policy D: the deleted circle's sketch and pocket survive, so another hole
-        of that sketch within G2's wide reach is its warned pick, never silent: holes 5 mm apart
-        in a block 200 x 100 x 20 (diagonal 224 mm: strict reach 2.2 mm, wide 11.2 mm); the
-        other hole's rim, 20.6 mm away, is beyond three times that."""
+    def testDeletedCircleWithinReachBreaks(self):
+        """ops#1355 (Onshape RB307; was ops#173's warned guess under policy D): the deleted
+        circle's rim is the pocket's own element, so it goes missing; the other hole of the same
+        sketch, which was there before the edit, is never its pick, even within G2's wide reach:
+        holes 5 mm apart in a block 200 x 100 x 20 (diagonal 224 mm: strict reach 2.2 mm, wide
+        11.2 mm). The break lists the other hole's rim first."""
         doc = self.newDocument()
         pocket, fillet = self.filletedHole(doc, (200, 100), ((100, 50), (105, 50)), 20)
 
@@ -1972,11 +1973,12 @@ class TestNamingSolver(unittest.TestCase):
         doc.recompute()
 
         [other] = edge("circle", center=(105, 50, 0), radius=2).one(pocket.Shape)
-        self.assertTrue(fillet.isValid(), fillet.getStatusString())
-        self.assertEqual(fillet.Base[1], [other])
-        self.assertIn("Warning", fillet.State)
+        self.assertFalse(fillet.isValid())
+        self.assertIn("Missing edge reference", fillet.getStatusString())
         [entry] = App.getReferenceReport(fillet)
-        self.assertEqual((entry["status"], entry["guess_kind"]), ("guessed", "geometric"))
+        self.assertEqual(entry["status"], "broken", entry)
+        self.assertIn("source that was there before", entry["evidence"], entry)
+        self.assertEqual(entry["candidates"][0], other, entry)
 
     # ops#183: T1' on a horizontal through-hole, a patterned hole, refined faces and external
     # sketch geometry. Each pins the reference's element; none may move it silently.
