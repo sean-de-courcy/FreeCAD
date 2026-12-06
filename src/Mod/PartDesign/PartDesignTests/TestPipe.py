@@ -6574,6 +6574,34 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.assertOnshape(pipe.Shape.Volume, 646.237689285, 646.217839359, 394.784176044, 90)
         self.assertReference(pipe, [[ARC_R20.toShape()], [line.toShape()]])
 
+    def testFatCircleOnTwoArcsInCrossingPlanes(self):
+        """ops#1098: a quarter arc of R 10 in the YZ plane, a kink of 45 or 60 degrees out of its
+        plane, an arc of R 12 in the horizontal plane turning to +X, then a line of 5; a circle of
+        r 6 to 9, near the arcs' axes. The trim's reach check boxed a stub by its torus's control
+        poles, 1.3 times its size, and refused every row; measured by its extent, each builds the
+        reference's solid, below the sum of the legs' tubes (Pappus, pi r^2 times the spine's length)
+        by their overlap at the kink."""
+        for degrees, radius in ((45, 6), (45, 8), (45, 9), (60, 7)):
+            with self.subTest(degrees=degrees, radius=radius):
+                self.renew()
+                a = math.radians(degrees)
+                corner = V(0, -10, 10)
+                first = Part.Arc(V(0, 0, 0), V(0, -10 + 10 * math.cos(math.pi / 4), 10 * math.sin(math.pi / 4)), corner)
+                centre = corner + V(math.cos(a), math.sin(a), 0) * 12
+                turn = math.pi / 2 - a
+                end = centre + V(0, -12, 0)
+                middle = centre + ((corner - centre) + (end - centre)).normalize() * 12
+                second = Part.Arc(corner, middle, end)
+                line = Part.LineSegment(end, end + V(5, 0, 0))
+                pipe = self.pipe([first, second, line], radius=radius)
+                self.assertValidSolid(pipe)
+                self.assertReference(
+                    pipe, [[first.toShape()], [second.toShape(), line.toShape()]], radius=radius
+                )
+                tubes = math.pi * radius**2 * (10 * math.pi / 2 + 12 * turn + 5)
+                self.assertLess(pipe.Shape.Volume, tubes)
+                self.assertGreater(pipe.Shape.Volume, 0.99 * tubes)
+
     def testArcsOfOtherSizesAgainstOnshape(self):
         """RB238 (R 5 through 180 degrees), RB239 (R 10 through 90) and RB240 (R 10 through 135),
         each then a 90 degree kink and a line of 20: the exact sweep, above Onshape's B-spline

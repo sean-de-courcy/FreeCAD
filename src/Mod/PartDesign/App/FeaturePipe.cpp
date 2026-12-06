@@ -4904,9 +4904,12 @@ Part::TopoShape sweepLegsAndMitre(
     // or from both legs less both sides' stubs, the result's torus came in three pieces (cutting
     // the stub after bared the parts of the torus before inside it), which refine doesn't merge
     auto volume = [](const Part::TopoShape& shape) { return volumeOf(shape.getShape()); };
+    // The piece's own extent, not its faces' control poles: on a torus cut from a fat tube the
+    // poles' box reached 1.3 times the reach for a stub that lies within 0.8 of it (ops#1098, a
+    // circle reaching near the axes of two arcs in crossing planes)
     auto within = [](const Part::TopoShape& piece, const gp_Pnt& at, double reach) {
         Bnd_Box box;
-        BRepBndLib::Add(piece.getShape(), box);
+        BRepBndLib::AddOptimal(piece.getShape(), box, false, false);
         if (box.IsVoid()) {
             return true;
         }
