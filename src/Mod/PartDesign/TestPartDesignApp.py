@@ -281,5 +281,7 @@ from PartDesignTests.Compat.TestCompatCorpus import TestCompatCorpus
 from PartDesignTests.Compat.TestCompatRecord import TestCompatRecord  # ops#343
 from PartDesignTests.Compat.TestCompatRecord import TestCompatDeltas, TestCompatNamesMeasure  # ops#640
 from PartDesignTests.Compat.TestCompatRecord import TestCompatExactDeltas  # ops#1223 E2
+from PartDesignTests.Compat.TestCompatRecord import TestCompatNamesDelta  # ops#1216
+from PartDesignTests.Compat.TestCompatRecord import TestCompatMergeNames  # ops#1367
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
