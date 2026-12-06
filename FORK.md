@@ -622,7 +622,8 @@ names it.
 | `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | `bec6f90267` (fork PR 660), 2026-12-05 | never (fork-2.0.0's compat generation) |
 | `infra/417-moving-case` | infra | ops#417 | - | `infra/gen7-fork-2.0.0` `16adec177f` (fork PR 660) | `ba29d660ff` (fork PR 662), 2026-12-05 | with `infra/323-upgrade-check` (fork PR 661): a corpus case expectation |
 | `infra/1340-mac-quarantine-note` | infra | ops#1340 | - | `integration` `bec6f90267` | `81b6242bc1` (fork PR 664), 2026-12-05 | when the macOS release builds are notarized (no quarantine verify at the first launch) |
-| `fix/i1082-t2-volume` | fix | ops#1082 | - | `integration` `bec6f90267` | (fork PR 656) | when the sliver merge (ops#1082) leaves no open pcurve wires, so its merged faces integrate exactly |
+| `fix/i1082-t2-volume` | fix | ops#1082 | - | `integration` `bec6f90267` | `9fb4ae5032` (fork PR 656), 2026-12-05 | when the sliver merge (ops#1082) leaves no open pcurve wires, so its merged faces integrate exactly |
+| `fix/i1348-feature-panel-eye` | fix | ops#1348 | - | `integration` `bec6f90267` | (fork PR 663) | never (the fork's feature panel) |
 
 ## Fork-only commits in carried topics
 
