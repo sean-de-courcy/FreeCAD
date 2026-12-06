@@ -621,3 +621,86 @@ class TestProfileJoinRevolved(unittest.TestCase):
             feature.ReferenceAxis = (feature.Profile[0], ["Edge4"])
 
         self.asOnePiece(one, pieces, (3, 3, 2), setUp=onEdge4)
+
+
+def polygon(*points):
+    """Line segments round the points, closed."""
+    return [Part.LineSegment(V(*a, 0), V(*b, 0)) for a, b in zip(points, points[1:] + points[:1])]
+
+
+# Region A of RB306 (notes/onshape-facts.md, addendum 3, oracle RB306k): its side on y = 0 drawn as
+# two collinear lines meeting at the joint (10, 0)
+REGION_A = [Part.LineSegment(V(0, 0, 0), V(10, 0, 0))] + polygon((10, 0), (30, 0), (30, 20), (0, 20))[:-1] \
+    + [Part.LineSegment(V(0, 20, 0), V(0, 0, 0))]
+
+
+class TestProfileJoinTouchingRegions(unittest.TestCase):
+    """ops#1303 site A (RB306k): picked regions that touch another only at a point extrude to
+    separate solids, and each keeps one side face per sketch segment, split at every joint on its
+    boundary (Onshape). One region alone, regions apart, or regions sharing an edge keep one face
+    per collinear run (ops#1149). With Refine on and off; region A of 30 x 20 padded 10 in +z."""
+
+    def setUp(self):
+        self.doc = models.newDocument("PartDesignTestTouchingRegions")
+        self.body = models.body(self.doc)
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def pad(self, geometry, refine):
+        sketch = models.sketch(self.doc, "Sk", geometry, self.body)
+        pad = models.pad(self.body, sketch, 10.0)
+        pad.Refine = refine
+        self.doc.recompute()
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        return pad.Shape
+
+    def regionA(self, shape):
+        """A's solid (the one holding (5, 5, 5)), and its faces on y = 0 as x ranges."""
+        solids = [s for s in shape.Solids if s.isInside(V(5, 5, 5), 1e-7, True)]
+        self.assertEqual(len(solids), 1)
+        solid = solids[0]
+        wall = sorted(
+            (round(f.BoundBox.XMin, 6), round(f.BoundBox.XMax, 6))
+            for f in solid.Faces
+            if f.BoundBox.YMax < 1e-7 and f.BoundBox.YMin > -1e-7
+        )
+        return solid, wall
+
+    def check(self, other, solids, faces, wall, volume=6000.0):
+        for refine in (True, False):
+            with self.subTest(refine=refine):
+                self.tearDown()
+                self.setUp()
+                shape = self.pad(REGION_A + other, refine)
+                self.assertEqual(len(shape.Solids), solids)
+                solid, got = self.regionA(shape)
+                self.assertEqual(len(solid.Faces), faces)
+                self.assertEqual(got, wall)
+                self.assertAlmostEqual(solid.Volume, volume, delta=1e-6)
+
+    def testM0Alone(self):
+        """m0: A alone: F 6, y = 0 one face."""
+        self.check([], 1, 6, [(0.0, 30.0)])
+
+    def testM1FarSquare(self):
+        """m1: A and a square far away (2 solids): A's solid as m0."""
+        self.check(polygon((50, 0), (60, 0), (60, 10), (50, 10)), 2, 6, [(0.0, 30.0)])
+
+    def testM3SquareAtACorner(self):
+        """m3: a square touching A only at its corner (30, 20): A's solid F 7, y = 0 two faces split
+        at the joint."""
+        self.check(polygon((30, 20), (40, 20), (40, 30), (30, 30)), 2, 7, [(0.0, 10.0), (10.0, 30.0)])
+
+    def testM3bTriangleMidSide(self):
+        """m3b: a triangle touching A's top side at mid-span (15, 20): A's solid F 8 (its top side
+        split at the touching point too), y = 0 two faces."""
+        self.check(polygon((15, 20), (25, 30), (5, 30)), 2, 8, [(0.0, 10.0), (10.0, 30.0)])
+
+    def testM3cTriangleAtTheJoint(self):
+        """m3c: a triangle touching A at the joint (10, 0): A's solid F 7, y = 0 two faces."""
+        self.check(polygon((10, 0), (15, -10), (5, -10)), 2, 7, [(0.0, 10.0), (10.0, 30.0)])
+
+    def testM4SquareSharingASide(self):
+        """m4: a square sharing A's side x = 30 (one region with A): F 6, y = 0 one face, x 0..40."""
+        self.check(polygon((30, 0), (40, 0), (40, 20), (30, 20)), 1, 6, [(0.0, 40.0)], volume=8000.0)
