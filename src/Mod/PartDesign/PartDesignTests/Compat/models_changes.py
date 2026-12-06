@@ -471,6 +471,40 @@ def PipeBendJoin(make):
     }
 
 
+def RefineSplineDanglingEdge(make):
+    """A Part Refine of a slab under a B-spline patch, split at x = 12 and fused back, with a
+    dangling B-spline edge imprinted on the patch's first piece (fork PR 686, ops#1303 site U-a2).
+
+    The patch is a biquadratic Bezier over 20 x 10 (x = 20 u, y = 10 v), extruded 6 down. The
+    edge starts on the patch's boundary y = 0 at x = 4 and ends inside the piece, so it is an
+    INTERNAL edge, alone in an open wire.
+
+    Before: the B-spline builder throws on the INTERNAL edge, and the refine takes the
+    UnifySameDomain fallback, which keeps the edge (8 faces, 20 edges). After: the uniter merges
+    every group and drops the edge (8 faces, 18 edges), as the slab refines without it. Volume
+    1200 (the 20 x 10 projection, 6 thick) either way."""
+    doc = make("RefineSplineDanglingEdge")
+    patch = Part.BSplineSurface()
+    poles = [
+        [V(x * 10, y * 5, 6 + 0.8 * ((x - 1) ** 2) + 0.3 * y) for y in range(3)] for x in range(3)
+    ]
+    patch.buildFromPolesMultsKnots(poles, [3, 3], [3, 3], [0, 1], [0, 1], False, False, 2, 2)
+    slab = patch.toShape().extrude(V(0, 0, -6))
+    cutter = Part.makeBox(30, 30, 30, V(12, -5, -5))
+    split = slab.cut(cutter).fuse(slab.common(cutter))
+    curve = Part.BSplineCurve()
+    curve.interpolate(
+        [patch.value((4 + 0.3 * (t / 8.0) ** 2) / 20.0, 0.6 * t / 8.0) for t in range(9)]
+    )
+    withEdge = split.generalFuse([curve.toShape()])[0].Solids[0]
+    source = stored(doc, "Source", withEdge)
+    refine = doc.addObject("Part::Refine", "Refined")
+    refine.Source = source
+    doc.recompute()
+    return {"volumes": {"Source": 1200, "Refined": 1200}}
+
+
+
 # fork-2.0.0's result for these depends on round-off, so each platform recomputes the other's half
 # differently (ops#1370); each half is still compared in full on its own platform.
 PLATFORM_LOCAL = {
@@ -491,4 +525,5 @@ MODELS = [
     PocketRefinedTee,
     FilletHipWedge,
     PipeBendJoin,
+    RefineSplineDanglingEdge,
 ]
