@@ -504,6 +504,32 @@ def RefineSplineDanglingEdge(make):
     return {"volumes": {"Source": 1200, "Refined": 1200}}
 
 
+LUNE_R = 4.0
+LUNE_C = V(1, 2, 3)
+LUNE_BOX = 10.0
+
+
+def RefineSphereLune(make):
+    """A Part Fuse, Refine on, of the two octants x, y >= 0 above and below z = 3 of a ball,
+    radius 4, about (1, 2, 3) (its frame axis on Z): a quarter sphere, a 90-degree lune whose
+    corners lie on the sphere's poles, in two pieces sharing the quarter circle in z = 3 (fork PR
+    682, ops#1344 mechanism 5: sphere corners take a frame square to the patch).
+
+    Before: the lune stays two sphere faces (4 faces: 2 quarter spheres, 2 half discs). After:
+    one sphere face of area pi r^2 (3 faces), as Onshape. Volume pi r^3 / 3 and area 2 pi r^2
+    either way (the merged face's volume within 3e-8 relative)."""
+    doc = make("RefineSphereLune")
+    ball = Part.makeSphere(LUNE_R, LUNE_C, V(0, 0, 1))
+    pieces = []
+    for name, corner in (("Upper", LUNE_C), ("Lower", LUNE_C + V(0, 0, -LUNE_BOX))):
+        box = Part.makeBox(LUNE_BOX, LUNE_BOX, LUNE_BOX, corner)
+        pieces.append(stored(doc, name, ball.common(box)))
+    fuse = doc.addObject("Part::Fuse", "Fuse")
+    fuse.Base, fuse.Tool = pieces
+    fuse.Refine = True
+    doc.recompute()
+    return {"volumes": {"Fuse": math.pi * LUNE_R**3 / 3}}
+
 
 # fork-2.0.0's result for these depends on round-off, so each platform recomputes the other's half
 # differently (ops#1370); each half is still compared in full on its own platform.
@@ -526,4 +552,5 @@ MODELS = [
     FilletHipWedge,
     PipeBendJoin,
     RefineSplineDanglingEdge,
+    RefineSphereLune,
 ]
