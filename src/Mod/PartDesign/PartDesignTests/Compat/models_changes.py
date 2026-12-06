@@ -373,6 +373,15 @@ def PocketRefinedTee(make):
     return {"volumes": {"Block": 96 * R**3}}
 
 
+# fork-2.0.0's result for these depends on round-off, so each platform recomputes the other's half
+# differently (ops#1370); each half is still compared in full on its own platform.
+PLATFORM_LOCAL = {
+    FilletLoftRing.__name__: "ops#1370: OCCT's corner blends at the ring's parting vertices "
+    "move with round-off (volume 1.3e-4, names 2e-4 mm between equivalent inputs)",
+    PocketRefinedTee.__name__: "ops#1370: the refined pocket's second shell appears or not "
+    "with round-off (R 60 against R x (1 +- 1e-9)), and refine's merge differs by platform",
+}
+
 MODELS = [
     RefineStraightSplineWall,
     RefineEllipticWall,

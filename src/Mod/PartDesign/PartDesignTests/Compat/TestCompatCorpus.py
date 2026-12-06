@@ -233,6 +233,13 @@ class _Step:
         from PartDesignTests.Compat import models
 
         self.rollForward = models.ROLL_FORWARD.get(model)
+        # a platform-local model's other-platform half (notes/compat-platform-local.md): its shapes
+        # and names are left out of every pass after the open, and its shapes must be valid
+        self.platformLocal = (
+            models.PLATFORM_LOCAL.get(model) if self.crossPlatform is not None else None
+        )
+        if self.platformLocal:
+            self.result["platformLocal"] = self.platformLocal
 
     def open(self):
         """Opens the documents in order; {stem: document} of the ones opened by name."""
@@ -246,20 +253,27 @@ class _Step:
     def compare(self, passName, docs, expected, stage, names, touched=True):
         t0 = time.perf_counter()
         lines, drifts = [], []
+        local = self.platformLocal and passName != "open"
         for stem, doc in docs.items():
             actual = CompatRecord.record(doc, names=names)
             compared = (expected[stem], actual)
             if self.older:
                 compared = olderForm(*compared, atOpen=passName == "open")
+            if local:
+                compared = tuple(platformLocalForm(r) for r in compared)
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
                 stage,
                 tolerance=self.crossPlatform if passName != "open" else None,
-                names=names,
+                names=names and not local,
                 touched=touched,
-                deltas=CompatRecord.deltasFor(self.intended.get(stem), passName),
+                deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName),
             )
+            if local and passName != "roundtrip":
+                # a reopened BRep of a round-off-dependent result may itself be invalid (ops#1370:
+                # Windows' corner blends of FilletLoftRing): validity is checked where it's computed
+                found = list(found) + invalidShapes(doc)
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
             if found:
@@ -338,6 +352,8 @@ class _Step:
                 allDeltas=False,
             )
             lines += [f"{stem}: as read: {line}" for line in found]
+            if self.platformLocal:
+                continue  # the check's own comparison is a cross-platform recompute's
             notCompared = CompatCheck.notComparedOf(doc)
             notCompared.update(CompatCheck.stillTouched(doc, notCompared))
             differing = CompatCheck.compareRecords(before, CompatCheck._record(doc), notCompared)
@@ -372,15 +388,23 @@ class _Step:
             compared = (only(self.saved[stem], touched=False), actual)
             if self.older:
                 compared = olderForm(*compared)
+            if self.platformLocal:
+                compared = tuple(platformLocalForm(r) for r in compared)
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
                 "recompute",
                 tolerance=self.crossPlatform,
-                names=names,
-                deltas=CompatRecord.deltasFor(self.intended.get(stem), "recompute"),
+                names=names and not self.platformLocal,
+                deltas=(
+                    None
+                    if self.platformLocal
+                    else CompatRecord.deltasFor(self.intended.get(stem), "recompute")
+                ),
                 allDeltas=False,
             )
+            if self.platformLocal:
+                found = list(found) + invalidShapes(doc)
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
         self.result["rollforward"] = {
@@ -388,6 +412,30 @@ class _Step:
             "drift": max(drifts, key=lambda d: d["abs"]) if drifts else None,
             "objects": held,
         }
+
+
+def platformLocalForm(record):
+    """A record as a platform-local model's other-platform half is compared after the open
+    (notes/compat-platform-local.md, ops#1370): each shape by its type and solid count only (a
+    null shape stays null); objects, types, properties, references, Touched states and the rest in
+    full."""
+    record = json.loads(json.dumps(record))
+    for entry in record.get("objects", {}).values():
+        shape = entry.get("shape")
+        if isinstance(shape, dict):
+            solids = (shape.get("counts") or [None])[0]
+            entry["shape"] = {"type": shape.get("type"), "solids": solids}
+    return record
+
+
+def invalidShapes(doc):
+    """Difference lines for the objects of `doc` whose non-null shape is not valid."""
+    lines = []
+    for obj in doc.Objects:
+        shape = getattr(obj, "Shape", None)
+        if shape is not None and not shape.isNull() and not shape.isValid():
+            lines.append(f"{obj.Name}: shape is not valid (platform-local model)")
+    return lines
 
 
 def expectedCheckObjects(deltas):
@@ -898,6 +946,8 @@ class TestCompatCorpus(unittest.TestCase):
             if optional and "error" not in step and passName not in step:
                 continue
             ran += 1
+            if step.get("platformLocal") and passName != "open":
+                print(f"COMPAT-PLATFORM-LOCAL {label} {passName}: {step['platformLocal']}")
             with self.subTest(model=label, passName=passName):
                 self.assertNotIn("error", step, f"{label}: {step.get('error')}")
                 found = step.get(passName)
@@ -1022,6 +1072,20 @@ class TestCompatCorpus(unittest.TestCase):
             total += size
             self.assertLess(size, GENERATION_BUDGET, f"{gen} is {size} bytes")
         self.assertLess(total, CORPUS_BUDGET, f"the corpus is {total} bytes")
+
+    def testPlatformLocalMarks(self):
+        """Every platform-local mark (notes/compat-platform-local.md) names a model builder, a
+        model some generation holds, and cites its issue."""
+        from PartDesignTests.Compat import models
+
+        held = set()
+        for folder in generations().values():
+            held.update(manifest(folder).get("models", {}))
+        for name, reason in models.PLATFORM_LOCAL.items():
+            self.assertIn(name, models.MODELS, f"{name}: no such model")
+            self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
+            self.assertIn(name, held, f"{name}: in no generation")
+            self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
 
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""

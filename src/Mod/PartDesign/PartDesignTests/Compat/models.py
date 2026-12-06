@@ -502,6 +502,11 @@ def ReorderBarRollForward(docs):
 # pass, the gate calls the step and compares the objects it names (TestCompatCorpus).
 ROLL_FORWARD = {"ReorderBar": ReorderBarRollForward}
 
+# Models whose other-platform half is compared after the open only by its objects, properties,
+# references and shape kinds, and must stay valid (notes/compat-platform-local.md): {name: reason,
+# citing its issue}. Gathered from the groups' PLATFORM_LOCAL below.
+PLATFORM_LOCAL = {}
+
 
 # The B1 models, in generation order.
 MODELS = {
@@ -537,6 +542,7 @@ for _group in (
     models_changes,
 ):
     MODELS.update((f.__name__, f) for f in _group.MODELS)
+    PLATFORM_LOCAL.update(getattr(_group, "PLATFORM_LOCAL", {}))
 
 # ops#317 PR E1: a variables copy, for the next generation.
 MODELS[VarSetCopyDriven.__name__] = VarSetCopyDriven
