@@ -1,0 +1,53 @@
+{
+ "build": "26 3 0 52629 (Git) https://github.com/sean-de-courcy/FreeCAD 2026/12/03 16:08:34 origin/infra/release-head-c899,origin/fix/i1324-revolve-tangent-poles e2a1ddf23fd0736fc6f1a8f5a872a7e7821a5b5a",
+ "date": "2026-12-06 16:52 UTC",
+ "files": {
+  "FilletLoftRing.FCStd": "4000ee30407393956e02fc29e69bd6f80fde0d37257facd57c3208372c91f327",
+  "FilletLoftRing.oracle.json": "4531502d5e2c9490efe46bf6bd900836deba9639f8f063bd0c5a12059d1501fc",
+  "FilletNotchCrease.FCStd": "88223e043885efc031df171fd6b83c054f2acb61ce9320ae642798170160feca",
+  "FilletNotchCrease.oracle.json": "d70655c27b34d34558336ef49bb0c153c85a86a28a6e47bbc57435c5ec6c84ef",
+  "HelixOnTubeWall.FCStd": "7e545d69270d1d2b6964662f60765a7f1f3846ba03aceda36aeb3304eed2a4c8",
+  "HelixOnTubeWall.oracle.json": "f26b3a244e5ff3c7f82ab123d64d08d6c441f41a15ab2bcbbaa6f376db88cdca",
+  "PipeKinkCorner.FCStd": "886544e3c0fae0e8aa2da01a9123b6a14ee592203ee28f4e93041cd8b93bda9b",
+  "PipeKinkCorner.oracle.json": "f0043fd92abb479fcbcd7f10df39855e3c0f9b2cdeaf905e6f9dfad77626a93a",
+  "PocketRefinedTee.FCStd": "46587e5f21e0b059af2fc6d72552cb0ba5c1d4722ea11e5846bb6f464f2f5d7b",
+  "PocketRefinedTee.oracle.json": "a5b09a33f49c346bdbfe9314c06bc913791a9ca4efcb7cd904b195269685fde3",
+  "RefineEllipticWall.FCStd": "290e97cfbd60fe34d5d702926087f4b6929de88993b45931d7cbf7da472ce893",
+  "RefineEllipticWall.oracle.json": "f463b1cbf52db5eafe532594abbda12b225bb8ec567e798e788842da7e32d7e4",
+  "RefineStraightSplineWall.FCStd": "f54a2dc5fbcc578b7a70fa0422027a1f5f06368079603ad0b33bd59f9f2341c0",
+  "RefineStraightSplineWall.oracle.json": "01005357549710754b0a7fe35fbdc26424545e41929a3609a6e0c1d2a28f4112",
+  "SliverCrossingCap.FCStd": "9dfda049575fc4c516b22bb7d97e72c1be77b65abe98661a26ee48e2d7414f82",
+  "SliverCrossingCap.oracle.json": "37f1ff2e86168d0480e4ea9df222de27573bb92edc389e470c4523e0a5c2da19"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 8,
+ "models": {
+  "FilletLoftRing": [
+   "FilletLoftRing"
+  ],
+  "FilletNotchCrease": [
+   "FilletNotchCrease"
+  ],
+  "HelixOnTubeWall": [
+   "HelixOnTubeWall"
+  ],
+  "PipeKinkCorner": [
+   "PipeKinkCorner"
+  ],
+  "PocketRefinedTee": [
+   "PocketRefinedTee"
+  ],
+  "RefineEllipticWall": [
+   "RefineEllipticWall"
+  ],
+  "RefineStraightSplineWall": [
+   "RefineStraightSplineWall"
+  ],
+  "SliverCrossingCap": [
+   "SliverCrossingCap"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "darwin"
+}
