@@ -308,7 +308,9 @@ void FaceAdjacencySplitter::recursiveFind(const TopoDS_Face& face, FaceVectorTyp
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////
 
-static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn);
+// The face's plane; with `straight`, also the plane of a wall extruded from a straight curve
+// (straightExtrusion(), ops#1303 site L)
+static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn, bool straight = true);
 
 // FaceTypedPlane::isEqual() on the planes themselves: the first group face's plane, then the face's
 static bool planesEqual(const gp_Pln& planeOne, const gp_Pln& planeTwo)
@@ -452,8 +454,8 @@ static Handle(Geom_CylindricalSurface) circularExtrusion(const Handle(Geom_Surfa
 // the whole basis curve, and the surface, on the plane; the poles going one way along that line
 // (to within the same tolerance) keep the curve's tangent, and so the surface's normal
 // C'(u) ^ D, on one side. The plane's normal is that one, so a face's orientation means the same on
-// both. Null for every other surface: a curve off its line, a rational curve, a line along the
-// extrusion direction
+// both. Null for every other surface: a curve off its line, a rational or periodic curve, a line
+// along the extrusion direction
 static Handle(Geom_Plane) straightExtrusion(const Handle(Geom_Surface) & surfaceIn)
 {
     Handle(Geom_Surface) surface = surfaceIn;
@@ -487,7 +489,9 @@ static Handle(Geom_Plane) straightExtrusion(const Handle(Geom_Surface) & surface
         // projection that BRep_Tool computes for a plane), and the face's area and the solid's
         // volume came out 6e-5 off (RefineStraightExtrusionTest.testRational); such a wall stays
         // as it was
-        if (!bspline.IsNull() && !bspline->IsRational()) {
+        // A periodic curve is refused too: it wraps from its last pole back to its first, so it
+        // runs along the line and back, and the surface's normal changes side
+        if (!bspline.IsNull() && !bspline->IsRational() && !bspline->IsPeriodic()) {
             for (int index = 1; index <= bspline->NbPoles(); ++index) {
                 poles.push_back(bspline->Pole(index));
             }
@@ -602,7 +606,7 @@ FaceTypedPlane::FaceTypedPlane()
     : FaceTypedBase(GeomAbs_Plane)
 {}
 
-static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn)
+static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn, bool straight)
 {
     Handle(Geom_Plane) planeSurfaceOut;
     Handle(Geom_Surface) surface = BRep_Tool::Surface(faceIn);
@@ -615,7 +619,7 @@ static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn)
                 planeSurfaceOut = Handle(Geom_Plane)::DownCast(trimmedSurface->BasisSurface());
             }
         }
-        if (planeSurfaceOut.IsNull()) {
+        if (planeSurfaceOut.IsNull() && straight) {
             // a wall extruded from a straight curve (ops#1303, site L): grouped and merged on this
             // plane, the merged face built from the group's 3D edges
             planeSurfaceOut = straightExtrusion(surface);
@@ -703,7 +707,10 @@ TopoDS_Face directPlaneFace(
         if (face.Orientation() != TopAbs_FORWARD && face.Orientation() != TopAbs_REVERSED) {
             return {};
         }
-        const Handle(Geom_Plane) own = getGeomPlane(face);
+        // a straight extrusion's plane (site L) is refused: its curves may lie up to its pole
+        // tolerance off the group's plane, which only the vertices are checked against here, and
+        // above directCheckWires nothing else checks; the old path sews and checks the face
+        const Handle(Geom_Plane) own = getGeomPlane(face, false);
         if (own.IsNull()) {
             return {};
         }

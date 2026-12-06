@@ -12,13 +12,15 @@ The models: a 10 x 10 square in z = 0 whose bottom side (y = 0) is drawn as two 
 B-splines meeting in line at (5, 0), extruded 2 along +Z. Expected, geometrically: the bottom wall
 is one plane face of area 10 x 2, the solid has 6 faces, all planes, is valid, and keeps its
 volume 200 and area 280. The same for a spline in line with a line segment, a Bezier curve, the prism placed off the origin, extruded off the normal (a parallelepiped wall),
-mirrored across z = 0 (two walls in line on top of each other) and as a pocket in a block.
+mirrored across z = 0 (two walls in line on top of each other), as a pocket in a block, a spline of
+two spans with unevenly spaced poles, and a blind hole through the merged wall.
 
 Not straight, and left as they are (their walls keep their extrusion surface, the solid its
 volume): a spline whose inner poles are off the line by 1e-3, and by 1e-6 (past the 1e-7 of
 FaceTypedPlane's grouping), and a rational straight spline (its pcurves on a merged plane would
 be approximations, and the volume came out 6e-5 off)."""
 
+import math
 import unittest
 
 import FreeCAD as App
@@ -168,6 +170,73 @@ class RefineStraightExtrusionTest(unittest.TestCase):
         raw = block.cut(prism(square(twoSplines()), V(0, 0, -1)))
         refined = self.merged(raw, 11, S * 1)
         self.assertTrue(relativelyEqual(refined.Volume, 20 * 20 * 5 - S * S))
+
+    def testMultiSpan(self):
+        # Onshape's splines have several spans and unevenly spaced poles: a cubic with an inner
+        # knot at 0.3 and poles at x = 0, 0.4, 2.1, 3, 5. The merged wall is the 10 x 2 rectangle:
+        # its triangulation (exact for a plane bounded by straight edges) has area 20 to 1e-9. The
+        # area and volume readouts are OCCT's integration, already 2.5e-6 off on the unrefined
+        # solid with this curve (and on a face bounded by it, on any surface: OCCT debt, not the
+        # merge's), 3.9e-6 after it; they are held to 1e-5
+        curve = Part.BSplineCurve()
+        poles = [V(x, 0, 0) for x in (0.0, 0.4, 2.1, 3.0, S / 2)]
+        curve.buildFromPolesMultsKnots(poles, [4, 1, 4], [0.0, 0.3, 1.0], False, 3)
+        bottom = [curve.toShape(), straightCubic(V(S / 2, 0, 0), V(S, 0, 0)).toShape()]
+        raw = prism(square(bottom))
+        refined = raw.removeSplitter()
+        self.assertTrue(refined.isValid())
+        self.assertEqual(len(extrusionFaces(refined)), 0)
+        self.assertEqual(len(planeFaces(refined)), 6)
+        wall = [f for f in refined.Faces if abs(f.CenterOfMass.y) < 1e-4]
+        self.assertEqual(len(wall), 1)
+        points, triangles = wall[0].tessellate(0.01)
+        meshed = sum(
+            (points[j] - points[i]).cross(points[k] - points[i]).Length / 2
+            for i, j, k in triangles
+        )
+        self.assertTrue(relativelyEqual(meshed, S * H, 1e-9))
+        self.assertTrue(relativelyEqual(refined.Volume, S * S * H, 1e-5))
+        self.assertTrue(relativelyEqual(refined.Area, 2 * S * S + 4 * S * H, 1e-5))
+
+    def testHole(self):
+        # a blind hole of radius 0.5, 1 deep, through the bottom wall across the joint: the wall is
+        # one plane face with the hole's circle as its second wire (a merge with holes, which the
+        # direct plane path leaves to the sewn path for these walls); 6 + 2 faces
+        middle = V(S / 2, 0, 0)
+        bottoms = {
+            "splines": twoSplines(),
+            "spline and line": [
+                Part.LineSegment(V(0, 0, 0), middle).toShape(),
+                straightCubic(middle, V(S, 0, 0)).toShape(),
+            ],
+        }
+        for name, bottom in bottoms.items():
+            with self.subTest(bottom=name):
+                hole = Part.makeCylinder(0.5, 2, V(S / 2, -1, 1), V(0, 1, 0))
+                raw = prism(square(bottom)).cut(hole)
+                refined = raw.removeSplitter()
+                self.assertTrue(refined.isValid())
+                self.assertEqual(len(extrusionFaces(refined)), 0)
+                self.assertEqual(len(refined.Faces), 8)
+                wall = [
+                    f
+                    for f in refined.Faces
+                    if isinstance(f.Surface, Part.Plane) and abs(f.CenterOfMass.y) < 1e-7
+                ]
+                self.assertEqual(len(wall), 1)
+                self.assertEqual(len(wall[0].Wires), 2)
+                self.assertTrue(relativelyEqual(wall[0].Area, S * H - math.pi * 0.25, 1e-9))
+                volume = S * S * H - math.pi * 0.25
+                self.assertTrue(relativelyEqual(refined.Volume, volume, 1e-9))
+
+    def testNearlyStraight(self):
+        # inner poles 5e-8 off the line, inside the 1e-7 straightness: merged or not, the shape is
+        # valid and keeps its volume
+        raw = prism(square(twoSplines(5e-8)))
+        refined = raw.removeSplitter()
+        self.assertTrue(refined.isValid())
+        self.assertIn(len(refined.Faces), (6, 7))
+        self.assertTrue(relativelyEqual(refined.Volume, raw.Volume))
 
     def testNotStraight(self):
         # inner poles off the line: a curved wall, never a plane; the two walls stay
