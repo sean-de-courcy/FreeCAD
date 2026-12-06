@@ -1452,6 +1452,185 @@ class TestCompatBuiltDeltas(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+class TestCompatBuiltProps(unittest.TestCase):
+    """A refusal's list properties in its `built` entry (ops#1367, train B1's PR 677): a Pipe that
+    fork-2.0.0 refused leaves its SpineEnds list empty, and the build that makes it fills it. The
+    one `built` entry holds such a list (a list property the refusal left empty), and nothing else
+    may; a valid object's list change still needs its own entry. Hand-made records."""
+
+    ENDS = [[0.0, 0.0, 0.0], [13.5, -13.5, 10.0]]
+
+    def records(self):
+        old = {"objects": {
+            "Spine": {"type": "Part::Feature", "id": 1, "invalid": False, "touched": False,
+                      "props": {"Labels": ["App::PropertyStringList", []]},
+                      "shape": {"type": "Wire", "counts": [0, 0, 3, 4], "length": 40.0}},
+            "Pipe": {"type": "PartDesign::AdditivePipe", "id": 2, "invalid": True, "touched": False,
+                     "props": {"Spine": ["App::PropertyLink", "Spine"],
+                               "Sections": ["App::PropertyLinkSubList", []],
+                               "SpineEnds": ["App::PropertyVectorList", []],
+                               "SpineEndsOf": ["App::PropertyStringList", []],
+                               "StudioScope": ["App::PropertyStringList", []]},
+                     "shape": None, "names": None}}}
+        new = json.loads(json.dumps(old))
+        p = new["objects"]["Pipe"]
+        p.update(invalid=False, names=["Face c=(1.0000,2.0000,3.0000) m=4.0000 : Face1"],
+                 shape={"type": "Solid", "counts": [1, 5, 9, 6], "volume": 1234.5})
+        p["props"]["SpineEnds"][1] = json.loads(json.dumps(self.ENDS))
+        p["props"]["SpineEndsOf"][1] = ["Spine", "*", "Edge1"]
+        return old, new
+
+    def lines(self, old, new, deltas=None):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas, allDeltas=True)[0]
+
+    def testARefusalThatBuildsWithFilledListsPasses(self):
+        old, new = self.records()
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(list(entries), ["Pipe.built"])
+        props = entries["Pipe.built"]["built"]["props"]
+        # only the result lists that the refusal left empty and the result fills
+        self.assertEqual(sorted(props), ["SpineEnds", "SpineEndsOf"])
+        self.assertEqual(props["SpineEnds"], ["App::PropertyVectorList", self.ENDS])
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testWithoutThemTheListsAreRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        del entries["Pipe.built"]["built"]["props"]
+        text = "\n".join(self.lines(old, new, entries))
+        self.assertIn("Pipe.SpineEnds", text)
+        self.assertIn("Pipe.SpineEndsOf", text)
+
+    def testTheListsArePinned(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        moved = json.loads(json.dumps(new))
+        moved["objects"]["Pipe"]["props"]["SpineEnds"][1][1][0] = 13.6
+        self.assertTrue(any("Pipe.SpineEnds" in l for l in self.lines(old, moved, entries)))
+        longer = json.loads(json.dumps(new))
+        longer["objects"]["Pipe"]["props"]["SpineEndsOf"][1].append("Edge2")
+        self.assertTrue(any("Pipe.SpineEndsOf" in l for l in self.lines(old, longer, entries)))
+        # a list the entry doesn't hold, filled by the build, is red too
+        more = json.loads(json.dumps(new))
+        more["objects"]["Pipe"]["props"]["Sections"][1] = [["Spine", ["Edge1"]]]
+        self.assertTrue(any("Pipe.Sections" in l for l in self.lines(old, more, entries)))
+
+    def testAnInputListTheRefusalLeftEmptyStaysRed(self):
+        # an empty list that isn't a result list (BUILT_LIST_PROPS) is an input: filled with the
+        # solid, it isn't written into the entry and stays red (skeptic, s2314)
+        old, new = self.records()
+        new["objects"]["Pipe"]["props"]["StudioScope"][1] = ["Spine"]
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("StudioScope", entries["Pipe.built"]["built"]["props"])
+        self.assertTrue(any("Pipe.StudioScope" in l for l in others), others)
+        # nor may a hand-written entry hold it
+        entries["Pipe.built"]["built"]["props"]["StudioScope"] = ["App::PropertyStringList", ["Spine"]]
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any(l.startswith("Pipe.built: its StudioScope is no result list") for l in lines), lines)
+        # and another type's lists of the same name aren't a result's
+        other = json.loads(json.dumps(old))
+        other["objects"]["Pipe"]["type"] = "PartDesign::AdditiveLoft"
+        built, _ = CompatRecord.deltaEntries(other, dict(new, objects=dict(
+            new["objects"], Pipe=dict(new["objects"]["Pipe"], type="PartDesign::AdditiveLoft"))), "recompute")
+        self.assertNotIn("props", built["Pipe.built"]["built"])
+
+    def testAValidObjectsListChangeNeedsItsOwnEntry(self):
+        old, new = self.records()
+        new["objects"]["Spine"]["props"]["Labels"][1] = ["a", "b"]
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(list(entries), ["Pipe.built"])
+        self.assertNotIn("Labels", entries["Pipe.built"]["built"]["props"])
+        self.assertTrue(any("Spine.Labels" in l for l in others), others)
+        # and no built entry may carry it: a valid object takes no built entry
+        entries["Spine.built"] = {"built": dict(entries["Pipe.built"]["built"],
+                                                props={"Labels": new["objects"]["Spine"]["props"]["Labels"]})}
+        text = "\n".join(self.lines(old, new, entries))
+        self.assertIn("Spine.built: the saved record is no refusal", text)
+        self.assertIn("Spine.Labels", text)
+
+    def testOnlyListsTheRefusalLeftEmptyJoin(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        cases = {
+            "no result list": {"Spine": ["App::PropertyLink", "Other"]},
+            "another type": {"SpineEnds": ["App::PropertyStringList", ["x"]]},
+            "an empty new list": {"SpineEnds": ["App::PropertyVectorList", []]},
+            "no list": {"SpineEnds": ["App::PropertyVectorList", 3]},
+            "no saved property": {"Extra": ["App::PropertyStringList", ["x"]]},
+        }
+        # a result list the saved record holds filled is no refusal's emptied list
+        filled = json.loads(json.dumps(old))
+        filled["objects"]["Pipe"]["props"]["SpineEnds"][1] = [[1.0, 1.0, 1.0]]
+        lines = self.lines(filled, new, entries)
+        self.assertTrue(any(l.startswith("Pipe.built: its SpineEnds isn't a list property the refusal left empty")
+                            for l in lines), lines)
+        for case, props in cases.items():
+            bad = json.loads(json.dumps(entries))
+            bad["Pipe.built"]["built"]["props"] = props
+            lines = self.lines(old, new, bad)
+            self.assertTrue(any(l.startswith("Pipe.built: its ") for l in lines), (case, lines))
+            _, problems = CompatRecord.recordWithBuilt(old, bad)
+            self.assertEqual(len(problems), 1, (case, problems))
+        bad = json.loads(json.dumps(entries))
+        bad["Pipe.built"]["built"]["refs"] = {}
+        self.assertTrue(any("which no built entry may" in l for l in self.lines(old, new, bad)))
+
+    def testNoOtherEntryMayCoverThem(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Pipe.SpineEnds[1][0]"] = {"old": 13.5, "new": 13.5, "rel": 1e-9}
+        lines = self.lines(old, new, entries)
+        self.assertEqual(
+            lines, ["Pipe.SpineEnds[1][0]: the property is part of Pipe.built; no other entry may cover it"]
+        )
+
+    def testMakeDeltaWritesThem(self):
+        from PartDesignTests.Compat import make_delta
+
+        import sys
+
+        if sys.platform not in ("win32", "darwin"):
+            self.skipTest("no half of a generation is saved on this platform")
+        ownGen = "gen9-macos" if sys.platform == "darwin" else "gen9"
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_built_props_")
+        try:
+            def write(passName, rec, kind):
+                path = os.path.join(folder, f"{ownGen}-Model-ordered.{passName}.Doc.{kind}.json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+
+            for passName in ("recompute", "roundtrip"):
+                write(passName, old, "expected")
+                write(passName, new, "actual")
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found[ownGen]["Model"]["Doc"]
+            self.assertEqual(list(held), ["Pipe.built"])
+            entry = make_delta.entryOf(held["Pipe.built"])
+            self.assertEqual(entry["built"]["props"]["SpineEndsOf"], ["App::PropertyStringList", ["Spine", "*", "Edge1"]])
+            # the written entry holds at the gate
+            self.assertEqual(self.lines(old, new, {"Pipe.built": entry}), [])
+            # two passes that filled a list differently stop it
+            other = json.loads(json.dumps(new))
+            other["objects"]["Pipe"]["props"]["SpineEnds"][1][1][2] = 11.0
+            write("roundtrip", other, "actual")
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Pipe.built differs" in p and "SpineEnds" in p for p in problems), problems)
+            # a pass whose entry holds lists the other's doesn't stops it, whichever comes first
+            bare = json.loads(json.dumps(new))
+            bare["objects"]["Pipe"]["props"]["SpineEnds"][1] = []
+            bare["objects"]["Pipe"]["props"]["SpineEndsOf"][1] = []
+            for first, second in ((new, bare), (bare, new)):
+                write("recompute", first, "actual")
+                write("roundtrip", second, "actual")
+                _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+                self.assertTrue(any("holds the lists" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class TestCompatReopenBoxGap(unittest.TestCase):
     """make_generation's reopen check (ops#785): a reopened shape that differs from the saved one
     in its optimal box alone, within OPTIMAL_BOX_GAP (OCCT's 1e-7 face-tolerance gap), is the same

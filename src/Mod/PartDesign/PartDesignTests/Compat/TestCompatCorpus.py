@@ -1193,6 +1193,14 @@ class TestCompatCorpus(unittest.TestCase):
                             CompatRecord._onRefusalResult(where, refused),
                             f"{gen}/{model}.delta.json: {key} changes a refusal's result",
                         )
+                        # nor a result list a built entry holds (ops#1367, s2314)
+                        for other, e in entries.items():
+                            if other.split(" @")[0].endswith(".built") and isinstance(e.get("built"), dict):
+                                name = other.split(" @")[0][: -len(".built")]
+                                self.assertFalse(
+                                    CompatRecord._coveredBy(where, name, e["built"].get("props") or {}),
+                                    f"{gen}/{model}.delta.json: {key} is part of {other}",
+                                )
 
     def testPlatformLocalOpenAtCrossPlatformTolerance(self):
         """The open of a platform-local model's other-platform half, and pass 5's record of it as

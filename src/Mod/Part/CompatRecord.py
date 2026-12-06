@@ -1095,8 +1095,62 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
 # A delta entry "<Object>.built": {"built": {field: value}} holds the object's result fields as the
 # changing build records them; it applies only to a recorded refusal (Invalid, no shape), so the one
 # change it can record is R3's failure -> solid. Everything else of the object is compared with the
-# saved record as usual.
+# saved record as usual, with one exception (ops#1367, train B1's PR 677): a list property the
+# refusal left empty and the result fills (a Pipe's SpineEnds) is part of the result, so the entry
+# holds it too, under "props" ({prop: [type, value]}); no other entry may cover it. Only the lists
+# named here, by object type, are a result's: any other property is an input, and a change to it
+# needs its own entry (skeptic, s2314).
 BUILT_FIELDS = ("invalid", "touched", "shape", "names")
+BUILT_LIST_PROPS = {
+    "PartDesign::AdditivePipe": ("SpineEnds", "SpineEndsOf"),
+    "PartDesign::SubtractivePipe": ("SpineEnds", "SpineEndsOf"),
+}
+
+
+def _isEmptyList(value):
+    return isinstance(value, list) and not value
+
+
+def builtProps(expected, actual):
+    """{prop: [type, value]}: the result lists (`BUILT_LIST_PROPS`) of a refusal's saved record
+    (`expected`) that hold an empty list there and a non-empty list of the same type in `actual`."""
+    eprops, aprops = expected.get("props", {}), actual.get("props", {})
+    allowed = BUILT_LIST_PROPS.get(expected.get("type"), ())
+    out = {}
+    for prop in sorted(set(eprops) & set(aprops) & set(allowed)):
+        e, a = eprops[prop], aprops[prop]
+        if e[0] == a[0] and _isEmptyList(e[1]) and isinstance(a[1], list) and a[1]:
+            out[prop] = a
+    return out
+
+
+def _builtPropsProblem(entry, props):
+    """Why a `built` entry's "props" can't apply to a refusal's saved record `entry`, or None."""
+    if not isinstance(props, dict):
+        return "its props are no {property: [type, value]}"
+    eprops = entry.get("props", {})
+    allowed = BUILT_LIST_PROPS.get(entry.get("type"), ())
+    for prop in sorted(props):
+        new = props[prop]
+        if prop not in allowed:
+            return f"its {prop} is no result list of a {entry.get('type')} (BUILT_LIST_PROPS)"
+        if not (isinstance(new, list) and len(new) == 2 and isinstance(new[1], list) and new[1]):
+            return f"its {prop} is no [type, non-empty list]"
+        if prop not in eprops:
+            return f"its {prop} isn't a saved property"
+        if eprops[prop][0] != new[0] or not _isEmptyList(eprops[prop][1]):
+            return (f"its {prop} isn't a list property the refusal left empty; "
+                    "only those are part of a refusal's result")
+    return None
+
+
+def _coveredBy(where, name, props):
+    """Whether a record path `where` lies in one of object `name`'s properties `props`."""
+    for prop in props:
+        base = f"{name}.{prop}"
+        if where == base or where.startswith(base + "[") or where.startswith(base + " "):
+            return True
+    return False
 
 
 def isRefusal(entry):
@@ -1126,9 +1180,14 @@ def isSolidResult(entry):
     )
 
 
-def builtEntry(actual):
-    """The `built` delta entry of an object's actual record."""
-    return {"built": {k: actual[k] for k in BUILT_FIELDS if k in actual}}
+def builtEntry(actual, expected=None):
+    """The `built` delta entry of an object's actual record; with the saved record `expected` (a
+    refusal), also the list properties the refusal left empty and the result fills (`builtProps`)."""
+    built = {k: actual[k] for k in BUILT_FIELDS if k in actual}
+    props = builtProps(expected, actual) if expected is not None else {}
+    if props:
+        built["props"] = props
+    return {"built": built}
 
 
 def builtObjects(deltas):
@@ -1141,7 +1200,10 @@ def applyBuilt(entry, built):
     entry = dict(entry)
     for field in BUILT_FIELDS:
         entry.pop(field, None)
-    entry.update(built["built"])
+    entry.update({k: v for k, v in built["built"].items() if k in BUILT_FIELDS})
+    props = built["built"].get("props")
+    if props:
+        entry["props"] = dict(entry.get("props", {}), **props)
     return entry
 
 
@@ -1160,6 +1222,12 @@ def _withBuilt(c, name, entry):
     if problem:
         c.lines.append(f"{where}: {problem}")
         return entry
+    props = built["built"].get("props") or {}
+    for other in sorted(c.deltas):
+        if other != where and _coveredBy(other, name, props):
+            # the built entry is the only one on a refusal's result (review gen9a-r1 T1)
+            c.used.add(other)
+            c.lines.append(f"{other}: the property is part of {where}; no other entry may cover it")
     return applyBuilt(entry, built)
 
 
@@ -1169,6 +1237,11 @@ def builtProblem(entry, built):
         return "the saved record is no refusal (Invalid, with no shape); only a refusal may become a result"
     if not isSolidResult(built["built"]):
         return "the entry's result is no solid; a refusal may become only a solid (R3)"
+    unknown = sorted(set(built["built"]) - set(BUILT_FIELDS) - {"props"})
+    if unknown:
+        return f"the entry holds {', '.join(unknown)}, which no built entry may"
+    if "props" in built["built"]:
+        return _builtPropsProblem(entry, built["built"]["props"])
     return None
 
 
@@ -1236,7 +1309,7 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     for name in sorted(set(eobjs) & set(aobjs)):
         # only a solid: a refusal that became anything else stays a difference (in `others`)
         if isRefusal(eobjs[name]) and isSolidResult(aobjs[name]):
-            entries[f"{name}.built"] = builtEntry(aobjs[name])
+            entries[f"{name}.built"] = builtEntry(aobjs[name], eobjs[name])
     builtDiffed, _ = recordWithBuilt(expected, entries)
     # a refusal's result changes only through `built` (review gen9a-r1 T1): no float or exact entry
     # on its result fields, so a refusal that became anything but a solid stays in `others`

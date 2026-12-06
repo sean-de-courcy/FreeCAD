@@ -124,6 +124,10 @@ def builtDisagreement(known, entry, where, fileName):
     """The lines for two passes' `built` entries of one object that don't give the same result."""
     if "built" not in known or "built" not in entry:
         return [f"{fileName}: {where} is a built entry in one pass and not in {known['pass']}"]
+    keys = [sorted(e["built"].get("props") or {}) for e in (known, entry)]
+    if keys[0] != keys[1]:
+        # `compare` walks the expected side's props only
+        return [f"{fileName}: {where} holds the lists {keys[1]}, {known['pass']}'s {keys[0]}"]
     one = {"objects": {"o": known["built"]}}
     two = {"objects": {"o": entry["built"]}}
     names = "names" in known["built"] and "names" in entry["built"]
