@@ -12725,3 +12725,132 @@ TEST(CodeSiblings, recordRoundTrip)
     EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "c0").isValid());
     EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "x1").isValid());
 }
+
+// ops#1334 fix (3): references saved by an older build whose elements are unchanged in place, under
+// names a later build renumbered (a twin group's `<k>of<n>` counter) or rehashed (a source's hash).
+// Names modelled on PR 682's PocketRefinedTee Cut (mac1334r). They pin today's outcomes (the
+// design's cases A1-A3, A5, B1; work in progress): fix 3a turns the first and the fourth into binds.
+namespace
+{
+
+// A rim vertex of the pocket's tool prism: `_;<a>,<b>;337;XTR;<index>;V;<count>;UPP;_`
+std::string prismVertex(const char* count, const char* index = "0")
+{
+    return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                {sketchEdge(1), sketchEdge(2)},
+                                                "337",
+                                                "XTR",
+                                                index,
+                                                'V',
+                                                count,
+                                                {"UPP"},
+                                                std::vector<std::string> {});
+}
+
+ElementFingerprint pointAt(double x, double y, double z)
+{
+    return fingerprint('V', "Point", {}, Base::Vector3d(x, y, z));
+}
+
+// The Tee's refined Cut, now: three survivors of a prism vertex group of 7, and a block vertex.
+SolveInput renumberedRim(SolveInput::Entry entry, bool coincidentTwin = false)
+{
+    SolveInput input;
+    input.diagonal = 400;
+    input.pool["Vertex"] = {
+        element("Vertex10", {prismVertex("3of7")}),
+        element("Vertex11", {prismVertex("0of7")}),
+        element("Vertex19", {prismVertex("6of7")}),
+        element("Vertex20", {lowFace({sketchEdge(5)})}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex10", pointAt(-60, 90, 0)},
+        {"Vertex11", pointAt(0, 30, -60)},
+        {"Vertex19", pointAt(0, 30, 60)},
+        {"Vertex20", pointAt(-180, -120, 120)},
+    };
+    if (coincidentTwin) {
+        input.pool["Vertex"].push_back(element("Vertex26", {prismVertex("5of7")}));
+        now["Vertex26"] = pointAt(-60, 90, 0);
+    }
+    input.entries = {std::move(entry)};
+    measure(input, now, nullptr);
+    return input;
+}
+
+SolveInput::Entry savedRimVertex(const char* count, Base::Vector3d at, int twins = 5)
+{
+    auto entry = missing(prismVertex(count), "Vertex");
+    entry.fingerprint = fingerprint('V', "Point", {}, at);
+    entry.fingerprint.twinCount = twins;
+    return entry;
+}
+
+}  // namespace
+
+TEST(RefCompat, renumberedTwinAtThePlaceIsATradeToday)
+{
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0))))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex11 Vertex19 ] ambiguous: Vertex10 is the old element's twin (5 twins saved, 3 now)");
+}
+
+TEST(RefCompat, renumberedTwinNothingAtThePlace)
+{
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(10, 10, 10))))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex11 Vertex19 ] ambiguous");
+}
+
+TEST(RefCompat, renumberedTwinTwoAtThePlace)
+{
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0)), true))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex26 Vertex11 Vertex19 ] ambiguous: 2 elements at the saved place");
+}
+
+TEST(RefCompat, exactTwinMovedOtherRankAtThePlaceToday)
+{
+    // An exact twin moved off its place while a twin of another rank sits there, its group 4 -> 3
+    SolveInput input;
+    input.diagonal = 100;
+    input.pool["Vertex"] = {
+        element("Vertex1", {prismVertex("1")}),
+        element("Vertex2", {prismVertex("2")}),
+        element("Vertex3", {prismVertex("3")}),
+    };
+    auto entry = exact("Vertex1", "Vertex");
+    entry.exactName = prismVertex("1");
+    entry.fingerprint = pointAt(10, 0, 0);
+    entry.fingerprint.twinCount = 4;
+    input.entries = {entry};
+    measure(input,
+            {{"Vertex1", pointAt(20, 0, 0)}, {"Vertex2", pointAt(10, 0, 0)}, {"Vertex3", pointAt(30, 0, 0)}},
+            nullptr);
+    EXPECT_EQ(describe(Data::solveOwner(input)[0]), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, rehashedLineWithCoincidentEdgeOfAnotherLineage)
+{
+    // A line whose name lost a source hash; another lineage's edge lies on it
+    auto cutEdge = [](int source) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(source)},
+                                                    "337", "CUT", "0", 'E', "1", {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    const std::string shell = Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {}, {sketchEdge(7)}, "337", "XTR", "0", 'E', "0of2", {"UPP"},
+        std::vector<std::string> {});
+    SolveInput input;
+    input.diagonal = 400;
+    input.pool["Edge"] = {
+        element("Edge12", {cutEdge(4)}),
+        element("Edge50", {shell}),
+        element("Edge3", {lowFace({sketchEdge(9)})}),
+    };
+    auto entry = missing(cutEdge(3), "Edge");
+    entry.fingerprint = lineX(-60, 60, 30, 0);
+    input.entries = {entry};
+    measure(input,
+            {{"Edge12", lineX(-60, 60, 30, 0)}, {"Edge50", lineX(-60, 60, 30, 0)}, {"Edge3", lineX(0, 50, -9, 9)}},
+            nullptr);
+    EXPECT_EQ(describe(Data::solveOwner(input)[0]), "resolved Edge12 1 [] overlap 0.33, sources overlap");
+}
