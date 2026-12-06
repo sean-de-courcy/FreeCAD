@@ -466,6 +466,23 @@ void noteChangeSinceOpen(const DocumentObject* obj, const Property* prop)
     editsSinceOpen[doc].insert(obj);
 }
 
+std::vector<std::string> editsSinceOpenNames(const Document* doc)
+{
+    std::vector<std::string> names;
+    auto it = editsSinceOpen.find(doc);
+    if (it == editsSinceOpen.end()) {
+        return names;
+    }
+    // An object deleted since stays in the record (its pointer is never dereferenced elsewhere):
+    // only the document's live objects are named
+    for (auto live : doc->getObjects()) {
+        if (it->second.count(live) != 0 && live->getNameInDocument()) {
+            names.emplace_back(live->getNameInDocument());
+        }
+    }
+    return names;
+}
+
 bool editedSinceOpen(const DocumentObject* feature)
 {
     if (!feature || !feature->getDocument()) {

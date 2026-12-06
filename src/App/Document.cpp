@@ -661,6 +661,36 @@ int App::forkReleaseOf(const Document* doc)
     return it == documentForkReleases.end() ? ForkRelease : it->second.release;
 }
 
+namespace
+{
+// The objects touched at each document's restore for a reason other than a naming migration
+// (ForkRelease.h, noteRestoreTouch()), by name, with the first reason seen
+std::map<const Document*, std::map<std::string, std::string>> restoreTouches;
+}  // namespace
+
+void App::noteRestoreTouch(const DocumentObject* obj, const char* reason)
+{
+    if (!obj || !obj->getDocument() || !obj->getNameInDocument()) {
+        return;
+    }
+    restoreTouches[obj->getDocument()].emplace(obj->getNameInDocument(), reason ? reason : "");
+}
+
+std::vector<std::pair<std::string, std::string>> App::restoreTouchesOf(const Document* doc)
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    auto it = restoreTouches.find(doc);
+    if (it != restoreTouches.end()) {
+        out.assign(it->second.begin(), it->second.end());
+    }
+    return out;
+}
+
+void App::forgetRestoreTouches(const Document* doc)
+{
+    restoreTouches.erase(doc);
+}
+
 void App::noteNewerFormat(const Document* doc, const std::string& marker)
 {
     auto& newer = documentForkReleases[doc].newer;
@@ -2491,6 +2521,7 @@ Document::Document(const char* documentName)
 Document::~Document()
 {
     App::forgetEditsSinceOpen(this);
+    App::forgetRestoreTouches(this);
     formerUids.erase(this);
     fileStamps.erase(this);
     copyUids.erase(this);
@@ -3314,6 +3345,7 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                         d->touchedObjs.insert(obj);
                         // Saved touched: an edit the file brings (ops#475)
                         App::noteEditSinceOpen(obj);
+                        App::noteRestoreTouch(obj, "saved touched");
                     }
                 }
                 if (reader.hasAttribute("Invalid")) {
@@ -4338,6 +4370,7 @@ void Document::restore(const char* filename,
 
     GetApplication().signalStartRestoreDocument(*this);
     App::forgetEditsSinceOpen(this);
+    App::forgetRestoreTouches(this);
     setStatus(Document::Restoring, true);
 
     d->partialLoadObjects.clear();
@@ -4499,6 +4532,7 @@ bool Document::afterRestore(const std::vector<DocumentObject*>& objArray, bool c
             obj->onDocumentRestored();
             if (touched) {
                 d->touchedObjs.insert(obj);
+                App::noteRestoreTouch(obj, "an expression run at the restore changed a value");
             }
         }
         catch (const Base::Exception& e) {
@@ -4534,6 +4568,7 @@ bool Document::afterRestore(const std::vector<DocumentObject*>& objArray, bool c
                 std::string errMsg;
                 if (link && ((res = link->checkRestore(&errMsg)) != 0)) {
                     d->touchedObjs.insert(obj);
+                    App::noteRestoreTouch(obj, "a link's target changed or is missing");
                     if (res == 1 || checkPartial) {
                         FC_WARN(obj->getFullName() << '.' << prop->getName() << ": " << errMsg);
                         setStatus(Document::LinkStampChanged, true);

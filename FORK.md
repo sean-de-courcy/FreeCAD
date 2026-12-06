@@ -625,7 +625,8 @@ names it.
 | `fix/i1082-t2-volume` | fix | ops#1082 | - | `integration` `bec6f90267` | `9fb4ae5032` (fork PR 656), 2026-12-05 | when the sliver merge (ops#1082) leaves no open pcurve wires, so its merged faces integrate exactly |
 | `fix/i1348-feature-panel-eye` | fix | ops#1348 | - | `integration` `bec6f90267` | `70f44793c6` (fork PR 663), 2026-12-05 | never (the fork's feature panel) |
 | `fix/i1345-stored-index-candidate` | fix | ops#1345 | - | `integration` `bec6f90267` | `2448efc84b` (fork PR 665), 2026-12-05 | when the solver's break lists carry the hint of shape (a) |
-| `fix/i1232-chamfer-cone-point` | fix | ops#1232 | - | `integration` `bec6f90267` | (fork PR 666) | when a class C chamfer's cone changes its semi-angle after its hole is redrawn (listed in the break, never picked) |
+| `fix/i1232-chamfer-cone-point` | fix | ops#1232 | - | `integration` `bec6f90267` | `56efa9f929` (fork PR 666), 2026-12-05 | when a class C chamfer's cone changes its semi-angle after its hole is redrawn (listed in the break, never picked) |
+| `infra/323-upgrade-check` | infra | ops#323, ops#417 | - | integration (after fork PR 659) | (fork PR 661) | when `openDocuments`' end, `Document::restore`'s touch sites, or `CompatRecord`'s record change |
 
 ## Fork-only commits in carried topics
 

@@ -479,6 +479,21 @@ def getNewerFormat(doc: Document, /) -> str:
     """
     ...
 
+def getRestoreTouches(doc: Document, /) -> dict[str, str]:
+    """The objects of `doc` touched at its last restore for a reason other than a naming
+    migration (ops#323 PR E1): {object name: reason}. Saved touched, an expression run at the
+    restore that changed a value, a link whose target changed or is missing, a shape that failed
+    to restore. The difference check at the open (`CompatCheck`) leaves them out.
+    """
+    ...
+
+def getEditsSinceOpen(doc: Document, /) -> list[str]:
+    """The names of `doc`'s objects edited since it was opened, recomputed or not (ops#475's
+    record): saved touched, and properties changed after the restore other than by a recompute
+    or the reference solver.
+    """
+    ...
+
 def checkVariableName(
     name: str, holder: DocumentObject | str | None = None, /
 ) -> str:

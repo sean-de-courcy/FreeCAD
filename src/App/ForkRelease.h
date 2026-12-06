@@ -3,6 +3,8 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "FCGlobal.h"
 
@@ -10,6 +12,7 @@ namespace App
 {
 
 class Document;
+class DocumentObject;
 
 /** The fork release a file was saved by, and files of a newer release (ops#323).
  *
@@ -61,5 +64,17 @@ AppExport bool takeNewerFormatNotice(const Document* doc);
 /// build's: `.F<n>` above forkNamingRevision(), or `.N<n>` above the names form this build writes.
 /// Such a shape takes no naming migration: its names are resolved as they are.
 AppExport bool hasNewerForkTokens(const std::string& elementMapVersion);
+/** Objects touched while their document was restored for a reason other than a naming migration
+ * (ops#323 PR E1, notes/upgrade-check-e1.md 7.1 in the ops repo): saved touched, an expression run
+ * at the restore that changed a value, a link whose restore check failed (a link stamp, a missing
+ * target), a shape that failed to restore. The difference check at the open leaves them, and what
+ * depends on them, out of its comparison; a migration's own touches are not here. Kept from the
+ * document's restore until its next restore or its deletion. Defined in Document.cpp.
+ */
+AppExport void noteRestoreTouch(const DocumentObject* obj, const char* reason);
+/// The objects noteRestoreTouch() recorded for \a doc: {object name, reason}
+AppExport std::vector<std::pair<std::string, std::string>> restoreTouchesOf(const Document* doc);
+/// Forgets \a doc's restore touches (its restore starts, or it is deleted)
+AppExport void forgetRestoreTouches(const Document* doc);
 
 }  // namespace App
