@@ -4933,8 +4933,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 const int k = place.front();
                 const auto& there = pool.elements[k];
                 const ElementFingerprint& thereNow = fingerprintOf(there);
+                // The group is counted over every alias of the hit, as the record counts it
+                // (App::elementTwinCentroid) and as twinPick() and twinsNow do
                 const auto& hitNames = pool.elements[hitPosition].names;
-                auto twinOfHit = [&](const std::vector<std::string>& names) {
+                auto inGroup = [&](const std::vector<std::string>& names) {
                     return std::any_of(names.begin(), names.end(), [&](const auto& m) {
                         return std::any_of(hitNames.begin(), hitNames.end(), [&](const auto& n) {
                             return isTwinName(m, n);
@@ -4943,11 +4945,18 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 };
                 int group = 1;
                 for (std::size_t g = 0; g < pool.elements.size(); ++g) {
-                    if (static_cast<int>(g) != hitPosition && twinOfHit(pool.elements[g].names)) {
+                    if (static_cast<int>(g) != hitPosition && inGroup(pool.elements[g].names)) {
                         ++group;
                     }
                 }
-                if (here(thereNow) && twinOfHit(there.names) && group != saved.twinCount
+                // But the element at the place must be a twin of the name the reference holds:
+                // the batch's quiet test judges the pick against that name alone (skeptic F1)
+                auto twinOfHeld = [&](const std::vector<std::string>& names) {
+                    return std::any_of(names.begin(), names.end(), [&](const auto& m) {
+                        return isTwinName(m, hitName);
+                    });
+                };
+                if (here(thereNow) && twinOfHeld(there.names) && group != saved.twinCount
                     && !thereNow.sides.empty()
                     && sidesAgree(saved.sides, thereNow.sides, input.tolerances.angle)) {
                     auto& outcome = outcomes[i];
@@ -7028,6 +7037,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             state.geometryEvidence = "tier 3, at the same place: coincident twins renamed together, " + pool.elements[pick].index
                 + " kept the old rank";
             state.renumbered = pick;
+            state.twinRenumbered = false;
             state.rankedTwins.clear();
             std::string twins;
             for (int k : place) {
@@ -7278,12 +7288,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const auto& index = pool.elements[position].index;
             if (verdict == TwinPick::Pure) {
                 state.renumbered = position;
+                state.twinRenumbered = false;  // only a Renumbered pick lifts the sibling break
                 state.renumberedClause = "; twin renumbered: " + index + " at its place among "
                     + std::to_string(twinsNow);
                 return false;
             }
             if (verdict == TwinPick::SameRank) {
                 state.renumbered = position;
+                state.twinRenumbered = false;
                 state.renumberedClause = "; twin kept its rank among " + std::to_string(twinsNow);
                 return false;
             }

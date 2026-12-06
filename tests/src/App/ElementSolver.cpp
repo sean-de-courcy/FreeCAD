@@ -13239,19 +13239,59 @@ TEST(RefCompat, renumberedTwinsAreNeverQuiet)
     rim.entries[0].fingerprint.sides = rimSides();
     const auto a1 = Data::solveOwner(rim)[0];
     ASSERT_EQ(a1.status, SolveStatus::Resolved) << describe(a1);
-    EXPECT_FALSE(Data::mayBeQuietAtPlace({prismVertex("3of7")}, prismVertex("1of5"), true));
+    // tier >= 2: the batch writes a record (and so a lasting warning) only for those
+    EXPECT_GE(a1.tier, 2) << describe(a1);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({a1.name}, rim.entries[0].oldName, true)) << describe(a1);
     EXPECT_NE(a1.evidence.find("renumbered"), std::string::npos) << describe(a1);
-    const auto a5 = Data::solveOwner(renumberedExact(4))[0];
+    const auto exactInput = renumberedExact(4);
+    const auto a5 = Data::solveOwner(exactInput)[0];
     ASSERT_EQ(a5.status, SolveStatus::Resolved) << describe(a5);
-    EXPECT_FALSE(Data::mayBeQuietAtPlace({prismVertex("2")}, prismVertex("1"), true));
+    EXPECT_GE(a5.tier, 2) << describe(a5);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({a5.name}, exactInput.entries[0].exactName, true)) << describe(a5);
     EXPECT_NE(a5.evidence.find("twin renumbered"), std::string::npos) << describe(a5);
     // 3b: the coincident twin listed with the role `place`, which App::reboundInPlace() never makes
     // quiet, and the warned clause
     const auto b1 = Data::solveOwner(coincidentPair())[0];
     ASSERT_EQ(b1.status, SolveStatus::Resolved) << describe(b1);
+    EXPECT_GE(b1.tier, 2) << describe(b1);
     EXPECT_NE(b1.evidence.find("coincident twins renamed together"), std::string::npos) << describe(b1);
     EXPECT_NE(std::find(b1.candidateRoles.begin(), b1.candidateRoles.end(), "place"), b1.candidateRoles.end())
         << describe(b1);
+}
+
+TEST(RefCompat, exactTwinMovedTwinOnlyThroughAnAliasBreaks)
+{
+    // Skeptic F1 (ops#1334 amendment): the element at the old place is a twin of the hit's other
+    // alias only, not of the name the reference holds. The batch's quiet test reads that name
+    // alone, so 3a's Exact path must judge twins by it too: no renumbered bind.
+    auto alias = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(7), sketchEdge(8)},
+                                                    "338", "CUT", "0", 'V', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = renumberedExact(4);
+    input.pool["Vertex"][0].names = {prismVertex("1"), alias("1")};
+    input.pool["Vertex"][1].names = {alias("2")};
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, exactTwinMovedGroupKeptThroughAnAliasIsATrade)
+{
+    // Review of the F1 fix: the group is counted over every alias of the hit, as the record counts
+    // it. Saved 3, now 3 (Vertex3 a twin through the hit's alias only): a trade, it breaks.
+    auto alias = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(7), sketchEdge(8)},
+                                                    "338", "CUT", "0", 'V', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = renumberedExact(3);
+    input.pool["Vertex"][0].names = {prismVertex("1"), alias("1")};
+    input.pool["Vertex"][2].names = {alias("3")};
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
 }
 
 TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
