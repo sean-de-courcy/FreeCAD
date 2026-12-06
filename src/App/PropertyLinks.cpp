@@ -1188,6 +1188,12 @@ static std::string elementFingerprint(App::DocumentObject* feature,
         fingerprint.twinCount = count;
     }
     twinTimer.reset();
+    // An element with code siblings, another wall the same maker made from the same sources
+    // (ops#1334): the solver's gate for dropping them from tier 1 when the element goes
+    {
+        App::SolverSiteTimer codeTimer(App::SolverSite::FpCodeSiblings);
+        fingerprint.codeSiblings = elementCodeSiblings(geo, elementName.oldName.c_str());
+    }
     // A far piece of a Pad up to a face or a shape: the up-to faces under its point, for the
     // solver to tell whether the cap or edge made whole again lies on the same ones (ops#522)
     std::vector<Data::ElementFingerprint::UpToFace> upToFaces;

@@ -475,11 +475,15 @@ std::string ElementFingerprint::toString() const
            });
     // Version 8 for a record with its target's frame or sources (ops#557): version 7's fields,
     // the frame and the sources
-    const bool withFrame = frame.has_value() || !sources.empty();
+    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1;
+    // Version 9 for a record of an element with code siblings (ops#1334): version 8's fields, then
+    // the count
+    const bool withCodes = codeSiblings >= 1;
     // Version 7 for any element with sides or marks (ops#526 D2), a vertex included
     const bool withSides = !sides.empty() || !marks.empty() || marksPartial || withFrame;
     std::string text = std::to_string(
-        withFrame        ? VersionWithFrame
+        withCodes        ? VersionWithCodeSiblings
+            : withFrame  ? VersionWithFrame
             : withSides  ? VersionWithSides
             : withUpTo   ? VersionWithUpTo
             : withExtent ? VersionWithBox
@@ -630,6 +634,11 @@ std::string ElementFingerprint::toString() const
                 text += emptyField;
             }
         }
+        if (withCodes) {
+            // Version 9: the count of code siblings (ops#1334)
+            text += fieldDelimiter;
+            text += 'c' + std::to_string(codeSiblings);
+        }
         return text;
     }
     if (location) {
@@ -661,10 +670,14 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
     // Version 5 with or without the inside point (round 6); version 6 with both fields (ops#522)
     const bool withUpTo = fields.size() == fieldCount + 6
         && fields[0] == std::to_string(VersionWithUpTo) && (fields[1] == "F" || fields[1] == "E");
-    // Version 8: version 7's fields and the frame (ops#557)
-    const bool withFrame = fields.size() == fieldCount + 10
-        && fields[0] == std::to_string(VersionWithFrame)
+    // Version 9: version 8's fields and the count of code siblings (ops#1334)
+    const bool withCodes = fields.size() == fieldCount + 11
+        && fields[0] == std::to_string(VersionWithCodeSiblings)
         && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V");
+    // Version 8: version 7's fields and the frame (ops#557)
+    const bool withFrame = withCodes
+        || (fields.size() == fieldCount + 10 && fields[0] == std::to_string(VersionWithFrame)
+            && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V"));
     // Version 7: version 6's fields, any of them `_`, the sides and the marks (ops#526 D2); a
     // vertex too
     const bool withSides = withFrame
@@ -806,6 +819,24 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             if (!parseSources(fields[16], result.sources)) {
                 return {};
             }
+        }
+        // Version 9: `c<count>`, 1 or more (ops#1334)
+        if (withCodes) {
+            const std::string_view field = fields[17];
+            int count = 0;
+            if (field.size() < 2 || field.size() > 6 || field[0] != 'c'
+                || !std::all_of(field.begin() + 1, field.end(), [](char c) {
+                       return c >= '0' && c <= '9';
+                   })) {
+                return {};
+            }
+            for (char c : field.substr(1)) {
+                count = count * 10 + (c - '0');
+            }
+            if (count < 1) {
+                return {};
+            }
+            result.codeSiblings = count;
         }
     }
     result.type = fields[1][0];

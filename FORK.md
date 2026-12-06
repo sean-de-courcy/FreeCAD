@@ -630,7 +630,8 @@ names it.
 | `infra/323-e2-gui` | infra | ops#323 | - | `infra/323-upgrade-check` (fork PR 661) | `19f03c0d54` (fork PR 667), 2026-12-05 | when `Document::save`/`restore`, `Gui::Document::save`/`saveAll`, or `CompatCheck`'s reports change |
 | `infra/train-c909-1-ledgers` | infra | ops#1217 | - | `cand/train-c909-1` `9b1c23e9d9` (train c909-1) | `de1d7929a0` (fork PR 670), 2026-12-06 | never (train c909-1's corpus ledgers) |
 | `infra/1346-lint-harfbuzz` | infra | ops#1346 | - | `integration` `19f03c0d54` | `693170af8d` (fork PR 678), 2026-12-06 | when the Lint job's apt package list or SetupFreeType's dependencies change |
-| `fix/i1349-save-time` | fix | ops#1349 | - | `integration` `bec6f90267` | (fork PR 668) | binary shape entries by default; the recovery timer skips unmodified documents |
+| `fix/i1349-save-time` | fix | ops#1349 | - | `integration` `bec6f90267` | `b5f60831b6` (fork PR 668), 2026-12-06 | binary shape entries by default; the recovery timer skips unmodified documents |
+| `fix/i1334-tier1-same-source` | fix | ops#1334 | - | `integration` `19f03c0d54` | (fork PR 681) | when tier 1's evidence check tells an identity code from the old element's itself |
 
 ## Fork-only commits in carried topics
 
