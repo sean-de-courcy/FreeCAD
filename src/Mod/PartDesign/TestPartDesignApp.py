@@ -233,6 +233,7 @@ from PartDesignTests.TestSplitParts import TestSplitParts  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSurfaceUpToSplit import TestSurfaceUpToSplit  # FreeCAD-CH, ops#919
 from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-CH, ops#640
 from PartDesignTests.TestUpToNextRule import TestUpToNextRule  # FreeCAD-CH, ops#1167
+from PartDesignTests.TestMergedSupportSplit import TestMergedSupportSplit  # FreeCAD-CH, ops#1334
 from PartDesignTests.TestUpToStrayFaces import TestUpToStrayFaces  # FreeCAD-CH, ops#1266
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
 from PartDesignTests.TestProfileJoin import TestProfileJoin, TestProfileJoinRevolved  # FreeCAD-CH, ops#1149, ops#1152
