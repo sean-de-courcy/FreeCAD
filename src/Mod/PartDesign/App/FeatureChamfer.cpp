@@ -34,7 +34,7 @@
 #include <ShapeFix_Shape.hxx>
 #include <Standard_Version.hxx>
 
-
+#include <App/Document.h>
 #include <Base/Console.h>
 #include <Base/Exception.h>
 #include <Base/Reader.h>
@@ -82,6 +82,7 @@ PartDesignExport bool studioDressUpTake(const DressUp* step,
                                         const std::vector<Part::TopoShape>& edges,
                                         Part::TopoShape& raw);
 PartDesignExport const DressUp* dressUpTriedFor(const DressUp* step);
+PartDesignExport void dressUpReappliedNote(const std::string& note);
 // FeatureDressUp.cpp (FreeCAD-CH ops#654 P8a; declared where used)
 PartDesignExport App::DocumentObjectExecReturn* studioDressUpOwnerRun(DressUp* owner);
 PartDesignExport bool studioDressUpStepPassesThrough(DressUp* step);
@@ -321,8 +322,9 @@ App::DocumentObjectExecReturn* Chamfer::build()
                 reach = std::max(reach, setback);
                 setbacksDiffer = setbacksDiffer || setback != size;
             }
-            // One ball rolled round each edge (ops#942): its longest leg is the width at the
-            // narrowest angle, and more with the width elsewhere
+            // A ball rolled round each edge (ops#942; two offsets on a cone or free-form face,
+            // ops#1216): its longest leg about the width at the narrowest angle, and more with the
+            // width elsewhere
             Part::FilletFallback::Request request;
             request.kind = Part::FilletFallback::Kind::Chamfer;
             request.size1 = size;
@@ -366,6 +368,7 @@ App::DocumentObjectExecReturn* Chamfer::build()
             Part::SignalException sig;
 
             Part::FilletFallback::Recorder recorder;
+            Part::FilletFallback::takeCornerBlend();
             // ops#796: a studio step's owner built it already, on this base and these edges,
             // with these parameters, and checked it: the step goes on from the shape before the
             // refine
@@ -476,6 +479,22 @@ App::DocumentObjectExecReturn* Chamfer::build()
             }
             if (reapplying) {
                 auto owner = freecad_cast<Chamfer*>(const_cast<DressUp*>(dressUpTriedFor(this)));
+                // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease, said as
+                // the fillet's notes are
+                const std::string note = Part::FilletFallback::takeCornerBlend();
+                if (!note.empty()) {
+                    if (owner) {
+                        dressUpReappliedNote(note);
+                    }
+                    else if (auto doc = getDocument()) {
+                        const std::string previous = doc->getWarningDescription(this)
+                            ? doc->getWarningDescription(this)
+                            : "";
+                        if (previous.find(note) == std::string::npos) {
+                            doc->setWarning(this, previous.empty() ? note : previous + "\n" + note);
+                        }
+                    }
+                }
                 dressUpReappliedFrom(
                     shape,
                     owner ? owner->refineShapeIfActive(shape) : refineShapeIfActive(shape),
@@ -498,6 +517,16 @@ App::DocumentObjectExecReturn* Chamfer::build()
             // the feature has its result
             recorder.report(Label.getValue());
             this->Shape.setValue(shape);
+            // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
+            if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+                if (auto doc = getDocument()) {
+                    const char* previous = doc->getWarningDescription(this);
+                    doc->setWarning(
+                        this,
+                        previous && *previous ? std::string(previous) + "\n" + note : note
+                    );
+                }
+            }
             return App::DocumentObject::StdReturn;
         }
         // ops#640 F2: Onshape's "Failed to chamfer selections" with the exact construction's
@@ -526,8 +555,12 @@ App::DocumentObjectExecReturn* Chamfer::build()
     // Along an edge of varying angle (ops#942) the same, with the width at the narrowest angle
     // only: with the width elsewhere, the result with w on both faces is far from the one asked
     // for, and the chamfer fails instead (notes/chamfer-varying-angle-942.md 4, point 10)
+    // ops#1216's cone-legs fix: never where the two offsets could not be solved (a rim that built one
+    // ball before; OCCT's width all round would be a larger silent error)
+    const bool legsUnsolved = result != App::DocumentObject::StdReturn
+        && result->Why.find(Part::FilletFallback::legsUnsolvedRefusal) != std::string::npos;
     const bool retry = setbacksDiffer
-        || (varying && width.at == Part::FilletFallback::WidthAt::narrowest);
+        || (varying && width.at == Part::FilletFallback::WidthAt::narrowest && !legsUnsolved);
     if (result != App::DocumentObject::StdReturn && retry) {
         FC_LOG(
             getFullName() << ": the chain's setbacks or the rolling ball failed (" << result->Why

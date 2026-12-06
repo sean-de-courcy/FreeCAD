@@ -5,7 +5,9 @@ model that changed, each float the gate found changed with the record's old valu
 build's new one.
 
     1. Run the gate on the PR's build with FREECAD_COMPAT_REPORT=<report>: every pass that
-       differs dumps `<label>.<pass>.<stem>.expected.json` and `.actual.json` there.
+       differs dumps `<label>.<pass>.<stem>.expected.json` and `.actual.json` there. Run the
+       whole TestCompatCorpus (both children): the rehearsal dumps as `rehearsal-<label>...`, and
+       a generation it rehearses needs its own entries, "<where> @rehearsal-<pass>" (ops#1216).
     2. python make_delta.py <report> <corpus> --issue ops#n --label compat-change
            --approved "<who, when>" --why "<the change>" [--rel 1e-9]
        (<corpus> is the folder holding gen<k>/; CompatRecord.py must be importable: run it with
@@ -13,9 +15,11 @@ build's new one.
     3. Rerun the gate: it must pass. Review every entry: a delta is a result change the user sees.
 
 A count, a flag (an object's `invalid`, a reference's `broken`) or a field present on one side
-only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). Any other change
-that isn't a float (a name, a type, a string or list changed into another) can't be a delta: it
-is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
+only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). An object's
+names lines that kept their name at another centre or measure are written as one names entry,
+each old line paired with its new one by the name (CompatRecord.namesEntry; ops#1216, c909). Any
+other change that isn't a float (a name that appears, goes or changes, a type, a string or list
+changed into another) can't be a delta: it is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
 pass's (against the saved record) is kept. One exception: a float whose open pass (the saved shape read) and built
 passes (recompute, roundtrip) give two new values from one old is written twice, "<where> @open" and `where` for the
 built passes (ops#1223 E2: a readout change seen on open, a fillet that fails on recompute). Windows and macOS halves: each half's delta takes its
@@ -32,7 +36,7 @@ import sys
 import CompatRecord
 
 REPORT = re.compile(
-    r"(?P<gen>gen\d+(?:-macos)?)-(?P<model>.+)-(?P<order>ordered|alone)"
+    r"(?P<rehearsal>rehearsal-)?(?P<gen>gen\d+(?:-macos)?)-(?P<model>.+)-(?P<order>ordered|alone)"
     r"\.(?P<pass>open|recompute|roundtrip)\.(?P<stem>[^.]+)\.expected\.json"
 )
 PREFERRED = {"recompute": 0, "roundtrip": 1, "open": 2}
@@ -50,12 +54,25 @@ def collect(report, rel):
             os.path.join(report, fileName.replace(".expected.json", ".actual.json"))
         )
         stage = "recompute" if m["pass"] != "open" else "open"
+        if m["rehearsal"]:
+            stage = "rehearsal"
+        elif hasNames(expected) and not hasNames(actual):
+            # a gate pass that compared no names: a generation of an older naming revision, which
+            # the gate compares in its older form (guess records the migration adds left out;
+            # ops#1216, gen6's broken datums gain tier3 guesses at the round trip)
+            from PartDesignTests.Compat.TestCompatCorpus import olderForm
+
+            expected, actual = olderForm(expected, actual, atOpen=m["pass"] == "open")
         # The open pass's touched flags aren't compared by the gate for an older generation, whose
         # open migrates it; a real difference there still shows when the gate is rerun (step 3)
         entries, others = CompatRecord.deltaEntries(
             expected, actual, stage, rel, touched=m["pass"] != "open"
         )
         problems += [f"{fileName}: {line}" for line in others]
+        if m["rehearsal"]:
+            # the rehearsal's own entries (ops#1216): "<where> @rehearsal-<pass>", held in that
+            # pass of the rehearsal alone (CompatRecord.deltasFor)
+            entries = {f"{where} @rehearsal-{m['pass']}": e for where, e in entries.items()}
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
         held = stems.setdefault(m["stem"], {})
         for where, entry in entries.items():
@@ -65,16 +82,17 @@ def collect(report, rel):
             if known is None:
                 held[where] = entry
                 continue
-            if not (entry.get("exact") or known.get("exact")):
+            if not (whole(entry) or whole(known)):
                 split = splitOpen(held, where, known, entry, rel, fileName)
                 if split is not None:
                     problems += split
                     continue
             entry["seen"] |= known["seen"]
             known["seen"] |= entry["seen"]
-            if entry.get("exact") or known.get("exact"):
-                # an exact entry (ops#1223 E2): every pass must see the same change, exactly
-                for key in ("exact", "old", "new"):
+            if whole(entry) or whole(known):
+                # an exact entry (ops#1223 E2) or a names entry (ops#1216): every pass must see
+                # the same change, exactly
+                for key in ("exact", "old", "new", "lines"):
                     a = known.get(key, CompatRecord.ABSENT)
                     b = entry.get(key, CompatRecord.ABSENT)
                     if not CompatRecord.sameValue(a, b):
@@ -86,6 +104,15 @@ def collect(report, rel):
             if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                 held[where] = entry
     return found, problems
+
+
+def hasNames(rec):
+    return any("names" in obj for obj in rec.get("objects", {}).values())
+
+
+def whole(entry):
+    """Whether an entry holds its change exactly (an exact or a names entry), not as a float."""
+    return entry.get("exact") is True or "lines" in entry
 
 
 def disagreement(known, entry, where, rel, fileName):
@@ -129,11 +156,12 @@ def splitOpen(held, where, known, entry, rel, fileName):
     return []
 
 
-def entryOf(e):
+def entryOf(e, where=""):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
-    holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("exact", "old", "new", "rel", "abs") if k in e}
-    if "open" not in e["seen"]:
+    holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`); a key
+    with its pass ("<where> @<pass>") holds there alone already."""
+    out = {k: e[k] for k in ("exact", "old", "new", "lines", "rel", "abs") if k in e}
+    if "open" not in e["seen"] and not CompatRecord.PASS_KEY.fullmatch(where):
         out["passes"] = sorted(e["seen"])
     return out
 
@@ -156,7 +184,7 @@ def main(argv):
     for gen, models in sorted(found.items()):
         for model, stems in sorted(models.items()):
             changes = {
-                stem: {where: entryOf(e) for where, e in sorted(held.items())}
+                stem: {where: entryOf(e, where) for where, e in sorted(held.items())}
                 for stem, held in sorted(stems.items())
                 if held
             }

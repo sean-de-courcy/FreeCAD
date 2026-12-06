@@ -246,6 +246,9 @@ class _Step:
     def compare(self, passName, docs, expected, stage, names, touched=True):
         t0 = time.perf_counter()
         lines, drifts = [], []
+        # the rehearsal holds its own delta entries (CompatRecord.deltasFor) and dumps its
+        # records apart from the gate's, which run beside it into the same report (ops#1216)
+        rehearsal = stage == "rehearsal"
         for stem, doc in docs.items():
             actual = CompatRecord.record(doc, names=names)
             compared = (expected[stem], actual)
@@ -258,12 +261,14 @@ class _Step:
                 tolerance=self.crossPlatform if passName != "open" else None,
                 names=names,
                 touched=touched,
-                deltas=CompatRecord.deltasFor(self.intended.get(stem), passName),
+                deltas=CompatRecord.deltasFor(self.intended.get(stem), passName, rehearsal),
             )
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
             if found:
                 name = f"{self.label.replace('/', '-')}.{passName}.{stem}"
+                if rehearsal:
+                    name = "rehearsal-" + name
                 base = os.path.join(self.report, name)
                 CompatRecord.dump(expected[stem], base + ".expected.json")
                 CompatRecord.dump(actual, base + ".actual.json")
@@ -735,17 +740,18 @@ def tearDownModule():
         shutil.rmtree(_work, ignore_errors=True)
 
 
-def recordedBroken(label):
+def recordedBroken(label, rehearsal=False):
     """How many references the generation's delta files record as going broken in the segment
     `label` ("gen5/Model/ordered/recompute"): exact entries `<ref>.broken` with new true that hold
-    in the segment's pass (ops#1223 E2, coordinator c882: an intended change under R3)."""
+    in the segment's pass (ops#1223 E2, coordinator c882: an intended change under R3); with
+    `rehearsal`, in the rehearsal's pass (keys "@rehearsal-<pass>": ops#1216, c909)."""
     gen, model, _, passName = label.split("/")[:4]
     folder = generations().get(gen)
     if not folder:
         return 0
     count = 0
     for entries in CompatRecord.loadDeltas(folder, model).values():
-        for where, entry in (CompatRecord.deltasFor(entries, passName) or {}).items():
+        for where, entry in (CompatRecord.deltasFor(entries, passName, rehearsal) or {}).items():
             if where.endswith(").broken") and entry.get("exact") is True and entry.get("new") is True:
                 count += 1
     return count
@@ -780,6 +786,93 @@ def migrationProblems(console, gens, recorded=None):
     if not migrated:
         problems.append(f"the migration ran on no reference of {sorted(gens)}")
     return problems, (migrated, moved)
+
+
+def _sameEntry(a, b):
+    """Two delta entries for one field hold the same change: exactly for an exact or a names entry,
+    a float's old and new within the entries' tolerance."""
+    if any(e.get("exact") is True or "lines" in e for e in (a, b)):
+        return all(
+            CompatRecord.sameValue(a.get(k, CompatRecord.ABSENT), b.get(k, CompatRecord.ABSENT))
+            for k in ("exact", "old", "new", "lines")
+        )
+    try:
+        rel = max(a.get("rel", CompatRecord.DELTA_TOLERANCE[0]), b.get("rel", CompatRecord.DELTA_TOLERANCE[0]))
+        floor = max(a.get("abs", CompatRecord.DELTA_TOLERANCE[1]), b.get("abs", CompatRecord.DELTA_TOLERANCE[1]))
+        return all(
+            abs(a[k] - b[k]) <= max(floor, rel * max(abs(a[k]), abs(b[k]))) for k in ("old", "new")
+        )
+    except (KeyError, TypeError):
+        return False
+
+
+def rehearsalEntryProblems(entries):
+    """FreeCAD-CH (ops#1216, the skeptic's F1 and F4): a stem's rehearsal entries ("<where>
+    @rehearsal-<pass>") against its gate entries, as lines. The rehearsal shows the gate's change
+    plus what its forced migration breaks, so in each rehearsed pass (open, recompute) every
+    rehearsal entry is the gate's entry for the same field and pass, and every gate entry has its
+    rehearsal one, except:
+    - a reference the rehearsal records as broken (an exact `<ref>.broken`, new true): that
+      reference's own fields, and its owner's `invalid`, on the rehearsal's side; every entry of
+      the owner (the datum that failed keeps its old place) on the gate's side;
+    - a names entry (the rehearsal compares no names).
+    The rehearsal has no round trip: a "@rehearsal-roundtrip" key is a problem. A stem with no
+    rehearsal key isn't checked (its generation isn't rehearsed, or its rehearsal goes red at
+    run time)."""
+    problems = []
+    keys = [CompatRecord.PASS_KEY.fullmatch(k) for k in entries]
+    if not any(m and m["rehearsal"] for m in keys):
+        return problems
+    for m in keys:
+        if m and m["rehearsal"] and m["pass"] == "roundtrip":
+            problems.append(f"{m.string}: the rehearsal has no round trip")
+    for passName in ("open", "recompute"):
+        gate = CompatRecord.deltasFor(entries, passName) or {}
+        rehearsal = CompatRecord.deltasFor(entries, passName, rehearsal=True) or {}
+        refs, owners = [], set()
+        for where, entry in rehearsal.items():
+            if where.endswith(").broken") and entry.get("exact") is True and entry.get("new") is True:
+                refs.append(where[: -len(".broken")] + ".")
+                owners.add(where.split(".", 1)[0])
+        for where, entry in sorted(rehearsal.items()):
+            if any(where.startswith(r) for r in refs) or where in {o + ".invalid" for o in owners}:
+                continue
+            known = gate.get(where)
+            if known is None:
+                problems.append(f"{where} @rehearsal-{passName}: not in the gate's {passName} pass")
+            elif not _sameEntry(known, entry):
+                problems.append(f"{where} @rehearsal-{passName}: differs from the gate's {passName} entry")
+        for where in sorted(gate):
+            if where.endswith(".names") or where.split(".", 1)[0] in owners:
+                continue
+            if where not in rehearsal:
+                problems.append(f"{where}: the gate's {passName} entry has no rehearsal one")
+    return problems
+
+
+def rehearsalProblems(console, recorded=None):
+    """(problems, migrated) of the rehearsal's migration lines: a reference moved back to its
+    element is a problem, and so is a broken one, unless the segment's broken references are
+    exactly as many as `recorded(label)` says its rehearsal delta entries record (ops#1216, c909:
+    a result change that moves a referenced element breaks the reference under a forced
+    migration; the gate's pass, which keeps it by name, still allows none)."""
+    problems, migrated = [], 0
+    for label, lines in sorted(console.items()):
+        brokenLines, brokenInSegment = [], 0
+        for line in lines:
+            found = MIGRATION.search(line)
+            if not found:
+                continue
+            total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
+            migrated += total
+            if moved:
+                problems.append(f"{label}: {moved} of {total} references moved back: {line}")
+            if broken:
+                brokenLines.append(f"{label}: {broken} of {total} references broken: {line}")
+                brokenInSegment += broken
+        if brokenLines and not (recorded and brokenInSegment == recorded(label)):
+            problems += brokenLines
+    return problems, migrated
 
 
 def rewriteDocument(path, edit):
@@ -940,9 +1033,13 @@ class TestCompatCorpus(unittest.TestCase):
                 )
                 # FreeCAD-CH (ops#1223 E2): pass keys well formed (two entries for one field in
                 # one pass raise here, not late in a pass)
-                for entries in changes.values():
+                for stem, entries in changes.items():
                     for passName in ("open", "recompute", "roundtrip"):
                         CompatRecord.deltasFor(entries, passName)
+                        CompatRecord.deltasFor(entries, passName, rehearsal=True)
+                    # ops#1216: the rehearsal's entries are the gate's plus its recorded breaks
+                    problems = rehearsalEntryProblems(entries)
+                    self.assertEqual(problems, [], f"{gen}/{fileName} {stem}:\n" + "\n".join(problems))
             for fileName, digest in info["files"].items():
                 with open(os.path.join(folder, fileName), "rb") as fh:
                     actual = hashlib.sha256(fh.read()).hexdigest()
@@ -1062,8 +1159,9 @@ class TestCompatCorpus(unittest.TestCase):
         self.saySkipped(self.child("rehearsal"))
 
     def testRehearsalRecompute(self):
-        """Rehearsal, pass 2: the forced naming migration moves nothing back and breaks nothing,
-        and every reference and shape stays the same. Older generations are not rehearsed (the
+        """Rehearsal, pass 2: the forced naming migration moves nothing back and breaks nothing
+        beyond the references its delta entries record as broken (`rehearsalProblems`), and every
+        reference and shape stays the same. Older generations are not rehearsed (the
         gate pass migrates them for real), so a corpus of only those migrates nothing here."""
         self.checkPass("rehearsal", "recompute")
         result = self.child("rehearsal")
@@ -1071,16 +1169,20 @@ class TestCompatCorpus(unittest.TestCase):
         self.assertIn(
             "FREECAD_TEST_NAMING_REVISION_OFFSET=1", result["fullLog"], "the test aid wasn't on"
         )
-        migrated = 0
-        for label, lines in result["console"].items():
-            for line in lines:
-                found = MIGRATION.search(line)
-                if not found:
+        problems, migrated = rehearsalProblems(
+            result["console"], lambda label: recordedBroken(label, rehearsal=True)
+        )
+        self.assertEqual(problems, [], "\n".join(problems))
+        # a generation the rehearsal skips holds no rehearsal entry: none would be compared (after
+        # a naming revision bump its breaks are the gate's, `recordedBroken`; the skeptic's F4)
+        for gen in sorted(result.get("skipped", {})):
+            folder = generations().get(gen)
+            for fileName in sorted(os.listdir(folder)) if folder else []:
+                if not fileName.endswith(".delta.json"):
                     continue
-                total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
-                migrated += total
-                with self.subTest(step=label):
-                    self.assertEqual((moved, broken), (0, 0), f"{label}: {line}")
+                for stem, entries in CompatRecord.loadDeltas(folder, fileName[: -len(".delta.json")]).items():
+                    dead = [k for k in entries if (CompatRecord.PASS_KEY.fullmatch(k) or {"rehearsal": None})["rehearsal"]]
+                    self.assertEqual(dead, [], f"{gen}/{fileName} {stem}: rehearsal entries in a generation not rehearsed")
         if set(result.get("skipped", {})) == set(generations()):
             print("COMPAT-REHEARSAL every generation is older than this build: nothing rehearsed")
         else:
@@ -1125,6 +1227,64 @@ class TestCompatCorpus(unittest.TestCase):
         two = {"gen1/C/ordered/recompute": [line.format(total=4, moved=0, broken=2)] * 2}
         self.assertEqual(len(migrationProblems(two, ["gen1"], lambda label: 2)[0]), 2)
         self.assertEqual(migrationProblems(two, ["gen1"], lambda label: 4)[0], [])
+
+    def testRehearsalProblems(self):
+        """The rehearsal's migration lines: a reference moved back is a problem; a broken one is,
+        unless the segment's rehearsal delta entries record exactly that many (ops#1216)."""
+        line = (
+            "Document 'A': {total} element references re-derived from their geometry after a "
+            "naming change: {moved} moved back to their element, {broken} broken (their "
+            "features name them)"
+        )
+        console = {
+            "gen7/A/ordered/recompute": [line.format(total=11, moved=0, broken=3)],
+            "gen7/B/ordered/recompute": [line.format(total=4, moved=0, broken=0)],
+        }
+        self.assertEqual(len(rehearsalProblems(console)[0]), 1)
+        self.assertEqual(rehearsalProblems(console, lambda label: 3), ([], 15))
+        self.assertEqual(len(rehearsalProblems(console, lambda label: 2)[0]), 1)
+        moved = {"gen7/A/ordered/recompute": [line.format(total=11, moved=1, broken=3)]}
+        self.assertEqual(len(rehearsalProblems(moved, lambda label: 3)[0]), 1)
+
+    def testRehearsalEntryProblems(self):
+        """A stem's rehearsal entries are its gate entries plus the references the rehearsal
+        records as broken, their fields and their owner (ops#1216, the skeptic's F1, F4)."""
+        ref = "P.Support[0] (Face4 -> ?Face4)"
+        volume = {"old": 10.0, "new": 9.5, "rel": 1e-9}
+        gate = {
+            "C.shape.volume": dict(volume, passes=["recompute", "roundtrip"]),
+            "C.names": {"lines": [["Face c=(0.0000,0.0000,0.0000) m=1.0000 : n",
+                                   "Face c=(0.0000,0.0000,0.1000) m=1.0000 : n"]],
+                        "passes": ["recompute", "roundtrip"]},
+            "P.Placement.base[2]": {"old": 1.0, "new": 1.1, "rel": 1e-13, "abs": 1e-12,
+                                    "passes": ["recompute", "roundtrip"]},
+        }
+        rehearsal = {
+            "C.shape.volume @rehearsal-recompute": dict(volume),
+            ref + ".broken @rehearsal-recompute": {"exact": True, "new": True},
+            ref + ".area @rehearsal-recompute": {"exact": True, "old": 26.3},
+            "P.invalid @rehearsal-recompute": {"exact": True, "old": False, "new": True},
+        }
+        self.assertEqual(rehearsalEntryProblems(gate), [])
+        self.assertEqual(rehearsalEntryProblems(dict(gate, **rehearsal)), [])
+        # a downstream change the rehearsal alone shows, or one value off the gate's, is red
+        other = dict(rehearsal)
+        other["D.shape.volume @rehearsal-recompute"] = dict(volume)
+        self.assertEqual(len(rehearsalEntryProblems(dict(gate, **other))), 1)
+        other = dict(rehearsal)
+        other["C.shape.volume @rehearsal-recompute"] = dict(volume, new=9.6)
+        self.assertEqual(len(rehearsalEntryProblems(dict(gate, **other))), 1)
+        # a gate change the rehearsal doesn't show is red; its broken datum's own isn't
+        other = dict(rehearsal)
+        del other["C.shape.volume @rehearsal-recompute"]
+        self.assertEqual(len(rehearsalEntryProblems(dict(gate, **other))), 1)
+        # an invalid flag of an object with no recorded broken reference is red
+        other = dict(rehearsal)
+        other["Q.invalid @rehearsal-recompute"] = {"exact": True, "old": False, "new": True}
+        self.assertEqual(len(rehearsalEntryProblems(dict(gate, **other))), 1)
+        other = dict(rehearsal)
+        other["C.shape.area @rehearsal-roundtrip"] = dict(volume)
+        self.assertTrue(any("no round trip" in p for p in rehearsalEntryProblems(dict(gate, **other))))
 
     def testOlderForm(self):
         """For an older generation a stored guess record must still be there for the same

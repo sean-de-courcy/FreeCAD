@@ -1,0 +1,1235 @@
+{
+ "approved": "Sean, typed in the coordinator's chat 12-05 ~22:1xZ: \"Yes, allow the change everywhere.\" (c909, R3)",
+ "changes": {
+  "ChamferVaryingAngle": {
+   "Body001.names": {
+    "lines": [
+     [
+      "Edge c=(-7.4229,11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;18;E;0;_;_",
+      "Edge c=(-7.4298,11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;18;E;0;_;_"
+     ],
+     [
+      "Edge c=(7.4229,-11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;20;E;0;_;_",
+      "Edge c=(7.4298,-11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;20;E;0;_;_"
+     ],
+     [
+      "Edge c=(7.4229,11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;22;E;0;_;_",
+      "Edge c=(7.4298,11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;22;E;0;_;_"
+     ],
+     [
+      "Edge c=(-7.4229,-11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;24;E;0;_;_",
+      "Edge c=(-7.4298,-11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;24;E;0;_;_"
+     ],
+     [
+      "Face c=(0.0000,0.0000,9.6353) m=2132.4111 : _;_;{Body001Base};MLN;26;F;0;_;_",
+      "Face c=(0.0000,0.0000,9.6363) m=2135.8916 : _;_;{Body001Base};MLN;26;F;0;_;_"
+     ],
+     [
+      "Face c=(-9.6312,9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;29;F;0;_;_",
+      "Face c=(-9.6365,9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;29;F;0;_;_"
+     ],
+     [
+      "Face c=(9.6312,-9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;30;F;0;_;_",
+      "Face c=(9.6365,-9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;30;F;0;_;_"
+     ],
+     [
+      "Face c=(9.6312,9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;31;F;0;_;_",
+      "Face c=(9.6365,9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;31;F;0;_;_"
+     ],
+     [
+      "Face c=(-9.6312,-9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;32;F;0;_;_",
+      "Face c=(-9.6365,-9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;32;F;0;_;_"
+     ],
+     [
+      "Face c=(-12.4359,12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;14^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(-12.4426,12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;14^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(12.4359,-12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;15^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(12.4426,-12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;15^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(12.4359,12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;16^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(12.4426,12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;16^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(-12.4359,-12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;17^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(-12.4426,-12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;17^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Edge c=(-12.7256,12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.7287,12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.7509,15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.7830,15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.7256,-12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.7287,-12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.7509,-15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.7830,-15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.7256,12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.7287,12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.7509,15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.7830,15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.7256,-12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.7287,-12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.7509,-15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.7830,-15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.1695,12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.1804,12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.8961,14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.9098,14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.1695,-12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.1804,-12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.8961,-14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.9098,-14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.1695,12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.1804,12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.8961,14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.9098,14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.1695,-12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.1804,-12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.8961,-14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.9098,-14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-9.8235,14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-9.8464,14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(9.8235,-14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(9.8464,-14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(9.8235,14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(9.8464,14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(-9.8235,-14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-9.8464,-14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ]
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body001.shape.area": {
+    "abs": 1e-05,
+    "new": 5004.503959975408,
+    "old": 5003.3096219243425,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "Body001.shape.area @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 5004.503959975408,
+    "old": 5003.3096219243425,
+    "rel": 1e-08
+   },
+   "Body001.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 9.328059522943816,
+    "old": 9.327933057236937,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "Body001.shape.centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.328059522943816,
+    "old": 9.327933057236937,
+    "rel": 1e-08
+   },
+   "Body001.shape.volume": {
+    "abs": 1e-05,
+    "new": 20004.770799117243,
+    "old": 20002.742605369727,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "Body001.shape.volume @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 20004.770799117243,
+    "old": 20002.742605369727,
+    "rel": 1e-08
+   },
+   "HoleChamfer.names": {
+    "lines": [
+     [
+      "Edge c=(-7.4229,11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;18;E;0;_;_",
+      "Edge c=(-7.4298,11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;18;E;0;_;_"
+     ],
+     [
+      "Edge c=(7.4229,-11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;20;E;0;_;_",
+      "Edge c=(7.4298,-11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;20;E;0;_;_"
+     ],
+     [
+      "Edge c=(7.4229,11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;22;E;0;_;_",
+      "Edge c=(7.4298,11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;22;E;0;_;_"
+     ],
+     [
+      "Edge c=(-7.4229,-11.6656,10.0000) m=6.9952 : _;_;{Body001Base};MLN;24;E;0;_;_",
+      "Edge c=(-7.4298,-11.6724,10.0000) m=7.0146 : _;_;{Body001Base};MLN;24;E;0;_;_"
+     ],
+     [
+      "Face c=(0.0000,0.0000,9.6353) m=2132.4111 : _;_;{Body001Base};MLN;26;F;0;_;_",
+      "Face c=(0.0000,0.0000,9.6363) m=2135.8916 : _;_;{Body001Base};MLN;26;F;0;_;_"
+     ],
+     [
+      "Face c=(-9.6312,9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;29;F;0;_;_",
+      "Face c=(-9.6365,9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;29;F;0;_;_"
+     ],
+     [
+      "Face c=(9.6312,-9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;30;F;0;_;_",
+      "Face c=(9.6365,-9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;30;F;0;_;_"
+     ],
+     [
+      "Face c=(9.6312,9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;31;F;0;_;_",
+      "Face c=(9.6365,9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;31;F;0;_;_"
+     ],
+     [
+      "Face c=(-9.6312,-9.6312,9.8594) m=135.8385 : _;_;{Body001Base};MLN;32;F;0;_;_",
+      "Face c=(-9.6365,-9.6365,9.8609) m=136.1326 : _;_;{Body001Base};MLN;32;F;0;_;_"
+     ],
+     [
+      "Face c=(-12.4359,12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;14^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(-12.4426,12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;14^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(12.4359,-12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;15^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(12.4426,-12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;15^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(12.4359,12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;16^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(12.4426,12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;16^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Face c=(-12.4359,-12.4359,10.1942) m=26.3152 : _;_^;_^;{Body001Base}^;MLN^;17^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_",
+      "Face c=(-12.4426,-12.4426,10.1927) m=25.4496 : _;_^;_^;{Body001Base}^;MLN^;17^;E^;0^;_^;_;{HoleChamfer};CHF;0;F;0;GEN;_"
+     ],
+     [
+      "Edge c=(-12.7256,12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.7287,12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.7509,15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.7830,15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.7256,-12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.7287,-12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.7509,-15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.7830,-15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.7256,12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.7287,12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.7509,15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.7830,15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.7256,-12.7256,10.1240) m=24.7359 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.7287,-12.7287,10.1222) m=24.5134 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.7509,-15.3817,10.1403) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.7830,-15.3617,10.1382) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;26^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.1695,12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.1804,12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.8961,14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.9098,14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;29^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.1695,-12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.1804,-12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.8961,-14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.9098,-14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;30^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(12.1695,12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(12.1804,12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(9.8961,14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(9.9098,14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;31^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-12.1695,-12.1695,9.9776) m=19.1756 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-12.1804,-12.1804,9.9781) m=19.1684 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Vertex c=(-9.8961,-14.1388,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_",
+      "Vertex c=(-9.9098,-14.1525,10.0000) m=0.0000 : _;_^;_^;{Body001Base}^;MLN^;32^;F^;0^;_^;_,_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;V;0;UPP;_"
+     ],
+     [
+      "Edge c=(-9.8235,14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-9.8464,14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;14^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(9.8235,-14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(9.8464,-14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;15^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(9.8235,14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(9.8464,14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;16^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ],
+     [
+      "Edge c=(-9.8235,-14.7602,10.0701) m=1.2593 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_",
+      "Edge c=(-9.8464,-14.7571,10.0691) m=1.2237 : _;_^;_^^;_^^;{Body001Base}^^;MLN^^;17^^;E^^;0^^;_^^;_^;{HoleChamfer}^;CHF^;0^;F^;0^;GEN^;_;{HoleChamfer};CHF;0;E;0;UPP;_"
+     ]
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "HoleChamfer.shape.area": {
+    "abs": 1e-05,
+    "new": 5004.503959975408,
+    "old": 5003.3096219243425,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.area @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 5004.503959975408,
+    "old": 5003.3096219243425,
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 9.328059522943816,
+    "old": 9.327933057236937,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.328059522943816,
+    "old": 9.327933057236937,
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.volume": {
+    "abs": 1e-05,
+    "new": 20004.770799117243,
+    "old": 20002.742605369727,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.volume @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 20004.770799117243,
+    "old": 20002.742605369727,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).area": {
+    "abs": 1e-05,
+    "new": 25.44959761647837,
+    "old": 26.315177136886653,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).area @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 25.44959761647837,
+    "old": 26.315177136886653,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[0]": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[1]": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[2]": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[0]": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[1]": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[2]": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.Placement.base[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[0]": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[1]": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[2]": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[3]": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[3] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[4]": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[4] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[5]": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.box[5] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[0]": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575586574586,
+    "old": 12.435854417415301,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[1]": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.442575587858732,
+    "old": 12.43585441468569,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint0.shape.centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.192747954204865,
+    "old": 10.194231628632107,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[0]": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[1]": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[2]": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][0]": {
+    "abs": 1e-05,
+    "new": 9.782979807262965,
+    "old": 9.750868161636244,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.782979807262965,
+    "old": 9.750868161636244,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][1]": {
+    "abs": 1e-05,
+    "new": 15.361744677895112,
+    "old": 15.381725377847323,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 15.361744677895112,
+    "old": 15.381725377847323,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][2]": {
+    "abs": 1e-05,
+    "new": 10.138235659405613,
+    "old": 10.140257887197565,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.138235659405613,
+    "old": 10.140257887197565,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).length": {
+    "abs": 1e-05,
+    "new": 24.51344115310137,
+    "old": 24.735911801059586,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).length @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 24.51344115310137,
+    "old": 24.735911801059586,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[0]": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[1]": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[2]": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.Placement.base[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[0]": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[1]": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[2]": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[3]": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[3] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[4]": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[4] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[5]": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.box[5] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[0]": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709257232936,
+    "old": 12.725644754848725,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[1]": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.728709258210198,
+    "old": 12.725644755926918,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint1.shape.centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 10.122214076128131,
+    "old": 10.123973517572017,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[0]": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[1]": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[2]": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][0]": {
+    "abs": 1e-05,
+    "new": 9.909849007289557,
+    "old": 9.89612067793501,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.909849007289557,
+    "old": 9.89612067793501,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][1]": {
+    "abs": 1e-05,
+    "new": 14.152489694408878,
+    "old": 14.13876136505421,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 14.152489694408878,
+    "old": 14.13876136505421,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).length": {
+    "abs": 1e-05,
+    "new": 19.168381246057084,
+    "old": 19.175577489336206,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).length @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 19.168381246057084,
+    "old": 19.175577489336206,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[0]": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[1]": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[2]": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.Placement.base[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[0]": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[1]": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[2]": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[3]": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[3] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[4]": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[4] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[5]": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.box[5] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[0]": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[0] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047423503,
+    "old": 12.16945291725581,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[1]": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[1] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 12.180394047919131,
+    "old": 12.169452917966796,
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamferPoint2.shape.centre[2] @rehearsal-recompute": {
+    "abs": 1e-05,
+    "new": 9.978121104947583,
+    "old": 9.977550391839715,
+    "rel": 1e-08
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1216",
+ "label": "compat-change",
+ "why": "A varying-angle chamfer along a hole's rim in a cone (the cone kind) is two constant offsets solved so that both legs are the width at the reference station, Onshape's construction (RB304): each hole's cut goes 8.584185 to 8.077110 (-5.9 %), the chamfer's elements keep their names at their new places (names entries), and on a naming migration (gen6) the three datum points on the chamfer face and its rails break Float entries hold at the gate's cross-platform tolerance (1e-8, 1e-5 mm): each half's new values are this Windows build's, read on the other platform too, and the chamfer's approximated surfaces recompute 2.4e-9 apart on macOS (ops#1265)."
+}
