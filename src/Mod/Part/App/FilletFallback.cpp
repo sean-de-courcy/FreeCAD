@@ -24198,13 +24198,19 @@ TopoDS_Shape constructCorner2Part(
     Handle(BRepTools_History) fuseHistory;
     TopoDS_Shape shape = c2pBoolean<BRepAlgoAPI_Fuse>(baseShape, fills, "the fuse of the rounds", &fuseHistory);
     stages.emplace_back(fuseHistory, shape);
+    // OCCT's fuse can return an empty shape with no error (h6b r 6.02, 7.02): name it apart from a split
+    const int fusedSolids = countSolids(shape);
+    FC_LOG("Corner2Part: the fuse of the rounds gave " << fusedSolids << " solid(s)");
+    if (fusedSolids == 0) {
+        refuseBoolean("Corner2Part: the fuse of the rounds returned no solid");
+    }
     ShapeUpgrade_UnifySameDomain unify(shape, true, true, false);
     unify.Build();
     shape = unify.Shape();
     stages.emplace_back(unify.History(), shape);
     // Checks of the result (9.4): 4, soundness; the volume against the fills' union
-    if (countSolids(shape) != 1) {
-        refuseBoolean("Corner2Part: the result is not one solid");
+    if (const int solids = countSolids(shape); solids != 1) {
+        refuseBoolean("Corner2Part: the result is " + std::to_string(solids) + " solids, not one");
     }
     if (!BRepCheck_Analyzer(shape).IsValid()) {
         refuseBoolean("Corner2Part: the result is not valid");
