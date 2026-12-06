@@ -8,6 +8,7 @@
 // migration recompute. FreeCADApp's own: not exported.
 
 #include <string>
+#include <vector>
 
 namespace Data
 {
@@ -33,6 +34,10 @@ void noteChangeSinceOpen(const DocumentObject* obj, const Property* prop);
 /// Whether \a feature or anything it depends on was edited since its document was opened, or
 /// depends on another document's object (whose edits no record here shows).
 bool editedSinceOpen(const DocumentObject* feature);
+/// The names of \a doc's live objects edited since it was opened (the record above, which a
+/// recompute doesn't clear): the difference check at an open (ops#323 PR E1) leaves out what
+/// depends on another document's unsaved change.
+std::vector<std::string> editsSinceOpenNames(const Document* doc);
 
 /** The digests of one recompute (perf profile 1, `notes\recompute-cost.md`, ops#640).
  *
@@ -97,6 +102,7 @@ enum class SolverSite
     FpResolve,         // its resolveElement()
     FpGet,             // its getElementFingerprint()
     FpTwin,            // elementTwinCentroid()
+    FpCodeSiblings,    // elementCodeSiblings()
     FpUpTo,            // elementUpToFaces()
     FpClosure,         // the closure and its marks
     FpSources,         // placementSources()

@@ -12,6 +12,8 @@ if(BUILD_GUI)
 endif(BUILD_GUI)
 
 set(Part_Scripts
+    CompatCheck.py
+    CompatCheckGui.py
     CompatRecord.py
     Init.py
     JoinFeatures.py
@@ -107,6 +109,8 @@ set(Part_tests
     parttests/KernelBudgetTest.py
     parttests/ReferenceFingerprintTest.py
     parttests/InternNamesTest.py
+    parttests/CompatCheckTest.py
+    parttests/CompatCheckGuiTest.py
     parttests/ForkReleaseTest.py
     parttests/ForkReleaseGuiTest.py
     parttests/SweepFrenetTest.py

@@ -226,6 +226,7 @@ const char* solverSiteName(int site)
                                   "fpResolve",
                                   "fpGet",
                                   "fpTwin",
+                                  "fpCodeSiblings",
                                   "fpUpTo",
                                   "fpClosure",
                                   "fpSources",
@@ -464,6 +465,23 @@ void noteChangeSinceOpen(const DocumentObject* obj, const Property* prop)
         return;
     }
     editsSinceOpen[doc].insert(obj);
+}
+
+std::vector<std::string> editsSinceOpenNames(const Document* doc)
+{
+    std::vector<std::string> names;
+    auto it = editsSinceOpen.find(doc);
+    if (it == editsSinceOpen.end()) {
+        return names;
+    }
+    // An object deleted since stays in the record (its pointer is never dereferenced elsewhere):
+    // only the document's live objects are named
+    for (auto live : doc->getObjects()) {
+        if (it->second.count(live) != 0 && live->getNameInDocument()) {
+            names.emplace_back(live->getNameInDocument());
+        }
+    }
+    return names;
 }
 
 bool editedSinceOpen(const DocumentObject* feature)
@@ -1738,8 +1756,17 @@ bool solveElementReferences(DocumentObject* feature,
     double frameDiagonal = 0.0;
     Data::GeometryTolerances frameTolerances;
     double frameDistance = Data::SolveInput().continuationDistance;
-    const std::string framedVersion = std::to_string(Data::ElementFingerprint::VersionWithFrame)
-        + "|";
+    // A record with a frame: version 8 or later (9, code siblings, keeps v8's fields: ops#1334
+    // review r1, T1)
+    auto framedRecord = [](const std::string& record) {
+        int version = 0;
+        std::size_t k = 0;
+        for (; k < record.size() && k < 4 && record[k] >= '0' && record[k] <= '9'; ++k) {
+            version = version * 10 + (record[k] - '0');
+        }
+        return k > 0 && k < record.size() && record[k] == '|'
+            && version >= Data::ElementFingerprint::VersionWithFrame;
+    };
     const bool targetIsBody = geo->getTypeId().isDerivedFrom(Base::Type::fromName("PartDesign::Body"));
     bool sourcesRead = false;
     std::vector<Data::ElementFingerprint::Source> sourcesNow;
@@ -1764,7 +1791,7 @@ bool solveElementReferences(DocumentObject* feature,
         // picks are judged by it too): the reference's record, a snap-back probe's original
         const std::string& record = entry.guessed ? entry.guess.origFingerprint
                                                   : entry.oldFingerprint;
-        if (record.rfind(framedVersion, 0) == 0) {
+        if (framedRecord(record)) {
             if (!frameRead) {
                 frameRead = true;
                 const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
@@ -2951,6 +2978,8 @@ bool solveElementReferences(DocumentObject* feature,
             }
             else {
                 item.oldName = plainOld(entry->oldName);
+                // A break lists the stored index after the place (ops#1345)
+                item.storedIndex = entry->oldIndex;
                 // An edge or vertex named after its faces (UPP on its making section, the
                 // first): the merged-neighbour test needs the target's faces (ops#446). One
                 // generated from such an edge or vertex (GEN, the linked name's making section
@@ -3754,6 +3783,52 @@ bool elementTwinCentroid(const GeoFeature* geo, const char* element, Base::Vecto
     centroid = sum / static_cast<double>(number);
     count = number;
     return true;
+}
+
+int elementCodeSiblings(const GeoFeature* geo, const char* element)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || !element || !element[0]) {
+        return 0;
+    }
+    Data::IndexedName indexed(element);
+    if (!indexed) {
+        return 0;
+    }
+    // Only a name with an identity code can have code siblings (Data::NameAncestry::isIdentityCode():
+    // `FCW`); every other reference costs a substring test of its names
+    auto holdsCode = [](const std::string& name) {
+        return name.find(";FCW") != std::string::npos;
+    };
+    std::vector<std::string> names;
+    for (const auto& mapped : data->getElementMappedNames(indexed)) {
+        std::string plain = plainName(mapped.first.toString());
+        if (holdsCode(plain)) {
+            names.push_back(std::move(plain));
+        }
+    }
+    if (names.empty()) {
+        return 0;
+    }
+    // The other elements of its type, plain as the solver's pool has them; the first that holds a
+    // code sibling of one of its names is enough: the gate asks only whether there is one
+    const auto elements = data->countSubElements(indexed.getType());
+    for (unsigned long i = 1; i <= elements; ++i) {
+        if (static_cast<int>(i) == indexed.getIndex()) {
+            continue;
+        }
+        const Data::IndexedName other(indexed.getType(), static_cast<int>(i));
+        for (const auto& mapped : data->getElementMappedNames(other)) {
+            const std::string plain = plainName(mapped.first.toString());
+            if (holdsCode(plain) && std::any_of(names.begin(), names.end(), [&](const auto& own) {
+                    return Data::NameAncestry::isCodeSibling(plain, own);
+                })) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 bool elementUpToFaces(

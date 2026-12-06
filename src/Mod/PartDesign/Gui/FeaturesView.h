@@ -57,8 +57,11 @@ public:
     static constexpr int EyeRole = Qt::UserRole + 2;
     /// A default geometry row (Origin, Top, Front, Right; ops#640 rank 33): true
     static constexpr int DefaultRole = Qt::UserRole + 3;
-    /// Where a row's eye is drawn and clicked: at the row's right end
-    static QRect eyeRect(const QRect& row);
+    /// Where a row's eye is drawn and clicked: at the row's right end, or at the visible
+    /// area's right end where the row is wider (ops#1348)
+    static QRect eyeRect(const QRect& row, const QRect& visible);
+    /// eyeRect in this list's viewport
+    QRect eyeRect(const QRect& row) const;
 
     QListWidgetItem* barItem() const;
     bool isDraggingBar() const

@@ -1104,6 +1104,81 @@ bool NameAncestry::isMadeFromPiecesOf(
     return true;
 }
 
+bool NameAncestry::isIdentityCode(std::string_view opCode)
+{
+    return opCode.size() > 3 && opCode.substr(0, 3) == "FCW" && opCode[3] >= '0'
+        && opCode[3] <= '9';
+}
+
+namespace
+{
+bool codeSiblingAt(
+    std::string_view name,
+    std::string_view oldName,
+    std::pair<std::string, std::string>* codes,
+    int depth
+)
+{
+    if (depth > 16 || name.empty() || oldName.empty() || name == oldName) {
+        return false;
+    }
+    const auto sections = NameAncestry::splitSections(name);
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    if (sections.empty() || oldSections.empty() || sections.front() == oldSections.front()) {
+        return false;
+    }
+    // Copies, not references: the decode cache keeps its entries, but the recursion decodes more
+    const DecodedMappedSection made = decodeSection(sections.front());
+    const DecodedMappedSection old = decodeSection(oldSections.front());
+    if (made.iterationTag != old.iterationTag || made.elementType != old.elementType
+        || made.iterationTag.empty() || made.iterationTag == Data::EMPTY_VALUE) {
+        return false;
+    }
+    auto sorted = [](std::vector<std::string> names) {
+        std::ranges::sort(names);
+        return names;
+    };
+    if (made.opCode != old.opCode) {
+        if (!NameAncestry::isIdentityCode(made.opCode) || !NameAncestry::isIdentityCode(old.opCode)
+            || !made.hasMapperFlag(MAPPER_FLAG_GENERATED)
+            || !old.hasMapperFlag(MAPPER_FLAG_GENERATED) || made.linkedNames.empty()
+            || sorted(made.linkedNames) != sorted(old.linkedNames)
+            || made.referenceIDs != old.referenceIDs) {
+            return false;
+        }
+        if (codes) {
+            *codes = {made.opCode, old.opCode};
+        }
+        return true;
+    }
+    if (sortedFlags(made) != sortedFlags(old) || made.connectedElements != old.connectedElements
+        || made.referenceIDs != old.referenceIDs
+        || made.linkedNames.size() != old.linkedNames.size()) {
+        return false;
+    }
+    // The linked names as multisets: exactly one of each unmatched by the other's
+    std::vector<std::string> mine = sorted(made.linkedNames);
+    std::vector<std::string> theirs = sorted(old.linkedNames);
+    std::vector<std::string> onlyMine;
+    std::vector<std::string> onlyTheirs;
+    std::ranges::set_difference(mine, theirs, std::back_inserter(onlyMine));
+    std::ranges::set_difference(theirs, mine, std::back_inserter(onlyTheirs));
+    if (onlyMine.size() != 1 || onlyTheirs.size() != 1) {
+        return false;
+    }
+    return codeSiblingAt(onlyMine.front(), onlyTheirs.front(), codes, depth + 1);
+}
+}  // namespace
+
+bool NameAncestry::isCodeSibling(
+    std::string_view name,
+    std::string_view oldName,
+    std::pair<std::string, std::string>* codes
+)
+{
+    return codeSiblingAt(name, oldName, codes, 0);
+}
+
 namespace
 {
 
@@ -3636,6 +3711,22 @@ const char* otherOriginOf(const std::vector<std::string>& names,
     return nullptr;
 }
 
+// The chamfer that generated \a name (ops#1232): the iteration tag of a top-level section whose
+// op code is `CHF` and whose mapper flags hold `GEN`, e.g. `{Chamfer}` in
+// `...;_;{Chamfer};CHF;0;F;0;GEN;_`; empty otherwise. A face a chamfer only modified (`MOD`), or one
+// made by any other feature, gives none; linked names inside a section are not followed.
+static std::string chamferMakerOf(std::string_view name)
+{
+    for (std::string_view section : NameAncestry::splitSections(name)) {
+        const auto& decoded = decodeSection(section);
+        if (decoded.opCode == "CHF" && decoded.hasMapperFlag("GEN")
+            && decoded.iterationTag != Data::EMPTY_VALUE && !decoded.iterationTag.empty()) {
+            return decoded.iterationTag;
+        }
+    }
+    return {};
+}
+
 bool mayBeQuietAtPlace(const std::vector<std::string>& names,
                        std::string_view oldName,
                        bool sameMaker)
@@ -3648,6 +3739,15 @@ bool mayBeQuietAtPlace(const std::vector<std::string>& names,
     // renumbering included, though it sits at the old place by definition
     if (std::any_of(names.begin(), names.end(), [&](const auto& name) {
             return isTwinName(name, oldName);
+        })) {
+        return false;
+    }
+    // A code sibling of the old element (ops#1334, skeptic F5): another wall of the same maker
+    // and sources, whose source is old by construction, so the record's "drawn again" verdict
+    // would make it quiet
+    if (std::any_of(names.begin(), names.end(), [&](const auto& name) {
+            return name.find(";FCW") != std::string::npos
+                && NameAncestry::isCodeSibling(name, oldName);
         })) {
         return false;
     }
@@ -5320,6 +5420,17 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // listed last on a break (ops#174).
         std::vector<int> otherMaker;
         std::vector<int> otherSource;
+        // Tier 1's candidates CS dropped (ops#1334): code siblings of the old element, another
+        // wall the same maker made from the same sources under another identity code, and the
+        // first pair of codes that told one apart (the sibling's, the old element's)
+        std::vector<int> otherCode;
+        std::pair<std::string, std::string> codes;
+        // Whether CS is armed for the entry: its old name holds an identity code and its record
+        // says the element had a code sibling (ops#1334). Then no guess, no fewer-pieces pick and
+        // no tier-3 pick at the quiet level takes a code sibling either.
+        bool codeGate = false;
+        // The record's count of code siblings when CS is armed (ops#1334 review r1, K1)
+        int codeRecordSiblings = 0;
         // Tier 1's candidates that the merged-neighbour test dropped (ops#446); the target's
         // faces that hold two of the old element's faces or more, in index order, with how many
         // each holds; and how many of the old element's faces no face holds.
@@ -5498,6 +5609,29 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // source with \a oldName (policy D) and, under sameMaker, have its maker in its lineage
     // (G2', ops#167), since two holes' edges on the face both cut share that face's sketch as a
     // source, but not their maker.
+    // CS's gate (ops#1334): \a oldName holds an identity code (cached per name: plain names can
+    // be very large, ops#640) and \a saved, the record, counted a code sibling when it was taken
+    std::map<std::string, bool, std::less<>> identityNames;
+    auto codeArmed = [&identityNames](const std::string& oldName, const ElementFingerprint* saved) {
+        if (!saved || saved->codeSiblings < 1 || oldName.empty()) {
+            return false;
+        }
+        auto it = identityNames.find(oldName);
+        if (it == identityNames.end()) {
+            it = identityNames.emplace(oldName, oldName.find(";FCW") != std::string::npos).first;
+        }
+        return it->second;
+    };
+    // Whether one of \a names is a code sibling of \a oldName (NameAncestry::isCodeSibling()), the
+    // first's codes in \a codes (if given)
+    auto holdsCodeSibling = [](const std::vector<std::string>& names,
+                               const std::string& oldName,
+                               std::pair<std::string, std::string>* codes = nullptr) {
+        return std::any_of(names.begin(), names.end(), [&](const auto& name) {
+            return name.find(";FCW") != std::string::npos
+                && NameAncestry::isCodeSibling(name, oldName, codes);
+        });
+    };
     auto otherOrigin = [&input](const SolveInput::Element& element,
                                 const std::string& oldName) -> const char* {
         return otherOriginOf(element.names, oldName, input.sameMaker);
@@ -5530,6 +5664,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             text += n == 1
                 ? std::string("; tier 1's 1 survivor lost the old element's source")
                 : "; tier 1's " + std::to_string(n) + " survivors lost the old element's source";
+        }
+        if (const auto n = state.otherCode.size()) {
+            text += (n == 1 ? std::string("; tier 1's 1 survivor was made from the old element's "
+                                          "source under another code")
+                            : "; tier 1's " + std::to_string(n)
+                         + " survivors were made from the old element's source under another "
+                           "code")
+                + " (" + state.codes.first + ", the old one's " + state.codes.second + ")";
         }
         if (const auto n = state.otherFaces.size()) {
             text += (n == 1 ? std::string("; tier 1's 1 survivor lies off the old element's faces")
@@ -5637,6 +5779,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         listByDistance(state, unlisted(state.otherGenerator), "other generator", room());
         listByDistance(state, unlisted(state.notGenerated), "other generator", room());
         listByDistance(state, unlisted(state.otherFaces), "other faces", room());
+        listByDistance(state, unlisted(state.otherCode), "other code", room());
         listByDistance(state, unlisted(state.otherSource), "other source", room());
         listByDistance(state, unlisted(state.otherMaker), "other maker", room());
     };
@@ -6053,6 +6196,35 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                            || NameAncestry::isIndexPieceOf(n, oldName);
                    });
         };
+        // CS, code siblings (ops#1334, notes\solver-code-siblings-1334.md): another element the
+        // same maker generated from the same sources under another identity code (the inner wall
+        // of a revolution up to a folded face, beside the outer wall the reference held) shares
+        // the maker, the sources and the top section, so T1, T1' and the evidence check all keep
+        // it; tier 1 took it silently. Only for a reference whose record says its element had a
+        // code sibling when it was taken (the gate): a lone wall rekeyed by an edit looks the same
+        // afterwards and is the element. Each code sibling is dropped on its own (never the old
+        // element; a genuine piece beside it stays), whatever T1' did; the exempt ones stay.
+        // Geometry decides among them (tier 3 at the same place, warned) or the entry breaks,
+        // listing them (role `other code`).
+        state.codeGate = codeArmed(oldName, savedFingerprint(members));
+        if (state.codeGate) {
+            state.codeRecordSiblings = savedFingerprint(members)->codeSiblings;
+        }
+        if (state.codeGate) {
+            for (auto it = all.begin(); it != all.end();) {
+                std::pair<std::string, std::string> codes;
+                if (!exempt(*it) && holdsCodeSibling(pool.elements[*it].names, oldName, &codes)) {
+                    if (state.otherCode.empty()) {
+                        state.codes = codes;
+                    }
+                    state.otherCode.push_back(*it);
+                    it = all.erase(it);
+                }
+                else {
+                    ++it;
+                }
+            }
+        }
         if (!oldName.empty() && !input.faces.empty() && input.facesOf
             && (state.type == 'E' || state.type == 'V') && !all.empty()) {
             const auto linked =
@@ -6409,9 +6581,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                             return isCounterSibling(n, oldName, false);  // no other copy's
                         })) {
                         ++marked;
+                        // never a code sibling's piece (ops#1334, skeptic F6): the other wall's
+                        // piece with the same marks
                         if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                                 return isFewerPiecesOf(n, oldName);
-                            })) {
+                            }) && !(state.codeGate && holdsCodeSibling(names, oldName))) {
                             holders.push_back(static_cast<int>(k));
                         }
                     }
@@ -6965,7 +7139,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // the batch then warns it at the normal level, never the quieter same-place one.
         auto atPlaceText = [&](int position) {
             return otherOrigin(pool.elements[position], oldName) ? std::string(", another source")
-                                                                 : std::string();
+                : state.codeGate && holdsCodeSibling(pool.elements[position].names, oldName)
+                ? std::string(", another generating code")
+                : std::string();
         };
         // What an index-only reference's pick at the place lacks, or nullptr: it has no origin to
         // share, so it breaks there, as at tier 3's gap
@@ -7247,6 +7423,37 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
         }
+        // The code siblings CS dropped (ops#1334), as above: one that sits where the old element
+        // sat is taken by tier 3, warned (the batch never gives a code sibling the quieter level,
+        // mayBeQuietAtPlace()), before the whole pool is searched: the wall on the old one's line
+        // whose count changed (FCW2 to FCW1). Elsewhere the entry breaks, listing them.
+        if (saved && state.candidates.empty() && !state.otherCode.empty()) {
+            std::vector<int> agree = intrinsicSurvivors(state.otherCode);
+            if (!agree.empty()) {
+                Nearest nearest = nearestOf(agree);
+                int pick = nearest.index >= 0 ? agree[nearest.index] : -1;
+                const auto place = pick < 0 ? atPlaceAmong(agree) : std::vector<int>();
+                if (place.size() == 1) {
+                    pick = place.front();
+                }
+                if (pick >= 0
+                    && (twinBreaks(pick, agree, "other code")
+                        || placeBreaks(pick, agree, "other code"))) {
+                    continue;
+                }
+                if (pick >= 0) {
+                    state.geometric = true;
+                    state.geometryEvidence = std::string("no structural candidate, tier 3 among "
+                                                         "tier 1's survivors made under another "
+                                                         "code")
+                        + (nearest.index >= 0 ? std::string(": ")
+                                             : ", at the same place" + atPlaceText(pick) + ": ")
+                        + describeNearest(nearest);
+                    state.candidates = {pick};
+                    state.listed = state.candidates;
+                }
+            }
+        }
 
         if (saved && state.candidates.size() > 1) {
             // Geometry breaks ties among tier 1's survivors; it never replaces them.
@@ -7325,6 +7532,38 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
             std::vector<int> agree = intrinsicSurvivors(open);
+            // ops#1232: a chamfer's cone whose semi-angle follows the geometry around it (class
+            // C's law along a hole's rim over a round: the legs change with the hole's distance
+            // from the round) keeps no tier-2 survivor once its generator is drawn again, and the
+            // reference broke with no candidate listed. Under G2, the cones the same chamfer
+            // generated (chamferMakerOf()) with the saved axis are let through with the
+            // semi-angle left out, but only to be listed in the break: neither tier 3, XP nor G2
+            // picks one (`coneAngleOpen`). Guessing them was wrong twice (reviews mac1232-r1: a
+            // Revolution's other cone; mac1232-r2: another rim's cone of the same chamfer), so
+            // the literal rule holds: the reference breaks, with the right cone among the
+            // candidates where it is within reach.
+            bool coneAngleOpen = false;
+            const std::string savedChamfer = agree.empty() && guessing && input.guessNoStructure
+                    && saved->type == 'F' && saved->kind == "Cone"
+                ? chamferMakerOf(oldName)
+                : std::string();
+            if (!savedChamfer.empty()) {
+                for (int k : open) {
+                    ElementFingerprint now = fingerprintOf(pool.elements[k]);
+                    const auto& names = pool.elements[k].names;
+                    if (now.type == 'F' && now.kind == "Cone"
+                        && now.radii.size() == saved->radii.size()
+                        && std::any_of(names.begin(), names.end(), [&](const auto& name) {
+                               return chamferMakerOf(name) == savedChamfer;
+                           })) {
+                        now.radii = saved->radii;
+                        if (intrinsicAgrees(*saved, now, input.tolerances)) {
+                            agree.push_back(k);
+                        }
+                    }
+                }
+                coneAngleOpen = !agree.empty();
+            }
             // The twin clause's source checks below (the origin, T1''s test) run for a twin
             // record of two or more as well, as if tier 1 had kept a twin: the literal stop of
             // PR 390 round 2f, its fifth silent find. Two circles of one sketch, one Pocket, one
@@ -7334,6 +7573,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool twinClause = state.twinSurvivor >= 0 || saved->twinCount >= 2;
             if (!agree.empty()) {
                 Nearest nearest = nearestOf(agree);
+                if (coneAngleOpen) {
+                    nearest.index = -1;
+                }
                 // XP: the board's top edge drawn again where it was, its other top edge within
                 // d_max (ops#394)
                 const auto place = nearest.index < 0 ? atPlaceAmong(agree) : std::vector<int>();
@@ -7464,7 +7706,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     // the reference breaks with the candidates by distance. G2' (ops#167): the
                     // pick must also come from the old element's maker.
                     Nearest wide;
-                    if (guessing && input.guessNoStructure) {
+                    // A cone opened past its semi-angle is never picked (ops#1232, below)
+                    if (guessing && input.guessNoStructure && !coneAngleOpen) {
                         wide = wideNearestOf(agree);
                     }
                     std::string otherSource;
@@ -7484,6 +7727,23 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                             wide = Nearest();
                         }
                     }
+                    // Never a code sibling (ops#1334): a guess rests on "same maker, same source",
+                    // which the other identity code contradicts when a wall left (C1, C2). Unless
+                    // the pool still holds as many code siblings as the walls the record counted
+                    // (the old one and its siblings): no wall left, every one was rekeyed (C4,
+                    // review r1 K1), and the wide reach's nearest is the old one moved.
+                    if (wide.index >= 0 && state.codeGate
+                        && holdsCodeSibling(pool.elements[agree[wide.index]].names, oldName)
+                        && std::count_if(pool.elements.begin(),
+                                         pool.elements.end(),
+                                         [&](const auto& element) {
+                                             return holdsCodeSibling(element.names, oldName);
+                                         })
+                            < state.codeRecordSiblings + 1) {
+                        otherSource = "; the wide reach's " + pool.elements[agree[wide.index]].index
+                            + " has another generating code";
+                        wide = Nearest();
+                    }
                     if (wide.index >= 0) {
                         const std::string order = orderBreaks(agree[wide.index]);
                         if (!order.empty()) {
@@ -7497,7 +7757,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     if (wide.index < 0) {
                         state.decided = true;
                         state.outcome.evidence = "no structural candidate, tier 3 found none: "
-                            + describeNearest(nearest) + otherSource
+                            + describeNearest(nearest)
+                            + (coneAngleOpen ? ", the same chamfer's cones listed, their "
+                                               "semi-angle changed"
+                                             : "")
+                            + otherSource
                             + derivedText(state, &agree) + otherMakerText(state);
                         listDerivedFirst(state, agree);
                         listDropped(state);
@@ -8159,6 +8423,13 @@ std::vector<SolveOutcome> solveOwner(const SolveInput& input)
             if (!listed(index)) {
                 list(index, "name");
             }
+        }
+        // A missing reference's stored index, if the target has it (ops#1345)
+        if (!entry.storedIndex.empty() && names.find(entry.storedIndex) != names.end()
+            && !listed(entry.storedIndex)
+            && std::find(entry.excluded.begin(), entry.excluded.end(), entry.storedIndex)
+                == entry.excluded.end()) {
+            list(entry.storedIndex, "index");
         }
         const Base::Placement& motion = judge.turned ? entry.turned->motion : *entry.frame;
         // (a record without sources only knows its frame moved)

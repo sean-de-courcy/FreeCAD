@@ -47,6 +47,7 @@
 #include <Bnd_Box.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <TopTools_MapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <gp_Pln.hxx>
@@ -66,6 +67,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 #include <set>
@@ -84,6 +86,7 @@
 
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
+#include <Mod/Part/App/TopoShapeRepair.h>
 
 #include "Feature.h"
 #include "FailureContinuation.h"
@@ -472,6 +475,102 @@ bool containsFace(const FaceMap& faces, const TopoDS_Shape& face)
     return false;
 }
 
+/// The faces whose volume the check integrates: those made and those removed, with each sliver
+/// merge's faces replaced by the Boolean's own (Part::recentSliverMerges(); ops#1082 T2,
+/// notes/sliver-merge-1082.md section 27): OCCT integrates a merged face short by about the joint's
+/// width times its distance from the face's UV bound, a lever of the part's size. A merge counts only
+/// where every face it made is among those made here, under one transform; an original the base has
+/// cancels its removed twin. The cycle is then the unmerged Boolean's own, closed, exact about any
+/// reference point. False where no merge counts: the made and removed faces stand
+bool unmergedCycle(
+    const TopoDS_Compound& made,
+    const TopoDS_Compound& removed,
+    TopoDS_Compound& cycleMade,
+    TopoDS_Compound& cycleRemoved
+)
+{
+    if (!TopoDS_Iterator(made).More()) {
+        return false;
+    }
+    const std::vector<Part::SliverMergeEvent> events = Part::recentSliverMerges();
+    if (events.empty()) {
+        return false;
+    }
+    FaceMap madeFaces;
+    for (TopoDS_Iterator it(made); it.More(); it.Next()) {
+        madeFaces.emplace(it.Value().TShape().get(), it.Value());
+    }
+    TopTools_MapOfShape replaced;
+    std::vector<TopoDS_Shape> originals;
+    // Newest first: a later Boolean's merge that re-trimmed an earlier one's faces counts, the
+    // earlier one then misses (its faces aren't made here)
+    for (auto event = events.rbegin(); event != events.rend(); ++event) {
+        std::optional<TopLoc_Location> moved;
+        std::vector<TopoDS_Shape> found;
+        for (const TopoDS_Shape& face : event->merged) {
+            TopoDS_Shape match;
+            auto range = madeFaces.equal_range(face.TShape().get());
+            for (auto it = range.first; it != range.second && match.IsNull(); ++it) {
+                if (it->second.Orientation() != face.Orientation() || replaced.Contains(it->second)) {
+                    continue;
+                }
+                const TopLoc_Location location = it->second.Location() * face.Location().Inverted();
+                if (!moved || sameTransform(*moved, location)) {
+                    moved = location;
+                    match = it->second;
+                }
+            }
+            if (match.IsNull()) {
+                break;
+            }
+            found.push_back(match);
+        }
+        if (found.size() != event->merged.size() || !moved) {
+            continue;
+        }
+        for (const TopoDS_Shape& face : found) {
+            replaced.Add(face);
+        }
+        for (const TopoDS_Shape& face : event->originals) {
+            originals.push_back(face.Moved(*moved));
+        }
+    }
+    if (originals.empty()) {
+        return false;
+    }
+    FaceMap removedFaces;
+    for (TopoDS_Iterator it(removed); it.More(); it.Next()) {
+        removedFaces.emplace(it.Value().TShape().get(), it.Value());
+    }
+    BRep_Builder builder;
+    builder.MakeCompound(cycleMade);
+    builder.MakeCompound(cycleRemoved);
+    for (TopoDS_Iterator it(made); it.More(); it.Next()) {
+        if (!replaced.Contains(it.Value())) {
+            builder.Add(cycleMade, it.Value());
+        }
+    }
+    for (const TopoDS_Shape& face : originals) {
+        bool twin = false;
+        auto range = removedFaces.equal_range(face.TShape().get());
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second.Orientation() == face.Orientation()
+                && sameTransform(it->second.Location(), face.Location())) {
+                removedFaces.erase(it);
+                twin = true;
+                break;
+            }
+        }
+        if (!twin) {
+            builder.Add(cycleMade, face);
+        }
+    }
+    for (const auto& [tshape, face] : removedFaces) {
+        builder.Add(cycleRemoved, face);
+    }
+    return true;
+}
+
 /// The check's work under KernelBudget::run(): exact copies only (Part::KernelBudget::exactCopy),
 /// of what the feature changed, so that its cost follows the change and not the part's size
 struct Check
@@ -484,6 +583,10 @@ struct Check
     TopoDS_Shape faces;
     TopoDS_Shape solids;
     TopoDS_Shape base;
+    // The cycle's faces where a sliver merge's were replaced by the Boolean's own (unmergedCycle())
+    TopoDS_Shape cycleMade;
+    TopoDS_Shape cycleRemoved;
+    bool unmerged {false};
     bool oneSolid {true};
     // Inputs and outputs
     double baseVolume {0.0};
@@ -504,10 +607,10 @@ struct Check
         BRep_Builder builder;
         TopoDS_Compound cycle;
         builder.MakeCompound(cycle);
-        for (TopoDS_Iterator it(made); it.More(); it.Next()) {
+        for (TopoDS_Iterator it(unmerged ? cycleMade : made); it.More(); it.Next()) {
             builder.Add(cycle, it.Value());
         }
-        for (TopoDS_Iterator it(removed); it.More(); it.Next()) {
+        for (TopoDS_Iterator it(unmerged ? cycleRemoved : removed); it.More(); it.Next()) {
             builder.Add(cycle, it.Value().Reversed());
         }
         return cycle;
@@ -1073,6 +1176,9 @@ std::string checkResult(
             builder.Add(removed, face);
         }
     }
+    TopoDS_Compound cycleMade;
+    TopoDS_Compound cycleRemoved;
+    const bool unmerged = unmergedCycle(made, removed, cycleMade, cycleRemoved);
     // The post-conditions read the same diff (PostCondition.h, report-only)
     observed.fresh = true;
     observed.base = base;
@@ -1141,6 +1247,10 @@ std::string checkResult(
         builder.Add(all, removed);
         builder.Add(all, faces);
         builder.Add(all, solids);
+        if (unmerged) {
+            builder.Add(all, cycleMade);
+            builder.Add(all, cycleRemoved);
+        }
         if (!baseVolumeKnown) {
             builder.Add(all, base);
         }
@@ -1154,6 +1264,13 @@ std::string checkResult(
         copies.Next();
         check->solids = copies.Value();
         copies.Next();
+        if (unmerged) {
+            check->unmerged = true;
+            check->cycleMade = copies.Value();
+            copies.Next();
+            check->cycleRemoved = copies.Value();
+            copies.Next();
+        }
         if (copies.More()) {
             check->base = copies.Value();
         }

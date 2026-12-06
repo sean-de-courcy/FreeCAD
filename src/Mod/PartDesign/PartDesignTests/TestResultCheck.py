@@ -11,12 +11,17 @@ that makes the wrong result fails, and the ones after it build on its base. A se
 features must not be flagged. Designed geometry; expected volumes are closed forms.
 """
 
+import json
 import math
+import os
+import tempfile
 import time
 import unittest
 
 import FreeCAD
 import Part
+
+from PartDesignTests.Scenarios import models
 
 V = FreeCAD.Vector
 PARAMS = "User parameter:BaseApp/Preferences/Mod/PartDesign"
@@ -583,6 +588,162 @@ class TestThreadEndRevolve(unittest.TestCase):
         self.assertTrue(byLine.isValid(), byLine.getStatusString())
         self.assertGreater(volume, shape.Volume)
         self.assertAlmostEqual(volume, byLine.Shape.Volume, delta=1e-9 * volume)
+
+
+class TestSliverMergeVolume(unittest.TestCase):
+    """ops#1082 T2 (notes/sliver-merge-1082.md sections 26-27). With the sliver merge on, the
+    check integrates the Boolean's own faces in place of the merged ones, which OCCT integrates
+    short by about the joint's width times their distance from the face's UV bound. Review n1's
+    thin boss (box 20 x 10 x 10, boss x 5..20, y g..2g, h 0.2 high: a neck with a square end on the
+    wall x 20) was refused, "adding material made the part smaller"; it builds, and the check's
+    change is the exact 15 g h. Read from the post-condition log, which carries the check's change"""
+
+    LOG_ENV = "FREECAD_CH_POSTCOND_LOG"
+    MERGE_ENV = "FREECAD_CH_MERGE_SLIVERS"
+
+    def setUp(self):
+        if os.environ.get(self.MERGE_ENV, "") in ("0", "off"):
+            self.skipTest("FREECAD_CH_MERGE_SLIVERS turns the merge off")
+        self.boolean = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+        self.oldMerge = (
+            self.boolean.GetBool("MergeTolerantSlivers")
+            if "MergeTolerantSlivers" in self.boolean.GetBools()
+            else None
+        )
+        self.boolean.SetBool("MergeTolerantSlivers", True)
+        handle, self.logPath = tempfile.mkstemp(suffix=".jsonl", prefix="t2-")
+        os.close(handle)
+        self.oldLog = os.environ.get(self.LOG_ENV)
+        os.environ[self.LOG_ENV] = self.logPath
+        self.docs = []
+
+    def tearDown(self):
+        for doc in self.docs:
+            FreeCAD.closeDocument(doc.Name)
+        if self.oldLog is None:
+            os.environ.pop(self.LOG_ENV, None)
+        else:
+            os.environ[self.LOG_ENV] = self.oldLog
+        if self.oldMerge is None:
+            self.boolean.RemBool("MergeTolerantSlivers")
+        else:
+            self.boolean.SetBool("MergeTolerantSlivers", self.oldMerge)
+        try:
+            os.remove(self.logPath)
+        except OSError:
+            pass
+
+    def model(self, g, height=10.0, h=0.2, placement=None, refine=False, frame=None, bosses=None):
+        """The thin boss; `placement` the body's, `frame` the sketches' (the feature's own placement,
+        which the faces carry: a body's placement doesn't reach them); `bosses` the boss sketch's
+        rectangles in place of the one neck"""
+        doc = FreeCAD.newDocument("SliverMergeVolume")
+        self.docs.append(doc)
+        body = models.body(doc)
+        if placement is not None:
+            body.Placement = placement
+        frame = frame or FreeCAD.Placement()
+
+        def at(z):
+            return frame.multiply(FreeCAD.Placement(V(0, 0, z), FreeCAD.Rotation()))
+
+        models.pad(
+            body, models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body, placement=at(0)), height, "Box"
+        )
+        geometry = [edge for rectangle in (bosses or [(5, g, 20, 2 * g)]) for edge in models.rectangle(*rectangle)]
+        boss = models.pad(body, models.sketch(doc, "BossSketch", geometry, body, placement=at(height)), h, "Boss")
+        boss.Refine = refine
+        doc.recompute()
+        return doc, body, boss
+
+    def logged(self, doc, name):
+        found = None
+        with open(self.logPath, encoding="utf-8") as log:
+            for line in log:
+                entry = json.loads(line)
+                if entry.get("doc") == doc.Name and entry.get("name") == name:
+                    found = entry
+        self.assertIsNotNone(found, "%s: no post-condition line" % name)
+        return found["dv"]
+
+    def assertBuilt(self, feature):
+        self.assertTrue(feature.isValid(), "%s: %s" % (feature.Name, feature.getStatusString()))
+        self.assertFalse(feature.Shape.isNull(), feature.Name)
+
+    def merged(self, feature):
+        """Whether the neck was merged: the joint left in its place is an edge of tolerance about g / 2"""
+        return any(edge.Tolerance > 1e-3 for edge in feature.Shape.Edges)
+
+    def testAThinBossAtAMergedJointBuilds(self):
+        for g in (0.006, 0.0100):
+            for height in (10.0, 20.0):
+                with self.subTest(g=g, height=height):
+                    doc, _, boss = self.model(g, height)
+                    self.assertBuilt(boss)
+                    self.assertTrue(self.merged(boss))
+                    dv = self.logged(doc, "Boss")
+                    self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-9)
+                    self.assertAlmostEqual(dv["after"], 200 * height + 15 * g * 0.2, delta=1e-8)
+
+    def testTheNextFeatureStartsFromTheExactVolume(self):
+        g = 0.006
+        doc, body, boss = self.model(g)
+        later = models.pad(body, models.sketch(doc, "LaterSketch", models.rectangle(0, 5, 4, 9), body, z=10), 1, "Later")
+        doc.recompute()
+        self.assertBuilt(later)
+        dv = self.logged(doc, "Later")
+        self.assertAlmostEqual(dv["change"], 16.0, delta=1e-9)
+        self.assertAlmostEqual(dv["after"], 2016.0 + 15 * g * 0.2, delta=1e-8)
+
+    def testAPlacedBodyAndARefinedBossBuild(self):
+        g = 0.006
+        placed = FreeCAD.Placement(V(3, -7, 11), FreeCAD.Rotation(V(1, 2, 3), 37))
+        far = FreeCAD.Placement(V(1e6, -2e6, 5e5), FreeCAD.Rotation(V(1, 2, 3), 37))
+        for placement, frame, refine in (
+            (placed, None, False),
+            (None, None, True),
+            (placed, None, True),
+            (None, placed, False),
+            (None, far, False),
+            (placed, placed, True),
+        ):
+            with self.subTest(placed=placement is not None, frame=frame, refine=refine):
+                doc, _, boss = self.model(g, placement=placement, refine=refine, frame=frame)
+                self.assertBuilt(boss)
+                if frame is not None:
+                    # The feature's own placement is the frame's: the event's faces are matched
+                    # under a non-identity transform
+                    self.assertFalse(boss.Placement.isIdentity())
+                dv = self.logged(doc, "Boss")
+                self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-8 if frame is far else 1e-9)
+
+    def testTwoJointsInOneBooleanAndASecondBoss(self):
+        """Two necks in one feature's Boolean, then a second boss whose Boolean re-trims the faces
+        the first merged (its own merge counts; the first's event then misses, its faces made no more)"""
+        g = 0.006
+        doc, _, boss = self.model(g, bosses=[(5, g, 20, 2 * g), (5, 10 - 2 * g, 20, 10 - g)])
+        self.assertBuilt(boss)
+        self.assertTrue(self.merged(boss))
+        self.assertAlmostEqual(self.logged(doc, "Boss")["change"], 30 * g * 0.2, delta=1e-9)
+        doc, body, boss = self.model(g)
+        second = models.pad(
+            body, models.sketch(doc, "Boss2Sketch", models.rectangle(5, 10 - 2 * g, 20, 10 - g), body, z=10), 0.2, "Boss2"
+        )
+        doc.recompute()
+        self.assertBuilt(second)
+        dv = self.logged(doc, "Boss2")
+        self.assertAlmostEqual(dv["change"], 15 * g * 0.2, delta=1e-9)
+        self.assertAlmostEqual(dv["after"], 2000 + 30 * g * 0.2, delta=1e-8)
+
+    def testWithTheMergeOffNothingChanges(self):
+        self.boolean.SetBool("MergeTolerantSlivers", False)
+        if os.environ.get(self.MERGE_ENV, ""):
+            self.skipTest("FREECAD_CH_MERGE_SLIVERS decides")
+        g = 0.006
+        doc, _, boss = self.model(g)
+        self.assertBuilt(boss)
+        self.assertFalse(self.merged(boss))
+        self.assertAlmostEqual(self.logged(doc, "Boss")["change"], 15 * g * 0.2, delta=1e-9)
 
 
 if __name__ == "__main__":

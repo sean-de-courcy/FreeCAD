@@ -342,6 +342,17 @@ void AutoSaver::saveDocument(const std::string& name, AutoSaveProperty& saver)
     saver.scheduleQueuedRetry();
 }
 
+namespace
+{
+// The document has changes its file doesn't hold (ops#1349)
+bool isModifiedInGui(const std::string& name)
+{
+    auto* gdoc = Gui::Application::Instance ? Gui::Application::Instance->getDocument(name.c_str())
+                                            : nullptr;
+    return gdoc && gdoc->isModified();
+}
+}  // namespace
+
 void AutoSaver::timerEvent(QTimerEvent* event)
 {
     int id = event->timerId();
@@ -352,12 +363,8 @@ void AutoSaver::timerEvent(QTimerEvent* event)
             killTimer(id);
             it.second->soonTimerId = 0;
             it.second->soonPending = false;
-            auto* gdoc = Gui::Application::Instance
-                ? Gui::Application::Instance->getDocument(it.first.c_str())
-                : nullptr;
-            // A timer pass waiting for a pause (ops#769) saves what the timer would have
-            const bool timerPass = it.second->waitingForPause.isValid();
-            if (!it.second->dirty || (!timerPass && (!gdoc || !gdoc->isModified()))) {
+            // A timer pass waiting for a pause (ops#769) is held to the same test (ops#1349)
+            if (!it.second->dirty || !isModifiedInGui(it.first)) {
                 it.second->waitingForPause.invalidate();
                 break;
             }
@@ -373,6 +380,13 @@ void AutoSaver::timerEvent(QTimerEvent* event)
             break;
         }
         if (it.second->timerId == id) {
+            // FreeCAD-CH (ops#1349): a document that matches its file has nothing to recover. An
+            // open and a save leave `dirty` set (the open's own changes, the save's
+            // LastModifiedDate), and the snapshot of a large document freezes the GUI for as long
+            // as a save does
+            if (!isModifiedInGui(it.first)) {
+                break;
+            }
             // ops#769: the timer's pass of a large document waits for a pause in the user's input
             // too, and then runs as the soon pass
             if (it.second->dirty && postponeUntilPause(*it.second)) {

@@ -284,6 +284,11 @@ class ForkReleaseTest(unittest.TestCase):
                 App.closeDocument(doc.Name)
         if revision > 0:
             older = self._edited(path, "MapOlder", _setMapToken("F", revision - 1))
+            # the control reads the shape as restored: no naming migration at the open (B4,
+            # ops#417, whose own tests cover it)
+            group = App.ParamGet("User parameter:BaseApp/Preferences/Document")
+            group.SetBool("MigrateNamingOnOpen", False)
+            self.addCleanup(group.RemBool, "MigrateNamingOnOpen")
             doc = self._open(older)
             self.assertEqual(App.getNewerFormat(doc), "")
             box = doc.getObject("Box")
@@ -462,6 +467,8 @@ _CHILD = """\
 import json, os, re, traceback
 import FreeCAD as App
 manifest = json.load(open(os.environ["FORK_RELEASE_TEST_MANIFEST"], encoding="utf-8"))
+# the opened file is read as restored: no naming migration at the open (B4, ops#417)
+App.ParamGet("User parameter:BaseApp/Preferences/Document").SetBool("MigrateNamingOnOpen", False)
 try:
     result = {}
     doc = App.newDocument("AidNew")

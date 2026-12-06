@@ -2372,6 +2372,65 @@ NewerSave askBeforeSavingNewer(const std::vector<App::Document*>& docs, bool can
     }
     return box.clickedButton() == saveButton ? NewerSave::Save : NewerSave::Cancel;
 }
+
+enum class UpgradedSave
+{
+    Save,
+    SaveAs,
+    Cancel
+};
+
+/** Asks before \a doc, an older release's file the upgrade check flagged at the open (ops#323 PR
+ * E2, notes/upgrade-check-e2.md 3), is saved over its own file. A `LegacyCopy` (the file as an
+ * older release saved it) is not saved in place: App::Document::save() refuses, so only Save As
+ * (with \a canSaveAs) or Cancel is offered. `NoLegacyCopy` (it computes differently and no copy
+ * of it as it was could be made): Save As, Save Anyway or Cancel. Saves without a GUI or a flag.
+ */
+UpgradedSave askBeforeSavingUpgraded(App::Document* doc, bool canSaveAs)
+{
+    if (!doc || !getMainWindow()) {
+        return UpgradedSave::Save;
+    }
+    const std::string legacy = App::compatFlag(doc, "LegacyCopy");
+    const std::string noCopy = App::compatFlag(doc, "NoLegacyCopy");
+    if (legacy.empty() && noCopy.empty()) {
+        return UpgradedSave::Save;
+    }
+    const QString label = QString::fromUtf8(doc->Label.getValue());
+    QMessageBox box(getMainWindow());
+    box.setIcon(QMessageBox::Warning);
+    QPushButton* saveButton = nullptr;
+    if (!legacy.empty()) {
+        box.setWindowTitle(QObject::tr("Legacy Copy"));
+        box.setText(
+            QObject::tr("'%1' is not saved in place:").arg(label) + QStringLiteral(" ")
+            + QString::fromStdString(legacy)
+        );
+    }
+    else {
+        box.setWindowTitle(QObject::tr("No Copy of the File as It Was"));
+        box.setText(
+            QObject::tr(
+                "'%1' computes differently in this build, and %2. Saving it in place replaces "
+                "the file as it was."
+            )
+                .arg(label, QString::fromStdString(noCopy))
+        );
+    }
+    QPushButton* saveAsButton =
+        canSaveAs ? box.addButton(QObject::tr("Save As…"), QMessageBox::AcceptRole) : nullptr;
+    if (legacy.empty()) {
+        saveButton = box.addButton(QObject::tr("Save Anyway"), QMessageBox::DestructiveRole);
+    }
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (saveAsButton && box.clickedButton() == saveAsButton) {
+        return UpgradedSave::SaveAs;
+    }
+    return saveButton && box.clickedButton() == saveButton ? UpgradedSave::Save
+                                                            : UpgradedSave::Cancel;
+}
 }  // namespace
 
 bool Document::warnIfOlderVersion()
@@ -2484,6 +2543,16 @@ bool Document::save()
                 break;
         }
 
+        // An older release's file the upgrade check flagged (ops#323 PR E2)
+        switch (askBeforeSavingUpgraded(getDocument(), true)) {
+            case UpgradedSave::SaveAs:
+                return saveAs();
+            case UpgradedSave::Cancel:
+                return false;
+            case UpgradedSave::Save:
+                break;
+        }
+
         // Warn if this document was created with an older FreeCAD version
         if (!warnIfOlderVersion()) {
             return false;
@@ -2551,6 +2620,23 @@ bool Document::save()
             );
             if (askBeforeSavingNewer(dependents, false) != NewerSave::Save) {
                 return false;
+            }
+            // Dependent files the upgrade check flagged (ops#323 PR E2): a legacy copy is left
+            // as it is, as Save All leaves it; with no copy of the file as it was, ask
+            for (auto doc : dependents) {
+                if (const std::string legacy = App::compatFlag(doc, "LegacyCopy");
+                    !legacy.empty()) {
+                    Base::Console().warning(
+                        "Saving '%s' leaves its dependent '%s' as it is: %s\n",
+                        getDocument()->Label.getValue(),
+                        doc->Label.getValue(),
+                        legacy.c_str()
+                    );
+                    docs.erase(std::remove(docs.begin(), docs.end(), doc), docs.end());
+                }
+                else if (askBeforeSavingUpgraded(doc, false) != UpgradedSave::Save) {
+                    return false;
+                }
             }
 
             Gui::WaitCursor wc;
@@ -2734,6 +2820,28 @@ void Document::saveAll()
                 break;
             }
             continue;
+        }
+        // An older release's file the upgrade check flagged (ops#323 PR E2): a legacy copy is
+        // left as it is; with no copy of the file as it was, ask
+        if (const std::string legacy = App::compatFlag(doc, "LegacyCopy"); !legacy.empty()) {
+            Base::Console().warning(
+                "Save All leaves '%s' as it is: %s\n",
+                doc->Label.getValue(),
+                legacy.c_str()
+            );
+            continue;
+        }
+        if (!App::compatFlag(doc, "NoLegacyCopy").empty()) {
+            const UpgradedSave answer = askBeforeSavingUpgraded(doc, true);
+            if (answer == UpgradedSave::Cancel) {
+                break;
+            }
+            if (answer == UpgradedSave::SaveAs) {
+                if (!gdoc->saveAs()) {
+                    break;
+                }
+                continue;
+            }
         }
         Gui::WaitCursor wc;
 
