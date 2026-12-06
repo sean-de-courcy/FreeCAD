@@ -13100,3 +13100,30 @@ TEST(RefCompat, coincidentTwinsRankKeptButSidesDifferBreaks)
     input.entries[0].fingerprint.sides = sidesOf({Base::Vector3d(0, 1, 0), Base::Vector3d(0, 1, 0)});
     EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
 }
+
+TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
+{
+    // 3e (deferred, ops#1334): a vertex renamed by the build (a source hash), alone at the saved place, one of
+    // its sides now another direction (PtV18 on the Mac stack). The record holds the sides' directions, not
+    // where they sit, so no rule can call the neighbourhood unchanged: it must not bind silently. Today it
+    // breaks with the sides guard's words.
+    auto vertex = [](int source) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(source)},
+                                                    "337", "CUT", "0", 'V', "0", {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    SolveInput input;
+    input.diagonal = 200;
+    input.pool["Vertex"] = {element("Vertex18", {vertex(4)}), element("Vertex2", {lowFace({sketchEdge(9)})})};
+    std::map<std::string, ElementFingerprint> now {{"Vertex18", pointAt(-0.5, 30.5, 60)}, {"Vertex2", pointAt(50, 0, 0)}};
+    now["Vertex18"].sides = sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 1, 0), Base::Vector3d(0, 0, 1)});
+    auto entry = missing(vertex(3), "Vertex");
+    entry.fingerprint = pointAt(-0.5, 30.5, 60);
+    entry.fingerprint.sides = sidesOf({Base::Vector3d(-1, 0, 0), Base::Vector3d(0, 1, 0), Base::Vector3d(0, 0, 1)});
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("its sides are not the old element's"), std::string::npos) << describe(outcome);
+}
