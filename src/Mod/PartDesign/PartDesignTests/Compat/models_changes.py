@@ -42,6 +42,15 @@ from PartDesignTests.Scenarios import models as m
 V = App.Vector
 
 
+def stored(doc, name, shape):
+    """A Part::Feature holding `shape` as its saved BRep reads back: a restored shape can differ
+    from the live one (pcurves, tolerances), and a feature built on it then computes differently
+    at the reopen than before the save. So the live document starts from what the file holds."""
+    restored = Part.Shape()
+    restored.importBrepFromString(shape.exportBrepToString())
+    return m.feature(doc, name, restored)
+
+
 def straightCubic(a, b):
     """A cubic B-spline from a to b whose poles lie on the line ab (a straight spline)."""
     curve = Part.BSplineCurve()
@@ -93,7 +102,7 @@ def RefineEllipticWall(make):
     direction = V(0, math.sin(TILT_ELLIPTIC), math.cos(TILT_ELLIPTIC))
     pieces = []
     for name, (start, end) in (("SectorA", (0, 100)), ("SectorB", (100, 360))):
-        face = m.feature(doc, name, sectorFace(start, end))
+        face = stored(doc, name, sectorFace(start, end))
         extrusion = doc.addObject("Part::Extrusion", name + "Prism")
         extrusion.Base = face
         extrusion.DirMode = "Custom"
@@ -222,7 +231,7 @@ def FilletNotchCrease(make):
     a, b = profile(-50.0), profile(50.0)
     slab = convexSolid([a, b] + [[a[k], a[(k + 1) % 5], b[(k + 1) % 5], b[k]] for k in range(5)])
     peg = prism([V(10, 0, -5), V(0, 10, -5), V(-10, 0, -5), V(0, -10, -5)], 45.0)
-    notch = m.feature(doc, "Notch", slab.fuse(peg).removeSplitter())
+    notch = stored(doc, "Notch", slab.fuse(peg).removeSplitter())
     _, picked = filletOf(
         doc, notch, 5.0, lambda p: abs(p.x) + abs(p.y) <= 10 + 1e-6 and -1e-6 <= p.z < 39
     )
@@ -246,7 +255,7 @@ def bilinear(p00, p10, p01, p11):
 
 
 def FilletLoftRing(make):
-    """A Part Fillet, radius 5, of the 12 edges where a 12-gon peg meets a 12-gon roof, 8 of
+    """A Part Fillet, radius 20, of the 12 edges where a 12-gon peg meets a 12-gon roof, 8 of
     whose sectors are bilinear lofts (fork PR 648, ops#1136: Corner2Part, rings of parting
     vertices and bilinear lofts).
 
@@ -255,8 +264,9 @@ def FilletLoftRing(make):
     raised corner are the bilinear patches between their eave and ring edges, the others planes.
     Fused with the 12-gon peg, radius 10, z -5..40, refined (38 faces, volume 249083 1/3).
 
-    Before: OCCT's corner blends (62 faces, tolerance about 2.3, the round's volume 274.4, 5 %
-    under Onshape's). After: 50 faces, tolerance about 3e-5, Onshape's round (290.07)."""
+    Before: OCCT's corner blends (62 faces, tolerance about 5.6, the round's volume 5427.9, 8.6 %
+    under Onshape's). After: 50 faces, Onshape's round (5937.36). (At radius 5, 648's other
+    tested radius, fork-2.0.0 refuses the fillet on the Ring as the file holds it.)"""
     doc = make("FilletLoftRing")
     eave, ring = ngon(60.0, 0.0), ngon(10.0, 5.0)
     for k in H6B_RAISED:
@@ -279,9 +289,9 @@ def FilletLoftRing(make):
     if slab.Volume < 0:
         slab.reverse()
     peg = prism(ngon(10.0, -5.0), 45.0)
-    base = m.feature(doc, "Ring", slab.fuse(peg).removeSplitter())
+    base = stored(doc, "Ring", slab.fuse(peg).removeSplitter())
     _, picked = filletOf(
-        doc, base, 5.0, lambda p: math.hypot(p.x, p.y) < 30 and -1e-6 <= p.z < 39
+        doc, base, 20.0, lambda p: math.hypot(p.x, p.y) < 30 and -1e-6 <= p.z < 39
     )
     doc.recompute()
     if picked != 12 or len(base.Shape.Faces) != 38:
@@ -301,7 +311,7 @@ def PipeKinkCorner(make):
     body = newBody(doc, "Body")
     arc = Part.Arc(V(0, 0, 0), V(20 - 20 * math.cos(math.pi / 4), 0, 20 * math.sin(math.pi / 4)), V(20, 0, 20))
     line = Part.LineSegment(V(20, 0, 20), V(20, 0, 10))
-    wire = m.feature(doc, "Wire", Part.Wire([arc.toShape(), line.toShape()]))
+    wire = stored(doc, "Wire", Part.Wire([arc.toShape(), line.toShape()]))
     binder = body.newObject("PartDesign::SubShapeBinder", "Binder")
     binder.Support = [(wire, ())]
     binder.MakeFace = False
