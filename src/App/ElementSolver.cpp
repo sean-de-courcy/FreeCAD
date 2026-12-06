@@ -3636,6 +3636,22 @@ const char* otherOriginOf(const std::vector<std::string>& names,
     return nullptr;
 }
 
+// The chamfer that generated \a name (ops#1232): the iteration tag of a top-level section whose
+// op code is `CHF` and whose mapper flags hold `GEN`, e.g. `{Chamfer}` in
+// `...;_;{Chamfer};CHF;0;F;0;GEN;_`; empty otherwise. A face a chamfer only modified (`MOD`), or one
+// made by any other feature, gives none; linked names inside a section are not followed.
+static std::string chamferMakerOf(std::string_view name)
+{
+    for (std::string_view section : NameAncestry::splitSections(name)) {
+        const auto& decoded = decodeSection(section);
+        if (decoded.opCode == "CHF" && decoded.hasMapperFlag("GEN")
+            && decoded.iterationTag != Data::EMPTY_VALUE && !decoded.iterationTag.empty()) {
+            return decoded.iterationTag;
+        }
+    }
+    return {};
+}
+
 bool mayBeQuietAtPlace(const std::vector<std::string>& names,
                        std::string_view oldName,
                        bool sameMaker)
@@ -7325,6 +7341,38 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
             std::vector<int> agree = intrinsicSurvivors(open);
+            // ops#1232: a chamfer's cone whose semi-angle follows the geometry around it (class
+            // C's law along a hole's rim over a round: the legs change with the hole's distance
+            // from the round) keeps no tier-2 survivor once its generator is drawn again, and the
+            // reference broke with no candidate listed. Under G2, the cones the same chamfer
+            // generated (chamferMakerOf()) with the saved axis are let through with the
+            // semi-angle left out, but only to be listed in the break: neither tier 3, XP nor G2
+            // picks one (`coneAngleOpen`). Guessing them was wrong twice (reviews mac1232-r1: a
+            // Revolution's other cone; mac1232-r2: another rim's cone of the same chamfer), so
+            // the literal rule holds: the reference breaks, with the right cone among the
+            // candidates where it is within reach.
+            bool coneAngleOpen = false;
+            const std::string savedChamfer = agree.empty() && guessing && input.guessNoStructure
+                    && saved->type == 'F' && saved->kind == "Cone"
+                ? chamferMakerOf(oldName)
+                : std::string();
+            if (!savedChamfer.empty()) {
+                for (int k : open) {
+                    ElementFingerprint now = fingerprintOf(pool.elements[k]);
+                    const auto& names = pool.elements[k].names;
+                    if (now.type == 'F' && now.kind == "Cone"
+                        && now.radii.size() == saved->radii.size()
+                        && std::any_of(names.begin(), names.end(), [&](const auto& name) {
+                               return chamferMakerOf(name) == savedChamfer;
+                           })) {
+                        now.radii = saved->radii;
+                        if (intrinsicAgrees(*saved, now, input.tolerances)) {
+                            agree.push_back(k);
+                        }
+                    }
+                }
+                coneAngleOpen = !agree.empty();
+            }
             // The twin clause's source checks below (the origin, T1''s test) run for a twin
             // record of two or more as well, as if tier 1 had kept a twin: the literal stop of
             // PR 390 round 2f, its fifth silent find. Two circles of one sketch, one Pocket, one
@@ -7334,6 +7382,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool twinClause = state.twinSurvivor >= 0 || saved->twinCount >= 2;
             if (!agree.empty()) {
                 Nearest nearest = nearestOf(agree);
+                if (coneAngleOpen) {
+                    nearest.index = -1;
+                }
                 // XP: the board's top edge drawn again where it was, its other top edge within
                 // d_max (ops#394)
                 const auto place = nearest.index < 0 ? atPlaceAmong(agree) : std::vector<int>();
@@ -7464,7 +7515,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     // the reference breaks with the candidates by distance. G2' (ops#167): the
                     // pick must also come from the old element's maker.
                     Nearest wide;
-                    if (guessing && input.guessNoStructure) {
+                    // A cone opened past its semi-angle is never picked (ops#1232, below)
+                    if (guessing && input.guessNoStructure && !coneAngleOpen) {
                         wide = wideNearestOf(agree);
                     }
                     std::string otherSource;
@@ -7497,7 +7549,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     if (wide.index < 0) {
                         state.decided = true;
                         state.outcome.evidence = "no structural candidate, tier 3 found none: "
-                            + describeNearest(nearest) + otherSource
+                            + describeNearest(nearest)
+                            + (coneAngleOpen ? ", the same chamfer's cones listed, their "
+                                               "semi-angle changed"
+                                             : "")
+                            + otherSource
                             + derivedText(state, &agree) + otherMakerText(state);
                         listDerivedFirst(state, agree);
                         listDropped(state);
