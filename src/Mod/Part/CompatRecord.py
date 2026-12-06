@@ -1066,7 +1066,12 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         c.value(f"{name}.shape", e.get("shape"), a.get("shape"))
         c.value(f"{name}.geometry", e.get("geometry"), a.get("geometry"))
         if names:
-            _compareNames(c, name, _namesMoved(e, a, name, c.deltas), a.get("names"))
+            moved = _namesMoved(e, a, name, c.deltas)
+            _compareNames(c, name, _namesDelta(c, name, moved), a.get("names"))
+        elif f"{name}.names" in c.deltas:
+            # a pass that compares no names (the rehearsal, a generation of another naming
+            # revision) leaves a names entry to the passes that do
+            c.used.add(f"{name}.names")
         if e.get("guesses", []) != a.get("guesses", []):
             c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
         if stage != "open" and e.get("dof") != a.get("dof"):
@@ -1130,6 +1135,17 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
+    if names:
+        # FreeCAD-CH (ops#1216): an object's elements that kept their names at another centre or
+        # measure, each line paired with its partner by the name (`namesEntry`)
+        eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
+        for name in sorted(set(eobjs) & set(aobjs)):
+            elines, alines = _namesMoved(eobjs[name], aobjs[name], name, entries), aobjs[name].get("names")
+            if not elines or not alines:
+                continue
+            entry = namesEntry(*unmatchedNameLines(elines, alines))
+            if entry is not None:
+                entries[f"{name}.names"] = entry
     # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
     # naming revision, which the open migrates (ops#1265)
     others, _ = compare(
@@ -1197,7 +1213,8 @@ def loadDeltas(folder, model):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
-    "old", "new"}} (`exactEntry`); an entry may hold in some passes only ("passes", or a key
+    "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
+    ...]}} (`namesEntry`); an entry may hold in some passes only ("passes", or a key
     "<where> @<pass>": `deltasFor`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
@@ -1380,6 +1397,78 @@ def _pairOnRoundingEdge(eg, ag):
                     ag.setdefault(ekey, []).append(ag[akey].pop())
                 if not ag[akey]:
                     del ag[akey]
+
+
+# FreeCAD-CH (ops#1216, c909 under R3): an intended change of where named elements lie. A names
+# entry {"lines": [[old, new], ...]} keyed "<object>.names" replaces each old line of the record
+# with its new one before the names compare: the same element name at another centre or measure
+# (a chamfer that cuts a little deeper keeps its faces' names). The name text of each pair is the
+# same; a name that appears, goes or changes still can't be a delta.
+def nameText(line):
+    """A names line's name, the text after its " : " (None for a line without one)."""
+    parts = line.split(" : ", 1) if isinstance(line, str) else []
+    return parts[1] if len(parts) == 2 else None
+
+
+def namesRecordable(pairs):
+    """Whether a names entry's "lines" may hold: a non-empty list of distinct [old, new] pairs,
+    two different lines with the same name text, each old and each new line once."""
+    if not isinstance(pairs, list) or not pairs:
+        return False
+    olds, news = set(), set()
+    for pair in pairs:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)):
+            return False
+        old, new = pair
+        if old == new or nameText(old) is None or nameText(old) != nameText(new):
+            return False
+        if old in olds or new in news:
+            return False
+        olds.add(old)
+        news.add(new)
+    return True
+
+
+def namesEntry(gone, new):
+    """The names entry that pairs the lines `gone` and `new` (`unmatchedNameLines`) by their name
+    text, or None when they don't pair one to one (a name that appears, goes, changes or is on
+    several lines of one side: no delta holds those)."""
+    def byName(lines):
+        out = {}
+        for line in lines:
+            out.setdefault(nameText(line), []).append(line)
+        return out
+
+    g, n = byName(gone), byName(new)
+    if not g or set(g) != set(n) or None in g:
+        return None
+    if any(len(v) != 1 for v in g.values()) or any(len(v) != 1 for v in n.values()):
+        return None
+    pairs = [[g[text][0], n[text][0]] for text in sorted(g)]
+    return {"lines": pairs} if namesRecordable(pairs) else None
+
+
+def _namesDelta(c, name, lines):
+    """`lines` (the expected record's names) with the object's names entry applied: each pair's
+    old line, which the record must hold exactly, replaced by its new one. A wrong or stale entry
+    is a difference, and the record's lines are compared as they are."""
+    where = f"{name}.names"
+    entry = c.deltas.get(where)
+    if entry is None:
+        return lines
+    c.used.add(where)
+    pairs = entry.get("lines")
+    if not namesRecordable(pairs):
+        c.lines.append(f"{where} (a delta can't hold this change): {_short(pairs)}")
+        return lines
+    out = list(lines or [])
+    for old, new in pairs:
+        if old not in out:
+            c.lines.append(f"{where} (the delta's old line): not in the record: {old}")
+            return lines
+        out.remove(old)
+        out.append(new)
+    return sorted(out)
 
 
 def _compareNames(c, name, expected, actual, limit=8):
