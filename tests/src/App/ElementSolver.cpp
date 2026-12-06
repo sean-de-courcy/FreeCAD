@@ -13101,6 +13101,72 @@ TEST(RefCompat, coincidentTwinsRankKeptButSidesDifferBreaks)
     EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
 }
 
+namespace
+{
+
+// Data::rankAmongTwins() over \a input's edges at the saved place (\a place), as the batch's
+// migration calls it (ops#1334 fix 3h): the pick's index, or "" for none
+std::string migrationRank(const SolveInput& input, const std::vector<std::string>& place)
+{
+    std::vector<const std::vector<std::string>*> placeNames;
+    std::vector<ElementFingerprint> fingerprints;
+    std::vector<const std::vector<std::string>*> otherNames;
+    for (const auto& element : input.pool.at("Edge")) {
+        if (std::find(place.begin(), place.end(), element.index) == place.end()) {
+            otherNames.push_back(&element.names);
+        }
+    }
+    for (const auto& index : place) {
+        for (const auto& element : input.pool.at("Edge")) {
+            if (element.index == index) {
+                placeNames.push_back(&element.names);
+                fingerprints.push_back(input.fingerprintOf(index));
+            }
+        }
+    }
+    std::vector<const ElementFingerprint*> placeFingerprints;
+    for (const auto& fingerprint : fingerprints) {
+        placeFingerprints.push_back(&fingerprint);
+    }
+    const auto& entry = input.entries[0];
+    const int at = Data::rankAmongTwins(entry.oldName,
+                                        entry.fingerprint,
+                                        placeNames,
+                                        placeFingerprints,
+                                        otherNames,
+                                        input.continuationDistance * std::max(1.0, input.diagonal),
+                                        input.tolerances.angle);
+    return at < 0 ? std::string() : place[at];
+}
+
+}  // namespace
+
+TEST(RefCompat, migrationTakesTheRankAmongCoincidentTwins)
+{
+    // H1 (PtE28 in a naming migration): the batch's Missing branch finds Edge12 and Edge50 at the
+    // saved place, the stored index elsewhere; the member that kept the old rank is taken
+    const std::vector<std::string> pair {"Edge12", "Edge50"};
+    EXPECT_EQ(migrationRank(coincidentPair(), pair), "Edge12");
+    EXPECT_EQ(migrationRank(coincidentPair(), {"Edge50", "Edge12"}), "Edge12");
+    // H2-missing: none decided by the rank. A third twin (the group grew), no twin record, the
+    // group saved apart, `<k>of<n>` (ORD or not), both with the old counter, the pick's sides
+    // turned: the place stays ambiguous and the entry breaks as today
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, true), {"Edge12", "Edge50", "Edge60"}), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, true), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 0), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, false, true), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1of2", "0of2"}, 2, {"MOD", "ORD"}), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1of2", "0of2"}, 2, {"MOD"}), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "1"}), pair), "");
+    auto turned = coincidentPair();
+    turned.entries[0].fingerprint.sides = sidesOf({Base::Vector3d(0, 1, 0), Base::Vector3d(0, 1, 0)});
+    EXPECT_EQ(migrationRank(turned, pair), "");
+    // A coincident edge of another lineage at the place (A16's class): no rank among non-twins
+    auto other = coincidentPair();
+    other.pool["Edge"][1].names = {other.pool["Edge"][2].names[0]};
+    EXPECT_EQ(migrationRank(other, pair), "");
+}
+
 TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
 {
     // 3e (deferred, ops#1334): a vertex renamed by the build (a source hash), alone at the saved place, one of

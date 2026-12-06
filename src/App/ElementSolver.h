@@ -675,6 +675,24 @@ mayBeQuietAtPlace(const std::vector<std::string>& names, std::string_view oldNam
  */
 AppExport bool sameRankName(std::string_view name, std::string_view oldName);
 
+/** Coincident twins renamed together (ops#1334 fix 3b): the old element \a oldName, with the
+ * record \a saved, was one of a coincident group of `isTwinName` twins (a line in two shells); the
+ * build renamed a source in every member alike, so the old name is gone, and the group is whole
+ * at the saved place now (\a placeNames, \a placeFingerprints; \a otherNames are the type's other
+ * elements). Returns the position in \a placeNames of the one member that kept the old bare
+ * duplicate counter, if its sides are the old element's, else -1. The group's size must equal the
+ * record's `twinCount` (>= 2) and the saved group must have been coincident (`twinCentroid` within
+ * \a eps of the centre). Not for `<k>of<n>`, ORD or CLS twins, nor a role. A bare counter is a
+ * collision rank, a tie, so a pick is always warned, never quiet.
+ */
+AppExport int rankAmongTwins(std::string_view oldName,
+                             const ElementFingerprint& saved,
+                             const std::vector<const std::vector<std::string>*>& placeNames,
+                             const std::vector<const ElementFingerprint*>& placeFingerprints,
+                             const std::vector<const std::vector<std::string>*>& otherNames,
+                             double eps,
+                             double angle);
+
 /// What the record says of a pick at the saved place (placeVerdict(), ops#526 D2).
 enum class PlaceVerdict
 {

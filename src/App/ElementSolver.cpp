@@ -3955,6 +3955,124 @@ bool madeByObjectAlone(std::string_view name)
 
 }  // namespace
 
+int rankAmongTwins(std::string_view oldName,
+                   const ElementFingerprint& saved,
+                   const std::vector<const std::vector<std::string>*>& placeNames,
+                   const std::vector<const ElementFingerprint*>& placeFingerprints,
+                   const std::vector<const std::vector<std::string>*>& otherNames,
+                   double eps,
+                   double angle)
+{
+    const std::size_t size = placeNames.size();
+    if (size < 2 || placeFingerprints.size() != size || oldName.empty() || saved.twinCount < 2
+        || static_cast<int>(size) != saved.twinCount || !saved.center || !saved.twinCentroid
+        || saved.sides.empty()) {
+        return -1;
+    }
+    if (Base::Distance(*saved.center, *saved.twinCentroid) > eps) {
+        return -1;
+    }
+    auto bareDigits = [](const std::string& count) {
+        return !count.empty() && count.size() < 10
+            && std::all_of(count.begin(), count.end(), [](char c) {
+                   return std::isdigit(static_cast<unsigned char>(c));
+               });
+    };
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    const auto oldCopies = copyContexts(oldName);
+    // True if \a name differs from the old one in one section only, and there at most in its
+    // linked names (one kept) and its bare counter (\a sameCount: the counter kept)
+    auto differing = [&](std::string_view name, bool& sameCount) -> bool {
+        const auto sections = NameAncestry::splitSections(name);
+        if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies) {
+            return false;
+        }
+        int found = -1;
+        for (std::size_t j = 0; j < sections.size(); ++j) {
+            if (sections[j] != oldSections[j]) {
+                if (found >= 0) {
+                    return false;
+                }
+                found = static_cast<int>(j);
+            }
+        }
+        if (found < 0) {
+            return false;
+        }
+        DecodedMappedSection x = decodeSection(sections[found]);
+        DecodedMappedSection y = decodeSection(oldSections[found]);
+        for (const auto* d : {&x, &y}) {
+            if (!bareDigits(d->duplicateCount) || Data::isRoleValue(d->index)
+                || std::any_of(d->mapperFlags.begin(), d->mapperFlags.end(), [](const auto& f) {
+                       return f == orderedFlag || f == closedTwinFlag;
+                   })) {
+                return false;
+            }
+        }
+        if (x.linkedNames.size() != y.linkedNames.size() || x.linkedNames == y.linkedNames
+            || std::none_of(x.linkedNames.begin(), x.linkedNames.end(), [&](const auto& l) {
+                   return std::find(y.linkedNames.begin(), y.linkedNames.end(), l)
+                       != y.linkedNames.end();
+               })) {
+            return false;
+        }
+        sameCount = x.duplicateCount == y.duplicateCount;
+        x.linkedNames = y.linkedNames;
+        x.duplicateCount = y.duplicateCount;
+        return x == y;
+    };
+    auto twins = [](const std::vector<std::string>& as, const std::vector<std::string>& bs) {
+        return std::any_of(as.begin(), as.end(), [&](const auto& n) {
+            return std::any_of(bs.begin(), bs.end(), [&](const auto& m) {
+                return isTwinName(n, m);
+            });
+        });
+    };
+    int pick = -1;
+    for (std::size_t k = 0; k < size; ++k) {
+        const auto& names = *placeNames[k];
+        // every member a twin of every other
+        for (std::size_t j = 0; j < size; ++j) {
+            if (j != k && !twins(names, *placeNames[j])) {
+                return -1;
+            }
+        }
+        bool member = false;
+        bool ranked = false;
+        for (const auto& n : names) {
+            bool sameCount = false;
+            if (differing(n, sameCount)) {
+                member = true;
+                ranked = ranked || sameCount;
+            }
+        }
+        if (!member) {
+            return -1;
+        }
+        if (ranked) {
+            if (pick >= 0) {
+                return -1;
+            }
+            pick = static_cast<int>(k);
+        }
+    }
+    if (pick < 0) {
+        return -1;
+    }
+    // The group whole at the place: no twin of the pick elsewhere
+    const auto& pickNames = *placeNames[pick];
+    for (const auto* others : otherNames) {
+        if (twins(*others, pickNames)) {
+            return -1;
+        }
+    }
+    const ElementFingerprint& own = *placeFingerprints[pick];
+    if (own.sides.empty() || !sidesAgree(saved.sides, own.sides, angle)) {
+        return -1;
+    }
+    return pick;
+}
+
 PlaceVerdict placeVerdict(const ElementFingerprint& saved,
                           const ElementFingerprint& pick,
                           const std::vector<std::string>& names,
@@ -6877,120 +6995,29 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // ORD or CLS twins, nor a role, nor a group that changed its size or wasn't coincident.
         // Returns the pick's position, or -1.
         auto rankAmong = [&](const std::vector<int>& place) -> int {
-            if (place.size() < 2 || oldName.empty() || !saved || saved->twinCount < 2
-                || static_cast<int>(place.size()) != saved->twinCount || !saved->center
-                || !saved->twinCentroid || saved->sides.empty()) {
+            if (!saved || place.size() < 2) {
                 return -1;
             }
-            const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
-            if (Base::Distance(*saved->center, *saved->twinCentroid) > eps) {
-                return -1;
-            }
-            auto bareDigits = [](const std::string& count) {
-                return !count.empty() && count.size() < 10
-                    && std::all_of(count.begin(), count.end(), [](char c) {
-                           return std::isdigit(static_cast<unsigned char>(c));
-                       });
-            };
-            const auto oldSections = NameAncestry::splitSections(oldName);
-            const auto oldCopies = copyContexts(oldName);
-            // The one section where \a name differs from the old one, decoded, if every other
-            // section is equal and that one differs at most in its linked names (one kept) and
-            // its bare counter
-            auto differing = [&](std::string_view name, bool& sameCount) -> bool {
-                const auto sections = NameAncestry::splitSections(name);
-                if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies) {
-                    return false;
-                }
-                int found = -1;
-                for (std::size_t j = 0; j < sections.size(); ++j) {
-                    if (sections[j] != oldSections[j]) {
-                        if (found >= 0) {
-                            return false;
-                        }
-                        found = static_cast<int>(j);
-                    }
-                }
-                if (found < 0) {
-                    return false;
-                }
-                DecodedMappedSection x = decodeSection(sections[found]);
-                DecodedMappedSection y = decodeSection(oldSections[found]);
-                for (const auto* d : {&x, &y}) {
-                    if (!bareDigits(d->duplicateCount) || Data::isRoleValue(d->index)
-                        || std::any_of(d->mapperFlags.begin(), d->mapperFlags.end(), [](const auto& f) {
-                               return f == orderedFlag || f == closedTwinFlag;
-                           })) {
-                        return false;
-                    }
-                }
-                if (x.linkedNames.size() != y.linkedNames.size() || x.linkedNames == y.linkedNames
-                    || std::none_of(x.linkedNames.begin(), x.linkedNames.end(), [&](const auto& l) {
-                           return std::find(y.linkedNames.begin(), y.linkedNames.end(), l)
-                               != y.linkedNames.end();
-                       })) {
-                    return false;
-                }
-                sameCount = x.duplicateCount == y.duplicateCount;
-                x.linkedNames = y.linkedNames;
-                x.duplicateCount = y.duplicateCount;
-                return x == y;
-            };
-            int pick = -1;
+            std::vector<const std::vector<std::string>*> placeNames;
+            std::vector<const ElementFingerprint*> placeFingerprints;
             for (int k : place) {
-                const auto& names = pool.elements[k].names;
-                // every member a twin of every other
-                for (int j : place) {
-                    if (j != k
-                        && std::none_of(names.begin(), names.end(), [&](const auto& n) {
-                               const auto& others = pool.elements[j].names;
-                               return std::any_of(others.begin(), others.end(), [&](const auto& m) {
-                                   return isTwinName(n, m);
-                               });
-                           })) {
-                        return -1;
-                    }
-                }
-                bool member = false;
-                bool ranked = false;
-                for (const auto& n : names) {
-                    bool sameCount = false;
-                    if (differing(n, sameCount)) {
-                        member = true;
-                        ranked = ranked || sameCount;
-                    }
-                }
-                if (!member) {
-                    return -1;
-                }
-                if (ranked) {
-                    if (pick >= 0) {
-                        return -1;
-                    }
-                    pick = k;
-                }
+                placeNames.push_back(&pool.elements[k].names);
+                placeFingerprints.push_back(&fingerprintOf(pool.elements[k]));
             }
-            if (pick < 0) {
-                return -1;
-            }
-            // The group whole at the place: no twin of the pick elsewhere
-            const auto& pickNames = pool.elements[pick].names;
+            std::vector<const std::vector<std::string>*> otherNames;
             for (std::size_t g = 0; g < pool.elements.size(); ++g) {
-                const auto& others = pool.elements[g].names;
-                if (std::find(place.begin(), place.end(), static_cast<int>(g)) == place.end()
-                    && std::any_of(others.begin(), others.end(), [&](const auto& m) {
-                           return std::any_of(pickNames.begin(), pickNames.end(), [&](const auto& n) {
-                               return isTwinName(m, n);
-                           });
-                       })) {
-                    return -1;
+                if (std::find(place.begin(), place.end(), static_cast<int>(g)) == place.end()) {
+                    otherNames.push_back(&pool.elements[g].names);
                 }
             }
-            const ElementFingerprint& own = fingerprintOf(pool.elements[pick]);
-            if (own.sides.empty() || !sidesAgree(saved->sides, own.sides, input.tolerances.angle)) {
-                return -1;
-            }
-            return pick;
+            const int at = rankAmongTwins(oldName,
+                                          *saved,
+                                          placeNames,
+                                          placeFingerprints,
+                                          otherNames,
+                                          input.continuationDistance * std::max(1.0, input.diagonal),
+                                          input.tolerances.angle);
+            return at < 0 ? -1 : place[at];
         };
         // Takes rankAmong()'s pick at the place, warned with its twins listed (role `place`)
         auto takeRanked = [&](int pick, const std::vector<int>& place) {

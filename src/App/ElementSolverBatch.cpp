@@ -2055,10 +2055,17 @@ bool solveElementReferences(DocumentObject* feature,
         bool carried = false;
         std::optional<std::vector<std::string>> places;
         bool indexAtPlace = false;
-        // The one element at the place, the index's own not there too
+        // Of several coincident twins at the place, the one that kept the old rank
+        // (Data::rankAmongTwins(), ops#1334 fix 3h), else empty
+        std::string ranked;
+        // The one element at the place, or the ranked one among coincident twins, the index's
+        // own not there too
         std::string one() const
         {
-            return places && places->size() == 1 && !indexAtPlace ? places->front() : std::string();
+            if (!places || indexAtPlace) {
+                return {};
+            }
+            return places->size() == 1 ? places->front() : ranked;
         }
     };
     auto missingPlace = [&](const SolverEntry& entry) {
@@ -2075,6 +2082,44 @@ bool solveElementReferences(DocumentObject* feature,
             place.places = elementsAt(place.saved, index, false);
             place.indexAtPlace = place.exists
                 && Data::atSamePlace(place.saved, place.now, diagonal, tolerances, continuationDistance);
+            if (place.places && place.places->size() > 1 && !place.indexAtPlace) {
+                // Coincident twins renamed together (a line in two shells): the member that kept
+                // the old rank, as the solver takes it outside a migration (fix 3b)
+                const auto& elements = pool(indexType(index));
+                std::vector<const std::vector<std::string>*> placeNames;
+                std::vector<Data::ElementFingerprint> fingerprints;
+                std::vector<const std::vector<std::string>*> otherNames;
+                for (const auto& at : *place.places) {
+                    for (const auto& element : elements) {
+                        if (element.index == at) {
+                            placeNames.push_back(&element.names);
+                            fingerprints.push_back(fingerprintOf(at));
+                        }
+                    }
+                }
+                for (const auto& element : elements) {
+                    if (std::find(place.places->begin(), place.places->end(), element.index)
+                        == place.places->end()) {
+                        otherNames.push_back(&element.names);
+                    }
+                }
+                std::vector<const Data::ElementFingerprint*> placeFingerprints;
+                for (const auto& fingerprint : fingerprints) {
+                    placeFingerprints.push_back(&fingerprint);
+                }
+                if (placeNames.size() == place.places->size()) {
+                    const int at = Data::rankAmongTwins(plainName(entry.oldName),
+                                                        place.saved,
+                                                        placeNames,
+                                                        placeFingerprints,
+                                                        otherNames,
+                                                        continuationDistance * std::max(1.0, diagonal),
+                                                        tolerances.angle);
+                    if (at >= 0) {
+                        place.ranked = (*place.places)[at];
+                    }
+                }
+            }
         }
         return place;
     };
@@ -2754,6 +2799,22 @@ bool solveElementReferences(DocumentObject* feature,
                     item.candidates.emplace_back(pick, nameAt(pick));
                     item.candidateRoles.emplace_back("place");
                     item.candidateDistances.push_back(std::numeric_limits<double>::quiet_NaN());
+                    if (pick == place.ranked) {
+                        // Its coincident twins sit there too: listed, so the warning names them
+                        std::string twins;
+                        for (const auto& other : *places) {
+                            if (other != pick) {
+                                item.candidates.emplace_back(other, nameAt(other));
+                                item.candidateRoles.emplace_back("place");
+                                item.candidateDistances.push_back(
+                                    std::numeric_limits<double>::quiet_NaN()
+                                );
+                                twins += (twins.empty() ? "" : ", ") + other;
+                            }
+                        }
+                        item.evidence += " with its coincident twin" + std::string(places->size() > 2 ? "s " : " ")
+                            + twins + "; " + pick + " kept the old rank";
+                    }
                     FC_LOG(
                         referenceName(entry->prop)
                         << "[" << entry->index << "]: " << entry->oldName << " -> " << pick
