@@ -13,8 +13,9 @@ check now reads a refused face again by the readouts' adaptive integration.
 
 Expected, geometrically: the refined body has the unsplit body's faces (count and kinds), is valid,
 and has its volume. The wrong merge the area check exists for, a group built on the complement of
-its pieces, is still refused when the complement has the same area (half a torus). The UnifySameDomain
-fallback, taken when the uniter's cylinder groups are refused, merges the same torus."""
+its pieces, is still refused when the complement has the same area (half a torus). The
+UnifySameDomain fallback, taken when the uniter's cylinder groups are refused, merges the same
+torus."""
 
 import unittest
 
@@ -109,14 +110,15 @@ class RefineSplitPiecesTest(unittest.TestCase):
                     self.assertAlmostEqual(a, b, places=6)
 
     def testSeparateTorusPiecesStayApart(self):
-        """Row 5: two quarters of one torus ring that touch nowhere (joined by a block between
-        their end discs) are on one surface but not adjacent: they stay two faces"""
+        """Row 5: two quarters of one torus ring that touch nowhere, joined into one solid by a
+        bar through the axis from the first's end disc at 90 degrees to the second's at 270, are
+        on one surface but not adjacent: they stay two faces"""
         a = Part.makeTorus(20, 4, V(0, 0, 0), V(0, 0, 1), -180, 180, 90)
         b = a.copy()
         b.rotate(V(0, 0, 0), V(0, 0, 1), 180)
         bridge = Part.makeBox(4, 44, 4, V(-2, -22, -2))
-        bridge = bridge.cut(Part.makeCylinder(16, 10, V(0, 0, -5)))
         body = a.fuse(b).fuse(bridge)
+        self.assertEqual(len(body.Solids), 1)
         self.assertEqual(kinds(body).get("Toroid"), 2)
         refined = body.removeSplitter()
         self.assertEqual(kinds(refined).get("Toroid"), 2)
@@ -132,7 +134,9 @@ class RefineSplitPiecesTest(unittest.TestCase):
         try:
             for c in (93.0, 96.0, 98.8):
                 with self.subTest(cut=c):
+                    refused = Part.refineCounters()["cylinderFacesRefused"]
                     refined = splitAndFused(body, c).removeSplitter()
+                    self.assertGreater(Part.refineCounters()["cylinderFacesRefused"], refused)
                     self.assertUnsplit(refined, body, "Toroid", "cut x = %g, fallback" % c)
         finally:
             Part.refineRefuseCylinders(previous)
