@@ -5429,6 +5429,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // says the element had a code sibling (ops#1334). Then no guess, no fewer-pieces pick and
         // no tier-3 pick at the quiet level takes a code sibling either.
         bool codeGate = false;
+        // The record's count of code siblings when CS is armed (ops#1334 review r1, K1)
+        int codeRecordSiblings = 0;
         // Tier 1's candidates that the merged-neighbour test dropped (ops#446); the target's
         // faces that hold two of the old element's faces or more, in index order, with how many
         // each holds; and how many of the old element's faces no face holds.
@@ -6205,6 +6207,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // Geometry decides among them (tier 3 at the same place, warned) or the entry breaks,
         // listing them (role `other code`).
         state.codeGate = codeArmed(oldName, savedFingerprint(members));
+        if (state.codeGate) {
+            state.codeRecordSiblings = savedFingerprint(members)->codeSiblings;
+        }
         if (state.codeGate) {
             for (auto it = all.begin(); it != all.end();) {
                 std::pair<std::string, std::string> codes;
@@ -7723,9 +7728,18 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         }
                     }
                     // Never a code sibling (ops#1334): a guess rests on "same maker, same source",
-                    // which the other identity code contradicts
+                    // which the other identity code contradicts when a wall left (C1, C2). Unless
+                    // the pool still holds as many code siblings as the walls the record counted
+                    // (the old one and its siblings): no wall left, every one was rekeyed (C4,
+                    // review r1 K1), and the wide reach's nearest is the old one moved.
                     if (wide.index >= 0 && state.codeGate
-                        && holdsCodeSibling(pool.elements[agree[wide.index]].names, oldName)) {
+                        && holdsCodeSibling(pool.elements[agree[wide.index]].names, oldName)
+                        && std::count_if(pool.elements.begin(),
+                                         pool.elements.end(),
+                                         [&](const auto& element) {
+                                             return holdsCodeSibling(element.names, oldName);
+                                         })
+                            < state.codeRecordSiblings + 1) {
                         otherSource = "; the wide reach's " + pool.elements[agree[wide.index]].index
                             + " has another generating code";
                         wide = Nearest();

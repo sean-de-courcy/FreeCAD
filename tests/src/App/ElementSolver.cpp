@@ -12651,6 +12651,30 @@ TEST(CodeSiblings, guessRefuses)
         << outcomes[0].evidence;
 }
 
+TEST(CodeSiblings, guessTakesRekeyedWallWhenNoneLeft)
+{
+    // C4 (review r1, K1): both walls rekeyed by an edit of the up-to face, none left: the pool
+    // holds as many code siblings as the record's walls, so G2 takes the nearer one, warned
+    CodeWalls w;
+    const std::string codeC = "FCW1_N1000_0_24209_0";
+    auto input = w.input(w.wall(w.codeA),
+                         {element("Face1", {w.wall(codeC)}), element("Face2", {w.wall(w.codeB)})},
+                         1);
+    input.guess = true;
+    input.guessNoStructure = true;
+    measure(input, {{"Face1", w.wallFp(9.4)}, {"Face2", w.wallFp(4)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Guessed) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].element, "Face1") << describe(outcomes[0]);
+
+    // The record counted two siblings (three walls), the pool holds two: a wall left, no guess
+    input.entries[0].fingerprint = w.saved(2);
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].evidence.find("has another generating code"), std::string::npos)
+        << outcomes[0].evidence;
+}
+
 TEST(CodeSiblings, constantCodesAndSourcesUnchanged)
 {
     CodeWalls w;

@@ -1756,8 +1756,17 @@ bool solveElementReferences(DocumentObject* feature,
     double frameDiagonal = 0.0;
     Data::GeometryTolerances frameTolerances;
     double frameDistance = Data::SolveInput().continuationDistance;
-    const std::string framedVersion = std::to_string(Data::ElementFingerprint::VersionWithFrame)
-        + "|";
+    // A record with a frame: version 8 or later (9, code siblings, keeps v8's fields: ops#1334
+    // review r1, T1)
+    auto framedRecord = [](const std::string& record) {
+        int version = 0;
+        std::size_t k = 0;
+        for (; k < record.size() && k < 4 && record[k] >= '0' && record[k] <= '9'; ++k) {
+            version = version * 10 + (record[k] - '0');
+        }
+        return k > 0 && k < record.size() && record[k] == '|'
+            && version >= Data::ElementFingerprint::VersionWithFrame;
+    };
     const bool targetIsBody = geo->getTypeId().isDerivedFrom(Base::Type::fromName("PartDesign::Body"));
     bool sourcesRead = false;
     std::vector<Data::ElementFingerprint::Source> sourcesNow;
@@ -1782,7 +1791,7 @@ bool solveElementReferences(DocumentObject* feature,
         // picks are judged by it too): the reference's record, a snap-back probe's original
         const std::string& record = entry.guessed ? entry.guess.origFingerprint
                                                   : entry.oldFingerprint;
-        if (record.rfind(framedVersion, 0) == 0) {
+        if (framedRecord(record)) {
             if (!frameRead) {
                 frameRead = true;
                 const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
