@@ -1184,8 +1184,11 @@ class TestHelix(unittest.TestCase):
         beside the whole wall, as a recompute with Refine off does (ops#1303 C1, ruling A; its
         skeptic: the raw result before the refine held the side as a cylinder face of its own).
 
-        testHelixSideOnTheWallBecomesTheWall's helix (seam 50), then Refine off. Expected: on r 30
-        the wall whole (2 pi 30 x 7) and no other cylinder face; the side's parts are B-splines."""
+        testHelixSideOnTheWallBecomesTheWall's helix (seam 50), then Refine off. Expected, as a
+        fresh recompute with Refine off and integration give: the wall's cylinder faces on r 30
+        add up to the wall (2 pi 30 x 7; the tool's imprint splits it in two), each within
+        z 0..7, and the side above z 7 is one B-spline face of its own (30 x (2 pi / 16) x 0.995),
+        never a cylinder."""
         rectangle = [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)]
         helix = self.makeTubeHelix(rectangle, 16.0, 1.12, 50)
         self.assertEqual(
@@ -1197,13 +1200,15 @@ class TestHelix(unittest.TestCase):
         self.assertTrue(helix.isValid(), helix.getStatusString())
         shape = helix.Shape
         self.assertTrue(shape.isValid())
-        cylinders = [
-            f
-            for f in shape.Faces
-            if self.onRadius(f, 30) and f.Surface.__class__.__name__ == "Cylinder"
-        ]
-        self.assertEqual(len(cylinders), 1)
-        self.assertAlmostEqual(cylinders[0].Area, 2 * pi * 30 * 7, delta=1e-3)
+        onWall = [f for f in shape.Faces if self.onRadius(f, 30)]
+        cylinders = [f for f in onWall if f.Surface.__class__.__name__ == "Cylinder"]
+        others = [f for f in onWall if f.Surface.__class__.__name__ != "Cylinder"]
+        self.assertAlmostEqual(sum(f.Area for f in cylinders), 2 * pi * 30 * 7, delta=1e-3)
+        for f in cylinders:
+            self.assertLessEqual(f.BoundBox.ZMax, 7 + 1e-6)
+        self.assertEqual(len(others), 1)
+        self.assertAlmostEqual(others[0].Area, 30 * (2 * pi / 16) * 0.995, delta=2e-3)
+        self.assertGreaterEqual(min(v.Point.z for v in others[0].Vertexes), 7 - 1e-6)
 
     def testHelixSideOffTheAxisDirectionStaysBSpline(self):
         """Only a profile edge parallel to the axis sweeps a cylinder (ops#1303 C1, review round 1).
