@@ -64,7 +64,9 @@
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopTools_DataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#include <gp_Cylinder.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Wire.hxx>
@@ -221,41 +223,33 @@ struct MapperImprint: Part::MapperMaker
     TopTools_DataMapOfShapeListOfShape extra;
 };
 
-/** The side faces of \a sweep that lie on a cylinder about \a axis, put on that cylinder
- * (FreeCAD-CH, ops#1303 site C1). On a circular helix (no angle, no growth) the Frenet sweep is
- * a screw motion about the axis, so a profile edge that is a line parallel to the axis, at
- * distance r from it, sweeps a piece of the cylinder of radius r. The pipe builds it as a
- * B-spline, which the refine can't merge with the wall it continues; Onshape's is that wall.
- * Only for a sweep of one turn or less: the face then spans at most one period. \a sweep must be
- * the caller's own copy: its faces and edges are changed in place, so their names stay. Returns
- * false, with \a sweep to be dropped, when a face is off its cylinder by more than \a gate, its
- * pcurves can't be made, or the solid is no longer valid with its volume.
+/** The side faces \a sides of \a sweep (index in its face map, radius), each swept from a profile
+ * edge that is a line parallel to \a axis at that distance from it, put on their cylinder about
+ * the axis (FreeCAD-CH, ops#1303 site C1). On a circular helix (no angle, no growth) the Frenet
+ * sweep is a screw motion about the axis, so such an edge sweeps a piece of that cylinder. The
+ * pipe builds it as a B-spline, which the refine can't merge with the wall it continues;
+ * Onshape's is that wall. Only for a sweep of one turn or less: the face then spans at most one
+ * period. \a sweep must be the caller's own copy: its faces and edges are changed in place, so
+ * their names stay. A face whose vertices or a grid of its points are off the cylinder by more
+ * than \a gate stays a B-spline. \a radii gets the radii of the faces put on cylinders. Returns
+ * false, with \a sweep to be dropped, when a face's pcurves can't be made, it spans over a
+ * period, or the solid is no longer valid with its volume.
  */
 bool sidesOnCylinders(
     TopoDS_Shape& sweep,
-    const TopoDS_Shape& profile,
+    const std::vector<std::pair<int, double>>& sides,
     const gp_Ax1& axis,
     double gate,
-    int& converted
+    std::vector<double>& radii
 )
 {
-    converted = 0;
+    radii.clear();
     const gp_Lin line(axis);
-    std::vector<double> radii;
-    for (TopExp_Explorer xe(profile, TopAbs_EDGE); xe.More(); xe.Next()) {
-        BRepAdaptor_Curve curve(TopoDS::Edge(xe.Current()));
-        if (curve.GetType() != GeomAbs_Line
-            || !curve.Line().Direction().IsParallel(axis.Direction(), Precision::Angular())) {
-            continue;
-        }
-        const double r = line.Distance(curve.Line().Location());
-        if (r > Precision::Confusion()) {
-            radii.push_back(r);
-        }
-    }
-    if (radii.empty()) {
+    if (sides.empty()) {
         return true;
     }
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(sweep, TopAbs_FACE, faces);
     auto volume = [](const TopoDS_Shape& s) {
         GProp_GProps props;
         BRepGProp::VolumeProperties(s, props);
@@ -263,13 +257,16 @@ bool sidesOnCylinders(
     };
     const double before = volume(sweep);
     BRep_Builder builder;
-    for (TopExp_Explorer xf(sweep, TopAbs_FACE); xf.More(); xf.Next()) {
-        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+    for (const auto& [index, radius] : sides) {
+        if (index < 1 || index > faces.Extent()) {
+            return false;
+        }
+        const TopoDS_Face face = TopoDS::Face(faces(index));
         BRepAdaptor_Surface adaptor(face, false);
         if (adaptor.GetType() == GeomAbs_Plane) {
             continue;
         }
-        // The radius every vertex and a grid of points on the face lie at, if any
+        // Every vertex and a grid of points on the face within the gate of the cylinder
         double u0 = 0;
         double u1 = 0;
         double v0 = 0;
@@ -284,20 +281,11 @@ bool sidesOnCylinders(
                 points.push_back(adaptor.Value(u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * j / 8));
             }
         }
-        double radius = -1;
         double deviation = 0;
-        for (double r : radii) {
-            double worst = 0;
-            for (const gp_Pnt& p : points) {
-                worst = std::max(worst, std::fabs(line.Distance(p) - r));
-            }
-            if (worst <= gate) {
-                radius = r;
-                deviation = worst;
-                break;
-            }
+        for (const gp_Pnt& p : points) {
+            deviation = std::max(deviation, std::fabs(line.Distance(p) - radius));
         }
-        if (radius < 0) {
+        if (deviation > gate) {
             continue;
         }
         // The cylinder, its normal the same way as the B-spline's, its seam at the first vertex
@@ -348,15 +336,60 @@ bool sidesOnCylinders(
         if (u1 - u0 > 2 * std::numbers::pi + Precision::PConfusion()) {
             return false;  // over one period
         }
-        ++converted;
+        radii.push_back(radius);
     }
-    if (converted == 0) {
+    if (radii.empty()) {
         return true;
     }
     BRepLib::UpdateTolerances(sweep, false);
     const double after = volume(sweep);
     return BRepCheck_Analyzer(sweep).IsValid()
         && std::fabs(after - before) <= 1e-6 * before + Precision::Confusion();
+}
+
+/** Whether two faces of \a shape that meet at an edge lie on one cylinder about \a axis of a
+ * radius in \a radii (ops#1303 C1): a side put on its cylinder that the refine didn't merge with
+ * the wall it lies on, where the B-spline side left the wall whole (review pr-macsitec-r1, the
+ * wall's seam across the side's part beyond it), or a wall the thread cuts per turn.
+ */
+bool facesOnOneCylinderMeet(
+    const TopoDS_Shape& shape,
+    const gp_Ax1& axis,
+    const std::vector<double>& radii
+)
+{
+    const gp_Lin line(axis);
+    // the radius a face's cylinder about the axis has, among radii, or -1
+    auto radiusOf = [&](const TopoDS_Shape& face) {
+        BRepAdaptor_Surface adaptor(TopoDS::Face(face), false);
+        if (adaptor.GetType() != GeomAbs_Cylinder) {
+            return -1.0;
+        }
+        const gp_Cylinder cylinder = adaptor.Cylinder();
+        if (!cylinder.Axis().Direction().IsParallel(axis.Direction(), Precision::Angular())
+            || line.Distance(cylinder.Location()) > Precision::Confusion()) {
+            return -1.0;
+        }
+        for (double r : radii) {
+            if (std::fabs(cylinder.Radius() - r) <= Precision::Confusion()) {
+                return r;
+            }
+        }
+        return -1.0;
+    };
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    for (int i = 1; i <= edgeFaces.Extent(); ++i) {
+        const TopTools_ListOfShape& faces = edgeFaces(i);
+        if (faces.Extent() != 2 || faces.First().IsSame(faces.Last())) {
+            continue;
+        }
+        const double r = radiusOf(faces.First());
+        if (r >= 0 && radiusOf(faces.Last()) == r) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** The sweep on a one-edge path with its side faces cut at each whole turn (ops#895), named as a
@@ -857,6 +890,7 @@ App::DocumentObjectExecReturn* Helix::execute()
         // 2.4 s, 50 turns 11.7 s; the per-turn build: 0.2 to 1 s).
         const bool canImprint = nameResult && Turns.getValue() <= 20.0;
         bool fellBack = false;
+        bool bsplineSides = false;  // the one-face build again, without the cylinder sides
         auto warn = [this](const std::string& text) {
             if (auto doc = getDocument(); doc && !SiblingOf.getValue()) {
                 const char* previous = doc->getWarningDescription(this);
@@ -916,30 +950,63 @@ App::DocumentObjectExecReturn* Helix::execute()
 
                 // A side on a cylinder about the axis is that cylinder (ops#1303 C1): on a copy,
                 // whose faces keep their names, and only in the one-face build, so a failure
-                // leaves the fallback's sweep as it was
-                if (imprint && std::fabs(Angle.getValue()) < Precision::Confusion()
+                // leaves the fallback's sweep as it was. The sides are the faces generated from
+                // the profile's lines parallel to the axis.
+                std::vector<double> onCylinders;
+                gp_Ax1 helixAxis;
+                if (imprint && !bsplineSides && std::fabs(Angle.getValue()) < Precision::Confusion()
                     && std::fabs(Growth.getValue()) < Precision::Confusion()
                     && Turns.getValue() <= 1.0) {
-                    const Base::Vector3d b = Base.getValue();
-                    const Base::Vector3d d = Axis.getValue();
-                    // in the frame the path is built in (generateHelixPath())
-                    gp_Ax1 axis(gp_Pnt(b.x, b.y, b.z), gp_Dir(d.x, d.y, d.z));
-                    axis.Transform(this->getLocation().Inverted().Transformation());
-                    TopoShape copy = named.makeElementCopy();
-                    TopoDS_Shape sweep = copy.getShape();
-                    int converted = 0;
-                    // the gate: the pipe's approximation of a turn on r 30 is off by 3e-5
-                    bool done = false;
                     try {
-                        done = sidesOnCylinders(sweep, face, axis, 1e-4, converted)
-                            && converted > 0;
+                        const Base::Vector3d b = Base.getValue();
+                        const Base::Vector3d d = Axis.getValue();
+                        // in the frame the path is built in (generateHelixPath())
+                        helixAxis = gp_Ax1(gp_Pnt(b.x, b.y, b.z), gp_Dir(d.x, d.y, d.z));
+                        helixAxis.Transform(this->getLocation().Inverted().Transformation());
+                        const gp_Lin line(helixAxis);
+                        TopTools_IndexedMapOfShape faces;
+                        TopExp::MapShapes(result, TopAbs_FACE, faces);
+                        std::vector<std::pair<int, double>> sides;
+                        for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More(); xe.Next()) {
+                            const TopoDS_Shape& edge = xe.Current();
+                            BRepAdaptor_Curve curve(TopoDS::Edge(edge));
+                            if (curve.GetType() != GeomAbs_Line
+                                || !curve.Line().Direction().IsParallel(
+                                    helixAxis.Direction(),
+                                    Precision::Angular()
+                                )) {
+                                continue;
+                            }
+                            const double r = line.Distance(curve.Line().Location());
+                            if (r <= Precision::Confusion()) {
+                                continue;
+                            }
+                            for (const TopoDS_Shape& made : mkPS.Generated(edge)) {
+                                if (const int index = faces.FindIndex(made); index > 0) {
+                                    sides.emplace_back(index, r);
+                                }
+                            }
+                        }
+                        if (!sides.empty()) {
+                            // the copy's face map is the sweep's, index for index
+                            TopoShape copy = named.makeElementCopy();
+                            TopoDS_Shape sweep = copy.getShape();
+                            // the gate: the pipe's approximation of a turn on r 30 is off by 3e-5
+                            if (sidesOnCylinders(sweep, sides, helixAxis, 1e-4, onCylinders)
+                                && !onCylinders.empty()) {
+                                named = copy;
+                                result = copy.getShape();
+                            }
+                            else {
+                                onCylinders.clear();
+                            }
+                        }
                     }
                     catch (const Standard_Failure&) {
-                        done = false;  // the B-spline sides, as before
+                        onCylinders.clear();  // the B-spline sides, as before
                     }
-                    if (done) {
-                        named = copy;
-                        result = copy.getShape();
+                    catch (const Base::Exception&) {
+                        onCylinders.clear();
                     }
                 }
 
@@ -1107,6 +1174,14 @@ App::DocumentObjectExecReturn* Helix::execute()
                 // store shape before refinement
                 this->rawShape = solid;
                 solid = refineShapeIfActive(solid);
+                // A side put on its cylinder that left two faces on it meeting: the pipe's
+                // B-spline sides instead, which left the wall as it was (ops#1303 C1)
+                if (!onCylinders.empty()
+                    && facesOnOneCylinderMeet(solid.getShape(), helixAxis, onCylinders)) {
+                    bsplineSides = true;
+                    --attempt;
+                    continue;
+                }
                 if (!isSingleSolidRuleSatisfied(solid.getShape())) {
                     return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                         "Exception",

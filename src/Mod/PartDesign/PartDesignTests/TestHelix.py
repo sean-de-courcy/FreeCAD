@@ -864,17 +864,19 @@ class TestHelix(unittest.TestCase):
         return all(abs(math.hypot(p.x, p.y) - r) < 1e-4 for p in points)
 
     def testThreadLeavesItsWallInOneFacePerTurnAndOne(self):
-        """A thread wound on a wall from its seam to its top leaves the wall in turns + 1 faces
+        """A thread wound on a wall from the wall's seam line leaves the wall in turns + 1 faces
         (ops#1303 C2, face-count debt ops#1362; Onshape keeps one face).
 
         A triangle (r 30, z 0.6) .. (r 31, z 1.0) .. (r 30, z 1.4) with its base on the tube's
-        outer wall, wound 1 turn (pitch 5.6) and 2 turns (pitch 2.5). The wall less the strip
-        under the thread is an annulus, and every line of a cylinder's seam also crosses it as a
-        chord between the strip and the top: one OCCT face needs a span of turns + 1 periods,
-        which breaks OCCT's booleans (testRefineKeepsThreadWallWithinOnePeriod). Pinned: turns + 1
-        faces on r 30, each within one period, whose areas add up to the wall's less the strip
-        (0.8 high, 2 pi 30 long per turn); the volume is the tube's plus the profile's area (0.4)
-        swept round its centroid (r 30.3333) per turn (Pappus)."""
+        outer wall, on the line of the tube's seam, wound 1 turn (pitch 5.6, ending on the top
+        edge) and 2 turns (pitch 2.5, ending at z 6.4). With 1 turn the wall less the strip is an
+        annulus that every seam line also crosses as a chord between the strip and the top: one
+        OCCT face needs a span of two periods, which breaks OCCT's booleans
+        (testRefineKeepsThreadWallWithinOnePeriod). With 2 turns the seam on the profile's line
+        adds one face (a seam elsewhere would give 2). Pinned: turns + 1 faces on r 30, each
+        within one period, whose areas add up to the wall's less the strip (0.8 high, 2 pi 30
+        long per turn); the volume is the tube's plus the profile's area (0.4) swept round its
+        centroid (r 30.3333) per turn (Pappus)."""
         tube = pi * (30**2 - 26**2) * 7
         triangle = [(30.0, 0.6), (31.0, 1.0), (30.0, 1.4)]
         for turns, pitch in ((1, 5.6), (2, 2.5)):
