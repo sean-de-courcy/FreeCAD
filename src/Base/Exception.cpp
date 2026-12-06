@@ -758,3 +758,5 @@ void SignalException::throw_signal(const int signum)
     throw std::runtime_error("throw_signal");
 }
 #endif
+
+// ops#1346 probe: CI Lint configure check, never merged
