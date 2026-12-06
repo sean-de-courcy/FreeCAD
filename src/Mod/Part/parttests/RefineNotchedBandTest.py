@@ -205,7 +205,8 @@ class RefineNotchedBandTest(unittest.TestCase):
         # circle. The two hyperbolas the plane leaves meet at one vertex on that circle, so the
         # lateral's boundary touches itself there: the refine keeps its two faces, where Onshape
         # has one. With the plane 0.001 off the circle (no shared vertex) the lateral is one face.
-        # Pinned to today's behaviour until Sean's ruling on ops#1223.
+        # Pinned to today's split: face-count debt (ops#1223; Sean's ruling via c909, ops#673
+        # 7448296473: "Okay for now, goes as debt with the rest of the face number work").
         def flattened(x):
             cone = Part.makeCone(5, 10, 5)
             blade = Part.Face(
