@@ -269,6 +269,7 @@ from PartDesignTests.TestStudioPartMirror import TestStudioPartMirror
 from PartDesignTests.TestStudioTransform import TestStudioTransform  # FreeCAD-CH, ops#655
 from PartDesignTests.TestResultCheck import TestManyHoles  # FreeCAD-CH, kernel-9
 from PartDesignTests.TestResultCheck import TestThreadEndRevolve  # FreeCAD-CH, kernel safety 10 (FSLC #30)
+from PartDesignTests.TestResultCheck import TestSliverMergeVolume  # FreeCAD-CH, ops#1082 T2
 from PartDesignTests.TestStudioMerge import TestStudioMerge
 from PartDesignTests.TestStudioDressUp import TestStudioDressUp
 from PartDesignTests.TestDressUpRelinkHome import TestDressUpRelinkHome  # FreeCAD-CH, ops#818

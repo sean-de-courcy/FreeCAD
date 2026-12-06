@@ -16476,6 +16476,11 @@ TopoShape& TopoShape::makeElementBoolean(
     if (buildShell) {
         makeElementShell(true, nullptr, elementMapPolicy);
     }
+    if (!sliverMerged.shape.IsNull()) {
+        // For PartDesign's volume check, which integrates the Boolean's own faces in place of
+        // the merged ones (OCCT integrates those short: notes/sliver-merge-1082.md section 27)
+        recordSliverMerge(sliverMerged, mk->Shape(), getShape());
+    }
     if (inputsValid) {
         *inputsValid = allValid;
     }
