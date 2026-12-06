@@ -1,0 +1,10 @@
+# On the refine lane, up-to-face's always-on refine rejoins each first-contact wall's main face and sliver, and the rejoined
+# face gets back its whole GEN name. The SubShapeBinder of the outer wall stores that name. When the outer wall goes
+# (x1 3 -> 2.1), the reference solver's tier 1 resolves it to the inner wall, generated from the same source face (wall codes
+# FCW1_N1000_0_23009_0 vs _16530_0): "overlap 0.33, sources overlap", no warning (ops#1334 comment 7450784070). The defect is the
+# solver's, fixed in its own PR (c909's ruling, 2026-12-06); the assertion stays. Remove this file when that fix merges.
+
+issue: ops#1355
+
+reason: tier 1 of the reference solver rebinds the lost outer wall to its sibling, the inner wall, silently (refine lane exposes it)
+cli  PartDesignTests.TestRevolve.TestRevolve.testRevolutionUpToTwoFoldsNamesEachWall

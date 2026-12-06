@@ -2701,6 +2701,152 @@ public:
     }
 
 private:
+    // A pole edge's curve on the copy surface and its range, as put back after a refused face
+    struct PoleCurve
+    {
+        TopoDS_Edge edge;
+        Handle(Geom2d_Curve) curve;
+        double from = 0.0;
+        double to = 0.0;
+    };
+
+    // The u interval a degenerated edge's curve on `surface` spans (u at its two ends, low first)
+    static bool poleSpan(
+        const TopoDS_Edge& edge,
+        const Handle(Geom_Surface) & surface,
+        std::pair<double, double>& span
+    )
+    {
+        double from = 0.0, to = 0.0;
+        const Handle(Geom2d_Curve) curve
+            = BRep_Tool::CurveOnSurface(edge, surface, TopLoc_Location(), from, to);
+        if (curve.IsNull()) {
+            return false;
+        }
+        span = std::minmax(curve->Value(from).X(), curve->Value(to).X());
+        return true;
+    }
+
+    // ops#1334: ShapeFix_Wire's FixShifted moves the curves of a piece lying a period off the
+    // merged face's range (degenerated edges left alone), and FixLacking closes the gap left at that
+    // piece's pole (a degenerated boundary edge) with a new degenerated edge, while the other
+    // pieces' poles are kept. Which pole is new follows the pieces' order (a pipe's hole round at a
+    // sharp bend, swept one way or the other), and a kept and a new pole edge differ (centre of
+    // mass, name). Each new pole edge is replaced by the one group pole the face lacks at the same
+    // vertex over the same u interval, which takes the new edge's curve on the face; `changed`
+    // gets each such pole's curve as it was, for putBackPoles() if the face is refused. The face
+    // as fixed, unchanged, when a new pole has no single such partner; null for a null face
+    static TopoDS_Face ownPoles(
+        const EdgeVectorType& edges,
+        const Handle(Geom_Surface) & surface,
+        const TopoDS_Face& face,
+        std::vector<PoleCurve>& changed
+    )
+    {
+        if (face.IsNull()) {
+            return face;
+        }
+        TopTools_IndexedMapOfShape boundary;
+        std::vector<TopoDS_Edge> poles;  // the group's own
+        for (const auto& edge : edges) {
+            boundary.Add(edge);
+            if (BRep_Tool::Degenerated(edge)) {
+                poles.push_back(edge);
+            }
+        }
+        TopTools_IndexedMapOfShape kept;
+        TopExp::MapShapes(face, TopAbs_EDGE, kept);
+        constexpr double same = 1e-7;
+        std::vector<std::pair<TopoDS_Edge, TopoDS_Edge>> pairs;  // new edge, group pole
+        TopTools_IndexedMapOfShape taken;
+        for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            if (!BRep_Tool::Degenerated(edge) || boundary.Contains(edge)) {
+                continue;
+            }
+            std::pair<double, double> span;
+            if (!poleSpan(edge, surface, span)) {
+                return face;
+            }
+            const TopoDS_Edge* own = nullptr;
+            int partners = 0;
+            for (const auto& pole : poles) {
+                std::pair<double, double> poleAt;
+                if (kept.Contains(pole) || taken.Contains(pole)
+                    || !TopExp::FirstVertex(pole).IsSame(TopExp::FirstVertex(edge))
+                    || !poleSpan(pole, surface, poleAt)
+                    || std::fabs(poleAt.first - span.first) > same
+                    || std::fabs(poleAt.second - span.second) > same) {
+                    continue;
+                }
+                own = &pole;
+                ++partners;
+            }
+            if (partners != 1) {
+                return face;
+            }
+            taken.Add(*own);
+            pairs.emplace_back(edge, *own);
+        }
+        if (pairs.empty()) {
+            return face;
+        }
+        Handle(ShapeBuild_ReShape) reshape = new ShapeBuild_ReShape();
+        BRep_Builder builder;
+        for (const auto& [edge, own] : pairs) {
+            PoleCurve before;
+            before.edge = own;
+            before.curve = BRep_Tool::CurveOnSurface(
+                own,
+                surface,
+                TopLoc_Location(),
+                before.from,
+                before.to
+            );
+            double from = 0.0, to = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, from, to);
+            if (curve.IsNull()) {
+                putBackPoles(changed, surface);
+                return face;
+            }
+            changed.push_back(before);
+            builder.UpdateEdge(
+                own,
+                Handle(Geom2d_Curve)::DownCast(curve->Copy()),
+                surface,
+                TopLoc_Location(),
+                BRep_Tool::Tolerance(own)
+            );
+            builder.Range(own, surface, TopLoc_Location(), from, to);
+            reshape->Replace(edge.Oriented(TopAbs_FORWARD), own.Oriented(TopAbs_FORWARD));
+        }
+        const TopoDS_Shape result = reshape->Apply(face);
+        if (result.IsNull() || result.ShapeType() != TopAbs_FACE) {
+            putBackPoles(changed, surface);
+            return face;
+        }
+        return TopoDS::Face(result);
+    }
+
+    // The pole curves ownPoles() replaced, put back as they were (the seeded ones)
+    static void putBackPoles(std::vector<PoleCurve>& changed, const Handle(Geom_Surface) & surface)
+    {
+        BRep_Builder builder;
+        for (const auto& pole : changed) {
+            builder.UpdateEdge(
+                pole.edge,
+                pole.curve,
+                surface,
+                TopLoc_Location(),
+                BRep_Tool::Tolerance(pole.edge)
+            );
+            if (!pole.curve.IsNull()) {
+                builder.Range(pole.edge, surface, TopLoc_Location(), pole.from, pole.to);
+            }
+        }
+        changed.clear();
+    }
+
     TopoDS_Face build(
         const FaceVectorType& faces,
         const Tolerances& before,
@@ -2799,9 +2945,11 @@ private:
             if (!done) {
                 continue;
             }
-            TopoDS_Face face = fixFace(maker.Face());
+            std::vector<PoleCurve> changed;
+            TopoDS_Face face = ownPoles(edges, surface, fixFace(maker.Face()), changed);
             if (face.IsNull() || !withinThePeriod(face, true) || !BRepCheck_Analyzer(face).IsValid()
                 || !coversGroup(faces, face) || !sameCentre(faces, face)) {
+                putBackPoles(changed, surface);
                 continue;
             }
             switch (sideOnGroup(faces, face)) {
@@ -2814,6 +2962,7 @@ private:
                 case Side::Unknown:
                     break;
             }
+            putBackPoles(changed, surface);
         }
         return {};
     }
