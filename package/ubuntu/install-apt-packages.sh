@@ -39,6 +39,7 @@ packages=(
   libgtest-dev
   libgmock-dev
   libfmt-dev
+  libharfbuzz-dev
   libkdtree++-dev
   libmedc-dev
   libocct-data-exchange-dev
