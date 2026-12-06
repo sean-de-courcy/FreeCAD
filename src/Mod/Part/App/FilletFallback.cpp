@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <numbers>
@@ -117,6 +118,7 @@
 #include <ShapeAnalysis_Surface.hxx>
 #include <ShapeFix_Edge.hxx>
 #include <ShapeFix_Shell.hxx>
+#include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <NCollection_DataMap.hxx>
 #include <NCollection_Map.hxx>
@@ -23766,6 +23768,159 @@ constexpr double corner2PartTolerance = 2e-5;
 
 constexpr double corner2PartToleranceFloor = 2e-4;
 
+/// A switch for measuring only (ops#1136, 9.22's tests): FREECAD_CH_FILL_TOLERANCE=off keeps the fills'
+/// vertex tolerances as the Booleans left them; =restore lowers them and then restores them, as a
+/// failed guard would
+std::string fillToleranceMode()
+{
+#ifdef _MSC_VER
+    std::string mode;
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_FILL_TOLERANCE") == 0 && value) {
+        mode = value;
+        std::free(value);
+    }
+    return mode;
+#else
+    const char* value = std::getenv("FREECAD_CH_FILL_TOLERANCE");
+    return value ? value : "";
+#endif
+}
+
+/** The fills' honest vertex tolerances (notes 9.20-9.22): cutting a plane round's fill by a loft
+ * round's rounded air leaves the new vertex where the two rounds' edges cross at a grazing angle with
+ * a tolerance of about 2e-5, though its real gaps are 1e-13. Its tolerance sphere then reaches the
+ * base's loft face at the hip, and the one-shot fuse pairs faces wrongly there: it comes back empty
+ * or split (h6b r 5.98-7, 9), or with a hip needle. Before the fuse, each fill vertex's tolerance is
+ * lowered to what it needs: the tolerances of its edges and of their faces, and 1.2 x its gap to each
+ * edge's 3D curve and pcurves at its own parameter. Never raised; no edge or face is touched. Shared
+ * vertices count once, over every fill. A vertex is left as it is when it is a base vertex, INTERNAL
+ * or EXTERNAL on an edge, without a parameter or pcurve on one of its edges, or above check 4's bound
+ * (so check 4 keeps refusing an inflated vertex). If a fill that was valid is not valid afterwards,
+ * every lowered vertex gets its old tolerance back. Returns the fills' largest tolerance before
+ * lowering: the hip needle swap's match is sized from it (9.22, 1)
+ */
+double lowerFillTolerances(const TopoDS_Shape& baseShape, const std::vector<TopoDS_Shape>& fills, double bound)
+{
+    double before = 0.0;
+    for (const auto& fill : fills) {
+        before = std::max(before, largestTolerance(fill));
+    }
+    const std::string mode = fillToleranceMode();
+    if (mode == "off") {
+        return before;
+    }
+    TopoDS_Compound all;
+    BRep_Builder builder;
+    builder.MakeCompound(all);
+    for (const auto& fill : fills) {
+        builder.Add(all, fill);
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopExp::MapShapesAndUniqueAncestors(all, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(all, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    TopTools_IndexedMapOfShape baseVertices;
+    TopExp::MapShapes(baseShape, TopAbs_VERTEX, baseVertices);
+    std::vector<bool> valid;
+    for (const auto& fill : fills) {
+        valid.push_back(BRepCheck_Analyzer(fill).IsValid());
+    }
+    // The vertex's own occurrence in the edge: its orientation, and whether it is there at all
+    const auto orientationIn = [](const TopoDS_Vertex& vertex, const TopoDS_Edge& edge) {
+        for (TopoDS_Iterator it(edge, Standard_False, Standard_False); it.More(); it.Next()) {
+            if (it.Value().IsSame(vertex)) {
+                return it.Value().Orientation();
+            }
+        }
+        return TopAbs_INTERNAL;
+    };
+    struct Lowered
+    {
+        TopoDS_Vertex vertex;
+        double tolerance;
+    };
+    std::vector<Lowered> lowered;
+    int aboveBound = 0;
+    int kept = 0;
+    double largestAbove = 0.0;
+    for (int k = 1; k <= vertexEdges.Extent(); ++k) {
+        const TopoDS_Vertex& vertex = TopoDS::Vertex(vertexEdges.FindKey(k));
+        const double prior = BRep_Tool::Tolerance(vertex);
+        if (baseVertices.Contains(vertex)) {
+            ++kept;
+            continue;
+        }
+        if (prior > bound) {
+            ++aboveBound;
+            largestAbove = std::max(largestAbove, prior);
+            continue;
+        }
+        const gp_Pnt point = BRep_Tool::Pnt(vertex);
+        double need = 1e-7;
+        bool honest = true;
+        try {
+            for (const auto& e : vertexEdges.FindFromIndex(k)) {
+                const TopoDS_Edge& edge = TopoDS::Edge(e);
+                const TopAbs_Orientation orientation = orientationIn(vertex, edge);
+                if (orientation != TopAbs_FORWARD && orientation != TopAbs_REVERSED) {
+                    honest = false;
+                    break;
+                }
+                need = std::max(need, BRep_Tool::Tolerance(edge));
+                for (const auto& f : edgeFaces.FindFromKey(edge)) {
+                    need = std::max(need, BRep_Tool::Tolerance(TopoDS::Face(f)));
+                }
+                if (BRep_Tool::Degenerated(edge)) {
+                    continue;
+                }
+                need = std::max(need, 1.2 * BRepAdaptor_Curve(edge).Value(BRep_Tool::Parameter(vertex, edge)).Distance(point));
+                for (const auto& f : edgeFaces.FindFromKey(edge)) {
+                    const TopoDS_Face& face = TopoDS::Face(f);
+                    Standard_Real first = 0.0;
+                    Standard_Real last = 0.0;
+                    if (BRep_Tool::CurveOnSurface(edge, face, first, last).IsNull()) {
+                        honest = false;
+                        break;
+                    }
+                    const BRepAdaptor_Curve onFace(edge, face);
+                    need = std::max(need, 1.2 * onFace.Value(BRep_Tool::Parameter(vertex, edge, face)).Distance(point));
+                }
+                if (!honest) {
+                    break;
+                }
+            }
+        }
+        catch (const Standard_Failure&) {
+            honest = false;
+        }
+        if (!honest) {
+            ++kept;
+            continue;
+        }
+        if (prior > 1.01 * need) {
+            lowered.push_back({vertex, prior});
+            ShapeFix_ShapeTolerance().SetTolerance(vertex, need, TopAbs_VERTEX);
+        }
+    }
+    bool restore = mode == "restore";
+    for (size_t i = 0; i < fills.size() && !restore && !lowered.empty(); ++i) {
+        restore = valid[i] && !BRepCheck_Analyzer(fills[i]).IsValid();
+    }
+    if (restore) {
+        for (const auto& vertex : lowered) {
+            ShapeFix_ShapeTolerance().SetTolerance(vertex.vertex, vertex.tolerance, TopAbs_VERTEX);
+        }
+        FC_WARN("Corner2Part: " << (mode == "restore" ? "switched to restore" : "a fill made invalid")
+                << ": the " << lowered.size() << " lowered fill vertex tolerances restored");
+        return before;
+    }
+    FC_LOG("Corner2Part: " << lowered.size() << " fill vertex tolerances lowered (largest before " << before << "), "
+           << kept << " kept, " << aboveBound << " above check 4's bound (largest " << largestAbove << ")");
+    return before;
+}
+
 /** A hip needle's swap (9.13, with 9.14's changes): at a hip between a plane and a loft at a ring
  * vertex, the loft round's fill past the plane round's reach is a wedge as thin as the fills'
  * tolerance, its top on the plane. The fuse keeps or drops it by luck; dropped, it leaves a needle,
@@ -23785,6 +23940,7 @@ TopoDS_Shape swapHipNeedles(
     const TopoDS_Shape& fused,
     const Handle(BRepTools_History) & fuseHistory,
     double bound,
+    double fillTolerance,
     Handle(BRepTools_History) * history
 )
 {
@@ -23835,10 +23991,7 @@ TopoDS_Shape swapHipNeedles(
     if (hips.empty()) {
         return fused;
     }
-    double fillTolerance = 0.0;
-    for (const auto& fill : fills) {
-        fillTolerance = std::max(fillTolerance, largestTolerance(fill));
-    }
+    // fillTolerance: the fills' largest tolerance before lowerFillTolerances (9.22, 1)
     const double match = 2.0 * fillTolerance + 1e-7;
     for (auto& hip : hips) {
         for (const auto& fill : fills) {
@@ -24474,6 +24627,8 @@ TopoDS_Shape constructCorner2Part(
     // The fuse, and the strips' merge into their faces
     std::vector<Stage> stages;
     Handle(BRepTools_History) fuseHistory;
+    const double bound = corner2PartToleranceFloor + corner2PartTolerance * radius;
+    const double fillTolerance = lowerFillTolerances(baseShape, fills, bound);
     TopoDS_Shape shape = c2pBoolean<BRepAlgoAPI_Fuse>(baseShape, fills, "the fuse of the rounds", &fuseHistory);
     stages.emplace_back(fuseHistory, shape);
     // OCCT's fuse can return an empty shape with no error (h6b r 6.02, 7.02): name it apart from a split
@@ -24485,7 +24640,7 @@ TopoDS_Shape constructCorner2Part(
     {
         // The hip needles (9.13): before refine, which merges each into its plane face
         Handle(BRepTools_History) swapHistory;
-        shape = swapHipNeedles(baseShape, ring, fills, shape, fuseHistory, corner2PartToleranceFloor + corner2PartTolerance * radius, &swapHistory);
+        shape = swapHipNeedles(baseShape, ring, fills, shape, fuseHistory, bound, fillTolerance, &swapHistory);
         if (!swapHistory.IsNull()) {
             stages.emplace_back(swapHistory, shape);
         }
@@ -24501,7 +24656,7 @@ TopoDS_Shape constructCorner2Part(
     if (!BRepCheck_Analyzer(shape).IsValid()) {
         refuseBoolean("Corner2Part: the result is not valid");
     }
-    if (largestTolerance(shape) > corner2PartToleranceFloor + corner2PartTolerance * radius) {
+    if (largestTolerance(shape) > bound) {
         refuse("Corner2Part: a tolerance of " + describe(largestTolerance(shape)) + " in the result");
     }
     {
