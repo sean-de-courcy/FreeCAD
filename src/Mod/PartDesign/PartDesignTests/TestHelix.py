@@ -825,13 +825,20 @@ class TestHelix(unittest.TestCase):
     # ops#1303 site C: a helix on a tube r 26..30, height 7, Refine on. Onshape keeps the wall the
     # helix lies on as one cylinder face (C2: OCCT can't, debt), and a helix side lying on that
     # cylinder becomes part of it (C1).
-    def makeTubeHelix(self, corners, pitch, height, seam=0, leftHanded=False):
+    def makeTubeHelix(self, corners, pitch, height, seam=0, leftHanded=False, placed=False):
+        """The seam is turned by the shape itself, or by the base feature's placement if placed"""
         body = self.Doc.addObject("PartDesign::Body", "Body")
         planes = {f.Role: f for f in body.Origin.OriginFeatures}
         base = self.Doc.addObject("Part::Feature", "Tube")
         tube = Part.makeCylinder(30, 7).cut(Part.makeCylinder(26, 7))
-        tube.rotate(Base.Vector(0, 0, 0), Base.Vector(0, 0, 1), seam)
-        base.Shape = tube
+        if placed:
+            base.Shape = tube
+            base.Placement = FreeCAD.Placement(
+                Base.Vector(0, 0, 0), FreeCAD.Rotation(Base.Vector(0, 0, 1), seam)
+            )
+        else:
+            tube.rotate(Base.Vector(0, 0, 0), Base.Vector(0, 0, 1), seam)
+            base.Shape = tube
         body.BaseFeature = base
         profile = body.newObject("Sketcher::SketchObject", "Profile")
         profile.AttachmentSupport = [(planes["XZ_Plane"], "")]
@@ -924,6 +931,94 @@ class TestHelix(unittest.TestCase):
                 self.assertAlmostEqual(
                     shape.Volume, tube + (30**2 - 29**2) / 2 * angle * above, delta=1e-3
                 )
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+
+    def testHelixSideOnTheWallStaysApartWhereTheTubeSeamCutsIt(self):
+        """Where the tube's seam crosses the helix side above the wall but not the strip below it,
+        the side stays the B-spline beside a whole wall: integration's result (ops#1303 C1, review
+        round 1; Onshape merges them, face-count debt ops#1362).
+
+        The rectangle of testHelixSideOnTheWallBecomesTheWall (0..25.2 deg) with the tube's seam
+        at 15 and 22 deg, which lies past the strip under z 7 (0..11.25 deg), and at 20 deg by the
+        base's placement. The cylinder side would meet the wall across the seam and the refine
+        would split the wall, so the build keeps the B-spline side. Expected: the wall whole
+        (2 pi 30 x 7) and one B-spline face for the side's part above z 7, the volume as before."""
+        rectangle = [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)]
+        above = 0.5 * 0.5 + 0.5 * 0.5**2 + (1.12 - 0.5)
+        angle = 2 * pi / 16
+        tube = pi * (30**2 - 26**2) * 7
+        for seam, placed in ((15, False), (22, False), (20, True)):
+            with self.subTest(seam=seam, placed=placed):
+                helix = self.makeTubeHelix(rectangle, 16.0, 1.12, seam, placed=placed)
+                shape = helix.Shape
+                local = shape.copy()
+                local.Placement = FreeCAD.Placement()
+                onWall = sorted(
+                    (f for f in local.Faces if self.onRadius(f, 30)), key=lambda f: -f.Area
+                )
+                kinds = [f.Surface.__class__.__name__ for f in onWall]
+                self.assertEqual(kinds, ["Cylinder", "BSplineSurface"])
+                self.assertAlmostEqual(onWall[0].Area, 2 * pi * 30 * 7, delta=1e-3)
+                self.assertAlmostEqual(onWall[1].Area, 30 * angle * above, delta=1e-3)
+                self.assertAlmostEqual(
+                    shape.Volume, tube + (30**2 - 29**2) / 2 * angle * above, delta=1e-3
+                )
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+
+    def testHelixSideOffTheAxisDirectionStaysBSpline(self):
+        """Only a profile edge parallel to the axis sweeps a cylinder (ops#1303 C1, review round 1).
+
+        A profile r 1..30, z 0..20 on XZ whose outer side is the line (30, 0)-(30, 19), parallel
+        to Z, then the line (30, 19)-(30 + 9e-5, 20), tilted off Z by less than the cylinder
+        test's tolerance (1e-4), swept 0.5 turn at pitch 40, alone, Refine off and on. Expected:
+        the side swept by the parallel line is the cylinder r 30; the side swept by the tilted
+        line, which spans r 30..30 + 9e-5, stays a B-spline, and the helix of (30, 19) between
+        them stays an edge; the volume is the profile swept round Z (Pappus)."""
+        d = 9e-5
+        pappus = pi * (19 * (30**2 - 1) / 2 + (899 + 30 * d + d * d / 3) / 2)
+        for refine in (False, True):
+            with self.subTest(refine=refine):
+                body = self.Doc.addObject("PartDesign::Body", "Body")
+                planes = {f.Role: f for f in body.Origin.OriginFeatures}
+                profile = body.newObject("Sketcher::SketchObject", "Profile")
+                profile.AttachmentSupport = [(planes["XZ_Plane"], "")]
+                profile.MapMode = "FlatFace"
+                corners = [(1.0, 0.0), (30.0, 0.0), (30.0, 19.0), (30.0 + d, 20.0), (1.0, 20.0)]
+                for i in range(5):
+                    (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 5]
+                    profile.addGeometry(
+                        Part.LineSegment(Base.Vector(x1, y1, 0), Base.Vector(x2, y2, 0))
+                    )
+                helix = body.newObject("PartDesign::AdditiveHelix", "Helix")
+                helix.Profile = profile
+                helix.ReferenceAxis = (planes["Z_Axis"], [""])
+                helix.Mode = "pitch-turns-angle"
+                helix.Pitch = 40.0
+                helix.Turns = 0.5
+                helix.Refine = refine
+                self.Doc.recompute()
+                self.assertTrue(helix.isValid(), helix.getStatusString())
+                shape = helix.Shape
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(shape.Faces), 7)
+
+                def startsAt(face, r, z):
+                    """Whether the face has the profile's vertex (r, z) (on XZ, where it starts)"""
+                    return any(
+                        abs(v.Point.x - r) < 1e-7 and abs(v.Point.y) < 1e-7 and abs(v.Point.z - z) < 1e-6
+                        for v in face.Vertexes
+                    )
+
+                sides = [f for f in shape.Faces if f.Surface.__class__.__name__ != "Plane"]
+                parallel = [f for f in sides if startsAt(f, 30, 0) and startsAt(f, 30, 19)]
+                tilted = [f for f in sides if startsAt(f, 30, 19) and startsAt(f, 30 + d, 20)]
+                self.assertEqual(len(parallel), 1)
+                self.assertEqual(parallel[0].Surface.__class__.__name__, "Cylinder")
+                self.assertEqual(len(tilted), 1)
+                self.assertNotEqual(tilted[0].Surface.__class__.__name__, "Cylinder")
+                self.assertAlmostEqual(shape.Volume, pappus, delta=5e-3)
             FreeCAD.closeDocument(self.Doc.Name)
             self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
 
