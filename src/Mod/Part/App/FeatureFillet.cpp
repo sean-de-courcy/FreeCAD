@@ -125,6 +125,7 @@ App::DocumentObjectExecReturn* Fillet::execute()
 
         Part::FilletFallback::Recorder recorder;
         Part::FilletFallback::takeNamingOrder();
+        Part::FilletFallback::takeCornerBlend();
         TopoShape res = makeTopoShape(false);
         if (sameRadii && !edgeShapes.empty()) {
             // The same maker as below, and the exact construction where OCCT fails or builds an
@@ -257,6 +258,16 @@ App::DocumentObjectExecReturn* Fillet::execute()
             if (auto doc = getDocument()) {
                 const char* previous = doc->getWarningDescription(this);
                 doc->setWarning(this, previous && *previous ? std::string(previous) + "\n" + note : note);
+            }
+        }
+        // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
+        if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+            if (auto doc = getDocument()) {
+                const char* previous = doc->getWarningDescription(this);
+                doc->setWarning(
+                    this,
+                    previous && *previous ? std::string(previous) + "\n" + note : note
+                );
             }
         }
         return Part::FilletBase::execute();
