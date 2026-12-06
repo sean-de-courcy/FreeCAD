@@ -25,7 +25,8 @@
 
 Each model is the smallest designed shape on which one `compat-change` PR changes what a saved
 file computes at its recompute, so that PR can record its `delta.json` rows against it. They are
-saved by fork-2.0.0 into the partial generation gen8 (both halves). Each docstring names the PR,
+saved by fork-2.0.0 into the partial generations gen8 and gen9 (both halves; gen9's before-states
+may be recorded refusals: notes/compat-refusal-before-state.md). Each docstring names the PR,
 the shape, and the result before and after it. The builders check only what both sides agree on
 (validity and the exact volumes), since the generation's build is the one before the change.
 """
@@ -259,20 +260,8 @@ def bilinear(p00, p10, p01, p11):
     return surface
 
 
-def FilletLoftRing(make):
-    """A Part Fillet, radius 20, of the 12 edges where a 12-gon peg meets a 12-gon roof, 8 of
-    whose sectors are bilinear lofts (fork PR 648, ops#1136: Corner2Part, rings of parting
-    vertices and bilinear lofts).
-
-    Ring: a 12-gon slab, radius 60, z -20 up to its eaves at z 0 (the eave corners 2, 5, 8 and
-    11 raised to 0.5), roofed up to a 12-gon of radius 10 at z 5; the roof sectors beside a
-    raised corner are the bilinear patches between their eave and ring edges, the others planes.
-    Fused with the 12-gon peg, radius 10, z -5..40, refined (38 faces, volume 249083 1/3).
-
-    Before: OCCT's corner blends (62 faces, tolerance about 5.6, the round's volume 5427.9, 8.6 %
-    under Onshape's). After: 50 faces, Onshape's round (5937.36). (At radius 5, 648's other
-    tested radius, fork-2.0.0 refuses the fillet on the Ring as the file holds it.)"""
-    doc = make("FilletLoftRing")
+def h6bRing(doc):
+    """FilletLoftRing's Ring (see there), stored as its BRep reads back."""
     eave, ring = ngon(60.0, 0.0), ngon(10.0, 5.0)
     for k in H6B_RAISED:
         eave[k] = V(eave[k].x, eave[k].y, 0.5)
@@ -295,10 +284,30 @@ def FilletLoftRing(make):
     if slab.Volume < 0:
         slab.reverse()
     peg = prism(ngon(10.0, -5.0), 45.0)
-    base = stored(doc, "Ring", slab.fuse(peg).removeSplitter())
-    _, picked = filletOf(
-        doc, base, 20.0, lambda p: math.hypot(p.x, p.y) < 30 and -1e-6 <= p.z < 39
-    )
+    return stored(doc, "Ring", slab.fuse(peg).removeSplitter())
+
+
+def h6bPicked(p):
+    """The 12 edges where FilletLoftRing's peg meets its roof."""
+    return math.hypot(p.x, p.y) < 30 and -1e-6 <= p.z < 39
+
+
+def FilletLoftRing(make):
+    """A Part Fillet, radius 20, of the 12 edges where a 12-gon peg meets a 12-gon roof, 8 of
+    whose sectors are bilinear lofts (fork PR 648, ops#1136: Corner2Part, rings of parting
+    vertices and bilinear lofts).
+
+    Ring: a 12-gon slab, radius 60, z -20 up to its eaves at z 0 (the eave corners 2, 5, 8 and
+    11 raised to 0.5), roofed up to a 12-gon of radius 10 at z 5; the roof sectors beside a
+    raised corner are the bilinear patches between their eave and ring edges, the others planes.
+    Fused with the 12-gon peg, radius 10, z -5..40, refined (38 faces, volume 249083 1/3).
+
+    Before: OCCT's corner blends (62 faces, tolerance about 5.6, the round's volume 5427.9, 8.6 %
+    under Onshape's). After: 50 faces, Onshape's round (5937.36). (At radius 5, 648's other
+    tested radius, fork-2.0.0 refuses the fillet on the Ring as the file holds it.)"""
+    doc = make("FilletLoftRing")
+    base = h6bRing(doc)
+    _, picked = filletOf(doc, base, 20.0, h6bPicked)
     doc.recompute()
     if picked != 12 or len(base.Shape.Faces) != 38:
         raise AssertionError(f"Ring: {len(base.Shape.Faces)} faces, {picked} picks")
@@ -373,6 +382,95 @@ def PocketRefinedTee(make):
     return {"volumes": {"Block": 96 * R**3}}
 
 
+# gen9 (ops#1367): models whose fork-2.0.0 state is a recorded refusal
+# (notes/compat-refusal-before-state.md). Each builder declares its refused objects ("refused");
+# the refusal held in every equivalent form fork-2.0.0 was given (turned, both platforms' Ring BRep,
+# lengths x (1 +- 1e-9)).
+
+
+def FilletHipWedge(make):
+    """FilletLoftRing's Ring with a Part Fillet of the same 12 edges at radius 6 (fork PR 676,
+    ops#1136: Corner2Part's hip wedge, a loft needle swapped onto its plane).
+
+    Before: refused (fork-2.0.0's corner blends, and PRs 648 and 674: the needle, F51). After:
+    50 faces, one valid solid, the round's volume Onshape's 425.472521660 (RB308)."""
+    doc = make("FilletHipWedge")
+    base = h6bRing(doc)
+    _, picked = filletOf(doc, base, 6.0, h6bPicked)
+    doc.recompute()
+    if picked != 12 or len(base.Shape.Faces) != 38:
+        raise AssertionError(f"Ring: {len(base.Shape.Faces)} faces, {picked} picks")
+    return {
+        "volumes": {"Ring": 249083.0 + 1.0 / 3.0},
+        "refused": {"Fillet": "ops#1136: the h6b fillet at r 6, refused before PR 676"},
+    }
+
+
+def bendPipe(doc, suffix, edges, radius, at=None):
+    """A Body: a 'Right corner' AdditivePipe of a circle of `radius` (at `at`) along a
+    SubShapeBinder of the stored wire of `edges`."""
+    body = newBody(doc, "Body" + suffix)
+    wire = stored(doc, "Wire" + suffix, Part.Wire([e.toShape() for e in edges]))
+    binder = body.newObject("PartDesign::SubShapeBinder", "Binder" + suffix)
+    binder.Support = [(wire, ())]
+    binder.MakeFace = False
+    profile = m.sketch(doc, "Profile" + suffix, m.circle(0.0, 0.0, radius), body)
+    if at is not None:
+        profile.Placement = at
+    pipe = body.newObject("PartDesign::AdditivePipe", "Pipe" + suffix)
+    pipe.Profile = profile
+    pipe.Spine = (binder, [])
+    pipe.Transition = "Right corner"
+    return pipe
+
+
+def PipeBendJoin(make):
+    """Two Bodies, each a 'Right corner' AdditivePipe of a circle along two arcs in crossing planes
+    and a line (fork PR 677, ops#1098, ops#1366; TestPipe's rows):
+    - Reach: a quarter arc of R 10 from the origin in x = 0 (centre (0, -10, 0)) to (0, -10, 10),
+      a 45 degree kink out of its plane, an arc of R 12 in z = 10 turning to +x, a line of 5;
+      circle r 8 in XY. PR 677's first change (the trim's reach check measures a piece's extent).
+    - Retry: a quarter arc of R 10 in x = 0 (centre (0, -10, 20)) from (0, -10, 10) to (0, 0, 20),
+      a kink of about 32 degrees, an arc in y = 0 (centre (9, 0, 14.4)) to (9, 0, 25), a line of 7
+      along +x; circle r 5 normal to the start. PR 677's second change (the B-spline retry).
+
+    Before: both refused, each Body following its Pipe (fork-2.0.0, and PR 635: 'Right corner'
+    couldn't join). After: each one valid solid, its volume below the Pappus bound of its legs'
+    tubes, by under 1 % (Reach) and 0.2 % (Retry)."""
+    doc = make("PipeBendJoin")
+    a = math.radians(45)
+    corner = V(0, -10, 10)
+    quarter = math.pi / 4
+    first = Part.Arc(V(0, 0, 0), V(0, -10 + 10 * math.cos(quarter), 10 * math.sin(quarter)), corner)
+    centre = corner + V(math.cos(a), math.sin(a), 0) * 12
+    end = centre + V(0, -12, 0)
+    middle = centre + ((corner - centre) + (end - centre)).normalize() * 12
+    second = Part.Arc(corner, middle, end)
+    bendPipe(doc, "Reach", [first, second, Part.LineSegment(end, end + V(5, 0, 0))], 8.0)
+    c1, start, corner = V(0, -10, 20), V(0, -10, 10), V(0, 0, 20)
+    m1 = c1 + V(0, 10 * math.cos(-quarter), 10 * math.sin(-quarter))
+    c2, end = V(9, 0, 14.4), V(9, 0, 25)
+    r2 = (corner - c2).Length
+    am = (math.atan2(corner.z - c2.z, corner.x - c2.x) + math.pi / 2) / 2
+    m2 = c2 + V(r2 * math.cos(am), 0, r2 * math.sin(am))
+    edges = [Part.Arc(start, m1, corner), Part.Arc(corner, m2, end)]
+    edges.append(Part.LineSegment(end, end + V(7, 0, 0)))
+    at = App.Placement(start, App.Rotation(V(0, 0, 1), V(0, 1, 0)))
+    bendPipe(doc, "Retry", edges, 5.0, at)
+    doc.recompute()
+    why = "ops#1098: the 'Right corner' join at fat arcs in crossing planes, refused before PR 677"
+    follows = "ops#1098: follows its Tip, the refused Pipe"
+    return {
+        "volumes": {},
+        "refused": {
+            "PipeReach": why,
+            "BodyReach": follows,
+            "PipeRetry": why,
+            "BodyRetry": follows,
+        },
+    }
+
+
 # fork-2.0.0's result for these depends on round-off, so each platform recomputes the other's half
 # differently (ops#1370); each half is still compared in full on its own platform.
 PLATFORM_LOCAL = {
@@ -391,4 +489,6 @@ MODELS = [
     FilletLoftRing,
     PipeKinkCorner,
     PocketRefinedTee,
+    FilletHipWedge,
+    PipeBendJoin,
 ]

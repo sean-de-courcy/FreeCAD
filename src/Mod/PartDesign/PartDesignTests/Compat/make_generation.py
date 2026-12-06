@@ -114,12 +114,52 @@ def _find(docs, key):
     raise AssertionError(f"no object {key}")
 
 
-def check(model, docs, expected):
-    """Raises unless every object is valid, every PartDesign feature is one solid (or none) and
-    every stated volume is met."""
+def _key(doc, obj, docs):
+    return f"{_stem(doc)}#{obj.Name}" if len(docs) > 1 else obj.Name
+
+
+def refusalsOf(model, docs, expected, strict):
+    """{stem: {object: error text}} of the objects the model declares refused (`"refused"`:
+    {key: reason}, keys as in "volumes"; notes/compat-refusal-before-state.md) that are Invalid.
+    Raises for a declared object with no shape property, a declared refusal that keeps a shape,
+    or a valid object that depends on one. `strict` (a gen<k> folder): every declared object must
+    be Invalid, so neither half saves a result where the other saves a refusal; otherwise (the
+    gate's fresh generation, built by later builds too) a declared object may build."""
+    declared = (expected or {}).get("refused", {})
+    for key, reason in declared.items():
+        obj = _find(docs, key)
+        if not re.search(r"ops#\d+", reason):
+            raise AssertionError(f"{model}: the refusal of {key} cites no issue")
+        if CompatRecord._shapeOf(obj) is None:
+            raise AssertionError(f"{model}: declared refused {key} has no shape property")
+        if strict and "Invalid" not in obj.State:
+            raise AssertionError(f"{model}: declared refused {key} builds on this build")
+    found = {}
+    names = {doc.Name for doc in docs}
     for doc in docs:
         for obj in doc.Objects:
-            if "Invalid" in obj.State:
+            if "Invalid" not in obj.State or _key(doc, obj, docs) not in declared:
+                continue
+            shape = getattr(obj, "Shape", None)
+            if shape is not None and not shape.isNull():
+                raise AssertionError(f"{model}: refused {_key(doc, obj, docs)} keeps a shape")
+            for dependant in obj.InListRecursive:
+                if dependant.Document.Name in names and "Invalid" not in dependant.State:
+                    raise AssertionError(
+                        f"{model}: {_key(dependant.Document, dependant, docs)} is valid and "
+                        f"depends on refused {_key(doc, obj, docs)}"
+                    )
+            found.setdefault(_stem(doc), {})[obj.Name] = obj.getStatusString()
+    return found
+
+
+def check(model, docs, expected):
+    """Raises unless every object is valid or a declared refusal (`refusalsOf`), every
+    PartDesign feature is one solid (or none) and every stated volume is met."""
+    declared = (expected or {}).get("refused", {})
+    for doc in docs:
+        for obj in doc.Objects:
+            if "Invalid" in obj.State and _key(doc, obj, docs) not in declared:
                 raise AssertionError(f"{model}: {_stem(doc)}#{obj.Name} is invalid")
             if obj.isDerivedFrom("PartDesign::Feature") and len(obj.Shape.Solids) > 1:
                 raise AssertionError(
@@ -218,7 +258,7 @@ def reopened(folder, stems):
         _closeAll(docs)
 
 
-def buildModel(name, folder):
+def buildModel(name, folder, strict=False):
     """Builds, checks, records and saves one model; returns its documents' stems, in open order.
 
     The oracle holds two records per document: `records`, the live state just before the save
@@ -234,6 +274,10 @@ def buildModel(name, folder):
         for doc in docs:
             doc.recompute()
         check(name, docs, expected)
+        refusals = refusalsOf(name, docs, expected, strict)
+        for stem, objects in refusals.items():
+            for obj, text in objects.items():
+                App.Console.PrintMessage(f"{name}: {stem}#{obj} saved refused: {text}\n")
         records = {}
         for doc in docs:
             records[_stem(doc)] = CompatRecord.record(doc)
@@ -277,6 +321,9 @@ def buildModel(name, folder):
             "openedDelta": deltas,
             "stillTouched": stillTouched,
             "restoreDifferences": differences,
+            # the build's error text of each refusal, for reading: never compared
+            # (notes/compat-refusal-before-state.md)
+            **({"refusals": refusals} if refusals else {}),
         },
         os.path.join(folder, name + ".oracle.json"),
         compact=True,
@@ -306,7 +353,7 @@ def generate(folder, names=None):
         "models": {},
     }
     for name in names or models.MODELS:
-        manifest["models"][name] = buildModel(name, folder)
+        manifest["models"][name] = buildModel(name, folder, strict=generation is not None)
     first = next(iter(manifest["models"].values()))[0]
     manifest["namingRevision"] = int(
         documentAttribute(os.path.join(folder, first + ".FCStd"), "NamingRevision")

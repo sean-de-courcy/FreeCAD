@@ -1037,6 +1037,7 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         c.lines.append(f"{name}: new object ({aobjs[name].get('type')})")
     for name in sorted(set(eobjs) & set(aobjs)):
         e, a = eobjs[name], aobjs[name]
+        e = _withBuilt(c, name, e)
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
             # an object's validity may be an intended change (an exact entry); its type and id never
             entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
@@ -1077,6 +1078,100 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
     return c.lines, c.drift.asDict()
 
 
+# FreeCAD-CH (ops#1367 gen9, notes/compat-refusal-before-state.md): a refusal turned into a result.
+# A delta entry "<Object>.built": {"built": {field: value}} holds the object's result fields as the
+# changing build records them; it applies only to a recorded refusal (Invalid, no shape), so the one
+# change it can record is R3's failure -> solid. Everything else of the object is compared with the
+# saved record as usual.
+BUILT_FIELDS = ("invalid", "touched", "shape", "names")
+
+
+def isRefusal(entry):
+    """Whether an object's record is a refusal: Invalid, with a shape property that holds no
+    shape (an object with no shape property records no "shape" at all)."""
+    return entry.get("invalid") is True and "shape" in entry and entry["shape"] is None
+
+
+def isSolidResult(entry):
+    """Whether an object's record (or a `built` entry's fields) is a result R3 lets a refusal
+    become: valid, a shape holding at least one solid. (Its BRep's validity is the gate's to check
+    on the live object, TestCompatCorpus.)"""
+    shape = entry.get("shape")
+    return (
+        entry.get("invalid") is False
+        and isinstance(shape, dict)
+        and shape.get("type") in ("Solid", "CompSolid", "Compound")
+        and (shape.get("counts") or [0])[0] >= 1
+    )
+
+
+def builtEntry(actual):
+    """The `built` delta entry of an object's actual record."""
+    return {"built": {k: actual[k] for k in BUILT_FIELDS if k in actual}}
+
+
+def builtObjects(deltas):
+    """The names of the objects that `deltas` (one pass's, `deltasFor`) holds `built` entries for."""
+    return {where[: -len(".built")] for where in (deltas or {}) if where.endswith(".built")}
+
+
+def applyBuilt(entry, built):
+    """The object's expected record with a `built` entry's fields in place of its own."""
+    entry = dict(entry)
+    for field in BUILT_FIELDS:
+        entry.pop(field, None)
+    entry.update(built["built"])
+    return entry
+
+
+def _withBuilt(c, name, entry):
+    """The expected record of object `name` with its `built` delta entry applied (none: as it is).
+    An entry on a record that isn't a refusal is a difference and isn't applied."""
+    where = f"{name}.built"
+    built = c.deltas.get(where)
+    if built is None:
+        return entry
+    c.used.add(where)
+    if not isinstance(built.get("built"), dict):
+        c.lines.append(f"{where}: not a built entry")
+        return entry
+    problem = builtProblem(entry, built)
+    if problem:
+        c.lines.append(f"{where}: {problem}")
+        return entry
+    return applyBuilt(entry, built)
+
+
+def builtProblem(entry, built):
+    """Why a `built` entry can't apply to an object's saved record, or None."""
+    if not isRefusal(entry):
+        return "the saved record is no refusal (Invalid, with no shape); only a refusal may become a result"
+    if not isSolidResult(built["built"]):
+        return "the entry's result is no solid; a refusal may become only a solid (R3)"
+    return None
+
+
+def recordWithBuilt(record, deltas):
+    """(record, problems): a whole record with the `built` entries of `deltas` applied where they
+    apply, and a line for each entry that applies nowhere (the gate's platform-local form, which
+    compares without the entries, reduces the expected record after this: TestCompatCorpus)."""
+    if not deltas:
+        return record, []
+    objects, problems = {}, []
+    for name, entry in record.get("objects", {}).items():
+        built = deltas.get(f"{name}.built")
+        if built is None:
+            objects[name] = entry
+            continue
+        problem = builtProblem(entry, built) if isinstance(built.get("built"), dict) else "not a built entry"
+        if problem:
+            problems.append(f"{name}.built: {problem}")
+        objects[name] = entry if problem else applyBuilt(entry, built)
+    for name in sorted(builtObjects(deltas) - set(record.get("objects", {}))):
+        problems.append(f"{name}.built: a delta entry that nothing compared")
+    return dict(record, objects=objects), problems
+
+
 def differences(expected, actual, stage):
     """[(where, expected, actual)] of the leaves that differ, as `compare` finds them: what a
     delta file's entries are made from (`deltaEntries`)."""
@@ -1114,7 +1209,15 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     delta can't hold those, and a caller that writes delta files must stop on them (ops#640:
     make_delta skipped a names change and the corpus failed after it)."""
     entries = {}
-    for where, e, a in differences(expected, actual, stage):
+    # FreeCAD-CH (ops#1367 gen9): a recorded refusal the build turns into a result is one `built`
+    # entry; the rest of the object is diffed against the saved record with the entry applied
+    eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
+    for name in sorted(set(eobjs) & set(aobjs)):
+        # only a solid: a refusal that became anything else stays a difference (in `others`)
+        if isRefusal(eobjs[name]) and isSolidResult(aobjs[name]):
+            entries[f"{name}.built"] = builtEntry(aobjs[name])
+    builtDiffed, _ = recordWithBuilt(expected, entries)
+    for where, e, a in differences(builtDiffed, actual, stage):
         if isinstance(e, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
             if PLACEMENT_FIELD.search(where):
                 # FreeCAD-CH (ops#683, c768): a placement's base or quaternion component holds to
@@ -1238,6 +1341,9 @@ def deltasFor(deltas, passName):
         elif passName in entry.get("passes", (passName,)):
             where = key
         else:
+            continue
+        if passName == "open" and where.endswith(".built"):
+            # FreeCAD-CH (ops#1367 gen9): the open reads the file, which holds the refusal
             continue
         if where in out:
             raise ValueError(f"delta {where!r}: two entries in the {passName} pass")

@@ -259,8 +259,14 @@ class _Step:
             compared = (expected[stem], actual)
             if self.older:
                 compared = olderForm(*compared, atOpen=passName == "open")
+            unbuilt = []
             if local:
-                compared = tuple(platformLocalForm(r) for r in compared)
+                # a refusal the PR turned into a result is reduced as that result
+                # (notes/compat-refusal-before-state.md)
+                built, unbuilt = CompatRecord.recordWithBuilt(
+                    compared[0], CompatRecord.deltasFor(self.intended.get(stem), passName)
+                )
+                compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
@@ -270,10 +276,17 @@ class _Step:
                 touched=touched,
                 deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName),
             )
-            if local and passName != "roundtrip":
+            found = list(found) + unbuilt
+            if local:
                 # a reopened BRep of a round-off-dependent result may itself be invalid (ops#1370:
                 # Windows' corner blends of FilletLoftRing): validity is checked where it's computed
-                found = list(found) + invalidShapes(doc)
+                if passName != "roundtrip":
+                    found += invalidShapes(doc)
+            else:
+                # a refusal turned into a result must be a valid solid (R3), its BRep checked here
+                found += invalidShapes(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), passName))
+                )
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
             if found:
@@ -388,8 +401,12 @@ class _Step:
             compared = (only(self.saved[stem], touched=False), actual)
             if self.older:
                 compared = olderForm(*compared)
+            unbuilt = []
             if self.platformLocal:
-                compared = tuple(platformLocalForm(r) for r in compared)
+                built, unbuilt = CompatRecord.recordWithBuilt(
+                    compared[0], CompatRecord.deltasFor(self.intended.get(stem), "recompute")
+                )
+                compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
@@ -403,8 +420,13 @@ class _Step:
                 ),
                 allDeltas=False,
             )
+            found = list(found) + unbuilt
             if self.platformLocal:
-                found = list(found) + invalidShapes(doc)
+                found += invalidShapes(doc)
+            else:
+                found += invalidShapes(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
+                )
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
         self.result["rollforward"] = {
@@ -428,13 +450,18 @@ def platformLocalForm(record):
     return record
 
 
-def invalidShapes(doc):
-    """Difference lines for the objects of `doc` whose non-null shape is not valid."""
+def invalidShapes(doc, only=None):
+    """Difference lines for the objects of `doc` (or only those named in `only`) whose non-null
+    shape is not valid: a platform-local model's, or a refusal a delta turned into a result
+    (notes/compat-refusal-before-state.md)."""
     lines = []
     for obj in doc.Objects:
+        if only is not None and obj.Name not in only:
+            continue
         shape = getattr(obj, "Shape", None)
         if shape is not None and not shape.isNull() and not shape.isValid():
-            lines.append(f"{obj.Name}: shape is not valid (platform-local model)")
+            why = "platform-local model" if only is None else "a refusal its delta turned into a result"
+            lines.append(f"{obj.Name}: shape is not valid ({why})")
     return lines
 
 
@@ -449,6 +476,11 @@ def expectedCheckObjects(deltas):
     found = set()
     for where in set(openDeltas) | set(recomputeDeltas):
         o, r = openDeltas.get(where), recomputeDeltas.get(where)
+        if "built" in (r or {}):
+            # a refusal the recompute turns into a result (notes/compat-refusal-before-state.md):
+            # the check reads the refusal and recomputes the result (`built` never holds at the open)
+            found.add(re.split(r"[.:\s\[]", where, maxsplit=1)[0])
+            continue
         if o is not None and r is not None:
             a, b = o.get("new", CompatRecord.ABSENT), r.get("new", CompatRecord.ABSENT)
         else:
@@ -1086,6 +1118,33 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
             self.assertIn(name, held, f"{name}: in no generation")
             self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
+
+    def testRefusalsAreRecorded(self):
+        """Every object a generation saved Invalid is a recorded refusal
+        (notes/compat-refusal-before-state.md): no shape, and in its oracle's `refusals`, with
+        what depends on it. Every `built` delta entry sits on such a refusal."""
+        for gen, folder in generations().items():
+            for model, stems in manifest(folder).get("models", {}).items():
+                with open(os.path.join(folder, model + ".oracle.json"), encoding="utf-8") as fh:
+                    oracle = json.load(fh)
+                refusals = oracle.get("refusals", {})
+                for stem, record in oracle["records"].items():
+                    for name, entry in record["objects"].items():
+                        if entry.get("invalid") is not True:
+                            continue
+                        where = f"{gen}/{model}/{stem}#{name}"
+                        self.assertIsNone(entry.get("shape"), f"{where}: Invalid with a shape")
+                        self.assertIn(name, refusals.get(stem, {}), f"{where}: not in refusals")
+                for stem, entries in CompatRecord.loadDeltas(folder, model).items():
+                    objects = oracle["records"][stem]["objects"]
+                    for key in entries:
+                        if not key.split(" @")[0].endswith(".built"):
+                            continue
+                        name = key.split(" @")[0][: -len(".built")]
+                        self.assertTrue(
+                            name in objects and CompatRecord.isRefusal(objects[name]),
+                            f"{gen}/{model}.delta.json: {key} on no recorded refusal",
+                        )
 
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""

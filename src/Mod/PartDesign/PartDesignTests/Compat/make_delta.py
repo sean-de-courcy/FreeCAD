@@ -58,12 +58,33 @@ def collect(report, rel):
         problems += [f"{fileName}: {line}" for line in others]
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
         held = stems.setdefault(m["stem"], {})
+        if any("built" in e for e in entries.values()) and halfPlatform(m["gen"]) != sys.platform:
+            # FreeCAD-CH (ops#1367 gen9): a built entry holds one platform's result with no
+            # tolerance of its own, so each half's comes from its own platform's gate report
+            problems.append(
+                f"{fileName}: a refusal turned into a result in {m['gen']}, the half saved on "
+                f"{halfPlatform(m['gen'])}: run make_delta on that platform's own gate report"
+            )
+            continue
         for where, entry in entries.items():
             entry["pass"] = m["pass"]
             entry["seen"] = {m["pass"]}
             known = held.get(where)
             if known is None:
                 held[where] = entry
+                continue
+            if "built" in entry or "built" in known:
+                # FreeCAD-CH (ops#1367 gen9): a refusal turned into a result; every pass that
+                # built it must give the same result (at the recompute tolerance)
+                problems += builtDisagreement(known, entry, where, fileName)
+                entry["seen"] |= known["seen"]
+                known["seen"] |= entry["seen"]
+                keep, other = (entry, known) if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]] else (known, entry)
+                if "names" not in keep.get("built", {}) and "names" in other.get("built", {}):
+                    # a pass that recorded no names (the rehearsal's dump, which may overwrite the
+                    # gate's in the same report): the names come from the pass that has them
+                    keep["built"]["names"] = other["built"]["names"]
+                held[where] = keep
                 continue
             if not (entry.get("exact") or known.get("exact")):
                 split = splitOpen(held, where, known, entry, rel, fileName)
@@ -86,6 +107,22 @@ def collect(report, rel):
             if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                 held[where] = entry
     return found, problems
+
+
+def halfPlatform(gen):
+    """The platform that saves a generation's half (make_generation.HALVES)."""
+    return "darwin" if gen.endswith("-macos") else "win32"
+
+
+def builtDisagreement(known, entry, where, fileName):
+    """The lines for two passes' `built` entries of one object that don't give the same result."""
+    if "built" not in known or "built" not in entry:
+        return [f"{fileName}: {where} is a built entry in one pass and not in {known['pass']}"]
+    one = {"objects": {"o": known["built"]}}
+    two = {"objects": {"o": entry["built"]}}
+    names = "names" in known["built"] and "names" in entry["built"]
+    lines, _ = CompatRecord.compare(one, two, "recompute", touched=False, names=names)
+    return [f"{fileName}: {where} differs from {known['pass']}'s: {line}" for line in lines]
 
 
 def disagreement(known, entry, where, rel, fileName):
@@ -132,7 +169,7 @@ def splitOpen(held, where, known, entry, rel, fileName):
 def entryOf(e):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
     holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("exact", "old", "new", "rel", "abs") if k in e}
+    out = {k: e[k] for k in ("exact", "old", "new", "rel", "abs", "built") if k in e}
     if "open" not in e["seen"]:
         out["passes"] = sorted(e["seen"])
     return out

@@ -737,6 +737,172 @@ class TestCompatExactDeltas(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+class TestCompatBuiltDeltas(unittest.TestCase):
+    """A recorded refusal turned into a result (ops#1367 gen9, notes/compat-refusal-before-state.md):
+    one `built` entry holds the object's new result; only a refusal (Invalid, no shape) takes it,
+    and the result it holds is pinned like a saved one. Hand-made records of a Part Fillet that
+    fork-2.0.0 refused and a later build makes."""
+
+    NAMES = ["Face c=(1.0000,2.0000,3.0000) m=4.0000 : Face1",
+             "Edge c=(0.0000,0.0000,1.0000) m=2.0000 : Edge1"]
+
+    def records(self):
+        old = {"objects": {
+            "Ring": {"type": "Part::Feature", "id": 1, "invalid": False, "touched": False,
+                     "shape": {"counts": [1, 38, 84, 48], "volume": 249083.33333333337}},
+            "Fillet": {"type": "Part::Fillet", "id": 2, "invalid": True, "touched": True,
+                       "props": {"Base": ["App::PropertyLink", "Ring"]},
+                       "shape": None, "names": None}}}
+        new = json.loads(json.dumps(old))
+        f = new["objects"]["Fillet"]
+        f.update(invalid=False, touched=False, names=list(self.NAMES),
+                 shape={"type": "Solid", "counts": [1, 50, 120, 72], "volume": 249508.80585499337})
+        return old, new
+
+    def lines(self, old, new, deltas=None, allDeltas=True):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas, allDeltas=allDeltas)[0]
+
+    def testWithoutTheEntryTheResultIsRed(self):
+        text = "\n".join(self.lines(*self.records()))
+        for where in ("Fillet.invalid", "Fillet.touched", "Fillet.shape", "Fillet.names"):
+            self.assertIn(where, text)
+
+    def testTheEntryMadeOfTheChangeHoldsIt(self):
+        old, new = self.records()
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(list(entries), ["Fillet.built"])
+        built = entries["Fillet.built"]["built"]
+        self.assertEqual(built["invalid"], False)
+        self.assertEqual(built["names"], self.NAMES)
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testTheResultItHoldsIsPinned(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        for change, where in (
+            (lambda r: r["shape"].__setitem__("volume", 249508.9), "Fillet.shape.volume"),
+            (lambda r: r["shape"]["counts"].__setitem__(1, 51), "Fillet.shape.counts[1]"),
+            (lambda r: r["names"].__setitem__(0, self.NAMES[0].replace("Face1", "Face2")),
+             "Fillet.names"),
+            (lambda r: r.update(invalid=True, shape=None, names=None), "Fillet.invalid"),
+        ):
+            wrong = json.loads(json.dumps(new))
+            change(wrong["objects"]["Fillet"])
+            text = "\n".join(self.lines(old, wrong, entries))
+            self.assertIn(where, text)
+
+    def testTheRestOfTheObjectIsTheSavedRecord(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        new["objects"]["Fillet"]["props"]["Base"][1] = "Other"
+        self.assertTrue(any(line.startswith("Fillet.Base") for line in self.lines(old, new, entries)))
+
+    def testOnlyARefusalBecomesAResult(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        # the same entry on a saved solid: never applied
+        old["objects"]["Fillet"].update(invalid=False, touched=False,
+                                        shape={"type": "Solid", "counts": [1, 49, 118, 71], "volume": 249500.0})
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any("Fillet.built: the saved record is no refusal" in line for line in lines), lines)
+        self.assertTrue(any(line.startswith("Fillet.shape") for line in lines), lines)
+        # and deltaEntries makes none: a solid changed is float and exact entries, as before
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Fillet.built", entries)
+
+    def testARefusalBecomesOnlyASolid(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        shell = json.loads(json.dumps(new))
+        shell["objects"]["Fillet"]["shape"].update(type="Shell", counts=[0, 50, 120, 72])
+        made, others = CompatRecord.deltaEntries(old, shell, "recompute")
+        self.assertNotIn("Fillet.built", made)
+        self.assertTrue(others, "a refusal that became a shell is no delta")
+        entries["Fillet.built"]["built"]["shape"] = shell["objects"]["Fillet"]["shape"]
+        lines = self.lines(old, shell, entries)
+        self.assertTrue(any("Fillet.built: the entry's result is no solid" in line for line in lines), lines)
+        # an Invalid object with no shape property is no refusal either
+        del old["objects"]["Fillet"]["shape"]
+        self.assertFalse(CompatRecord.isRefusal(old["objects"]["Fillet"]))
+
+    def testAStillRefusedObjectMakesNoEntry(self):
+        old, _ = self.records()
+        entries, others = CompatRecord.deltaEntries(old, json.loads(json.dumps(old)), "recompute")
+        self.assertEqual((entries, others), ({}, []))
+
+    def testAStaleEntryIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Gone.built"] = entries["Fillet.built"]
+        self.assertEqual(self.lines(old, new, entries), ["Gone.built: a delta entry that nothing compared"])
+
+    def testTheRecordWithItApplied(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        applied, problems = CompatRecord.recordWithBuilt(old, entries)
+        self.assertEqual(problems, [])
+        self.assertEqual(applied["objects"]["Fillet"]["shape"], new["objects"]["Fillet"]["shape"])
+        self.assertEqual(applied["objects"]["Ring"], old["objects"]["Ring"])
+        self.assertIsNone(old["objects"]["Fillet"]["shape"])  # the saved record is left alone
+        # an entry that applies nowhere is a problem (the platform-local form compares without it)
+        entries["Gone.built"] = entries["Fillet.built"]
+        old["objects"]["Ring"]["invalid"] = True
+        entries["Ring.built"] = entries["Fillet.built"]
+        _, problems = CompatRecord.recordWithBuilt(old, entries)
+        self.assertEqual(len(problems), 2, problems)
+
+    def testTheDifferenceCheckMustFindIt(self):
+        from PartDesignTests.Compat.TestCompatCorpus import expectedCheckObjects
+
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entry = dict(entries["Fillet.built"], passes=["recompute", "roundtrip"])
+        self.assertEqual(expectedCheckObjects({"Fillet.built": entry}), {"Fillet"})
+        # a built entry never holds at the open, which reads the refusal from the file
+        self.assertEqual(expectedCheckObjects({"Fillet.built": entries["Fillet.built"]}), {"Fillet"})
+        self.assertEqual(CompatRecord.deltasFor(entries, "open"), {})
+
+    def testMakeDeltaWritesIt(self):
+        from PartDesignTests.Compat import make_delta
+
+        import sys
+
+        if sys.platform not in ("win32", "darwin"):
+            self.skipTest("no half of a generation is saved on this platform")
+        ownGen, otherGen = ("gen9-macos", "gen9") if sys.platform == "darwin" else ("gen9", "gen9-macos")
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_built_")
+        try:
+            for passName in ("recompute", "roundtrip"):
+                stem = f"{ownGen}-Model-ordered.{passName}.Doc"
+                for rec, kind in ((old, "expected"), (new, "actual")):
+                    with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            entry = make_delta.entryOf(found[ownGen]["Model"]["Doc"]["Fillet.built"])
+            self.assertEqual(entry["passes"], ["recompute", "roundtrip"])
+            self.assertEqual(entry["built"]["shape"], new["objects"]["Fillet"]["shape"])
+            # two passes that built different results stop it
+            other = json.loads(json.dumps(new))
+            other["objects"]["Fillet"]["shape"]["volume"] = 249509.5
+            with open(os.path.join(folder, f"{ownGen}-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Fillet.built differs" in p for p in problems), problems)
+            # the other platform's half takes no built entry from this platform's report
+            for rec, kind in ((old, "expected"), (new, "actual")):
+                path = os.path.join(folder, f"{otherGen}-Model-ordered.recompute.Doc.{kind}.json")
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("own gate report" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class TestCompatReopenBoxGap(unittest.TestCase):
     """make_generation's reopen check (ops#785): a reopened shape that differs from the saved one
     in its optimal box alone, within OPTIMAL_BOX_GAP (OCCT's 1e-7 face-tolerance gap), is the same
