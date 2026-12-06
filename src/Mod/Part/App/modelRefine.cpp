@@ -2634,7 +2634,80 @@ bool sameRevolution(const Handle(Geom_SurfaceOfRevolution) & one, const Handle(G
     return true;
 }
 
-// Pieces of a surface of revolution (ops#1334, FF1010 Case's Main Layer: a corner swept about an
+// The face's surface of linear extrusion (a trimmed one's basis) when its basis curve is a whole
+// circle or ellipse (an elliptic cylinder, ops#1303 site U u2), else null. A trimmed basis curve is
+// not taken: a copy of one piece's surface would keep its trim, and the other pieces' curves could
+// fall outside it
+Handle(Geom_SurfaceOfLinearExtrusion) extrusionSurface(const TopoDS_Face& face)
+{
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    Handle(Geom_RectangularTrimmedSurface)
+        trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+    if (!trimmed.IsNull()) {
+        surface = trimmed->BasisSurface();
+    }
+    const Handle(Geom_SurfaceOfLinearExtrusion) extrusion
+        = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(surface);
+    if (extrusion.IsNull()) {
+        return {};
+    }
+    const Handle(Geom_Curve) basis = extrusion->BasisCurve();
+    if (Handle(Geom_Circle)::DownCast(basis).IsNull() && Handle(Geom_Ellipse)::DownCast(basis).IsNull()) {
+        return {};
+    }
+    return extrusion;
+}
+
+// Two such extrusions with the same parametrization: the same direction and sense, and basis
+// curves through the same points at nine parameters round the period. Curves on one are then
+// curves on the other. A basis moved along the direction, or turned in its plane, is another
+// parametrization of the same surface, and is not taken
+bool sameExtrusion(
+    const Handle(Geom_SurfaceOfLinearExtrusion) & one,
+    const Handle(Geom_SurfaceOfLinearExtrusion) & two
+)
+{
+    if (one.IsNull() || two.IsNull()) {
+        return false;
+    }
+    if (one == two) {
+        return true;
+    }
+    if (!one->Direction().IsEqual(two->Direction(), Precision::Angular())) {
+        return false;
+    }
+    const Handle(Geom_Curve) c1 = one->BasisCurve();
+    const Handle(Geom_Curve) c2 = two->BasisCurve();
+    constexpr int samples = 9;
+    for (int i = 0; i < samples; ++i) {
+        const double t = 2.0 * std::numbers::pi * i / samples;
+        if (c1->Value(t).Distance(c2->Value(t)) > Precision::Confusion()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Boundary loops that touch at a vertex, or one that passes a vertex twice (ops#1223 class T, as
+// touchAtAVertex()): a band notched up to its other end's curve, whose one face would have a
+// boundary that touches itself, or a bore's two loops chained through the notch's apex
+// (notes/refine-classes-1223.md). Each vertex of a closed loop starts one of its edges
+bool loopsTouch(const std::vector<EdgeVectorType>& loops)
+{
+    TopTools_IndexedMapOfShape starts;
+    for (const auto& loop : loops) {
+        for (const auto& edge : loop) {
+            const TopoDS_Vertex start = TopExp::FirstVertex(edge, Standard_True);
+            if (starts.Contains(start)) {
+                return true;
+            }
+            starts.Add(start);
+        }
+    }
+    return false;
+}
+
+// Pieces of one swept surface: a surface of revolution (ops#1334, FF1010 Case's Main Layer: a corner swept about an
 // axis from a circle whose plane holds the axis and whose centre is not farther from it than its
 // radius, so not a torus; in 45-degree sectors meeting the axis at an apex edge, and slivers a cut
 // split off them). The uniter had no type for this surface, so the pieces stayed apart where
@@ -2643,18 +2716,28 @@ bool sameRevolution(const Handle(Geom_SurfaceOfRevolution) & one, const Handle(G
 // degenerated edges too) taking the curve it has on its own face, which is a curve on the copy.
 // The face must stay within one period in u, be valid, cover the group's area, have the group's
 // centre and lie on the group, as the revolved kinds' faces; a face whose fix raised a tolerance
-// of the group's past growthAllowed() is refused
-class FaceTypedRevolution: public FaceTypedBase
+// of the group's past growthAllowed() is refused. Or an extrusion of a whole circle or ellipse off
+// its normal, an elliptic cylinder (ops#1303 site U u2, FGF Mesh Revised #18: a pipe's bore whose
+// wall OCCT left in two faces split on the surface's seam, one face in Onshape), the same way with
+// sameExtrusion(); its loops must not touch (loopsTouch(), class T)
+template<class Surface>
+class FaceTypedSwept: public FaceTypedBase
 {
 public:
-    FaceTypedRevolution()
-        : FaceTypedBase(GeomAbs_SurfaceOfRevolution)
+    using SurfaceOf = Handle(Surface) (*)(const TopoDS_Face&);
+    using Same = bool (*)(const Handle(Surface)&, const Handle(Surface)&);
+
+    FaceTypedSwept(GeomAbs_SurfaceType type, SurfaceOf surfaceOf, Same same, bool touchRefused)
+        : FaceTypedBase(type)
+        , surfaceOf(surfaceOf)
+        , same(same)
+        , touchRefused(touchRefused)
     {}
 
     bool isEqual(const TopoDS_Face& faceOne, const TopoDS_Face& faceTwo) const override
     {
         try {
-            return sameRevolution(revolutionSurface(faceOne), revolutionSurface(faceTwo));
+            return same(surfaceOf(faceOne), surfaceOf(faceTwo));
         }
         catch (Standard_Failure&) {
             return false;
@@ -2701,6 +2784,10 @@ public:
     }
 
 private:
+    SurfaceOf surfaceOf;
+    Same same;
+    bool touchRefused;
+
     // A pole edge's curve on the copy surface and its range, as put back after a refused face
     struct PoleCurve
     {
@@ -2854,7 +2941,7 @@ private:
         TopTools_IndexedMapOfShape& seeded
     ) const
     {
-        const Handle(Geom_SurfaceOfRevolution) first = revolutionSurface(faces.at(0));
+        const Handle(Surface) first = surfaceOf(faces.at(0));
         if (first.IsNull()) {
             return {};
         }
@@ -2869,8 +2956,10 @@ private:
         if (boundaries.empty() || inBoundaries != edges.size()) {
             return {};
         }
-        const Handle(Geom_SurfaceOfRevolution) surface
-            = Handle(Geom_SurfaceOfRevolution)::DownCast(first->Copy());
+        if (touchRefused && loopsTouch(boundaries)) {
+            return {};
+        }
+        const Handle(Surface) surface = Handle(Surface)::DownCast(first->Copy());
         copy = surface;
 
         // each boundary edge's curve on its own face, put on the copy
@@ -2880,7 +2969,7 @@ private:
         }
         BRep_Builder builder;
         for (const auto& face : faces) {
-            if (!sameRevolution(revolutionSurface(face), first)) {
+            if (!same(surfaceOf(face), first)) {
                 return {};
             }
             for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
@@ -2971,7 +3060,15 @@ private:
 
 static FaceTypedBase& getRevolutionObject()
 {
-    static FaceTypedRevolution object;
+    static FaceTypedSwept<Geom_SurfaceOfRevolution>
+        object(GeomAbs_SurfaceOfRevolution, revolutionSurface, sameRevolution, false);
+    return object;
+}
+
+static FaceTypedBase& getExtrusionObject()
+{
+    static FaceTypedSwept<Geom_SurfaceOfLinearExtrusion>
+        object(GeomAbs_SurfaceOfExtrusion, extrusionSurface, sameExtrusion, true);
     return object;
 }
 
@@ -4197,6 +4294,7 @@ bool FaceUniter::processOnce()
     typeObjects.push_back(&getTorusObject());
     typeObjects.push_back(&getSphereObject());
     typeObjects.push_back(&getRevolutionObject());
+    typeObjects.push_back(&getExtrusionObject());
     typeObjects.push_back(&getBSplineObject());
     // add more face types.
 
