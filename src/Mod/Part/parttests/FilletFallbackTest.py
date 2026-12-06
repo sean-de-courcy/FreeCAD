@@ -14144,8 +14144,8 @@ class RingMitreTest(unittest.TestCase):
         from the loft's patch extended); every crease on both rounds and in the vertical plane
         through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
         does not integrate the lofts adaptively). r 6, 8, 10 and 20 (3.9 x the edge, #22's ratio)
-        build: r 6 with its hip needles swapped onto their planes (notes 9.13-9.16); r 7 (an empty
-        fuse) and 9 (2 solids) are refused today (the hip wedge; ops#1136)"""
+        build: r 6 with its hip needles swapped onto their planes (notes 9.13-9.16); the band radii
+        (r 7 an empty fuse, 9 two solids before the fills' vertex tolerances were lowered) are test 15d"""
         base, picks = rm_ring_h6b()
         eave, ring = rm_h6b_points()
         lofts = []
@@ -14227,6 +14227,46 @@ class RingMitreTest(unittest.TestCase):
             with self.subTest(face=own):
                 self.assertEqual(len(images), 1, images)
                 self.assertEqual(result.getElement(images.pop()).Surface.TypeId, face.Surface.TypeId)
+
+    def testBandRadiiBuildWithHonestFillTolerances(self):
+        """15d. h6b in the band (notes 9.20-9.22): at r 6.5 the one-shot fuse came back empty and at r 9
+        split in 2 solids, because a plane round's fill, cut by a loft round's air, kept a vertex
+        tolerance of 2e-5 that reached the base's loft face at the hip. With the fills' vertex
+        tolerances lowered to what their edges need, both build Onshape's F50 (RB278, RB308: 50 at
+        r 6, 7 and 9). Expected dV: an independent build, the Python copy of the construction on the
+        same fills with only that vertex lowered (9.20 M2b). r 8 is a control that built before, its
+        dV kept. With the lowering switched to restore (test only, as a failed guard would), r 6.5 is
+        refused loudly, as before"""
+        import os
+
+        base, picks = rm_ring_h6b()
+        base.Tag = 1  # a tagged shape gets an element map
+        for r, expected, tolerance in ((6.5, 503.903351, 1e-6), (9.0, 1009.815438, 1e-6), (8.0, 784.051056, 1e-7)):
+            with self.subTest(r=r):
+                result = base.makeFillet(r, picks)
+                self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=True)
+                self.assertEqual(len(result.Faces), 50)
+                dv = result.cut(base).Volume - base.cut(result).Volume
+                self.assertLessEqual(abs(dv - expected), tolerance * expected, dv)
+                for i, face in enumerate(base.Faces):
+                    own = "Face%d;" % (i + 1)
+                    images = {index for name, index in result.ElementMap.items() if name.startswith(own)}
+                    self.assertEqual(len(images), 1, (own, images))
+                    self.assertEqual(result.getElement(images.pop()).Surface.TypeId, face.Surface.TypeId)
+        old = os.environ.get("FREECAD_CH_FILL_TOLERANCE")
+        os.environ["FREECAD_CH_FILL_TOLERANCE"] = "restore"
+        try:
+            try:
+                result = base.makeFillet(6.5, picks)
+            except Exception as e:
+                self.assertIn("Corner2Part", str(e))
+            else:
+                self.assertNotEqual(len(result.Faces), 50)
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_FILL_TOLERANCE"]
+            else:
+                os.environ["FREECAD_CH_FILL_TOLERANCE"] = old
 
     def testLoftIslandByAHipIsNeverMadePlane(self):
         """15c. 9.14, 3: h6b with a shallow groove (0.05 deep, 1 wide) in the loft beside the hip at 30
