@@ -13228,6 +13228,32 @@ TEST(RefCompat, migrationRankedIndexMadePairIsNeverQuiet)
     EXPECT_EQ(migrationRank(input, {"Edge12", "Edge50"}), "Edge12");
 }
 
+TEST(RefCompat, renumberedTwinsAreNeverQuiet)
+{
+    // The ops#1334 exceptions to I-S2, I-S5 and I-S6 (c909's ruling) bind only warned: a witness
+    // that fails if a 3a or 3b bind loses its warning. 3a: the pick is the old name's twin, so the
+    // batch's quiet test (mayBeQuietAtPlace) refuses it, and its evidence is the warned clause.
+    auto rim = renumberedRim(missing(prismVertex("1of5"), "Vertex"));
+    rim.entries[0].fingerprint = pointAt(-60, 90, 0);
+    rim.entries[0].fingerprint.twinCount = 4;
+    rim.entries[0].fingerprint.sides = rimSides();
+    const auto a1 = Data::solveOwner(rim)[0];
+    ASSERT_EQ(a1.status, SolveStatus::Resolved) << describe(a1);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({prismVertex("3of7")}, prismVertex("1of5"), true));
+    EXPECT_NE(a1.evidence.find("renumbered"), std::string::npos) << describe(a1);
+    const auto a5 = Data::solveOwner(renumberedExact(4))[0];
+    ASSERT_EQ(a5.status, SolveStatus::Resolved) << describe(a5);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({prismVertex("2")}, prismVertex("1"), true));
+    EXPECT_NE(a5.evidence.find("twin renumbered"), std::string::npos) << describe(a5);
+    // 3b: the coincident twin listed with the role `place`, which App::reboundInPlace() never makes
+    // quiet, and the warned clause
+    const auto b1 = Data::solveOwner(coincidentPair())[0];
+    ASSERT_EQ(b1.status, SolveStatus::Resolved) << describe(b1);
+    EXPECT_NE(b1.evidence.find("coincident twins renamed together"), std::string::npos) << describe(b1);
+    EXPECT_NE(std::find(b1.candidateRoles.begin(), b1.candidateRoles.end(), "place"), b1.candidateRoles.end())
+        << describe(b1);
+}
+
 TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
 {
     // 3e (deferred, ops#1334): a vertex renamed by the build (a source hash), alone at the saved place, one of
