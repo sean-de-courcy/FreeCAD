@@ -1678,7 +1678,7 @@ protected:
     }
 };
 
-TEST_F(SliverMergeTest, theSwitchIsOffByDefault)
+TEST_F(SliverMergeTest, theSwitchIsOnByDefault)
 {
     if (environmentDecides()) {
         GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS is set";
@@ -1686,9 +1686,28 @@ TEST_F(SliverMergeTest, theSwitchIsOffByDefault)
     App::GetApplication()
         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
         ->RemoveBool("MergeTolerantSlivers");
-    EXPECT_FALSE(Part::mergeTolerantSliversEnabled());
-    const Part::TopoShape fused = booleanOf(Part::OpCodes::Fuse, capModel(0.005));
-    EXPECT_EQ(capsAt10(fused.getShape()), 1);
+    EXPECT_TRUE(Part::mergeTolerantSliversEnabled());
+    // RB205 (O1) at radius 5: the cap is dropped at a bulge of 0.0062 and kept from 0.0063
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.005)).getShape()), 0);
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.0062)).getShape()), 0);
+    EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.0063)).getShape()), 1);
+    // RB205 at radius 1 and 20 (d 0.006 dropped, 0.0065 kept)
+    for (double r : {1.0, 20.0}) {
+        EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.006, r)).getShape()), 0) << "r " << r;
+        EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.0065, r)).getShape()), 1) << "r " << r;
+    }
+    // A Boolean inside a construction stays off
+    EXPECT_EQ(
+        capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.005), Part::BooleanSliverMerge::Off).getShape()),
+        1
+    );
+    // The parameter set to false turns it off
+    {
+        SliverMergeSwitch off(false);
+        EXPECT_FALSE(Part::mergeTolerantSliversEnabled());
+        EXPECT_EQ(capsAt10(booleanOf(Part::OpCodes::Fuse, capModel(0.005)).getShape()), 1);
+    }
+    EXPECT_TRUE(Part::mergeTolerantSliversEnabled());
 }
 
 TEST_F(SliverMergeTest, aCapUnderTheBulgeIsMergedAsRB112)

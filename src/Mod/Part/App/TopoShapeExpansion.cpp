@@ -16438,7 +16438,7 @@ TopoShape& TopoShape::makeElementBoolean(
         }
     }
     // The faces Onshape's Boolean never makes, between two sides crossing within a few micrometres
-    // (ops#1082, off by default): named once, from the Boolean's history and the merge's
+    // (ops#1082, on by default): named once, from the Boolean's history and the merge's
     SliverMerge sliverMerged;
     if (buildShell && sliverMerge == BooleanSliverMerge::Feature
         && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0

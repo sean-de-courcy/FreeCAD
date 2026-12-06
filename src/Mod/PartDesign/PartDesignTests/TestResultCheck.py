@@ -746,5 +746,246 @@ class TestSliverMergeVolume(unittest.TestCase):
         self.assertAlmostEqual(self.logged(doc, "Boss")["change"], 15 * g * 0.2, delta=1e-9)
 
 
+
+class TestSliverMergeDefault(unittest.TestCase):
+    """ops#1082: the sliver merge is on by default (notes/sliver-merge-1082.md section 31). With
+    no parameter set, a Pad's Boolean drops what Onshape's union drops and keeps what it keeps:
+    RB205 (O1), a half-disk 0.2 high whose arc passes the box's wall y 0 by d leaves no cap at
+    d 0.005 and 0.0062 and keeps it from 0.0063; RB135 and RB206 (O2), a ledge strip of width g
+    beside a boss is dropped up to g 0.0100 and kept at 0.01002. The parameter set to false still
+    turns it off. Designed geometry; expected results from the banked rows"""
+
+    MERGE_ENV = "FREECAD_CH_MERGE_SLIVERS"
+
+    def setUp(self):
+        if os.environ.get(self.MERGE_ENV, ""):
+            self.skipTest("FREECAD_CH_MERGE_SLIVERS decides")
+        self.boolean = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+        self.oldMerge = (
+            self.boolean.GetBool("MergeTolerantSlivers")
+            if "MergeTolerantSlivers" in self.boolean.GetBools()
+            else None
+        )
+        self.boolean.RemBool("MergeTolerantSlivers")
+        self.docs = []
+
+    def tearDown(self):
+        for doc in self.docs:
+            FreeCAD.closeDocument(doc.Name)
+        if self.oldMerge is None:
+            self.boolean.RemBool("MergeTolerantSlivers")
+        else:
+            self.boolean.SetBool("MergeTolerantSlivers", self.oldMerge)
+
+    def build(self, geometry):
+        """Box 20 x 10 x 10 and a boss 0.2 high sketched on its top"""
+        doc = FreeCAD.newDocument("SliverMergeDefault")
+        self.docs.append(doc)
+        body = models.body(doc)
+        models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body), 10, "Box")
+        boss = models.pad(body, models.sketch(doc, "BossSketch", geometry, body, z=10), 0.2, "Boss")
+        doc.recompute()
+        self.assertTrue(boss.isValid(), boss.getStatusString())
+        self.assertTrue(boss.Shape.isValid())
+        return boss
+
+    @staticmethod
+    def halfDisk(d, r=5.0):
+        """A half-disk of radius r centred (10, r - d): its arc passes the wall y 0 by d"""
+        centre = V(10, r - d, 0)
+        arc = Part.ArcOfCircle(Part.Circle(centre, V(0, 0, 1), r), math.pi, 2 * math.pi)
+        return [arc, Part.LineSegment(V(10 + r, r - d, 0), V(10 - r, r - d, 0))]
+
+    @staticmethod
+    def smallFacesAt10(shape, most=0.5):
+        """The planar faces in z = 10 smaller than `most`: the cap facing down, the strip facing up"""
+        found = []
+        for face in shape.Faces:
+            if not isinstance(face.Surface, Part.Plane) or face.Area >= most:
+                continue
+            box = face.BoundBox
+            if abs(box.ZMin - 10) < 1e-7 and abs(box.ZMax - 10) < 1e-7:
+                found.append(face)
+        return found
+
+    def testTheMergeIsOnWithoutTheParameter(self):
+        for d, dropped in ((0.005, True), (0.0062, True), (0.0063, False), (0.0065, False)):
+            with self.subTest(d=d):
+                boss = self.build(self.halfDisk(d))
+                caps = self.smallFacesAt10(boss.Shape)
+                self.assertEqual(len(caps), 0 if dropped else 1)
+                if dropped:
+                    # Onshape's form: the arc's wall meets the wall y 0 along one tolerant edge
+                    self.assertTrue(any(edge.Tolerance > 1e-3 for edge in boss.Shape.Edges))
+                else:
+                    self.assertAlmostEqual(boss.Shape.Volume, 2000 + math.pi * 25 / 2 * 0.2, delta=1e-6)
+
+    def testALedgeStripIsDroppedUpToItsConstant(self):
+        for g, dropped in ((0.006, True), (0.0100, True), (0.01002, False)):
+            with self.subTest(g=g):
+                boss = self.build(models.rectangle(0, g, 20, 10))
+                # The merge leaves the Box feature's own shape as it was (its put-back list)
+                box = boss.Document.getObject("Box")
+                self.assertLess(max(v.Tolerance for v in box.Shape.Vertexes), 1e-6)
+                self.assertLess(max(e.Tolerance for e in box.Shape.Edges), 1e-6)
+                strips = self.smallFacesAt10(boss.Shape)
+                self.assertEqual(len(strips), 0 if dropped else 1)
+                if not dropped:
+                    self.assertAlmostEqual(strips[0].Area, 20 * g, delta=1e-9)
+
+    def testTheParameterSetToFalseTurnsItOff(self):
+        self.boolean.SetBool("MergeTolerantSlivers", False)
+        boss = self.build(self.halfDisk(0.005))
+        self.assertEqual(len(self.smallFacesAt10(boss.Shape)), 1)
+        self.assertFalse(any(edge.Tolerance > 1e-3 for edge in boss.Shape.Edges))
+
+
+    def pattern(self, body, original, offset, reversed_=False, occurrences=2, axis="Y_Axis"):
+        pattern = body.Document.addObject("PartDesign::LinearPattern", "Pattern")
+        pattern.Originals = [original]
+        pattern.Direction = (models.originFeature(body, axis), [""])
+        pattern.Mode = "Spacing"
+        pattern.Offset = offset
+        pattern.Reversed = reversed_
+        pattern.Occurrences = occurrences
+        pattern.Refine = False
+        body.addObject(pattern)
+        return pattern
+
+    def testAPatternCopyBesideAWallIsAsOnePadOfBoth(self):
+        """A LinearPattern's Booleans (run with the automatic fuzzy value) against one Pad: a boss
+        x 5..15, y 3..3.5 copied by 3 - g towards the wall y 0 leaves a neck x 5..15, y 0..g beside
+        a boss 0.5 wide. The pattern gives what one Pad of both rectangles gives (measured 12-06:
+        neither merges this neck; RB207's boss reaches y 10, this one is not banked)"""
+        for g in (0.006, 0.0100, 0.01002):
+            with self.subTest(g=g):
+                boss = self.build(models.rectangle(5, 3, 15, 3.5))
+                doc = boss.Document
+                body = doc.getObject("Body")
+                pattern = self.pattern(body, boss, 3 - g, reversed_=True)
+                doc.recompute()
+                self.assertTrue(pattern.isValid(), pattern.getStatusString())
+                self.assertTrue(pattern.Shape.isValid())
+                both = self.build(models.rectangle(5, 3, 15, 3.5) + models.rectangle(5, g, 15, 0.5 + g))
+                self.assertEqual(
+                    any(edge.Tolerance > 1e-3 for edge in pattern.Shape.Edges),
+                    any(edge.Tolerance > 1e-3 for edge in both.Shape.Edges),
+                )
+                self.assertEqual(len(pattern.Shape.Faces), len(both.Shape.Faces))
+                self.assertAlmostEqual(pattern.Shape.Volume, both.Shape.Volume, delta=1e-6)
+
+    def testGapsBetweenPatternCopiesAreLeft(self):
+        """Two floors 0.006 wide between three copies (x 5..10 at pitch 5.006, y 2..7) on a box 30
+        long: both sides of each are the tools' own walls, no old edge; nothing is merged"""
+        doc = FreeCAD.newDocument("SliverMergeDefault")
+        self.docs.append(doc)
+        body = models.body(doc)
+        models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 30, 10), body), 10, "Box")
+        boss = models.pad(body, models.sketch(doc, "BossSketch", models.rectangle(5, 2, 10, 7), body, z=10), 0.2, "Boss")
+        pattern = self.pattern(body, boss, 5.006, occurrences=3, axis="X_Axis")
+        doc.recompute()
+        self.assertTrue(pattern.isValid(), pattern.getStatusString())
+        self.assertTrue(pattern.Shape.isValid())
+        self.assertFalse(any(edge.Tolerance > 1e-3 for edge in pattern.Shape.Edges))
+        self.assertAlmostEqual(pattern.Shape.Volume, 3000 + 15, delta=1e-6)
+
+    def testAThinBossPatternAndAPrimitiveBuild(self):
+        """T2's thin boss (x 5..20, y g..2g, 0.2 high, a neck with a square end on the wall x 20)
+        patterned to y 10 - 2g, and made as an additive Box primitive: each builds valid, merged"""
+        g = 0.006
+        boss = self.build(models.rectangle(5, g, 20, 2 * g))
+        doc = boss.Document
+        pattern = self.pattern(doc.getObject("Body"), boss, 10 - 3 * g)
+        doc.recompute()
+        self.assertTrue(pattern.isValid(), pattern.getStatusString())
+        self.assertTrue(pattern.Shape.isValid())
+        self.assertTrue(any(edge.Tolerance > 1e-3 for edge in pattern.Shape.Edges))
+        # OCCT integrates a merged face's open pcurve wires short (section 28): the exact
+        # 2000 + 2 x 15 g 0.2 reads about 0.5 low here (measured 12-06); a reading, not the solid
+        print("flip1082 thin pattern V %.6f" % pattern.Shape.Volume)
+        self.assertAlmostEqual(pattern.Shape.Volume, 2000 + 2 * 15 * g * 0.2, delta=0.6)
+
+        doc = FreeCAD.newDocument("SliverMergeDefault")
+        self.docs.append(doc)
+        body = models.body(doc)
+        models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body), 10, "Box")
+        thin = body.newObject("PartDesign::AdditiveBox", "Thin")
+        thin.Length, thin.Width, thin.Height = 15, g, 0.2
+        thin.Placement = FreeCAD.Placement(V(5, g, 10), FreeCAD.Rotation())
+        doc.recompute()
+        self.assertTrue(thin.isValid(), thin.getStatusString())
+        self.assertTrue(thin.Shape.isValid())
+        self.assertTrue(any(edge.Tolerance > 1e-3 for edge in thin.Shape.Edges))
+        print("flip1082 thin primitive V %.6f" % thin.Shape.Volume)
+        self.assertAlmostEqual(thin.Shape.Volume, 2000 + 15 * g * 0.2, delta=0.6)
+
+    def testASlotLedgeIsMergedByAPocketAsRB206(self):
+        """RB206 (O2) through Pockets: block 40 x 40 x 6, a recess 20 x 20 x 2 from below, a slot
+        x 6..10 + g, y -8..8, z 2..4. With Refine: F16 E37 V24 up to g 0.0100, F17 E40 V26 at 0.01002"""
+        for g, dropped in ((0.006, True), (0.0100, True), (0.01002, False)):
+            with self.subTest(g=g):
+                doc = FreeCAD.newDocument("SliverMergeDefault")
+                self.docs.append(doc)
+                body = models.body(doc)
+                models.pad(body, models.sketch(doc, "Block", models.rectangle(-20, -20, 20, 20), body), 6, "Block")
+                models.pocket(body, models.sketch(doc, "Recess", models.rectangle(-10, -10, 10, 10), body, z=2), 2, "Recess")
+                slot = models.pocket(body, models.sketch(doc, "Slot", models.rectangle(6, -8, 10 + g, 8), body, z=4), 2, "SlotCut")
+                slot.Refine = True
+                doc.recompute()
+                self.assertTrue(slot.isValid(), slot.getStatusString())
+                shape = slot.Shape
+                self.assertTrue(shape.isValid())
+                counts = (len(shape.Faces), len(shape.Edges), len(shape.Vertexes))
+                self.assertEqual(counts, (16, 37, 24) if dropped else (17, 40, 26))
+
+    def testAFileBuiltWithTheMergeOffRecomputesWithItOn(self):
+        """A document built with the parameter false (RB205's half-disk at d 0.005, its cap kept), a
+        sketch on the wall y 0 and one on the cap, saved and reopened with no parameter. Opening
+        changes nothing; a full recompute drops the cap, the wall's sketch stays on y 0, and the
+        cap's sketch reports its missing face rather than moving to another one"""
+        self.boolean.SetBool("MergeTolerantSlivers", False)
+        boss = self.build(self.halfDisk(0.005))
+        doc = boss.Document
+        body = doc.getObject("Body")
+
+        def faceWhere(test):
+            for i, face in enumerate(boss.Shape.Faces):
+                if isinstance(face.Surface, Part.Plane) and test(face):
+                    return "Face%d" % (i + 1)
+            self.fail("no such face")
+
+        wall = faceWhere(lambda f: abs(f.BoundBox.YMin) < 1e-9 and abs(f.BoundBox.YMax) < 1e-9 and f.Area > 50)
+        cap = faceWhere(lambda f: abs(f.BoundBox.ZMin - 10) < 1e-9 and abs(f.BoundBox.ZMax - 10) < 1e-9 and f.Area < 0.1)
+        sketches = {}
+        for name, face in (("OnWall", wall), ("OnCap", cap)):
+            sketch = body.newObject("Sketcher::SketchObject", name)
+            sketch.AttachmentSupport = [(boss, face)]
+            sketch.MapMode = "FlatFace"
+            sketches[name] = sketch
+        doc.recompute()
+        for sketch in sketches.values():
+            self.assertTrue(sketch.isValid(), sketch.getStatusString())
+        wallPlacement = sketches["OnWall"].Placement
+        path = os.path.join(tempfile.mkdtemp(prefix="flip1082-"), "built-off.FCStd")
+        doc.saveAs(path)
+        FreeCAD.closeDocument(doc.Name)
+        self.docs.remove(doc)
+
+        self.boolean.RemBool("MergeTolerantSlivers")
+        doc = FreeCAD.openDocument(path)
+        self.docs.append(doc)
+        boss = doc.getObject("Boss")
+        self.assertEqual(len(self.smallFacesAt10(boss.Shape)), 1, "opening alone recomputes nothing")
+        for obj in doc.Objects:
+            obj.touch()
+        doc.recompute()
+        self.assertTrue(boss.isValid(), boss.getStatusString())
+        self.assertEqual(len(self.smallFacesAt10(boss.Shape)), 0)
+        onWall = doc.getObject("OnWall")
+        self.assertTrue(onWall.isValid(), onWall.getStatusString())
+        self.assertTrue(onWall.Placement.isSame(wallPlacement, 1e-9))
+        onCap = doc.getObject("OnCap")
+        self.assertFalse(onCap.isValid(), "the cap's sketch must not move to another face")
+
 if __name__ == "__main__":
     unittest.main()
