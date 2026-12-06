@@ -142,6 +142,7 @@ from PartDesignTests.TestAttachAcrossContainers import TestAttachAcrossContainer
 # dressup features
 from PartDesignTests.TestFillet import TestFillet
 from PartDesignTests.TestFillet import TestSmoothEdgePicks  # FreeCAD-CH, ops#1005
+from PartDesignTests.TestFillet import TestFilletArcCorners  # FreeCAD-CH, ops#1343
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
@@ -233,6 +234,7 @@ from PartDesignTests.TestSurfaceUpToSplit import TestSurfaceUpToSplit  # FreeCAD
 from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-CH, ops#640
 from PartDesignTests.TestUpToNextRule import TestUpToNextRule  # FreeCAD-CH, ops#1167
 from PartDesignTests.TestUpToStrayFaces import TestUpToStrayFaces  # FreeCAD-CH, ops#1266
+from PartDesignTests.TestPocketRefinedTool import TestPocketRefinedTool  # FreeCAD-CH, ops#1275
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
 from PartDesignTests.TestProfileJoin import TestProfileJoin, TestProfileJoinRevolved  # FreeCAD-CH, ops#1149, ops#1152
 from PartDesignTests.TestDerived import TestDerived  # FreeCAD-CH, ops#640 round 6

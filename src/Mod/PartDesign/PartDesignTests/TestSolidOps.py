@@ -904,20 +904,30 @@ class TestThickenBend(unittest.TestCase):
             for phase in (0, 45, 180, 315):
                 for t1, t2 in ((0.75, 0.75), (0.75, 0.0), (0.0, 0.75)):
                     with self.subTest(major=major, phase=phase, t1=t1, t2=t2):
-                        self.assertSameAsBefore(*self.sheetGroup(self.bore(major, phase=phase)), t1, t2)
+                        group, infos = self.sheetGroup(self.bore(major, phase=phase))
+                        self.assertSameAsBefore(group, infos, t1, t2, self.expected(4.0 - t1, 4.0 + t2))
 
-    def assertSameAsBefore(self, group, infos, t1, t2):
+    def assertSameAsBefore(self, group, infos, t1, t2, volume=None):
         """The union now and as before ops#1043 (no start at the axis, no joining): the same error, or one
-        valid solid of the same volume with no more faces. Returns the two shapes (None where it failed)."""
+        valid solid of the same volume with no more faces. Where the old union fails, the new one may
+        instead build the rule's `volume` (ops#1223: refine makes the horn sheet's bend one face, with the
+        apex as degenerated edges, at phase 180, where the old pieces' fuse is not one valid solid).
+        Returns the two shapes (None where it failed)."""
         try:
             old, error = S._per_face_union(group, infos, t1, t2, False), None
         except S.SolidOpsError as e:
             old, error = None, str(e)
         if error is not None:
-            with self.assertRaises(S.SolidOpsError) as got:
-                S._thicken_per_face(group, infos, t1, t2)
-            self.assertEqual(str(got.exception), error)
-            return None, None
+            try:
+                new = S._thicken_per_face(group, infos, t1, t2)
+            except S.SolidOpsError as e:
+                self.assertEqual(str(e), error)
+                return None, None
+            self.assertIsNotNone(volume, "the old union failed (%s) where the new one builds" % error)
+            self.assertTrue(new.isValid())
+            self.assertEqual(len(new.Solids), 1)
+            self.assertAlmostEqual(new.Volume, volume, delta=1e-6 * volume)
+            return None, new
         new = S._thicken_per_face(group, infos, t1, t2)
         self.assertTrue(new.isValid())
         self.assertEqual(len(new.Solids), 1)

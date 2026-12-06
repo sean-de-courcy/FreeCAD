@@ -95,6 +95,9 @@ set(Part_tests
     parttests/RefineNotchedBandTest.py
     parttests/RefineCircularExtrusionTest.py
     parttests/RefineSphereCornerTest.py
+    parttests/RefineRerunTest.py
+    parttests/RefineSeamPairTest.py
+    parttests/RefineRevolutionTest.py
     parttests/SplitEdgeNamesTest.py
     parttests/TopoShapeListTest.py
     parttests/ColorPerFaceTest.py

@@ -6328,10 +6328,14 @@ class TestPadColumnThroughElbow(unittest.TestCase):
 
     # --- the designed models --------------------------------------------------------------------
 
-    def elbowBase(self, rb, z1, slabBottom=-6.0, voids=(), turn=0.0):
+    def elbowBase(self, rb, z1, slabBottom=-6.0, voids=(), turn=0.0, refine=True):
         """The base in its own frame. \\a turn turns the elbow and the leg about the z axis (the
         straight, and so the Pad's seam, stays); \\a voids are boxes (x0, y0, z0, x1, y1, z1) cut
-        out of the slab"""
+        out of the slab. \\a refine False leaves the base's fuses unrefined (ops#1364: on a refined
+        base the horn elbow's column wall stays 2 faces since ops#1334)"""
+        def refined(shape):
+            return shape.removeSplitter() if refine else shape
+
         V = FreeCAD.Vector
         r = self.r
         self.model = dict(rb=rb, z1=z1, slabBottom=slabBottom, voids=voids, turn=turn)
@@ -6347,9 +6351,9 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         bend = elbow.fuse(leg)
         if turn:
             bend.rotate(V(0, 0, 0), V(0, 0, 1), turn)
-        tube = straight.fuse(bend).removeSplitter()
+        tube = refined(straight.fuse(bend))
         tube = tube.common(Part.makeBox(200, 200, 100, V(-100, -100, slabBottom)))
-        return slab.fuse(tube).removeSplitter()
+        return refined(slab.fuse(tube))
 
     def inModel(self, p):
         """Whether \\a p (in the model's own frame) is inside the last base made, by its primitives:
@@ -6505,6 +6509,30 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         self.assertEqual(kinds.count("Cylinder"), 2)
         self.assertEqual(kinds.count("Plane"), 7)
 
+    # ops#1364: the four tests above that refine their base fail since ops#1334 (the column's wall
+    # stays 2 faces; listed in tests/known-failures). Their twins on an unrefined base:
+
+    def testHornElbowColumnOnAnUnrefinedBase(self):
+        # Test 1's body on the base left unrefined (12 faces): RB144's 11 faces, 2 cylinders and 7
+        # planes, one wall face
+        base, _, _, pad = self.hornPad(refine=False)
+        self.assertColumn(pad, base, 152.218317, wallArea=256.708475)
+        kinds = [f.Surface.__class__.__name__ for f in pad.Shape.Faces]
+        self.assertEqual(len(base.Faces), 12)
+        self.assertEqual(len(pad.Shape.Faces), 11)
+        self.assertEqual(kinds.count("Cylinder"), 2)
+        self.assertEqual(kinds.count("Plane"), 7)
+
+    def testHornElbowUpToTheFloorOnAnUnrefinedBase(self):
+        base, _, _, pad = self.hornPad("UpToFace", refine=False)
+        self.assertColumn(pad, base, 152.218317, wallArea=256.708475)
+
+    def testHornElbowMovedAndTurnedOnAnUnrefinedBase(self):
+        self.testHornElbowMovedAndTurned(refine=False)
+
+    def testSwitchOffAndRefuseStayLoudOnAnUnrefinedBase(self):
+        self.testSwitchOffAndRefuseStayLoud(refine=False)
+
     def testTorusElbowColumn(self):
         # C2 / test 2: RB129's body: added volume 309.457114, area 15310.6446, one wall face
         base = self.elbowBase(12.0, 14.0)
@@ -6541,13 +6569,13 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         base, _, _, pad = self.hornPad(length=20.0)
         self.assertColumn(pad, base, 152.218317 + 50 * math.pi, zlo=-8.0, loudAllowed=True)
 
-    def testHornElbowMovedAndTurned(self):
+    def testHornElbowMovedAndTurned(self, refine=True):
         # C6: the model moved by (37, -21, 13) and turned 30 degrees about z, then 20 about x:
         # test 1's body there
         placement = FreeCAD.Placement(
             FreeCAD.Vector(37, -21, 13), FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), 20)
         ).multiply(FreeCAD.Placement(FreeCAD.Vector(), FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), 30)))
-        base = self.elbowBase(5.0, 9.0)
+        base = self.elbowBase(5.0, 9.0, refine=refine)
         base.Placement = placement
         base = base.copy()
         body, feature = self.bodyOn(base)
@@ -6710,13 +6738,13 @@ class TestPadColumnThroughElbow(unittest.TestCase):
 
     # --- falls through, stays loud, must not fire (sections 6 and 10.2) -------------------------
 
-    def testSwitchOffAndRefuseStayLoud(self):
+    def testSwitchOffAndRefuseStayLoud(self, refine=True):
         # N1 / test 4 b and N2 / test 5 b: with the switch off, today's message; with "refuse" the
         # same message, byte for byte
         messages = {}
         for switch in ("off", "refuse"):
             os.environ["FREECAD_CH_SECTOR_RETRY"] = switch
-            _, body, _, pad = self.hornPad()
+            _, body, _, pad = self.hornPad(refine=refine)
             self.assertFalse(pad.isValid())
             self.assertIn(_SHELL_MESSAGE, pad.getStatusString())
             messages[switch] = pad.getStatusString()
