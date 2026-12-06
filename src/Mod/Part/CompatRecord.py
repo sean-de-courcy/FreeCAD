@@ -1078,12 +1078,13 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         e, a = eobjs[name], aobjs[name]
         e = _withBuilt(c, name, e)
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
-            # an object's validity may be an intended change (an exact entry); its type and id never
-            entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
+            # an object's validity, and whether a recompute leaves it Touched (a feature that now
+            # fails: ops#1216), may be an intended change (an exact entry); its type and id never
+            entry = c.deltas.get(f"{name}.{field}") if field in ("invalid", "touched") else None
             if entry is not None and isRefusal(e):
                 # a refusal changes only through a `built` entry (review gen9a-r1 T1)
                 c.used.add(f"{name}.{field}")
-                c.lines.append(f"{name}.invalid: a refusal changes only through a built entry")
+                c.lines.append(f"{name}.{field}: a refusal changes only through a built entry")
                 if e.get(field) != a.get(field):
                     c.differ(f"{name}.{field}", e.get(field), a.get(field))
             elif entry is not None and entry.get("exact") is True:
@@ -1325,14 +1326,17 @@ def recordWithBuilt(record, deltas):
     return dict(record, objects=objects), problems
 
 
-def differences(expected, actual, stage):
+def differences(expected, actual, stage, touched=False):
     """[(where, expected, actual)] of the leaves that differ, as `compare` finds them: what a
-    delta file's entries are made from (`deltaEntries`)."""
+    delta file's entries are made from (`deltaEntries`). `touched`: an object's Touched state too,
+    where the pass compares it."""
     c = _Comparison(TOLERANCE[stage])
     for name in sorted(set(expected.get("objects", {})) & set(actual.get("objects", {}))):
         e, a = expected["objects"][name], actual["objects"][name]
         if e.get("invalid") != a.get("invalid"):
             c.differ(f"{name}.invalid", e.get("invalid", ABSENT), a.get("invalid", ABSENT))
+        if touched and e.get("touched") != a.get("touched"):
+            c.differ(f"{name}.touched", e.get("touched", ABSENT), a.get("touched", ABSENT))
         for prop in sorted(set(e.get("props", {})) & set(a.get("props", {}))):
             c.value(f"{name}.{prop}", e["props"][prop][1], a["props"][prop][1])
         # FreeCAD-CH (ops#683): a reference's geometry too, as `compare` walks it (an angle mate
@@ -1373,7 +1377,7 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     # a refusal's result changes only through `built` (review gen9a-r1 T1): no float or exact entry
     # on its result fields, so a refusal that became anything but a solid stays in `others`
     refused = {n for n, o in builtDiffed.get("objects", {}).items() if isRefusal(o)}
-    for where, e, a in differences(builtDiffed, actual, stage):
+    for where, e, a in differences(builtDiffed, actual, stage, touched=touched):
         if _onRefusalResult(where, refused):
             continue
         if isinstance(e, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
@@ -1526,18 +1530,27 @@ def loadDeltas(folder, model):
     return data["changes"]
 
 
-# FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass
-PASS_KEY = re.compile(r"^(?P<where>.+) @(?P<pass>open|recompute|roundtrip)$", re.S)
+# FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass.
+# FreeCAD-CH (ops#1216, c909): "<where> @rehearsal-<pass>" is one for the rehearsal's pass alone
+PASS_KEY = re.compile(
+    r"^(?P<where>.+) @(?P<rehearsal>rehearsal-)?(?P<pass>open|recompute|roundtrip)$", re.S
+)
 
 
-def deltasFor(deltas, passName):
+def deltasFor(deltas, passName, rehearsal=False):
     """The entries of `deltas` that hold in the gate's pass `passName`: an entry with "passes"
     holds only in those (a change in what a recompute builds leaves the saved shape that the open
     pass reads as it was: ops#640, a loft's planes); one without holds in every pass.
 
     A key "<where> @<pass>" holds only in that pass, as `where` (ops#1223 E2: the open pass reads
     the saved shape with one change, a recompute builds it with another, so one field has two new
-    values). Two entries for one field in one pass are an error, not a choice."""
+    values). Two entries for one field in one pass are an error, not a choice.
+
+    `rehearsal` (ops#1216, c909): the rehearsal's pass `passName` holds only the keys
+    "<where> @rehearsal-<pass>", and those hold nowhere else. Its forced naming migration re-finds
+    every reference at its saved place, so a change that moves a referenced element breaks the
+    reference there (and only there: the gate's pass keeps it by its name). The gate's entries
+    don't hold in it: make_delta writes the rehearsal's own from its report dumps."""
     if not deltas:
         return deltas
     out = {}
@@ -1546,9 +1559,11 @@ def deltasFor(deltas, passName):
         if found:
             if "passes" in entry:
                 raise ValueError(f"delta {key!r}: a pass key and \"passes\" both")
-            if found["pass"] != passName:
+            if found["pass"] != passName or bool(found["rehearsal"]) != rehearsal:
                 continue
             where = found["where"]
+        elif rehearsal:
+            continue
         elif passName in entry.get("passes", (passName,)):
             where = key
         else:
