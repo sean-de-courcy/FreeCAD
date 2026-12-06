@@ -43,6 +43,8 @@
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <gp_Ax3.hxx>
 #include <BRepGProp.hxx>
 #include <ElCLib.hxx>
 #include <GProp_GProps.hxx>
@@ -2850,6 +2852,541 @@ PartDesignExport Part::TopoShape applyArcRunOns(
     Part::TopoShape merged(blank);
     merged.makeShapeWithElementMap(unified, Part::MapperHistory(unify.History()), {shape}, Part::OpCodes::Refine);
     return merged;
+}
+}  // namespace PartDesign
+
+// ops#1343: a boss arc's and a hole arc's rounds at their sharp corner
+// (notes/fillet-arc-corner-1343.md)
+namespace
+{
+/// A picked arc at such a corner: its circle and ends, its plane and wall, and its side
+struct CornerArc
+{
+    TopoDS_Edge edge;
+    gp_Circ circle;
+    double first = 0.0;
+    double last = 0.0;
+    TopoDS_Face plane;
+    TopoDS_Face wall;
+    gp_Dir up;          ///< the plane's outward normal
+    bool boss = false;  ///< the material inside the circle (a boss's rim), else outside (a hole's)
+};
+
+/// A circle, not full, with exactly two faces: a plane square to its axis and a coaxial cylinder
+/// of its radius, at a convex corner (the material below the plane, on one side of the circle)
+bool cornerArcOf(
+    const TopoDS_Edge& edge,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+    double radius,
+    CornerArc& arc
+)
+{
+    constexpr double pi = 3.14159265358979323846;
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() != GeomAbs_Circle || !edgeFaces.Contains(edge)) {
+        return false;
+    }
+    arc.edge = edge;
+    arc.circle = curve.Circle();
+    arc.first = curve.FirstParameter();
+    arc.last = curve.LastParameter();
+    const double span = arc.last - arc.first;
+    if (span <= 0 || span >= 2 * pi - 0.03) {
+        return false;
+    }
+    const gp_Dir axisDir = arc.circle.Axis().Direction();
+    const gp_Pnt centre = arc.circle.Location();
+    const double circleRadius = arc.circle.Radius();
+    const double tolerance = std::max(Precision::Confusion(), 1e-9 * circleRadius);
+    int count = 0;
+    for (const auto& shape : edgeFaces.FindFromKey(edge)) {
+        const TopoDS_Face& face = TopoDS::Face(shape);
+        ++count;
+        BRepAdaptor_Surface surface(face);
+        if (surface.GetType() == GeomAbs_Plane
+            && std::abs(surface.Plane().Axis().Direction().Dot(axisDir)) > 1 - 1e-9) {
+            arc.plane = face;
+        }
+        else if (surface.GetType() == GeomAbs_Cylinder) {
+            const gp_Cylinder cylinder = surface.Cylinder();
+            if (std::abs(cylinder.Axis().Direction().Dot(axisDir)) > 1 - 1e-9
+                && gp_Lin(cylinder.Axis()).Distance(centre) < tolerance
+                && std::abs(cylinder.Radius() - circleRadius) < tolerance) {
+                arc.wall = face;
+            }
+        }
+    }
+    if (count != 2 || arc.plane.IsNull() || arc.wall.IsNull()) {
+        return false;
+    }
+    const gp_Pnt middle = ElCLib::Value((arc.first + arc.last) / 2, arc.circle);
+    const gp_Dir radial(gp_Vec(centre, middle));
+    gp_Dir planeOut;
+    gp_Dir wallOut;
+    if (!outwardAt(arc.plane, middle, planeOut) || !outwardAt(arc.wall, middle, wallOut)) {
+        return false;
+    }
+    arc.up = planeOut;
+    arc.boss = wallOut.Dot(radial) > 0;
+    // the plane's material on the circle's other side from the wall's outside, the wall's below
+    // the plane
+    const double probe = std::min(1e-3 * radius, 1e-3 * circleRadius * span);
+    const double side = arc.boss ? -1.0 : 1.0;
+    BRepClass_FaceClassifier onPlane(
+        arc.plane,
+        middle.Translated(gp_Vec(radial) * (side * probe)),
+        1e-9
+    );
+    BRepClass_FaceClassifier onWall(arc.wall, middle.Translated(gp_Vec(planeOut) * -probe), 1e-9);
+    return onPlane.State() == TopAbs_IN && onWall.State() == TopAbs_IN;
+}
+
+/// The arc's round as OCCT builds it: the torus about the arc's axis, below the plane by r
+gp_Torus roundTorusOf(const CornerArc& arc, double radius)
+{
+    const gp_Pnt centre = arc.circle.Location().Translated(gp_Vec(arc.up) * -radius);
+    const double major = arc.circle.Radius() + (arc.boss ? -radius : radius);
+    return gp_Torus(gp_Ax3(centre, arc.up), major, radius);
+}
+
+/// Distance of a point from a torus surface
+double distanceToTorus(const gp_Torus& torus, const gp_Pnt& point)
+{
+    const gp_Ax1 axis = torus.Axis();
+    const gp_Vec from(axis.Location(), point);
+    const double along = from.Dot(gp_Vec(axis.Direction()));
+    const double across = (from - gp_Vec(axis.Direction()) * along).Magnitude();
+    return std::abs(std::hypot(across - torus.MajorRadius(), along) - torus.MinorRadius());
+}
+
+/// The arc's round revolved from parameter `start` by `angle`: the corner's section (the corner,
+/// the ball's touch points on the plane and the wall, and the r arc) about the arc's axis.
+/// `upward` picks the section's sense, and with it the torus's axis one way or the other
+TopoDS_Shape roundToolOf(
+    const CornerArc& arc,
+    double radius,
+    bool upward,
+    double start,
+    double angle
+)
+{
+    const gp_Pnt corner = ElCLib::Value(start, arc.circle);
+    const gp_Vec radial
+        = gp_Vec(arc.circle.Location(), corner).Normalized() * (arc.boss ? -1.0 : 1.0);
+    const gp_Vec up(arc.up);
+    const gp_Pnt ball = corner.Translated(radial * radius - up * radius);
+    const gp_Pnt onPlanePoint = corner.Translated(radial * radius);
+    const gp_Pnt onWallPoint = corner.Translated(up * -radius);
+    const gp_Pnt arcMiddle = ball.Translated(gp_Vec(ball, corner).Normalized() * radius);
+    const gp_Pnt from = upward ? onPlanePoint : onWallPoint;
+    const gp_Pnt to = upward ? onWallPoint : onPlanePoint;
+    BRepBuilderAPI_MakeWire wire(
+        BRepBuilderAPI_MakeEdge(corner, from).Edge(),
+        BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(from, arcMiddle, to).Value()).Edge(),
+        BRepBuilderAPI_MakeEdge(to, corner).Edge()
+    );
+    if (!wire.IsDone()) {
+        return {};
+    }
+    BRepBuilderAPI_MakeFace section(wire.Wire(), true);
+    if (!section.IsDone()) {
+        return {};
+    }
+    BRepPrimAPI_MakeRevol revolve(section.Face(), arc.circle.Axis(), angle);
+    if (!revolve.IsDone()) {
+        return {};
+    }
+    return revolve.Shape();
+}
+
+/// The torus face of `shape` on `torus`, either way round its axis
+bool torusFaceOn(const TopoDS_Shape& shape, const gp_Torus& torus, gp_Torus& found)
+{
+    for (TopExp_Explorer xp(shape, TopAbs_FACE); xp.More(); xp.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(xp.Current()));
+        if (surface.GetType() == GeomAbs_Torus && sameTorus(surface.Torus(), torus)) {
+            found = surface.Torus();
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The arc's tool over [start, start + angle], its torus the same way round as `axis` (OCCT's
+/// round's), else null: refine merges two pieces of a torus only when both have the same sense
+/// (the skeptic's change 2)
+TopoDS_Shape matchingToolOf(
+    const CornerArc& arc,
+    double radius,
+    double start,
+    double angle,
+    const gp_Dir& axis
+)
+{
+    const gp_Torus torus = roundTorusOf(arc, radius);
+    for (const bool upward : {true, false}) {
+        TopoDS_Shape tool = roundToolOf(arc, radius, upward, start, angle);
+        gp_Torus built;
+        if (!tool.IsNull() && torusFaceOn(tool, torus, built)
+            && built.Axis().Direction().Dot(axis) > 1 - 1e-9) {
+            return tool;
+        }
+    }
+    return {};
+}
+
+bool samePlane(const gp_Pln& a, const gp_Pln& b)
+{
+    return std::abs(a.Axis().Direction().Dot(b.Axis().Direction())) > 1 - 1e-9
+        && a.Distance(b.Location()) < Precision::Confusion();
+}
+
+/// Whether `face` lies on the arc's plane, its wall or its round's torus (by geometry: a face of
+/// OCCT's result is a copy of the base's)
+bool onArcSurface(const TopoDS_Face& face, const CornerArc& arc, double radius)
+{
+    BRepAdaptor_Surface surface(face);
+    const double tolerance = std::max(Precision::Confusion(), 1e-9 * arc.circle.Radius());
+    switch (surface.GetType()) {
+        case GeomAbs_Plane:
+            return samePlane(surface.Plane(), BRepAdaptor_Surface(arc.plane).Plane());
+        case GeomAbs_Cylinder: {
+            const gp_Cylinder cylinder = surface.Cylinder();
+            const gp_Dir axis = arc.circle.Axis().Direction();
+            return std::abs(cylinder.Axis().Direction().Dot(axis)) > 1 - 1e-9
+                && gp_Lin(cylinder.Axis()).Distance(arc.circle.Location()) < tolerance
+                && std::abs(cylinder.Radius() - arc.circle.Radius()) < tolerance;
+        }
+        case GeomAbs_Torus:
+            return sameTorus(surface.Torus(), roundTorusOf(arc, radius));
+        default:
+            return false;
+    }
+}
+
+/// Points along each edge of `shape`, ends included
+std::vector<gp_Pnt> edgeSamples(const TopoDS_Shape& shape)
+{
+    std::vector<gp_Pnt> points;
+    for (TopExp_Explorer xp(shape, TopAbs_EDGE); xp.More(); xp.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(xp.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        constexpr int count = 6;
+        for (int i = 0; i <= count; ++i) {
+            const double first = curve.FirstParameter();
+            const double last = curve.LastParameter();
+            points.push_back(curve.Value(first + i * (last - first) / count));
+        }
+    }
+    return points;
+}
+
+int solidCount(const TopoDS_Shape& shape)
+{
+    int count = 0;
+    for (TopExp_Explorer xp(shape, TopAbs_SOLID); xp.More(); xp.Next()) {
+        ++count;
+    }
+    return count;
+}
+}  // namespace
+
+namespace PartDesign
+{
+/// ops#1343 (XL Slider Grip #118): where a picked boss arc and a picked hole arc meet at a sharp
+/// corner of one plane, OCCT fills the corner with a free-form face between the two rounds;
+/// Onshape has none: each round runs on along its torus and the two tori meet at their
+/// intersection, so the result there is the base minus the two rounds. Per corner C, within the
+/// cylinder K of radius 2.5 r about its vertex (from 2 r below the plane to r above it), OCCT's
+/// result is replaced by the base minus the two arcs' tools: result = (OCCT's - K) + ((base & K)
+/// - tools). Every split along K's side lies on a surface OCCT's own faces lie on, so the
+/// feature's refine merges them; the feature takes the result only where that refine runs and
+/// gives one face fewer per corner (FeatureFillet.cpp). Patched only where every test holds
+/// (notes/fillet-arc-corner-1343.md, Revision 2 and its skeptic), else OCCT's result stands:
+/// - the two arcs are picked, each between its plane and its wall (cornerArcOf), one boss and one
+///   hole, on the same plane, with a sharp corner whose vertex has exactly 3 faces; a boss's
+///   R - r over r;
+/// - OCCT's result has, meeting K, only the plane, the walls, the two rounds and exactly one
+///   other face, the corner face: wholly inside K, every edge on one of the two tori within
+///   1e-4 r (OCCT's measured 3.3e-5 r);
+/// - the base has, meeting K, only the plane and the two walls;
+/// - each tool's run-on (past the corner, an arc length of r, never past the circles' other
+///   crossing) inside the base and K lies within the other tool: no gouge (1e-9 of the volume);
+/// - each tool's torus has the sense of OCCT's round of that arc;
+/// - no other corner's vertex on the same plane within 2 * 2.5 r (the cylinders apart);
+/// - the result is valid, one solid, and within 0.01 of the corner faces' area times r of
+///   OCCT's volume.
+/// Returns the patched shape and the number of corners, or a null shape. `blank` names the
+/// results (the feature's makeTopoShape())
+PartDesignExport std::pair<Part::TopoShape, int> patchArcCorners(
+    const Part::TopoShape& occt,
+    const Part::TopoShape& base,
+    const std::vector<Part::TopoShape>& edges,
+    double radius,
+    const Part::TopoShape& blank
+)
+{
+    constexpr double pi = 3.14159265358979323846;
+    const std::pair<Part::TopoShape, int> none {Part::TopoShape(), 0};
+    try {
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
+        TopExp::MapShapesAndAncestors(base.getShape(), TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        TopExp::MapShapesAndAncestors(base.getShape(), TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
+        std::vector<CornerArc> arcs;
+        for (const auto& pick : edges) {
+            CornerArc arc;
+            if (pick.getShape().ShapeType() == TopAbs_EDGE
+                && cornerArcOf(TopoDS::Edge(pick.getShape()), edgeFaces, radius, arc)) {
+                arcs.push_back(arc);
+            }
+        }
+        struct Corner
+        {
+            size_t hole;
+            size_t boss;
+            TopoDS_Vertex vertex;
+        };
+        std::vector<Corner> corners;
+        for (size_t i = 0; i < arcs.size(); ++i) {
+            for (size_t j = i + 1; j < arcs.size(); ++j) {
+                if (arcs[i].boss == arcs[j].boss || !arcs[i].plane.IsSame(arcs[j].plane)) {
+                    continue;
+                }
+                const TopoDS_Vertex endsI[2]
+                    = {TopExp::FirstVertex(arcs[i].edge), TopExp::LastVertex(arcs[i].edge)};
+                const TopoDS_Vertex endsJ[2]
+                    = {TopExp::FirstVertex(arcs[j].edge), TopExp::LastVertex(arcs[j].edge)};
+                for (const auto& vi : endsI) {
+                    for (const auto& vj : endsJ) {
+                        if (vi.IsNull() || !vi.IsSame(vj)) {
+                            continue;
+                        }
+                        corners.push_back(arcs[i].boss ? Corner {j, i, vi} : Corner {i, j, vi});
+                    }
+                }
+            }
+        }
+        if (corners.empty()) {
+            return none;
+        }
+        const double rho = 2.5 * radius;
+        const double baseVolume = volumeOf(base.getShape());
+        const double occtVolume = volumeOf(occt.getShape());
+        Part::TopoShape result = occt;
+        int patched = 0;
+        double bound = 0.0;
+        for (const auto& corner : corners) {
+            const CornerArc& hole = arcs[corner.hole];
+            const CornerArc& boss = arcs[corner.boss];
+            const gp_Pnt v = BRep_Tool::Pnt(corner.vertex);
+            const gp_Vec up(hole.up);
+            // the vertex: the plane and the two walls only; the boss's round fits (skeptic 3)
+            if (!vertexFaces.Contains(corner.vertex)) {
+                continue;
+            }
+            TopTools_IndexedMapOfShape atVertex;
+            for (const auto& face : vertexFaces.FindFromKey(corner.vertex)) {
+                atVertex.Add(face);
+            }
+            if (atVertex.Extent() != 3 || boss.circle.Radius() - radius <= radius) {
+                continue;
+            }
+            // a sharp corner: the arcs leaving the vertex don't go on into each other
+            const auto away = [&](const CornerArc& arc) {
+                const bool atLast = ElCLib::Value(arc.last, arc.circle).Distance(v)
+                    < ElCLib::Value(arc.first, arc.circle).Distance(v);
+                gp_Pnt point;
+                gp_Vec tangent;
+                ElCLib::D1(atLast ? arc.last : arc.first, arc.circle, point, tangent);
+                return atLast ? tangent.Reversed().Normalized() : tangent.Normalized();
+            };
+            if (away(hole).Dot(away(boss)) < -1 + 1e-6) {
+                continue;
+            }
+            // the corners' cylinders apart on one plane: another corner's within reaches into this
+            // one's (a corner on another plane meets the cylinder in faces the gate below refuses)
+            if (std::any_of(corners.begin(), corners.end(), [&](const Corner& other) {
+                    return !other.vertex.IsSame(corner.vertex)
+                        && arcs[other.hole].plane.IsSame(hole.plane)
+                        && BRep_Tool::Pnt(other.vertex).Distance(v) < 2 * rho;
+                })) {
+                continue;
+            }
+            const gp_Ax2 foot(v.Translated(up * (-2 * radius)), hole.up);
+            const TopoDS_Shape cylinder = BRepPrimAPI_MakeCylinder(foot, rho, 3 * radius).Shape();
+            const auto insideK = [&](const gp_Pnt& point) {
+                const gp_Vec from(v, point);
+                const double along = from.Dot(up);
+                return along > -2 * radius && along < radius
+                    && (from - up * along).Magnitude() < rho - Precision::Confusion();
+            };
+            // OCCT's result meeting K: the plane, the walls, the two rounds and one corner face
+            BRepAlgoAPI_Common occtInK(occt.getShape(), cylinder);
+            if (!occtInK.IsDone()) {
+                continue;
+            }
+            const gp_Torus tori[2] = {roundTorusOf(hole, radius), roundTorusOf(boss, radius)};
+            TopTools_IndexedMapOfShape occtFaces;
+            TopExp::MapShapes(occt.getShape(), TopAbs_FACE, occtFaces);
+            int cornerFaces = 0;
+            double cornerArea = 0.0;
+            bool other = false;
+            for (int k = 1; k <= occtFaces.Extent() && !other; ++k) {
+                const TopoDS_Face& face = TopoDS::Face(occtFaces(k));
+                if (occtInK.IsDeleted(face)) {
+                    continue;
+                }
+                if (onArcSurface(face, hole, radius) || onArcSurface(face, boss, radius)) {
+                    continue;
+                }
+                const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face).GetType();
+                if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Torus) {
+                    other = true;
+                    break;
+                }
+                for (const gp_Pnt& point : edgeSamples(face)) {
+                    const double off = std::min(
+                        distanceToTorus(tori[0], point),
+                        distanceToTorus(tori[1], point)
+                    );
+                    if (!insideK(point) || off > 1e-4 * radius) {
+                        other = true;
+                        break;
+                    }
+                }
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(face, props);
+                cornerArea += props.Mass();
+                ++cornerFaces;
+            }
+            if (other || cornerFaces != 1) {
+                continue;
+            }
+            // the base meeting K: the plane and the two walls only
+            BRepAlgoAPI_Common baseInK(base.getShape(), cylinder);
+            if (!baseInK.IsDone()) {
+                continue;
+            }
+            TopTools_IndexedMapOfShape baseFaces;
+            TopExp::MapShapes(base.getShape(), TopAbs_FACE, baseFaces);
+            bool reached = false;
+            for (int k = 1; k <= baseFaces.Extent(); ++k) {
+                const TopoDS_Shape& face = baseFaces(k);
+                if (!baseInK.IsDeleted(face) && !face.IsSame(hole.plane) && !face.IsSame(hole.wall)
+                    && !face.IsSame(boss.wall)) {
+                    reached = true;
+                    break;
+                }
+            }
+            if (reached) {
+                continue;
+            }
+            // the circles' other crossing: the vertex mirrored in the line through their centres
+            const gp_Pnt ch = hole.circle.Location();
+            const gp_Pnt cb = boss.circle.Location().Translated(
+                up * gp_Vec(boss.circle.Location(), ch).Dot(up)
+            );
+            const gp_Vec line(cb, ch);
+            if (line.Magnitude() < Precision::Confusion()) {
+                continue;
+            }
+            const gp_Dir lineDir(line);
+            const gp_Vec fromCb(cb, v);
+            const gp_Vec acrossLine = fromCb - gp_Vec(lineDir) * fromCb.Dot(gp_Vec(lineDir));
+            const gp_Pnt otherCrossing = v.Translated(acrossLine * -2.0);
+            const double chord = v.Distance(otherCrossing);
+            // the tools: each arc's round from inside its span on past the vertex
+            TopoDS_Shape tools[2];
+            TopoDS_Shape runOns[2];
+            bool built = true;
+            const CornerArc* pair[2] = {&hole, &boss};
+            for (int k = 0; k < 2 && built; ++k) {
+                const CornerArc& arc = *pair[k];
+                gp_Torus occtTorus;
+                if (!torusFaceOn(occt.getShape(), tori[k], occtTorus)) {
+                    built = false;
+                    break;
+                }
+                const double circleRadius = arc.circle.Radius();
+                const double span = arc.last - arc.first;
+                const bool atLast = ElCLib::Value(arc.last, arc.circle).Distance(v)
+                    < ElCLib::Value(arc.first, arc.circle).Distance(v);
+                const double within = std::min(span, (rho + radius) / circleRadius * 1.2);
+                const double crossingAngle
+                    = 2 * std::asin(std::min(1.0, chord / (2 * circleRadius)));
+                const double ext = std::min(
+                    {radius / circleRadius, (2 * pi - span) / 2 - 0.01, 0.9 * crossingAngle}
+                );
+                if (ext <= 0) {
+                    built = false;
+                    break;
+                }
+                const gp_Dir axis = occtTorus.Axis().Direction();
+                const double from = atLast ? arc.last - within : arc.first - ext;
+                tools[k] = matchingToolOf(arc, radius, from, within + ext, axis);
+                runOns[k] = atLast ? matchingToolOf(arc, radius, arc.last, ext, axis)
+                                   : matchingToolOf(arc, radius, arc.first - ext, ext, axis);
+                built = !tools[k].IsNull() && !runOns[k].IsNull();
+            }
+            if (!built) {
+                continue;
+            }
+            // no gouge: each run-on, inside the base and K, lies within the other tool (skeptic 6)
+            const TopoDS_Shape inK = baseInK.Shape();
+            bool gouges = false;
+            for (int k = 0; k < 2 && !gouges; ++k) {
+                BRepAlgoAPI_Common reach(inK, runOns[k]);
+                if (!reach.IsDone()) {
+                    gouges = true;
+                    break;
+                }
+                BRepAlgoAPI_Cut beyond(reach.Shape(), tools[1 - k]);
+                gouges = !beyond.IsDone() || volumeOf(beyond.Shape()) > 1e-9 * baseVolume;
+            }
+            if (gouges) {
+                continue;
+            }
+            Part::TopoShape cutter(blank);
+            cutter.setShape(cylinder);
+            Part::TopoShape inside(blank);
+            inside.makeElementBoolean(Part::OpCodes::Common, {base, cutter});
+            Part::TopoShape toolHole(blank);
+            toolHole.setShape(tools[0]);
+            Part::TopoShape toolBoss(blank);
+            toolBoss.setShape(tools[1]);
+            Part::TopoShape local(blank);
+            local.makeElementCut({inside, toolHole, toolBoss});
+            Part::TopoShape outside(blank);
+            outside.makeElementCut({result, cutter});
+            Part::TopoShape joined(blank);
+            joined.makeElementFuse({outside, local});
+            if (joined.isNull()) {
+                return none;
+            }
+            result = joined;
+            bound += cornerArea * radius;
+            ++patched;
+        }
+        if (patched == 0) {
+            return none;
+        }
+        const TopoDS_Shape& shape = result.getShape();
+        if (!BRepCheck_Analyzer(shape).IsValid() || solidCount(shape) != 1
+            || std::abs(volumeOf(shape) - occtVolume) > 0.01 * bound) {
+            return none;
+        }
+        return {result, patched};
+    }
+    catch (const Standard_Failure&) {
+        return none;
+    }
+    catch (const Base::Exception&) {
+        return none;
+    }
 }
 }  // namespace PartDesign
 

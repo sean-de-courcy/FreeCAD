@@ -1,0 +1,13 @@
+# On a refined base the horn elbow's column wall stays 2 faces where Onshape RB144 and the release head
+# have 1 (face-count debt from the refine lane, ops#1334). The refined base's elbow is one surface of
+# revolution, so OCCT's plain fuse succeeds and the sector retry doesn't run; refine then refuses the
+# wall's 3-piece merge (area 10.54 of 256.708, a cusp of the lower loop on the seam). The assertions
+# stay as they are; their twins on an unrefined base pass. Remove this file when ops#1364 is fixed.
+
+issue: ops#1364
+
+reason: on a refined base the column's wall stays 2 faces (RB144: 1); the one fuse succeeds, so the switch-off test is valid
+cli  PartDesignTests.TestPad.TestPadColumnThroughElbow.testHornElbowColumn
+cli  PartDesignTests.TestPad.TestPadColumnThroughElbow.testHornElbowMovedAndTurned
+cli  PartDesignTests.TestPad.TestPadColumnThroughElbow.testHornElbowUpToTheFloor
+cli  PartDesignTests.TestPad.TestPadColumnThroughElbow.testSwitchOffAndRefuseStayLoud

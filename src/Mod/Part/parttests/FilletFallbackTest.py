@@ -9456,22 +9456,29 @@ class PinchedVertexTest(unittest.TestCase):
     """ops#953: a fillet or chamfer edge ending at a vertex of 5 faces where one other face (a floor
     that touches itself there) holds both edges the round's end lands on: OCCT 8.0.1's builder reads
     an edge it never set and the process ended (notes/fillet-pinched-vertex-953.md). The guard sends
-    it to the exact construction alone, or to an error naming the vertex. Designed model: the split
-    floor (three 20 x 20 x 3 boxes about the origin, the quadrant x < 0, y > 0 empty) and a wall 4
-    wide, 5 high and 18 deep standing on it at x 0..4, leaning by `lean` in y over its height."""
+    it to the exact construction alone, or to an error naming the vertex. Designed model: the floor
+    (an L prism 40 x 40 x 3 about the origin, the quadrant x < 0, y > 0 empty) and a wall 4 wide, 5
+    high and 18 deep standing on it at x 0..4, leaning by `lean` in y over its height. The wall's
+    foot touches the floor's reflex corner at (0, 0, 3) only, so the fuse leaves the floor's top as
+    one face whose two wires meet there. The floor was three boxes joined by removeSplitter(),
+    which since ops#1334 refuses that self-touching merge: the model no longer depends on refine."""
 
     TOP = 3.0
 
     def model(self, lean):
-        step = Part.makeBox(20, 20, self.TOP).fuse(
-            [Part.makeBox(20, 20, self.TOP, V(-20, -20, 0)), Part.makeBox(20, 20, self.TOP, V(0, -20, 0))]
-        )
+        corners = [(-20, -20), (20, -20), (20, 20), (0, 20), (0, 0), (-20, 0), (-20, -20)]
+        step = Part.Face(Part.makePolygon([V(x, y, 0) for x, y in corners])).extrude(V(0, 0, self.TOP))
         profile = Part.Face(
             Part.makePolygon(
                 [V(0, 0, self.TOP), V(4, 0, self.TOP), V(4, lean, self.TOP + 5), V(0, lean, self.TOP + 5), V(0, 0, self.TOP)]
             )
         )
-        return step.fuse(profile.extrude(V(0, -18, 0))).removeSplitter()
+        body = step.fuse(profile.extrude(V(0, -18, 0)))
+        corner = V(0, 0, self.TOP)
+        floor = [f for f in body.Faces if abs(f.BoundBox.ZMax - self.TOP) < 1e-9 and f.BoundBox.ZLength < 1e-9]
+        self.assertEqual([len(f.Wires) for f in floor], [2])
+        self.assertEqual(len([f for f in body.Faces if f.isInside(corner, 1e-9, True)]), 5)
+        return body
 
     def edge(self, body, x):
         # The wall's front edge at x, from its foot (0 or 4, 0, 3) up
