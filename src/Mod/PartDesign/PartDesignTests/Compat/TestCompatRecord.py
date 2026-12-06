@@ -25,6 +25,7 @@ and names that no corpus model holds yet, so that the reopen gate can't miss a c
 Designed shapes only."""
 
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -454,6 +455,274 @@ class TestCompatNamesDelta(unittest.TestCase):
                 json.dump(other, fh)
             _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
             self.assertTrue(any("Chamfer.names's lines" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class TestCompatMergeNames(unittest.TestCase):
+    """Merge and carried names entries (ops#1367, c909; notes/merge-names-entry-1367.md). Designed
+    records, defined geometrically: a half-cylinder wall (r 10, h 20, angles 0 to pi) split at
+    pi/3 into two faces, which a refine joins into one face; the split line (length h) vanishes,
+    its end vertexes stay (a rib meets each rim there). Each piece's area is r*t*h and its centre
+    lies at r*sin(t/2)/(t/2) from the axis on its mid angle, at z = h/2; the merged face's is the
+    whole half's. A Hole built on the wall (BaseFeature) keeps its rim edge where it was, and its
+    name, which held piece A's name one level down, now holds the merged face's."""
+
+    R, H, SPLIT = 10.0, 20.0, math.pi / 3
+    PAD = "_;_;{Pad};XTR;0;F;0;_;_"
+    PIECE_A = PAD + "|_;_;{Wall};CUT;0;F;0of2;MOD;_"
+    PIECE_B = PAD + "|_;_;{Wall};CUT;0;F;1of2;MOD;_"
+    SPLIT_EDGE = "_;_;{Wall};CUT;0;E;0;GEN;_"
+    KEPT = "Vertex c=(5.0000,8.6603,0.0000) m=0.0000 : _;_;{Wall};CUT;0;V;0;GEN;_"
+    KEPT2 = "Vertex c=(5.0000,8.6603,20.0000) m=0.0000 : _;_;{Wall};CUT;0;V;1;GEN;_"
+    RIM = "Edge c=(0.0000,0.0000,25.0000) m=12.5664 : "
+    # piece A's name one level down (a "^" after each token), then the Hole's own section
+    HOLE_OLD = ("_^;_^;{Pad}^;XTR^;0^;F^;0^;_^;_^|_^;_^;{Wall}^;CUT^;0^;F^;0of2^;MOD^;_^"
+                ";_;{Hole};CUT;0;E;0;MOD;_")
+    HOLE_NEW = "_^;_^;{Pad}^;XTR^;0^;F^;0^;_^;_^;_;{Hole};CUT;0;E;0;MOD;_"
+    HOLE_FACE = "Face c=(0.0000,0.0000,25.0000) m=78.5398 : _;_;{Hole};CUT;0;F;0;GEN;_"
+
+    @staticmethod
+    def f(v):
+        return CompatRecord._format(v)
+
+    def face(self, a0, a1, name, area=None, dy=0.0):
+        t = a1 - a0
+        d = self.R * math.sin(t / 2) / (t / 2)
+        mid = (a0 + a1) / 2
+        m = self.R * t * self.H if area is None else area
+        c = f"{self.f(d * math.cos(mid))},{self.f(d * math.sin(mid) + dy)},{self.f(self.H / 2)}"
+        return f"Face c=({c}) m={self.f(m)} : {name}"
+
+    def splitEdge(self):
+        x, y = self.R * math.cos(self.SPLIT), self.R * math.sin(self.SPLIT)
+        return f"Edge c=({self.f(x)},{self.f(y)},{self.f(self.H / 2)}) m={self.f(self.H)} : {self.SPLIT_EDGE}"
+
+    def wallLines(self, merged):
+        if merged:
+            return [self.face(0, math.pi, n) for n in (self.PIECE_A, self.PIECE_B, self.PAD)]
+        return [self.face(0, self.SPLIT, self.PIECE_A), self.face(self.SPLIT, math.pi, self.PIECE_B),
+                self.splitEdge()]
+
+    @staticmethod
+    def obj(lines, counts, props=None, area=1000.0, volume=5000.0):
+        return {"type": "PartDesign::Feature", "props": props or {}, "names": sorted(lines),
+                "shape": {"type": "Solid", "counts": counts, "area": area, "volume": volume}}
+
+    def records(self):
+        hole = {"BaseFeature": ["App::PropertyLink", {"link": "Wall"}]}
+        old = {"objects": {
+            "Wall": self.obj(self.wallLines(False) + [self.KEPT, self.KEPT2], [1, 2, 1, 2]),
+            "Hole": self.obj([self.RIM + self.HOLE_OLD, self.HOLE_FACE], [1, 1, 1, 0], hole)}}
+        new = json.loads(json.dumps(old))
+        new["objects"]["Wall"].update(names=sorted(self.wallLines(True) + [self.KEPT, self.KEPT2]),
+                                      shape=dict(old["objects"]["Wall"]["shape"], counts=[1, 1, 0, 2]))
+        new["objects"]["Hole"]["names"] = sorted([self.RIM + self.HOLE_NEW, self.HOLE_FACE])
+        return old, new
+
+    def lines(self, old, new, deltas=None):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas)[0]
+
+    def entries(self, old, new):
+        return CompatRecord.deltaEntries(old, new, "recompute")
+
+    def testTheDesignIsAMerge(self):
+        # the geometric definition: the pieces' areas add up and their weighted centre is the half's
+        old, new = self.records()
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}
+        self.assertIsNone(CompatRecord.mergeProblem(group))
+
+    def testWithoutTheEntriesTheMergeIsRed(self):
+        lines = self.lines(*self.records())
+        self.assertTrue(any(l.startswith("Wall.names") for l in lines), lines)
+        self.assertTrue(any(l.startswith("Hole.names") for l in lines), lines)
+
+    def testTheEntriesMadeOfTheMergeHoldIt(self):
+        old, new = self.records()
+        entries, others = self.entries(old, new)
+        self.assertEqual(others, [])
+        self.assertEqual(entries["Wall.names"], {"merges": [
+            {"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}]})
+        self.assertEqual(entries["Hole.names"], {"carried": [
+            {"old": [self.RIM + self.HOLE_OLD], "new": [self.RIM + self.HOLE_NEW]}]})
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def refused(self, old, new):
+        entries, others = self.entries(old, new)
+        self.assertTrue(others, entries)
+        return entries, others
+
+    def testAreasThatDontAddUpAreRefused(self):
+        old, new = self.records()
+        names = new["objects"]["Wall"]["names"]
+        bigger = [self.face(0, math.pi, n, area=self.R * math.pi * self.H + 0.01)
+                  for n in (self.PIECE_A, self.PIECE_B, self.PAD)]
+        new["objects"]["Wall"]["names"] = sorted([s for s in names if not s.startswith("Face")] + bigger)
+        entries, _ = self.refused(old, new)
+        self.assertNotIn("merges", entries.get("Wall.names", {}))
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(bigger)}
+        self.assertIn("add up", CompatRecord.mergeProblem(group))
+
+    def testACentreOffTheWeightedMeanIsRefused(self):
+        moved = [self.face(0, math.pi, n, dy=0.01) for n in (self.PIECE_A, self.PIECE_B, self.PAD)]
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(moved)}
+        self.assertIn("centre", CompatRecord.mergeProblem(group))
+
+    def testAPieceNameLostOrAStrayNameIsRefused(self):
+        old, new = self.records()
+        lost = {"old": sorted(self.wallLines(False)),
+                "new": sorted(self.face(0, math.pi, n) for n in (self.PIECE_A, self.PAD))}
+        self.assertIn("isn't on the new face", CompatRecord.mergeProblem(lost))
+        stray = {"old": sorted(self.wallLines(False)),
+                 "new": sorted(self.wallLines(True) + [self.face(0, math.pi, "_;_;{Other};XTR;0;F;0;_;_")])}
+        self.assertIn("no shorter history", CompatRecord.mergeProblem(stray))
+
+    def testAStrayVanishedEdgeIsRefused(self):
+        # another edge that vanishes breaks the Euler balance of joining two faces
+        old, new = self.records()
+        stray = "Edge c=(-10.0000,0.0000,10.0000) m=20.0000 : _;_;{Wall};CUT;0;E;1;GEN;_"
+        old["objects"]["Wall"]["names"] = sorted(old["objects"]["Wall"]["names"] + [stray])
+        old["objects"]["Wall"]["shape"]["counts"] = [1, 2, 2, 2]
+        self.refused(old, new)
+        group = {"old": sorted(self.wallLines(False) + [stray]), "new": sorted(self.wallLines(True))}
+        self.assertIn("vanish", CompatRecord.mergeProblem(group))
+
+    def testKeyCollisionsAreRefused(self):
+        # a third vertex printed at a kept vertex's key: a vanished twin could hide in its partner
+        old, new = self.records()
+        old["objects"]["Wall"]["shape"]["counts"] = [1, 2, 1, 3]
+        new["objects"]["Wall"]["shape"]["counts"] = [1, 1, 0, 3]
+        entries, _ = self.refused(old, new)
+        self.assertNotIn("merges", entries.get("Wall.names", {}))
+
+    def testTheShapeCountsMustChangeAsTheMergeSays(self):
+        old, new = self.records()
+        new["objects"]["Wall"]["shape"]["counts"] = [1, 1, 1, 2]
+        self.refused(old, new)
+
+    def testAMovedSolidOrAPlacementDeltaIsRefused(self):
+        old, new = self.records()
+        new["objects"]["Wall"]["shape"]["volume"] = 5000.001
+        entries, _ = self.refused(old, new)
+        self.assertNotIn("merges", entries.get("Wall.names", {}))
+        old, new = self.records()
+        groups = [{"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}]
+        problem = CompatRecord.objectMergeProblem(
+            "Wall", groups, [], old["objects"]["Wall"], new["objects"]["Wall"],
+            {"Wall.Placement.base[0]": {"old": 0.0, "new": 1.0}})
+        self.assertIn("Placement", problem)
+
+    def testASmallFaceIsRefused(self):
+        faces = {"a": ((0.0, 0.0, 0.0), 0.0004), "b": ((1.0, 0.0, 0.0), 0.4)}
+        self.assertIn("too small", CompatRecord._regionProblem(faces, (1.0, 0.0, 0.0), 0.4004))
+
+    def testTwoSubsetsThatBothFitAreRefused(self):
+        def line(c, n):
+            return f"Face c=({c}) m=10.0000 : _;_;{{Wall}};CUT;0;F;{n};MOD;_"
+        olds = [line("0.0000,1.0000,0.0000", 0), line("0.0000,-1.0000,0.0000", 1),
+                line("1.0000,0.0000,0.0000", 2), line("-1.0000,0.0000,0.0000", 3)]
+        new = ["Face c=(0.0000,0.0000,0.0000) m=20.0000 : _;_;{Wall};CUT;0;F;0;MOD;_"]
+        gone, made = CompatRecord.unmatchedNameLines(olds, new)
+        self.assertEqual(CompatRecord.mergeGroups(olds, new, gone, made), [])
+
+    def testAPlainRenameIsRefused(self):
+        # unchanged geometry, a new name, no upstream merge: no reason, red
+        old, new = self.records()
+        new["objects"]["Wall"]["names"] = list(old["objects"]["Wall"]["names"])
+        new["objects"]["Wall"]["shape"] = old["objects"]["Wall"]["shape"]
+        entries, others = self.refused(old, new)
+        self.assertNotIn("Hole.names", entries)
+        self.assertTrue(any(l.startswith("Hole.names") for l in others), others)
+        group = {"old": [self.RIM + self.HOLE_OLD], "new": [self.RIM + self.HOLE_NEW]}
+        self.assertEqual(CompatRecord.carriedProblem(group, (set(), set())), "no upstream merge")
+
+    def testACarriedRenameThatDoesntTraceToTheMergeIsRefused(self):
+        # the downstream feature's own index renumbered (as PocketRefinedTee's Cut: 0of2 -> 1of4)
+        old, new = self.records()
+        new["objects"]["Hole"]["names"] = sorted([self.RIM + self.HOLE_OLD.replace("0of2", "1of4"),
+                                                  self.HOLE_FACE])
+        entries, others = self.refused(old, new)
+        self.assertNotIn("Hole.names", entries)
+        names = CompatRecord.mergeNames(entries["Wall.names"]["merges"])
+        group = {"old": [self.RIM + self.HOLE_OLD], "new": [self.RIM + self.HOLE_OLD.replace("0of2", "1of4")]}
+        self.assertIn("no merge name replacement", CompatRecord.carriedProblem(group, names))
+        # a line that only appears beside an unchanged one: no replacement makes it
+        extra = {"old": [self.RIM + self.HOLE_OLD], "new": [self.RIM + self.HOLE_NEW, self.RIM + self.PAD]}
+        self.assertIn("isn't an old one", CompatRecord.carriedProblem(extra, names))
+
+    def testACarriedRenameNeedsItsMergeAtTheGate(self):
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        del entries["Wall.names"]
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any("Hole.names (a delta can't hold this change): carried: no upstream merge" in l
+                            for l in lines), lines)
+
+    def testUpstreamFollowsShapeInputsOnlyAndRefusesACycle(self):
+        old, _ = self.records()
+        objs = old["objects"]
+        objs["Body"] = self.obj([], [0, 0, 0, 0], {"Group": ["App::PropertyLinkList", [
+            {"link": "Wall"}, {"link": "Hole"}]], "Tip": ["App::PropertyLink", {"link": "Hole"}]})
+        self.assertEqual(CompatRecord.upstreamObjects(objs, "Hole"), {"Wall"})
+        self.assertEqual(CompatRecord.upstreamObjects(objs, "Wall"), set())
+        self.assertEqual(CompatRecord.upstreamObjects(objs, "Body"), {"Hole", "Wall"})
+        objs["Wall"]["props"] = {"BaseFeature": ["App::PropertyLink", {"link": "Hole"}]}
+        self.assertIsNone(CompatRecord.upstreamObjects(objs, "Hole"))
+
+    def testAHandEditedOrOverlappingGroupIsRefusedAtTheGate(self):
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        edited = json.loads(json.dumps(entries))
+        edited["Wall.names"]["merges"][0]["old"].remove(self.splitEdge())
+        self.assertTrue(any("Wall.names (a delta can't hold this change)" in l
+                            for l in self.lines(old, new, edited)))
+        both = json.loads(json.dumps(entries))
+        piece = self.face(0, self.SPLIT, self.PIECE_A)
+        both["Wall.names"]["lines"] = [[piece, piece.replace("m=", "m=1")]]
+        self.assertTrue(any("Wall.names (a delta can't hold this change)" in l
+                            for l in self.lines(old, new, both)))
+
+    def testAnOldLineMissingFromTheRecordIsRed(self):
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        other = json.loads(json.dumps(old))
+        other["objects"]["Wall"]["names"].remove(self.splitEdge())
+        other["objects"]["Wall"]["names"].append(self.splitEdge().replace(self.SPLIT_EDGE, "_;_;{Wall};CUT;0;E;9;GEN;_"))
+        lines = self.lines(other, new, entries)
+        self.assertTrue(any("Wall.names (the delta's old line)" in l for l in lines), lines)
+
+    def testTheOtherPlatformsBuildComparesAsAnyNamesLine(self):
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        other = json.loads(json.dumps(new))
+        near = [self.face(0, math.pi, n, area=self.R * math.pi * self.H * (1 + 5e-4))
+                for n in (self.PIECE_A, self.PIECE_B, self.PAD)]
+        other["objects"]["Wall"]["names"] = sorted([self.KEPT, self.KEPT2] + near)
+        self.assertEqual(self.lines(old, other, entries), [])
+        beyond = [self.face(0, math.pi, n, area=self.R * math.pi * self.H * (1 + 5e-3))
+                  for n in (self.PIECE_A, self.PIECE_B, self.PAD)]
+        other["objects"]["Wall"]["names"] = sorted([self.KEPT, self.KEPT2] + beyond)
+        self.assertTrue(self.lines(old, other, entries))
+
+    def testMakeDeltaWritesTheGroupsOfEveryPass(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_merge_names_")
+        try:
+            for passName in ("recompute", "roundtrip"):
+                stem = f"gen1-Model-ordered.{passName}.Doc"
+                for rec, kind in ((old, "expected"), (new, "actual")):
+                    with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            wall, hole = make_delta.entryOf(held["Wall.names"]), make_delta.entryOf(held["Hole.names"])
+            self.assertEqual(wall["passes"], ["recompute", "roundtrip"])
+            self.assertEqual(len(wall["merges"]), 1)
+            self.assertEqual(len(hole["carried"]), 1)
+            self.assertNotIn("lines", wall)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 

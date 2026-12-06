@@ -15,7 +15,10 @@ build's new one.
 A count, a flag (an object's `invalid`, a reference's `broken`) or a field present on one side
 only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). An object's
 names lines that kept their name at another centre or measure are written as one names entry,
-each old line paired with its new one by the name (CompatRecord.namesEntry; ops#1216, c909). Any
+each old line paired with its new one by the name (CompatRecord.namesEntry; ops#1216, c909). A
+refine merge of faces into one face of the same area and centre, and the renames it carries into
+the features built on it, are written in the same entry as "merges" and "carried" groups
+(CompatRecord.namesEntries; ops#1367, c909, notes/merge-names-entry-1367.md). Any
 other change that isn't a float (a name that appears, goes or changes, a type, a string or list
 changed into another) can't be a delta: it is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
 pass's (against the saved record) is kept. One exception: a float whose open pass (the saved shape read) and built
@@ -98,7 +101,7 @@ def collect(report, rel):
             if whole(entry) or whole(known):
                 # an exact entry (ops#1223 E2) or a names entry (ops#1216): every pass must see
                 # the same change, exactly
-                for key in ("exact", "old", "new", "lines"):
+                for key in ("exact", "old", "new", "lines", "merges", "carried"):
                     a = known.get(key, CompatRecord.ABSENT)
                     b = entry.get(key, CompatRecord.ABSENT)
                     if not CompatRecord.sameValue(a, b):
@@ -129,8 +132,9 @@ def builtDisagreement(known, entry, where, fileName):
 
 
 def whole(entry):
-    """Whether an entry holds its change exactly (an exact or a names entry), not as a float."""
-    return entry.get("exact") is True or "lines" in entry
+    """Whether an entry holds its change exactly (an exact or a names entry: pairs, merges or
+    carried renames, ops#1367), not as a float."""
+    return entry.get("exact") is True or any(k in entry for k in ("lines", "merges", "carried"))
 
 
 def disagreement(known, entry, where, rel, fileName):
@@ -177,7 +181,7 @@ def splitOpen(held, where, known, entry, rel, fileName):
 def entryOf(e):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
     holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("exact", "old", "new", "lines", "rel", "abs", "built") if k in e}
+    out = {k: e[k] for k in ("exact", "old", "new", "lines", "merges", "carried", "rel", "abs", "built") if k in e}
     if "open" not in e["seen"]:
         out["passes"] = sorted(e["seen"])
     return out
