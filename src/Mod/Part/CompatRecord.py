@@ -1041,7 +1041,13 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
             # an object's validity may be an intended change (an exact entry); its type and id never
             entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
-            if entry is not None and entry.get("exact") is True:
+            if entry is not None and isRefusal(e):
+                # a refusal changes only through a `built` entry (review gen9a-r1 T1)
+                c.used.add(f"{name}.{field}")
+                c.lines.append(f"{name}.invalid: a refusal changes only through a built entry")
+                if e.get(field) != a.get(field):
+                    c.differ(f"{name}.{field}", e.get(field), a.get(field))
+            elif entry is not None and entry.get("exact") is True:
                 c.exact(f"{name}.{field}", e.get(field, ABSENT), a.get(field, ABSENT), entry)
             elif e.get(field) != a.get(field):
                 c.differ(f"{name}.{field}", e.get(field), a.get(field))
@@ -1092,16 +1098,24 @@ def isRefusal(entry):
     return entry.get("invalid") is True and "shape" in entry and entry["shape"] is None
 
 
+def _onRefusalResult(where, refused):
+    """Whether a record path `where` is a result field (validity, shape, names) of an object in
+    `refused`."""
+    name, _, rest = where.partition(".")
+    return name in refused and rest.split(".")[0].split(" ")[0] in ("invalid", "touched", "shape", "names")
+
+
 def isSolidResult(entry):
     """Whether an object's record (or a `built` entry's fields) is a result R3 lets a refusal
-    become: valid, a shape holding at least one solid. (Its BRep's validity is the gate's to check
-    on the live object, TestCompatCorpus.)"""
+    become: valid, a shape holding one solid (counts[0], `_shapeEntry`). That every face and edge is
+    the solid's, and its BRep's validity, are the gate's to check on the live object
+    (TestCompatCorpus.invalidShapes)."""
     shape = entry.get("shape")
     return (
         entry.get("invalid") is False
         and isinstance(shape, dict)
         and shape.get("type") in ("Solid", "CompSolid", "Compound")
-        and (shape.get("counts") or [0])[0] >= 1
+        and (shape.get("counts") or [0])[0] == 1
     )
 
 
@@ -1217,7 +1231,12 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
         if isRefusal(eobjs[name]) and isSolidResult(aobjs[name]):
             entries[f"{name}.built"] = builtEntry(aobjs[name])
     builtDiffed, _ = recordWithBuilt(expected, entries)
+    # a refusal's result changes only through `built` (review gen9a-r1 T1): no float or exact entry
+    # on its result fields, so a refusal that became anything but a solid stays in `others`
+    refused = {n for n, o in builtDiffed.get("objects", {}).items() if isRefusal(o)}
     for where, e, a in differences(builtDiffed, actual, stage):
+        if _onRefusalResult(where, refused):
+            continue
         if isinstance(e, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
             if PLACEMENT_FIELD.search(where):
                 # FreeCAD-CH (ops#683, c768): a placement's base or quaternion component holds to

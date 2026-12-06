@@ -826,6 +826,39 @@ class TestCompatBuiltDeltas(unittest.TestCase):
         del old["objects"]["Fillet"]["shape"]
         self.assertFalse(CompatRecord.isRefusal(old["objects"]["Fillet"]))
 
+    def testARefusalBecomesNoEmptyValidObject(self):
+        """Review gen9a-r1 T1: a refusal that stops erroring but builds nothing takes no entry."""
+        old, new = self.records()
+        empty = new["objects"]["Fillet"]
+        empty.update(shape=None, names=None)
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(entries, {})
+        self.assertTrue(any(line.startswith("Fillet.invalid") for line in others), others)
+        # a hand-written exact entry on its validity is a line too
+        lines = self.lines(old, new, {"Fillet.invalid": {"exact": True, "old": True, "new": False}})
+        self.assertIn("Fillet.invalid: a refusal changes only through a built entry", lines)
+
+    def testARefusalBecomesOneSolid(self):
+        """Review gen9a-r1 T2: two solids, or a compound with no solid, are no result for a
+        refusal (loose faces beside one solid are the gate's live check, oneCleanSolid)."""
+        old, new = self.records()
+        for counts in ([2, 12, 24, 16], [0, 7, 16, 12]):
+            other = json.loads(json.dumps(new))
+            other["objects"]["Fillet"]["shape"].update(type="Compound", counts=counts)
+            entries, others = CompatRecord.deltaEntries(old, other, "recompute")
+            self.assertNotIn("Fillet.built", entries, counts)
+            self.assertTrue(others, counts)
+
+    def testTheGateChecksOneCleanSolid(self):
+        from PartDesignTests.Compat.TestCompatCorpus import oneCleanSolid
+
+        box = Part.makeBox(1, 1, 1)
+        self.assertTrue(oneCleanSolid(box))
+        face = Part.makePlane(1, 1, V(5, 0, 0))
+        self.assertFalse(oneCleanSolid(Part.makeCompound([box, face])))
+        self.assertFalse(oneCleanSolid(Part.makeCompound([box, Part.makeBox(1, 1, 1, V(3, 0, 0))])))
+        self.assertTrue(oneCleanSolid(Part.makeCompound([box])))
+
     def testAStillRefusedObjectMakesNoEntry(self):
         old, _ = self.records()
         entries, others = CompatRecord.deltaEntries(old, json.loads(json.dumps(old)), "recompute")

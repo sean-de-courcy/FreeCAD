@@ -459,10 +459,26 @@ def invalidShapes(doc, only=None):
         if only is not None and obj.Name not in only:
             continue
         shape = getattr(obj, "Shape", None)
-        if shape is not None and not shape.isNull() and not shape.isValid():
+        if shape is None or shape.isNull():
+            continue
+        if not shape.isValid():
             why = "platform-local model" if only is None else "a refusal its delta turned into a result"
             lines.append(f"{obj.Name}: shape is not valid ({why})")
+        elif only is not None and not oneCleanSolid(shape):
+            lines.append(
+                f"{obj.Name}: a refusal its delta turned into a result is not one solid with every "
+                f"face and edge its own ({len(shape.Solids)} solids, {len(shape.Faces)} faces)"
+            )
     return lines
+
+
+def oneCleanSolid(shape):
+    """Whether `shape` is one solid, with no face, edge or vertex outside it (review gen9a-r1 T2)."""
+    if len(shape.Solids) != 1:
+        return False
+    solid = shape.Solids[0]
+    return (len(shape.Faces), len(shape.Edges), len(shape.Vertexes)) == (
+        len(solid.Faces), len(solid.Edges), len(solid.Vertexes))
 
 
 def expectedCheckObjects(deltas):
@@ -1138,12 +1154,19 @@ class TestCompatCorpus(unittest.TestCase):
                 for stem, entries in CompatRecord.loadDeltas(folder, model).items():
                     objects = oracle["records"][stem]["objects"]
                     for key in entries:
-                        if not key.split(" @")[0].endswith(".built"):
+                        where = key.split(" @")[0]
+                        if where.endswith(".built"):
+                            name = where[: -len(".built")]
+                            self.assertTrue(
+                                name in objects and CompatRecord.isRefusal(objects[name]),
+                                f"{gen}/{model}.delta.json: {key} on no recorded refusal",
+                            )
                             continue
-                        name = key.split(" @")[0][: -len(".built")]
-                        self.assertTrue(
-                            name in objects and CompatRecord.isRefusal(objects[name]),
-                            f"{gen}/{model}.delta.json: {key} on no recorded refusal",
+                        # a refusal's result changes only through `built` (review gen9a-r1 T1)
+                        refused = {n for n, o in objects.items() if CompatRecord.isRefusal(o)}
+                        self.assertFalse(
+                            CompatRecord._onRefusalResult(where, refused),
+                            f"{gen}/{model}.delta.json: {key} changes a refusal's result",
                         )
 
     def testOpen(self):
