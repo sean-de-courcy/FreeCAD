@@ -479,6 +479,39 @@ def getNewerFormat(doc: Document, /) -> str:
     """
     ...
 
+def getRestoreTouches(doc: Document, /) -> dict[str, str]:
+    """The objects of `doc` touched at its last restore for a reason other than a naming
+    migration (ops#323 PR E1): {object name: reason}. Saved touched, an expression run at the
+    restore that changed a value, a link whose target changed or is missing, a shape that failed
+    to restore. The difference check at the open (`CompatCheck`) leaves them out.
+    """
+    ...
+
+def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /) -> None:
+    """Sets the upgrade check's flag `name` on the open document `doc` (ops#323 PR E2), with the
+    message to show; an empty message clears it. `LegacyCopy`: the document shows a file as an
+    older release saved it, and `doc.save()` refuses to write it in place (a Save As elsewhere is
+    allowed). `NoLegacyCopy`: it computes differently in this build and no copy of the file as it
+    was could be made; the GUI asks before saving in place. A flag is never saved, holds only
+    while the document has the file it was set for, and a save to that file clears both.
+    With `bound` the flag belongs to the place (a legacy folder's file): a restore that reads
+    another version of that path keeps it; otherwise only an unchanged file's restore does.
+    """
+    ...
+
+def getCompatFlag(doc: Document, name: str, /) -> str:
+    """The message of `doc`'s upgrade-check flag `name` (`LegacyCopy`, `NoLegacyCopy`), or ""
+    when it isn't set (ops#323 PR E2).
+    """
+    ...
+
+def getEditsSinceOpen(doc: Document, /) -> list[str]:
+    """The names of `doc`'s objects edited since it was opened, recomputed or not (ops#475's
+    record): saved touched, and properties changed after the restore other than by a recompute
+    or the reference solver.
+    """
+    ...
+
 def checkVariableName(
     name: str, holder: DocumentObject | str | None = None, /
 ) -> str:

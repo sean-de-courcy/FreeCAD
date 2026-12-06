@@ -661,6 +661,167 @@ int App::forkReleaseOf(const Document* doc)
     return it == documentForkReleases.end() ? ForkRelease : it->second.release;
 }
 
+namespace
+{
+// The objects touched at each document's restore for a reason other than a naming migration
+// (ForkRelease.h, noteRestoreTouch()), by name, with the first reason seen
+std::map<const Document*, std::map<std::string, std::string>> restoreTouches;
+}  // namespace
+
+void App::noteRestoreTouch(const DocumentObject* obj, const char* reason)
+{
+    if (!obj || !obj->getDocument() || !obj->getNameInDocument()) {
+        return;
+    }
+    restoreTouches[obj->getDocument()].emplace(obj->getNameInDocument(), reason ? reason : "");
+}
+
+std::vector<std::pair<std::string, std::string>> App::restoreTouchesOf(const Document* doc)
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    auto it = restoreTouches.find(doc);
+    if (it != restoreTouches.end()) {
+        out.assign(it->second.begin(), it->second.end());
+    }
+    return out;
+}
+
+void App::forgetRestoreTouches(const Document* doc)
+{
+    restoreTouches.erase(doc);
+}
+
+namespace
+{
+// The upgrade check's per-document flags (ops#323 PR E2): {name: (message, the file it was set for)}
+struct CompatFlag
+{
+    std::string message;
+    std::string file;
+    int release;  // the release that saved the file: a legacy copy's saves keep it
+    std::optional<FileStamp> stamp;  // the file as it was when the flag was set
+    bool bound = false;  // of the place (a legacy folder), not of one version (review r3 R3-1)
+};
+std::map<const Document*, std::map<std::string, CompatFlag>> compatFlags;
+}  // namespace
+
+void App::setCompatFlag(const Document* doc,
+                        const std::string& name,
+                        const std::string& message,
+                        bool bound)
+{
+    if (!doc) {
+        return;
+    }
+    if (message.empty()) {
+        auto it = compatFlags.find(doc);
+        if (it != compatFlags.end()) {
+            it->second.erase(name);
+            if (it->second.empty()) {
+                compatFlags.erase(it);
+            }
+        }
+        return;
+    }
+    const std::string file = doc->FileName.getStrValue();
+    compatFlags[doc][name] = CompatFlag {message, file, forkReleaseOf(doc), stampOf(file), bound};
+}
+
+std::string App::compatFlag(const Document* doc, const std::string& name)
+{
+    auto it = compatFlags.find(doc);
+    if (!doc || it == compatFlags.end()) {
+        return {};
+    }
+    auto flag = it->second.find(name);
+    // A flag holds only while the document has the file it was set for, under any spelling of
+    // its path: after a Save As elsewhere it is another file (and a failed Save As puts the old
+    // name back)
+    if (flag == it->second.end() || !samePath(flag->second.file, doc->FileName.getStrValue())) {
+        return {};
+    }
+    return flag->second.message;
+}
+
+void App::forgetCompatFlags(const Document* doc)
+{
+    compatFlags.erase(doc);
+}
+
+namespace
+{
+// The message of another open document's legacy copy whose file is \a file (a flag that still
+// holds), or "": a save or a copy onto it is refused (ops#323 E2, review r1 p1 and r2 Q1-Q2)
+std::string otherLegacyCopyAt(const Document* doc, const std::string& file)
+{
+    for (const auto& entry : compatFlags) {
+        const Document* other = entry.first;
+        if (other == doc) {
+            continue;
+        }
+        const std::string message = compatFlag(other, "LegacyCopy");
+        if (!message.empty() && samePath(other->FileName.getStrValue(), file)) {
+            return "it is the file of the open legacy copy '" + other->Label.getStrValue()
+                + "': " + message;
+        }
+    }
+    return {};
+}
+
+// A restore of \a doc from \a file keeps a flag only when it reads the file the flag was set for,
+// unchanged (a Revert); another file, or the same path holding another version (Reload,
+// Take Theirs), is not what the flag described (ops#323 E2, review r2 Q3)
+void keepCompatFlagsFor(const Document* doc, const std::string& file)
+{
+    auto it = compatFlags.find(doc);
+    if (it == compatFlags.end()) {
+        return;
+    }
+    const auto now = stampOf(file);
+    for (auto flag = it->second.begin(); flag != it->second.end();) {
+        const auto& was = flag->second.stamp;
+        const bool samePlace = samePath(flag->second.file, file);
+        const bool same = samePlace && (flag->second.bound || (was && now && sameStamp(*was, *now)));
+        flag = same ? std::next(flag) : it->second.erase(flag);
+    }
+    if (it->second.empty()) {
+        compatFlags.erase(it);
+    }
+}
+
+// After a restore read \a doc's file: a flag kept for its place takes the release of the version
+// just read (review r4 R4-1: only a file read sets it, never a later merge or paste)
+void readCompatRelease(const Document* doc)
+{
+    auto it = compatFlags.find(doc);
+    if (it == compatFlags.end()) {
+        return;
+    }
+    for (auto& flag : it->second) {
+        flag.second.release = forkReleaseOf(doc);
+    }
+}
+}  // namespace
+
+namespace
+{
+// The ForkRelease a save writes: this build's, but for a document that was opened as a legacy
+// copy (or reopened as saved) the release that saved that file, wherever it is saved (a Save As
+// elsewhere, a recovery snapshot): its shapes are the old release's until it is recomputed, and
+// the open of the new file checks them against the build that opens it (ops#323 PR E2)
+int forkReleaseToSave(const Document* doc)
+{
+    auto it = compatFlags.find(doc);
+    if (it != compatFlags.end()) {
+        auto legacy = it->second.find("LegacyCopy");
+        if (legacy != it->second.end()) {
+            return std::min(ForkRelease, legacy->second.release);
+        }
+    }
+    return ForkRelease;
+}
+}  // namespace
+
 void App::noteNewerFormat(const Document* doc, const std::string& marker)
 {
     auto& newer = documentForkReleases[doc].newer;
@@ -2491,6 +2652,8 @@ Document::Document(const char* documentName)
 Document::~Document()
 {
     App::forgetEditsSinceOpen(this);
+    App::forgetRestoreTouches(this);
+    App::forgetCompatFlags(this);
     formerUids.erase(this);
     fileStamps.erase(this);
     copyUids.erase(this);
@@ -2584,7 +2747,7 @@ void Document::Save(Base::Writer& writer) const
         startTag << " NewerFormat=\"" << Property::encodeAttribute(markers) << '"';
     }
     else {
-        startTag << " ForkRelease=\"" << ForkRelease << '"';
+        startTag << " ForkRelease=\"" << forkReleaseToSave(this) << '"';
     }
     // The naming revision of the names its references hold (ops#116)
     const int namingRevision = namingRevisionToSave(this);
@@ -3314,6 +3477,7 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                         d->touchedObjs.insert(obj);
                         // Saved touched: an edit the file brings (ops#475)
                         App::noteEditSinceOpen(obj);
+                        App::noteRestoreTouch(obj, "saved touched");
                     }
                 }
                 if (reader.hasAttribute("Invalid")) {
@@ -3711,6 +3875,12 @@ bool Document::saveCopy(const char* file) const
     if (samePath(this->FileName.getStrValue(), checked)) {
         return false;
     }
+    // Nor over another open document's legacy copy (ops#323 E2, review r2 Q1)
+    if (const std::string legacy = otherLegacyCopyAt(this, checked); !legacy.empty()) {
+        throw Base::FileException(("No copy of '" + Label.getStrValue() + "' is saved there: "
+                                   + legacy).c_str(),
+                                  Base::FileInfo(checked));
+    }
     // FreeCAD-CH (ops#640, A1): the copy gets an id of its own; the open document keeps its id
     copyUids[this] = Base::Uuid::createUuid();
     struct Forget
@@ -3923,6 +4093,24 @@ bool Document::save()
     }
 
     if (*(FileName.getValue()) != '\0') {
+        // FreeCAD-CH (ops#323 PR E2): a legacy copy, the file as an older release saved it, is
+        // not saved in place, by a script either: it would no longer be the file as it was. A
+        // Save As to another file is allowed (the flag holds for its own file only)
+        std::string legacy = compatFlag(this, "LegacyCopy");
+        // Another open document's legacy copy is not saved over either (a Save As onto it)
+        if (legacy.empty()) {
+            legacy = otherLegacyCopyAt(this, FileName.getStrValue());
+        }
+        if (!legacy.empty()) {
+            throw Base::FileException(
+                ("'" + Label.getStrValue() + "' is not saved in place: " + legacy).c_str(),
+                Base::FileInfo(FileName.getValue()));
+        }
+        // No copy of the file as it was could be made: the GUI asked first; a script saves
+        const std::string noCopy = compatFlag(this, "NoLegacyCopy");
+        if (!noCopy.empty()) {
+            FC_WARN("Saving '" << Label.getValue() << "' over its older release's file: " << noCopy);
+        }
         // Save the name of the tip object in order to handle in Restore()
         if (Tip.getValue()) {
             TipName.setValue(Tip.getValue()->getNameInDocument());
@@ -3971,8 +4159,10 @@ bool Document::save()
             d->programVersion = Application::Config()["BuildVersionMajor"] + "."
                 + Application::Config()["BuildVersionMinor"] + "R"
                 + Application::Config()["BuildRevision"];
-            // Its file is this build's now
+            // Its file is this build's now; a legacy copy's own record stays: it was saved
+            // elsewhere (a save in place is refused above), still with the old release
             documentForkReleases.erase(this);
+            setCompatFlag(this, "NoLegacyCopy", "");
         }
         return result;
     }
@@ -4340,6 +4530,11 @@ void Document::restore(const char* filename,
 
     GetApplication().signalStartRestoreDocument(*this);
     App::forgetEditsSinceOpen(this);
+    App::forgetRestoreTouches(this);
+    // A Revert reads the same file again, unchanged: its flags stay (a legacy copy stays one; with
+    // no copy of the file as it was, the GUI still asks). Another file or version drops them; an
+    // open's new document has none (ops#323 E2)
+    keepCompatFlagsFor(this, filename);
     setStatus(Document::Restoring, true);
 
     d->partialLoadObjects.clear();
@@ -4357,6 +4552,7 @@ void Document::restore(const char* filename,
         Base::Console().error("Invalid Document.xml: %s\n", e.what());
         setStatus(Document::RestoreError, true);
     }
+    readCompatRelease(this);  // the flags keepCompatFlagsFor() kept (ops#323 E2)
 
     d->partialLoadObjects.clear();
     d->programVersion = reader.ProgramVersion;
@@ -4501,6 +4697,7 @@ bool Document::afterRestore(const std::vector<DocumentObject*>& objArray, bool c
             obj->onDocumentRestored();
             if (touched) {
                 d->touchedObjs.insert(obj);
+                App::noteRestoreTouch(obj, "an expression run at the restore changed a value");
             }
         }
         catch (const Base::Exception& e) {
@@ -4536,6 +4733,7 @@ bool Document::afterRestore(const std::vector<DocumentObject*>& objArray, bool c
                 std::string errMsg;
                 if (link && ((res = link->checkRestore(&errMsg)) != 0)) {
                     d->touchedObjs.insert(obj);
+                    App::noteRestoreTouch(obj, "a link's target changed or is missing");
                     if (res == 1 || checkPartial) {
                         FC_WARN(obj->getFullName() << '.' << prop->getName() << ": " << errMsg);
                         setStatus(Document::LinkStampChanged, true);

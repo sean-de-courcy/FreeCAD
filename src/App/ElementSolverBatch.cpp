@@ -466,6 +466,23 @@ void noteChangeSinceOpen(const DocumentObject* obj, const Property* prop)
     editsSinceOpen[doc].insert(obj);
 }
 
+std::vector<std::string> editsSinceOpenNames(const Document* doc)
+{
+    std::vector<std::string> names;
+    auto it = editsSinceOpen.find(doc);
+    if (it == editsSinceOpen.end()) {
+        return names;
+    }
+    // An object deleted since stays in the record (its pointer is never dereferenced elsewhere):
+    // only the document's live objects are named
+    for (auto live : doc->getObjects()) {
+        if (it->second.count(live) != 0 && live->getNameInDocument()) {
+            names.emplace_back(live->getNameInDocument());
+        }
+    }
+    return names;
+}
+
 bool editedSinceOpen(const DocumentObject* feature)
 {
     if (!feature || !feature->getDocument()) {
@@ -2951,6 +2968,8 @@ bool solveElementReferences(DocumentObject* feature,
             }
             else {
                 item.oldName = plainOld(entry->oldName);
+                // A break lists the stored index after the place (ops#1345)
+                item.storedIndex = entry->oldIndex;
                 // An edge or vertex named after its faces (UPP on its making section, the
                 // first): the merged-neighbour test needs the target's faces (ops#446). One
                 // generated from such an edge or vertex (GEN, the linked name's making section
