@@ -84,8 +84,17 @@ struct Report
  * @param shape the fillet's result
  * @param blendFaces the faces of @p shape that the fillet generated from its edges
  * @param radius the fillet's radius
+ * @param toleranceBound 0 for the user's own fillet: no face, edge or vertex may end with a tolerance
+ *        above both 1e-6 and its old one. Above 0 for a tool's scratch fillet whose caller checks the
+ *        final result itself: a tolerance may grow up to this bound or its old tolerance, whichever
+ *        is larger
  */
-PartExport Report correct(const TopoDS_Shape& shape, const std::vector<TopoDS_Face>& blendFaces, double radius);
+PartExport Report correct(
+    const TopoDS_Shape& shape,
+    const std::vector<TopoDS_Face>& blendFaces,
+    double radius,
+    double toleranceBound = 0
+);
 
 /// The ball residual of one blend face against its two walls' untrimmed surfaces (a grid of points)
 PartExport double ballResidual(

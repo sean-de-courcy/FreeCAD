@@ -1032,8 +1032,9 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
     for name in sorted(set(eobjs) & set(aobjs)):
         e, a = eobjs[name], aobjs[name]
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
-            # an object's validity may be an intended change (an exact entry); its type and id never
-            entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
+            # an object's validity, and whether a recompute leaves it Touched (a feature that now
+            # fails: ops#1216), may be an intended change (an exact entry); its type and id never
+            entry = c.deltas.get(f"{name}.{field}") if field in ("invalid", "touched") else None
             if entry is not None and entry.get("exact") is True:
                 c.exact(f"{name}.{field}", e.get(field, ABSENT), a.get(field, ABSENT), entry)
             elif e.get(field) != a.get(field):
@@ -1060,7 +1061,12 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         c.value(f"{name}.shape", e.get("shape"), a.get("shape"))
         c.value(f"{name}.geometry", e.get("geometry"), a.get("geometry"))
         if names:
-            _compareNames(c, name, _namesMoved(e, a, name, c.deltas), a.get("names"))
+            moved = _namesMoved(e, a, name, c.deltas)
+            _compareNames(c, name, _namesDelta(c, name, moved), a.get("names"))
+        elif f"{name}.names" in c.deltas:
+            # a pass that compares no names (the rehearsal, a generation of another naming
+            # revision) leaves a names entry to the passes that do
+            c.used.add(f"{name}.names")
         if e.get("guesses", []) != a.get("guesses", []):
             c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
         if stage != "open" and e.get("dof") != a.get("dof"):
@@ -1071,14 +1077,17 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
     return c.lines, c.drift.asDict()
 
 
-def differences(expected, actual, stage):
+def differences(expected, actual, stage, touched=False):
     """[(where, expected, actual)] of the leaves that differ, as `compare` finds them: what a
-    delta file's entries are made from (`deltaEntries`)."""
+    delta file's entries are made from (`deltaEntries`). `touched`: an object's Touched state too,
+    where the pass compares it."""
     c = _Comparison(TOLERANCE[stage])
     for name in sorted(set(expected.get("objects", {})) & set(actual.get("objects", {}))):
         e, a = expected["objects"][name], actual["objects"][name]
         if e.get("invalid") != a.get("invalid"):
             c.differ(f"{name}.invalid", e.get("invalid", ABSENT), a.get("invalid", ABSENT))
+        if touched and e.get("touched") != a.get("touched"):
+            c.differ(f"{name}.touched", e.get("touched", ABSENT), a.get("touched", ABSENT))
         for prop in sorted(set(e.get("props", {})) & set(a.get("props", {}))):
             c.value(f"{name}.{prop}", e["props"][prop][1], a["props"][prop][1])
         # FreeCAD-CH (ops#683): a reference's geometry too, as `compare` walks it (an angle mate
@@ -1108,7 +1117,7 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     delta can't hold those, and a caller that writes delta files must stop on them (ops#640:
     make_delta skipped a names change and the corpus failed after it)."""
     entries = {}
-    for where, e, a in differences(expected, actual, stage):
+    for where, e, a in differences(expected, actual, stage, touched=touched):
         if isinstance(e, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
             if PLACEMENT_FIELD.search(where):
                 # FreeCAD-CH (ops#683, c768): a placement's base or quaternion component holds to
@@ -1124,6 +1133,17 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
+    if names:
+        # FreeCAD-CH (ops#1216): an object's elements that kept their names at another centre or
+        # measure, each line paired with its partner by the name (`namesEntry`)
+        eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
+        for name in sorted(set(eobjs) & set(aobjs)):
+            elines, alines = _namesMoved(eobjs[name], aobjs[name], name, entries), aobjs[name].get("names")
+            if not elines or not alines:
+                continue
+            entry = namesEntry(*unmatchedNameLines(elines, alines))
+            if entry is not None:
+                entries[f"{name}.names"] = entry
     # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
     # naming revision, which the open migrates (ops#1265)
     others, _ = compare(
@@ -1191,7 +1211,8 @@ def loadDeltas(folder, model):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
-    "old", "new"}} (`exactEntry`); an entry may hold in some passes only ("passes", or a key
+    "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
+    ...]}} (`namesEntry`); an entry may hold in some passes only ("passes", or a key
     "<where> @<pass>": `deltasFor`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
@@ -1206,18 +1227,27 @@ def loadDeltas(folder, model):
     return data["changes"]
 
 
-# FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass
-PASS_KEY = re.compile(r"^(?P<where>.+) @(?P<pass>open|recompute|roundtrip)$", re.S)
+# FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass.
+# FreeCAD-CH (ops#1216, c909): "<where> @rehearsal-<pass>" is one for the rehearsal's pass alone
+PASS_KEY = re.compile(
+    r"^(?P<where>.+) @(?P<rehearsal>rehearsal-)?(?P<pass>open|recompute|roundtrip)$", re.S
+)
 
 
-def deltasFor(deltas, passName):
+def deltasFor(deltas, passName, rehearsal=False):
     """The entries of `deltas` that hold in the gate's pass `passName`: an entry with "passes"
     holds only in those (a change in what a recompute builds leaves the saved shape that the open
     pass reads as it was: ops#640, a loft's planes); one without holds in every pass.
 
     A key "<where> @<pass>" holds only in that pass, as `where` (ops#1223 E2: the open pass reads
     the saved shape with one change, a recompute builds it with another, so one field has two new
-    values). Two entries for one field in one pass are an error, not a choice."""
+    values). Two entries for one field in one pass are an error, not a choice.
+
+    `rehearsal` (ops#1216, c909): the rehearsal's pass `passName` holds only the keys
+    "<where> @rehearsal-<pass>", and those hold nowhere else. Its forced naming migration re-finds
+    every reference at its saved place, so a change that moves a referenced element breaks the
+    reference there (and only there: the gate's pass keeps it by its name). The gate's entries
+    don't hold in it: make_delta writes the rehearsal's own from its report dumps."""
     if not deltas:
         return deltas
     out = {}
@@ -1226,9 +1256,11 @@ def deltasFor(deltas, passName):
         if found:
             if "passes" in entry:
                 raise ValueError(f"delta {key!r}: a pass key and \"passes\" both")
-            if found["pass"] != passName:
+            if found["pass"] != passName or bool(found["rehearsal"]) != rehearsal:
                 continue
             where = found["where"]
+        elif rehearsal:
+            continue
         elif passName in entry.get("passes", (passName,)):
             where = key
         else:
@@ -1374,6 +1406,78 @@ def _pairOnRoundingEdge(eg, ag):
                     ag.setdefault(ekey, []).append(ag[akey].pop())
                 if not ag[akey]:
                     del ag[akey]
+
+
+# FreeCAD-CH (ops#1216, c909 under R3): an intended change of where named elements lie. A names
+# entry {"lines": [[old, new], ...]} keyed "<object>.names" replaces each old line of the record
+# with its new one before the names compare: the same element name at another centre or measure
+# (a chamfer that cuts a little deeper keeps its faces' names). The name text of each pair is the
+# same; a name that appears, goes or changes still can't be a delta.
+def nameText(line):
+    """A names line's name, the text after its " : " (None for a line without one)."""
+    parts = line.split(" : ", 1) if isinstance(line, str) else []
+    return parts[1] if len(parts) == 2 else None
+
+
+def namesRecordable(pairs):
+    """Whether a names entry's "lines" may hold: a non-empty list of distinct [old, new] pairs,
+    two different lines with the same name text, each old and each new line once."""
+    if not isinstance(pairs, list) or not pairs:
+        return False
+    olds, news = set(), set()
+    for pair in pairs:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)):
+            return False
+        old, new = pair
+        if old == new or nameText(old) is None or nameText(old) != nameText(new):
+            return False
+        if old in olds or new in news:
+            return False
+        olds.add(old)
+        news.add(new)
+    return True
+
+
+def namesEntry(gone, new):
+    """The names entry that pairs the lines `gone` and `new` (`unmatchedNameLines`) by their name
+    text, or None when they don't pair one to one (a name that appears, goes, changes or is on
+    several lines of one side: no delta holds those)."""
+    def byName(lines):
+        out = {}
+        for line in lines:
+            out.setdefault(nameText(line), []).append(line)
+        return out
+
+    g, n = byName(gone), byName(new)
+    if not g or set(g) != set(n) or None in g:
+        return None
+    if any(len(v) != 1 for v in g.values()) or any(len(v) != 1 for v in n.values()):
+        return None
+    pairs = [[g[text][0], n[text][0]] for text in sorted(g)]
+    return {"lines": pairs} if namesRecordable(pairs) else None
+
+
+def _namesDelta(c, name, lines):
+    """`lines` (the expected record's names) with the object's names entry applied: each pair's
+    old line, which the record must hold exactly, replaced by its new one. A wrong or stale entry
+    is a difference, and the record's lines are compared as they are."""
+    where = f"{name}.names"
+    entry = c.deltas.get(where)
+    if entry is None:
+        return lines
+    c.used.add(where)
+    pairs = entry.get("lines")
+    if not namesRecordable(pairs):
+        c.lines.append(f"{where} (a delta can't hold this change): {_short(pairs)}")
+        return lines
+    out = list(lines or [])
+    for old, new in pairs:
+        if old not in out:
+            c.lines.append(f"{where} (the delta's old line): not in the record: {old}")
+            return lines
+        out.remove(old)
+        out.append(new)
+    return sorted(out)
 
 
 def _compareNames(c, name, expected, actual, limit=8):

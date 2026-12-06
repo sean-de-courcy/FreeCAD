@@ -1207,16 +1207,20 @@ def MitreAtLobeCorners(make):
 
 def ChamferVaryingAngle(make):
     """Equal distance chamfers along closed edges whose faces' angle varies, as Onshape's: one ball
-    rolled round each edge (ops#942, notes/chamfer-varying-angle-942.md).
+    rolled round the boss's foot, two constant offsets round a hole's rim in the cone (ops#942,
+    notes/chamfer-varying-angle-942.md; ops#1216).
 
     Body: a block whose top is the plane z = x tan 20 deg (60 x 60, 30 deep at x = 0), with a
     cylinder of radius 10 from z = -20 to 20 fused in (a boss); its foot chamfered 2, Narrowest
     angle: d = 2 tan 35 deg, the fill pi d^2 (R + d / 3) (1 + sin^2 t / 2) / cos t = 72.6404
     (section 2's closed form). Body001: a cone of radius 20 at z = 0 leaning in by 10 deg, 20 high,
     four holes of radius 3 square to its axis at z = 10 and 45, 135, 225 and 315 deg; their rims
-    chamfered 1, Narrowest angle (77.8565 deg): each cuts 8.584185, TestChamfer's own integral of
-    the ball's sweep (_coneWallChamfer). On each chamfer, points at the centres of mass of a chamfer
-    face and of its two rails, so that the names of the face and the rails are kept in the file.
+    chamfered 1, Narrowest angle (77.8565 deg): each cuts 8.077110, TestChamfer's own integral of
+    two constant offsets from the hole's wall and the cone (0.774974 and 0.796067), solved so that
+    both legs are 1 at the narrowest angle's station, Onshape's construction (_coneWallChamfer;
+    ops#1216: fork-2.0.0's one ball cut 8.584185, its files' delta). On each chamfer, points at
+    the centres of mass of a chamfer face and of its two rails, so that the names of the face and
+    the rails are kept in the file.
     fork-1.0.0's OCCT chamfer puts the width on both faces all round instead: a file saved with the
     rule must reopen with it (R3)."""
     doc = make("ChamferVaryingAngle")
@@ -1265,7 +1269,7 @@ def ChamferVaryingAngle(make):
             fill = math.pi * d * d * (R + d / 3) * (1 + math.sin(t) ** 2 / 2) / math.cos(t)
             volumes[chamfer.Name] = shape.Volume + fill
         else:
-            volumes[chamfer.Name] = shape.Volume - 4 * 8.584185
+            volumes[chamfer.Name] = shape.Volume - 4 * 8.077110
     return {"volumes": volumes}
 
 

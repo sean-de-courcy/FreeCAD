@@ -310,7 +310,8 @@ class TestCompatNamesMeasure(unittest.TestCase):
         import contextlib
         import io
 
-        old, new = self.records("10.0200")
+        # a name that changes (a measure alone that moves is a names entry: TestCompatNamesDelta)
+        old, new = self.records("10.0000", "Cylinder")
         folder = tempfile.mkdtemp(prefix="compat_make_delta_")
         try:
             report, corpus = os.path.join(folder, "report"), os.path.join(folder, "corpus")
@@ -327,6 +328,132 @@ class TestCompatNamesMeasure(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn(f"not a delta: {stem}.expected.json: Body.names", out.getvalue())
             self.assertEqual(os.listdir(os.path.join(corpus, "gen1")), [])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class TestCompatNamesDelta(unittest.TestCase):
+    """A names entry (ops#1216, c909 under R3): elements that keep their names at another centre
+    or measure (a chamfer cut deeper) are an intended change line by line, the same name text at
+    the new place; a name that appears, goes or changes stays red. Designed records."""
+
+    FACE = "Face c=(1.0000,2.0000,{z}) m={m} : _;_;{{Chamfer}};CHF;0;F;0;GEN;_"
+    EDGE = "Edge c=(0.0000,{y},3.0000) m={m} : _;_;{{Chamfer}};CHF;0;E;0;UPP;_"
+    KEPT = "Vertex c=(0.0000,0.0000,0.0000) m=0.0000 : _;_;{Box};MLN;1;V;0;_;_"
+
+    def records(self):
+        old = {"objects": {"Chamfer": {"type": "PartDesign::Chamfer", "names": sorted([
+            self.FACE.format(z="3.0000", m="8.5842"), self.EDGE.format(y="1.0000", m="6.9952"),
+            self.KEPT])}}}
+        new = json.loads(json.dumps(old))
+        new["objects"]["Chamfer"]["names"] = sorted([
+            self.FACE.format(z="2.9500", m="8.0771"), self.EDGE.format(y="1.0069", m="7.0146"),
+            self.KEPT])
+        return old, new
+
+    def lines(self, old, new, deltas=None, names=True, allDeltas=True):
+        return CompatRecord.compare(old, new, "recompute", names=names, deltas=deltas,
+                                    allDeltas=allDeltas)[0]
+
+    def testWithoutTheEntryTheMoveIsRed(self):
+        lines = self.lines(*self.records())
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("Chamfer.names: 2 lines gone, 2 new"), lines[0])
+
+    def testTheEntryMadeOfTheMoveHoldsIt(self):
+        old, new = self.records()
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(list(entries), ["Chamfer.names"])
+        self.assertEqual(entries["Chamfer.names"]["lines"], [
+            [self.EDGE.format(y="1.0000", m="6.9952"), self.EDGE.format(y="1.0069", m="7.0146")],
+            [self.FACE.format(z="3.0000", m="8.5842"), self.FACE.format(z="2.9500", m="8.0771")]])
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testTheNewLineComparesAsAnyNamesLine(self):
+        # the other platform's build: the same name, its measure within NAMES_MEASURE_REL and its
+        # centre on the rounding edge, holds; a new place beyond those is red
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        other = json.loads(json.dumps(new))
+        other["objects"]["Chamfer"]["names"] = sorted([
+            self.FACE.format(z="2.9501", m="8.0775"), self.EDGE.format(y="1.0069", m="7.0146"),
+            self.KEPT])
+        self.assertEqual(self.lines(old, other, entries), [])
+        other["objects"]["Chamfer"]["names"][1] = self.FACE.format(z="2.9400", m="8.0771")
+        self.assertEqual(len(self.lines(old, other, entries)), 1)
+
+    def testAnEntryOnAnotherOldLineIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        old["objects"]["Chamfer"]["names"] = sorted([
+            self.FACE.format(z="3.0100", m="8.5842"), self.EDGE.format(y="1.0000", m="6.9952"),
+            self.KEPT])
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any("Chamfer.names (the delta's old line)" in l for l in lines), lines)
+
+    def testAStaleEntryIsRedUnlessNotAllAreCompared(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        same = json.loads(json.dumps(old))
+        lines = self.lines(old, same, entries)
+        self.assertTrue(any("Chamfer.names: " in l and "lines gone" in l for l in lines), lines)
+        entries["Gone.names"] = entries["Chamfer.names"]
+        self.assertIn("Gone.names: a delta entry that nothing compared", self.lines(old, new, entries))
+        self.assertEqual(self.lines(old, new, entries, allDeltas=False), [])
+
+    def testAPassWithoutNamesSetsTheEntryAside(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(self.lines(old, new, entries, names=False), [])
+
+    def testANameThatChangesIsNoEntry(self):
+        old, new = self.records()
+        names = new["objects"]["Chamfer"]["names"]
+        names[:] = sorted(l.replace("{Chamfer};CHF;0;F", "{Chamfer};CHF;1;F") for l in names)
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Chamfer.names", entries)
+        self.assertTrue(any(l.startswith("Chamfer.names: ") for l in others), others)
+
+    def testANameThatAppearsOrGoesIsNoEntry(self):
+        old, new = self.records()
+        new["objects"]["Chamfer"]["names"].append(self.EDGE.format(y="9.0000", m="1.0000").replace(";E;0;", ";E;1;"))
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Chamfer.names", entries)
+        self.assertEqual(len(others), 1)
+
+    def testAnEntryThatChangesTheNameIsRed(self):
+        old, new = self.records()
+        f = self.FACE.format(z="3.0000", m="8.5842")
+        for pairs in ([[f, f.replace("CHF;0;F", "CHF;1;F")]], [[f, f]], [], [[f]], "x",
+                      [[f, self.FACE.format(z="2.9500", m="8.0771")]] * 2):
+            lines = self.lines(old, new, {"Chamfer.names": {"lines": pairs}})
+            self.assertTrue(any("(a delta can't hold this change)" in l for l in lines), (pairs, lines))
+
+    def testMakeDeltaWritesTheNamesEntry(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_names_")
+        try:
+            for passName, after in (("open", old), ("recompute", new), ("roundtrip", new)):
+                stem = f"gen1-Model-ordered.{passName}.Doc"
+                for rec, kind in ((old, "expected"), (after, "actual")):
+                    with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            entry = make_delta.entryOf(found["gen1"]["Model"]["Doc"]["Chamfer.names"])
+            self.assertEqual(entry["passes"], ["recompute", "roundtrip"])
+            self.assertEqual(len(entry["lines"]), 2)
+            # two passes that see the elements at different places stop it
+            other = json.loads(json.dumps(new))
+            other["objects"]["Chamfer"]["names"][1] = self.FACE.format(z="2.9400", m="8.0771")
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Chamfer.names's lines" in p for p in problems), problems)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -704,6 +831,100 @@ class TestCompatExactDeltas(unittest.TestCase):
         entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
         entries["Gone.shape.counts[1]"] = {"exact": True, "old": 1, "new": 2}
         self.assertEqual(self.lines(old, new, entries), ["Gone.shape.counts[1]: a delta entry that nothing compared"])
+
+    def rehearsalEntries(self, old, new):
+        entries, others = CompatRecord.deltaEntries(old, new, "rehearsal")
+        self.assertEqual(others, [])
+        return {f"{where} @rehearsal-recompute": e for where, e in entries.items()}
+
+    def testARehearsalKeyHoldsInTheRehearsalAlone(self):
+        # ops#1216 (c909): a reference the rehearsal's forced migration breaks, recorded for the
+        # rehearsal; the gate's pass, which must keep it, still finds it red
+        old, new = self.records()
+        deltas = self.rehearsalEntries(old, new)
+        held = CompatRecord.deltasFor(deltas, "recompute", rehearsal=True)
+        self.assertIn("Round.Base[0] (Edge17 -> ?Edge17).broken", held)
+        self.assertEqual(CompatRecord.compare(old, new, "rehearsal", deltas=held)[0], [])
+        for passName in ("open", "recompute", "roundtrip"):
+            self.assertEqual(CompatRecord.deltasFor(deltas, passName), {}, passName)
+        self.assertEqual(CompatRecord.deltasFor(deltas, "open", rehearsal=True), {})
+        gate = CompatRecord.compare(old, new, "recompute", deltas=CompatRecord.deltasFor(deltas, "recompute"))[0]
+        self.assertTrue(any("(Edge17 -> ?Edge17).broken" in line for line in gate), gate)
+        # the gate's own entries don't hold in the rehearsal
+        plain, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(CompatRecord.deltasFor(plain, "recompute", rehearsal=True), {})
+        with self.assertRaises(ValueError):
+            CompatRecord.deltasFor({"X.invalid @rehearsal-recompute": {"exact": True, "old": False, "new": True,
+                                                                       "passes": ["recompute"]}}, "recompute", True)
+
+    def testMakeDeltaKeysTheRehearsalDumps(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        same = json.loads(json.dumps(old))
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_rehearsal_")
+        try:
+            # the gate's pass keeps everything (no dump); the rehearsal's breaks the reference
+            for name, after in (("rehearsal-gen1-Model-ordered.recompute.Doc", new),
+                                ("gen1-Model-ordered.roundtrip.Doc", same)):
+                for rec, kind in ((old, "expected"), (after, "actual")):
+                    with open(os.path.join(folder, f"{name}.{kind}.json"), "w", encoding="utf-8") as fh:
+                        json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            self.assertTrue(held and all(k.endswith(" @rehearsal-recompute") for k in held), sorted(held))
+            where = "Round.Base[0] (Edge17 -> ?Edge17).broken @rehearsal-recompute"
+            self.assertEqual(make_delta.entryOf(held[where], where), {"exact": True, "new": True})
+            written = {k: make_delta.entryOf(e, k) for k, e in held.items()}
+            self.assertEqual(CompatRecord.compare(
+                old, new, "rehearsal", deltas=CompatRecord.deltasFor(written, "recompute", True))[0], [])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testATouchedStateIsAnExactEntry(self):
+        # ops#1216: a feature that now fails stays Touched after the round trip
+        old, new = self.records()
+        old["objects"]["Round"]["touched"] = False
+        new["objects"]["Round"]["touched"] = True
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(entries["Round.touched"], {"exact": True, "old": False, "new": True})
+        self.assertEqual(self.lines(old, new, entries), [])
+        del entries["Round.touched"]
+        self.assertIn("Round.touched: expected false, got true", self.lines(old, new, entries))
+        # a pass that leaves Touched out (an older generation's open) records none
+        entries, others = CompatRecord.deltaEntries(old, new, "open", touched=False)
+        self.assertNotIn("Round.touched", entries)
+        self.assertEqual(others, [])
+
+    def testMakeDeltaComparesAnOlderGenerationInItsOlderForm(self):
+        # a gate pass without names (an older naming revision): guess records the migration adds
+        # are left out, as the gate leaves them (TestCompatCorpus.olderForm)
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        old["objects"]["Round"]["names"] = ["Face c=(0.0000,0.0000,0.0000) m=1.0000 : n"]
+        new["objects"]["Round"]["guesses"] = [{"alternatives": [], "index": 0, "kind": "tier3",
+                                               "original": "Edge17", "property": "Base"}]
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_older_")
+        try:
+            for rec, kind in ((old, "expected"), (new, "actual")):
+                with open(os.path.join(folder, f"gen1-Model-ordered.roundtrip.Doc.{kind}.json"), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            self.assertIn("Round.Base[0] (Edge17 -> ?Edge17).broken", found["gen1"]["Model"]["Doc"])
+            # with names on both sides (the build's own revision) the added guess still stops it
+            new["objects"]["Round"]["names"] = old["objects"]["Round"]["names"]
+            with open(os.path.join(folder, "gen1-Model-ordered.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(new, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Round.guesses" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def testMakeDeltaWritesExactEntries(self):
         from PartDesignTests.Compat import make_delta

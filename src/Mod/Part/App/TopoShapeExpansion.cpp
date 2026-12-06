@@ -8764,6 +8764,12 @@ struct DressUpOutcome
     bool constructed {false};
     /// Constructed before OCCT ran (FilletFallback::preferConstruction()): the maker wasn't built
     bool preferred {false};
+    /// Constructed before OCCT ran by the vertex mitres' scope (FilletFallback::mitreVertices(),
+    /// ops#1136): preferred is set too
+    bool vertexMitred {false};
+    /// Why the vertex mitres' scope refused, where it was asked: appended to reason where today's
+    /// route refuses too
+    std::string vertexMitreReason;
     /// The preferred construction refused, its rim rounds because another part of the body lies
     /// within their reach (Construction::rimBlocked): OCCT's round would run through that part,
     /// so the maker wasn't built and the caller raises an error
@@ -8798,7 +8804,8 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
     const char* what,
     bool prefer = false,
     bool reflex = false,
-    bool mergedJointFirst = false
+    bool mergedJointFirst = false,
+    bool vertexMitre = false
 )
 {
     auto outcome = std::make_shared<DressUpOutcome>();
@@ -8820,9 +8827,53 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          prefer,
          reflex,
          mergedJointFirst,
+         vertexMitre,
          refusedScope,
          name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
+            if (vertexMitre) {
+                // ops#1136: where two picked edges meet at a vertex, Onshape's rounds meet in a
+                // crease, never in OCCT's corner blend: the vertex mitres' scope first, on the
+                // maker's contour (the selection with what tangent propagation adds). Where it
+                // refuses, everything below runs as without it
+                FilletFallback::Request mitreRequest = request;
+                std::vector<TopoDS_Shape> contour;
+                for (int i = 1; i <= maker->NbContours(); ++i) {
+                    for (int j = 1; j <= maker->NbEdges(i); ++j) {
+                        const TopoDS_Shape& edge = maker->Edge(i, j);
+                        mitreRequest.contour.push_back(edge);
+                        auto same = [&](const TopoDS_Shape& e) {
+                            return e.IsSame(edge);
+                        };
+                        if (std::none_of(contour.begin(), contour.end(), same)) {
+                            contour.push_back(edge);
+                        }
+                    }
+                }
+                if (contour.empty()) {
+                    contour = edges;
+                }
+                mitreRequest.vertexMitre = true;
+                mitreRequest.overhangFuzzy = false;
+                FilletFallback::Construction mitred;
+                if (FilletFallback::construct(
+                        base,
+                        contour,
+                        mitreRequest,
+                        mitred,
+                        &out.vertexMitreReason
+                    )) {
+                    out.construction = std::move(mitred);
+                    out.constructed = true;
+                    out.preferred = true;
+                    out.vertexMitred = true;
+                    return;
+                }
+                if (out.vertexMitreReason.empty()) {
+                    out.vertexMitreReason = "refused";
+                }
+                FC_LOG("dress-up: the vertex mitres refused: " << out.vertexMitreReason);
+            }
             if (prefer) {
                 // OCCT's result would be valid but wrong (a tight wall arc): the construction
                 // first, OCCT only if it refuses
@@ -9074,6 +9125,11 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     && (out.construction.fuzzy || out.construction.morePoints)) {
                     out.widerAfterInvalid = true;
                 }
+            }
+            // ops#1136: the vertex mitres' refusal goes with today's, where that refused too
+            if (!out.constructed && !out.vertexMitreReason.empty()) {
+                const std::string mitres = "the vertex mitres refused: " + out.vertexMitreReason;
+                out.reason = out.reason.empty() ? mitres : out.reason + "; " + mitres;
             }
         }
     );
@@ -11248,9 +11304,50 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
+    // FreeCAD-CH (ops#1136, notes/ring-fillet-loose-tolerance-gypsum.md 4.3): at a vertex where
+    // two picked edges meet, Onshape's rounds meet in a crease, OCCT's in a corner blend. Where
+    // every such vertex is in the construction's scope, the vertex mitres are asked before OCCT
+    // (buildDressUp()); where OCCT's result stands at one, the feature says so (noteCornerBlend())
+    std::vector<FilletFallback::MitreVertex> creaseVertices;
+    bool askMitres = false;
+    if (radius1 == radius2) {
+        try {
+            askMitres = FilletFallback::mitreVertices(
+                input.getShape(),
+                contourEdges.empty() ? edgeShapes : contourEdges,
+                request,
+                &creaseVertices
+            );
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("fillet: the vertex mitres not read: " << e.GetMessageString());
+            creaseVertices.clear();
+        }
+    }
     auto outcome = buildDressUp(
-        mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
+        mkFillet,
+        input,
+        inputEdges,
+        request,
+        "The fillet",
+        prefer,
+        reflex,
+        mergedJointFirst,
+        askMitres
     );
+    if (outcome->vertexMitred) {
+        if (finishConstruction(*this, *outcome, input, op)) {
+            return *this;
+        }
+        // Naming it failed: today's path whole, as without the vertex mitres (the preference as
+        // computed, the merged joints' construction first where it applies, the reverse-order
+        // retry below)
+        outcome = buildDressUp(
+            mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
+        );
+        // The corner-blend warning still says why the mitres are not in the result (P2)
+        outcome->vertexMitreReason = "their result could not be named";
+    }
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
         // returned silently (decision 150)
@@ -11534,6 +11631,13 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
     }
+    for (const auto& vertex : creaseVertices) {
+        if (FilletFallback::cornerBlendAt(vertex)) {
+            FilletFallback::noteCornerBlend(
+                FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+            );
+        }
+    }
     makeElementShape(*mkFillet, input, op);
     {
         // The selection's blend faces, and the rest of each contour's after them
@@ -11742,7 +11846,8 @@ TopoShape& TopoShape::makeElementChamfer(
         }
         // FreeCAD-CH ops#942 (notes/chamfer-varying-angle-942.md 3 c, 4): every picked edge a
         // closed contour of its own, one of them along which the faces' angle varies: Onshape's
-        // chamfer is one ball rolled round it, which the construction builds before OCCT, with
+        // chamfer is a ball rolled round it (two offsets on a cone or free-form face, ops#1216),
+        // which the construction builds before OCCT, with
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
@@ -11933,8 +12038,61 @@ TopoShape& TopoShape::makeElementChamfer(
                    << ")");
         }
         FilletFallback::takeInvalidResult();
-        auto outcome
-            = buildDressUp(mkChamferPtr, input, inputEdges, request, "The chamfer", varying);
+        // FreeCAD-CH (ops#1136): the vertex mitres before OCCT, as the fillet's, by equal
+        // distances only (preferConstruction() is false for a chamfer: asked here)
+        std::vector<FilletFallback::MitreVertex> creaseVertices;
+        bool askMitres = false;
+        if (!varying && !setbacksDiffer) {
+            std::vector<TopoDS_Shape> contour;
+            for (const auto& chain : makerContours(mkChamfer)) {
+                contour.insert(contour.end(), chain.begin(), chain.end());
+            }
+            if (contour.empty()) {
+                for (const auto& edge : inputEdges) {
+                    contour.push_back(edge.getShape());
+                }
+            }
+            try {
+                askMitres = FilletFallback::mitreVertices(
+                    input.getShape(),
+                    contour,
+                    request,
+                    &creaseVertices
+                );
+            }
+            catch (const Standard_Failure& e) {
+                FC_LOG("chamfer: the vertex mitres not read: " << e.GetMessageString());
+                creaseVertices.clear();
+            }
+        }
+        auto outcome = buildDressUp(
+            mkChamferPtr,
+            input,
+            inputEdges,
+            request,
+            "The chamfer",
+            varying,
+            false,
+            false,
+            askMitres
+        );
+        if (outcome->vertexMitred) {
+            if (finishConstruction(*this, *outcome, input, op)) {
+                return *this;
+            }
+            // Naming it failed: OCCT, as without the vertex mitres (asked only where varying is
+            // false)
+            outcome = buildDressUp(
+                mkChamferPtr,
+                input,
+                inputEdges,
+                request,
+                "The chamfer",
+                varying
+            );
+            // The corner-blend warning still says why the mitres are not in the result (P2)
+            outcome->vertexMitreReason = "their result could not be named";
+        }
         if (varying) {
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
                 return *this;
@@ -11942,9 +12100,13 @@ TopoShape& TopoShape::makeElementChamfer(
             // A rim on a free-form face (freeFormRim above) or a rim in pieces fails at every WidthAt
             // where the construction refuses: OCCT's width all round there was never a varying
             // edge's chamfer before ops#1216 PR 3, and P2 wants no silent fallback (the Mac
-            // coordinator's ruling, ops#673 7330738649; c879's)
+            // coordinator's ruling, ops#673 7330738649; c879's). So does a rim whose two offsets
+            // could not be solved (ops#1216's cone-legs fix, skeptic change 1): it built one ball
+            // before, and OCCT's width all round would be a larger silent error
+            const bool legsUnsolved = !outcome->preferred
+                && outcome->reason.find(FilletFallback::legsUnsolvedRefusal) != std::string::npos;
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
-                || freeFormRim || rimInPieces) {
+                || freeFormRim || rimInPieces || legsUnsolved) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "
@@ -11957,7 +12119,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 );
             }
             // The narrowest angle: OCCT's chamfer, the width on both faces all round, stands where
-            // it builds, as before (a chamfer that builds today never starts failing)
+            // it builds, as before (a chamfer that builds today never starts failing; except, since
+            // ops#1216's cone-legs fix, a cone rim whose two offsets can't be solved: above)
             if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
                 std::vector<TopoDS_Shape> plain;
                 for (const auto& edge : inputEdges) {
@@ -12037,6 +12200,13 @@ TopoShape& TopoShape::makeElementChamfer(
                                  : "plain"
         );
         keepOcctNarrowest();
+        for (const auto& vertex : creaseVertices) {
+            if (FilletFallback::cornerBlendAt(vertex)) {
+                FilletFallback::noteCornerBlend(
+                    FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+                );
+            }
+        }
         return makeElementShape(mkChamfer, input, op);
     }
     return *this;  // not reached: the second pass has no setbacks that differ

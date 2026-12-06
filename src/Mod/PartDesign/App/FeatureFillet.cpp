@@ -518,6 +518,7 @@ App::DocumentObjectExecReturn* Fillet::build()
         // ops#951: which round names a merged full round's face, from the feature list
         const ChainOrder order(getBaseObject(/*silent=*/true));
         Part::FilletFallback::takeNamingOrder();
+        Part::FilletFallback::takeCornerBlend();
         // ops#796: a studio step's owner built it already, on this base and these edges, with
         // these parameters, and checked it: the step goes on from the shape before the refine
         if (Part::TopoShape raw;
@@ -680,7 +681,13 @@ App::DocumentObjectExecReturn* Fillet::build()
             // a studio owner's try's, by the owner: the step's own compute clears its warning and
             // takes the kept shape without a finish() (review pr503-r1 T2)
             auto owner = freecad_cast<Fillet*>(const_cast<DressUp*>(dressUpTriedFor(this)));
-            if (const std::string note = Part::FilletFallback::takeNamingOrder(); !note.empty()) {
+            // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease, said as the
+            // naming note is
+            std::string notes = Part::FilletFallback::takeNamingOrder();
+            if (const std::string blend = Part::FilletFallback::takeCornerBlend(); !blend.empty()) {
+                notes = notes.empty() ? blend : notes + "\n" + blend;
+            }
+            if (const std::string note = notes; !note.empty()) {
                 if (owner) {
                     dressUpReappliedNote(note);
                 }
@@ -734,6 +741,16 @@ App::DocumentObjectExecReturn* Fillet::build()
             if (auto doc = getDocument()) {
                 const char* previous = doc->getWarningDescription(this);
                 doc->setWarning(this, previous && *previous ? std::string(previous) + "\n" + note : note);
+            }
+        }
+        // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
+        if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+            if (auto doc = getDocument()) {
+                const char* previous = doc->getWarningDescription(this);
+                doc->setWarning(
+                    this,
+                    previous && *previous ? std::string(previous) + "\n" + note : note
+                );
             }
         }
         return App::DocumentObject::StdReturn;
