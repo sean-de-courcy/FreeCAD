@@ -619,7 +619,8 @@ names it.
 | `ci/train-1204` | infra | ops#1217 | - | `integration` `9ba7d771b7` | `276033af12` (fork PR 640), 2026-12-02 | never (a train's merge branch; the topics' own rows say when each goes) |
 | `infra/i1235-ci-pacing` | infra | ops#1235 | - | `integration` `94fadb3b99` | `029d0124ae` (fork PR 607), 2026-12-02 | never (fork CI) |
 | `infra/merge-fork-2.0.0` | infra | ops#1338 | - | `integration` `029d0124ae` | `8e1f82d945` (fork PR 659), 2026-12-04 | never (release merge of fork-2.0.0, tag e2a1ddf23f) |
-| `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | (fork PR 660) | never (fork-2.0.0's compat generation) |
+| `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | `bec6f90267` (fork PR 660), 2026-12-05 | never (fork-2.0.0's compat generation) |
+| `infra/417-moving-case` | infra | ops#417 | - | `infra/gen7-fork-2.0.0` `16adec177f` (fork PR 660) | (fork PR 662) | with `infra/323-upgrade-check` (fork PR 661): a corpus case expectation |
 
 ## Fork-only commits in carried topics
 
