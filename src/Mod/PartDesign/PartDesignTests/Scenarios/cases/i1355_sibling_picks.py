@@ -3,10 +3,11 @@ the ops#1232 reviews mac1232-r1 and mac1232-r3). Three cases, each one reference
 source is deleted while a sibling of the same source (same sketch, same feature) survives nearby:
 a chamfer's ruled face, a Revolution's cone, a tapered pocket's cone.
 
-The expected answer is a loud break (BROKEN): the referenced element is gone. Onshape's behaviour
-is not checked yet (P2; ops#1355's oracle rows 1-3): it is expected to be a missing reference, not
-a move to the sibling. If the oracle shows Onshape moving to the sibling, the expectation changes
-to that sibling. Designed geometry only."""
+Onshape (oracle RB307, the ops repo's notes/onshape-facts.md; ops#1355 rows 1-3): a face made by
+the deleted entity's own feature goes missing (rows 2 and 3, and row 1's hole wall): BROKEN. A face
+a later dress-up (the Chamfer) generated from the gone edge moves silently to the sibling's matching
+face (row 1's ruled face): the sibling's face is the expectation there. The chamfer's own edge
+query keeps B's edge alone, silently. Designed geometry only."""
 
 import math
 
@@ -65,9 +66,8 @@ class _TwoRimsRuled(Scenario):
         return edge(where=test)
 
     def ruledA(self):
-        if self.gone:
-            return BROKEN
-        c = self.centre(self.xA, self.dA)
+        """A's ruled face; once A is gone, B's (Onshape follows the chamfer's remaining input)"""
+        c = self.centre(self.xB, self.dB) if self.gone else self.centre(self.xA, self.dA)
         lim = self.s(self.rh + self.w + 0.5)
 
         def test(f):
@@ -109,8 +109,9 @@ class _TwoRimsRuled(Scenario):
 
 
 class TwoRimsRuledADeleted(_TwoRimsRuled):
-    """A's circle deleted: A's ruled face and rim are gone (BROKEN); B's (d 0.5), the sibling of
-    the same chamfer and sketch, lie 9 away. Oracle row 1."""
+    """A's circle deleted: A's ruled face and rim are gone; B's (d 0.5), the sibling of the same
+    chamfer and sketch, lie 9 away. Oracle row 1: the point follows B's ruled face, and the
+    chamfer keeps B's rim."""
 
     def edit(self, doc):
         self.gone = True
@@ -124,6 +125,40 @@ class TwoRimsRuledADeletedNear(TwoRimsRuledADeleted):
     SIZE = 1500
     SCALE = 0.4
     L = 1500.0
+
+
+class TwoRimsWallADeleted(_TwoRimsRuled):
+    """A point at the centre of A's hole wall (the pocket's cylinder, in the Chamfer's shape); A's
+    circle deleted: the wall is gone with its own feature's entity (BROKEN), B's 9 away. Oracle
+    row 1's control (an offset surface on A's hole wall: ERROR)."""
+
+    REFS = ("chamfer_rim", "ruled_point", "wall_point")
+
+    def wallA(self):
+        if self.gone:
+            return BROKEN
+        c = self.centre(self.xA, self.dA)
+
+        def test(f):
+            if type(f.Surface).__name__ != "Cylinder":
+                return False
+            p = f.CenterOfMass
+            return math.hypot(p.x - c.x, p.y - c.y) < self.s(0.5)
+
+        return face(where=test)
+
+    def build(self, doc):
+        super().build(doc)
+        point = doc.getObject("Body").newObject("PartDesign::Point", "WallPoint")
+        point.AttachmentSupport = [(doc.Chamfer, self.names(doc.Chamfer, self.wallA()))]
+        point.MapMode = "CenterOfMass"
+        doc.Body.Tip = doc.Chamfer
+        doc.recompute()
+        self.ref("wall_point", point, "AttachmentSupport", self.wallA, Attached())
+
+    def edit(self, doc):
+        self.gone = True
+        doc.HoleSketch.delGeometry(1)
 
 
 class TwoRimsRuledARedrawn(_TwoRimsRuled):
