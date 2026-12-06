@@ -1863,6 +1863,7 @@ set(PartDesign_CompatGen8
     PartDesignTests/Compat/gen8/HelixOnTubeWall.FCStd
     PartDesignTests/Compat/gen8/HelixOnTubeWall.oracle.json
     PartDesignTests/Compat/gen8/PipeKinkCorner.FCStd
+    PartDesignTests/Compat/gen8/PipeKinkCorner.delta.json
     PartDesignTests/Compat/gen8/PipeKinkCorner.oracle.json
     PartDesignTests/Compat/gen8/PocketRefinedTee.FCStd
     PartDesignTests/Compat/gen8/PocketRefinedTee.oracle.json
@@ -1885,6 +1886,7 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.FCStd
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.oracle.json
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.FCStd
+    PartDesignTests/Compat/gen8-macos/PipeKinkCorner.delta.json
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.oracle.json
     PartDesignTests/Compat/gen8-macos/PocketRefinedTee.FCStd
     PartDesignTests/Compat/gen8-macos/PocketRefinedTee.oracle.json
