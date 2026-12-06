@@ -6607,7 +6607,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // those sources alone: an ID of another object says nothing of the deleted element.
         // Positional IDs are skipped (they date nothing); false without marks, with an undatable
         // or a new ID, or with no dated one. Not for a dress-up's generated face (Onshape moves it
-        // to the sibling's: generatedByDressUp()), which keeps G2's warned guess.
+        // to the sibling's: generatedByDressUp()), which keeps G2's warned guess. A dress-up's
+        // edges and vertices (`FLT;...;UPP`, not GEN) stay under W, loud: no oracle covers them.
         const bool oldFromDressUp = generatedByDressUp(oldName);
         auto siblingWasThere = [&](int k) {
             if (oldFromDressUp || !saved || saved->marks.empty() || saved->marksPartial
