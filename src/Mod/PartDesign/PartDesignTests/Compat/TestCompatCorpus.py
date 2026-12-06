@@ -126,7 +126,9 @@ HALVES = {"": "win32", "-macos": "darwin"}
 # volume and centre, and the optimal box's 1e-7 face-tolerance gap of ops#785). From gen5 on, the
 # recompute, round trip, rehearsal and roll-forward passes over that half compare at this
 # tolerance; the open pass, the platform's own half, and gen1 to gen4 (whose other halves never
-# drifted past 3.6e-12) keep CompatRecord.TOLERANCE. The absolute floor is 1e-5 mm since gen6
+# drifted past 3.6e-12) keep CompatRecord.TOLERANCE, except the open of a platform-local model's
+# other half (models.PLATFORM_LOCAL, ops#1367: macOS reads gen8's Windows FilletLoftRing with a
+# box 3.1e-11 off), which compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
 # (ops#883, coordinator c813, D2): a varying-angle chamfer's approximated surfaces leave a centre
 # residue near 0 that differs by platform (gen6 ChamferVaryingAngle: 1.3e-6 mm on a 40 mm body),
 # which no relative bound can pass; 1e-5 mm is far below any modelling meaning.
@@ -234,7 +236,8 @@ class _Step:
 
         self.rollForward = models.ROLL_FORWARD.get(model)
         # a platform-local model's other-platform half (notes/compat-platform-local.md): its shapes
-        # and names are left out of every pass after the open, and its shapes must be valid
+        # and names are left out of every pass after the open, and its shapes must be valid; its
+        # open (and pass 5's record as read) compares at the cross-platform tolerance (ops#1367)
         self.platformLocal = (
             models.PLATFORM_LOCAL.get(model) if self.crossPlatform is not None else None
         )
@@ -265,7 +268,10 @@ class _Step:
                 compared[0],
                 compared[1],
                 stage,
-                tolerance=self.crossPlatform if passName != "open" else None,
+                # a platform-local half's open too: its BRep reads 3.1e-11 apart (ops#1367)
+                tolerance=(
+                    self.crossPlatform if passName != "open" or self.platformLocal else None
+                ),
                 names=names and not local,
                 touched=touched,
                 deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName),
@@ -346,6 +352,7 @@ class _Step:
                 opened,
                 before,
                 "open",
+                tolerance=self.crossPlatform if self.platformLocal else None,
                 names=False,
                 touched=False,
                 deltas=CompatRecord.deltasFor(self.intended.get(stem), "open"),
@@ -1086,6 +1093,80 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
             self.assertIn(name, held, f"{name}: in no generation")
             self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
+
+    def testPlatformLocalOpenAtCrossPlatformTolerance(self):
+        """The open of a platform-local model's other-platform half, and pass 5's record of it as
+        read, compare at the cross-platform tolerance (ops#1367: gen8's Windows FilletLoftRing
+        opened on macOS gives a bounding box 3.1e-11 off). A box 10 mm long, its record's x max
+        moved by 3.1e-11 (past the open tolerance's 1e-11 floor, far under the cross-platform
+        1e-5): the marked model's other half passes; the same model unmarked still differs at the
+        open, and a move of 1.5e-5 (past the cross-platform floor) still differs when marked."""
+        import Part  # noqa: F401  (Part::Box)
+        from PartDesignTests.Compat import models
+
+        other = "win32" if sys.platform != "win32" else "darwin"
+        work = os.path.realpath(tempfile.mkdtemp(prefix="compat-local-open-"))
+        try:
+            self.checkLocalOpen(models, work, other)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def checkLocalOpen(self, models, work, other):
+        genFolder = os.path.join(work, "gen9")
+        os.makedirs(genFolder)
+        os.makedirs(os.path.join(work, "report"))
+        doc = App.newDocument("CompatLocalOpen")
+        try:
+            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
+            doc.recompute()
+            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
+            record = CompatRecord.record(doc, names=True)
+        finally:
+            App.closeDocument(doc.Name)
+        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
+            json.dump({"records": {"LocalOpenBox": record}}, fh)
+        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
+            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+
+        def differences(marked, moved):
+            """The open's and pass 5's "as read" difference lines with x max moved by `moved`."""
+            saved = models.PLATFORM_LOCAL.copy()
+            if marked:
+                models.PLATFORM_LOCAL["LocalOpenBox"] = "designed test (ops#1367)"
+            label = f"gen9/LocalOpenBox-{marked}-{moved}"
+            docs = {}
+            try:
+                step = _Step(
+                    label,
+                    genFolder,
+                    "LocalOpenBox",
+                    ["LocalOpenBox"],
+                    "ordered",
+                    work,
+                    os.path.join(work, "report"),
+                )
+                self.assertIsNotNone(step.crossPlatform, "the half is not the other platform's")
+                self.assertEqual(bool(step.platformLocal), marked)
+                step.opened["LocalOpenBox"]["objects"]["Box"]["shape"]["box"][3] += moved
+                docs = step.open()
+                checkBefore = {s: CompatCheck._record(d) for s, d in docs.items()}
+                step.compare("open", docs, step.opened, "open", True)
+                step.checkPass5(docs, checkBefore)
+                return step.result["open"]["differences"], step.result["check"]["differences"]
+            finally:
+                models.PLATFORM_LOCAL.clear()
+                models.PLATFORM_LOCAL.update(saved)
+                for d in docs.values():
+                    App.closeDocument(d.Name)
+
+        self.assertEqual(differences(marked=False, moved=0.0), ([], []))
+        self.assertEqual(differences(marked=True, moved=3.1e-11), ([], []))
+        atOpen, asRead = differences(marked=False, moved=3.1e-11)
+        self.assertTrue(atOpen and asRead, "an unmarked half's open is no longer exact")
+        self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
+        atOpen, asRead = differences(marked=True, moved=1.5e-5)
+        self.assertTrue(atOpen and asRead, "a marked half's open passes beyond the tolerance")
+        self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
 
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""
