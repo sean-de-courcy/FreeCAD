@@ -14158,11 +14158,11 @@ class RingMitreTest(unittest.TestCase):
         planes = [g.Surface for g in base.Faces if g.Surface.TypeId == "Part::GeomPlane"]
         # r 10 (1.9 x the edge) has no Onshape row (O16): its rounds, creases and ball are asserted
         # r 20: check 5 cut the block by all airs in one Boolean, which OCCT returned whole (mac1136e)
-        # r 6 has no Onshape row yet (RB308): the construction's own volume check holds it to its fills
+        # r 6: RB308 (F50 E124 V76, one solid, like r 5), with the hip needles swapped onto their planes
         for r, onshape in (
             (2.0, 43.817802005),
             (5.0, 290.065512308),
-            (6.0, None),
+            (6.0, 425.472521660),
             (10.0, None),
             (20.0, 5937.363167762),
         ):
