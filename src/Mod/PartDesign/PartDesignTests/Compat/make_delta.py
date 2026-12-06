@@ -13,7 +13,9 @@ build's new one.
     3. Rerun the gate: it must pass. Review every entry: a delta is a result change the user sees.
 
 A count, a flag (an object's `invalid`, a reference's `broken`) or a field present on one side
-only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882). Any other change
+only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882), and so are a shape's type
+change and an object's names lines that went and came (`<Obj>.names`: {"exact", "gone", "new"}; ops#1377,
+notes/compat-names-type-entries.md). Any other change
 that isn't a float (a name, a type, a string or list changed into another) can't be a delta: it
 is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
 pass's (against the saved record) is kept. One exception: a float whose open pass (the saved shape read) and built
@@ -74,7 +76,7 @@ def collect(report, rel):
             known["seen"] |= entry["seen"]
             if entry.get("exact") or known.get("exact"):
                 # an exact entry (ops#1223 E2): every pass must see the same change, exactly
-                for key in ("exact", "old", "new"):
+                for key in ("exact", "old", "new", "gone"):
                     a = known.get(key, CompatRecord.ABSENT)
                     b = entry.get(key, CompatRecord.ABSENT)
                     if not CompatRecord.sameValue(a, b):
@@ -132,7 +134,7 @@ def splitOpen(held, where, known, entry, rel, fileName):
 def entryOf(e):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
     holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("exact", "old", "new", "rel", "abs") if k in e}
+    out = {k: e[k] for k in ("exact", "old", "new", "gone", "rel", "abs") if k in e}
     if "open" not in e["seen"]:
         out["passes"] = sorted(e["seen"])
     return out
