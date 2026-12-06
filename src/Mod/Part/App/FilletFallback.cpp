@@ -23952,22 +23952,26 @@ TopoDS_Shape swapHipNeedles(
             if (why.empty() && !top) {
                 why = "no wedge top of the fills was lost with its outline and area";
             }
-            // On the plane within the bound: its vertices and a 5 x 5 sample inside it
+            // On the plane within the bound: a bound, not a sample. The face's optimal box in the
+            // plane's own frame (z along the normal), from its surface over its parameter range (no
+            // triangulation), so its z extent holds the whole face; its vertices too
             double off = 0.0;
             for (TopExp_Explorer it(needle, TopAbs_VERTEX); it.More(); it.Next()) {
                 off = std::max(off, hip.pln.Distance(BRep_Tool::Pnt(TopoDS::Vertex(it.Current()))));
             }
-            BRepAdaptor_Surface surface(needle);
-            double u0, u1, v0, v1;
-            BRepTools::UVBounds(needle, u0, u1, v0, v1);
-            for (int i = 0; i <= 4; ++i) {
-                for (int j = 0; j <= 4; ++j) {
-                    const gp_Pnt2d uv(u0 + (u1 - u0) * i / 4.0, v0 + (v1 - v0) * j / 4.0);
-                    BRepClass_FaceClassifier inside(needle, uv, Precision::PConfusion());
-                    if (inside.State() == TopAbs_IN) {
-                        off = std::max(off, hip.pln.Distance(surface.Value(uv.X(), uv.Y())));
-                    }
+            gp_Trsf frame;
+            frame.SetTransformation(hip.pln.Position());
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(needle.Moved(TopLoc_Location(frame)), box, Standard_False, Standard_False);
+            if (box.IsVoid() || box.IsOpen()) {
+                if (why.empty()) {
+                    why = "its box in the plane's frame is void or open";
                 }
+            }
+            else {
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                off = std::max({off, std::abs(z0), std::abs(z1)});
             }
             if (why.empty() && off > bound) {
                 why = "it lies " + describe(off) + " off the plane";
