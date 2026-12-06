@@ -56,6 +56,8 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
+#include <ElSLib.hxx>
 #include <BRepOffsetAPI_MakePipe.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
@@ -394,11 +396,15 @@ int facesOnCylinder(const TopoDS_Shape& shape, const gp_Ax1& axis, double r)
     return count;
 }
 
-/** Whether every side put on its cylinder merged into the base's faces on it (ops#1303 C1, ruling
- * A of c909, review pr-macsitec-r2): \a shape, the refined result, has no more faces on each of
- * \a radii than \a base has. A side left as a face of its own would reach later features, a
- * pattern or a fillet as a cylinder where integration's is a B-spline, and their booleans and
- * refines then split faces integration keeps whole; so such a helix keeps its B-spline sides.
+/** Whether every face of \a shape, the refined result, on a cylinder of \a radii about \a axis
+ * holds base material (ops#1303 C1, ruling A of c909, review pr-macsitec-r2 and its skeptic): an
+ * interior point of a face of \a base on that cylinder lies inside it. A converted side that
+ * merged into the base's face holds the base's points; one left as a face of its own holds none
+ * (it never overlaps the base's surface: the fuse would have merged them). Such a side would
+ * reach later features, a pattern or a fillet as a cylinder where integration's is a B-spline,
+ * and their booleans and refines then split faces integration keeps whole; so the helix keeps
+ * its B-spline sides. A base face the tool covers where it was sampled can reject a merged side:
+ * integration's result then, never a wrong one.
  */
 bool sidesMergedIntoBase(
     const TopoDS_Shape& shape,
@@ -407,8 +413,65 @@ bool sidesMergedIntoBase(
     const std::vector<double>& radii
 )
 {
-    for (double r : radii) {
-        if (facesOnCylinder(shape, axis, r) > facesOnCylinder(base, axis, r)) {
+    // the interior points of the base's faces on each radius: a 5 x 5 grid, kept where inside
+    std::vector<std::pair<double, gp_Pnt>> samples;
+    for (TopExp_Explorer xf(base, TopAbs_FACE); xf.More(); xf.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+        const double r = radiusOnAxis(face, axis, radii);
+        if (r < 0) {
+            continue;
+        }
+        BRepAdaptor_Surface adaptor(face);
+        BRepTopAdaptor_FClass2d inside(face, Precision::PConfusion());
+        double u0 = 0;
+        double u1 = 0;
+        double v0 = 0;
+        double v1 = 0;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        for (int i = 1; i <= 5; ++i) {
+            for (int j = 1; j <= 5; ++j) {
+                const gp_Pnt2d uv(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 6);
+                if (inside.Perform(uv) == TopAbs_IN) {
+                    samples.emplace_back(r, adaptor.Value(uv.X(), uv.Y()));
+                }
+            }
+        }
+    }
+    for (TopExp_Explorer xf(shape, TopAbs_FACE); xf.More(); xf.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+        const double r = radiusOnAxis(face, axis, radii);
+        if (r < 0) {
+            continue;
+        }
+        BRepAdaptor_Surface adaptor(face);
+        const gp_Cylinder cylinder = adaptor.Cylinder();
+        BRepTopAdaptor_FClass2d inside(face, Precision::PConfusion());
+        double u0 = 0;
+        double u1 = 0;
+        double v0 = 0;
+        double v1 = 0;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        bool holdsBase = false;
+        for (const auto& [radius, point] : samples) {
+            if (radius != r) {
+                continue;
+            }
+            double u = 0;
+            double v = 0;
+            ElSLib::Parameters(cylinder, point, u, v);
+            // into the face's own period
+            while (u < u0 - Precision::PConfusion()) {
+                u += 2 * std::numbers::pi;
+            }
+            while (u > u1 + Precision::PConfusion()) {
+                u -= 2 * std::numbers::pi;
+            }
+            if (inside.Perform(gp_Pnt2d(u, v)) == TopAbs_IN) {
+                holdsBase = true;
+                break;
+            }
+        }
+        if (!holdsBase) {
             return false;
         }
     }
@@ -1282,6 +1345,12 @@ App::DocumentObjectExecReturn* Helix::execute()
                     bsplineSides = true;
                     --attempt;
                     continue;
+                }
+                if (converted) {
+                    // no raw result: its converted side stands alone before the refine, so a
+                    // change of Refine alone recomputes, and gets the B-spline sides with Refine
+                    // off (the skeptic of ruling A)
+                    this->rawShape = TopoShape();
                 }
                 if (!isSingleSolidRuleSatisfied(solid.getShape())) {
                     return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
