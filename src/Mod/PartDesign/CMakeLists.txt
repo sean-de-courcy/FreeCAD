@@ -348,6 +348,7 @@ set(PartDesign_Compat
     PartDesignTests/Compat/make_generation.py
     PartDesignTests/Compat/models.py
     PartDesignTests/Compat/models_assembly.py
+    PartDesignTests/Compat/models_changes.py
     PartDesignTests/Compat/models_part.py
     PartDesignTests/Compat/models_partdesign.py
     PartDesignTests/Compat/models_sketcher.py
