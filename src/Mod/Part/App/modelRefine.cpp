@@ -62,7 +62,9 @@
 #include <Geom2d_Curve.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
 #include <Geom2dConvert_CompCurveToBSplineCurve.hxx>
+#include <Geom_BSplineCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierCurve.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Conic.hxx>
 #include <Geom_ConicalSurface.hxx>
@@ -441,6 +443,87 @@ static Handle(Geom_CylindricalSurface) circularExtrusion(const Handle(Geom_Surfa
     return new Geom_CylindricalSurface(gp_Ax3(position), radius);
 }
 
+// A linear extrusion of a straight curve is a plane (ops#1303, site L): a sketch's spline whose
+// poles lie on one line (Onshape's spline segments that evaluate straight) is a Geom_BSplineCurve,
+// and OCCT keeps its prism a Geom_SurfaceOfLinearExtrusion, which the refine typed as nothing it
+// merges; two such walls in line stayed two faces where Onshape has one plane (Case Base #82's Ant
+// Logo, +14 faces). A B-spline or Bezier curve (here not rational, below) lies in the convex hull of
+// its poles, so poles within Precision::Confusion() of the line through the first and the last put
+// the whole basis curve, and the surface, on the plane; the poles going one way along that line
+// (to within the same tolerance) keep the curve's tangent, and so the surface's normal
+// C'(u) ^ D, on one side. The plane's normal is that one, so a face's orientation means the same on
+// both. Null for every other surface: a curve off its line, a rational curve, a line along the
+// extrusion direction
+static Handle(Geom_Plane) straightExtrusion(const Handle(Geom_Surface) & surfaceIn)
+{
+    Handle(Geom_Surface) surface = surfaceIn;
+    const Handle(Geom_RectangularTrimmedSurface) trimmed
+        = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+    if (!trimmed.IsNull()) {
+        surface = trimmed->BasisSurface();
+    }
+    const Handle(Geom_SurfaceOfLinearExtrusion) extrusion
+        = Handle(Geom_SurfaceOfLinearExtrusion)::DownCast(surface);
+    if (extrusion.IsNull()) {
+        return {};
+    }
+    Handle(Geom_Curve) basis = extrusion->BasisCurve();
+    const Handle(Geom_TrimmedCurve) trimmedCurve = Handle(Geom_TrimmedCurve)::DownCast(basis);
+    if (!trimmedCurve.IsNull()) {
+        basis = trimmedCurve->BasisCurve();
+    }
+    std::vector<gp_Pnt> poles;
+    gp_Pnt origin;
+    gp_Dir line;
+    const Handle(Geom_Line) straight = Handle(Geom_Line)::DownCast(basis);
+    const Handle(Geom_BSplineCurve) bspline = Handle(Geom_BSplineCurve)::DownCast(basis);
+    const Handle(Geom_BezierCurve) bezier = Handle(Geom_BezierCurve)::DownCast(basis);
+    if (!straight.IsNull()) {
+        origin = straight->Position().Location();
+        line = straight->Position().Direction();
+    }
+    else {
+        // A rational curve is refused: on the merged plane its pcurves are approximations (the
+        // projection that BRep_Tool computes for a plane), and the face's area and the solid's
+        // volume came out 6e-5 off (RefineStraightExtrusionTest.testRational); such a wall stays
+        // as it was
+        if (!bspline.IsNull() && !bspline->IsRational()) {
+            for (int index = 1; index <= bspline->NbPoles(); ++index) {
+                poles.push_back(bspline->Pole(index));
+            }
+        }
+        else if (!bezier.IsNull() && !bezier->IsRational()) {
+            for (int index = 1; index <= bezier->NbPoles(); ++index) {
+                poles.push_back(bezier->Pole(index));
+            }
+        }
+        if (poles.size() < 2) {
+            return {};
+        }
+        const gp_Vec span(poles.front(), poles.back());
+        if (span.Magnitude() <= Precision::Confusion()) {
+            return {};
+        }
+        origin = poles.front();
+        line = gp_Dir(span);
+        double reached = 0.0;
+        for (const gp_Pnt& pole : poles) {
+            const gp_Vec offset(origin, pole);
+            const double along = offset.Dot(gp_Vec(line));
+            if ((offset - gp_Vec(line) * along).Magnitude() > Precision::Confusion()
+                || along < reached - Precision::Confusion()) {
+                return {};
+            }
+            reached = std::max(reached, along);
+        }
+    }
+    const gp_Dir direction = extrusion->Direction();
+    if (line.IsParallel(direction, Precision::Angular())) {
+        return {};
+    }
+    return new Geom_Plane(gp_Ax3(origin, line.Crossed(direction), line));
+}
+
 GeomAbs_SurfaceType FaceTypedBase::getFaceType(const TopoDS_Face& faceIn)
 {
     Handle(Geom_Surface) surface = BRep_Tool::Surface(faceIn);
@@ -448,6 +531,9 @@ GeomAbs_SurfaceType FaceTypedBase::getFaceType(const TopoDS_Face& faceIn)
     const GeomAbs_SurfaceType type = surfaceTest.GetType();
     if (type == GeomAbs_SurfaceOfExtrusion && !circularExtrusion(surface).IsNull()) {
         return GeomAbs_Cylinder;
+    }
+    if (type == GeomAbs_SurfaceOfExtrusion && !straightExtrusion(surface).IsNull()) {
+        return GeomAbs_Plane;
     }
     return type;
 }
@@ -528,6 +614,11 @@ static Handle(Geom_Plane) getGeomPlane(const TopoDS_Face& faceIn)
             if (!trimmedSurface.IsNull()) {
                 planeSurfaceOut = Handle(Geom_Plane)::DownCast(trimmedSurface->BasisSurface());
             }
+        }
+        if (planeSurfaceOut.IsNull()) {
+            // a wall extruded from a straight curve (ops#1303, site L): grouped and merged on this
+            // plane, the merged face built from the group's 3D edges
+            planeSurfaceOut = straightExtrusion(surface);
         }
     }
 

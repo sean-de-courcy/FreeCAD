@@ -11,13 +11,13 @@ where Onshape has one plane (a sketch's spline segments that evaluate straight c
 The models: a 10 x 10 square in z = 0 whose bottom side (y = 0) is drawn as two straight cubic
 B-splines meeting in line at (5, 0), extruded 2 along +Z. Expected, geometrically: the bottom wall
 is one plane face of area 10 x 2, the solid has 6 faces, all planes, is valid, and keeps its
-volume 200 and area 280. The same for a spline in line with a line segment, a rational spline,
-a Bezier curve, the prism placed off the origin, extruded off the normal (a parallelepiped wall),
+volume 200 and area 280. The same for a spline in line with a line segment, a Bezier curve, the prism placed off the origin, extruded off the normal (a parallelepiped wall),
 mirrored across z = 0 (two walls in line on top of each other) and as a pocket in a block.
 
 Not straight, and left as they are (their walls keep their extrusion surface, the solid its
 volume): a spline whose inner poles are off the line by 1e-3, and by 1e-6 (past the 1e-7 of
-FaceTypedPlane's grouping)."""
+FaceTypedPlane's grouping), and a rational straight spline (its pcurves on a merged plane would
+be approximations, and the volume came out 6e-5 off)."""
 
 import unittest
 
@@ -115,12 +115,20 @@ class RefineStraightExtrusionTest(unittest.TestCase):
         self.merged(raw, 6, S * H)
 
     def testRational(self):
+        # a rational spline is left as it is: on a merged plane its pcurves would be OCCT's
+        # approximations, and the area and volume came out 6e-5 off (the merged wall's own mesh
+        # had the exact area); the walls stay two extrusion faces
         middle = V(S / 2, 0, 0)
         bottom = [
             straightCubic(V(0, 0, 0), middle, weights=[1.0, 2.0, 2.0, 1.0]).toShape(),
             straightCubic(middle, V(S, 0, 0), weights=[1.0, 0.5, 3.0, 1.0]).toShape(),
         ]
-        self.merged(prism(square(bottom)), 6, S * H)
+        raw = prism(square(bottom))
+        refined = raw.removeSplitter()
+        self.assertTrue(refined.isValid())
+        self.assertEqual(len(extrusionFaces(refined)), 2)
+        self.assertEqual(len(refined.Faces), 7)
+        self.assertTrue(relativelyEqual(refined.Volume, S * S * H))
 
     def testBezier(self):
         middle = V(S / 2, 0, 0)
