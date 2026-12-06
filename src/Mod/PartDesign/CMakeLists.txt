@@ -348,6 +348,7 @@ set(PartDesign_Compat
     PartDesignTests/Compat/make_generation.py
     PartDesignTests/Compat/models.py
     PartDesignTests/Compat/models_assembly.py
+    PartDesignTests/Compat/models_changes.py
     PartDesignTests/Compat/models_part.py
     PartDesignTests/Compat/models_partdesign.py
     PartDesignTests/Compat/models_sketcher.py
@@ -1851,6 +1852,28 @@ set(PartDesign_CompatGen7Macos
     PartDesignTests/Compat/gen7-macos/VarSetDriven.oracle.json
 )
 
+# The macOS half of gen8, a partial generation (ops#1367): the models of declared result changes,
+# saved by fork-2.0.0's macOS release build (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen8Macos
+    PartDesignTests/Compat/gen8-macos/MANIFEST
+    PartDesignTests/Compat/gen8-macos/FilletLoftRing.FCStd
+    PartDesignTests/Compat/gen8-macos/FilletLoftRing.oracle.json
+    PartDesignTests/Compat/gen8-macos/FilletNotchCrease.FCStd
+    PartDesignTests/Compat/gen8-macos/FilletNotchCrease.oracle.json
+    PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.FCStd
+    PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/PipeKinkCorner.FCStd
+    PartDesignTests/Compat/gen8-macos/PipeKinkCorner.oracle.json
+    PartDesignTests/Compat/gen8-macos/PocketRefinedTee.FCStd
+    PartDesignTests/Compat/gen8-macos/PocketRefinedTee.oracle.json
+    PartDesignTests/Compat/gen8-macos/RefineEllipticWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineEllipticWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/SliverCrossingCap.FCStd
+    PartDesignTests/Compat/gen8-macos/SliverCrossingCap.oracle.json
+)
+
 set(PartDesign_GearScripts
     fcgear/__init__.py
     fcgear/fcgear.py
@@ -1900,6 +1923,7 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
     ${PartDesign_CompatGen7Macos}
+    ${PartDesign_CompatGen8Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -1930,6 +1954,7 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
     ${PartDesign_CompatGen7Macos}
+    ${PartDesign_CompatGen8Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -2093,6 +2118,13 @@ INSTALL(
         ${PartDesign_CompatGen7Macos}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat/gen7-macos
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen8Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen8-macos
        )
 
 INSTALL(

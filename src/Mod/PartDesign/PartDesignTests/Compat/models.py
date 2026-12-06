@@ -526,8 +526,16 @@ from PartDesignTests.Compat import models_part  # noqa: E402
 from PartDesignTests.Compat import models_sketcher  # noqa: E402
 from PartDesignTests.Compat import models_assembly  # noqa: E402
 from PartDesignTests.Compat import models_studio  # noqa: E402
+from PartDesignTests.Compat import models_changes  # noqa: E402 (ops#1367)
 
-for _group in (models_partdesign, models_part, models_sketcher, models_assembly, models_studio):
+for _group in (
+    models_partdesign,
+    models_part,
+    models_sketcher,
+    models_assembly,
+    models_studio,
+    models_changes,
+):
     MODELS.update((f.__name__, f) for f in _group.MODELS)
 
 # ops#317 PR E1: a variables copy, for the next generation.
