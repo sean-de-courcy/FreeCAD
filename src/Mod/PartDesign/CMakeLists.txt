@@ -1634,6 +1634,7 @@ set(PartDesign_CompatGen7
     PartDesignTests/Compat/gen7/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen7/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen7/ChamferVaryingAngle.FCStd
+    PartDesignTests/Compat/gen7/ChamferVaryingAngle.delta.json
     PartDesignTests/Compat/gen7/ChamferVaryingAngle.oracle.json
     PartDesignTests/Compat/gen7/DatumPlane.FCStd
     PartDesignTests/Compat/gen7/DatumPlane.oracle.json
@@ -1753,6 +1754,7 @@ set(PartDesign_CompatGen7Macos
     PartDesignTests/Compat/gen7-macos/BodyFromFeature.FCStd
     PartDesignTests/Compat/gen7-macos/BodyFromFeature.oracle.json
     PartDesignTests/Compat/gen7-macos/ChamferVaryingAngle.FCStd
+    PartDesignTests/Compat/gen7-macos/ChamferVaryingAngle.delta.json
     PartDesignTests/Compat/gen7-macos/ChamferVaryingAngle.oracle.json
     PartDesignTests/Compat/gen7-macos/DatumPlane.FCStd
     PartDesignTests/Compat/gen7-macos/DatumPlane.oracle.json
