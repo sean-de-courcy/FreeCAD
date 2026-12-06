@@ -1,0 +1,53 @@
+{
+ "build": "26 3 0 Dev Build Dev Build Dev Build",
+ "date": "2026-12-06 17:03 UTC",
+ "files": {
+  "FilletLoftRing.FCStd": "7f5ec7805dd9a8792b19eb57863b0ba90c3f1f9515addcaa72eaf3c92fbae219",
+  "FilletLoftRing.oracle.json": "37f02fc7d5ca780013150d7ecc7d872a4408bf76363d43cc04125bf2453fc5ea",
+  "FilletNotchCrease.FCStd": "ded827d75071a3e63e9796cf39185e39c88b421bb233c692c0141ca1faaefc0b",
+  "FilletNotchCrease.oracle.json": "366e8d0076c297657f09ec201d5a9e3a22f49e167065c7266fa16c98dedf50ca",
+  "HelixOnTubeWall.FCStd": "42145e6a8ac03a45a3b13a6a595b1e94e7a6533cb38716279dbdd93c95f9ba6d",
+  "HelixOnTubeWall.oracle.json": "92e541c10529ed5510c593692c1ee034d3cb346c3b1905e078cc589fad7fa06a",
+  "PipeKinkCorner.FCStd": "57421bf3655e7b4bf4b2fc066e5d343049ba5d6d74346bfd76b48e5d1c500d1a",
+  "PipeKinkCorner.oracle.json": "e5010229b25f1585b945b66d8ab611ecd111438364031025285d92f2ba5a684d",
+  "PocketRefinedTee.FCStd": "6e0f62227a6a89f577876fc626b7f25f475482eaba5f66eaad0597a2469eb468",
+  "PocketRefinedTee.oracle.json": "9efa0de35bc0ae4b241502d25035831a2a8dd1e47dea14f546a399e22cf7469b",
+  "RefineEllipticWall.FCStd": "8ba0efa4ac19b74a93554a018ef9ce65dfcaa0e9a1ac1653fdce200357e6210f",
+  "RefineEllipticWall.oracle.json": "07c48aa8beff505560b739fdd1e57379933b01a620bbd12dcfaf6bbf26c4f794",
+  "RefineStraightSplineWall.FCStd": "48a1e366e4312a668e589d6b1cc15e86b06b8430c9c691a6859da8ad4406b42a",
+  "RefineStraightSplineWall.oracle.json": "63cdc552f9110356515c3b22a3ea0b803d75567a38606e84735be097dd6d11c6",
+  "SliverCrossingCap.FCStd": "f1d16be3821812f3001ded8de4f49bff7d90d2994c14c7adde20c1a4af9ae849",
+  "SliverCrossingCap.oracle.json": "620dc889d571eada59ae957537314b64b3030d45475c4450fdd26de5f7c4a528"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 8,
+ "models": {
+  "FilletLoftRing": [
+   "FilletLoftRing"
+  ],
+  "FilletNotchCrease": [
+   "FilletNotchCrease"
+  ],
+  "HelixOnTubeWall": [
+   "HelixOnTubeWall"
+  ],
+  "PipeKinkCorner": [
+   "PipeKinkCorner"
+  ],
+  "PocketRefinedTee": [
+   "PocketRefinedTee"
+  ],
+  "RefineEllipticWall": [
+   "RefineEllipticWall"
+  ],
+  "RefineStraightSplineWall": [
+   "RefineStraightSplineWall"
+  ],
+  "SliverCrossingCap": [
+   "SliverCrossingCap"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "win32"
+}

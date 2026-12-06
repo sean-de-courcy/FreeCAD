@@ -1183,7 +1183,11 @@ void PropertyPartShape::RestoreDocFile(Base::Reader& reader)
     std::string ver = _Ver;
 
     if (brep.hasExtension("bin")) {
-        shape.importBinary(reader);
+        // A null shape is saved as an empty entry (SaveDocFile()): nothing to read, and OCCT would
+        // warn that the empty stream "was not written with this version of the topology" (ops#1349)
+        if (reader.peek() != std::char_traits<char>::eof()) {
+            shape.importBinary(reader);
+        }
     }
     else {
         bool direct = App::GetApplication()

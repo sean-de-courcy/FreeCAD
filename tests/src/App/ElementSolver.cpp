@@ -12431,3 +12431,297 @@ TEST(NameAncestry, exactReferenceTestsOfADeepHistoryReadNoPlainForm)
     EXPECT_FALSE(Data::isOrderedName(own));
     EXPECT_EQ(Data::MappedName::getDecodedMappedName(own).back().iterationTag, "300");
 }
+
+namespace
+{
+
+// ops#1334, code siblings (notes\solver-code-siblings-1334.md): a revolution (tag 7) up to a
+// folded face S (tag 3) has two walls, each a face generated from an edge the first contact made
+// from S under its own identity code, `FCW1_<line>`. The walls' names differ only in that code,
+// one level down. Diagonal 20: strict tier 3's 1 % is 0.2, G2's 5 % is 1.0.
+struct CodeWalls
+{
+    std::string profile = sketchEdge(1, 2);
+    std::string upTo = generated({profile}, 3, "MLN", 'F', 9);
+    std::string codeA = "FCW1_N1000_0_23009_0";
+    std::string codeB = "FCW1_N1000_0_16530_0";
+
+    std::string wallEdge(const std::string& code, int index = 0) const
+    {
+        return generated({upTo}, 7, code.c_str(), 'E', index);
+    }
+    std::string wall(const std::string& code) const
+    {
+        return generated({wallEdge(code)}, 7, "RVL", 'F');
+    }
+    // An edge of a wall: `RVL;E;<k>;PRJ` over the wall's FCW edge
+    std::string edgeOf(const std::string& code, int k) const
+    {
+        return section({}, {wallEdge(code)}, 7, "RVL", k, 'E', {"PRJ"});
+    }
+    ElementFingerprint wallFp(double x) const
+    {
+        return fingerprint('F', "Plane", 12, Base::Vector3d(x, 0, 1), Base::Vector3d(1, 0, 0));
+    }
+    ElementFingerprint saved(int codeSiblings) const
+    {
+        ElementFingerprint fp = wallFp(10);
+        fp.codeSiblings = codeSiblings;
+        return fp;
+    }
+    SolveInput input(const std::string& oldName, std::vector<SolveInput::Element> pool, int count)
+    {
+        SolveInput input;
+        input.diagonal = 20.0;
+        input.pool["Face"] = std::move(pool);
+        input.entries = {missing(oldName)};
+        input.entries[0].fingerprint = saved(count);
+        return input;
+    }
+};
+
+bool hasRole(const SolveOutcome& outcome, const char* role)
+{
+    return std::ranges::find(outcome.candidateRoles, role) != outcome.candidateRoles.end();
+}
+
+}  // namespace
+
+TEST(CodeSiblings, predicate)
+{
+    CodeWalls w;
+    std::pair<std::string, std::string> codes;
+    EXPECT_TRUE(NameAncestry::isIdentityCode("FCW1_N1000_0_23009_0"));
+    EXPECT_TRUE(NameAncestry::isIdentityCode("FCW2_P"));
+    EXPECT_FALSE(NameAncestry::isIdentityCode("FCW"));
+    EXPECT_FALSE(NameAncestry::isIdentityCode("FUS"));
+    EXPECT_TRUE(NameAncestry::isCodeSibling(w.wall(w.codeB), w.wall(w.codeA), &codes));
+    EXPECT_EQ(codes, std::make_pair(w.codeB, w.codeA));
+    //   equal names, or a constant code at the differing level (C8): no siblings
+    EXPECT_FALSE(NameAncestry::isCodeSibling(w.wall(w.codeA), w.wall(w.codeA)));
+    const auto fused = generated({w.upTo}, 7, "FUS", 'E');
+    const auto cut = generated({w.upTo}, 7, "CUT", 'E');
+    EXPECT_FALSE(NameAncestry::isCodeSibling(
+        generated({cut}, 8, "FLT", 'F'), generated({fused}, 8, "FLT", 'F')));
+    //   FCW vs a constant code
+    EXPECT_FALSE(NameAncestry::isCodeSibling(w.wall("FUS"), w.wall(w.codeA)));
+    //   a closed wall's key
+    EXPECT_TRUE(NameAncestry::isCodeSibling(w.wall("FCW1_P"), w.wall(w.codeA)));
+    //   another source under the codes (T1' tells those apart)
+    const auto otherUpTo = generated({sketchEdge(2, 2)}, 3, "MLN", 'F', 9);
+    EXPECT_FALSE(NameAncestry::isCodeSibling(
+        generated({generated({otherUpTo}, 7, w.codeB.c_str(), 'E')}, 7, "RVL", 'F'),
+        w.wall(w.codeA)));
+    //   another maker
+    EXPECT_FALSE(NameAncestry::isCodeSibling(
+        generated({w.wallEdge(w.codeB)}, 8, "RVL", 'F'), w.wall(w.codeA)));
+    //   the wall's edges, whatever their index (skeptic F1)
+    EXPECT_TRUE(NameAncestry::isCodeSibling(w.edgeOf(w.codeB, 0), w.edgeOf(w.codeA, 2)));
+    //   two differing linked names at one level
+    const auto two = generated({w.wallEdge(w.codeA), w.wallEdge("FCW2_N1")}, 7, "RVL", 'F');
+    const auto twoOther = generated({w.wallEdge(w.codeB), w.wallEdge("FCW2_N2")}, 7, "RVL", 'F');
+    EXPECT_FALSE(NameAncestry::isCodeSibling(twoOther, two));
+    //   linked names reordered at a same-code level, one differing (skeptic F4)
+    const auto pair = generated({w.profile, w.wallEdge(w.codeA)}, 7, "RVL", 'F');
+    const auto swapped = generated({w.wallEdge(w.codeB), w.profile}, 7, "RVL", 'F');
+    EXPECT_TRUE(NameAncestry::isCodeSibling(swapped, pair));
+    //   the depth bound
+    std::string deepA = w.wallEdge(w.codeA);
+    std::string deepB = w.wallEdge(w.codeB);
+    for (int i = 0; i < 20; ++i) {
+        deepA = generated({deepA}, 7, "RVL", 'F');
+        deepB = generated({deepB}, 7, "RVL", 'F');
+    }
+    EXPECT_FALSE(NameAncestry::isCodeSibling(deepB, deepA));
+}
+
+TEST(CodeSiblings, otherWallBreaks)
+{
+    // C1: the outer wall left the profile, the inner wall stays, 3 away: before CS, tier 1 took it
+    // silently (overlap, sources overlap)
+    CodeWalls w;
+    auto input = w.input(w.wall(w.codeA), {element("Face1", {w.wall(w.codeB)})}, 1);
+    measure(input, {{"Face1", w.wallFp(7)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].candidates, std::vector<std::string> {"Face1"});
+    EXPECT_NE(outcomes[0].evidence.find("under another code (" + w.codeB + ", the old one's "
+                                        + w.codeA + ")"),
+              std::string::npos)
+        << outcomes[0].evidence;
+
+    // The gate (C3, a lone wall rekeyed by an edit): a record that counted no code sibling, or
+    // an older record without the count, leaves tier 1's pick as it was
+    input.entries[0].fingerprint = w.saved(0);
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].tier, 1);
+
+    // sameSource off (skeptic F7): CS still drops it
+    input.entries[0].fingerprint = w.saved(1);
+    input.sameSource = false;
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].evidence.find("under another code"), std::string::npos);
+}
+
+TEST(CodeSiblings, pieceOfTheWall)
+{
+    // C13: the old name a piece of the wall (`|RVL;F;1of2;MOD,ORD`), the other wall whole
+    CodeWalls w;
+    const auto old = piece(w.wall(w.codeA), 7, "RVL", 1, 'F');
+    auto input = w.input(old,
+                         {element("Face1", {w.wall(w.codeB), piece(w.wall(w.codeB), 7, "RVL", 1, 'F')})},
+                         1);
+    measure(input, {{"Face1", w.wallFp(7)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+
+    // C7: the old wall's own piece after a later cut is exempt: the outcome is the piece's, as
+    // without the gate, and never the sibling
+    const auto ownPiece = piece(w.wall(w.codeA), 9, "CUT", 0, 'F');
+    input = w.input(w.wall(w.codeA),
+                    {element("Face1", {w.wall(w.codeB)}), element("Face2", {ownPiece})},
+                    1);
+    measure(input, {{"Face1", w.wallFp(7)}, {"Face2", w.wallFp(10)}}, nullptr);
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].candidates, std::vector<std::string> {"Face2"}) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].element, "Face1");
+    input.entries[0].fingerprint = w.saved(0);
+    const auto ungated = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, ungated[0].status) << describe(ungated[0]);
+    EXPECT_EQ(outcomes[0].element, ungated[0].element);
+}
+
+TEST(CodeSiblings, wallEdges)
+{
+    // C1': a wall's edge; the other wall's edges, whatever their index
+    CodeWalls w;
+    const auto edgeFp = [](double x) {
+        return fingerprint('E', "Line", 2, Base::Vector3d(x, 0, 1), Base::Vector3d(0, 0, 1));
+    };
+    SolveInput input;
+    input.diagonal = 20.0;
+    input.pool["Edge"] = {element("Edge1", {w.edgeOf(w.codeB, 0)})};
+    input.entries = {missing(w.edgeOf(w.codeA, 2), "Edge")};
+    input.entries[0].fingerprint = edgeFp(10);
+    input.entries[0].fingerprint.codeSiblings = 1;
+    measure(input, {{"Edge1", edgeFp(7)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].evidence.find("under another code"), std::string::npos)
+        << describe(outcomes[0]);
+    //   without the gate tier 1 takes it (the silent pick CS stops)
+    input.entries[0].fingerprint.codeSiblings = 0;
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+}
+
+TEST(CodeSiblings, sameLineAtThePlace)
+{
+    // C2: two walls on one line, one goes (FCW2 to FCW1): the stayer at the saved place is taken
+    // by tier 3, warned; 3 away, the entry breaks
+    CodeWalls w;
+    auto input = w.input(w.wall("FCW2_N1000_0_23009_0"),
+                         {element("Face1", {w.wall("FCW1_N1000_0_23009_0")})},
+                         1);
+    measure(input, {{"Face1", w.wallFp(10)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].tier, 3) << describe(outcomes[0]);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({w.wall("FCW1_N1000_0_23009_0")},
+                                         w.wall("FCW2_N1000_0_23009_0"),
+                                         true));
+    measure(input, {{"Face1", w.wallFp(7)}}, nullptr);
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+}
+
+TEST(CodeSiblings, guessRefuses)
+{
+    // G2 never picks a code sibling: 0.6 away (3 %), past strict tier 3, within G2's reach
+    CodeWalls w;
+    auto input = w.input(w.wall(w.codeA), {element("Face1", {w.wall(w.codeB)})}, 1);
+    input.guess = true;
+    input.guessNoStructure = true;
+    measure(input, {{"Face1", w.wallFp(9.4)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].evidence.find("has another generating code"), std::string::npos)
+        << outcomes[0].evidence;
+}
+
+TEST(CodeSiblings, guessTakesRekeyedWallWhenNoneLeft)
+{
+    // C4 (review r1, K1): both walls rekeyed by an edit of the up-to face, none left: the pool
+    // holds as many code siblings as the record's walls, so G2 takes the nearer one, warned
+    CodeWalls w;
+    const std::string codeC = "FCW1_N1000_0_24209_0";
+    auto input = w.input(w.wall(w.codeA),
+                         {element("Face1", {w.wall(codeC)}), element("Face2", {w.wall(w.codeB)})},
+                         1);
+    input.guess = true;
+    input.guessNoStructure = true;
+    measure(input, {{"Face1", w.wallFp(9.4)}, {"Face2", w.wallFp(4)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Guessed) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].element, "Face1") << describe(outcomes[0]);
+
+    // The record counted two siblings (three walls), the pool holds two: a wall left, no guess
+    input.entries[0].fingerprint = w.saved(2);
+    outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Broken) << describe(outcomes[0]);
+    EXPECT_NE(outcomes[0].evidence.find("has another generating code"), std::string::npos)
+        << outcomes[0].evidence;
+}
+
+TEST(CodeSiblings, constantCodesAndSourcesUnchanged)
+{
+    CodeWalls w;
+    // C8: a fillet over a boolean's crease, Fuse to Cut: not an identity code, tier 1 as before
+    const auto fused = generated({w.upTo, w.profile}, 6, "FUS", 'E');
+    const auto cut = generated({w.upTo, w.profile}, 6, "CUT", 'E');
+    auto input = w.input(generated({fused}, 8, "FLT", 'F'),
+                         {element("Face1", {generated({cut}, 8, "FLT", 'F')})},
+                         1);
+    measure(input, {{"Face1", w.wallFp(7)}}, nullptr);
+    auto c8 = Data::solveOwner(input);
+    input.entries[0].fingerprint = w.saved(0);
+    auto c8Ungated = Data::solveOwner(input);
+    EXPECT_EQ(describe(c8[0]), describe(c8Ungated[0]));
+    EXPECT_FALSE(hasRole(c8[0], "other code"));
+
+    // T1': the same code over another source is `other source`, not `other code`
+    const auto otherUpTo = generated({sketchEdge(2, 2)}, 3, "MLN", 'F', 9);
+    input = w.input(w.wall(w.codeA),
+                    {element("Face1",
+                             {generated({generated({otherUpTo}, 7, w.codeA.c_str(), 'E')},
+                                        7,
+                                        "RVL",
+                                        'F')})},
+                    1);
+    measure(input, {{"Face1", w.wallFp(7)}}, nullptr);
+    auto outcomes = Data::solveOwner(input);
+    EXPECT_FALSE(hasRole(outcomes[0], "other code")) << describe(outcomes[0]);
+}
+
+TEST(CodeSiblings, recordRoundTrip)
+{
+    CodeWalls w;
+    ElementFingerprint fp = w.wallFp(10);
+    const std::string plain = fp.toString();
+    EXPECT_NE(plain.substr(0, 2), "9|");
+    fp.codeSiblings = 1;
+    const std::string text = fp.toString();
+    EXPECT_EQ(text.substr(0, 2), "9|");
+    EXPECT_EQ(text.substr(text.size() - 3), "|c1");
+    const ElementFingerprint back = ElementFingerprint::fromString(text);
+    EXPECT_TRUE(back.isValid());
+    EXPECT_EQ(back.codeSiblings, 1);
+    EXPECT_EQ(back, fp);
+    //   a version-8 record reads with count 0
+    EXPECT_EQ(ElementFingerprint::fromString(plain).codeSiblings, 0);
+    //   a malformed count is no fingerprint
+    EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "c0").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "x1").isValid());
+}

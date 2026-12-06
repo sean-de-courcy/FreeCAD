@@ -125,6 +125,7 @@ from parttests.FilletFallbackTest import (
 from parttests.ReferenceFingerprintTest import ReferenceFingerprintTest, ReferenceSolverDefaultTest
 from parttests.InternNamesTest import InternNamesTest, InternNamesDefaultTest
 from parttests.ForkReleaseTest import ForkReleaseTest
+from parttests.CompatCheckTest import CompatCheckTest
 from parttests.AttachAcrossContainersTest import AttachAcrossContainersTest
 from parttests.TestPartMirror import TestPartMirroringRegression
 from parttests.CompoundFilterTest import CompoundFilterTest
@@ -1438,3 +1439,56 @@ class PartFaceMakerBuildFaceTests(unittest.TestCase):
             2,
             f"Expected >=2 faces in InternalShape, got {len(sk.InternalShape.Faces)}",
         )
+
+
+# FreeCAD-CH (ops#1349): shapes are saved in OCCT's binary form by default (text BREP was three
+# quarters of a save), a null shape as an empty entry, and both reopen as they were
+class BinaryBrepSaveTest(unittest.TestCase):
+    def setUp(self):
+        self.group = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document")
+        self.saved = None
+        if "SaveBinaryBrep" in self.group.GetBools():
+            self.saved = self.group.GetBool("SaveBinaryBrep")
+            self.group.RemBool("SaveBinaryBrep")
+        self.Doc = FreeCAD.newDocument("BinaryBrepSave")
+
+    def tearDown(self):
+        for name in list(FreeCAD.listDocuments()):
+            if name.startswith("BinaryBrepSave"):
+                FreeCAD.closeDocument(name)
+        if self.saved is not None:
+            self.group.SetBool("SaveBinaryBrep", self.saved)
+
+    def testDefaultSaveIsBinaryAndReopensTheSame(self):
+        import os, tempfile, zipfile
+
+        box = self.Doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 20, 30
+        cut = self.Doc.addObject("Part::Cut", "Cut")
+        tool = self.Doc.addObject("Part::Cylinder", "Cyl")
+        tool.Radius, tool.Height = 3, 40
+        cut.Base, cut.Tool = box, tool
+        empty = self.Doc.addObject("Part::Feature", "Empty")
+        self.Doc.recompute()
+        volume = cut.Shape.Volume
+        faces = len(cut.Shape.Faces)
+        mapped = cut.Shape.ElementMapSize
+        self.assertGreater(mapped, 0)
+        self.assertTrue(empty.Shape.isNull())
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "binary.FCStd")
+            self.Doc.saveAs(path)
+            with zipfile.ZipFile(path) as saved:
+                infos = {i.filename: i.file_size for i in saved.infolist()}
+            shapes = [n for n in infos if n.endswith(".bin") or n.endswith(".brp")]
+            self.assertTrue(shapes)
+            self.assertEqual([n for n in shapes if n.endswith(".brp")], [])
+            self.assertIn(0, [infos[n] for n in shapes], "the null shape's entry is not empty")
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.openDocument(path)
+            cut = self.Doc.getObject("Cut")
+            self.assertAlmostEqual(cut.Shape.Volume, volume, places=9)
+            self.assertEqual(len(cut.Shape.Faces), faces)
+            self.assertEqual(cut.Shape.ElementMapSize, mapped)
+            self.assertTrue(self.Doc.getObject("Empty").Shape.isNull())
+            self.assertFalse(self.Doc.getObject("Box").Shape.isNull())
