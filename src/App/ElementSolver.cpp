@@ -4800,6 +4800,62 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     + there + sit + " where it was";
                 continue;
             }
+            // A renumbered group (ops#1334 fix 3a, the Exact path; TwinPick::Renumbered on the
+            // Missing path): the name's hit moved while the one element at the old place is its
+            // twin (its name up to an order key), the group's count changed from the saved one,
+            // and the sides saved and there agree. The build numbered the twins anew (PR 646's
+            // 28 vertices: unchanged, renumbered): the element there is the old one. Warned as a
+            // twin pick (mayBeQuietAtPlace()), never quiet; a trade (the count kept) still breaks.
+            if (place.size() == 1 && !closedTwin && !departed && saved.twinCount >= 1
+                && !saved.sides.empty()
+                && pool.exact.count(pool.elements[place.front()].index) == 0
+                && reserved[entry.type].count(pool.elements[place.front()].index) == 0) {
+                const int k = place.front();
+                const auto& there = pool.elements[k];
+                const ElementFingerprint& thereNow = fingerprintOf(there);
+                const auto& hitNames = pool.elements[hitPosition].names;
+                auto twinOfHit = [&](const std::vector<std::string>& names) {
+                    return std::any_of(names.begin(), names.end(), [&](const auto& m) {
+                        return std::any_of(hitNames.begin(), hitNames.end(), [&](const auto& n) {
+                            return isTwinName(m, n);
+                        });
+                    });
+                };
+                int group = 1;
+                for (std::size_t g = 0; g < pool.elements.size(); ++g) {
+                    if (static_cast<int>(g) != hitPosition && twinOfHit(pool.elements[g].names)) {
+                        ++group;
+                    }
+                }
+                if (twinOfHit(there.names) && group != saved.twinCount && !thereNow.sides.empty()
+                    && sidesAgree(saved.sides, thereNow.sides, input.tolerances.angle)) {
+                    auto& outcome = outcomes[i];
+                    outcome = SolveOutcome();
+                    outcome.status = SolveStatus::Resolved;
+                    outcome.tier = 4;
+                    outcome.element = there.index;
+                    outcome.name = firstName(there);
+                    outcome.candidates.push_back(hit);
+                    outcome.candidateNames.push_back(firstName(pool.elements[hitPosition]));
+                    outcome.candidateRoles.emplace_back("name");
+                    outcome.candidateDistances.push_back(
+                        saved.center && now.center ? Base::Distance(*saved.center, *now.center) : nan);
+                    outcome.evidence = "twin renumbered: " + there.index + " alone where it was, its sides kept; "
+                        + hit + " holds the name (" + std::to_string(saved.twinCount) + " saved, "
+                        + std::to_string(group) + " now)";
+                    decidedEntry[i] = 1;
+                    pool.exact.insert(there.index);
+                    // The name's hit is no longer this entry's: another entry may find it (a
+                    // permutation of the group, ops#1334 A15), unless one holds it exactly too
+                    if (std::none_of(input.entries.begin(), input.entries.end(), [&](const auto& other) {
+                            return &other != &entry && other.exact && other.type == entry.type
+                                && other.exactElement == hit;
+                        })) {
+                        pool.exact.erase(hit);
+                    }
+                    continue;
+                }
+            }
             decidedEntry[i] = 1;
             for (int k : place) {
                 reserved[entry.type].insert(pool.elements[k].index);
@@ -5457,6 +5513,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         int twinSurvivor = -1;
         int renumbered = -1;
         std::string renumberedClause;
+        // The pick at renumbered is a twin of a renumbered group (TwinPick::Renumbered, ops#1334 3a)
+        bool twinRenumbered = false;
+        // Coincident twins renamed together (ops#1334 fix 3b): the ones at the place beside the
+        // pick at renumbered, listed with the role `place` (never quiet in the batch)
+        std::vector<int> rankedTwins;
         // The IDX source's elements, and whether they replaced the other candidates (tier 2
         // agreed with one of them at least).
         std::set<int> fromIndex;
@@ -6807,6 +6868,148 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
         }
+        // Coincident twins renamed together (ops#1334 fix 3b): the old element was one of a group
+        // of twins that all sat at one place (a line in two shells), the build renamed a source
+        // in every member alike (the old name is gone), and the group is whole at the place now.
+        // The member that kept the old duplicate counter is taken, warned, never quiet. A bare
+        // counter is a collision rank (ElementMap's setElementName), a tie like `<k>of<n>`, so the
+        // sides decide where they can: the pick's must be the old element's. Not for `<k>of<n>`,
+        // ORD or CLS twins, nor a role, nor a group that changed its size or wasn't coincident.
+        // Returns the pick's position, or -1.
+        auto rankAmong = [&](const std::vector<int>& place) -> int {
+            if (place.size() < 2 || oldName.empty() || !saved || saved->twinCount < 2
+                || static_cast<int>(place.size()) != saved->twinCount || !saved->center
+                || !saved->twinCentroid || saved->sides.empty()) {
+                return -1;
+            }
+            const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+            if (Base::Distance(*saved->center, *saved->twinCentroid) > eps) {
+                return -1;
+            }
+            auto bareDigits = [](const std::string& count) {
+                return !count.empty() && count.size() < 10
+                    && std::all_of(count.begin(), count.end(), [](char c) {
+                           return std::isdigit(static_cast<unsigned char>(c));
+                       });
+            };
+            const auto oldSections = NameAncestry::splitSections(oldName);
+            const auto oldCopies = copyContexts(oldName);
+            // The one section where \a name differs from the old one, decoded, if every other
+            // section is equal and that one differs at most in its linked names (one kept) and
+            // its bare counter
+            auto differing = [&](std::string_view name, bool& sameCount) -> bool {
+                const auto sections = NameAncestry::splitSections(name);
+                if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies) {
+                    return false;
+                }
+                int found = -1;
+                for (std::size_t j = 0; j < sections.size(); ++j) {
+                    if (sections[j] != oldSections[j]) {
+                        if (found >= 0) {
+                            return false;
+                        }
+                        found = static_cast<int>(j);
+                    }
+                }
+                if (found < 0) {
+                    return false;
+                }
+                DecodedMappedSection x = decodeSection(sections[found]);
+                DecodedMappedSection y = decodeSection(oldSections[found]);
+                for (const auto* d : {&x, &y}) {
+                    if (!bareDigits(d->duplicateCount) || Data::isRoleValue(d->index)
+                        || std::any_of(d->mapperFlags.begin(), d->mapperFlags.end(), [](const auto& f) {
+                               return f == orderedFlag || f == closedTwinFlag;
+                           })) {
+                        return false;
+                    }
+                }
+                if (x.linkedNames.size() != y.linkedNames.size() || x.linkedNames == y.linkedNames
+                    || std::none_of(x.linkedNames.begin(), x.linkedNames.end(), [&](const auto& l) {
+                           return std::find(y.linkedNames.begin(), y.linkedNames.end(), l)
+                               != y.linkedNames.end();
+                       })) {
+                    return false;
+                }
+                sameCount = x.duplicateCount == y.duplicateCount;
+                x.linkedNames = y.linkedNames;
+                x.duplicateCount = y.duplicateCount;
+                return x == y;
+            };
+            int pick = -1;
+            for (int k : place) {
+                const auto& names = pool.elements[k].names;
+                // every member a twin of every other
+                for (int j : place) {
+                    if (j != k
+                        && std::none_of(names.begin(), names.end(), [&](const auto& n) {
+                               const auto& others = pool.elements[j].names;
+                               return std::any_of(others.begin(), others.end(), [&](const auto& m) {
+                                   return isTwinName(n, m);
+                               });
+                           })) {
+                        return -1;
+                    }
+                }
+                bool member = false;
+                bool ranked = false;
+                for (const auto& n : names) {
+                    bool sameCount = false;
+                    if (differing(n, sameCount)) {
+                        member = true;
+                        ranked = ranked || sameCount;
+                    }
+                }
+                if (!member) {
+                    return -1;
+                }
+                if (ranked) {
+                    if (pick >= 0) {
+                        return -1;
+                    }
+                    pick = k;
+                }
+            }
+            if (pick < 0) {
+                return -1;
+            }
+            // The group whole at the place: no twin of the pick elsewhere
+            const auto& pickNames = pool.elements[pick].names;
+            for (std::size_t g = 0; g < pool.elements.size(); ++g) {
+                const auto& others = pool.elements[g].names;
+                if (std::find(place.begin(), place.end(), static_cast<int>(g)) == place.end()
+                    && std::any_of(others.begin(), others.end(), [&](const auto& m) {
+                           return std::any_of(pickNames.begin(), pickNames.end(), [&](const auto& n) {
+                               return isTwinName(m, n);
+                           });
+                       })) {
+                    return -1;
+                }
+            }
+            const ElementFingerprint& own = fingerprintOf(pool.elements[pick]);
+            if (own.sides.empty() || !sidesAgree(saved->sides, own.sides, input.tolerances.angle)) {
+                return -1;
+            }
+            return pick;
+        };
+        // Takes rankAmong()'s pick at the place, warned with its twins listed (role `place`)
+        auto takeRanked = [&](int pick, const std::vector<int>& place) {
+            state.geometryTier = 3;
+            state.geometryEvidence = "tier 3, at the same place: coincident twins renamed together, " + pool.elements[pick].index
+                + " kept the old rank";
+            state.renumbered = pick;
+            state.rankedTwins.clear();
+            std::string twins;
+            for (int k : place) {
+                if (k != pick) {
+                    state.rankedTwins.push_back(k);
+                    twins += (twins.empty() ? "" : ", ") + pool.elements[k].index;
+                }
+            }
+            state.renumberedClause = "; " + twins + (state.rankedTwins.size() > 1 ? " sit" : " sits")
+                + " there too, its twin" + (state.rankedTwins.size() > 1 ? "s" : "");
+            state.candidates = {pick};
+        };
         // Several elements at the saved place (coincident twins of a compound): the entry breaks,
         // listing them first (role `place`), then the others of \a rest nearest first
         auto breakAtPlace = [&](const std::vector<int>& place,
@@ -6848,6 +7051,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // The pick kept the old name's rank among twins whose number changed (A2's `<k>of<n>`,
             // ops#536, ops#526 D2), at the identical place: warned as Pure is
             SameRank,
+            // A group renumbered by the build (ops#1334 fix 3a, the kofN rename: one extra member
+            // turns `1of5` into `3of7`): the count changed and the rank with it, but the pick is the
+            // group's only member at the saved place and its sides, saved and now, agree. CC1's
+            // other crossing has its straight side reversed, so it stays a trade; a same-handed
+            // twin moved onto the place is the accepted residual, warned as SameRank is
+            Renumbered,
             Trade,
         };
         int twinsNow = 0;
@@ -6887,6 +7096,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const ElementFingerprint& own = fingerprintOf(pool.elements[position]);
             std::optional<Base::Vector3d> centroid = own.center;
             twinsNow = 1;
+            auto atPlace = [&](const ElementFingerprint& fp) {
+                return saved
+                    && atSamePlace(*saved, fp, input.diagonal, input.tolerances, input.continuationDistance);
+            };
+            int membersAtPlace = atPlace(own) ? 1 : 0;
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
                 const auto& other = pool.elements[k].names;
                 if (static_cast<int>(k) == position
@@ -6899,6 +7113,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 ++twinsNow;
                 const ElementFingerprint& twin = fingerprintOf(pool.elements[k]);
+                if (atPlace(twin)) {
+                    ++membersAtPlace;
+                }
                 if (centroid && twin.center) {
                     *centroid += *twin.center;
                 }
@@ -6926,6 +7143,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                    })
                 && atSamePlace(*saved, own, input.diagonal, input.tolerances, input.continuationDistance)) {
                 return TwinPick::SameRank;
+            }
+            if (count >= 1 && twinsNow != count && membersAtPlace == 1 && atPlace(own)
+                && !saved->sides.empty() && !own.sides.empty()
+                && sidesAgree(saved->sides, own.sides, input.tolerances.angle)) {
+                return TwinPick::Renumbered;
             }
             if (count < 2 || twinsNow != count || !centroid || !own.center || !saved->center
                 || !saved->twinCentroid) {
@@ -7033,6 +7255,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             if (verdict == TwinPick::SameRank) {
                 state.renumbered = position;
                 state.renumberedClause = "; twin kept its rank among " + std::to_string(twinsNow);
+                return false;
+            }
+            if (verdict == TwinPick::Renumbered) {
+                state.renumbered = position;
+                state.twinRenumbered = true;
+                state.renumberedClause = "; twin renumbered: " + index + " alone at its place, its sides kept ("
+                    + std::to_string(saved->twinCount) + " saved, " + std::to_string(twinsNow) + " now)";
                 return false;
             }
             // A source twin out of its twins' saved order (sourceTwin()); one with no twins of its
@@ -7496,6 +7725,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         + ": " + describeNearest(nearest);
                     state.candidates = place;
                 }
+                else if (const int ranked = rankAmong(place); ranked >= 0) {
+                    takeRanked(ranked, place);
+                }
                 else if (!place.empty()) {
                     breakAtPlace(place, state.listed, "structural", "");
                     continue;
@@ -7689,6 +7921,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                                       + atPlaceText(pick) + ": ")
                         + describeNearest(nearest) + placeClause + derivedText(state, nullptr);
                     state.candidates = {pick};
+                    state.listed = state.candidates;
+                }
+                else if (const int ranked = rankAmong(place); ranked >= 0) {
+                    takeRanked(ranked, place);
+                    state.geometric = true;
                     state.listed = state.candidates;
                 }
                 else if (!place.empty()) {
@@ -7885,7 +8122,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // went or came (PR 366 round 2); a pattern's copy never sits there. So is the one
             // piece with its marks after others went, the saved centre on it (round 3)
             auto renumbered = [&](int position) {
-                if (position == state.fewerPieces) {
+                if (position == state.fewerPieces
+                    || (state.twinRenumbered && position == state.renumbered)) {
                     return true;
                 }
                 // Another copy's piece at the old place is no renumbering of this one: copy 0
@@ -8121,6 +8359,17 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 // batch never warns at the quieter level
                 if (k == state.renumbered) {
                     state.outcome.evidence += state.renumberedClause;
+                    listCandidates(state, state.rankedTwins, "place");
+                    // A twin tier 1 listed already takes the role too: the batch reads it
+                    for (int twin : state.rankedTwins) {
+                        auto& candidates = state.outcome.candidates;
+                        const auto at = std::find(candidates.begin(),
+                                                  candidates.end(),
+                                                  state.pool->elements[twin].index);
+                        if (at != candidates.end()) {
+                            state.outcome.candidateRoles[at - candidates.begin()] = "place";
+                        }
+                    }
                 }
             }
             else {

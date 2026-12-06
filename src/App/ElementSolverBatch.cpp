@@ -3446,6 +3446,13 @@ bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessReco
     if (guess.origName.empty()) {
         return false;
     }
+    // Another element sat at the saved place beside the pick (ops#1334 fix 3b: coincident twins
+    // renamed together, the rank kept by one): never quiet
+    if (std::any_of(guess.alternatives.begin(), guess.alternatives.end(), [](const auto& alternative) {
+            return alternative.role == "place";
+        })) {
+        return false;
+    }
     // Never quiet for the original's twin, nor for an element of another origin (ops#503 D1:
     // the twin-pick rule, XP's source condition), judged from the names as the solver judged
     // them
