@@ -136,7 +136,8 @@ def SliverCrossingCap(make):
     m.pad(body, box, 10, "Box")
     centre = V(10, SLIVER_R - SLIVER_GAP, 0)
     arc = Part.ArcOfCircle(Part.Circle(centre, V(0, 0, 1), SLIVER_R), math.pi, 2 * math.pi)
-    left, right = V(10 - SLIVER_R, SLIVER_R - SLIVER_GAP, 0), V(10 + SLIVER_R, SLIVER_R - SLIVER_GAP, 0)
+    left = V(10 - SLIVER_R, SLIVER_R - SLIVER_GAP, 0)
+    right = V(10 + SLIVER_R, SLIVER_R - SLIVER_GAP, 0)
     boss = m.sketch(doc, "BossSketch", [arc, Part.LineSegment(right, left)], body, z=10)
     m.pad(body, boss, 0.2, "Boss")
     doc.recompute()
@@ -153,7 +154,9 @@ def HelixOnTubeWall(make):
     Cylinder face on radius 30), as Onshape."""
     doc = make("HelixOnTubeWall")
     body = newBody(doc, "Body")
-    tube = attachedSketch(body, "TubeSketch", plane(body, "XY_Plane"), [m.circle(0, 0, 30), m.circle(0, 0, 26)])
+    tube = attachedSketch(
+        body, "TubeSketch", plane(body, "XY_Plane"), [m.circle(0, 0, 30), m.circle(0, 0, 26)]
+    )
     m.pad(body, tube, 7, "Tube")
     profile = attachedSketch(
         body, "Profile", plane(body, "XZ_Plane"), m.rectangle(29, 6.5, 30, 7.5)
@@ -179,7 +182,9 @@ def convexSolid(facePoints):
         normal = V()
         for i, a in enumerate(pts):
             b = pts[(i + 1) % len(pts)]
-            normal += V((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y))
+            normal += V(
+                (a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)
+            )
         faceCentre = sum(pts, V()) * (1.0 / len(pts))
         if normal.dot(faceCentre - centre) < 0:
             pts = pts[::-1]
@@ -278,7 +283,8 @@ def FilletLoftRing(make):
     ]
     for k in range(12):
         j = (k + 1) % 12
-        faces.append(Part.Face(Part.makePolygon([bottom[k], bottom[j], eave[j], eave[k], bottom[k]])))
+        wall = [bottom[k], bottom[j], eave[j], eave[k], bottom[k]]
+        faces.append(Part.Face(Part.makePolygon(wall)))
         if k in H6B_LOFTS:
             faces.append(Part.Face(bilinear(eave[k], eave[j], ring[k], ring[j])))
         else:
@@ -309,7 +315,8 @@ def PipeKinkCorner(make):
     509.61). After: Onshape's mitre (volume 520.275)."""
     doc = make("PipeKinkCorner")
     body = newBody(doc, "Body")
-    arc = Part.Arc(V(0, 0, 0), V(20 - 20 * math.cos(math.pi / 4), 0, 20 * math.sin(math.pi / 4)), V(20, 0, 20))
+    mid = V(20 - 20 * math.cos(math.pi / 4), 0, 20 * math.sin(math.pi / 4))
+    arc = Part.Arc(V(0, 0, 0), mid, V(20, 0, 20))
     line = Part.LineSegment(V(20, 0, 20), V(20, 0, 10))
     wire = stored(doc, "Wire", Part.Wire([arc.toShape(), line.toShape()]))
     binder = body.newObject("PartDesign::SubShapeBinder", "Binder")
@@ -329,10 +336,10 @@ TEE_R = 60.0
 
 def PocketRefinedTee(make):
     """A Body (R = 60): a block x -3R..3R, y -2R..2R, z -2R..2R; subtractive primitives cutting
-    a T connector's passages (a stem cylinder along +y from y = -2R, radius R, 1.5R long; a
+    T-shaped passages (a stem cylinder along +y from y = -2R, radius R, 1.5R long; a
     chamber cylinder along +x at y = R/2, radius R, 2R long; two quarter-torus elbows, radii R
     and R, at (-R, -R/2) and (R, -R/2)); then a Pocket, Refine on, "UpToFirst", of a circle,
-    radius R, in the plane y = -R/2 facing -y (fork PR 669, ops#1275: the T Connector's re-cut).
+    radius R, in the plane y = -R/2 facing -y (fork PR 669, ops#1275: a refined pocket's re-cut).
 
     Before: the refined tool's cut keeps a second, invalid shell (a closed 4-face void,
     +0.00102 R^3). After: one shell, 16 faces (Onshape's), volume 84.4490688 R^3."""
