@@ -14256,12 +14256,9 @@ class RingMitreTest(unittest.TestCase):
         old = os.environ.get("FREECAD_CH_FILL_TOLERANCE")
         os.environ["FREECAD_CH_FILL_TOLERANCE"] = "restore"
         try:
-            try:
-                result = base.makeFillet(6.5, picks)
-            except Exception as e:
-                self.assertIn("Corner2Part", str(e))
-            else:
-                self.assertNotEqual(len(result.Faces), 50)
+            with self.assertRaises(Exception) as refused:
+                base.makeFillet(6.5, picks)
+            self.assertIn("Corner2Part: the fuse of the rounds returned no solid", str(refused.exception))
         finally:
             if old is None:
                 del os.environ["FREECAD_CH_FILL_TOLERANCE"]
