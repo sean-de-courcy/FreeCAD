@@ -3138,7 +3138,14 @@ void ModelRefine::revolvedEdgesToKeep(const TopoDS_Shape& shape, TopTools_MapOfS
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// TODO: change this version after occ fix. Freecad Mantis 1450
+// The conic edges BRepLib_FuseEdges avoids (FreeCAD Mantis 1450: first a sphere's edges, then
+// every conic). The version guard is always true (OCC_VERSION_HEX is major << 16, so 0x7fffff is
+// version 127). Circles are not avoided (ops#1303 site U-b): a circle left in pieces between the
+// same two faces (a bore's rim after its split wall merges) made a chamfer of the rim cones and
+// B-spline pieces and a fillet of a split pin's end refuse. A fused circle passes the fuse's
+// checks below and keeps its pieces' summed length (fusedCircleKeepsItsLength()); split and
+// fused spheres, cones, tori and partial arcs refine to the unsplit body
+// (RefineCircleFuseTest). Ellipses and the other conics stay avoided
 #if OCC_VERSION_HEX <= 0x7fffff
 void collectConicEdges(const TopoDS_Shell& shell, TopTools_IndexedMapOfShape& map)
 {
@@ -3156,7 +3163,8 @@ void collectConicEdges(const TopoDS_Shell& shell, TopTools_IndexedMapOfShape& ma
         if (curve.IsNull()) {
             continue;
         }
-        if (curve->IsKind(STANDARD_TYPE(Geom_Conic))) {
+        if (curve->IsKind(STANDARD_TYPE(Geom_Conic))
+            && curve->DynamicType() != STANDARD_TYPE(Geom_Circle)) {
             map.Add(currentEdge);
         }
     }
@@ -3296,6 +3304,33 @@ static Handle(Geom2d_Curve) joinedCurveOnSurface(
     }
     catch (const Standard_Failure&) {
         return {};
+    }
+}
+
+// Whether a fused circle is as long as its pieces together, to 1e-7 of that (ops#1303 fix B, the
+// skeptic's B1): a fuse over the complement arc of the pieces lies on the same circle and on the
+// same faces' surfaces, so fusedEdgeFollowsItsFaces() can't see it. Other curves are not checked
+static bool fusedCircleKeepsItsLength(const TopoDS_Edge& fused, const TopTools_ListOfShape& pieces)
+{
+    double first {}, last {};
+    Handle(Geom_Curve) curve = BRep_Tool::Curve(fused, first, last);
+    while (!curve.IsNull() && curve->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) {
+        curve = Handle(Geom_TrimmedCurve)::DownCast(curve)->BasisCurve();
+    }
+    if (curve.IsNull() || curve->DynamicType() != STANDARD_TYPE(Geom_Circle)) {
+        return true;
+    }
+    try {
+        double sum = 0.0;
+        TopTools_ListIteratorOfListOfShape piece;
+        for (piece.Initialize(pieces); piece.More(); piece.Next()) {
+            sum += GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(TopoDS::Edge(piece.Value())));
+        }
+        const double length = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(fused));
+        return std::fabs(length - sum) <= 1e-7 * sum + Precision::Confusion();
+    }
+    catch (const Standard_Failure&) {
+        return false;
     }
 }
 
@@ -4511,7 +4546,7 @@ bool FaceUniter::processOnce()
         }
 
         TopTools_IndexedMapOfShape map;
-// TODO: change this version after occ fix. Freecad Mantis 1450
+// always true (collectConicEdges()); circles are fused since ops#1303
 #if OCC_VERSION_HEX <= 0x7fffff
         collectConicEdges(workShell, map);
 #endif
@@ -4546,6 +4581,14 @@ bool FaceUniter::processOnce()
             // Before the substitution and the face fix: each fused edge's curves on its faces
             TopTools_DataMapIteratorOfDataMapOfIntegerListOfShape group;
             for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                if (resultEdges.IsBound(group.Key())
+                    && !fusedCircleKeepsItsLength(
+                        TopoDS::Edge(resultEdges(group.Key())),
+                        group.Value()
+                    )) {
+                    avoid(group.Value());
+                    continue;
+                }
                 if (resultEdges.IsBound(group.Key())
                     && !fusedEdgeFollowsItsFaces(
                         TopoDS::Edge(resultEdges(group.Key())),
