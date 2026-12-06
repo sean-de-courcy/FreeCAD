@@ -1135,6 +1135,76 @@ class TestHelix(unittest.TestCase):
             FreeCAD.closeDocument(self.Doc.Name)
             self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
 
+    def testHelixSideAloneOnTheWallsCylinderStaysBSpline(self):
+        """A side on the wall's cylinder that merges into no face of the base stays a B-spline,
+        as integration's (ops#1303 C1, ruling A; its skeptic's counterexample to a face count).
+
+        The tube's wall is two half-cylinder faces (r 30, h 7, Refine off). The profile (27, 6.5),
+        (28, 6.5), (28, 8), (30, 8), (30, 9), (27, 9) on XZ hangs on the tube's top through its
+        foot r 27..28 and has a side r 30, z 8..9, above the wall, swept 0.07 turn at pitch 16,
+        Refine on. The refine makes the wall one face; the side touches none of it. Expected:
+        the one face on r 30 above z 7.5 is the side, a B-spline of area 30 x (2 pi 1.12 / 16) x 1."""
+        half = Part.makeCylinder(30, 7, Base.Vector(), Base.Vector(0, 0, 1), 180)
+        other = half.copy()
+        other.rotate(Base.Vector(), Base.Vector(0, 0, 1), 180)
+        halves = half.fuse(other)
+        tube = halves.cut(Part.makeCylinder(26, 7))
+        walls = [f for f in tube.Faces if self.onRadius(f, 30)]
+        self.assertEqual(len(walls), 2)
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        planes = {f.Role: f for f in body.Origin.OriginFeatures}
+        base = self.Doc.addObject("Part::Feature", "Tube")
+        base.Shape = tube
+        body.BaseFeature = base
+        profile = body.newObject("Sketcher::SketchObject", "Profile")
+        profile.AttachmentSupport = [(planes["XZ_Plane"], "")]
+        profile.MapMode = "FlatFace"
+        corners = [(27.0, 6.5), (28.0, 6.5), (28.0, 8.0), (30.0, 8.0), (30.0, 9.0), (27.0, 9.0)]
+        for i in range(len(corners)):
+            (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % len(corners)]
+            profile.addGeometry(Part.LineSegment(Base.Vector(x1, y1, 0), Base.Vector(x2, y2, 0)))
+        helix = body.newObject("PartDesign::AdditiveHelix", "Helix")
+        helix.Profile = profile
+        helix.ReferenceAxis = (planes["Z_Axis"], [""])
+        helix.Mode = "pitch-height-angle"
+        helix.Pitch = 16.0
+        helix.Height = 1.12
+        helix.Refine = True
+        self.Doc.recompute()
+        self.assertTrue(helix.isValid(), helix.getStatusString())
+        shape = helix.Shape
+        self.assertTrue(shape.isValid())
+        above = [f for f in shape.Faces if self.onRadius(f, 30) and f.BoundBox.ZMin > 7.5]
+        self.assertEqual(len(above), 1)
+        self.assertEqual(above[0].Surface.__class__.__name__, "BSplineSurface")
+        self.assertAlmostEqual(above[0].Area, 30 * 2 * pi * 1.12 / 16 * 1, delta=1e-3)
+
+    def testHelixSideOnTheWallWithRefineTurnedOff(self):
+        """Refine turned off after the side merged into the wall gives the side as a B-spline
+        beside the whole wall, as a recompute with Refine off does (ops#1303 C1, ruling A; its
+        skeptic: the raw result before the refine held the side as a cylinder face of its own).
+
+        testHelixSideOnTheWallBecomesTheWall's helix (seam 50), then Refine off. Expected: on r 30
+        the wall whole (2 pi 30 x 7) and no other cylinder face; the side's parts are B-splines."""
+        rectangle = [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)]
+        helix = self.makeTubeHelix(rectangle, 16.0, 1.12, 50)
+        self.assertEqual(
+            [f.Surface.__class__.__name__ for f in helix.Shape.Faces if self.onRadius(f, 30)],
+            ["Cylinder"],
+        )
+        helix.Refine = False
+        self.Doc.recompute()
+        self.assertTrue(helix.isValid(), helix.getStatusString())
+        shape = helix.Shape
+        self.assertTrue(shape.isValid())
+        cylinders = [
+            f
+            for f in shape.Faces
+            if self.onRadius(f, 30) and f.Surface.__class__.__name__ == "Cylinder"
+        ]
+        self.assertEqual(len(cylinders), 1)
+        self.assertAlmostEqual(cylinders[0].Area, 2 * pi * 30 * 7, delta=1e-3)
+
     def testHelixSideOffTheAxisDirectionStaysBSpline(self):
         """Only a profile edge parallel to the axis sweeps a cylinder (ops#1303 C1, review round 1).
 
