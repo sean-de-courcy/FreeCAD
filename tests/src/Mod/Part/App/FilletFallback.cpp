@@ -3207,15 +3207,16 @@ TEST_F(FilletFallbackTest, wholeOutlineOfAStadium)
     // round and the ridge exactly instead: the straight edges' tools meet the half circles' (a
     // sphere for the fillet, a cone for the chamfer) by tangent continuation, also across the
     // fused stadium's seam vertex. The straight runs' two rounds are one half cylinder, as
-    // Onshape's (ops#900; its sphere patches stay apart, ops#947): 8 faces, 9 with the half
-    // circle in two; the ridge 9 and 10
+    // Onshape's (ops#900; its sphere patches stay apart, ops#947): 8 faces, the ridge 9. The
+    // fused stadium's refine joins its half circle's two pieces (ops#1303 fix B), so it is the
+    // extruded stadium's outline
     double plate = 20 * 4 * 3 + pi * 4 * 3;
     auto rounded = [&](double r) {
         double c = filletCentroid(r);
         return plate - 2 * filletSection(r) * 20 - 2 * pi * (2 - c) * filletSection(r);
     };
     for (const auto& [shape, faces] :
-         std::vector<std::pair<TopoDS_Shape, int>> {{stadium(), 9}, {fusedStadium(), 10}}) {
+         std::vector<std::pair<TopoDS_Shape, int>> {{stadium(), 9}, {fusedStadium(), 9}}) {
         const int rounds = faces - 1;  // the straight runs' rounds merged
         TopoShape base(shape, 1L);
         auto top = edgesWhere(base, atHeight(3));
@@ -3234,11 +3235,12 @@ TEST_F(FilletFallbackTest, wholeOutlineOfAStadium)
     TopoShape base(fusedStadium(), 1L);
     auto top = edgesWhere(base, atHeight(3));
     TopoShape round = dressUp(base, top, fillet(2 - 1e-8));
+    // (one face fewer each since the half circle is one edge, ops#1303 fix B)
     EXPECT_TRUE(exact(round, rounded(2 - 1e-8)));
-    EXPECT_EQ(round.countSubElements("Face"), 9);
+    EXPECT_EQ(round.countSubElements("Face"), 8);
     round = dressUp(base, top, fillet(2 - 1e-7));
     EXPECT_TRUE(exact(round, rounded(2 - 1e-7)));
-    EXPECT_EQ(round.countSubElements("Face"), 11);
+    EXPECT_EQ(round.countSubElements("Face"), 10);
     EXPECT_TRUE(FF::thinFace(round.getShape(), base.getShape()).IsNull());
 }
 
