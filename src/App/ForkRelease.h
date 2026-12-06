@@ -60,6 +60,25 @@ AppExport std::string newerFormatMessage(const Document* doc);
 /// True once for each newer document: whether the GUI is yet to show its warning.
 AppExport bool takeNewerFormatNotice(const Document* doc);
 
+/** The upgrade check's flags on an open document (ops#323 PR E2, notes/upgrade-check-e2.md in the
+ * ops repo), set by `CompatCheck.py`, never saved. `LegacyCopy`: the document shows a file as an
+ * older release saved it (a legacy copy, or "Reopen as saved"); Document::save() refuses to write
+ * it in place. `NoLegacyCopy`: the file computes differently in this build and no copy of it as
+ * it was could be made; the GUI asks before a save in place. Each holds its message and the file
+ * it was set for, and holds only while the document has that file; a save to it clears both.
+ * An empty \a message clears the flag.
+ */
+/// With \a bound, the flag belongs to the place (a file in a legacy folder is a legacy copy
+/// whatever version is there): it outlives a restore that reads another version of that path.
+AppExport void setCompatFlag(const Document* doc,
+                             const std::string& name,
+                             const std::string& message,
+                             bool bound = false);
+/// The message of \a doc's flag \a name, or "" when it isn't set (or the document has another file).
+AppExport std::string compatFlag(const Document* doc, const std::string& name);
+/// Clears every flag of \a doc.
+AppExport void forgetCompatFlags(const Document* doc);
+
 /// Whether an element map version (`_Ver` of a saved shape) holds a fork token above this
 /// build's: `.F<n>` above forkNamingRevision(), or `.N<n>` above the names form this build writes.
 /// Such a shape takes no naming migration: its names are resolved as they are.

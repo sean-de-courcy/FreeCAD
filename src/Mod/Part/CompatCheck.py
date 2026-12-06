@@ -298,16 +298,32 @@ def snapshot(doc):
     the naming migration at the open leaves as saved too) or neither (SKIP). A checked document's
     record is taken now, from the file as read."""
     try:
+        # A report is of one open: a document of the same name opened before (and closed) has
+        # nothing to say about this one
+        reports.pop(doc.Name, None)
         path = doc.FileName
         if not path:
             return SKIP
-        if isLegacyCopy(path):
-            reports[doc.Name] = {"lines": [], "verdict": "legacy"}
-            _say(
-                f"'{doc.Label}' is a legacy copy: shown as saved, not checked; it recomputes in "
-                f"this build's code (edit it in the build of the release that saved it)",
-                doc.Name,
+        asSaved = _takeAsSaved(path)
+        if asSaved or isLegacyCopy(path):
+            release = App.getForkRelease(doc)
+            what = "shown as saved (reopened without the check)" if asSaved else "a legacy copy"
+            message = (
+                f"{what}: it shows the file as {releaseName(release)} saved it, and recomputes "
+                f"in this build's code. To edit it with the old results, open it in "
+                f"{releaseName(release)}'s build; Save As to another folder makes it a file of "
+                f"its own, checked at its next open"
             )
+            reports[doc.Name] = {
+                "lines": [],
+                "verdict": "legacy",
+                "asSaved": asSaved,
+                "path": _canonical(path),
+            }
+            _say(f"'{doc.Label}' is {message}", doc.Name)
+            # A legacy folder's file is one whatever version is there; "reopened as saved"
+            # describes the version read
+            _flag(doc, "LegacyCopy", message, bound=not asSaved)
             return LEGACY
         if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
             return SKIP
@@ -317,7 +333,7 @@ def snapshot(doc):
         key = fileKey(path)
         state = {"path": path, "release": release, "key": key, "label": doc.Label}
         _state[doc.Name] = state
-        reports[doc.Name] = {"lines": [], "verdict": "not checked"}
+        reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
         cached = _cacheEntry(key)
         if cached is not None:
             state["cached"] = cached.get("verdict")
@@ -553,12 +569,33 @@ def _finishOne(doc, state):
             f"{len(found)} objects (warned before; the file as it was: {state.get('copy') or 'none'})",
             doc.Name,
         )
+        copy = state.get("copy")
+        if not (copy and os.path.isfile(copy)):
+            # The copy was never made, or it is gone (a deleted folder): the file on disk is still
+            # as it was (the cache key matched), so it is copied now
+            copy, where = _legacyCopy(doc, state)
+            _report(doc.Name, copy=copy)
+            if copy:
+                _warn(f"  the file as it was is kept as {copy}", doc.Name)
+                _storeCache(state["key"], "differ", copy)
+            else:
+                _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
+                _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
+        else:
+            _report(doc.Name, copy=copy)
         return
     copy, where = _legacyCopy(doc, state)
     labels = []
     types = set()
     objects = {}
-    _report(doc.Name, verdict="differ", objects=objects, notCompared=notCompared, copy=copy)
+    _report(
+        doc.Name,
+        verdict="differ",
+        objects=objects,
+        notCompared=notCompared,
+        copy=copy,
+        edits=documentState(doc),
+    )
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects",
         doc.Name,
@@ -583,6 +620,7 @@ def _finishOne(doc, state):
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
     else:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
+        _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
     try:
         meta = dict(doc.Meta)
         meta[f"ForkCH.Upgrade.{old}"] = (
@@ -592,6 +630,60 @@ def _finishOne(doc, state):
     except Exception as e:
         _warn(f"  the record in the document could not be written ({e})")
     _storeCache(state["key"], "differ", copy)
+
+
+def documentState(doc):
+    """What the GUI compares to tell a later change (the user's) from the document as the check
+    leaves it: the objects edited since the open (CompatCheck's own stand-in, the recompute's
+    tail), the object names (a deletion, an object added with its defaults) and the undo count (a
+    GUI command's transaction)."""
+    state = {"names": sorted(o.Name for o in doc.Objects)}
+    try:
+        state["edits"] = sorted(App.getEditsSinceOpen(doc))
+    except Exception:
+        state["edits"] = []
+    state["undo"] = getattr(doc, "UndoCount", 0)
+    return state
+
+
+def _flag(doc, name, message, bound=False):
+    """Sets the document flag `name` (App.setCompatFlag, ops#323 PR E2): `LegacyCopy` refuses a
+    save in place, `NoLegacyCopy` makes the GUI ask first."""
+    try:
+        App.setCompatFlag(doc, name, message, bound)
+    except Exception as e:  # a build without the flags
+        App.Console.PrintLog(f"{_PREFIX}no {name} flag ({e})\n")
+
+
+# Files to open once without the check, shown as saved ("Reopen as saved"): canonical paths
+_asSaved = set()
+
+
+def _takeAsSaved(path):
+    """Whether `path` was asked to be reopened as saved; the request is used up."""
+    key = _canonical(path)
+    if key in _asSaved:
+        _asSaved.discard(key)
+        return True
+    return False
+
+
+def reopenAsSaved(name):
+    """Closes the document `name` without saving (its file is unchanged) and opens its file again
+    as saved: no check and no naming migration, flagged `LegacyCopy` (notes/upgrade-check-e2.md 4).
+    Returns the new document, or None when it has no file."""
+    doc = App.getDocument(name)
+    path = doc.FileName
+    if not path:
+        return None
+    key = _canonical(path)
+    _asSaved.add(key)
+    try:
+        App.closeDocument(name)
+        reports.pop(name, None)
+        return App.openDocument(path)
+    finally:
+        _asSaved.discard(key)  # used by the open, or dropped if it failed
 
 
 def _resetModified(doc):
