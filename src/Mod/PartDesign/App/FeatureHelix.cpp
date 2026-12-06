@@ -27,6 +27,15 @@
 #include <limits>
 #include <map>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepLib.hxx>
+#include <ElCLib.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <ShapeExtend_Status.hxx>
+#include <ShapeFix_Edge.hxx>
+#include <ShapeFix_Wire.hxx>
+#include <gp_Lin.hxx>
+#include <numbers>
 #include <Mod/Part/App/FCBRepAlgoAPI_Common.h>
 #include <Mod/Part/App/FCBRepAlgoAPI_Cut.h>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
@@ -211,6 +220,144 @@ struct MapperImprint: Part::MapperMaker
 
     TopTools_DataMapOfShapeListOfShape extra;
 };
+
+/** The side faces of \a sweep that lie on a cylinder about \a axis, put on that cylinder
+ * (FreeCAD-CH, ops#1303 site C1). On a circular helix (no angle, no growth) the Frenet sweep is
+ * a screw motion about the axis, so a profile edge that is a line parallel to the axis, at
+ * distance r from it, sweeps a piece of the cylinder of radius r. The pipe builds it as a
+ * B-spline, which the refine can't merge with the wall it continues; Onshape's is that wall.
+ * Only for a sweep of one turn or less: the face then spans at most one period. \a sweep must be
+ * the caller's own copy: its faces and edges are changed in place, so their names stay. Returns
+ * false, with \a sweep to be dropped, when a face is off its cylinder by more than \a gate, its
+ * pcurves can't be made, or the solid is no longer valid with its volume.
+ */
+bool sidesOnCylinders(
+    TopoDS_Shape& sweep,
+    const TopoDS_Shape& profile,
+    const gp_Ax1& axis,
+    double gate,
+    int& converted
+)
+{
+    converted = 0;
+    const gp_Lin line(axis);
+    std::vector<double> radii;
+    for (TopExp_Explorer xe(profile, TopAbs_EDGE); xe.More(); xe.Next()) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(xe.Current()));
+        if (curve.GetType() != GeomAbs_Line
+            || !curve.Line().Direction().IsParallel(axis.Direction(), Precision::Angular())) {
+            continue;
+        }
+        const double r = line.Distance(curve.Line().Location());
+        if (r > Precision::Confusion()) {
+            radii.push_back(r);
+        }
+    }
+    if (radii.empty()) {
+        return true;
+    }
+    auto volume = [](const TopoDS_Shape& s) {
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(s, props);
+        return std::fabs(props.Mass());
+    };
+    const double before = volume(sweep);
+    BRep_Builder builder;
+    for (TopExp_Explorer xf(sweep, TopAbs_FACE); xf.More(); xf.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+        BRepAdaptor_Surface adaptor(face, false);
+        if (adaptor.GetType() == GeomAbs_Plane) {
+            continue;
+        }
+        // The radius every vertex and a grid of points on the face lie at, if any
+        double u0 = 0;
+        double u1 = 0;
+        double v0 = 0;
+        double v1 = 0;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        std::vector<gp_Pnt> points;
+        for (TopExp_Explorer xv(face, TopAbs_VERTEX); xv.More(); xv.Next()) {
+            points.push_back(BRep_Tool::Pnt(TopoDS::Vertex(xv.Current())));
+        }
+        for (int i = 0; i <= 8; ++i) {
+            for (int j = 0; j <= 8; ++j) {
+                points.push_back(adaptor.Value(u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * j / 8));
+            }
+        }
+        double radius = -1;
+        double deviation = 0;
+        for (double r : radii) {
+            double worst = 0;
+            for (const gp_Pnt& p : points) {
+                worst = std::max(worst, std::fabs(line.Distance(p) - r));
+            }
+            if (worst <= gate) {
+                radius = r;
+                deviation = worst;
+                break;
+            }
+        }
+        if (radius < 0) {
+            continue;
+        }
+        // The cylinder, its normal the same way as the B-spline's, its seam at the first vertex
+        const double um = (u0 + u1) / 2;
+        const double vm = (v0 + v1) / 2;
+        gp_Pnt middle;
+        gp_Vec du;
+        gp_Vec dv;
+        adaptor.D1(um, vm, middle, du, dv);
+        const gp_Vec normal = du.Crossed(dv);
+        const gp_Pnt foot = ElCLib::Value(ElCLib::Parameter(line, middle), line);
+        const gp_Vec outward(foot, middle);
+        const gp_Pnt first = points.front();
+        gp_Vec toFirst(ElCLib::Value(ElCLib::Parameter(line, first), line), first);
+        if (normal.Magnitude() < Precision::Confusion()
+            || outward.Magnitude() < Precision::Confusion()
+            || toFirst.Magnitude() < Precision::Confusion()) {
+            return false;
+        }
+        gp_Ax3 frame(axis.Location(), axis.Direction(), gp_Dir(toFirst));
+        if (normal.Dot(outward) < 0) {
+            frame.YReverse();  // an indirect frame: the cylinder's normal points to the axis
+        }
+        TopLoc_Location location;
+        BRep_Tool::Surface(face, location);
+        Handle(Geom_Surface) cylinder = new Geom_CylindricalSurface(frame, radius);
+        if (!location.IsIdentity()) {
+            cylinder = Handle(Geom_Surface)::DownCast(
+                cylinder->Transformed(location.Transformation().Inverted())
+            );
+        }
+        const double tolerance = std::max(BRep_Tool::Tolerance(face), deviation);
+        builder.UpdateFace(face, cylinder, location, tolerance);
+        for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More(); xe.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(xe.Current());
+            ShapeFix_Edge fixEdge;
+            if (!fixEdge.FixAddPCurve(edge, face, false, tolerance)
+                && fixEdge.Status(ShapeExtend_FAIL)) {
+                return false;
+            }
+        }
+        for (TopExp_Explorer xw(face, TopAbs_WIRE); xw.More(); xw.Next()) {
+            ShapeFix_Wire fixWire(TopoDS::Wire(xw.Current()), face, tolerance);
+            fixWire.FixShifted();
+        }
+        BRepLib::SameParameter(face, tolerance, true);
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        if (u1 - u0 > 2 * std::numbers::pi + Precision::PConfusion()) {
+            return false;  // over one period
+        }
+        ++converted;
+    }
+    if (converted == 0) {
+        return true;
+    }
+    BRepLib::UpdateTolerances(sweep, false);
+    const double after = volume(sweep);
+    return BRepCheck_Analyzer(sweep).IsValid()
+        && std::fabs(after - before) <= 1e-6 * before + Precision::Confusion();
+}
 
 /** The sweep on a one-edge path with its side faces cut at each whole turn (ops#895), named as a
  * split of \a sweep. A sweep face spans the turns along V, the path's parameter (GeomFill: U
@@ -765,6 +912,35 @@ App::DocumentObjectExecReturn* Helix::execute()
                         {profile},
                         Part::OpCodes::Pipe
                     );
+                }
+
+                // A side on a cylinder about the axis is that cylinder (ops#1303 C1): on a copy,
+                // whose faces keep their names, and only in the one-face build, so a failure
+                // leaves the fallback's sweep as it was
+                if (imprint && std::fabs(Angle.getValue()) < Precision::Confusion()
+                    && std::fabs(Growth.getValue()) < Precision::Confusion()
+                    && Turns.getValue() <= 1.0) {
+                    const Base::Vector3d b = Base.getValue();
+                    const Base::Vector3d d = Axis.getValue();
+                    // in the frame the path is built in (generateHelixPath())
+                    gp_Ax1 axis(gp_Pnt(b.x, b.y, b.z), gp_Dir(d.x, d.y, d.z));
+                    axis.Transform(this->getLocation().Inverted().Transformation());
+                    TopoShape copy = named.makeElementCopy();
+                    TopoDS_Shape sweep = copy.getShape();
+                    int converted = 0;
+                    // the gate: the pipe's approximation of a turn on r 30 is off by 3e-5
+                    bool done = false;
+                    try {
+                        done = sidesOnCylinders(sweep, face, axis, 1e-4, converted)
+                            && converted > 0;
+                    }
+                    catch (const Standard_Failure&) {
+                        done = false;  // the B-spline sides, as before
+                    }
+                    if (done) {
+                        named = copy;
+                        result = copy.getShape();
+                    }
                 }
 
                 BRepClass3d_SolidClassifier SC(result);
