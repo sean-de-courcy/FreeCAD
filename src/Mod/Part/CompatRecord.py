@@ -1562,7 +1562,8 @@ def _namesDelta(c, name, lines, expected=None, actual=None, eobjs=None):
     if entry is None:
         return lines
     c.used.add(where)
-    if not isinstance(entry, dict) or set(entry) - {"lines", "merges", "carried"} or not any(
+    # "passes" is the pass scope `deltasFor` already applied (make_delta writes it on names entries)
+    if not isinstance(entry, dict) or set(entry) - {"lines", "merges", "carried", "passes"} or not any(
         entry.get(k) for k in ("lines", "merges", "carried")
     ):
         c.lines.append(f"{where} (a delta can't hold this change): {_short(entry)}")
@@ -1711,13 +1712,14 @@ def _atDepth(text, depth):
 
 
 def mergeNames(merges):
-    """(pieces, merged): the name texts of merge groups' old lines and of their new lines."""
+    """(pieces, merged): the name texts of merge groups' old faces' lines (the pieces; the
+    vanished edges' and vertexes' names aren't pieces) and of their new lines."""
     pieces, merged = set(), set()
     for group in merges or []:
         for side, out in (("old", pieces), ("new", merged)):
             for line in group[side]:
                 parsed = _parsedLine(line)
-                if parsed:
+                if parsed and parsed[0] == "Face":
                     out.add(parsed[3])
     return pieces, merged
 
@@ -1782,7 +1784,28 @@ def carriedProblem(group, names):
     for text, line in newTexts.items():
         if text not in allMade:
             return f"a new line that isn't an old one with a merge name replaced: {_short(line)}"
+    # a line that appears or goes is refused: each old line makes exactly one new line, one to one
+    if len(old) != len(new) or not _perfectMatching(
+        {i: {t for t in made[line] if t in newTexts} for i, line in enumerate(old)}
+    ):
+        return "the old and new lines don't pair one to one"
     return None
+
+
+def _perfectMatching(options):
+    """Whether every key of {key: set of targets} gets its own target (Kuhn's augmenting paths)."""
+    owner = {}
+
+    def place(key, seen):
+        for target in options[key]:
+            if target not in seen:
+                seen.add(target)
+                if target not in owner or place(owner[target], seen):
+                    owner[target] = key
+                    return True
+        return False
+
+    return all(place(key, set()) for key in options)
 
 
 # The props whose links are an object's shape inputs (a Body's back links, Group and Origin aren't)
@@ -1816,12 +1839,18 @@ def upstreamObjects(objects, name):
 
 
 def upstreamMerges(objects, name, deltas):
-    """The merge groups of the names entries of the objects upstream of `name` in `deltas`."""
+    """The merge groups of the names entries of the objects upstream of `name` in `deltas`, or
+    None when one of them doesn't hold as a merge group (`mergeProblem`: a hand-edited group is
+    refused, never read)."""
     out = []
     for other in sorted(upstreamObjects(objects, name) or ()):
         entry = deltas.get(f"{other}.names")
-        if isinstance(entry, dict):
-            out += [g for g in entry.get("merges") or [] if isinstance(g, dict)]
+        if not isinstance(entry, dict):
+            continue
+        merges = entry.get("merges") or []
+        if not isinstance(merges, list) or any(mergeProblem(g) for g in merges):
+            return None
+        out += merges
     return out
 
 
@@ -1863,6 +1892,12 @@ def objectMergeProblem(name, merges, carried, expected, actual, deltas):
                 return f"a delta entry on {where} that isn't a float"
             if abs(n - o) > MERGE_SAME_SOLID_REL * abs(o):
                 return f"a delta entry on {where} beyond {MERGE_SAME_SOLID_REL} beside a merge or carried rename"
+            # the entry's own tolerance can't widen it either (it applies to the build's value)
+            rel, floor = entry.get("rel", DELTA_TOLERANCE[0]), entry.get("abs", DELTA_TOLERANCE[1])
+            if not isinstance(rel, (int, float)) or not isinstance(floor, (int, float)) or (
+                rel > MERGE_SAME_SOLID_REL or floor > DELTA_TOLERANCE[1]
+            ):
+                return f"a delta entry on {where} whose tolerance is wider than {MERGE_SAME_SOLID_REL} beside a merge or carried rename"
     return None
 
 
@@ -1889,7 +1924,10 @@ def namesGroupsProblem(name, entry, expected, actual, deltas, eobjs):
         problem = mergeProblem(group)
         if problem:
             return f"merge: {problem}"
-    names = mergeNames(upstreamMerges(eobjs or {}, name, deltas))
+    upstream = upstreamMerges(eobjs or {}, name, deltas) if carried else []
+    if upstream is None:
+        return "carried: an upstream merge group that doesn't hold"
+    names = mergeNames(upstream)
     for group in carried:
         problem = carriedProblem(group, names)
         if problem:
@@ -2006,7 +2044,7 @@ def namesEntries(expected, actual, entries):
     for name, (elines, alines, gone, new) in lines.items():
         own = merges.get(name, [])
         g, n = _without(gone, own), _without(new, own)
-        names = mergeNames(upstreamMerges(eobjs, name, held))
+        names = mergeNames(upstreamMerges(eobjs, name, held) or [])
         carried = carriedGroups(elines, alines, g, n, names) if names else []
         if carried and not checked(name, own, carried):
             carried = []

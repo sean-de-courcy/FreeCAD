@@ -613,8 +613,105 @@ class TestCompatMergeNames(unittest.TestCase):
         self.assertIn("Placement", problem)
 
     def testASmallFaceIsRefused(self):
-        faces = {"a": ((0.0, 0.0, 0.0), 0.0004), "b": ((1.0, 0.0, 0.0), 0.4)}
-        self.assertIn("too small", CompatRecord._regionProblem(faces, (1.0, 0.0, 0.0), 0.4004))
+        # each check alone: a piece under 1e-3 of a large face, and a new face too small for the print
+        piece = {"a": ((0.0, 0.0, 0.0), 0.0004), "b": ((1.0, 0.0, 0.0), 10.0)}
+        self.assertIn("too small", CompatRecord._regionProblem(piece, (1.0, 0.0, 0.0), 10.0004))
+        tiny = {"a": ((0.0, 0.0, 0.0), 0.002), "b": ((1.0, 0.0, 0.0), 0.002)}
+        self.assertIn("too small", CompatRecord._regionProblem(tiny, (0.5, 0.0, 0.0), 0.004))
+        fine = {"a": ((0.0, 0.0, 0.0), 1.0), "b": ((1.0, 0.0, 0.0), 1.0)}
+        self.assertIsNone(CompatRecord._regionProblem(fine, (0.5, 0.0, 0.0), 2.0))
+
+    def testAMergeThatChangesTheRingCountIsRefused(self):
+        # two half-annuli (r 5 to 10, z = 0) join into one annulus: two seams vanish, no vertex, so
+        # E - V = 2 where joining two faces needs 1 (the annulus's ring isn't a merged region)
+        r1, r2 = 5.0, 10.0
+        area = math.pi * (r2 * r2 - r1 * r1) / 2
+        y = 4 * (r2 ** 3 - r1 ** 3) / (3 * math.pi * (r2 * r2 - r1 * r1))
+        f = self.f
+        old = [f"Face c=(0.0000,{f(y)},0.0000) m={f(area)} : _;_;{{Ring}};CUT;0;F;0of2;MOD;_",
+               f"Face c=(0.0000,{f(-y)},0.0000) m={f(area)} : _;_;{{Ring}};CUT;0;F;1of2;MOD;_",
+               "Edge c=(7.5000,0.0000,0.0000) m=5.0000 : _;_;{Ring};CUT;0;E;0;GEN;_",
+               "Edge c=(-7.5000,0.0000,0.0000) m=5.0000 : _;_;{Ring};CUT;0;E;1;GEN;_"]
+        merged = f"Face c=(0.0000,0.0000,0.0000) m={f(2 * area)} : "
+        new = [merged + "_;_;{Ring};CUT;0;F;0of2;MOD;_", merged + "_;_;{Ring};CUT;0;F;1of2;MOD;_"]
+        self.assertIn("2 edges and 0 vertexes", CompatRecord.mergeProblem({"old": sorted(old), "new": sorted(new)}))
+        # the control: the region itself fits (area and centre), so the refusal is the balance's
+        self.assertIsNone(CompatRecord._regionProblem(
+            {k: (_p[1], _p[2]) for k, _p in ((s, CompatRecord._parsedLine(s)) for s in old[:2])},
+            (0.0, 0.0, 0.0), 2 * area))
+
+    def testALineInTwoMergeGroupsIsRefused(self):
+        old, new = self.records()
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}
+        problem = CompatRecord.namesGroupsProblem(
+            "Wall", {"merges": [group, json.loads(json.dumps(group))]},
+            old["objects"]["Wall"], new["objects"]["Wall"], {}, old["objects"])
+        self.assertEqual(problem, "a line in two groups, or in a group and a pair")
+
+    def testAMakeDeltaEntryWithPassesHoldsAtTheGate(self):
+        # make_delta's entryOf writes "passes" on names entries; deltasFor applies it, the gate reads the rest
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        scoped = {w: dict(e, passes=["recompute", "roundtrip"]) for w, e in entries.items()}
+        self.assertEqual(self.lines(old, new, CompatRecord.deltasFor(scoped, "recompute")), [])
+        # a pairs entry too: the Hole's face moved (same name, new centre), its Wall unchanged
+        plain = json.loads(json.dumps(old))
+        moved = self.HOLE_FACE.replace("25.0000", "26.0000")
+        plain["objects"]["Hole"]["names"] = sorted([self.RIM + self.HOLE_OLD, moved])
+        pairs = {"Hole.names": {"lines": [[self.HOLE_FACE, moved]], "passes": ["recompute", "roundtrip"]}}
+        self.assertEqual(self.lines(old, plain, CompatRecord.deltasFor(pairs, "recompute")), [])
+        self.assertTrue(self.lines(old, plain, CompatRecord.deltasFor(pairs, "open")))
+
+    def testAHandEditedUpstreamMergeIsRefusedNotRaised(self):
+        old, new = self.records()
+        entries, _ = self.entries(old, new)
+        for bad in ([{"new": ["x"]}], 5, [{"old": sorted(self.wallLines(False))[:1], "new": sorted(self.wallLines(True))}]):
+            edited = json.loads(json.dumps(entries))
+            edited["Wall.names"]["merges"] = bad
+            lines = self.lines(old, new, edited)
+            self.assertTrue(any("Hole.names (a delta can't hold this change): carried: an upstream merge group"
+                                " that doesn't hold" in l for l in lines), lines)
+            self.assertTrue(any(l.startswith("Wall.names (a delta can't hold this change)") for l in lines), lines)
+
+    def testTheSolidsEntryCantWidenItsTolerance(self):
+        old, new = self.records()
+        groups = [{"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}]
+        ow, nw = old["objects"]["Wall"], new["objects"]["Wall"]
+        tight = {"Wall.shape.volume": {"old": 5000.0, "new": 5000.0, "rel": 1e-9}}
+        self.assertIsNone(CompatRecord.objectMergeProblem("Wall", groups, [], ow, nw, tight))
+        for wide in ({"rel": 0.1}, {"abs": 1.0}, {"rel": "x"}):
+            entry = {"Wall.shape.volume": dict({"old": 5000.0, "new": 5000.0}, **wide)}
+            self.assertIn("tolerance is wider", CompatRecord.objectMergeProblem("Wall", groups, [], ow, nw, entry))
+        # at the gate: a build volume the wide entry would take is refused with the merge
+        entries, _ = self.entries(old, new)
+        entries["Wall.shape.volume"] = {"old": 5000.0, "new": 5000.0, "rel": 0.1}
+        moved = json.loads(json.dumps(new))
+        moved["objects"]["Wall"]["shape"]["volume"] = 5400.0
+        lines = self.lines(old, moved, entries)
+        self.assertTrue(any("Wall.names (a delta can't hold this change)" in l and "tolerance" in l for l in lines), lines)
+
+    def testAVanishedEdgesNameIsNoPiece(self):
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}
+        pieces, merged = CompatRecord.mergeNames([group])
+        self.assertEqual(pieces, {self.PIECE_A, self.PIECE_B})
+        # a downstream name that held the seam edge's name, now the merged face's: no piece, refused
+        seam = CompatRecord._atDepth(self.SPLIT_EDGE, 1) + ";_;{Hole};CUT;0;E;0;MOD;_"
+        carried = {"old": [self.RIM + seam], "new": [self.RIM + self.HOLE_NEW]}
+        self.assertIn("no merge name replacement", CompatRecord.carriedProblem(carried, (pieces, merged)))
+
+    def testACarriedLineThatGoesOrAppearsIsRefused(self):
+        group = {"old": sorted(self.wallLines(False)), "new": sorted(self.wallLines(True))}
+        names = CompatRecord.mergeNames([group])
+        onB = self.HOLE_OLD.replace("0of2", "1of2")  # piece B's name one level down
+        # two old lines, one through each piece, both become the merged face's: a line goes
+        goes = {"old": sorted([self.RIM + self.HOLE_OLD, self.RIM + onB]), "new": [self.RIM + self.HOLE_NEW]}
+        self.assertIn("one to one", CompatRecord.carriedProblem(goes, names))
+        # one old line becomes two, through two of the merged face's names: a line appears
+        appears = {"old": [self.RIM + self.HOLE_OLD], "new": sorted([self.RIM + self.HOLE_NEW, self.RIM + onB])}
+        self.assertIn("one to one", CompatRecord.carriedProblem(appears, names))
+        # the control: one to one passes
+        self.assertIsNone(CompatRecord.carriedProblem(
+            {"old": [self.RIM + self.HOLE_OLD], "new": [self.RIM + self.HOLE_NEW]}, names))
 
     def testTwoSubsetsThatBothFitAreRefused(self):
         def line(c, n):
@@ -624,6 +721,11 @@ class TestCompatMergeNames(unittest.TestCase):
         new = ["Face c=(0.0000,0.0000,0.0000) m=20.0000 : _;_;{Wall};CUT;0;F;0;MOD;_"]
         gone, made = CompatRecord.unmatchedNameLines(olds, new)
         self.assertEqual(CompatRecord.mergeGroups(olds, new, gone, made), [])
+        # the control: without faces 2 and 3 the one subset that fits is the group
+        two = olds[:2] + ["Edge c=(0.0000,0.0000,0.0000) m=2.0000 : _;_;{Wall};CUT;0;E;0;GEN;_"]
+        both = sorted(f"Face c=(0.0000,0.0000,0.0000) m=20.0000 : _;_;{{Wall}};CUT;0;F;{n};MOD;_" for n in (0, 1))
+        gone, made = CompatRecord.unmatchedNameLines(two, both)
+        self.assertEqual(CompatRecord.mergeGroups(two, both, gone, made), [{"old": sorted(two), "new": both}])
 
     def testAPlainRenameIsRefused(self):
         # unchanged geometry, a new name, no upstream merge: no reason, red
