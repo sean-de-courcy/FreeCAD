@@ -256,6 +256,7 @@ bool sidesOnCylinders(
         return std::fabs(props.Mass());
     };
     const double before = volume(sweep);
+    double shift = 0;  // the bound on the volume's change: each face's deviation times its area
     BRep_Builder builder;
     for (const auto& [index, radius] : sides) {
         if (index < 1 || index > faces.Extent()) {
@@ -288,6 +289,10 @@ bool sidesOnCylinders(
         if (deviation > gate) {
             continue;
         }
+        // Moving the face by up to its deviation changes the volume by up to its area times that
+        GProp_GProps surface;
+        BRepGProp::SurfaceProperties(face, surface);
+        shift += deviation * surface.Mass();
         // The cylinder, its normal the same way as the B-spline's, its seam at the first vertex
         const double um = (u0 + u1) / 2;
         const double vm = (v0 + v1) / 2;
@@ -343,8 +348,11 @@ bool sidesOnCylinders(
     }
     BRepLib::UpdateTolerances(sweep, false);
     const double after = volume(sweep);
+    // Twice the bound, as the grid's deviation may miss the largest; a wrong frame or a lost face
+    // changes the volume by far more (ops#1303 C1: 1e-6 of the volume turned away a side of r 12
+    // 8.5e-5 off its cylinder)
     return BRepCheck_Analyzer(sweep).IsValid()
-        && std::fabs(after - before) <= 1e-6 * before + Precision::Confusion();
+        && std::fabs(after - before) <= 2 * shift + 1e-6 * before + Precision::Confusion();
 }
 
 /** Whether two faces of \a shape that meet at an edge lie on one cylinder about \a axis of a
@@ -352,30 +360,70 @@ bool sidesOnCylinders(
  * the wall it lies on, where the B-spline side left the wall whole (review pr-macsitec-r1, the
  * wall's seam across the side's part beyond it), or a wall the thread cuts per turn.
  */
+/** The radius among \a radii of \a face's cylinder about \a axis, or -1 (ops#1303 C1) */
+double radiusOnAxis(const TopoDS_Shape& face, const gp_Ax1& axis, const std::vector<double>& radii)
+{
+    BRepAdaptor_Surface adaptor(TopoDS::Face(face), false);
+    if (adaptor.GetType() != GeomAbs_Cylinder) {
+        return -1.0;
+    }
+    const gp_Cylinder cylinder = adaptor.Cylinder();
+    if (!cylinder.Axis().Direction().IsParallel(axis.Direction(), Precision::Angular())
+        || gp_Lin(axis).Distance(cylinder.Location()) > Precision::Confusion()) {
+        return -1.0;
+    }
+    for (double r : radii) {
+        if (std::fabs(cylinder.Radius() - r) <= Precision::Confusion()) {
+            return r;
+        }
+    }
+    return -1.0;
+}
+
+/** The number of faces of \a shape on the cylinder of radius \a r about \a axis */
+int facesOnCylinder(const TopoDS_Shape& shape, const gp_Ax1& axis, double r)
+{
+    int count = 0;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        if (radiusOnAxis(faces(i), axis, {r}) >= 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+/** Whether every side put on its cylinder merged into the base's faces on it (ops#1303 C1, ruling
+ * A of c909, review pr-macsitec-r2): \a shape, the refined result, has no more faces on each of
+ * \a radii than \a base has. A side left as a face of its own would reach later features, a
+ * pattern or a fillet as a cylinder where integration's is a B-spline, and their booleans and
+ * refines then split faces integration keeps whole; so such a helix keeps its B-spline sides.
+ */
+bool sidesMergedIntoBase(
+    const TopoDS_Shape& shape,
+    const TopoDS_Shape& base,
+    const gp_Ax1& axis,
+    const std::vector<double>& radii
+)
+{
+    for (double r : radii) {
+        if (facesOnCylinder(shape, axis, r) > facesOnCylinder(base, axis, r)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool facesOnOneCylinderMeet(
     const TopoDS_Shape& shape,
     const gp_Ax1& axis,
     const std::vector<double>& radii
 )
 {
-    const gp_Lin line(axis);
     // the radius a face's cylinder about the axis has, among radii, or -1
     auto radiusOf = [&](const TopoDS_Shape& face) {
-        BRepAdaptor_Surface adaptor(TopoDS::Face(face), false);
-        if (adaptor.GetType() != GeomAbs_Cylinder) {
-            return -1.0;
-        }
-        const gp_Cylinder cylinder = adaptor.Cylinder();
-        if (!cylinder.Axis().Direction().IsParallel(axis.Direction(), Precision::Angular())
-            || line.Distance(cylinder.Location()) > Precision::Confusion()) {
-            return -1.0;
-        }
-        for (double r : radii) {
-            if (std::fabs(cylinder.Radius() - r) <= Precision::Confusion()) {
-                return r;
-            }
-        }
-        return -1.0;
+        return radiusOnAxis(face, axis, radii);
     };
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
     TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
@@ -902,6 +950,19 @@ App::DocumentObjectExecReturn* Helix::execute()
         };
         for (int attempt = canImprint ? 0 : 1; attempt < 2; ++attempt) {
             const bool imprint = attempt == 0;
+            // Sides put on their cylinders in this attempt (ops#1303 C1). Where that one-face
+            // build fails, the one-face build is tried again with the B-spline sides before the
+            // per-turn build (review pr-macsitec-r2, T2).
+            bool converted = false;
+            auto oneFaceFailed = [&]() {
+                if (converted) {
+                    bsplineSides = true;
+                    --attempt;
+                }
+                else {
+                    fellBack = true;
+                }
+            };
             try {
                 TopoDS_Shape result;
 
@@ -952,9 +1013,16 @@ App::DocumentObjectExecReturn* Helix::execute()
                 // whose faces keep their names, and only in the one-face build, so a failure
                 // leaves the fallback's sweep as it was. The sides are the faces generated from
                 // the profile's lines parallel to the axis.
+                // Only with a base, and only a side whose cylinder the base has a face on: the
+                // side is kept a cylinder only where it merges into that face (ruling A, c909,
+                // review pr-macsitec-r2; sidesMergedIntoBase()). The AddSubShape keeps the
+                // B-spline sides (bsplineNamed), so a pattern fuses what integration's does.
                 std::vector<double> onCylinders;
                 gp_Ax1 helixAxis;
-                if (imprint && !bsplineSides && std::fabs(Angle.getValue()) < Precision::Confusion()
+                TopoShape bsplineNamed;
+                TopoDS_Shape bsplineResult;
+                if (imprint && !bsplineSides && !base.isNull()
+                    && std::fabs(Angle.getValue()) < Precision::Confusion()
                     && std::fabs(Growth.getValue()) < Precision::Confusion()
                     && Turns.getValue() <= 1.0) {
                     try {
@@ -978,7 +1046,8 @@ App::DocumentObjectExecReturn* Helix::execute()
                                 continue;
                             }
                             const double r = line.Distance(curve.Line().Location());
-                            if (r <= Precision::Confusion()) {
+                            if (r <= Precision::Confusion()
+                                || facesOnCylinder(base.getShape(), helixAxis, r) == 0) {
                                 continue;
                             }
                             for (const TopoDS_Shape& made : mkPS.Generated(edge)) {
@@ -994,8 +1063,11 @@ App::DocumentObjectExecReturn* Helix::execute()
                             // the gate: the pipe's approximation of a turn on r 30 is off by 3e-5
                             if (sidesOnCylinders(sweep, sides, helixAxis, 1e-4, onCylinders)
                                 && !onCylinders.empty()) {
+                                bsplineNamed = named;
+                                bsplineResult = result;
                                 named = copy;
                                 result = copy.getShape();
+                                converted = true;
                             }
                             else {
                                 onCylinders.clear();
@@ -1010,31 +1082,42 @@ App::DocumentObjectExecReturn* Helix::execute()
                     }
                 }
 
-                BRepClass3d_SolidClassifier SC(result);
-                SC.PerformInfinitePoint(Precision::Confusion());
-                if (SC.State() == TopAbs_IN) {
-                    result.Reverse();
-                    if (nameResult) {
-                        named.setShape(result, false);  // the same sub-shapes: the names stay
+                auto finish = [&](TopoShape& sweepNamed, TopoDS_Shape& sweepShape) {
+                    BRepClass3d_SolidClassifier SC(sweepShape);
+                    SC.PerformInfinitePoint(Precision::Confusion());
+                    if (SC.State() == TopAbs_IN) {
+                        sweepShape.Reverse();
+                        if (nameResult) {
+                            // the same sub-shapes: the names stay
+                            sweepNamed.setShape(sweepShape, false);
+                        }
                     }
-                }
 
-                fix.LimitTolerance(
-                    result,
-                    Precision::Confusion() * size * Tolerance.getValue()
-                );  // significant precision reduction due to helical approximation - needed to
-                    // allow fusion to succeed
+                    fix.LimitTolerance(
+                        sweepShape,
+                        Precision::Confusion() * size * Tolerance.getValue()
+                    );  // significant precision reduction due to helical approximation - needed
+                        // to allow fusion to succeed
 
-                // try to auto-fix possible invalid result
-                ShapeFix_Solid fixer;
-                fixer.Init(TopoDS::Solid(result));
-                if (fixer.Perform()) {
-                    result = fixer.Solid();
-                    if (nameResult) {
-                        TopoShape fixed = makeTopoShape(false);
-                        fixed.makeShapeWithElementMap(result, Part::MapperHistory(fixer), {named});
-                        named = fixed;
+                    // try to auto-fix possible invalid result
+                    ShapeFix_Solid fixer;
+                    fixer.Init(TopoDS::Solid(sweepShape));
+                    if (fixer.Perform()) {
+                        sweepShape = fixer.Solid();
+                        if (nameResult) {
+                            TopoShape fixed = makeTopoShape(false);
+                            fixed.makeShapeWithElementMap(
+                                sweepShape,
+                                Part::MapperHistory(fixer),
+                                {sweepNamed}
+                            );
+                            sweepNamed = fixed;
+                        }
                     }
+                };
+                finish(named, result);
+                if (converted) {
+                    finish(bsplineNamed, bsplineResult);
                 }
 
                 // The boolean's tool: the sweep cut at each turn. It is also the AddSubShape,
@@ -1046,12 +1129,23 @@ App::DocumentObjectExecReturn* Helix::execute()
                         tool = imprinted;
                     }
                     else if (!base.isNull()) {
-                        fellBack = true;
+                        oneFaceFailed();
                         continue;
                     }
                     // alone, the sweep is whole anyway: only the AddSubShape stays uncut
                 }
-                AddSubShape.setValue(tool);
+                if (converted) {
+                    // the B-spline sides for a pattern and later features (ruling A)
+                    TopoShape imprinted = imprintTurns(bsplineNamed, Turns.getValue());
+                    AddSubShape.setValue(
+                        !imprinted.isNull() ? imprinted
+                            : nameResult    ? bsplineNamed
+                                            : TopoShape(bsplineResult)
+                    );
+                }
+                else {
+                    AddSubShape.setValue(tool);
+                }
 
                 if (base.isNull()) {
 
@@ -1099,7 +1193,7 @@ App::DocumentObjectExecReturn* Helix::execute()
                     && (boolOp.isNull() || !boolOp.hasSubShape(TopAbs_SOLID))) {
                     if (imprint) {
                         // the long faces' boolean may have lost what the per-turn one finds
-                        fellBack = true;
+                        oneFaceFailed();
                         continue;
                     }
                     if (auto doc = getDocument(); doc && !SiblingOf.getValue()) {
@@ -1117,7 +1211,7 @@ App::DocumentObjectExecReturn* Helix::execute()
 
                 if (!isSingleSolidRuleSatisfied(boolOp.getShape())) {
                     if (imprint) {
-                        fellBack = true;
+                        oneFaceFailed();
                         continue;
                     }
                     return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
@@ -1130,7 +1224,7 @@ App::DocumentObjectExecReturn* Helix::execute()
                 // lets check if the result is a solid
                 if (solid.isNull()) {
                     if (imprint) {
-                        fellBack = true;
+                        oneFaceFailed();
                         continue;
                     }
                     return new App::DocumentObjectExecReturn(
@@ -1154,7 +1248,7 @@ App::DocumentObjectExecReturn* Helix::execute()
                             solid.getShape()
                         )
                         || !BRepCheck_Analyzer(solid.getShape()).IsValid()) {
-                        fellBack = true;
+                        oneFaceFailed();
                         continue;
                     }
                     // the turns' pieces whole again, before the refine and its rawShape
@@ -1174,10 +1268,17 @@ App::DocumentObjectExecReturn* Helix::execute()
                 // store shape before refinement
                 this->rawShape = solid;
                 solid = refineShapeIfActive(solid);
-                // A side put on its cylinder that left two faces on it meeting: the pipe's
-                // B-spline sides instead, which left the wall as it was (ops#1303 C1)
-                if (!onCylinders.empty()
-                    && facesOnOneCylinderMeet(solid.getShape(), helixAxis, onCylinders)) {
+                // A side put on its cylinder that left two faces on it meeting, or that stays a
+                // face of its own: the pipe's B-spline sides instead, which left the wall as it
+                // was (ops#1303 C1; ruling A)
+                if (converted
+                    && (facesOnOneCylinderMeet(solid.getShape(), helixAxis, onCylinders)
+                        || !sidesMergedIntoBase(
+                            solid.getShape(),
+                            base.getShape(),
+                            helixAxis,
+                            onCylinders
+                        ))) {
                     bsplineSides = true;
                     --attempt;
                     continue;
@@ -1196,13 +1297,13 @@ App::DocumentObjectExecReturn* Helix::execute()
                 if (!imprint || Part::KernelBudget::pastDeadline()) {
                     throw;
                 }
-                fellBack = true;
+                oneFaceFailed();
             }
             catch (const Base::Exception&) {
                 if (!imprint || Part::KernelBudget::pastDeadline()) {
                     throw;
                 }
-                fellBack = true;
+                oneFaceFailed();
             }
         }
         return new App::DocumentObjectExecReturn(
