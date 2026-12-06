@@ -282,6 +282,10 @@ class _Step:
                 # Windows' corner blends of FilletLoftRing): validity is checked where it's computed
                 if passName != "roundtrip":
                     found += invalidShapes(doc)
+                # a refusal turned into a result is one clean solid in every pass (review gen9a-r1 T2)
+                found += notOneCleanSolid(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), passName))
+                )
             else:
                 # a refusal turned into a result must be a valid solid (R3), its BRep checked here
                 found += invalidShapes(
@@ -423,6 +427,9 @@ class _Step:
             found = list(found) + unbuilt
             if self.platformLocal:
                 found += invalidShapes(doc)
+                found += notOneCleanSolid(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
+                )
             else:
                 found += invalidShapes(
                     doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
@@ -464,7 +471,18 @@ def invalidShapes(doc, only=None):
         if not shape.isValid():
             why = "platform-local model" if only is None else "a refusal its delta turned into a result"
             lines.append(f"{obj.Name}: shape is not valid ({why})")
-        elif only is not None and not oneCleanSolid(shape):
+    if only is not None:
+        lines += notOneCleanSolid(doc, only)
+    return lines
+
+
+def notOneCleanSolid(doc, only):
+    """Difference lines for the objects of `doc` named in `only` (refusals a delta turned into
+    a result) whose non-null shape isn't one clean solid (`oneCleanSolid`)."""
+    lines = []
+    for obj in doc.Objects:
+        shape = getattr(obj, "Shape", None) if obj.Name in only else None
+        if shape is not None and not shape.isNull() and not oneCleanSolid(shape):
             lines.append(
                 f"{obj.Name}: a refusal its delta turned into a result is not one solid with every "
                 f"face and edge its own ({len(shape.Solids)} solids, {len(shape.Faces)} faces)"

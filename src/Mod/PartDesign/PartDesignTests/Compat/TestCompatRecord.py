@@ -859,6 +859,24 @@ class TestCompatBuiltDeltas(unittest.TestCase):
         self.assertFalse(oneCleanSolid(Part.makeCompound([box, Part.makeBox(1, 1, 1, V(3, 0, 0))])))
         self.assertTrue(oneCleanSolid(Part.makeCompound([box])))
 
+    def testThePlatformLocalPathChecksItToo(self):
+        """Review gen9a-r1 T2: the other platform's half of a platform-local model reduces shapes
+        to type and solid count, so the live check runs there too (notOneCleanSolid)."""
+        from PartDesignTests.Compat.TestCompatCorpus import notOneCleanSolid
+
+        doc = App.newDocument("CompatBuiltLocal")
+        try:
+            box = Part.makeBox(1, 1, 1)
+            stray = doc.addObject("Part::Feature", "Fillet")
+            stray.Shape = Part.makeCompound([box, Part.makePlane(1, 1, V(5, 0, 0))])
+            clean = doc.addObject("Part::Feature", "Clean")
+            clean.Shape = box
+            self.assertEqual(len(notOneCleanSolid(doc, {"Fillet", "Clean"})), 1)
+            self.assertEqual(notOneCleanSolid(doc, {"Clean"}), [])
+            self.assertEqual(notOneCleanSolid(doc, set()), [])
+        finally:
+            App.closeDocument(doc.Name)
+
     def testAStillRefusedObjectMakesNoEntry(self):
         old, _ = self.records()
         entries, others = CompatRecord.deltaEntries(old, json.loads(json.dumps(old)), "recompute")
