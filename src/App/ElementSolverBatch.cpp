@@ -226,6 +226,7 @@ const char* solverSiteName(int site)
                                   "fpResolve",
                                   "fpGet",
                                   "fpTwin",
+                                  "fpCodeSiblings",
                                   "fpUpTo",
                                   "fpClosure",
                                   "fpSources",
@@ -3773,6 +3774,52 @@ bool elementTwinCentroid(const GeoFeature* geo, const char* element, Base::Vecto
     centroid = sum / static_cast<double>(number);
     count = number;
     return true;
+}
+
+int elementCodeSiblings(const GeoFeature* geo, const char* element)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || !element || !element[0]) {
+        return 0;
+    }
+    Data::IndexedName indexed(element);
+    if (!indexed) {
+        return 0;
+    }
+    // Only a name with an identity code can have code siblings (Data::NameAncestry::isIdentityCode():
+    // `FCW`); every other reference costs a substring test of its names
+    auto holdsCode = [](const std::string& name) {
+        return name.find(";FCW") != std::string::npos;
+    };
+    std::vector<std::string> names;
+    for (const auto& mapped : data->getElementMappedNames(indexed)) {
+        std::string plain = plainName(mapped.first.toString());
+        if (holdsCode(plain)) {
+            names.push_back(std::move(plain));
+        }
+    }
+    if (names.empty()) {
+        return 0;
+    }
+    // The other elements of its type, plain as the solver's pool has them; the first that holds a
+    // code sibling of one of its names is enough: the gate asks only whether there is one
+    const auto elements = data->countSubElements(indexed.getType());
+    for (unsigned long i = 1; i <= elements; ++i) {
+        if (static_cast<int>(i) == indexed.getIndex()) {
+            continue;
+        }
+        const Data::IndexedName other(indexed.getType(), static_cast<int>(i));
+        for (const auto& mapped : data->getElementMappedNames(other)) {
+            const std::string plain = plainName(mapped.first.toString());
+            if (holdsCode(plain) && std::any_of(names.begin(), names.end(), [&](const auto& own) {
+                    return Data::NameAncestry::isCodeSibling(plain, own);
+                })) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 bool elementUpToFaces(

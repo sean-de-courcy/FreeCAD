@@ -355,6 +355,14 @@ AppExport bool elementTwinCentroid(
     int& count
 );
 
+/** Whether \a element of \a geo has a code sibling in it (ops#1334): another element of its type
+ * holding a name that is a code sibling (Data::NameAncestry::isCodeSibling()) of one of its names,
+ * plain. 1 if so, else 0; only a name with an identity code (`;FCW`) is scanned for, so every
+ * other element costs one substring test per name. The record's count (ElementFingerprint's
+ * codeSiblings), the solver's gate for dropping code siblings from tier 1.
+ */
+AppExport int elementCodeSiblings(const GeoFeature* geo, const char* element);
+
 /** The placement sources and loci of \a geo's chain (decision 218, `notes\naming-class-D.md` 11.3
  * and 11.9), sorted as the record keeps them. The chain is \a geo's out-list (a Body's: its Tip and
  * the Tip's out-list). A source is an object whose placement is its own: a sketch, a datum, a
