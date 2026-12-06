@@ -150,6 +150,7 @@ from parttests.RefineRerunTest import RefineRerunTest  # ops#1334, Main Layer (1
 from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
 from parttests.RefineSeamPairTest import RefineSeamPairTest  # ops#1223, BACKUP seam pairs
 from parttests.RefineRevolutionTest import RefineRevolutionTest  # ops#1334, Main Layer
+from parttests.RefineSplitPiecesTest import RefineSplitPiecesTest  # ops#1303, site U-a
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest

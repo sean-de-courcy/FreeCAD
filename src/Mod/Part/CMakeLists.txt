@@ -97,6 +97,7 @@ set(Part_tests
     parttests/RefineRerunTest.py
     parttests/RefineSeamPairTest.py
     parttests/RefineRevolutionTest.py
+    parttests/RefineSplitPiecesTest.py
     parttests/SplitEdgeNamesTest.py
     parttests/TopoShapeListTest.py
     parttests/ColorPerFaceTest.py
