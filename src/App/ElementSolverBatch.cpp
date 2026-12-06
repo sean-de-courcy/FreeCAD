@@ -2756,7 +2756,10 @@ bool solveElementReferences(DocumentObject* feature,
                 if (refused) {
                     pick.clear();
                 }
+                // A rank among coincident twins is a tie, never proof: never kept silently,
+                // index-made or not (review pr1334-r1 C1)
                 if ((!pick.empty() || carried) && entry->guess.empty()
+                    && (place.ranked.empty() || pick != place.ranked)
                     && indexMadeOnly(entry->oldName)) {
                     // P-beta 2 (decision 247): a name made only of IDX sections is no name, so
                     // the reference isn't missing it: kept by its place, or at its index when its

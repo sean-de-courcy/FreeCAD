@@ -13167,6 +13167,67 @@ TEST(RefCompat, migrationTakesTheRankAmongCoincidentTwins)
     EXPECT_EQ(migrationRank(other, pair), "");
 }
 
+TEST(RefCompat, exactOrderedTwinMovedNearerTwinOffThePlaceBreaks)
+{
+    // Review pr1334-r1 C2: an ORD twin set translated +10 with a far member cut away. Nothing sits
+    // at the saved place (10, 0, 0); the twin block lists Vertex2, 7 mm off it, as the nearer twin.
+    // The renumbered rule wants the one element at the place itself: it breaks, as today.
+    auto ord = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(2)},
+                                                    "337", "XTR", "0", 'V', count, {"UPP", "ORD"},
+                                                    std::vector<std::string> {});
+    };
+    SolveInput input;
+    input.diagonal = 100;
+    input.pool["Vertex"] = {
+        element("Vertex1", {ord("1of3")}),
+        element("Vertex2", {ord("0of3")}),
+        element("Vertex3", {ord("2of3")}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex1", pointAt(20, 0, 0)}, {"Vertex2", pointAt(3, 0, 0)}, {"Vertex3", pointAt(40, 0, 0)}};
+    for (auto& [index, fp] : now) {
+        fp.sides = rimSides();
+    }
+    auto entry = exact("Vertex1", "Vertex");
+    entry.exactName = ord("1of3");
+    entry.fingerprint = pointAt(10, 0, 0);
+    entry.fingerprint.twinCount = 4;
+    entry.fingerprint.twinCentroid = Base::Vector3d(25, 0, 0);
+    entry.fingerprint.sides = rimSides();
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(describe(outcome).find("renumbered"), std::string::npos) << describe(outcome);
+}
+
+TEST(RefCompat, migrationRankedIndexMadePairIsNeverQuiet)
+{
+    // Review pr1334-r1 C1's premise: an index-made name (only IDX sections linked) can be ranked
+    // among coincident twins. The batch's P-beta 2 keep (no record, no warning) must not take a
+    // ranked pick (ElementSolverBatch.cpp, `place.ranked`): it goes to the warned place pick.
+    auto idx = [](const char* edge, int tag, const char* op) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {edge},
+                                                    std::vector<Data::MappedName> {},
+                                                    tag, op, 0, 'E', 0, {"IDX", "SRC"},
+                                                    std::vector<Data::MappedName> {});
+    };
+    auto cut = [&](const char* source, const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {idx("Edge1", 3088, "CUT"), idx(source, 3087, "MKR")},
+                                                    "337", "CUT", "0", 'E', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = coincidentPair();
+    input.pool["Edge"][0].names = {cut("Edge4", "1")};
+    input.pool["Edge"][1].names = {cut("Edge4", "0")};
+    input.entries[0].oldName = cut("Edge3", "1");
+    EXPECT_TRUE(App::indexMadeOnly(input.entries[0].oldName));
+    EXPECT_EQ(migrationRank(input, {"Edge12", "Edge50"}), "Edge12");
+}
+
 TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
 {
     // 3e (deferred, ops#1334): a vertex renamed by the build (a source hash), alone at the saved place, one of

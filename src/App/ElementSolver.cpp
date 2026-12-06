@@ -4924,8 +4924,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // and the sides saved and there agree. The build numbered the twins anew (PR 646's
             // 28 vertices: unchanged, renumbered): the element there is the old one. Warned as a
             // twin pick (mayBeQuietAtPlace()), never quiet; a trade (the count kept) still breaks.
-            if (place.size() == 1 && !closedTwin && !departed && saved.twinCount >= 1
-                && !saved.sides.empty()
+            // The one element must sit at the old place itself: the twin and off-centre blocks
+            // also list a nearer twin that is elsewhere (review pr1334-r1 C2).
+            if (place.size() == 1 && !closedTwin && !departed && !nearerTwin && !offCentre
+                && saved.twinCount >= 1 && !saved.sides.empty()
                 && pool.exact.count(pool.elements[place.front()].index) == 0
                 && reserved[entry.type].count(pool.elements[place.front()].index) == 0) {
                 const int k = place.front();
@@ -4945,7 +4947,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         ++group;
                     }
                 }
-                if (twinOfHit(there.names) && group != saved.twinCount && !thereNow.sides.empty()
+                if (here(thereNow) && twinOfHit(there.names) && group != saved.twinCount
+                    && !thereNow.sides.empty()
                     && sidesAgree(saved.sides, thereNow.sides, input.tolerances.angle)) {
                     auto& outcome = outcomes[i];
                     outcome = SolveOutcome();
