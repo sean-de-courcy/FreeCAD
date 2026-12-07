@@ -850,12 +850,35 @@ class _Comparison:
         self.used.add(where)
         old = entry.get("old", ABSENT)
         new = entry.get("new", ABSENT)
-        if not exactRecordable(old, new):
+        if not (exactRecordable(old, new) or shapeTypeRecordable(where, old, new)):
             self.differ(where + " (a delta can't hold this change)", expected, actual)
         elif not sameValue(expected, old):
             self.differ(where + " (the delta's old value)", old, expected)
         elif not sameValue(actual, new):
             self.differ(where + " (the delta's new value)", new, actual)
+
+    def namesReplaced(self, where, lines, entry):
+        """FreeCAD-CH (ops#1377): a names entry {"exact": true, "gone": [...], "new": [...]} applied
+        to the record's names lines: each gone line must be one of them, character for character
+        (counted), and is taken out; the new lines are put in. The result is compared with the
+        build's lines as any record's are (`unmatchedNameLines`), so a line outside the entry, a
+        gone line still there or a new line that doesn't come out stays red."""
+        self.used.add(where)
+        gone = entry.get("gone") if isinstance(entry, dict) else None
+        new = entry.get("new") if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict) or entry.get("exact") is not True or not isinstance(gone, list)
+                or not isinstance(new, list) or any(not isinstance(line, str) for line in gone + new)
+                or unmatchedNameLines(gone, new) == ([], [])):
+            # a names entry is exact and changes something (an empty or no-op one is a stale delta)
+            self.differ(where + " (a delta can't hold this change)", gone, new)
+            return lines
+        out = list(lines)
+        for line in gone:
+            if line in out:
+                out.remove(line)
+            else:
+                self.differ(where + " (the delta's gone line not in the record)", line, ABSENT)
+        return sorted(out + new)
 
     def delta(self, where, expected, actual, entry):
         """An intended change of one float (a generation's delta file): the record must hold the
@@ -996,6 +1019,19 @@ def exactRecordable(old, new):
     return _exactKind(old) and _exactKind(new) and type(old) is type(new)
 
 
+# FreeCAD-CH (ops#1377): a shape's type may change as an intended result (a fillet's compound that
+# becomes the solid Onshape builds), recorded as an exact entry at its `.shape.type` key only
+SHAPE_TYPES = ("Compound", "CompSolid", "Solid", "Shell", "Face", "Wire", "Edge", "Vertex")
+SHAPE_TYPE_KEY = re.compile(r"[^.\s]+\.shape\.type")  # an object's own shape, never deeper
+
+
+def shapeTypeRecordable(where, old, new):
+    """Whether an exact entry at `where` may hold old -> new as a shape type change: the key ends
+    `.shape.type` and both are different OCCT shape types."""
+    return (SHAPE_TYPE_KEY.fullmatch(where) is not None and isinstance(old, str)
+            and isinstance(new, str) and old in SHAPE_TYPES and new in SHAPE_TYPES and old != new)
+
+
 def exactEntry(old, new):
     """The exact delta entry of old -> new (an absent side leaves its key out)."""
     entry = {"exact": True}
@@ -1065,8 +1101,26 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
             c.value(where, er.get("key"), ar.get("key"))
         c.value(f"{name}.shape", e.get("shape"), a.get("shape"))
         c.value(f"{name}.geometry", e.get("geometry"), a.get("geometry"))
+        namesKey = f"{name}.names"
         if names:
-            _compareNames(c, name, _namesMoved(e, a, name, c.deltas), a.get("names"))
+            lines = _namesMoved(e, a, name, c.deltas)
+            entry = c.deltas.get(namesKey)
+            if entry is not None and lines is not None:
+                if lines is not e.get("names"):
+                    # moved centres are this platform's arithmetic, so a gone line can't be held
+                    # exactly against them (the skeptic of ops#1377): an entry here stays red
+                    c.used.add(namesKey)
+                    c.differ(namesKey + " (a names entry beside a placement move)", "names entry",
+                             "placement moved")
+                else:
+                    lines = c.namesReplaced(namesKey, lines, entry)
+            _compareNames(c, name, lines, a.get("names"))
+        elif namesKey in c.deltas:
+            # FreeCAD-CH (ops#1377): a pass that compares no names line checks no names entry. Names
+            # are off for a whole generation (an older naming revision) or for the rehearsal child;
+            # a generation that ages past a naming bump keeps its names entries unchecked until its
+            # files are read at their own revision again
+            c.used.add(namesKey)
         if e.get("guesses", []) != a.get("guesses", []):
             c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
         if stage != "open" and e.get("dof") != a.get("dof"):
@@ -1127,9 +1181,25 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
             # FreeCAD-CH (ops#1223 E2, c882): a count, a flag, or a field that appeared or went
             # (a list's length is a comparison's, not a field: it stays red)
             entries[where] = exactEntry(e, a)
+        elif shapeTypeRecordable(where, e, a):
+            entries[where] = exactEntry(e, a)  # FreeCAD-CH (ops#1377)
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
+    if names:
+        # FreeCAD-CH (ops#1377): the names lines that went and came, as the gate pairs them (after
+        # an intended placement move), an exact entry per object; none when the lines match
+        aobjs = actual.get("objects", {})
+        for name, e in sorted(expected.get("objects", {}).items()):
+            a = aobjs.get(name)
+            if a is None or e.get("names") is None or a.get("names") is None:
+                continue
+            moved = _namesMoved(e, a, name, entries)
+            if moved is not e["names"]:
+                continue  # a placement move: no names entry (`compare` keeps the lines red)
+            gone, new = unmatchedNameLines(moved, a["names"])
+            if gone or new:
+                entries[f"{name}.names"] = {"exact": True, "gone": gone, "new": new}
     # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
     # naming revision, which the open migrates (ops#1265)
     others, _ = compare(
