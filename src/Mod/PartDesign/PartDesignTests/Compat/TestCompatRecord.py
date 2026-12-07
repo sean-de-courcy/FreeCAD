@@ -305,7 +305,8 @@ class TestCompatNamesMeasure(unittest.TestCase):
             old["objects"]["Body"]["names"], new["objects"]["Body"]["names"]),
             ([], [self.LINE.format("10.0000")]))
 
-    def testMakeDeltaStopsOnANamesChange(self):
+    def testMakeDeltaWritesANamesChangeAsANamesEntry(self):
+        # FreeCAD-CH (ops#1377): it stopped here before; a names change is now an exact names entry
         from PartDesignTests.Compat import make_delta
         import contextlib
         import io
@@ -324,9 +325,11 @@ class TestCompatNamesMeasure(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 code = make_delta.main([report, corpus, "--issue", "ops#640", "--label",
                                         "compat-neutral", "--approved", "test", "--why", "test"])
-            self.assertEqual(code, 1)
-            self.assertIn(f"not a delta: {stem}.expected.json: Body.names", out.getvalue())
-            self.assertEqual(os.listdir(os.path.join(corpus, "gen1")), [])
+            self.assertEqual(code, 0, out.getvalue())
+            with open(os.path.join(corpus, "gen1", "Model.delta.json"), encoding="utf-8") as fh:
+                entry = json.load(fh)["changes"]["Doc"]["Body.names"]
+            self.assertEqual(entry, {"exact": True, "gone": [self.LINE.format("10.0000")],
+                                     "new": [self.LINE.format("10.0200")], "passes": ["recompute"]})
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -733,6 +736,218 @@ class TestCompatExactDeltas(unittest.TestCase):
                 json.dump(other, fh)
             _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
             self.assertTrue(any("counts[1]'s new" in p for p in problems), problems)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class TestCompatNamesAndTypeEntries(unittest.TestCase):
+    """FreeCAD-CH (ops#1377, notes/compat-names-type-entries.md): an object's names lines that went
+    and came, and its shape's type, are recordable as exact entries, held exactly; every other line
+    and change stays red. Hand-made records: a fillet whose compound became a solid with new
+    elements (PR 646's case), and a cap whose sliver face and its edge went (PR 680's)."""
+
+    @staticmethod
+    def line(kind, x, m, name):
+        return f"{kind} c=({x:.4f},0.0000,0.0000) m={m:.4f} : {name}"
+
+    def records(self):
+        L = self.line
+        kept = [L("Face", 1, 10, "_;_;{Box};MLN;1;F;0;_;_"), L("Edge", 2, 5, "_;_;{Box};MLN;1;E;0;_;_")]
+        old = {"objects": {"Fillet": {
+            "type": "PartDesign::Fillet", "id": 3,
+            "shape": {"type": "Compound", "counts": [1, 3, 4, 2], "volume": 100.0, "area": 50.0},
+            "names": sorted(kept + [L("Face", 3, 7, "_;_;{Fillet};FLT;0;F;0;GEN;_"),
+                                    L("Edge", 4, 2, "_;_;{Fillet};FLT;0;E;0;GEN;_")])}}}
+        new = json.loads(json.dumps(old))
+        f = new["objects"]["Fillet"]
+        f["shape"].update(type="Solid", counts=[1, 4, 6, 4], volume=101.0)
+        f["names"] = sorted(kept + [L("Face", 3, 6, "_;_;{Fillet};FLT;0;F;0;GEN;_,_;_;{Box};MLN;2;F;0;_;_"),
+                                    L("Face", 5, 1, "_;_;{Fillet};FLT;0;F;1;GEN;_"),
+                                    L("Edge", 6, 3, "_;_;{Fillet};FLT;0;E;1;GEN;_")])
+        return old, new
+
+    def lines(self, old, new, deltas=None, stage="recompute"):
+        return CompatRecord.compare(old, new, stage, deltas=deltas)[0]
+
+    def testTheEntriesMadeOfTheChangeHoldIt(self):
+        old, new = self.records()
+        self.assertTrue(any(l.startswith("Fillet.names: 2 lines gone, 3 new") for l in self.lines(old, new)))
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(entries["Fillet.shape.type"], {"exact": True, "old": "Compound", "new": "Solid"})
+        names = entries["Fillet.names"]
+        self.assertEqual((len(names["gone"]), len(names["new"])), (2, 3))
+        self.assertEqual(names["gone"], sorted(set(old["objects"]["Fillet"]["names"]) - set(new["objects"]["Fillet"]["names"])))
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testALineOutsideTheEntryIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        extra = json.loads(json.dumps(new))
+        extra["objects"]["Fillet"]["names"].remove(self.line("Edge", 2, 5, "_;_;{Box};MLN;1;E;0;_;_"))
+        lines = self.lines(old, extra, entries)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("Fillet.names: 1 lines gone, 0 new"), lines)
+        missing = json.loads(json.dumps(new))
+        missing["objects"]["Fillet"]["names"].remove(entries["Fillet.names"]["new"][0])
+        lines = self.lines(old, missing, entries)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("Fillet.names: 1 lines gone, 0 new"), lines)
+
+    def testAGoneLineTheRecordLacksIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Fillet.names"]["gone"].append(self.line("Vertex", 9, 0, "-"))
+        lines = self.lines(old, new, entries)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("Fillet.names (the delta's gone line not in the record)", lines[0])
+
+    def testTheNewLinesHoldOnTheOtherPlatform(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        other = json.loads(json.dumps(new))
+        names = other["objects"]["Fillet"]["names"]
+        drifted = self.line("Face", 5, 1.0002, "_;_;{Fillet};FLT;0;F;1;GEN;_")  # m= 2e-4 relative
+        names[names.index(self.line("Face", 5, 1, "_;_;{Fillet};FLT;0;F;1;GEN;_"))] = drifted
+        edge = self.line("Edge", 6, 3, "_;_;{Fillet};FLT;0;E;1;GEN;_")
+        names[names.index(edge)] = edge.replace("c=(6.0000,", "c=(6.0001,")  # one rounding unit
+        self.assertEqual(self.lines(old, other, entries), [])
+        names[names.index(edge.replace("c=(6.0000,", "c=(6.0001,"))] = edge.replace("c=(6.0000,", "c=(6.0100,")
+        self.assertEqual(len(self.lines(old, other, entries)), 1)
+
+    def testAFaceAndItsEdgeGone(self):
+        # PR 680's sliver: two lines gone, none new; the area and volume rows, the counts exact
+        old, new = self.records()
+        new = json.loads(json.dumps(old))
+        f = new["objects"]["Fillet"]
+        f["names"] = [l for l in f["names"] if "{Fillet}" not in l]
+        f["shape"].update(counts=[1, 2, 3, 2], area=49.9985, volume=100.0014)
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual((len(entries["Fillet.names"]["gone"]), entries["Fillet.names"]["new"]), (2, []))
+        self.assertNotIn("Fillet.shape.type", entries)
+        self.assertEqual(entries["Fillet.shape.counts[1]"], {"exact": True, "old": 3, "new": 2})
+        self.assertIn("Fillet.shape.area", entries)
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testAShapeTypeEntryIsExact(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        entries["Fillet.shape.type"]["new"] = "Shell"
+        lines = self.lines(old, new, entries)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("Fillet.shape.type (the delta's new value)", lines[0])
+        for where, a, b in ((".shape.type", "Solid", "Solid"), (".shape.type", "Compound", "Sphere"),
+                            (".shape.kind", "Compound", "Solid"), (".Label", "Compound", "Solid")):
+            self.assertFalse(CompatRecord.shapeTypeRecordable("Fillet" + where, a, b), (where, a, b))
+        self.assertTrue(CompatRecord.shapeTypeRecordable("Fillet.shape.type", "Compound", "Solid"))
+
+    def testWithoutNamesComparedTheEntryChecksNothing(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(CompatRecord.compare(old, new, "recompute", names=False, deltas=entries)[0], [])
+
+    def testAnEmptyOrMalformedNamesEntryIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        good = entries["Fillet.names"]
+        line = self.line("Face", 1, 10, "_;_;{Box};MLN;1;F;0;_;_")
+        for bad in ({"exact": True, "gone": [], "new": []}, {"gone": good["gone"], "new": good["new"]},
+                    [good["gone"], good["new"]], {"exact": True, "gone": [line], "new": [line]}):
+            entries["Fillet.names"] = bad
+            self.assertTrue(any("Fillet.names (a delta can't hold this change)" in l
+                                for l in self.lines(old, new, entries)), bad)
+
+    def testAnEntryOnAnObjectWithoutNamesIsStale(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        del old["objects"]["Fillet"]["names"]
+        lines = self.lines(old, new, {"Fillet.names": entries["Fillet.names"]})
+        self.assertIn("Fillet.names: a delta entry that nothing compared", lines)
+
+    def testAnEntryWithTheBuildUnchangedIsRed(self):
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        lines = self.lines(old, json.loads(json.dumps(old)), {"Fillet.names": entries["Fillet.names"]})
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("Fillet.names: 3 lines gone, 2 new"), lines)
+
+    def testAGoneLineListedTwiceNeedsTwoInTheRecord(self):
+        old, new = self.records()
+        twice = self.line("Face", 3, 7, "_;_;{Fillet};FLT;0;F;0;GEN;_")
+        old["objects"]["Fillet"]["names"] = sorted(old["objects"]["Fillet"]["names"] + [twice])
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(entries["Fillet.names"]["gone"].count(twice), 2)
+        self.assertEqual(self.lines(old, new, entries), [])
+        single = json.loads(json.dumps(old))
+        single["objects"]["Fillet"]["names"].remove(twice)
+        lines = self.lines(single, new, entries)
+        self.assertTrue(any("the delta's gone line not in the record" in l for l in lines), lines)
+
+    def testANamesEntryBesideAPlacementMoveIsRed(self):
+        old, new = self.records()
+        for rec, x in ((old, 0.0), (new, 1.0)):
+            rec["objects"]["Fillet"]["props"] = {"Placement": ["App::PropertyPlacement",
+                                                               {"base": [x, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0]}]}
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertNotIn("Fillet.names", entries)
+        self.assertTrue(any(l.startswith("Fillet.names:") for l in others), others)
+        entries["Fillet.names"] = CompatRecord.deltaEntries(*self.records(), "recompute")[0]["Fillet.names"]
+        lines = self.lines(old, new, entries)
+        self.assertTrue(any("Fillet.names (a names entry beside a placement move)" in l for l in lines), lines)
+
+    def testOnlyAnObjectsOwnShapeTypeFromTheList(self):
+        for where, a, b in (("Fillet.shape.type", "Compound", "Compound"),
+                            ("Fillet.shape.box.shape.type", "Compound", "Solid"),
+                            ("Fillet.Base[0] (Edge1 -> Edge2).shape.type", "Edge", "Face"),
+                            ("Fillet.shape.type", "Compound", 3)):
+            self.assertFalse(CompatRecord.shapeTypeRecordable(where, a, b), (where, a, b))
+
+    def testTheDifferenceCheckSkipsANamesEntry(self):
+        from PartDesignTests.Compat import TestCompatCorpus
+
+        old, new = self.records()
+        entries, _ = CompatRecord.deltaEntries(old, new, "recompute")
+        names = {"Fillet.names": dict(entries["Fillet.names"], passes=["recompute", "roundtrip"])}
+        self.assertEqual(TestCompatCorpus.expectedCheckObjects(names), set())
+        typed = dict(names, **{"Fillet.shape.type": dict(entries["Fillet.shape.type"], passes=["recompute"])})
+        self.assertEqual(TestCompatCorpus.expectedCheckObjects(typed), {"Fillet"})
+
+    def testMakeDeltaMergesTheEntriesOverPasses(self):
+        from PartDesignTests.Compat import make_delta
+
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_names_")
+        try:
+            for order in ("ordered", "alone"):
+                for passName in ("recompute", "roundtrip"):
+                    stem = f"gen1-Model-{order}.{passName}.Doc"
+                    for rec, kind in ((old, "expected"), (new, "actual")):
+                        with open(os.path.join(folder, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                            json.dump(rec, fh)
+            found, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertEqual(problems, [])
+            held = found["gen1"]["Model"]["Doc"]
+            names = make_delta.entryOf(held["Fillet.names"])
+            self.assertEqual(names["passes"], ["recompute", "roundtrip"])
+            self.assertEqual(len(names["gone"]), 2)
+            self.assertEqual(make_delta.entryOf(held["Fillet.shape.type"]),
+                             {"exact": True, "old": "Compound", "new": "Solid", "passes": ["recompute", "roundtrip"]})
+            other = json.loads(json.dumps(new))
+            other["objects"]["Fillet"]["names"].pop()
+            with open(os.path.join(folder, "gen1-Model-alone.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Fillet.names's new" in p for p in problems), problems)
+            # a pass whose lines differ in what went only
+            other = json.loads(json.dumps(new))
+            other["objects"]["Fillet"]["names"].remove(self.line("Edge", 2, 5, "_;_;{Box};MLN;1;E;0;_;_"))
+            with open(os.path.join(folder, "gen1-Model-alone.roundtrip.Doc.actual.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump(other, fh)
+            _, problems = make_delta.collect(folder, CompatRecord.DELTA_TOLERANCE[0])
+            self.assertTrue(any("Fillet.names's gone" in p for p in problems), problems)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
