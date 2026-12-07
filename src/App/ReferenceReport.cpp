@@ -815,6 +815,23 @@ bool ReferenceReport::describe(const DocumentObject* obj, Outcome& outcome)
     return !outcome.fatal.empty() || !outcome.warning.empty();
 }
 
+bool ReferenceReport::describeMerged(const DocumentObject* obj, std::string& warning)
+{
+    warning.clear();
+    for (const auto& slot : slotsOf(obj)) {
+        if (slot.guess.kind != "merged" || Data::hasMissingElement(slot.sub.c_str())) {
+            continue;
+        }
+        const std::string element = elementOfSub(slot.sub);
+        if (element.empty()) {
+            continue;
+        }
+        const std::string where = slot.property + "[" + std::to_string(slot.index) + "]";
+        warning += (warning.empty() ? "" : "; ") + guessedText(slot, element, where);
+    }
+    return !warning.empty();
+}
+
 bool ReferenceReport::isSamePlaceWarning(const DocumentObject* obj)
 {
     auto& state = warningState();

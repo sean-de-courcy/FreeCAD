@@ -557,6 +557,29 @@ bool elementCacheSizes(const GeoFeature* geo,
         && elementCacheSizesFunction(geo, oldElement, newElement, before, after);
 }
 
+namespace
+{
+ElementCacheContainsFunction elementCacheContainsFunction = nullptr;
+}
+
+void setElementCacheContainsFunction(ElementCacheContainsFunction function)
+{
+    elementCacheContainsFunction = function;
+}
+
+std::optional<bool> elementCacheContains(const GeoFeature* geo,
+                                         const std::string& oldElement,
+                                         const std::string& newElement)
+{
+    double before = 0.0;
+    double after = 0.0;
+    if (!elementCacheContainsFunction
+        || !elementCacheSizes(geo, oldElement, newElement, before, after)) {
+        return std::nullopt;  // no snapshot, or another type: it can't be told
+    }
+    return elementCacheContainsFunction(geo, oldElement, newElement);
+}
+
 void setElementSweepDirectionFunction(ElementSweepDirectionFunction function)
 {
     elementSweepDirectionFunction = function;
@@ -2499,38 +2522,83 @@ bool solveElementReferences(DocumentObject* feature,
         // box within its box, no smaller), is the merged element. It binds, with a lasting
         // `merged` record and its Warning, holding the old name: never silently. Outside a
         // migration a moved-alone hit keeps its name as before (ops#105).
+        auto namesOf = [&](const std::string& index) -> const std::vector<std::string>* {
+            for (const auto& element : pool(indexType(index))) {
+                if (element.index == index) {
+                    return &element.names;
+                }
+            }
+            return nullptr;
+        };
+        // Whether an exact entry may take the merged class (B1, ops#1334 case 2; ops#1378): an
+        // unguessed exact hit with no record that isn't a pass-through reference, and not one of
+        // the hits exactNeedsSolving() leaves to solveOwner() (review macrefc7-r1 F1): a turned
+        // target (decisions 234, 236), an ordered hit, a marked cap or piece (ops#360, ops#386),
+        // a twin of two or more: the solver judges their places against their twins, which the
+        // merged class doesn't.
+        auto mergeEligible = [&](const SolverEntry& entry) {
+            if (entry.kind != SolverEntry::Kind::Exact || entry.guessed || !entry.guess.empty()
+                || passThroughOf(entry) != PassThrough::None) {
+                return false;
+            }
+            const std::string plain = Data::ownSectionsOf(entry.exactName);
+            if (entry.turned || Data::isOrderedName(plain) || Data::isMarkedCapName(plain)
+                || Data::isMarkedPieceName(plain)) {
+                return false;
+            }
+            if (!entry.oldFingerprint.empty()) {
+                const auto record = recordOf(entry, entry.oldFingerprint, tolerances.angle);
+                if (record.isValid() && record.twinCount >= 2) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // Whether \a hit, which the entry's saved name gives now, is the element the saved one was
+        // merged into (B1's merged class): it left the saved place and grew beyond placeSize, of
+        // the same kind, direction and radii (intrinsicAgrees), the saved box within its box; it
+        // carries another name than the held one, its map form or its twin (a merge keeps every
+        // piece's name, the design's S). Nothing at the saved place is the caller's to check.
+        // A solver document keeps no snapshot of the old shape (Part::Feature::onBeforeChange),
+        // so the fingerprints decide, without the solver-off path's point test (ops#1378).
+        auto mergedInto = [&](const SolverEntry& entry,
+                              const Data::ElementFingerprint& saved,
+                              const std::string& hit) {
+            const auto& now = fingerprintOf(hit);
+            if (!saved.isValid() || !now.isValid() || !saved.size || !now.size
+                || Data::atSamePlace(saved, now, diagonal, tolerances, continuationDistance)
+                || *now.size <= *saved.size * (1.0 + tolerances.placeSize)
+                || !Data::intrinsicAgrees(saved, now, tolerances)) {
+                return false;
+            }
+            const double eps = continuationDistance * std::max(1.0, diagonal);
+            if (!saved.extentMin || !saved.extentMax || !now.extentMin || !now.extentMax) {
+                return false;
+            }
+            const auto& lo = *saved.extentMin;
+            const auto& hi = *saved.extentMax;
+            const auto& nlo = *now.extentMin;
+            const auto& nhi = *now.extentMax;
+            if (lo.x < nlo.x - eps || lo.y < nlo.y - eps || lo.z < nlo.z - eps
+                || hi.x > nhi.x + eps || hi.y > nhi.y + eps || hi.z > nhi.z + eps) {
+                return false;
+            }
+            const std::vector<std::string>* names = namesOf(hit);
+            const std::string& held = entry.exactName;
+            // Pool names are plain; the held name is in the map's form (review macrefc7-r1 F2)
+            const std::string plainHeld = plainName(held);
+            const bool evidenced = names
+                && std::any_of(names->begin(), names->end(), [&](const std::string& name) {
+                       return !held.empty() && name != held && name != plainHeld
+                           && mapForm(name) != held && !Data::isTwinName(name, plainHeld);
+                   });
+            return evidenced;
+        };
         if (!reverse && inNamingMigration(feature->getDocument())) {
             std::set<const SolverEntry*> merged;
-            auto namesOf = [&](const std::string& index) -> const std::vector<std::string>* {
-                for (const auto& element : pool(indexType(index))) {
-                    if (element.index == index) {
-                        return &element.names;
-                    }
-                }
-                return nullptr;
-            };
             for (const auto* entry : entries) {
-                if (entry->kind != SolverEntry::Kind::Exact || entry->guessed
-                    || !entry->guess.empty() || passThroughOf(*entry) != PassThrough::None) {
+                if (!mergeEligible(*entry)) {
                     continue;
-                }
-                // The hits exactNeedsSolving() leaves to solveOwner() stay there (review
-                // macrefc7-r1 F1): a turned target (decisions 234, 236), an ordered hit, a marked
-                // cap or piece (ops#360, ops#386), a twin of two or more: the solver judges their
-                // places against their twins, which neither class below does.
-                {
-                    const std::string plain = Data::ownSectionsOf(entry->exactName);
-                    if (entry->turned || Data::isOrderedName(plain) || Data::isMarkedCapName(plain)
-                        || Data::isMarkedPieceName(plain)) {
-                        continue;
-                    }
-                    if (!entry->oldFingerprint.empty()) {
-                        const auto record =
-                            recordOf(*entry, entry->oldFingerprint, tolerances.angle);
-                        if (record.isValid() && record.twinCount >= 2) {
-                            continue;
-                        }
-                    }
                 }
                 // Fix B's marker (ops#1334, ops#1303): an exact hit on a circle edge this build's
                 // refine fused from pieces (an alias whose last section is RFF) binds, with a
@@ -2571,42 +2639,15 @@ bool solveElementReferences(DocumentObject* feature,
                     saved = saved.transformed(*entry->frame, tolerances.angle);
                 }
                 const std::string& hit = entry->oldIndex;
-                const auto& now = fingerprintOf(hit);
-                if (!saved.isValid() || !now.isValid() || !saved.size || !now.size
-                    || Data::atSamePlace(saved, now, diagonal, tolerances, continuationDistance)
-                    || *now.size <= *saved.size * (1.0 + tolerances.placeSize)
-                    || !Data::intrinsicAgrees(saved, now, tolerances)) {
-                    continue;
-                }
-                const double eps = continuationDistance * std::max(1.0, diagonal);
-                if (!saved.extentMin || !saved.extentMax || !now.extentMin || !now.extentMax) {
-                    continue;
-                }
-                const auto& lo = *saved.extentMin;
-                const auto& hi = *saved.extentMax;
-                const auto& nlo = *now.extentMin;
-                const auto& nhi = *now.extentMax;
-                if (lo.x < nlo.x - eps || lo.y < nlo.y - eps || lo.z < nlo.z - eps
-                    || hi.x > nhi.x + eps || hi.y > nhi.y + eps || hi.z > nhi.z + eps) {
+                if (!mergedInto(*entry, saved, hit)) {
                     continue;
                 }
                 const auto places = elementsAt(saved, hit, true);
                 if (!places || !places->empty()) {
                     continue;  // something sits where it was, or unscanned: the solver decides
                 }
-                // Name evidence: another name on the element that isn't the held name's twin
-                const std::vector<std::string>* names = namesOf(hit);
+                const auto& now = fingerprintOf(hit);
                 const std::string held = entry->exactName;
-                // Pool names are plain; the held name is in the map's form (review macrefc7-r1 F2)
-                const std::string plainHeld = plainName(held);
-                const bool evidenced = names
-                    && std::any_of(names->begin(), names->end(), [&](const std::string& name) {
-                           return !held.empty() && name != held && name != plainHeld
-                               && mapForm(name) != held && !Data::isTwinName(name, plainHeld);
-                       });
-                if (!evidenced) {
-                    continue;
-                }
                 SolverResolution resolution;
                 resolutionFor(*entry, hit, held, resolution);
                 resolution.status = SolverResolution::Status::Guessed;
@@ -2828,6 +2869,35 @@ bool solveElementReferences(DocumentObject* feature,
                         << "[" << entry->index << "]: " << oldName << " -> " << pick << " ("
                         << item.evidence << ", not " << hit << ")"
                     );
+                    countReferenceMigration(entry->owner, MigrationOutcome::Moved);
+                }
+                else if (!twoPlaces && places && places->empty() && hit != stored
+                         && mergeEligible(*entry) && mergedInto(*entry, saved, hit)) {
+                    // B1's merged class in the re-derive (ops#1378): the old geometry is gone,
+                    // and the element its name gives now contains it and carries another
+                    // element's name. It binds there, with a lasting `merged` record and its
+                    // Warning, as case 2 binds an exact hit (above), instead of breaking.
+                    const auto& now = fingerprintOf(hit);
+                    const std::string& held = entry->exactName;
+                    SolverResolution resolution;
+                    resolutionFor(*entry, hit, held, resolution);
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(*entry, "merged");
+                    const std::string& was = stored.empty() ? hit : stored;
+                    resolution.guess.origIndex = was;
+                    resolutions[entry->prop].push_back(resolution);
+                    item.status = ReferenceReport::Status::Guessed;
+                    item.tier = 0;
+                    item.kind = "merged";
+                    item.newIndex = hit;
+                    std::ostringstream text;
+                    text << std::setprecision(3) << "migration: " << was << " was merged into "
+                         << hit << " by this build (size " << *saved.size << " -> " << *now.size
+                         << "); check what depends on it";
+                    item.evidence = text.str();
+                    FC_LOG(referenceName(entry->prop) << "[" << entry->index << "]: " << held
+                                                      << " -> " << hit << " (" << item.evidence
+                                                      << ")");
                     countReferenceMigration(entry->owner, MigrationOutcome::Moved);
                 }
                 else {

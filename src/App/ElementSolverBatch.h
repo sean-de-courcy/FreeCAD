@@ -280,6 +280,20 @@ AppExport bool elementCacheSizes(const GeoFeature* geo,
                                  double& before,
                                  double& after);
 
+/** Whether the element \a oldElement in \a geo's snapshot taken before its shape changed lies
+ * within \a newElement of the shape now (ops#1378, a naming migration's merged class): the same
+ * type, no smaller, every sample point of the old element on the new one. False where it can't
+ * be told. Part sets it.
+ */
+using ElementCacheContainsFunction = bool (*)(const GeoFeature* geo,
+                                              const std::string& oldElement,
+                                              const std::string& newElement);
+AppExport void setElementCacheContainsFunction(ElementCacheContainsFunction function);
+/// Whether the function is set and could answer (a snapshot exists), and its answer
+AppExport std::optional<bool> elementCacheContains(const GeoFeature* geo,
+                                                   const std::string& oldElement,
+                                                   const std::string& newElement);
+
 using ElementHoldsPointAlongFunction = bool (*)(const GeoFeature* geo,
                                                 const char* element,
                                                 const Base::Vector3d& point,

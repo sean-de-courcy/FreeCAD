@@ -304,6 +304,13 @@ App::DocumentObjectExecReturn* DocumentObject::recompute()
             // The quieter level (ops#391); any warning set after this one is the normal level
             ReferenceReport::setSamePlaceWarning(this, outcome.samePlace);
         }
+        else if (!doc->isReferenceSolverOn()) {
+            // Without the solver, only a naming migration's `merged` records warn (ops#1378)
+            std::string merged;
+            if (ReferenceReport::describeMerged(this, merged)) {
+                doc->setWarning(this, merged);
+            }
+        }
         if (auto held = heldInputWarning(this); !held.empty()) {
             auto prior = doc->getWarningDescription(this);
             doc->setWarning(this, prior && *prior ? std::string(prior) + "\n" + held : held);
