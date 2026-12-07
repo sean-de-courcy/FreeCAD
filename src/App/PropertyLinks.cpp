@@ -23,8 +23,10 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <iomanip>
 #include <map>
 #include <optional>
+#include <sstream>
 
 #include <QDir>
 #include <QFileInfo>
@@ -592,6 +594,31 @@ static bool retargetAgrees(Data::ElementFingerprint before, Data::ElementFingerp
     before.radii.clear();
     now.radii.clear();
     return Data::intrinsicAgrees(before, now, Data::GeometryTolerances());
+}
+
+// B2 (ops#1334, solver off): whether the element a name match picked (\a nameMatch, with its
+// prefix) is a remnant of the old element \a oldElement: below the guess rules' size ratio
+// (GeometryTolerances::guessSize, 0.5) of the old size the snapshot before the change held, as
+// the solver's tier-1 screen judges a lone partner. Growth isn't judged: an edit may grow it.
+// False where a size is unknown. Sets \a why for the warning.
+static bool nameMatchIsRemnant(const GeoFeature* geo,
+                               const char* oldElement,
+                               const std::string& nameMatch,
+                               std::string& why)
+{
+    const char* newElement = Data::findElementName(nameMatch.c_str());
+    double before = 0.0;
+    double after = 0.0;
+    if (!newElement || !newElement[0]
+        || !elementCacheSizes(geo, oldElement, newElement, before, after) || before <= 0.0
+        || after >= before * (1.0 - Data::GeometryTolerances().guessSize)) {
+        return false;
+    }
+    std::ostringstream text;
+    text << std::setprecision(3) << " (the name matches " << newElement << ", a remnant: size "
+         << after << " of the old " << before << "; the old element is gone)";
+    why = text.str();
+    return true;
 }
 
 PropertyLinkBase::PropertyLinkBase() = default;
@@ -1710,6 +1737,7 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
     if (feature == geo && (missing || reverse) && !inSolverDocument()) {
         bool resolvedMissing = false;
         std::string nameMatch;  // the name match's pick, to tell a geometric override (ops#20)
+        bool nameMatchExpands = false;  // the other matches are added too (a split, ops#88)
 
         if (elementName.newName.size() && !reverse) {
             size_t prefixOffset = strlen(subname) - strlen(element);
@@ -1740,6 +1768,8 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
 
                     missing = false;
                     nameMatch = elementName.oldName;
+                    nameMatchExpands =
+                        foundMappedElements.size() > 1 && canUseMultipleMatchedNames();
 
                     if (foundMappedElements.size() > 1) {
                         FC_WARN(propertyName(this)
@@ -1817,6 +1847,21 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                            << " auto change element reference " << ret->getFullName() << " "
                            << oldName << " -> " << newName);
                 }
+            }
+            else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
+                     && oldElement[0]
+                     && nameMatchIsRemnant(geo, oldElement, nameMatch, why)) {
+                // B2 (ops#1334, solver off): the name match alone, with no element at the old
+                // geometry, is smaller than the old element by more than the solver's guess ratio:
+                // a remnant (648's PE131 took a 7.5 um sliver of a merged edge), not the element.
+                // It breaks, loudly, as tier 1's partner does with the solver on.
+                // Not when the multi-match flags add the other matches too: the pieces of a split
+                // together are the element (ops#88; TestNamingSolver's multi-match expansion).
+                missing = true;
+                elementName.oldName = shadow.oldName;
+                std::size_t at = oldElement - shadow.oldName.c_str();
+                elementName.oldName.insert(at, Data::MISSING_PREFIX);
+                elementName.newName = shadow.newName;  // for the warning
             }
             else if (migrating && !missing && oldElement && oldElement[0]
                      && nameHit != oldElement) {

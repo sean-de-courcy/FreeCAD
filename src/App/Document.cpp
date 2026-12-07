@@ -637,6 +637,26 @@ bool App::openedWithOlderNaming(const Document* doc)
     return it != documentNamingRevisions.end() && it->second.older;
 }
 
+namespace
+{
+std::set<const App::Document*> documentsInNamingMigration;
+}
+
+bool App::inNamingMigration(const Document* doc)
+{
+    return documentsInNamingMigration.count(doc) != 0;
+}
+
+void App::setInNamingMigration(const Document* doc, bool on)
+{
+    if (on) {
+        documentsInNamingMigration.insert(doc);
+    }
+    else {
+        documentsInNamingMigration.erase(doc);
+    }
+}
+
 bool App::anyOpenedWithOlderNaming()
 {
     return std::any_of(documentNamingRevisions.begin(),

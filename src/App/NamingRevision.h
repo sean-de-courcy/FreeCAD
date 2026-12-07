@@ -33,6 +33,13 @@ int namingRevisionOf(const Document* doc);
 /// at the end of the open hasn't run since.
 bool openedWithOlderNaming(const Document* doc);
 
+/// Whether \a doc is in its naming migration's recompute at the end of its open
+/// (Application::recomputeAtOpen(), ops#1334 B1): the solver classifies a hit that moved there.
+bool inNamingMigration(const Document* doc);
+
+/// Marks \a doc as in, or out of, its naming migration's recompute (recomputeAtOpen()).
+void setInNamingMigration(const Document* doc, bool on);
+
 /// Whether any document is openedWithOlderNaming(): the pass's whole cost for current files.
 bool anyOpenedWithOlderNaming();
 

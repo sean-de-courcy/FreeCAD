@@ -42,6 +42,7 @@
 #include "Expression.h"
 #include "GeoFeature.h"
 #include "NameTable.h"
+#include "NamingRevision.h"
 #include "MappedElement.h"
 #include "PropertyExpressionEngine.h"
 #include "PropertyGeo.h"
@@ -517,6 +518,26 @@ void setElementHoldsPointFunction(ElementHoldsPointFunction function)
 void setElementHoldsPointAlongFunction(ElementHoldsPointAlongFunction function)
 {
     elementHoldsPointAlongFunction = function;
+}
+
+namespace
+{
+ElementCacheSizesFunction elementCacheSizesFunction = nullptr;
+}
+
+void setElementCacheSizesFunction(ElementCacheSizesFunction function)
+{
+    elementCacheSizesFunction = function;
+}
+
+bool elementCacheSizes(const GeoFeature* geo,
+                       const std::string& oldElement,
+                       const std::string& newElement,
+                       double& before,
+                       double& after)
+{
+    return elementCacheSizesFunction
+        && elementCacheSizesFunction(geo, oldElement, newElement, before, after);
 }
 
 void setElementSweepDirectionFunction(ElementSweepDirectionFunction function)
@@ -2452,6 +2473,157 @@ bool solveElementReferences(DocumentObject* feature,
             });
             if (!anyMissing && !exactMayNeedSolving() && !ownerPassThrough) {
                 continue;
+            }
+        }
+        // B1's merged class (ops#1334, case 2): in a document's naming migration recompute, an
+        // exact hit that left its saved place with nothing there now, which carries another
+        // element's name too (a refine that merged faces keeps every piece's name, the
+        // design's S) and contains the old element (the same kind, direction and radii, the old
+        // box within its box, no smaller), is the merged element. It binds, with a lasting
+        // `merged` record and its Warning, holding the old name: never silently. Outside a
+        // migration a moved-alone hit keeps its name as before (ops#105).
+        if (!reverse && inNamingMigration(feature->getDocument())) {
+            std::set<const SolverEntry*> merged;
+            auto namesOf = [&](const std::string& index) -> const std::vector<std::string>* {
+                for (const auto& element : pool(indexType(index))) {
+                    if (element.index == index) {
+                        return &element.names;
+                    }
+                }
+                return nullptr;
+            };
+            for (const auto* entry : entries) {
+                if (entry->kind != SolverEntry::Kind::Exact || entry->guessed
+                    || !entry->guess.empty() || passThroughOf(*entry) != PassThrough::None) {
+                    continue;
+                }
+                // The hits exactNeedsSolving() leaves to solveOwner() stay there (review
+                // macrefc7-r1 F1): a turned target (decisions 234, 236), an ordered hit, a marked
+                // cap or piece (ops#360, ops#386), a twin of two or more: the solver judges their
+                // places against their twins, which neither class below does.
+                {
+                    const std::string plain = Data::ownSectionsOf(entry->exactName);
+                    if (entry->turned || Data::isOrderedName(plain) || Data::isMarkedCapName(plain)
+                        || Data::isMarkedPieceName(plain)) {
+                        continue;
+                    }
+                    if (!entry->oldFingerprint.empty()) {
+                        const auto record =
+                            recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+                        if (record.isValid() && record.twinCount >= 2) {
+                            continue;
+                        }
+                    }
+                }
+                // Fix B's marker (ops#1334, ops#1303): an exact hit on a circle edge this build's
+                // refine fused from pieces (an alias whose last section is RFF) binds, with a
+                // lasting `fused` record and its Warning: the edge it named may be only a piece
+                // of the one it finds now.
+                if (const auto* names = namesOf(entry->oldIndex);
+                    names && std::any_of(names->begin(), names->end(), [](const std::string& n) {
+                        return Data::NameAncestry::isRefineFused(n);
+                    })) {
+                    const std::string& hit = entry->oldIndex;
+                    SolverResolution resolution;
+                    resolutionFor(*entry, hit, entry->exactName, resolution);
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(*entry, "fused");
+                    const std::string& was = entry->storedIndex.empty() ? hit : entry->storedIndex;
+                    resolution.guess.origIndex = was;
+                    resolutions[entry->prop].push_back(resolution);
+                    ReferenceReport::Entry item;
+                    item.status = ReferenceReport::Status::Guessed;
+                    item.tier = 0;
+                    item.kind = "fused";
+                    item.newIndex = hit;
+                    item.evidence = "migration: " + hit
+                        + " is a circle edge this build's refine fused from pieces; check what"
+                          " depends on it";
+                    FC_LOG(referenceName(entry->prop)
+                           << "[" << entry->index << "]: " << entry->exactName << " -> " << hit
+                           << " (" << item.evidence << ")");
+                    report(*entry, std::move(item));
+                    merged.insert(entry);
+                    continue;
+                }
+                if (entry->oldFingerprint.empty()) {
+                    continue;
+                }
+                auto saved = recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+                if (saved.isValid() && entry->frame) {
+                    saved = saved.transformed(*entry->frame, tolerances.angle);
+                }
+                const std::string& hit = entry->oldIndex;
+                const auto& now = fingerprintOf(hit);
+                if (!saved.isValid() || !now.isValid() || !saved.size || !now.size
+                    || Data::atSamePlace(saved, now, diagonal, tolerances, continuationDistance)
+                    || *now.size <= *saved.size * (1.0 + tolerances.placeSize)
+                    || !Data::intrinsicAgrees(saved, now, tolerances)) {
+                    continue;
+                }
+                const double eps = continuationDistance * std::max(1.0, diagonal);
+                if (!saved.extentMin || !saved.extentMax || !now.extentMin || !now.extentMax) {
+                    continue;
+                }
+                const auto& lo = *saved.extentMin;
+                const auto& hi = *saved.extentMax;
+                const auto& nlo = *now.extentMin;
+                const auto& nhi = *now.extentMax;
+                if (lo.x < nlo.x - eps || lo.y < nlo.y - eps || lo.z < nlo.z - eps
+                    || hi.x > nhi.x + eps || hi.y > nhi.y + eps || hi.z > nhi.z + eps) {
+                    continue;
+                }
+                const auto places = elementsAt(saved, hit, true);
+                if (!places || !places->empty()) {
+                    continue;  // something sits where it was, or unscanned: the solver decides
+                }
+                // Name evidence: another name on the element that isn't the held name's twin
+                const std::vector<std::string>* names = namesOf(hit);
+                const std::string held = entry->exactName;
+                // Pool names are plain; the held name is in the map's form (review macrefc7-r1 F2)
+                const std::string plainHeld = plainName(held);
+                const bool evidenced = names
+                    && std::any_of(names->begin(), names->end(), [&](const std::string& name) {
+                           return !held.empty() && name != held && name != plainHeld
+                               && mapForm(name) != held && !Data::isTwinName(name, plainHeld);
+                       });
+                if (!evidenced) {
+                    continue;
+                }
+                SolverResolution resolution;
+                resolutionFor(*entry, hit, held, resolution);
+                resolution.status = SolverResolution::Status::Guessed;
+                resolution.guess = guessRecordFor(*entry, "merged");
+                const std::string& was = entry->storedIndex.empty() ? hit : entry->storedIndex;
+                resolution.guess.origIndex = was;
+                resolutions[entry->prop].push_back(resolution);
+                ReferenceReport::Entry item;
+                item.status = ReferenceReport::Status::Guessed;
+                item.tier = 0;
+                item.kind = "merged";
+                item.newIndex = hit;
+                std::ostringstream text;
+                text << std::setprecision(3) << "migration: " << was << " was merged into " << hit
+                     << " by this build (size " << *saved.size << " -> " << *now.size
+                     << "); check what depends on it";
+                item.evidence = text.str();
+                FC_LOG(referenceName(entry->prop)
+                       << "[" << entry->index << "]: " << held << " -> " << hit << " ("
+                       << item.evidence << ")");
+                report(*entry, std::move(item));
+                merged.insert(entry);
+            }
+            if (!merged.empty()) {
+                entries.erase(std::remove_if(entries.begin(),
+                                             entries.end(),
+                                             [&merged](const auto* e) { return merged.count(e) > 0; }),
+                              entries.end());
+                anyMissing = std::any_of(entries.begin(), entries.end(), [](const auto* e) {
+                    return e->kind == SolverEntry::Kind::Missing;
+                });
+                if (entries.empty()) {
+                    continue;
+                }
             }
         }
         if (!anyMissing && !reverse) {

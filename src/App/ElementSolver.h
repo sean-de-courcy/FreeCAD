@@ -168,6 +168,17 @@ public:
     /// The op code of a profile join's section (ops#1149; PartDesign's FeatureExtrude.cpp)
     static constexpr const char* profileJoinOpCode = "PJN";
 
+    /// The op code of the marker a refine appends to one alias of a circle edge it fused from
+    /// pieces (ops#1303, Part's OpCodes::RefineFuse; notes\refine-split-pieces-1303-design.md)
+    static constexpr const char* refineFuseOpCode = "RFF";
+
+    /** True if \a name is a refine-fused marker alias (ops#1334 fix B): a name of two or more
+     * sections whose LAST section has the op code refineFuseOpCode. A later cut appends its own
+     * section to every alias, so an RFF section followed by another counts not; nor does a lone
+     * RFF section, which no refine writes.
+     */
+    static bool isRefineFused(std::string_view name);
+
     /** True if \a name is a piece of a profile join that its pieces left again (ops#1149).
      * \a oldName must be one section (a split of the joined element is isSplitUnjoinedPieceOf()'s).
      * Where it is a join (`_;<piece names>;<tag>;PJN;0;<type>;0;GEN;_`, two or more linked names,

@@ -254,6 +254,16 @@ public:
         double atol = 1e-10
     ) const override;
 
+    /// The size (length or area) of \a oldElement in the snapshot taken before the shape changed
+    /// (searchElementCache()'s), and of \a newElement of the shape now (ops#1334 B2). False where
+    /// either is unknown: no snapshot, another type, a vertex.
+    bool elementCacheSizes(
+        const std::string& oldElement,
+        const std::string& newElement,
+        double& before,
+        double& after
+    ) const;
+
     static TopoShape makeTopoShape(
         const App::DocumentObject* documentObject,
         const TopoDS_Shape& newShape = TopoDS_Shape(),

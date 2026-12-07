@@ -469,6 +469,15 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     else if (guess.kind == "expanded") {
         ss << capitalized(typeName) << " reference split: " << elements << forOriginal;
     }
+    else if (guess.kind == "merged") {
+        // B1 (ops#1334): the old element is part of a larger one now; the name came along
+        ss << capitalized(typeName) << " reference merged: " << elements << forOriginal;
+    }
+    else if (guess.kind == "fused") {
+        // Fix B's marker (ops#1303, ops#1334): this build's refine fused the circle edge
+        ss << capitalized(typeName) << " reference on a refine-fused circle edge: " << elements
+           << forOriginal;
+    }
     else if (guess.kind == "piece" && elements == original) {
         // The pick is the piece that kept the original's name (G3; the Fable review of fork
         // PR 117, finding 1)
@@ -501,6 +510,12 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     }
     else if (guess.kind == "rejoin") {
         evidence = "joined with others on one curve";
+    }
+    else if (guess.kind == "merged") {
+        evidence = "this build merged the old " + type + " into it; check what depends on it";
+    }
+    else if (guess.kind == "fused") {
+        evidence = "this build's refine fused the edge's pieces; check what depends on it";
     }
     if (!evidence.empty()) {
         ss << ", " << evidence;
