@@ -3238,6 +3238,74 @@ const std::vector<std::string>& Feature::searchElementCache(
     return it->second.names;
 }
 
+bool Feature::elementCacheSizes(
+    const std::string& oldElement,
+    const std::string& newElement,
+    double& before,
+    double& after
+) const
+{
+    auto it = _elementCache.find(oldElement);
+    if (it == _elementCache.end() || it->second.shape.isNull() || newElement.empty()) {
+        return false;
+    }
+    auto propShape = &Shape;
+    std::size_t skip = 0;
+    for (const auto& v : _elementCachePrefixMap) {
+        if (boost::starts_with(newElement, v.first)) {
+            propShape = v.second;
+            skip = v.first.size();
+            break;
+        }
+    }
+    const TopoDS_Shape& old = it->second.shape.getShape();
+    TopoDS_Shape now;
+    try {
+        now = propShape->getShape().getSubShape(newElement.c_str() + skip, true);
+    }
+    catch (const Base::Exception&) {
+        return false;
+    }
+    if (old.IsNull() || now.IsNull() || old.ShapeType() != now.ShapeType()) {
+        return false;
+    }
+    auto sizeOf = [](const TopoDS_Shape& shape) {
+        GProp_GProps props;
+        if (shape.ShapeType() == TopAbs_EDGE) {
+            BRepGProp::LinearProperties(shape, props);
+        }
+        else {
+            BRepGProp::SurfaceProperties(shape, props);
+        }
+        return props.Mass();
+    };
+    if (old.ShapeType() != TopAbs_EDGE && old.ShapeType() != TopAbs_FACE) {
+        return false;
+    }
+    before = sizeOf(old);
+    after = sizeOf(now);
+    return true;
+}
+
+namespace
+{
+// App::ElementCacheSizesFunction (ops#1334 B2)
+bool elementCacheSizesOf(
+    const App::GeoFeature* geo,
+    const std::string& oldElement,
+    const std::string& newElement,
+    double& before,
+    double& after
+)
+{
+    const auto feature = dynamic_cast<const Part::Feature*>(geo);
+    return feature && feature->elementCacheSizes(oldElement, newElement, before, after);
+}
+
+const bool elementCacheSizesRegistered
+    = (App::setElementCacheSizesFunction(&elementCacheSizesOf), true);
+}  // namespace
+
 TopLoc_Location Feature::getLocation() const
 {
     Base::Placement pl = this->Placement.getValue();

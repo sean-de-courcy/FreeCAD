@@ -12487,6 +12487,28 @@ bool hasRole(const SolveOutcome& outcome, const char* role)
 
 }  // namespace
 
+// Fix B's marker (ops#1334, ops#1303): an alias counts as refine-fused only when RFF is its last
+// section, as the refine appends it (the first name, then `makeEncodedSection(..., "RFF", ...)`)
+TEST(RefineFused, predicate)
+{
+    const auto edge = generated({sketchEdge(1)}, 7, "XTR", 'E');
+    const auto marker = section({}, {}, 9, Data::NameAncestry::refineFuseOpCode, 0, 'E', {});
+    const auto fused = edge + "|" + marker;
+    EXPECT_TRUE(Data::NameAncestry::isRefineFused(fused));
+    //   the first name alone, a lone RFF section, a cut after the marker: no marker
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(edge));
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(marker));
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(""));
+    const auto cut = fused + "|" + section({}, {}, 11, "CUT", 0, 'E', {"MOD"});
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(cut));
+    //   another op code last
+    const auto other = edge + "|" + section({}, {}, 9, "RFX", 0, 'E', {});
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(other));
+    //   RFF inside a linked name (escaped) is no top-level section
+    const auto linked = generated({fused}, 12, "FLT", 'F');
+    EXPECT_FALSE(Data::NameAncestry::isRefineFused(linked));
+}
+
 TEST(CodeSiblings, predicate)
 {
     CodeWalls w;

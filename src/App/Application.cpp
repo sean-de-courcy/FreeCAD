@@ -132,6 +132,7 @@
 #include "FeatureTest.h"
 #include "FeaturePython.h"
 #include "ForkRelease.h"
+#include "NamingRevision.h"
 #include "GeoFeature.h"
 #include "GeoFeatureGroupExtension.h"
 #include "ImagePlane.h"
@@ -1442,7 +1443,26 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
         try {
             // Its own objects only: a touched object of another open document is the user's
             // state, not this open's (review pr323e-r1 R1-4); the members it depends on were
-            // recomputed before it
+            // recomputed before it. A migrated one is marked for the solver meanwhile (ops#1334 B1)
+            struct MigrationMark
+            {
+                const Document* doc;
+                MigrationMark(const Document* d, bool on)
+                    : doc(on ? d : nullptr)
+                {
+                    if (doc) {
+                        setInNamingMigration(doc, true);
+                    }
+                }
+                ~MigrationMark()
+                {
+                    if (doc) {
+                        setInNamingMigration(doc, false);
+                    }
+                }
+                MigrationMark(const MigrationMark&) = delete;
+                MigrationMark& operator=(const MigrationMark&) = delete;
+            } mark(doc, std::find(migrated.begin(), migrated.end(), doc) != migrated.end());
             doc->recompute({}, false, &hasError, Document::DepNoXLinked);
         }
         catch (Base::Exception& e) {

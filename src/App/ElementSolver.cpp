@@ -1105,6 +1105,12 @@ bool NameAncestry::isMadeFromPiecesOf(
     return true;
 }
 
+bool NameAncestry::isRefineFused(std::string_view name)
+{
+    const auto sections = splitSections(name);
+    return sections.size() >= 2 && decodeSection(sections.back()).opCode == refineFuseOpCode;
+}
+
 bool NameAncestry::isIdentityCode(std::string_view opCode)
 {
     return opCode.size() > 3 && opCode.substr(0, 3) == "FCW" && opCode[3] >= '0'
