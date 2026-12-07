@@ -155,6 +155,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestStudioDressUp.py
     PartDesignTests/TestDressUpRelinkHome.py
     PartDesignTests/TestDressUpRelinkPlace.py
+    PartDesignTests/TestRemnantSplit.py
     PartDesignTests/TestConfigurations.py
 )
 
