@@ -81,6 +81,9 @@
 #include <Base/Placement.h>
 #include <Base/Tools.h>
 
+#include <App/ElementNamingUtils.h>
+#include <App/ElementSolver.h>
+#include <App/ForkRelease.h>
 #include <Mod/Part/App/TopoShape.h>
 #include <Mod/Part/App/FaceMakerCheese.h>
 #include <Mod/Part/App/KernelBudget.h>
@@ -476,6 +479,102 @@ bool sidesMergedIntoBase(
         }
     }
     return true;
+}
+
+/** The fork release that first merges a helix side into the wall it lies on (ops#1303 C1, fork
+ * PR 675). A reference in a file of an older release to a face so merged binds with a Warning
+ * (ops#1334; markDeclaredMerges()).
+ */
+constexpr int sideMergeRelease = 16;
+static_assert(sideMergeRelease <= App::ForkRelease, "a release this build has reached");
+
+/** Declares the merges of a kept cylinder build (ops#1334, ops#1303 C1): each face of \a solid on
+ * a radius in \a radii that holds an interior point of a converted side of \a sweep (a 5 x 5 grid
+ * on each) gets one alias more, its first name with an MRG section whose index is
+ * sideMergeRelease (Data::NameAncestry::declaredMergeOpCode). A base face on that radius the side
+ * didn't merge into holds none of the side's points: it stays unmarked. No name changes.
+ */
+void markDeclaredMerges(
+    Part::TopoShape& solid,
+    const TopoDS_Shape& sweep,
+    const gp_Ax1& axis,
+    const std::vector<double>& radii
+)
+{
+    std::vector<std::pair<double, gp_Pnt>> samples;
+    for (TopExp_Explorer xf(sweep, TopAbs_FACE); xf.More(); xf.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(xf.Current());
+        const double r = radiusOnAxis(face, axis, radii);
+        if (r < 0) {
+            continue;
+        }
+        BRepAdaptor_Surface adaptor(face);
+        BRepTopAdaptor_FClass2d inside(face, Precision::PConfusion());
+        double u0 = 0;
+        double u1 = 0;
+        double v0 = 0;
+        double v1 = 0;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        for (int i = 1; i <= 5; ++i) {
+            for (int j = 1; j <= 5; ++j) {
+                const gp_Pnt2d uv(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 6);
+                if (inside.Perform(uv) == TopAbs_IN) {
+                    samples.emplace_back(r, adaptor.Value(uv.X(), uv.Y()));
+                }
+            }
+        }
+    }
+    const int count = solid.countSubShapes(TopAbs_FACE);
+    for (int index = 1; index <= count; ++index) {
+        const TopoDS_Face face = TopoDS::Face(solid.getSubShape(TopAbs_FACE, index));
+        const double r = radiusOnAxis(face, axis, radii);
+        if (r < 0) {
+            continue;
+        }
+        BRepAdaptor_Surface adaptor(face);
+        const gp_Cylinder cylinder = adaptor.Cylinder();
+        BRepTopAdaptor_FClass2d inside(face, Precision::PConfusion());
+        double u0 = 0;
+        double u1 = 0;
+        double v0 = 0;
+        double v1 = 0;
+        BRepTools::UVBounds(face, u0, u1, v0, v1);
+        const bool holdsSide = std::any_of(samples.begin(), samples.end(), [&](const auto& sample) {
+            if (sample.first != r) {
+                return false;
+            }
+            double u = 0;
+            double v = 0;
+            ElSLib::Parameters(cylinder, sample.second, u, v);
+            while (u < u0 - Precision::PConfusion()) {
+                u += 2 * std::numbers::pi;
+            }
+            while (u > u1 + Precision::PConfusion()) {
+                u -= 2 * std::numbers::pi;
+            }
+            return inside.Perform(gp_Pnt2d(u, v)) == TopAbs_IN;
+        });
+        if (!holdsSide) {
+            continue;
+        }
+        const Data::IndexedName indexed("Face", index);
+        const auto names = solid.getElementMappedNames(indexed);
+        if (names.empty()) {
+            continue;
+        }
+        Data::DecodedMappedSection section;
+        section.iterationTag = std::to_string(solid.Tag);
+        section.opCode = Data::NameAncestry::declaredMergeOpCode;
+        section.index = std::to_string(sideMergeRelease);
+        section.elementType = 'F';
+        section.duplicateCount = "0";
+        section.mapperFlags = {Data::MAPPER_FLAG_GENERATED};
+        const Data::MappedName alias(
+            names.front().first.toString() + Data::NAME_SECTION_DELIMINATOR
+            + Data::MappedName::makeEncodedSection(section)
+        );
+        solid.setElementName(indexed, alias, solid.Tag, &names.front().second, false);
+    }
 }
 
 bool facesOnOneCylinderMeet(
@@ -1351,6 +1450,10 @@ App::DocumentObjectExecReturn* Helix::execute()
                     // change of Refine alone recomputes, and gets the B-spline sides with Refine
                     // off (the skeptic of ruling A)
                     this->rawShape = TopoShape();
+                    // the faces the sides merged into say so to older files' references (ops#1334)
+                    if (nameResult) {
+                        markDeclaredMerges(solid, named.getShape(), helixAxis, onCylinders);
+                    }
                 }
                 if (!isSingleSolidRuleSatisfied(solid.getShape())) {
                     return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(

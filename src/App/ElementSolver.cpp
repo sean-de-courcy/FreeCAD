@@ -1111,6 +1111,28 @@ bool NameAncestry::isRefineFused(std::string_view name)
     return sections.size() >= 2 && decodeSection(sections.back()).opCode == refineFuseOpCode;
 }
 
+int NameAncestry::declaredMergeRelease(std::string_view name)
+{
+    const std::string own = ownSectionsOf(name);
+    if (own.find(declaredMergeOpCode) == std::string::npos) {
+        return 0;
+    }
+    int release = 0;
+    for (auto section : splitSections(own)) {
+        const DecodedMappedSection& decoded = decodeSection(section);
+        if (decoded.opCode != declaredMergeOpCode) {
+            continue;
+        }
+        try {
+            release = std::max(release, std::stoi(decoded.index));
+        }
+        catch (const std::exception&) {
+            // not a release: not a marker this build wrote
+        }
+    }
+    return release;
+}
+
 bool NameAncestry::isIdentityCode(std::string_view opCode)
 {
     return opCode.size() > 3 && opCode.substr(0, 3) == "FCW" && opCode[3] >= '0'
@@ -3589,6 +3611,56 @@ bool atSamePlace(
 bool isOrderedName(std::string_view name)
 {
     return isOrdered(name);
+}
+
+bool isOrderedSiblingName(std::string_view name, std::string_view other)
+{
+    const std::string own = ownSectionsOf(name);
+    const std::string otherOwn = ownSectionsOf(other);
+    const auto sections = NameAncestry::splitSections(own);
+    const auto otherSections = NameAncestry::splitSections(otherOwn);
+    if (sections.empty() || sections.size() != otherSections.size()) {
+        return false;
+    }
+    // The iteration tag is left out: a reopened document can give its features other tags
+    // (PR 675's rim arc: 704 saved, 1388 now), and findSimilarNames() matched the pair already.
+    auto untagged = [](std::string_view section) {
+        DecodedMappedSection decoded = decodeSection(section);
+        decoded.iterationTag.clear();
+        return decoded;
+    };
+    for (std::size_t i = 0; i + 1 < sections.size(); ++i) {
+        if (sections[i] != otherSections[i] && !(untagged(sections[i]) == untagged(otherSections[i]))) {
+            return false;
+        }
+    }
+    DecodedMappedSection last = untagged(sections.back());
+    DecodedMappedSection otherLast = untagged(otherSections.back());
+    auto ordinal = [](const std::string& count, int& k, std::string& n) {
+        const auto at = count.find("of");
+        if (at == std::string::npos || at == 0 || at + 2 >= count.size()) {
+            return false;
+        }
+        try {
+            k = std::stoi(count.substr(0, at));
+        }
+        catch (const std::exception&) {
+            return false;
+        }
+        n = count.substr(at + 2);
+        return true;
+    };
+    int k = 0;
+    int otherK = 0;
+    std::string n;
+    std::string otherN;
+    if (!last.hasMapperFlag("ORD") || !otherLast.hasMapperFlag("ORD")
+        || !ordinal(last.duplicateCount, k, n) || !ordinal(otherLast.duplicateCount, otherK, otherN)
+        || n != otherN || k == otherK) {
+        return false;
+    }
+    otherLast.duplicateCount = last.duplicateCount;
+    return last == otherLast;
 }
 
 bool isMarkedCapName(std::string_view name)

@@ -1862,6 +1862,7 @@ set(PartDesign_CompatGen8
     PartDesignTests/Compat/gen8/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8/FilletNotchCrease.oracle.json
     PartDesignTests/Compat/gen8/HelixOnTubeWall.FCStd
+    PartDesignTests/Compat/gen8/HelixOnTubeWall.delta.json
     PartDesignTests/Compat/gen8/HelixOnTubeWall.oracle.json
     PartDesignTests/Compat/gen8/PipeKinkCorner.FCStd
     PartDesignTests/Compat/gen8/PipeKinkCorner.delta.json
@@ -1886,6 +1887,7 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.oracle.json
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.FCStd
+    PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.delta.json
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.oracle.json
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.FCStd
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.delta.json

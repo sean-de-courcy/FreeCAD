@@ -1296,5 +1296,384 @@ class TestHelix(unittest.TestCase):
             FreeCAD.closeDocument(self.Doc.Name)
             self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
 
+    # ops#1334 (c909's rulings on PR 675's recheck): a file saved before C1 holds references to
+    # the side and the wall as two faces, and to the rim arc between them. Opened in a build
+    # that merges them, a reference into the merge binds with a Warning, and one to the rim arc,
+    # which is gone, breaks: never silently, solver on or off.
+    def makeOlderHelixFile(self, solver, release):
+        """S2 (makeTubeHelix's tube, the rectangle r 29..30, z 6.5..7.5, 0.07 turn at pitch 16)
+        built at Angle -1e-6, integration's path: the side a B-spline face beside the wall, the
+        wall's rim at z 7 in two arcs (5.89 and 182.6 mm long). Datum points on the side, the wall
+        and the short arc; saved, then the file as a fork-2.0.0 user has it: \a release as its
+        ForkRelease and Angle 0. Returns the file's path and the datums' saved elements."""
+        import re
+        import shutil
+        import tempfile
+        import zipfile
+
+        self.Doc.ReferenceSolver = solver
+        helix = self.makeTubeHelix([(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)], 16.0, 1.12)
+        helix.Angle = -1e-6
+        self.Doc.recompute()
+        shape = helix.Shape
+        faces = list(enumerate(shape.Faces, 1))
+        side = [i for i, f in faces if f.Surface.__class__.__name__ != "Cylinder" and self.onRadius(f, 30)]
+        wall = [i for i, f in faces if f.Surface.__class__.__name__ == "Cylinder" and self.onRadius(f, 30)]
+        arcs = sorted(
+            (e.Length, i)
+            for i, e in enumerate(shape.Edges, 1)
+            if e.Curve.__class__.__name__ == "Circle"
+            and abs(e.Curve.Radius - 30) < 1e-9
+            and abs(e.CenterOfMass.z - 7) < 1e-9
+        )
+        self.assertEqual((len(side), len(wall), len(arcs)), (1, 1, 2))
+        # the side reaches z 7 after a rise of 0.5, at the angle 2 pi 0.5 / 16
+        self.assertAlmostEqual(arcs[0][0], 30 * 2 * pi * 0.5 / 16, delta=1e-6)
+        self.assertAlmostEqual(arcs[1][0], 30 * 2 * pi * (1 - 0.5 / 16), delta=1e-6)
+        refs = {"OnSide": f"Face{side[0]}", "OnWall": f"Face{wall[0]}", "OnArc": f"Edge{arcs[0][1]}"}
+        body = self.Doc.getObject("Body")
+        for name, element in refs.items():
+            datum = body.newObject("PartDesign::Point", name)
+            datum.AttachmentSupport = [(helix, element)]
+            datum.MapMode = "CenterOfMass"
+        # a later feature: a reference through it to the wall's face it continues
+        chamfer = body.newObject("PartDesign::Chamfer", "Later")
+        inner = [
+            i
+            for i, e in enumerate(shape.Edges, 1)
+            if e.Curve.__class__.__name__ == "Circle"
+            and abs(e.Curve.Radius - 26) < 1e-9
+            and abs(e.CenterOfMass.z) < 1e-9
+        ]
+        chamfer.Base = (helix, [f"Edge{inner[0]}"])
+        chamfer.Size = 0.5
+        self.Doc.recompute()
+        later = [
+            i
+            for i, f in enumerate(chamfer.Shape.Faces, 1)
+            if f.Surface.__class__.__name__ == "Cylinder" and self.onRadius(f, 30)
+        ]
+        datum = body.newObject("PartDesign::Point", "OnLater")
+        datum.AttachmentSupport = [(chamfer, f"Face{later[0]}")]
+        datum.MapMode = "CenterOfMass"
+        refs["OnLater"] = f"Face{later[0]}"
+        # a reference through a sub-object path: a binder outside the body on Body.Helix.<wall>
+        binder = self.Doc.addObject("PartDesign::SubShapeBinder", "Binder")
+        binder.Support = [(body, (f"Helix.Face{wall[0]}",))]
+        refs["Binder"] = f"Helix.Face{wall[0]}"
+        self.Doc.recompute()
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        saved = f"{folder}/built.FCStd"
+        self.Doc.saveAs(saved)
+        older = f"{folder}/older.FCStd"
+        with zipfile.ZipFile(saved) as zin, zipfile.ZipFile(older, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "Document.xml":
+                    text = data.decode()
+                    text = re.sub(r'ForkRelease="\d+"', f'ForkRelease="{release}"', text)
+                    angle = re.search(
+                        r'<Object name="Helix"[^>]*>.*?<Property name="Angle"[^>]*>\s*<Float value="([^"]+)"',
+                        text,
+                        re.S,
+                    )
+                    text = text[: angle.start(1)] + "0" + text[angle.end(1) :]
+                    data = text.encode()
+                zout.writestr(item, data)
+        return older, refs
+
+    def openOlderHelixFile(self, path):
+        """Opens \a path (its recompute at open runs) and recomputes it once more"""
+        doc = FreeCAD.openDocument(path)
+        name = doc.Name  # the test may close it: the cleanup reads the name, not the object
+        self.addCleanup(lambda: FreeCAD.closeDocument(name) if name in FreeCAD.listDocuments() else None)
+        for obj in doc.Objects:
+            obj.touch()
+        doc.recompute()
+        return doc
+
+    def testReferencesIntoTheMergedWallOfAnOlderFileWarn(self):
+        """The side and the wall of a file saved before C1 (release 15) are now one r 30 cylinder
+        face, which wholly covers both. Their datums bind to it, with a Warning that says it was
+        merged, at the recompute at open and every recompute after; the face's centre of mass is
+        the merged wall's (the side's part above z 7 lifts it off the axis), not the side's.
+        Control: the same file at release 16 (saved by a build that merges) warns not (a new model:
+        testReferencesOnTheMergedWallOfANewModelDontWarn)."""
+        for solver in (True, False):
+            with self.subTest(solver=solver):
+                path, refs = self.makeOlderHelixFile(solver, 15)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+                doc = self.openOlderHelixFile(path)
+                helix = doc.getObject("Helix")
+                walls = [i for i, f in enumerate(helix.Shape.Faces, 1) if self.onRadius(f, 30)]
+                self.assertEqual(len(walls), 1)
+                merged = helix.Shape.Faces[walls[0] - 1]
+                self.assertEqual(merged.Surface.__class__.__name__, "Cylinder")
+                later = doc.getObject("Later")
+                laterWalls = [i for i, f in enumerate(later.Shape.Faces, 1) if self.onRadius(f, 30)]
+                self.assertEqual(len(laterWalls), 1)
+                datum = doc.getObject("OnLater")
+                self.assertEqual(datum.AttachmentSupport[0][1], (f"Face{laterWalls[0]}",))
+                self.assertIn("Warning", datum.State)
+                binder = doc.getObject("Binder")
+                self.assertEqual(binder.Support[0][1], (f"Helix.Face{walls[0]}",))
+                self.assertIn("Warning", binder.State)
+                self.assertIn("merged", binder.getStatusString())
+                for name in ("OnSide", "OnWall"):
+                    datum = doc.getObject(name)
+                    self.assertEqual(datum.AttachmentSupport[0][1], (f"Face{walls[0]}",))
+                    self.assertIn("Warning", datum.State, name)
+                    self.assertIn("merged", datum.getStatusString(), name)
+                    self.assertLess((datum.Placement.Base - merged.CenterOfMass).Length, 1e-6)
+                    doc.recompute()
+                    datum.touch()
+                    doc.recompute()
+                    self.assertIn("Warning", datum.State, name)
+                FreeCAD.closeDocument(doc.Name)
+        for solver in (True, False):
+            with self.subTest(solver=solver, release=16):
+                path, refs = self.makeOlderHelixFile(solver, 16)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+                doc = self.openOlderHelixFile(path)
+                for name in ("OnSide", "OnWall", "OnLater", "Binder"):
+                    self.assertNotIn("Warning", doc.getObject(name).State, name)
+                FreeCAD.closeDocument(doc.Name)
+
+    def testReferencesOnTheMergedWallOfANewModelDontWarn(self):
+        """A datum picked on the merged wall of a model built here, and one through a later
+        feature, never warn (ops#1334, R4 of PR 675's pre-push review): solver on and off, at the
+        recompute, after a save and reopen, and after touching every feature."""
+        import shutil
+        import tempfile
+
+        for solver in (True, False):
+            with self.subTest(solver=solver):
+                self.Doc.ReferenceSolver = solver
+                helix = self.makeTubeHelix(
+                    [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)], 16.0, 1.12
+                )
+                body = self.Doc.getObject("Body")
+                walls = [i for i, f in enumerate(helix.Shape.Faces, 1) if self.onRadius(f, 30)]
+                self.assertEqual(len(walls), 1)
+                datum = body.newObject("PartDesign::Point", "OnMerged")
+                datum.AttachmentSupport = [(helix, f"Face{walls[0]}")]
+                datum.MapMode = "CenterOfMass"
+                chamfer = body.newObject("PartDesign::Chamfer", "Later")
+                inner = [
+                    i
+                    for i, e in enumerate(helix.Shape.Edges, 1)
+                    if e.Curve.__class__.__name__ == "Circle"
+                    and abs(e.Curve.Radius - 26) < 1e-9
+                    and abs(e.CenterOfMass.z) < 1e-9
+                ]
+                chamfer.Base = (helix, [f"Edge{inner[0]}"])
+                chamfer.Size = 0.5
+                self.Doc.recompute()
+                later = [i for i, f in enumerate(chamfer.Shape.Faces, 1) if self.onRadius(f, 30)]
+                self.assertEqual(len(later), 1)
+                onLater = body.newObject("PartDesign::Point", "OnLater")
+                onLater.AttachmentSupport = [(chamfer, f"Face{later[0]}")]
+                onLater.MapMode = "CenterOfMass"
+                self.Doc.recompute()
+                expected = {"OnMerged": f"Face{walls[0]}", "OnLater": f"Face{later[0]}"}
+
+                def check(doc, when):
+                    for name, element in expected.items():
+                        obj = doc.getObject(name)
+                        self.assertEqual(obj.AttachmentSupport[0][1], (element,), (name, when))
+                        self.assertNotIn("Warning", obj.State, (name, when))
+                        self.assertNotIn("Invalid", obj.State, (name, when))
+
+                check(self.Doc, "built")
+                folder = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, folder, True)
+                path = f"{folder}/new.FCStd"
+                self.Doc.saveAs(path)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+                doc = self.openOlderHelixFile(path)
+                check(doc, "reopened")
+                for obj in doc.Objects:
+                    obj.touch()
+                doc.recompute()
+                check(doc, "touched")
+                FreeCAD.closeDocument(doc.Name)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+
+    def testRetargetedReferenceOfAnOlderFileDropsItsMergeWarning(self):
+        """Solver off, a merged-face note belongs to the object and the element the reference
+        bound to (ops#1334, R3 of PR 675's pre-push review). The older file's OnSide retargeted to
+        the face of the same index on another object (a 12-sided prism, which has it) warns no
+        more; OnWall, still on the merged face, does."""
+        path, refs = self.makeOlderHelixFile(False, 15)
+        FreeCAD.closeDocument(self.Doc.Name)
+        self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+        doc = self.openOlderHelixFile(path)
+        helix = doc.getObject("Helix")
+        walls = [i for i, f in enumerate(helix.Shape.Faces, 1) if self.onRadius(f, 30)]
+        side = doc.getObject("OnSide")
+        self.assertEqual(side.AttachmentSupport[0][1], (f"Face{walls[0]}",))
+        self.assertIn("merged", side.getStatusString())
+        prism = doc.addObject("Part::Prism", "Other")
+        prism.Polygon = 12
+        prism.Placement.Base = Base.Vector(100, 0, 0)
+        doc.recompute()
+        self.assertGreaterEqual(len(prism.Shape.Faces), walls[0])
+        side.AttachmentSupport = [(prism, f"Face{walls[0]}")]
+        doc.recompute()
+        self.assertEqual(side.AttachmentSupport[0][0], prism)
+        self.assertEqual(side.AttachmentSupport[0][1], (f"Face{walls[0]}",))
+        self.assertNotIn("merged", side.getStatusString())
+        self.assertNotIn("Warning", side.State)
+        side.touch()
+        doc.recompute()
+        self.assertNotIn("Warning", side.State)
+        wall = doc.getObject("OnWall")
+        self.assertIn("Warning", wall.State)
+        self.assertIn("merged", wall.getStatusString())
+
+    def testPieceOfTheMergedWallKeepsItsReferenceThroughARename(self):
+        """A groove ring r 28..31 parts the merged r 30 wall of a new model into two bands; a
+        datum on the upper band (which holds the side, and so the merge's marker) keeps it when the
+        groove's profile is drawn anew a little lower (its edges renamed). The marker alias the
+        later feature continues is never matched as a second name of the band (ops#1334, R1 of PR
+        675's pre-push review): solver on and off, after a save and reopen, no Warning."""
+        import shutil
+        import tempfile
+
+        def ring(sketch, z0, z1):
+            sketch.deleteAllGeometry()
+            corners = [(28.0, z0), (31.0, z0), (31.0, z1), (28.0, z1)]
+            for i in range(4):
+                (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 4]
+                sketch.addGeometry(Part.LineSegment(Base.Vector(x1, y1, 0), Base.Vector(x2, y2, 0)))
+
+        def upperBand(feature):
+            bands = [
+                (f.BoundBox.ZMax, i)
+                for i, f in enumerate(feature.Shape.Faces, 1)
+                if self.onRadius(f, 30)
+            ]
+            self.assertEqual(len(bands), 2)
+            return f"Face{max(bands)[1]}"
+
+        for solver in (True, False):
+            with self.subTest(solver=solver):
+                self.Doc.ReferenceSolver = solver
+                helix = self.makeTubeHelix(
+                    [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)], 16.0, 1.12
+                )
+                body = self.Doc.getObject("Body")
+                planes = {f.Role: f for f in body.Origin.OriginFeatures}
+                sketch = body.newObject("Sketcher::SketchObject", "GrooveProfile")
+                sketch.AttachmentSupport = [(planes["XZ_Plane"], "")]
+                sketch.MapMode = "FlatFace"
+                ring(sketch, 3.0, 4.0)
+                groove = body.newObject("PartDesign::Groove", "Ring")
+                groove.Profile = sketch
+                groove.ReferenceAxis = (planes["Z_Axis"], [""])
+                groove.Angle = 360
+                self.Doc.recompute()
+                self.assertTrue(groove.isValid(), groove.getStatusString())
+                datum = body.newObject("PartDesign::Point", "OnBand")
+                datum.AttachmentSupport = [(groove, upperBand(groove))]
+                datum.MapMode = "CenterOfMass"
+                self.Doc.recompute()
+                folder = tempfile.mkdtemp()
+                self.addCleanup(shutil.rmtree, folder, True)
+                path = f"{folder}/band.FCStd"
+                self.Doc.saveAs(path)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+                doc = self.openOlderHelixFile(path)
+                groove = doc.getObject("Ring")
+                datum = doc.getObject("OnBand")
+                self.assertEqual(datum.AttachmentSupport[0][1], (upperBand(groove),))
+                ring(doc.getObject("GrooveProfile"), 2.5, 3.5)
+                doc.recompute()
+                self.assertTrue(groove.isValid(), groove.getStatusString())
+                band = upperBand(groove)
+                self.assertEqual(datum.AttachmentSupport[0][1], (band,))
+                self.assertNotIn("Warning", datum.State)
+                self.assertNotIn("Invalid", datum.State)
+                face = groove.Shape.getElement(band)
+                self.assertLess((datum.Placement.Base - face.CenterOfMass).Length, 1e-6)
+                FreeCAD.closeDocument(doc.Name)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+
+    def testOnlyTheFaceTheSideMergedIntoIsMarked(self):
+        """The merge's marker (an alias with an MRG section, ops#1334) goes on the wall face the
+        side merged into, and on no other face on its cylinder. A ring groove r 28..30, z 3..4
+        parts the tube's outer wall into two bands, z 0..3 and z 4..7, that don't meet. The side
+        (above z 7) merges into the upper band only: one r 30 face of area 2 pi 30 x 3 plus the
+        side's part, marked, and one of 2 pi 30 x 3, not."""
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        planes = {f.Role: f for f in body.Origin.OriginFeatures}
+        base = self.Doc.addObject("Part::Feature", "Tube")
+        groove = Part.makeCylinder(30, 1, Base.Vector(0, 0, 3)).cut(
+            Part.makeCylinder(28, 1, Base.Vector(0, 0, 3))
+        )
+        base.Shape = Part.makeCylinder(30, 7).cut(Part.makeCylinder(26, 7)).cut(groove)
+        body.BaseFeature = base
+        profile = body.newObject("Sketcher::SketchObject", "Profile")
+        profile.AttachmentSupport = [(planes["XZ_Plane"], "")]
+        profile.MapMode = "FlatFace"
+        corners = [(29.0, 6.5), (30.0, 6.5), (30.0, 7.5), (29.0, 7.5)]
+        for i in range(4):
+            (x1, y1), (x2, y2) = corners[i], corners[(i + 1) % 4]
+            profile.addGeometry(Part.LineSegment(Base.Vector(x1, y1, 0), Base.Vector(x2, y2, 0)))
+        helix = body.newObject("PartDesign::AdditiveHelix", "Helix")
+        helix.Profile = profile
+        helix.ReferenceAxis = (planes["Z_Axis"], [""])
+        helix.Mode = "pitch-height-angle"
+        helix.Pitch = 16.0
+        helix.Height = 1.12
+        helix.Refine = True
+        self.Doc.recompute()
+        self.assertTrue(helix.isValid(), helix.getStatusString())
+        shape = helix.Shape
+        marked = {name for mapped, name in shape.ElementMap.items() if ";MRG;" in mapped}
+        bands = {f"Face{i}": f for i, f in enumerate(shape.Faces, 1) if self.onRadius(f, 30)}
+        self.assertEqual(sorted(f.Surface.__class__.__name__ for f in bands.values()), ["Cylinder"] * 2)
+        above = 0.5 * 0.5 + 0.5 * 0.5**2 + (1.12 - 0.5)
+        upper = [n for n, f in bands.items() if f.BoundBox.ZMin > 3.5]
+        lower = [n for n, f in bands.items() if f.BoundBox.ZMax < 3.5]
+        self.assertAlmostEqual(bands[upper[0]].Area, 2 * pi * 30 * 3 + 30 * 2 * pi / 16 * above, delta=1e-3)
+        self.assertAlmostEqual(bands[lower[0]].Area, 2 * pi * 30 * 3, delta=1e-3)
+        self.assertEqual(marked, set(upper))
+
+    def testRimArcOfAnOlderFileBreaks(self):
+        """The 5.89 mm arc of the wall's rim under the side, in a file saved before C1, is gone:
+        the wall runs on into the side there. Only the other arc (182.6 mm, the rest of the
+        circle, sharing its two end points) is left. The arc's datum breaks, solver on as solver
+        off: its reference goes missing (`?Edge`) and the datum isn't Up-to-date. It doesn't move
+        to the other arc's centre of mass across the tube. Solver off the status says the
+        subshape isn't found; with the solver on, the long arc is its candidate."""
+        for solver in (True, False):
+            with self.subTest(solver=solver):
+                path, refs = self.makeOlderHelixFile(solver, 15)
+                FreeCAD.closeDocument(self.Doc.Name)
+                self.Doc = FreeCAD.newDocument("PartDesignTestHelix")
+                doc = self.openOlderHelixFile(path)
+                datum = doc.getObject("OnArc")
+                element = datum.AttachmentSupport[0][1][0]
+                self.assertTrue(element.startswith("?Edge"), element)
+                self.assertNotIn("Up-to-date", datum.State)
+                if solver:
+                    self.assertIn("candidates: Edge", datum.getStatusString())
+                else:
+                    # the geometric search's midpoint test drops the long arc (Part's
+                    # searchElementCacheMidpointTestIsForClosedCurvesOnly); the sibling rule
+                    # (App's OrderedSibling.predicate) isn't reached on this model
+                    self.assertEqual(
+                        datum.getStatusString(), f"AttachEngine3D: subshape not found Helix.{element}"
+                    )
+                FreeCAD.closeDocument(doc.Name)
+
     def tearDown(self):
         FreeCAD.closeDocument("PartDesignTestHelix")

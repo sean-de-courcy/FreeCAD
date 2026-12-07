@@ -262,6 +262,17 @@ using ElementCacheSizesFunction = bool (*)(const GeoFeature* geo,
                                            double& before,
                                            double& after);
 AppExport void setElementCacheSizesFunction(ElementCacheSizesFunction function);
+
+/** Whether a reference of \a owner to \a element of \a geo meets a declared merge it predates
+ * (ops#1334, ops#1303 C1): one of the element's names has an MRG section
+ * (Data::NameAncestry::declaredMergeRelease()) whose release is above the release \a owner's
+ * document was opened from (forkReleaseOf(); a document saved to its own file since is this
+ * build's). Such a reference binds with a Warning, never silently. False for a document of this
+ * release, without looking at names.
+ */
+AppExport bool predatesDeclaredMerge(const DocumentObject* owner,
+                                     const GeoFeature* geo,
+                                     const std::string& element);
 AppExport bool elementCacheSizes(const GeoFeature* geo,
                                  const std::string& oldElement,
                                  const std::string& newElement,

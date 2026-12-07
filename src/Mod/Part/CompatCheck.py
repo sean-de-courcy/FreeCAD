@@ -71,7 +71,16 @@ RELEASE_TAGS = {
 # The registry of result changes: one entry per change, added by the PR that makes it (a
 # `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
 # types whose results it changes, "text": what changed, for the user}
-RESULT_CHANGES = []
+RESULT_CHANGES = [
+    {
+        "release": 16,
+        "issue": "ops#1303",
+        "types": ["PartDesign::AdditiveHelix", "PartDesign::SubtractiveHelix", "PartDesign::Body"],
+        "text": "a helix side that lies on a cylinder wall is built as that cylinder and merges"
+        " into the wall (one face, as Onshape); references to the side or the wall bind to the"
+        " merged face with a Warning, and one to the rim edge between them, which is gone, breaks",
+    },
+]
 
 # The cache's size: the entries used least recently go first
 CACHE_LIMIT = 4000

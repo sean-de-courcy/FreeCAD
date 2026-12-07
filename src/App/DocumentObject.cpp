@@ -304,6 +304,14 @@ App::DocumentObjectExecReturn* DocumentObject::recompute()
             // The quieter level (ops#391); any warning set after this one is the normal level
             ReferenceReport::setSamePlaceWarning(this, outcome.samePlace);
         }
+        // Solver off, a reference that met a declared merge it predates (ops#1334; with the
+        // solver on its record says so through describe())
+        if (!doc->isReferenceSolverOn()) {
+            if (auto merged = PropertyLinkBase::declaredMergeWarning(this); !merged.empty()) {
+                auto prior = doc->getWarningDescription(this);
+                doc->setWarning(this, prior && *prior ? std::string(prior) + "\n" + merged : merged);
+            }
+        }
         if (auto held = heldInputWarning(this); !held.empty()) {
             auto prior = doc->getWarningDescription(this);
             doc->setWarning(this, prior && *prior ? std::string(prior) + "\n" + held : held);

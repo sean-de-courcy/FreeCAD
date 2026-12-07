@@ -24,6 +24,9 @@
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TopoDS.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp.hxx>
@@ -795,6 +798,109 @@ TEST_F(FeaturePartTest, matchSimilarNamesTakesTheOnlyLooseMatch)
 
     // Assert
     EXPECT_EQ(indexesOf(matches), std::vector<std::string> {"Edge14"});
+    EXPECT_FALSE(ambiguous);
+}
+
+// ops#1334, R2 of PR 675's pre-push review: the geometric search's midpoint test. Solver off, a
+// reference to Edge1 of a feature whose shape is replaced: the search finds the edges with the
+// old edge's end points. An open curve redrawn with a pole moved is still found (the vertex-only
+// search); of a circle split in two arcs, the other arc between the same points is not the old one.
+TEST_F(FeaturePartTest, searchElementCacheMidpointTestIsForClosedCurvesOnly)
+{
+    // Arrange
+    _doc->ReferenceSolver.setValue(false);
+    auto target = _doc->addObject<Part::Feature>("Target");
+    auto user = _doc->addObject<Part::Feature>("User");
+    auto ref = freecad_cast<App::PropertyLinkSub*>(
+        user->addDynamicProperty("App::PropertyLinkSub", "Ref")
+    );
+    ASSERT_NE(ref, nullptr);
+    auto bezier = [](double y) {
+        TColgp_Array1OfPnt poles(1, 4);
+        poles(1) = gp_Pnt(0, 0, 0);
+        poles(2) = gp_Pnt(5, y, 0);
+        poles(3) = gp_Pnt(15, 5, 0);
+        poles(4) = gp_Pnt(20, 0, 0);
+        return TopoShape(BRepBuilderAPI_MakeEdge(Handle(Geom_BezierCurve)(new Geom_BezierCurve(poles))).Edge());
+    };
+    const gp_Circ circle(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 10);
+    const double cut = std::numbers::pi / 6;
+    auto arc = [&](double from, double to) {
+        return TopoDS::Edge(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
+    };
+
+    // Act
+    //   the spline: its middle moves by about 2 mm
+    target->Shape.setValue(bezier(5));
+    ref->setValue(target, {"Edge1"});
+    target->Shape.setValue(bezier(8));
+    const auto spline = target->searchElementCache("Edge1", Data::SearchOptions());
+    //   the circle's short arc, then the long arc alone
+    TopoDS_Compound both;
+    BRep_Builder builder;
+    builder.MakeCompound(both);
+    builder.Add(both, arc(0, cut));
+    builder.Add(both, arc(cut, 2 * std::numbers::pi));
+    target->Shape.setValue(TopoShape(both));
+    ref->setValue(target, {"Edge1"});
+    target->Shape.setValue(TopoShape(arc(cut, 2 * std::numbers::pi)));
+    const auto rim = target->searchElementCache("Edge1", Data::SearchOptions());
+
+    // Assert
+    EXPECT_EQ(spline, std::vector<std::string> {"Edge1"});
+    EXPECT_TRUE(rim.empty());
+}
+
+TEST_F(FeaturePartTest, matchSimilarNamesSkipsADeclaredMergesMarker)
+{
+    // Arrange
+    //   pattern: ops#1334, R1 of PR 675's pre-push review. A merged face has its name and the
+    //   marker alias (its name, then an MRG section); a later feature continues both. Where the
+    //   continued marker's prefix is interned (`~<ID>`), its raw text holds no `;MRG;`.
+    auto& table = Data::NameTable::instance();
+    const std::string kept = sideEdgeName({"g2v1", "g8v2"}).toString();
+    const std::string marker = Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {},
+        std::vector<std::string> {},
+        "6",
+        Data::NameAncestry::declaredMergeOpCode,
+        "16",
+        'E',
+        "0",
+        std::vector<std::string> {Data::MAPPER_FLAG_GENERATED},
+        std::vector<std::string> {}
+    );
+    const std::string later = "|"
+        + Data::MappedName::makeEncodedSection(
+                              std::vector<std::string> {},
+                              std::vector<std::string> {},
+                              "30",
+                              "CUT",
+                              "0",
+                              'E',
+                              "0",
+                              std::vector<std::string> {"MOD"},
+                              std::vector<std::string> {}
+        );
+    const std::string interned =
+        Data::NameTable::makeRef(*table.intern(kept + "|" + marker)) + later;
+    ASSERT_EQ(interned.find(";MRG;"), std::string::npos);
+    std::vector<Data::MappedElement> elements {
+        {Data::MappedName(kept + later), Data::IndexedName("Edge", 14)},
+        {Data::MappedName(interned), Data::IndexedName("Edge", 14)},
+        {Data::MappedName(kept + "|" + marker + later), Data::IndexedName("Edge", 14)},
+    };
+    //   the old corner's name continued by the same later feature: one ID survives (ops#79)
+    Data::MappedName corner(sideEdgeName({"g1v2", "g2v1"}).toString() + later);
+    bool ambiguous = true;
+
+    // Act
+    auto matches = Feature::matchSimilarNames(corner, elements, ambiguous);
+
+    // Assert
+    //   the face's own name only, once
+    ASSERT_EQ(indexesOf(matches), std::vector<std::string> {"Edge14"});
+    EXPECT_EQ(matches.front().name.toString(), kept + later);
     EXPECT_FALSE(ambiguous);
 }
 

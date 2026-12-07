@@ -406,6 +406,12 @@ public:
     /// Update all element references in the _ElementRefMap
     static void updateAllElementReferences(bool reverse = false);
 
+    /** The Warning for \a owner's references that met a declared merge they predate, solver off
+     * (ops#1334, ops#1303 C1; predatesDeclaredMerge()): one line per element a link property of
+     * \a owner still names, while \a owner's document is of an older release. Empty if none.
+     */
+    static std::string declaredMergeWarning(const DocumentObject* owner);
+
     /// Obtain link properties that contain element references to a given object
     static const std::unordered_set<PropertyLinkBase*>& getElementReferences(DocumentObject*);
 

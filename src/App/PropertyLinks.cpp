@@ -24,8 +24,10 @@
 
 #include <algorithm>
 #include <iomanip>
+#include <cctype>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #include <QDir>
@@ -45,6 +47,7 @@
 #include "ElementFingerprint.h"
 #include "ElementSolver.h"
 #include "ElementSolverBatch.h"
+#include "ForkRelease.h"
 #include "ElementSolverEdits.h"
 #include "ReferenceReport.h"
 #include "DocumentObject.h"
@@ -90,6 +93,14 @@ static std::unordered_map<App::DocumentObject*, std::unordered_set<PropertyLinkB
 // registers it again; a sub that still doesn't resolve puts it back. A destroyed property
 // leaves the set, so it holds live properties only.
 static std::unordered_set<PropertyLinkBase*> _LostElementRefs;
+// Solver off: the elements a reference bound to that meet a declared merge it predates, keyed by
+// the link's own object (its full name) and the sub as getLinks() gives it (the sub-object path
+// and the element, old style), with the element it named before (ops#1334, ops#1303 C1). Raised
+// by declaredMergeWarning(), which drops the notes no sub names any more; a note also goes when
+// its element resolves to an unmarked one.
+using DeclaredMergeKey = std::pair<std::string, std::string>;
+static std::map<const PropertyLinkBase*, std::map<DeclaredMergeKey, std::string>>
+    _DeclaredMergeNotes;
 
 // A registration of \a sub failed because the path to its element doesn't resolve (ops#120)
 static void registerAtNextAttach(PropertyLinkBase* prop, const char* sub)
@@ -621,6 +632,117 @@ static bool nameMatchIsRemnant(const GeoFeature* geo,
     return true;
 }
 
+// Whether the object of \a fullName (`<document>#<object>`, DocumentObject::getFullName()) is
+// in its document and attached
+static bool attachedByFullName(const std::string& fullName)
+{
+    const auto hash = fullName.find('#');
+    if (hash == std::string::npos) {
+        return false;
+    }
+    auto doc = GetApplication().getDocument(fullName.substr(0, hash).c_str());
+    auto obj = doc ? doc->getObject(fullName.substr(hash + 1).c_str()) : nullptr;
+    return obj && obj->isAttachedToDocument();
+}
+
+std::string PropertyLinkBase::declaredMergeWarning(const DocumentObject* owner)
+{
+    if (!owner || !owner->getDocument() || forkReleaseOf(owner->getDocument()) >= ForkRelease
+        || _DeclaredMergeNotes.empty()) {
+        return {};
+    }
+    std::string text;
+    // The notes of \a holder (the property whose references were updated: a PropertyXLinkSubList
+    // updates each of its links, which holds its own notes), against the subs it names now
+    // with the object each is of. A note no sub names goes (retargeted, or the sub gone), unless
+    // its object is detached for now (an undo, a redo): it keeps its note.
+    auto raise = [&text](const PropertyLinkBase* holder,
+                         const std::set<DeclaredMergeKey>& named,
+                         const char* name) {
+        auto notes = _DeclaredMergeNotes.find(holder);
+        if (notes == _DeclaredMergeNotes.end()) {
+            return;
+        }
+        for (auto note = notes->second.begin(); note != notes->second.end();) {
+            if (!named.count(note->first)) {
+                if (attachedByFullName(note->first.first)) {
+                    note = notes->second.erase(note);
+                }
+                else {
+                    ++note;
+                }
+                continue;
+            }
+            const auto& [key, was] = *note;
+            ++note;
+            const char* own = Data::findElementName(key.second.c_str());
+            const std::string element = own ? own : key.second;
+            const Data::IndexedName indexed(element.c_str());
+            std::string kind = indexed ? indexed.getType() : "Element";
+            if (!kind.empty()) {
+                kind[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(kind[0])));
+            }
+            if (!text.empty()) {
+                text += "\n";
+            }
+            text += kind + " reference merged: " + element + " for " + was + " ("
+                + (name ? name : "") + ", this build merges a helix side into "
+                + "the wall it lies on; check what depends on it)";
+        }
+        if (notes->second.empty()) {
+            _DeclaredMergeNotes.erase(notes);
+        }
+    };
+    auto add = [](std::set<DeclaredMergeKey>& named,
+                  const DocumentObject* obj,
+                  const std::vector<std::string>& subs) {
+        if (obj && obj->isAttachedToDocument()) {
+            for (const auto& sub : subs) {
+                named.emplace(obj->getFullName(), sub);
+            }
+        }
+    };
+    std::vector<Property*> props;
+    owner->getPropertyList(props);
+    for (auto prop : props) {
+        auto link = freecad_cast<PropertyLinkBase*>(prop);
+        if (!link) {
+            continue;
+        }
+        if (auto xlist = freecad_cast<PropertyXLinkSubList*>(link)) {
+            for (const auto& xlink : xlist->getSubListValues()) {
+                std::set<DeclaredMergeKey> named;
+                add(named, xlink.getValue(), xlink.getSubValues(false));
+                raise(&xlink, named, link->getName());
+            }
+            continue;
+        }
+        if (_DeclaredMergeNotes.find(link) == _DeclaredMergeNotes.end()) {
+            continue;
+        }
+        // Each sub with the object it is of, read pair by pair where the property holds pairs
+        // (getLinks() leaves out a detached object but not its subs)
+        std::set<DeclaredMergeKey> named;
+        if (auto list = freecad_cast<PropertyLinkSubList*>(link)) {
+            const auto& values = list->getValues();
+            const auto subs = list->getSubValues(false);
+            for (std::size_t i = 0; i < values.size() && i < subs.size(); ++i) {
+                add(named, values[i], {subs[i]});
+            }
+        }
+        else {
+            std::vector<DocumentObject*> objs;
+            std::vector<std::string> subs;
+            link->getLinks(objs, true, &subs, false);
+            if (objs.size() == 1) {
+                add(named, objs.front(), subs);
+            }
+        }
+        raise(link, named, link->getName());
+    }
+    return text;
+}
+
 PropertyLinkBase::PropertyLinkBase() = default;
 
 PropertyLinkBase::~PropertyLinkBase()
@@ -630,6 +752,7 @@ PropertyLinkBase::~PropertyLinkBase()
     _RetargetChecks.erase(this);
     _RestoredRetargetChecks.erase(this);
     _LostElementRefs.erase(this);
+    _DeclaredMergeNotes.erase(this);
     _ResolveAfterRestore.erase(this);
     _HeldFingerprints.erase(this);
     _PassedRefs.erase(this);
@@ -1716,6 +1839,36 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
             return false;
         }
         takeMatchName(geo, elementName);
+        // Solver off, an exact hit on a face its feature merged from pieces the reference's older
+        // file had apart binds with a Warning (ops#1334, ops#1303 C1), before the returns below:
+        // an unchanged index returns there. With the solver on its batch records it.
+        if (!inSolverDocument() && feature == geo
+            && !GeoFeature::hasMissingElement(elementName.oldName.c_str())) {
+            // The sub as getLinks() gives it: the path to the element, then the element
+            const char* own = Data::findElementName(sub.c_str());
+            DeclaredMergeKey key(obj->getFullName(),
+                                 (own ? std::string(sub.c_str(), own) : std::string())
+                                     + resolvedElement);
+            if (predatesDeclaredMerge(freecad_cast<DocumentObject*>(getContainer()),
+                                      geo,
+                                      resolvedElement)) {
+                const char* before = Data::findElementName(shadow.oldName.c_str());
+                // The first note keeps the element the reference named before: a later pass sees
+                // it already bound to the merged face
+                _DeclaredMergeNotes[this].emplace(
+                    std::move(key),
+                    before && before[0] && !Data::hasMissingElement(before) ? before
+                                                                             : resolvedElement);
+            }
+            else if (auto notes = _DeclaredMergeNotes.find(this);
+                     notes != _DeclaredMergeNotes.end()) {
+                // The element is no merged face (any more): its note goes
+                notes->second.erase(key);
+                if (notes->second.empty()) {
+                    _DeclaredMergeNotes.erase(notes);
+                }
+            }
+        }
         if (shadow == elementName) {
             return false;
         }
@@ -1737,6 +1890,8 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
     if (feature == geo && (missing || reverse) && !inSolverDocument()) {
         bool resolvedMissing = false;
         std::string nameMatch;  // the name match's pick, to tell a geometric override (ops#20)
+        std::string searchedName;  // the saved mapped name the name match searched for
+        std::vector<Data::MappedElement> nameMatches;
         bool nameMatchExpands = false;  // the other matches are added too (a split, ops#88)
 
         if (elementName.newName.size() && !reverse) {
@@ -1768,6 +1923,8 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
 
                     missing = false;
                     nameMatch = elementName.oldName;
+                    searchedName = searchName.toString();
+                    nameMatches = foundMappedElements;
                     nameMatchExpands =
                         foundMappedElements.size() > 1 && canUseMultipleMatchedNames();
 
@@ -1847,6 +2004,28 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                            << " auto change element reference " << ret->getFullName() << " "
                            << oldName << " -> " << newName);
                 }
+            }
+            else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
+                     && oldElement[0] && !nameMatches.empty()
+                     && std::all_of(nameMatches.begin(),
+                                    nameMatches.end(),
+                                    [&searchedName](const Data::MappedElement& match) {
+                                        return Data::isOrderedSiblingName(searchedName,
+                                                                          match.name.toString());
+                                    })) {
+                // ops#1334 (PR 675's rim arc, solver off): every name match is another piece of
+                // the ordered split the old element was one of, and nothing sits at the old
+                // geometry: the old piece is gone, and its sibling isn't it. It breaks, loudly, as
+                // the solver's ordered check does with the solver on.
+                missing = true;
+                const char* sibling = Data::findElementName(nameMatch.c_str());
+                why = std::string(" (the name matches ") + (sibling ? sibling : nameMatch.c_str())
+                    + ", another piece of the split the old element was one of; the old element is"
+                      " gone)";
+                elementName.oldName = shadow.oldName;
+                std::size_t at = oldElement - shadow.oldName.c_str();
+                elementName.oldName.insert(at, Data::MISSING_PREFIX);
+                elementName.newName = shadow.newName;  // for the warning
             }
             else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
                      && oldElement[0]

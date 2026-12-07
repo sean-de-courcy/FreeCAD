@@ -38,6 +38,8 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <TopoDS_Compound.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
 #include <Mod/Part/App/FCBRepAlgoAPI_Common.h>
@@ -578,9 +580,28 @@ std::vector<Data::MappedElement> Feature::matchSimilarNames(
     std::vector<Data::MappedElement> ret {};
     ambiguous = false;
     MatchMemoScope memoScope;  // pairs of references are compared once per scan (ops#640)
+    // A declared merge's marker alias (an MRG section after a name the face also has, ops#1334)
+    // would match whatever its name matches: the same face twice, or an ambiguity. A later
+    // feature's name can hold the marker behind an interned prefix (`~<ID>`), so its own sections
+    // are read, not the raw text. Only a name that leads with an interned prefix needs them:
+    // otherwise its own sections are its text. Read once per element for both passes.
+    std::vector<char> markers(elements.size(), -1);
+    auto marker = [&](std::size_t i) {
+        if (markers[i] < 0) {
+            const std::string text = elements[i].name.toString();
+            markers[i] = text.find(";MRG;") != std::string::npos
+                || (!text.empty() && text.front() == Data::NameTable::Marker
+                    && Data::NameAncestry::declaredMergeRelease(text) > 0);
+        }
+        return markers[i] != 0;
+    };
 
     // Strict pass: every match counts.
-    for (const Data::MappedElement& element : elements) {
+    for (std::size_t i = 0; i < elements.size(); ++i) {
+        const Data::MappedElement& element = elements[i];
+        if (marker(i)) {
+            continue;
+        }
         Data::MappedName candidate {element.name};
         if (sameName(candidate, searchName) || doNamesMatch(searchName, candidate, false, true)) {
             ret.push_back(element);
@@ -591,7 +612,11 @@ std::vector<Data::MappedElement> Feature::matchSimilarNames(
     // only when it is the only one: several mean the old vertex's lines now meet at different
     // corners, and picking one would be a guess (ops#79).
     if (ret.empty()) {
-        for (const Data::MappedElement& element : elements) {
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            const Data::MappedElement& element = elements[i];
+            if (marker(i)) {
+                continue;
+            }
             Data::MappedName candidate {element.name};
             if (doNamesMatch(searchName, candidate)) {
                 ret.push_back(element);
@@ -3221,6 +3246,67 @@ const std::vector<std::string>& Feature::searchElementCache(
         }
         propShape->getShape()
             .findSubShapesWithSharedVertex(it->second.shape, &it->second.names, options, tol, atol);
+        // An edge at the old end points on the old closed curve is not the old edge unless it runs
+        // through the old edge's middle: on a closed curve the other arc between the same two
+        // points matches both (PR 675's rim: the 5.89 mm arc gone, the 182.6 mm arc left, which
+        // the old reference took silently with the solver off; ops#1334).
+        // Only on a closed or periodic curve: an open curve has one span between two points, and
+        // a curve re-approximated after an edit (a spline with a pole moved, the same end points)
+        // may leave the old middle by more than any tolerance and still be the old edge, which the
+        // vertex-only fallback of the second call is there to find.
+        const TopoDS_Shape& oldShape = it->second.shape.getShape();
+        if (oldShape.ShapeType() == TopAbs_EDGE && !it->second.names.empty()) {
+            gp_Pnt middle;
+            bool known = false;
+            try {
+                BRepAdaptor_Curve curve(TopoDS::Edge(oldShape));
+                Standard_Real first = 0.0;
+                Standard_Real last = 0.0;
+                Handle(Geom_Curve) basis = BRep_Tool::Curve(TopoDS::Edge(oldShape), first, last);
+                if (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(basis)) {
+                    basis = trimmed->BasisCurve();
+                }
+                const bool closed = !basis.IsNull() && (basis->IsClosed() || basis->IsPeriodic());
+                // A half-infinite edge (a ray) has no middle to test
+                if (closed && !Precision::IsInfinite(curve.FirstParameter())
+                    && !Precision::IsInfinite(curve.LastParameter())) {
+                    middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2.0);
+                    known = true;
+                }
+            }
+            catch (const Standard_Failure&) {
+            }
+            // A curve recomputed after an edit may move within its edges' tolerances mid-span
+            const double reach =
+                std::max({tol, Precision::Confusion(), BRep_Tool::Tolerance(TopoDS::Edge(oldShape))});
+            auto through = [&](const std::string& name) {
+                try {
+                    const TopoDS_Shape now = propShape->getShape().getSubShape(name.c_str(), true);
+                    if (now.IsNull()) {
+                        return true;
+                    }
+                    BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(middle).Vertex(),
+                                                        now);
+                    const double nowTolerance = now.ShapeType() == TopAbs_EDGE
+                        ? BRep_Tool::Tolerance(TopoDS::Edge(now))
+                        : 0.0;
+                    return !distance.IsDone() || distance.Value() <= std::max(reach, nowTolerance);
+                }
+                catch (const Base::Exception&) {
+                    return true;
+                }
+                catch (const Standard_Failure&) {
+                    return true;
+                }
+            };
+            if (known) {
+                auto& names = it->second.names;
+                names.erase(std::remove_if(names.begin(),
+                                           names.end(),
+                                           [&](const std::string& name) { return !through(name); }),
+                            names.end());
+            }
+        }
         if (!it->second.names.empty()) {
             it->second.searched = true;
         }
