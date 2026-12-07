@@ -473,6 +473,10 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         // B1 (ops#1334): the old element is part of a larger one now; the name came along
         ss << capitalized(typeName) << " reference merged: " << elements << forOriginal;
     }
+    else if (guess.kind == "declaredMerge") {
+        // ops#1334, ops#1303 C1: the feature merges the pieces the reference's older file had
+        ss << capitalized(typeName) << " reference merged: " << elements << forOriginal;
+    }
     else if (guess.kind == "fused") {
         // Fix B's marker (ops#1303, ops#1334): this build's refine fused the circle edge
         ss << capitalized(typeName) << " reference on a refine-fused circle edge: " << elements
@@ -513,6 +517,9 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     }
     else if (guess.kind == "merged") {
         evidence = "this build merged the old " + type + " into it; check what depends on it";
+    }
+    else if (guess.kind == "declaredMerge") {
+        evidence = "this build merges a helix side into the wall it lies on; check what depends on it";
     }
     else if (guess.kind == "fused") {
         evidence = "this build's refine fused the edge's pieces; check what depends on it";

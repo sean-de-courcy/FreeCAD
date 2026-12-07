@@ -12509,6 +12509,81 @@ TEST(RefineFused, predicate)
     EXPECT_FALSE(Data::NameAncestry::isRefineFused(linked));
 }
 
+// PR 675's rim arc, solver off (ops#1334, R5 of its pre-push review): two pieces of one ordered
+// split are siblings when their own sections are equal, the iteration tags aside, but for the
+// last one's k in `kofN` (same N, the ORD flag in both)
+TEST(OrderedSibling, predicate)
+{
+    const std::string rim = section({}, {sketchEdge(1)}, 7, "XTR", 0, 'E', {"PRJ"});
+    const auto piece = [&](const std::string& count,
+                           int tag = 9,
+                           std::vector<std::string> flags = {"MOD", "ORD", "CLS"},
+                           const char* opCode = "FUS",
+                           const std::string& before = std::string()) {
+        return (before.empty() ? rim : before) + "|"
+            + Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                   std::vector<std::string> {},
+                                                   std::to_string(tag),
+                                                   opCode,
+                                                   "0",
+                                                   'E',
+                                                   count,
+                                                   flags,
+                                                   std::vector<std::string> {});
+    };
+    //   the other piece of a split in two, either way round, and of a split in three
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("0of2"), piece("1of2")));
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("1of2"), piece("2of2")));
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("2of3"), piece("0of3")));
+    //   the iteration tags aside: a reopened document gave the feature another tag
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("0of2", 704), piece("1of2", 1388)));
+    const std::string retagged = section({}, {sketchEdge(1)}, 70, "XTR", 0, 'E', {"PRJ"});
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("0of2"),
+                                           piece("1of2", 9, {"MOD", "ORD", "CLS"}, "FUS", retagged)));
+    //   the same piece, another N, a count without "of": no siblings
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("1of2"), piece("1of2")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("1of2"), piece("1of3")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"), piece("1of3")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0"), piece("1")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("of2"), piece("1of2")));
+    //   a twin's duplicate count (`<k>of<N>~<d>`, ElementMap): N is compared with its suffix
+    EXPECT_TRUE(Data::isOrderedSiblingName(piece("0of2~1"), piece("1of2~1")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"), piece("1of2~1")));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("1of2~1"), piece("1of2~2")));
+    //   no ORD flag in one, another op code, another earlier section, one section more
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"), piece("1of2", 9, {"MOD", "CLS"})));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2", 9, {"MOD"}), piece("1of2", 9, {"MOD"})));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"), piece("1of2", 9, {"MOD", "ORD", "CLS"}, "CUT")));
+    const std::string other = section({}, {sketchEdge(2)}, 7, "XTR", 0, 'E', {"PRJ"});
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"),
+                                            piece("1of2", 9, {"MOD", "ORD", "CLS"}, "FUS", other)));
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2"), piece("1of2") + "|" + piece("0")));
+    //   the ordered section isn't the last: no siblings
+    const auto later = "|" + section({}, {}, 30, "FLT", 0, 'E', {"MOD"});
+    EXPECT_FALSE(Data::isOrderedSiblingName(piece("0of2") + later, piece("1of2") + later));
+}
+
+// The merge's marker (ops#1334): an MRG section among a name's own sections, at any place, read
+// through an interned prefix; its index is the release
+TEST(DeclaredMerge, releaseReadsOwnSections)
+{
+    auto& table = Data::NameTable::instance();
+    const std::string wall = generated({sketchEdge(1)}, 7, "XTR", 'F');
+    const std::string marker =
+        section({}, {}, 7, Data::NameAncestry::declaredMergeOpCode, 16, 'F', {"GEN"});
+    const std::string marked = wall + "|" + marker;
+    const std::string later = "|" + section({}, {}, 30, "CUT", 0, 'F', {"MOD"});
+    EXPECT_EQ(Data::NameAncestry::declaredMergeRelease(wall), 0);
+    EXPECT_EQ(Data::NameAncestry::declaredMergeRelease(marked), 16);
+    EXPECT_EQ(Data::NameAncestry::declaredMergeRelease(marked + later), 16);
+    //   behind an interned prefix (`~<ID>`), where the raw text holds no `;MRG;`
+    const std::string interned = Data::NameTable::makeRef(*table.intern(marked)) + later;
+    EXPECT_EQ(interned.find(";MRG;"), std::string::npos);
+    EXPECT_EQ(Data::NameAncestry::declaredMergeRelease(interned), 16);
+    //   inside a linked name it is another element's history, not this one's
+    EXPECT_EQ(Data::NameAncestry::declaredMergeRelease(generated({marked}, 12, "FLT", 'F')), 0);
+}
+
 TEST(CodeSiblings, predicate)
 {
     CodeWalls w;

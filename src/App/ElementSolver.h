@@ -179,6 +179,17 @@ public:
      */
     static bool isRefineFused(std::string_view name);
 
+    /// The op code of the marker a feature appends to one alias of a face it builds as one where a
+    /// file of an older release had its pieces apart (ops#1334, ops#1303 C1: a helix side merged
+    /// into the wall it lies on). The section's index is the fork release that first builds it.
+    static constexpr const char* declaredMergeOpCode = "MRG";
+
+    /** The highest fork release of an MRG section among \a name's own sections (ownSectionsOf(),
+     * which expands the hashed prefix chain), at any place: a later feature's section after the
+     * marker keeps it, for the face it continues is still the merged one. 0 if there is none.
+     */
+    static int declaredMergeRelease(std::string_view name);
+
     /** True if \a name is a piece of a profile join that its pieces left again (ops#1149).
      * \a oldName must be one section (a split of the joined element is isSplitUnjoinedPieceOf()'s).
      * Where it is a join (`_;<piece names>;<tag>;PJN;0;<type>;0;GEN;_`, two or more linked names,
@@ -576,6 +587,13 @@ AppExport bool atSamePlace(
  * old place.
  */
 AppExport bool isOrderedName(std::string_view name);
+
+/** True if \a name and \a other are two pieces of one ordered split (ops#1334, solver off): their
+ * own sections (ownSectionsOf()) are equal, the iteration tags aside, but for the last, which
+ * carries the ORD flag in both and differs only in k of its `kofN` count, with the same N. A reference to one piece whose
+ * name and geometry are both gone isn't the other piece.
+ */
+AppExport bool isOrderedSiblingName(std::string_view name, std::string_view other);
 
 /** True if a section of \a name is a far cap's piece told apart from the other pieces by one face
  * of the up-to shape alone (PRJ and MOD with that mark, a face's section), and none is ordered

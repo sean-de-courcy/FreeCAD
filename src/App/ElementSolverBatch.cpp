@@ -42,6 +42,7 @@
 #include "Expression.h"
 #include "GeoFeature.h"
 #include "NameTable.h"
+#include "ForkRelease.h"
 #include "NamingRevision.h"
 #include "MappedElement.h"
 #include "PropertyExpressionEngine.h"
@@ -538,6 +539,29 @@ bool elementCacheSizes(const GeoFeature* geo,
 {
     return elementCacheSizesFunction
         && elementCacheSizesFunction(geo, oldElement, newElement, before, after);
+}
+
+bool predatesDeclaredMerge(const DocumentObject* owner,
+                           const GeoFeature* geo,
+                           const std::string& element)
+{
+    const Document* doc = owner ? owner->getDocument() : nullptr;
+    if (!doc || !geo || element.empty() || forkReleaseOf(doc) >= ForkRelease) {
+        return false;
+    }
+    const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    const Data::IndexedName indexed(element.c_str());
+    if (!data || !indexed) {
+        return false;
+    }
+    const int opened = forkReleaseOf(doc);
+    for (const auto& mapped : data->getElementMappedNames(indexed)) {
+        if (Data::NameAncestry::declaredMergeRelease(mapped.first.toString()) > opened) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void setElementSweepDirectionFunction(ElementSweepDirectionFunction function)
@@ -2342,11 +2366,12 @@ bool solveElementReferences(DocumentObject* feature,
         // fingerprint that its element no longer agrees with: moved, or maybe split. A reverse
         // update checks every one with a fingerprint (ops#103), and every one whose name now
         // gives another element than its stored index (ops#116).
-        auto exactMayNeedSolving = [&entries, reverse]() {
-            return std::any_of(entries.begin(), entries.end(), [reverse](const auto* e) {
+        auto exactMayNeedSolving = [&entries, reverse, geo]() {
+            return std::any_of(entries.begin(), entries.end(), [reverse, geo](const auto* e) {
                 return e->kind == SolverEntry::Kind::Exact && !e->guessed
                     && (!e->oldFingerprint.empty()
-                        || (reverse && !e->storedIndex.empty() && e->storedIndex != e->oldIndex));
+                        || (reverse && !e->storedIndex.empty() && e->storedIndex != e->oldIndex)
+                        || (!reverse && predatesDeclaredMerge(e->owner, geo, e->oldIndex)));
             });
         };
         // Under rule PT an entry the batch would skip is checked too: a hit held by its name alone
@@ -2422,7 +2447,7 @@ bool solveElementReferences(DocumentObject* feature,
                 if (!original.isValid()) {
                     // By its name alone: not on a pass-through (ops#549)
                     back = entry->guess.origFingerprint.empty() && entry->guess.kind != "piece"
-                        && entry->guess.kind != "equivalent"
+                        && entry->guess.kind != "equivalent" && entry->guess.kind != "declaredMerge"
                         && passThroughOf(*entry) == PassThrough::None;
                 }
                 else if (entry->turned || entry->frame) {
@@ -2617,6 +2642,55 @@ bool solveElementReferences(DocumentObject* feature,
                 entries.erase(std::remove_if(entries.begin(),
                                              entries.end(),
                                              [&merged](const auto* e) { return merged.count(e) > 0; }),
+                              entries.end());
+                anyMissing = std::any_of(entries.begin(), entries.end(), [](const auto* e) {
+                    return e->kind == SolverEntry::Kind::Missing;
+                });
+                if (entries.empty()) {
+                    continue;
+                }
+            }
+        }
+        // A declared merge (ops#1334, ops#1303 C1; notes/site-c-helix-1303-design.md): an exact hit
+        // on a face its feature built as one where the reference's older file had its pieces
+        // apart (a helix side merged into the wall it lies on) binds, with a lasting
+        // `declaredMerge` record and its Warning, never silently. In or out of a migration: the
+        // marker's release, above the release the owner's document was opened from, is the gate.
+        if (!reverse) {
+            std::set<const SolverEntry*> declared;
+            for (const auto* entry : entries) {
+                if (entry->kind != SolverEntry::Kind::Exact || entry->guessed
+                    || !entry->guess.empty() || passThroughOf(*entry) != PassThrough::None
+                    || !predatesDeclaredMerge(entry->owner, geo, entry->oldIndex)) {
+                    continue;
+                }
+                const std::string& hit = entry->oldIndex;
+                SolverResolution resolution;
+                resolutionFor(*entry, hit, entry->exactName, resolution);
+                resolution.status = SolverResolution::Status::Guessed;
+                resolution.guess = guessRecordFor(*entry, "declaredMerge");
+                const std::string& was = entry->storedIndex.empty() ? hit : entry->storedIndex;
+                resolution.guess.origIndex = was;
+                resolutions[entry->prop].push_back(resolution);
+                ReferenceReport::Entry item;
+                item.status = ReferenceReport::Status::Guessed;
+                item.tier = 0;
+                item.kind = "declaredMerge";
+                item.newIndex = hit;
+                item.evidence = "this build merges " + was + "'s pieces into " + hit
+                    + " (a helix side and the wall it lies on); check what depends on it";
+                FC_LOG(referenceName(entry->prop)
+                       << "[" << entry->index << "]: " << entry->exactName << " -> " << hit << " ("
+                       << item.evidence << ")");
+                report(*entry, std::move(item));
+                declared.insert(entry);
+            }
+            if (!declared.empty()) {
+                entries.erase(std::remove_if(entries.begin(),
+                                             entries.end(),
+                                             [&declared](const auto* e) {
+                                                 return declared.count(e) > 0;
+                                             }),
                               entries.end());
                 anyMissing = std::any_of(entries.begin(), entries.end(), [](const auto* e) {
                     return e->kind == SolverEntry::Kind::Missing;

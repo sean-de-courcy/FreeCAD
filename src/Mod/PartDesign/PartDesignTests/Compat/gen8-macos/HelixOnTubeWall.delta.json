@@ -1,0 +1,181 @@
+{
+ "approved": "c909's rulings on PR 675 (ops#1334 comment 7482714675), 2026-12-07",
+ "changes": {
+  "HelixOnTubeWall": {
+   "Body.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(29.8076,2.9358,7.0000) m=5.8905 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;E;0;PRJ;_|_;_;{Helix};FUS;0;E;0of2;MOD,ORD,CLS;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0^;MOD^;_^^;g1^^^;_^^^;{TubeSketch}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Tube}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^,g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_;{Helix};FUS;0;F;0;LOW;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v1^^;_^^;{TubeSketch}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;GEN^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_",
+     "Face c=(28.9338,7.0610,7.6513) m=11.7221 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,_^;g2^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;PRJ^;_,_^;g2v2^^,g3v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_"
+    ],
+    "new": [
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0^;MOD^;_^^;g1^^^;_^^^;{TubeSketch}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Tube}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^,g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_;{Helix};FUS;0;F;0;LOW;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v1^^;_^^;{TubeSketch}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;GEN^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};MRG;16;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,_^;g2^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;PRJ^;_,_^;g2v2^^,g3v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.area": {
+    "new": 3909.4353828915605,
+    "old": 3909.435381991631,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[0]": {
+    "new": 0.06642673128969079,
+    "old": 0.06642662746920149,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[1]": {
+    "new": 0.016210779305041518,
+    "old": 0.016210754891685844,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[2]": {
+    "new": 3.509691192250016,
+    "old": 3.509691178850111,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.counts[1]": {
+    "exact": true,
+    "new": 9,
+    "old": 10,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[2]": {
+    "exact": true,
+    "new": 20,
+    "old": 21,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.volume": {
+    "new": 4937.543994405007,
+    "old": 4937.5439767554735,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Helix.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(29.8076,2.9358,7.0000) m=5.8905 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;E;0;PRJ;_|_;_;{Helix};FUS;0;E;0of2;MOD,ORD,CLS;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0^;MOD^;_^^;g1^^^;_^^^;{TubeSketch}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Tube}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^,g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_;{Helix};FUS;0;F;0;LOW;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_",
+     "Face c=(0.0000,0.0000,3.5000) m=1319.4689 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v1^^;_^^;{TubeSketch}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;GEN^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_",
+     "Face c=(28.9338,7.0610,7.6513) m=11.7221 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,_^;g2^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;PRJ^;_,_^;g2v2^^,g3v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_"
+    ],
+    "new": [
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_^|_^;_^;{Helix}^;FUS^;0^;E^;0^;MOD^;_^^;g1^^^;_^^^;{TubeSketch}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Tube}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^,g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_;{Helix};FUS;0;F;0;LOW;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v1^^;_^^;{TubeSketch}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;GEN^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g1^;_^;{TubeSketch}^;SKT^;0^;E^;0^;SRC^;_;{Tube};XTR;0;F;0;GEN;_|_;_;{Helix};MRG;16;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_",
+     "Face c=(0.2548,0.0622,3.5366) m=1331.1910 : _;g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Helix};PIP;0;F;0;GEN;_|_;_;{Helix};FUS;0;F;0;MOD;_^;g1^^;_^^;{TubeSketch}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Tube}^;XTR^;0^;E^;0^;PRJ^;_,_^;g1v2^^,g2v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,_^;g2^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;PRJ^;_,_^;g2v2^^,g3v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Helix}^;PIP^;0^;E^;0^;GEN^;_,g2^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Helix.shape.area": {
+    "new": 3909.4353828915605,
+    "old": 3909.435381991631,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Helix.shape.centre[0]": {
+    "new": 0.06642673128969079,
+    "old": 0.06642662746920149,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Helix.shape.centre[1]": {
+    "new": 0.016210779305041518,
+    "old": 0.016210754891685844,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Helix.shape.centre[2]": {
+    "new": 3.509691192250016,
+    "old": 3.509691178850111,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Helix.shape.counts[1]": {
+    "exact": true,
+    "new": 9,
+    "old": 10,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Helix.shape.counts[2]": {
+    "exact": true,
+    "new": 20,
+    "old": 21,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Helix.shape.volume": {
+    "new": 4937.543994405007,
+    "old": 4937.5439767554735,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "why": "PR 675 (ops#1303 C1): the helix side on the r 30 wall is that cylinder and merges into the wall; the face count drops and the merged face gains a declared-merge alias"
+}
