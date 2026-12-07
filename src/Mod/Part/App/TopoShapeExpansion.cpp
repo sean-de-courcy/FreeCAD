@@ -11077,8 +11077,19 @@ TopoShape& TopoShape::makeElementFillet(
     if (!op) {
         op = Part::OpCodes::Fillet;
     }
-    // ops#1374: this build's map replaces the last one, whatever it ends in
+    // ops#1374: this build's map replaces the last one, and only its own mitred return leaves
+    // one: a nested call's note is cleared on every other exit
     FilletFallback::noteMitred(nullptr);
+    struct MitreNoteScope
+    {
+        bool keep = false;
+        ~MitreNoteScope()
+        {
+            if (!keep) {
+                FilletFallback::noteMitred(nullptr);
+            }
+        }
+    } mitreNote;
     if (shape.isNull()) {
         FC_THROWM(NullShapeException, "Null shape");
     }
@@ -11419,6 +11430,7 @@ TopoShape& TopoShape::makeElementFillet(
             FilletFallback::noteMitred(
                 mitreMap(input, creaseVertices, contourEdges.empty() ? edgeShapes : contourEdges)
             );
+            mitreNote.keep = true;
             return *this;
         }
         // Naming it failed: today's path whole, as without the vertex mitres (the preference as

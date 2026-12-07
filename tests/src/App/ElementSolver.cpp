@@ -13590,7 +13590,8 @@ TEST(RefCompat, mitreReplacedEachRuleAloneStaysOtherSide)
 TEST(RefCompat, mitreReplacedNotAloneOrTwinBreaks)
 {
     MitreCorner c;
-    // R5 (N7): another vertex at the place (coincident shells)
+    // N7: another vertex at the place (coincident shells): broken (here by the place pick's
+    // two at the place, before placeBreaks' R5; R5 itself is reached from a subset, not tested yet)
     auto in = c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map);
     in.pool["Vertex"].push_back(element("Vertex70", {MitreCorner::vertex({c.fa, c.fc, c.fb})}));
     measure(in,
@@ -13599,7 +13600,7 @@ TEST(RefCompat, mitreReplacedNotAloneOrTwinBreaks)
             nullptr);
     const auto two = Data::solveOwner(in)[0];
     EXPECT_EQ(two.status, SolveStatus::Broken) << describe(two);
-    // R5 (N7): the record saved twins
+    // N7: the record saved twins: broken (the twin clause)
     auto twins = c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map);
     twins.entries[0].fingerprint.twinCount = 2;
     const auto twin = Data::solveOwner(twins)[0];

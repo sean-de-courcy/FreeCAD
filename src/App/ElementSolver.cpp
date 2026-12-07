@@ -4212,7 +4212,13 @@ bool mitreReplaced(const ElementFingerprint& saved,
         std::vector<std::string> dropped;
         std::vector<std::string> added;
         int linksKept = 0;
+        auto placeholder = [](const std::string& link) {
+            return link.empty() || link == Data::EMPTY_VALUE;
+        };
         for (const auto& link : oldTop.linkedNames) {
+            if (placeholder(link)) {
+                continue;
+            }
             if (has(top.linkedNames, link)) {
                 ++linksKept;
             }
@@ -4221,7 +4227,7 @@ bool mitreReplaced(const ElementFingerprint& saved,
             }
         }
         for (const auto& link : top.linkedNames) {
-            if (!has(oldTop.linkedNames, link)) {
+            if (!placeholder(link) && !has(oldTop.linkedNames, link)) {
                 added.push_back(link);
             }
         }
@@ -7728,6 +7734,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // GuessAnySource and D2's verdict at the place. \a redrawn: D2's verdict; \a gap: tier 3
         // found no nearest.
         auto takenOnIntegration = [&](int position, bool reach, bool redrawn, bool gap) {
+            // PR 646's migration's pick (ops#1374): `integration` broke it at the place
+            if (position == state.mitrePick) {
+                return false;
+            }
             const bool survivor = state.twinSurvivor >= 0;
             if ((reach ? !input.guessAnySource || survivor : survivor)
                 && otherOrigin(pool.elements[position], oldName)) {

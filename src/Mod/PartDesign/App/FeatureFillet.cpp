@@ -559,13 +559,15 @@ App::DocumentObjectExecReturn* Fillet::build()
         const auto arcRunOns = runOut.empty()
             ? std::vector<std::array<TopoDS_Shape, 3>>()
             : takeArcRunOns(baseShape, edges, runOut, radius);
+        // ops#1374: the map of this call only
+        std::shared_ptr<const Data::MakerReplacements> mitred;
         if (edges.empty()) {
             shape = baseShape;
         }
         else {
             shape.makeElementFillet(baseShape, edges, Radius.getValue(), Radius.getValue());
+            mitred = Part::FilletFallback::takeMitred();
         }
-        std::shared_ptr<const Data::MakerReplacements> mitred = Part::FilletFallback::takeMitred();
         if (shape.isNull()) {
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is null")
@@ -670,6 +672,7 @@ App::DocumentObjectExecReturn* Fillet::build()
                 return new App::DocumentObjectExecReturn("The fillet" + bridged);
             }
             shape = exact;
+            mitred.reset();  // another build's shape (ops#1374)
         }
         // ops#1343: a boss arc's and a hole arc's rounds meet at their sharp corner as Onshape's,
         // without OCCT's corner face. Only on OCCT's own result once every check above passed it
@@ -714,6 +717,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             TopoShape cut = makeTopoShape();
             cut.makeElementCut({shape, makeTopoShape(tool)});
             shape = cut;
+            mitred.reset();  // another build's shape (ops#1374)
         }
         if (!runOut.empty() && !Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
             return new App::DocumentObjectExecReturn(
