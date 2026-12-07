@@ -1714,3 +1714,341 @@ class TestSmoothEdgePicks(unittest.TestCase):
         self.assertBuilds(self.dressUp("Chamfer", shape, picks, 1.0), shape, 17.620173, delta=1e-3)
         alone = self.dressUp("Fillet", shape, [bend], 2.0)
         self.assertNotIn(self.SMOOTH, alone.getStatusString())
+
+
+class TestFilletArcCorners(unittest.TestCase):
+    """ops#1343 (notes/fillet-arc-corner-1343.md, Revision 2 and its skeptic): a boss arc's and a
+    hole arc's rounds at their sharp corner on one plane. OCCT fills the corner with a free-form
+    face between the two tori; Onshape has none: each round runs on along its torus, and the result
+    is the base minus the two rounds. Designed geometry: the expected shape near a corner is the
+    base minus the two balls' rolled regions, checked at sample points, plus a volume by quadrature.
+    - The nub: a wall, a hole arc (R 3.4), a 30-degree corner, a boss arc (R 1.5) going on
+      tangentially into a line across the tip, mirrored; on a block it stands against.
+    - The bite: a cylinder of R 3.75 minus a cylinder of R 8.5 crossing it at 30 degrees."""
+
+    RB, RH, H = 1.5, 3.4, 4.0
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("PartDesignTestFilletArcCorners")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    @staticmethod
+    def _arc(c, R, p, q):
+        V = FreeCAD.Vector
+        a, b = math.atan2(p.y - c.y, p.x - c.x), math.atan2(q.y - c.y, q.x - c.x)
+        m = a + ((b - a + pi) % (2 * pi) - pi) / 2
+        return Part.Arc(p, c + V(R * math.cos(m), R * math.sin(m), 0), q).toShape()
+
+    def nub(self, cross=30.0, phi=-50.0, floor=False, pins=()):
+        """The nub's solid, its picks (the top outline's arcs and line), and per corner (its point,
+        the hole arc's centre, the boss arc's centre)"""
+        V = FreeCAD.Vector
+        Rb, Rh, H, a, yb = self.RB, self.RH, self.H, 1.0, 6.0
+        D = math.sqrt(Rb * Rb + Rh * Rh + 2 * Rb * Rh * math.cos(math.radians(cross)))
+        cb = V(a, yb, 0)
+        ch = cb + V(D * math.cos(math.radians(phi)), D * math.sin(math.radians(phi)), 0)
+        u = (ch - cb) * (1 / D)
+        n = V(-u.y, u.x, 0)
+        along = (Rb * Rb - Rh * Rh + D * D) / (2 * D)
+        across = math.sqrt(Rb * Rb - along * along)
+        p1, p2 = cb + u * along + n * across, cb + u * along - n * across
+        corner = p1 if p1.y > p2.y else p2
+        wall = V(ch.x - math.sqrt(Rh * Rh - ch.y * ch.y), 0, 0)
+        tip = V(a, yb + Rb, 0)
+        mirror = lambda p: V(-p.x, p.y, 0)
+        edges = [
+            self._arc(ch, Rh, wall, corner),
+            self._arc(cb, Rb, corner, tip),
+            Part.LineSegment(tip, mirror(tip)).toShape(),
+            self._arc(mirror(cb), Rb, mirror(tip), mirror(corner)),
+            self._arc(mirror(ch), Rh, mirror(corner), mirror(wall)),
+            Part.LineSegment(mirror(wall), wall).toShape(),
+        ]
+        profile = Part.Face(Part.Wire(Part.__sortEdges__(edges))).extrude(V(0, 0, H))
+        shape = Part.makeBox(20, 10, H + 2, V(-10, -10, 0)).fuse(profile)
+        if floor:
+            shape = shape.fuse(Part.makeBox(20, 12, 1, V(-10, 0, -1)))
+        for x, y, radius, top in pins:
+            shape = shape.fuse(Part.makeCylinder(radius, top, V(x, y, 0)))
+        shape = Part.Solid(shape.removeSplitter().Shells[0])
+        picks = [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.ZMin - H) < 1e-9
+            and abs(e.BoundBox.ZMax - H) < 1e-9
+            and e.BoundBox.YMax > 1e-6
+            and (
+                (
+                    isinstance(e.Curve, Part.Circle)
+                    and min(abs(e.Curve.Radius - Rb), abs(e.Curve.Radius - Rh)) < 1e-7
+                )
+                or (isinstance(e.Curve, Part.Line) and abs(e.BoundBox.YMin - (yb + Rb)) < 1e-7)
+            )
+        ]
+        corners = [(V(corner.x, corner.y, H), V(ch.x, ch.y, H), V(cb.x, cb.y, H))]
+        corners.append(tuple(mirror(p) + V(0, 0, H) for p in (corner, ch, cb)))
+        return shape, picks, corners
+
+    @staticmethod
+    def bite(cross, h, R1=3.75, R2=8.5):
+        D = math.sqrt(R1 * R1 + R2 * R2 + 2 * R1 * R2 * math.cos(math.radians(cross)))
+        shape = Part.makeCylinder(R1, h).cut(Part.makeCylinder(R2, h, FreeCAD.Vector(D, 0, 0)))
+        return shape, D
+
+    @staticmethod
+    def arcs_at(shape, z):
+        return [
+            e
+            for e in shape.Edges
+            if isinstance(e.Curve, Part.Circle)
+            and abs(e.BoundBox.ZMin - z) < 1e-9
+            and abs(e.BoundBox.ZMax - z) < 1e-9
+        ]
+
+    def fillet(self, shape, picks, radius, refine=True):
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        base = self.doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        body.BaseFeature = base
+        self.doc.recompute()
+        fillet = self.doc.addObject("PartDesign::Fillet", "Fillet")
+        body.addObject(fillet)
+        fillet.Base = (
+            base,
+            [
+                "Edge%d" % next(i for i, e in enumerate(shape.Edges, 1) if e.isSame(p))
+                for p in picks
+            ],
+        )
+        fillet.Radius = radius
+        fillet.Refine = refine
+        fillet.TangentPropagation = False
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertTrue(fillet.Shape.isValid())
+        self.assertEqual(len(fillet.Shape.Solids), 1)
+        return fillet.Shape
+
+    @staticmethod
+    def kinds(shape):
+        found = {}
+        for face in shape.Faces:
+            name = face.Surface.__class__.__name__
+            found[name] = found.get(name, 0) + 1
+        return found
+
+    def assertRoundsMeet(self, result, base, corner, radius, up=FreeCAD.Vector(0, 0, 1)):
+        """Near the corner, result holds exactly the points of the base outside both balls' rolled
+        regions: a point at depth t under the plane and at distance d inside a rim (d measured
+        from the boss circle inward, from the hole circle outward) is removed where 0 <= d, t <= r
+        and (r - d)^2 + (r - t)^2 > r^2. Points within a hair of a boundary are skipped"""
+        v, ch, cb = corner
+        rims = [(ch, self.RH, 1.0), (cb, self.RB, -1.0)]
+        checked = 0
+        for i in range(24):
+            for j in range(10):
+                for k in range(6):
+                    q = 2.0 * radius * (i + 0.5) / 24
+                    angle = 2 * pi * (j + 0.37 * k) / 10
+                    t = (-0.05 + 1.2 * (k + 0.5) / 6) * radius
+                    p = v + FreeCAD.Vector(q * math.cos(angle), q * math.sin(angle), 0) - up * t
+                    removed = False
+                    skip = abs(t) < 2e-3 * radius
+                    for c, R, side in rims:
+                        d = side * ((p - c) - up * (p - c).dot(up)).Length - side * R
+                        skip = skip or abs(d) < 2e-3 * radius
+                        if 0 <= d <= radius and 0 <= t <= radius:
+                            m = (radius - d) ** 2 + (radius - t) ** 2 - radius * radius
+                            skip = skip or abs(m) < 4e-3 * radius * radius
+                            removed = removed or m > 0
+                    if skip:
+                        continue
+                    checked += 1
+                    expected = base.isInside(p, 1e-7, False) and not removed
+                    self.assertEqual(result.isInside(p, 1e-7, False), expected, "at {}".format(p))
+        self.assertGreater(checked, 800)
+
+    def assertToriMeetOnBoth(self, result, count):
+        """Each edge between two tori lies on both, within 1e-7"""
+        meeting = 0
+        for edge in result.Edges:
+            faces = result.ancestorsOfType(edge, Part.Face)
+            tori = [f.Surface for f in faces if isinstance(f.Surface, Part.Toroid)]
+            if len(faces) != 2 or len(tori) != 2:
+                continue
+            meeting += 1
+            for torus in tori:
+                for s in (0.0, 0.25, 0.5, 0.75, 1.0):
+                    a0, a1 = edge.ParameterRange
+                    p = edge.valueAt(a0 + s * (a1 - a0))
+                    u, w = torus.parameter(p)
+                    self.assertLess((torus.value(u, w) - p).Length, 1e-7)
+        self.assertEqual(meeting, count)
+
+    def testNubCornersAreTheTwoRoundsMeeting(self):
+        # #118's corner kind: OCCT's 19 faces hold 2 corner faces (B-spline); Onshape's 17 don't
+        shape, picks, corners = self.nub()
+        result = self.fillet(shape, picks, 0.4)
+        self.assertEqual(self.kinds(result), {"Cylinder": 5, "Plane": 8, "Toroid": 4})
+        self.assertToriMeetOnBoth(result, 2)
+        for corner in corners:
+            self.assertRoundsMeet(result, shape, corner, 0.4)
+        # r 0.45: the boss run-on would pass the circles' other crossing at 1.07 from the corner
+        # (skeptic change 1); it is cut short of it
+        shape, picks, corners = self.nub()
+        result = self.fillet(shape, picks, 0.45)
+        self.assertNotIn("BSplineSurface", self.kinds(result))
+        self.assertEqual(len(result.Faces), 17)
+        for corner in corners:
+            self.assertRoundsMeet(result, shape, corner, 0.45)
+
+    def testNubCornersStayOcctsWithRefineOff(self):
+        # The patch's splits are merged only by the feature's refine: with Refine off, OCCT's result
+        shape, picks, _ = self.nub()
+        result = self.fillet(shape, picks, 0.4, refine=False)
+        self.assertEqual(len(result.Faces), 19)
+        self.assertEqual(self.kinds(result).get("BSplineSurface"), 2)
+
+    def testNubCornersBesideAPinBeyondTheirCylinders(self):
+        # A pin on the hole arc's side, 1.5 along the arc from the corner, outside the 2.5 r
+        # cylinder: OCCT's torus pieces beside it and the tool's have one sense, so the refine
+        # merges them (skeptic change 2)
+        shape0, _, corners = self.nub(floor=True)
+        v, ch, _ = corners[0]
+        a = math.atan2(v.y - ch.y, v.x - ch.x) - 1.5 / self.RH
+        pin = ch + FreeCAD.Vector(math.cos(a), math.sin(a), 0) * (self.RH + 0.2)
+        shape, picks, corners = self.nub(floor=True, pins=[(pin.x, pin.y, 0.15, self.H)])
+        reference = self.nub(floor=True)[0]
+        self.assertGreater(len(shape.Faces), len(reference.Faces))
+        result = self.fillet(shape, picks, 0.4)
+        self.assertNotIn("BSplineSurface", self.kinds(result))
+        self.assertEqual(self.kinds(result)["Toroid"], 4)
+        for corner in corners:
+            self.assertRoundsMeet(result, shape, corner, 0.4)
+
+    def testBiteCorners(self):
+        # Both top arcs at r 0.5: 6 faces. The volume is the base's minus the removed depth
+        # integrated over the footprint, f(d) = r - sqrt(r^2 - (r - d)^2) for the larger of the two
+        # rims' d (midpoint rule; converged to 1e-4)
+        r = 0.5
+        shape, D = self.bite(30.0, 6.0)
+        result = self.fillet(shape, self.arcs_at(shape, 6.0), r)
+        self.assertEqual(self.kinds(result), {"Cylinder": 2, "Plane": 2, "Toroid": 2})
+        self.assertToriMeetOnBoth(result, 2)
+        import numpy
+
+        R1, R2, n = 3.75, 8.5, 2000
+        h = 2 * R1 / n
+        xs = -R1 + h * (numpy.arange(n) + 0.5)
+        removed = 0.0
+        for row in range(0, n, 250):
+            x = xs[row : row + 250][:, None]
+            y = xs[None, :]
+            d1 = R1 - numpy.sqrt(x * x + y * y)
+            d2 = numpy.sqrt((x - D) ** 2 + y * y) - R2
+            inside = (d1 >= 0) & (d2 >= 0)
+            d = numpy.clip(numpy.minimum(d1, d2), 0, r)
+            depth = numpy.where(inside, r - numpy.sqrt(r * r - (r - d) ** 2), 0)
+            removed += float(depth.sum()) * h * h
+        self.assertAlmostEqual(result.Volume, shape.Volume - removed, delta=1e-3)
+        # Onshape on this model (oracle RB305): 6 analytic faces, the tori meeting at each
+        # crossing, V 260.03779839, the torus about R 3.25 of area 15.487034625 and the one about
+        # R 9.0 of area 2.07947926. The volume is within the integration's noise of OCCT's own
+        # (unpatched 7.8e-6 off): the face kinds and the torus areas tell the two apart
+        self.assertAlmostEqual(result.Volume, 260.03779839, delta=2e-5)
+        areas = {
+            round(f.Surface.MajorRadius, 6): f.Area
+            for f in result.Faces
+            if f.Surface.__class__.__name__ == "Toroid"
+        }
+        self.assertEqual(sorted(areas), [3.25, 9.0])
+        self.assertAlmostEqual(areas[3.25], 15.487034625, delta=1e-6)
+        self.assertAlmostEqual(areas[9.0], 2.07947926, delta=1e-6)
+
+    def testBiteTopAndBottomCorners(self):
+        # Top and bottom arcs at h = 3.2 r: 8 faces; at h = 2.8 r a corner's cylinder reaches the
+        # other plane's rounds and OCCT's result stands
+        r = 0.5
+        shape, _ = self.bite(30.0, 3.2 * r)
+        result = self.fillet(shape, self.arcs_at(shape, 0.0) + self.arcs_at(shape, 3.2 * r), r)
+        self.assertEqual(self.kinds(result), {"Cylinder": 2, "Plane": 2, "Toroid": 4})
+        shape, _ = self.bite(30.0, 2.8 * r)
+        result = self.fillet(shape, self.arcs_at(shape, 0.0) + self.arcs_at(shape, 2.8 * r), r)
+        self.assertEqual(self.kinds(result).get("BSplineSurface"), 4)
+
+    def testCornersLeftToOcct(self):
+        # 60 degrees: OCCT has no corner face, and nothing changes
+        shape, _ = self.bite(60.0, 4.0)
+        self.assertEqual(
+            self.kinds(self.fillet(shape, self.arcs_at(shape, 4.0), 1.0)),
+            {"Cylinder": 2, "Plane": 2, "Toroid": 2},
+        )
+        # r 1 on the bite: the corners lie 2.68 apart, under 2 x 2.5 r; OCCT's corner faces stay
+        shape, _ = self.bite(30.0, 4.0)
+        result = self.fillet(shape, self.arcs_at(shape, 4.0), 1.0)
+        self.assertEqual(self.kinds(result).get("BSplineSurface"), 2)
+        # A pin inside the first corner's cylinder, on the hole arc's run-on: that corner is
+        # refused (the base meets the cylinder in another face) and keeps OCCT's corner face; the
+        # mirrored corner, with no pin, is patched
+        shape0, _, corners = self.nub(floor=True)
+        v, ch, _ = corners[0]
+        a = math.atan2(v.y - ch.y, v.x - ch.x) - 0.6 / self.RH
+        pin = ch + FreeCAD.Vector(math.cos(a), math.sin(a), 0) * (self.RH + 0.2)
+        shape, picks, corners = self.nub(floor=True, pins=[(pin.x, pin.y, 0.15, self.H)])
+        self.assertLess((pin - v).Length, 2.5 * 0.4)
+        result = self.fillet(shape, picks, 0.4)
+        self.assertEqual(self.kinds(result).get("BSplineSurface"), 1)
+        self.assertRoundsMeet(result, shape, corners[1], 0.4)
+
+    def testReferencesAcrossThePatchedCorners(self):
+        # A sketch on the nub's top plane and a later fillet on a hole wall's bottom edge, both
+        # pieces of faces the patch splits and the refine merges, still resolve after the radius
+        # changes (the corners patched before and after)
+        shape, picks, corners = self.nub()
+        self.assertNotIn("BSplineSurface", self.kinds(self.fillet(shape, picks, 0.4)))
+        fillet = self.doc.getObject("Fillet")
+        body = self.doc.getObject("Body")
+        top = next(
+            "Face%d" % i
+            for i, f in enumerate(fillet.Shape.Faces, 1)
+            if isinstance(f.Surface, Part.Plane)
+            and abs(f.CenterOfMass.z - self.H) < 1e-9
+            and f.CenterOfMass.y > 0
+        )
+        _, ch, _ = corners[0]
+        wall = next(
+            "Edge%d" % i
+            for i, e in enumerate(fillet.Shape.Edges, 1)
+            if isinstance(e.Curve, Part.Circle)
+            and abs(e.Curve.Radius - self.RH) < 1e-7
+            and abs(e.BoundBox.ZMax) < 1e-9
+            and (e.Curve.Center - FreeCAD.Vector(ch.x, ch.y, 0)).Length < 1e-7
+        )
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        body.addObject(sketch)
+        sketch.AttachmentSupport = (fillet, [top])
+        sketch.MapMode = "FlatFace"
+        second = self.doc.addObject("PartDesign::Fillet", "Fillet001")
+        body.addObject(second)
+        second.Base = (fillet, [wall])
+        second.Radius = 0.2
+        self.doc.recompute()
+        self.assertTrue(second.isValid(), second.getStatusString())
+        before = second.Shape.Volume
+        self._volume_before = fillet.Shape.Volume
+        fillet.Radius = 0.45
+        self.doc.recompute()
+        self.assertNotIn("BSplineSurface", self.kinds(fillet.Shape))
+        self.assertTrue(second.isValid(), second.getStatusString())
+        self.assertTrue(sketch.isValid(), sketch.getStatusString())
+        self.assertAlmostEqual(sketch.Placement.Base.z, self.H, places=9)
+        # the later fillet's edge is still the hole wall's bottom arc; its round unchanged
+        edge = fillet.getSubObject(second.Base[1][0])
+        self.assertIsInstance(edge.Curve, Part.Circle)
+        self.assertAlmostEqual(edge.Curve.Radius, self.RH, places=7)
+        self.assertLess((edge.Curve.Center - FreeCAD.Vector(ch.x, ch.y, 0)).Length, 1e-7)
+        self.assertAlmostEqual(
+            second.Shape.Volume - fillet.Shape.Volume, before - self._volume_before, places=6
+        )
