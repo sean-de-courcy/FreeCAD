@@ -13,6 +13,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <iomanip>
 #include <sstream>
 #include <tuple>
 #include <unordered_map>
@@ -1102,6 +1103,12 @@ bool NameAncestry::isMadeFromPiecesOf(
         }
     }
     return true;
+}
+
+bool NameAncestry::isRefineFused(std::string_view name)
+{
+    const auto sections = splitSections(name);
+    return sections.size() >= 2 && decodeSection(sections.back()).opCode == refineFuseOpCode;
 }
 
 bool NameAncestry::isIdentityCode(std::string_view opCode)
@@ -2822,6 +2829,15 @@ std::string maplessElement(
         return {};
     }
     return index;
+}
+
+// A size (length or area) in the solver's words: three significant digits, so that a remnant of a
+// few micrometres shows as one (formatDistance() rounds it to 0.008 or 0.000)
+std::string formatSize(double value)
+{
+    std::ostringstream text;
+    text << std::setprecision(3) << value;
+    return text.str();
 }
 
 std::string formatDistance(double value)
@@ -8272,7 +8288,35 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         && now.kind == state.saved->kind)
                     : !intrinsicAgrees(*state.saved, now, input.tolerances);
             }
-            if (status == MatchStatus::Resolved && sibling) {
+            // B1's tier-1 screen (ops#1334, case 1): a lone partner that tier 1 alone found, smaller
+            // than the old element by more than the guess rules' size ratio (guessSize, 0.5), is a
+            // remnant, not the element: a refine that merged the faces either side of an edge
+            // leaves a sliver of it that keeps its sources (682's LnE34 bound a 7.5 um piece of a
+            // 60 mm edge). It breaks, loudly. Growth and moves stay tier 1's: the design's wider
+            // screen (size both ways, centre within guessDistance) broke 126 Tier F verdicts that
+            // follow edits, for 2 it improved (macrefc5, ops#1334). Same exemptions as
+            // `contradicts`: the geometric tiers, the IDX source and pieces checked already; and
+            // the guess rules' picks, whose own geometry chose them (G3's piece at the saved
+            // centre is smaller than the whole by nature: review pr1334c-r1 B1).
+            bool shrank = false;
+            if (k >= 0 && state.saved && input.check != Tier1Check::None && !contradicts
+                && state.guessKind.empty() && !state.geometric && state.geometryTier == 0
+                && !state.indexed
+                && state.equivalent.empty() && state.expanded.empty() && !state.rejoined) {
+                const ElementFingerprint& now = fingerprintOf(state.pool->elements[k]);
+                const ElementFingerprint& was = *state.saved;
+                shrank = now.isValid() && was.isValid() && was.size && now.size
+                    && *now.size < *was.size
+                    && !relativelyEqual(*was.size, *now.size, input.tolerances.guessSize);
+            }
+            if (status == MatchStatus::Resolved && !sibling && evidenced && shrank) {
+                const ElementFingerprint& now = fingerprintOf(state.pool->elements[k]);
+                state.outcome.evidence = state.pool->elements[k].index
+                    + " is tier 1's partner but a remnant: size " + formatSize(*now.size) + " of the old "
+                    + formatSize(*state.saved->size) + ", the old element is gone";
+                listCandidates(state, state.listed, nullptr);
+            }
+            else if (status == MatchStatus::Resolved && sibling) {
                 state.outcome.evidence = "pattern sibling";
                 listCandidates(state, state.listed, state.geometric ? "geometric" : nullptr);
             }

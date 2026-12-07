@@ -252,6 +252,22 @@ AppExport void setElementHoldsPointFunction(ElementHoldsPointFunction function);
  * the point seen along a Pad's sweep lies over the face. False for another element type, or when
  * it can't be told. Part sets it; without it ElementHoldsPointFunction stands for it.
  */
+/** The size (length or area) of the element \a oldElement in \a geo's snapshot taken before its
+ * shape changed (GeoFeature::searchElementCache()'s), and of \a newElement of the shape now
+ * (ops#1334 B2, the solver-off name guess). False where either is unknown. Part sets it.
+ */
+using ElementCacheSizesFunction = bool (*)(const GeoFeature* geo,
+                                           const std::string& oldElement,
+                                           const std::string& newElement,
+                                           double& before,
+                                           double& after);
+AppExport void setElementCacheSizesFunction(ElementCacheSizesFunction function);
+AppExport bool elementCacheSizes(const GeoFeature* geo,
+                                 const std::string& oldElement,
+                                 const std::string& newElement,
+                                 double& before,
+                                 double& after);
+
 using ElementHoldsPointAlongFunction = bool (*)(const GeoFeature* geo,
                                                 const char* element,
                                                 const Base::Vector3d& point,
