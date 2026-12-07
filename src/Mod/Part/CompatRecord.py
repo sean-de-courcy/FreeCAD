@@ -1543,14 +1543,19 @@ def _namesMoved(expected, actual, name, deltas):
     return sorted(out)
 
 
-def loadDeltas(folder, model):
+def loadDeltas(folder, model, forced=False):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
     "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
     ...]}} (`namesEntry`) or {"<object>.names": {"exact": true, "gone": [...], "new": [...]}}
     (ops#1377, `isGoneNewEntry`); an entry may hold in some passes only ("passes", or a key
-    "<where> @<pass>": `deltasFor`)."""
+    "<where> @<pass>": `deltasFor`).
+
+    `forced` (FreeCAD-CH ops#1374, the corpus rehearsal): the entries of the file's
+    "forcedMigration" section instead, when it has one: {"why", "changes"}, the results of the
+    forced naming migration (FREECAD_TEST_NAMING_REVISION_OFFSET), never the normal path's. They
+    replace "changes" whole: the rehearsal compares with them alone."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
         return {}
@@ -1561,7 +1566,45 @@ def loadDeltas(folder, model):
             raise ValueError(f"{path}: no {key!r}")
     if data["label"] not in ("compat-change", "compat-neutral"):
         raise ValueError(f"{path}: label {data['label']!r}")
+    if forced and FORCED in data:
+        for key in ("why", "changes"):
+            if key not in data[FORCED]:
+                raise ValueError(f"{path}: {FORCED} has no {key!r}")
+        return data[FORCED]["changes"]
     return data["changes"]
+
+
+# FreeCAD-CH (ops#1374): a delta file's section for the forced naming migration's results
+FORCED = "forcedMigration"
+def forcedCounts(folder, model):
+    """{document: (moved, broken)}: the counts of the forced naming migration's console line
+    (ElementSolverBatch) that the delta file's forcedMigration section pins, {} without one. The
+    rehearsal requires them exactly (gate rule (a), c909 on ops#1374; the skeptic's fix: a
+    reference's record holds no element name, so a move to another name at the same place shows
+    only in the count, and an allowance above it would let such a move through)."""
+    if not hasForced(folder, model):
+        return {}
+    path = os.path.join(folder, model + ".delta.json")
+    with open(path, encoding="utf-8") as fh:
+        counts = json.load(fh)[FORCED].get("counts")
+    if not isinstance(counts, dict) or not counts:
+        raise ValueError(f"{path}: {FORCED} pins no counts")
+    out = {}
+    for doc, c in counts.items():
+        if not (isinstance(c, dict) and set(c) == {"moved", "broken"}
+                and all(type(c[k]) is int and c[k] >= 0 for k in c)):
+            raise ValueError(f"{path}: {FORCED} counts of {doc!r}: {c!r}")
+        out[doc] = (c["moved"], c["broken"])
+    return out
+
+
+def hasForced(folder, model):
+    """Whether `<folder>/<model>.delta.json` has a forcedMigration section."""
+    path = os.path.join(folder, model + ".delta.json")
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8") as fh:
+        return FORCED in json.load(fh)
 
 
 # FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass

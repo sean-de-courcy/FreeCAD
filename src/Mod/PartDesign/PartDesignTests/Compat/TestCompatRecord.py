@@ -1850,6 +1850,55 @@ class TestCompatNamesAndTypeEntries(unittest.TestCase):
         lines = self.lines(old, new, entries)
         self.assertTrue(any("Fillet.names (a names entry beside a placement move)" in l for l in lines), lines)
 
+    def testTheForcedMigrationSectionIsTheRehearsalsOnly(self):
+        # FreeCAD-CH (ops#1374, gate rule (a)): the forced naming migration's own results
+        folder = tempfile.mkdtemp()
+        try:
+            body = {"format": 1, "issue": "ops#1", "label": "compat-change", "approved": "a",
+                    "why": "w", "changes": {"D": {"P.x": {"old": 1.0, "new": 2.0}}}}
+            path = os.path.join(folder, "M.delta.json")
+
+            def write():
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(body, fh)
+
+            write()
+            # Without a section, the rehearsal compares with "changes" and records no reference
+            self.assertEqual(CompatRecord.loadDeltas(folder, "M", forced=True), body["changes"])
+            self.assertEqual(CompatRecord.forcedCounts(folder, "M"), {})
+            guess = {"alternatives": [], "index": 0, "kind": "index", "original": "Vertex1",
+                     "property": "AttachmentSupport"}
+            forced = {"D": {
+                "Pt.AttachmentSupport[0] (Vertex1 -> ?Vertex1).broken":
+                    {"exact": True, "old": None, "new": True},
+                "Pl.guesses": {"exact": True, "old": [], "new": [guess]},
+                "Pl.Placement.rotation[0]": {"old": 0.1, "new": 0.2},
+                "Pl.guessesX": {"exact": True, "old": [], "new": [guess]},
+            }}
+            body["forcedMigration"] = {"why": "the forced path", "changes": forced}
+            write()
+            # It replaces "changes" whole, in the rehearsal only
+            self.assertEqual(CompatRecord.loadDeltas(folder, "M", forced=True), forced)
+            self.assertEqual(CompatRecord.loadDeltas(folder, "M"), body["changes"])
+            # A section must pin each document's counts, as whole numbers
+            with self.assertRaises(ValueError):
+                CompatRecord.forcedCounts(folder, "M")
+            for bad in ({"D": {"moved": 1}}, {"D": {"moved": -1, "broken": 0}},
+                        {"D": {"moved": 1.0, "broken": 0}}, {}):
+                body["forcedMigration"]["counts"] = bad
+                write()
+                with self.assertRaises(ValueError):
+                    CompatRecord.forcedCounts(folder, "M")
+            body["forcedMigration"]["counts"] = {"D": {"moved": 4, "broken": 28}}
+            write()
+            self.assertEqual(CompatRecord.forcedCounts(folder, "M"), {"D": (4, 28)})
+            del body["forcedMigration"]["why"]
+            write()
+            with self.assertRaises(ValueError):
+                CompatRecord.loadDeltas(folder, "M", forced=True)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def testAGuessesEntryIsExactAndOnlyAtItsKey(self):
         # FreeCAD-CH (ops#1374): a reference a release broke binds again, warned (a tier-3 guess)
         old, new = self.records()
@@ -1882,10 +1931,11 @@ class TestCompatNamesAndTypeEntries(unittest.TestCase):
         # reduced guesses compare as without it
         aged = json.loads(json.dumps(old))
         aged["objects"]["Fillet"][CompatRecord.OLDER_GUESSES] = True
-        self.assertEqual(self.lines(aged, old, entries), [])
+        only = {"Fillet.guesses": entries["Fillet.guesses"]}
+        self.assertEqual(self.lines(aged, old, only), [])
         moved = json.loads(json.dumps(old))
         moved["objects"]["Fillet"]["guesses"] = [["AttachmentSupport", 0, "Vertex1"]]
-        lines = self.lines(aged, moved, entries)
+        lines = self.lines(aged, moved, only)
         self.assertTrue(any(l.startswith("Fillet.guesses:") for l in lines), lines)
         self.assertFalse(CompatRecord.guessesRecordable("Fillet[0].guesses", [], [guess]))
         # A list-valued property can't change through an exact entry at its own key

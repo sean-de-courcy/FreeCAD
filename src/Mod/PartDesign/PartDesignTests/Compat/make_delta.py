@@ -201,6 +201,11 @@ def main(argv):
     parser.add_argument("--approved", required=True)
     parser.add_argument("--why", required=True)
     parser.add_argument("--rel", type=float, default=CompatRecord.DELTA_TOLERANCE[0])
+    # FreeCAD-CH (ops#1374): a rehearsal child's report, written into the model's existing delta
+    # file as its forcedMigration section (the forced naming migration's results only)
+    parser.add_argument("--forced", action="store_true")
+    # with --forced: each document's console line, "<document>:<moved>:<broken>" (pinned exactly)
+    parser.add_argument("--counts", action="append", default=[])
     args = parser.parse_args(argv)
     found, problems = collect(args.report, args.rel)
     for line in problems:
@@ -217,6 +222,28 @@ def main(argv):
             if not changes:
                 continue
             path = os.path.join(args.corpus, gen, model + ".delta.json")
+            if args.forced:
+                if not os.path.exists(path):
+                    print(f"{path}: no delta file for the forcedMigration section")
+                    return 1
+                with open(path, encoding="utf-8") as fh:
+                    body = json.load(fh)
+                if CompatRecord.FORCED in body:
+                    print(f"{path} has a {CompatRecord.FORCED} section: merge by hand")
+                    return 1
+                counts = {}
+                for item in args.counts:
+                    doc, moved, broken = item.rsplit(":", 2)
+                    counts[doc] = {"moved": int(moved), "broken": int(broken)}
+                if not counts:
+                    print("--forced needs --counts <document>:<moved>:<broken>")
+                    return 1
+                body[CompatRecord.FORCED] = {"why": args.why, "changes": changes, "counts": counts}
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    json.dump(body, fh, indent=1, sort_keys=True)
+                    fh.write("\n")
+                print(path, sum(len(v) for v in changes.values()), "forced entries")
+                continue
             if os.path.exists(path):
                 print(f"{path} exists: merge by hand")
                 return 1

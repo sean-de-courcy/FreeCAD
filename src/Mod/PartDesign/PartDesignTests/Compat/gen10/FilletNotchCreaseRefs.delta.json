@@ -1496,6 +1496,1227 @@
    }
   }
  },
+ "forcedMigration": {
+  "changes": {
+   "FilletNotchCreaseRefs": {
+    "Body.shape.area": {
+     "new": 30299.991359878724,
+     "old": 30303.295037534714,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Body.shape.centre[0]": {
+     "new": 2.4867595312751545e-14,
+     "old": -1.5341193147014497e-05,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Body.shape.centre[1]": {
+     "new": -1.9708343173176536e-16,
+     "old": 5.820587171747148e-05,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Body.shape.centre[2]": {
+     "new": -8.300648484283254,
+     "old": -8.29988975082074,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Body.shape.counts[1]": {
+     "exact": true,
+     "new": 16,
+     "old": 18,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Body.shape.counts[2]": {
+     "exact": true,
+     "new": 36,
+     "old": 40,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Body.shape.counts[3]": {
+     "exact": true,
+     "new": 22,
+     "old": 24,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Body.shape.type": {
+     "exact": true,
+     "new": "Solid",
+     "old": "Compound",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Body.shape.volume": {
+     "new": 220355.26593003265,
+     "old": 220368.7785336504,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Fillet.shape.area": {
+     "new": 30299.991359878728,
+     "old": 30303.295037534714,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Fillet.shape.centre[0]": {
+     "new": 2.4867595312751545e-14,
+     "old": -1.5341193147014497e-05,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Fillet.shape.centre[1]": {
+     "new": -1.9708343173176536e-16,
+     "old": 5.820587171747148e-05,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Fillet.shape.centre[2]": {
+     "new": -8.300648484283254,
+     "old": -8.29988975082074,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "Fillet.shape.counts[1]": {
+     "exact": true,
+     "new": 16,
+     "old": 18,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Fillet.shape.counts[2]": {
+     "exact": true,
+     "new": 36,
+     "old": 40,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Fillet.shape.counts[3]": {
+     "exact": true,
+     "new": 22,
+     "old": 24,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Fillet.shape.type": {
+     "exact": true,
+     "new": "Solid",
+     "old": "Compound",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Fillet.shape.volume": {
+     "new": 220355.26593003265,
+     "old": 220368.7785336504,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).area": {
+     "new": 135.464328983246,
+     "old": 115.25975767106796,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[0]": {
+     "new": -6.410599708908929,
+     "old": -5.326927541787137,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[1]": {
+     "new": 6.410599708881191,
+     "old": 7.277370733417651,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[2]": {
+     "new": 3.698735969322055,
+     "old": 3.799943623432209,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point": {
+     "exact": true,
+     "old": [
+      -12.127920092326546,
+      4.693459634819465,
+      2.2653270182590273
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_11.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+     "exact": true,
+     "old": 20.233500842006734,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+     "exact": true,
+     "old": [
+      -13.29542354609906,
+      1.8883989076760075,
+      3.008072748661613
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point": {
+     "exact": true,
+     "old": [
+      -12.127920092326546,
+      4.693459634819465,
+      2.2653270182590273
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT12_12.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).area": {
+     "new": 135.464328983246,
+     "old": 115.25975767106796,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[0]": {
+     "new": -6.410599708908929,
+     "old": -5.326927541787137,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[1]": {
+     "new": 6.410599708881191,
+     "old": 7.277370733417651,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[2]": {
+     "new": 3.698735969322055,
+     "old": 3.799943623432209,
+     "passes": [
+      "recompute"
+     ],
+     "rel": 1e-09
+    },
+    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+     "exact": true,
+     "old": [
+      -9.999999999999996,
+      1.7763568394002505e-15,
+      7.329469403328561
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_11.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+     "exact": true,
+     "old": 20.233500842006734,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+     "exact": true,
+     "old": [
+      -13.29542354609906,
+      1.8883989076760075,
+      3.008072748661613
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+     "exact": true,
+     "old": [
+      -9.999999999999996,
+      1.7763568394002505e-15,
+      7.329469403328561
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_12.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
+     "exact": true,
+     "old": 140.75521976687722,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
+     "exact": true,
+     "old": [
+      -6.635766716100604,
+      -6.1584954570724015,
+      3.719250661630172
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+     "exact": true,
+     "old": [
+      -9.999999999999996,
+      1.7763568394002505e-15,
+      7.329469403328561
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT14_3.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
+     "exact": true,
+     "old": 140.75521976683777,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
+     "exact": true,
+     "old": [
+      6.6357667161024665,
+      -6.158495457070667,
+      3.7192506616303134
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.guesses": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex17",
+       "property": "AttachmentSupport"
+      }
+     ],
+     "old": [],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_5.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
+     "exact": true,
+     "old": 20.231230925162514,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+     "exact": true,
+     "old": [
+      13.295550171263262,
+      1.8885465565891293,
+      3.0079411607775177
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.guesses": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex17",
+       "property": "AttachmentSupport"
+      }
+     ],
+     "old": [],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_8.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
+     "exact": true,
+     "old": 115.25975767112092,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
+     "exact": true,
+     "old": [
+      5.326927541784686,
+      7.277370733419929,
+      3.799943623431977
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.guesses": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex17",
+       "property": "AttachmentSupport"
+      }
+     ],
+     "old": [],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT17_9.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+     "exact": true,
+     "old": 20.233500842006734,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+     "exact": true,
+     "old": [
+      -13.29542354609906,
+      1.8883989076760075,
+      3.008072748661613
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).point": {
+     "exact": true,
+     "old": [
+      -16.82137972714601,
+      0.0,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_12.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
+     "exact": true,
+     "old": 140.75521976687722,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
+     "exact": true,
+     "old": [
+      -6.635766716100604,
+      -6.1584954570724015,
+      3.719250661630172
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).point": {
+     "exact": true,
+     "old": [
+      -16.82137972714601,
+      0.0,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT1_3.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
+     "exact": true,
+     "old": 140.75521976683777,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
+     "exact": true,
+     "old": [
+      6.6357667161024665,
+      -6.158495457070667,
+      3.7192506616303134
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).point": {
+     "exact": true,
+     "old": [
+      16.821379727146013,
+      3.9968028886505635e-15,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_5.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
+     "exact": true,
+     "old": 20.231230925162514,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+     "exact": true,
+     "old": [
+      13.295550171263262,
+      1.8885465565891293,
+      3.0079411607775177
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).point": {
+     "exact": true,
+     "old": [
+      16.821379727146013,
+      3.9968028886505635e-15,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT5_8.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
+     "exact": true,
+     "old": 20.231230925162514,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+     "exact": true,
+     "old": [
+      13.295550171263262,
+      1.8885465565891293,
+      3.0079411607775177
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point": {
+     "exact": true,
+     "old": [
+      12.127920092326548,
+      4.693459634819462,
+      2.265327018259029
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_8.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
+     "exact": true,
+     "old": 115.25975767112092,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
+     "exact": true,
+     "old": [
+      5.326927541784686,
+      7.277370733419929,
+      3.799943623431977
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
+     "exact": true,
+     "old": "Face",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point": {
+     "exact": true,
+     "old": [
+      12.127920092326548,
+      4.693459634819462,
+      2.265327018259029
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "PlT8_9.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).point": {
+     "exact": true,
+     "old": [
+      -16.82137972714601,
+      0.0,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point1.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).point": {
+     "exact": true,
+     "old": [
+      -12.127920092326546,
+      4.693459634819465,
+      2.2653270182590273
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point12.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).point": {
+     "exact": true,
+     "old": [
+      -9.999999999999996,
+      1.7763568394002505e-15,
+      7.329469403328561
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point14.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point17.guesses": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 0,
+       "kind": "index",
+       "original": "Vertex17",
+       "property": "AttachmentSupport"
+      }
+     ],
+     "old": [],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).point": {
+     "exact": true,
+     "old": [
+      16.821379727146013,
+      3.9968028886505635e-15,
+      2.500000000000001
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point5.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).broken": {
+     "exact": true,
+     "new": true,
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).kind": {
+     "exact": true,
+     "old": "Vertex",
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).point": {
+     "exact": true,
+     "old": [
+      12.127920092326548,
+      4.693459634819462,
+      2.265327018259029
+     ],
+     "passes": [
+      "recompute"
+     ]
+    },
+    "Point8.invalid": {
+     "exact": true,
+     "new": true,
+     "old": false,
+     "passes": [
+      "recompute"
+     ]
+    }
+   }
+  },
+  "counts": {
+   "FilletNotchCreaseRefs": {
+    "broken": 28,
+    "moved": 4
+   }
+  },
+  "why": "The forced naming migration (the rehearsal, FREECAD_TEST_NAMING_REVISION_OFFSET=1), not the normal path: the batch's Missing-reference loop refuses every place pick once a reference lost to the fillet's mitre has an empty place (missingPlacesHold), so the crease datums break here as on the base without PR 698 (b2r af9d82b7cf, same 38/4/28). Deferred: ops#1385 (P2b)."
+ },
  "format": 1,
  "issue": "ops#1374",
  "label": "compat-change",

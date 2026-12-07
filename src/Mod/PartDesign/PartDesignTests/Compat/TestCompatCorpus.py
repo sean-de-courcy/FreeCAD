@@ -201,7 +201,8 @@ def buildNamingRevision(folder):
 class _Step:
     """One model opened one way: its documents in a fresh copy, opened, recomputed, saved."""
 
-    def __init__(self, label, genFolder, model, stems, order, work, report, older=False):
+    def __init__(self, label, genFolder, model, stems, order, work, report, older=False,
+                 forced=False):
         self.label = label
         self.older = older
         saved = manifest(genFolder).get("platform", sys.platform)
@@ -219,7 +220,8 @@ class _Step:
         # as saved (a recompute must give it) and as the saving build reopened it (an open must)
         self.saved = oracle["records"]
         # the generation's intended changes (a compat-change or compat-neutral PR's delta file)
-        self.intended = CompatRecord.loadDeltas(genFolder, model)
+        # (the rehearsal's forced migration: its own section, ops#1374)
+        self.intended = CompatRecord.loadDeltas(genFolder, model, forced=forced)
         deltas = oracle.get("openedDelta", {})
         self.opened = {
             stem: CompatRecord.applyDelta(record, deltas.get(stem))
@@ -652,7 +654,8 @@ def childMain(outPath):
                 label = f"{gen}/{model}/{order}"
                 step = None
                 try:
-                    step = _Step(label, genFolder, model, stems, order, work, report, older)
+                    step = _Step(label, genFolder, model, stems, order, work, report, older,
+                                 forced=kind == "rehearsal")
                     step.run(stage, names, roundTrip=kind == "gate")
                     step.result["names"] = names
                     result["steps"][label] = step.result
@@ -1340,8 +1343,20 @@ class TestCompatCorpus(unittest.TestCase):
                     continue
                 total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
                 migrated += total
+                # Gate rule (a) (c909, ops#1374): a move or a break passes only when the model's
+                # delta records it in its forcedMigration section: each reference's record is
+                # compared with the section (checkPass), and its counts are pinned exactly
+                parts = label.split("/")
+                folder = generations().get(parts[0]) if len(parts) > 2 else None
+                pinned = (
+                    CompatRecord.forcedCounts(folder, parts[1]).get(found.group(1), (0, 0))
+                    if folder
+                    else (0, 0)
+                )
                 with self.subTest(step=label):
-                    self.assertEqual((moved, broken), (0, 0), f"{label}: {line}")
+                    self.assertEqual(
+                        (moved, broken), pinned, f"{label}: {line}; forcedMigration pins {pinned}"
+                    )
         if set(result.get("skipped", {})) == set(generations()):
             print("COMPAT-REHEARSAL every generation is older than this build: nothing rehearsed")
         else:
