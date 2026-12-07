@@ -41,6 +41,7 @@
 #include <App/ElementSolver.h>
 #include <App/ElementSolverBatch.h>
 #include <App/ForkRelease.h>
+#include "ElementSolverEdits.h"
 #include <App/MappedName.h>
 #include <App/NameTable.h>
 #include <App/ReferenceReport.h>
@@ -1738,6 +1739,101 @@ PyObject* ApplicationPy::sGetNewerFormat(PyObject* /*self*/, PyObject* args)
             return nullptr;
         }
         return Py::new_reference_to(Py::String(newerFormatMessage(doc)));
+    }
+    PY_CATCH;
+}
+
+// FreeCAD-CH ops#323 PR E1: what the difference check at an open leaves out (ForkRelease.h)
+PyObject* ApplicationPy::sGetRestoreTouches(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    if (!PyArg_ParseTuple(args, "O!", &DocumentPy::Type, &pyDoc)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        Py::Dict out;
+        for (const auto& [name, reason] : restoreTouchesOf(doc)) {
+            out.setItem(Py::String(name), Py::String(reason));
+        }
+        return Py::new_reference_to(out);
+    }
+    PY_CATCH;
+}
+
+PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    const char* name = nullptr;
+    const char* message = nullptr;
+    int bound = 0;
+    if (!PyArg_ParseTuple(args, "O!ss|p", &DocumentPy::Type, &pyDoc, &name, &message, &bound)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        const std::string flag(name);
+        if (flag != "LegacyCopy" && flag != "NoLegacyCopy") {
+            PyErr_Format(PyExc_ValueError, "Unknown flag '%s' (LegacyCopy, NoLegacyCopy)", name);
+            return nullptr;
+        }
+        setCompatFlag(doc, flag, message, bound != 0);
+        Py_Return;
+    }
+    PY_CATCH;
+}
+
+PyObject* ApplicationPy::sGetCompatFlag(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    const char* name = nullptr;
+    if (!PyArg_ParseTuple(args, "O!s", &DocumentPy::Type, &pyDoc, &name)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        return Py::new_reference_to(Py::String(compatFlag(doc, name)));
+    }
+    PY_CATCH;
+}
+
+PyObject* ApplicationPy::sGetEditsSinceOpen(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    if (!PyArg_ParseTuple(args, "O!", &DocumentPy::Type, &pyDoc)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        Py::List out;
+        for (const auto& name : editsSinceOpenNames(doc)) {
+            out.append(Py::String(name));
+        }
+        return Py::new_reference_to(out);
     }
     PY_CATCH;
 }

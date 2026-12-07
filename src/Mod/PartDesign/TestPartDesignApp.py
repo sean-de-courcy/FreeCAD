@@ -269,6 +269,7 @@ from PartDesignTests.TestStudioPartMirror import TestStudioPartMirror
 from PartDesignTests.TestStudioTransform import TestStudioTransform  # FreeCAD-CH, ops#655
 from PartDesignTests.TestResultCheck import TestManyHoles  # FreeCAD-CH, kernel-9
 from PartDesignTests.TestResultCheck import TestThreadEndRevolve  # FreeCAD-CH, kernel safety 10 (FSLC #30)
+from PartDesignTests.TestResultCheck import TestSliverMergeVolume  # FreeCAD-CH, ops#1082 T2
 from PartDesignTests.TestStudioMerge import TestStudioMerge
 from PartDesignTests.TestStudioDressUp import TestStudioDressUp
 from PartDesignTests.TestDressUpRelinkHome import TestDressUpRelinkHome  # FreeCAD-CH, ops#818
@@ -280,5 +281,8 @@ from PartDesignTests.Compat.TestCompatCorpus import TestCompatCorpus
 from PartDesignTests.Compat.TestCompatRecord import TestCompatRecord  # ops#343
 from PartDesignTests.Compat.TestCompatRecord import TestCompatDeltas, TestCompatNamesMeasure  # ops#640
 from PartDesignTests.Compat.TestCompatRecord import TestCompatExactDeltas  # ops#1223 E2
+from PartDesignTests.Compat.TestCompatRecord import TestCompatNamesDelta  # ops#1216
+from PartDesignTests.Compat.TestCompatRecord import TestCompatMergeNames  # ops#1367
+from PartDesignTests.Compat.TestCompatRecord import TestCompatBuiltDeltas, TestCompatBuiltProps  # ops#1367 gen9
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855

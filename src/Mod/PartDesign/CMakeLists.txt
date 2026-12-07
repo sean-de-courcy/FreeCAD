@@ -348,6 +348,7 @@ set(PartDesign_Compat
     PartDesignTests/Compat/make_generation.py
     PartDesignTests/Compat/models.py
     PartDesignTests/Compat/models_assembly.py
+    PartDesignTests/Compat/models_changes.py
     PartDesignTests/Compat/models_part.py
     PartDesignTests/Compat/models_partdesign.py
     PartDesignTests/Compat/models_sketcher.py
@@ -1851,6 +1852,80 @@ set(PartDesign_CompatGen7Macos
     PartDesignTests/Compat/gen7-macos/VarSetDriven.oracle.json
 )
 
+# The Windows half of gen8, a partial generation (ops#1367): the models of declared result changes,
+# saved by fork-2.0.0's Windows build (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen8
+    PartDesignTests/Compat/gen8/MANIFEST
+    PartDesignTests/Compat/gen8/FilletLoftRing.FCStd
+    PartDesignTests/Compat/gen8/FilletLoftRing.oracle.json
+    PartDesignTests/Compat/gen8/FilletNotchCrease.FCStd
+    PartDesignTests/Compat/gen8/FilletNotchCrease.oracle.json
+    PartDesignTests/Compat/gen8/HelixOnTubeWall.FCStd
+    PartDesignTests/Compat/gen8/HelixOnTubeWall.oracle.json
+    PartDesignTests/Compat/gen8/PipeKinkCorner.FCStd
+    PartDesignTests/Compat/gen8/PipeKinkCorner.oracle.json
+    PartDesignTests/Compat/gen8/PocketRefinedTee.FCStd
+    PartDesignTests/Compat/gen8/PocketRefinedTee.oracle.json
+    PartDesignTests/Compat/gen8/RefineEllipticWall.FCStd
+    PartDesignTests/Compat/gen8/RefineEllipticWall.oracle.json
+    PartDesignTests/Compat/gen8/RefineStraightSplineWall.FCStd
+    PartDesignTests/Compat/gen8/RefineStraightSplineWall.oracle.json
+    PartDesignTests/Compat/gen8/SliverCrossingCap.FCStd
+    PartDesignTests/Compat/gen8/SliverCrossingCap.oracle.json
+)
+
+# The macOS half of gen8, a partial generation (ops#1367): the models of declared result changes,
+# saved by fork-2.0.0's macOS release build (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen8Macos
+    PartDesignTests/Compat/gen8-macos/MANIFEST
+    PartDesignTests/Compat/gen8-macos/FilletLoftRing.FCStd
+    PartDesignTests/Compat/gen8-macos/FilletLoftRing.oracle.json
+    PartDesignTests/Compat/gen8-macos/FilletNotchCrease.FCStd
+    PartDesignTests/Compat/gen8-macos/FilletNotchCrease.oracle.json
+    PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.FCStd
+    PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/PipeKinkCorner.FCStd
+    PartDesignTests/Compat/gen8-macos/PipeKinkCorner.oracle.json
+    PartDesignTests/Compat/gen8-macos/PocketRefinedTee.FCStd
+    PartDesignTests/Compat/gen8-macos/PocketRefinedTee.oracle.json
+    PartDesignTests/Compat/gen8-macos/RefineEllipticWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineEllipticWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.oracle.json
+    PartDesignTests/Compat/gen8-macos/SliverCrossingCap.FCStd
+    PartDesignTests/Compat/gen8-macos/SliverCrossingCap.oracle.json
+)
+
+# The Windows half of gen9, a partial generation (ops#1367): models of declared result changes,
+# some with a recorded refusal as fork-2.0.0's state (notes/compat-refusal-before-state.md), saved by fork-2.0.0's Windows build
+# (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen9
+    PartDesignTests/Compat/gen9/MANIFEST
+    PartDesignTests/Compat/gen9/FilletHipWedge.FCStd
+    PartDesignTests/Compat/gen9/FilletHipWedge.oracle.json
+    PartDesignTests/Compat/gen9/PipeBendJoin.FCStd
+    PartDesignTests/Compat/gen9/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9/RefineSphereLune.oracle.json
+    PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.oracle.json
+)
+
+# The macOS half of gen9, a partial generation (ops#1367): models of declared result changes,
+# some with a recorded refusal as fork-2.0.0's state (notes/compat-refusal-before-state.md), saved by fork-2.0.0's macOS
+# release build (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen9Macos
+    PartDesignTests/Compat/gen9-macos/MANIFEST
+    PartDesignTests/Compat/gen9-macos/FilletHipWedge.FCStd
+    PartDesignTests/Compat/gen9-macos/FilletHipWedge.oracle.json
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.FCStd
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9-macos/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSphereLune.oracle.json
+    PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.oracle.json
+)
+
 set(PartDesign_GearScripts
     fcgear/__init__.py
     fcgear/fcgear.py
@@ -1900,6 +1975,10 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
     ${PartDesign_CompatGen7Macos}
+    ${PartDesign_CompatGen8}
+    ${PartDesign_CompatGen8Macos}
+    ${PartDesign_CompatGen9}
+    ${PartDesign_CompatGen9Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -1930,6 +2009,10 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CompatGen6Macos}
     ${PartDesign_CompatGen7}
     ${PartDesign_CompatGen7Macos}
+    ${PartDesign_CompatGen8}
+    ${PartDesign_CompatGen8Macos}
+    ${PartDesign_CompatGen9}
+    ${PartDesign_CompatGen9Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -2093,6 +2176,34 @@ INSTALL(
         ${PartDesign_CompatGen7Macos}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat/gen7-macos
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen8}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen8
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen8Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen8-macos
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen9}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen9
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen9Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen9-macos
        )
 
 INSTALL(

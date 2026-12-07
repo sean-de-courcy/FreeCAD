@@ -39,6 +39,7 @@
 
 #include "ComplexGeoData.h"
 #include "Document.h"
+#include "ForkRelease.h"
 #include "PropertyGeo.h"
 #include "Placement.h"
 #include "ObjectIdentifier.h"
@@ -1370,6 +1371,7 @@ void PropertyComplexGeoData::afterRestore()
         auto owner = freecad_cast<DocumentObject*>(getContainer());
         if (owner && owner->getDocument()
             && !owner->getDocument()->testStatus(App::Document::PartialDoc)) {
+            App::noteRestoreTouch(owner, "its shape failed to restore");
             owner->getDocument()->addRecomputeObject(owner);
         }
     }

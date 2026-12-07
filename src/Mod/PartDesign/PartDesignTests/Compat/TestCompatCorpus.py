@@ -92,6 +92,7 @@ import zipfile
 
 import FreeCAD as App
 
+import CompatCheck
 import CompatRecord
 
 # Size budget of the committed corpus (3.1): raising it is the coordinator's call.
@@ -125,11 +126,13 @@ HALVES = {"": "win32", "-macos": "darwin"}
 # volume and centre, and the optimal box's 1e-7 face-tolerance gap of ops#785). From gen5 on, the
 # recompute, round trip, rehearsal and roll-forward passes over that half compare at this
 # tolerance; the open pass, the platform's own half, and gen1 to gen4 (whose other halves never
-# drifted past 3.6e-12) keep CompatRecord.TOLERANCE. The absolute floor is 1e-5 mm since gen6
+# drifted past 3.6e-12) keep CompatRecord.TOLERANCE, except the open of a platform-local model's
+# other half (models.PLATFORM_LOCAL, ops#1367: macOS reads gen8's Windows FilletLoftRing with a
+# box 3.1e-11 off), which compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
 # (ops#883, coordinator c813, D2): a varying-angle chamfer's approximated surfaces leave a centre
 # residue near 0 that differs by platform (gen6 ChamferVaryingAngle: 1.3e-6 mm on a 40 mm body),
 # which no relative bound can pass; 1e-5 mm is far below any modelling meaning.
-CROSS_PLATFORM_TOLERANCE = (1e-8, 1e-5)
+CROSS_PLATFORM_TOLERANCE = CompatRecord.CROSS_PLATFORM_TOLERANCE
 CROSS_PLATFORM_FROM = 5
 GENERATION_FOLDER = re.compile(r"gen(\d+)(-macos)?")
 
@@ -232,6 +235,14 @@ class _Step:
         from PartDesignTests.Compat import models
 
         self.rollForward = models.ROLL_FORWARD.get(model)
+        # a platform-local model's other-platform half (notes/compat-platform-local.md): its shapes
+        # and names are left out of every pass after the open, and its shapes must be valid; its
+        # open (and pass 5's record as read) compares at the cross-platform tolerance (ops#1367)
+        self.platformLocal = (
+            models.PLATFORM_LOCAL.get(model) if self.crossPlatform is not None else None
+        )
+        if self.platformLocal:
+            self.result["platformLocal"] = self.platformLocal
 
     def open(self):
         """Opens the documents in order; {stem: document} of the ones opened by name."""
@@ -245,20 +256,47 @@ class _Step:
     def compare(self, passName, docs, expected, stage, names, touched=True):
         t0 = time.perf_counter()
         lines, drifts = [], []
+        local = self.platformLocal and passName != "open"
         for stem, doc in docs.items():
             actual = CompatRecord.record(doc, names=names)
             compared = (expected[stem], actual)
             if self.older:
                 compared = olderForm(*compared, atOpen=passName == "open")
+            unbuilt = []
+            if local:
+                # a refusal the PR turned into a result is reduced as that result
+                # (notes/compat-refusal-before-state.md)
+                built, unbuilt = CompatRecord.recordWithBuilt(
+                    compared[0], CompatRecord.deltasFor(self.intended.get(stem), passName)
+                )
+                compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
                 stage,
-                tolerance=self.crossPlatform if passName != "open" else None,
-                names=names,
+                # a platform-local half's open too: its BRep reads 3.1e-11 apart (ops#1367)
+                tolerance=(
+                    self.crossPlatform if passName != "open" or self.platformLocal else None
+                ),
+                names=names and not local,
                 touched=touched,
-                deltas=CompatRecord.deltasFor(self.intended.get(stem), passName),
+                deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName),
             )
+            found = list(found) + unbuilt
+            if local:
+                # a reopened BRep of a round-off-dependent result may itself be invalid (ops#1370:
+                # Windows' corner blends of FilletLoftRing): validity is checked where it's computed
+                if passName != "roundtrip":
+                    found += invalidShapes(doc)
+                # a refusal turned into a result is one clean solid in every pass (review gen9a-r1 T2)
+                found += notOneCleanSolid(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), passName))
+                )
+            else:
+                # a refusal turned into a result must be a valid solid (R3), its BRep checked here
+                found += invalidShapes(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), passName))
+                )
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
             if found:
@@ -282,6 +320,10 @@ class _Step:
         self.compare(
             "open", docs, self.opened, stage, names, touched=stage != "rehearsal" and not self.older
         )
+        # pass 5 (PR E1): the difference check's own record of the file as read
+        checkBefore = (
+            {stem: CompatCheck._record(doc) for stem, doc in docs.items()} if roundTrip else None
+        )
         _mark(self.label + "/recompute")
         t1 = time.perf_counter()
         everything = list(App.listDocuments().values())
@@ -295,6 +337,8 @@ class _Step:
         recomputed = time.perf_counter()
         recomputeStage = "recompute" if stage == "open" else stage
         self.compare("recompute", docs, self.recomputed, recomputeStage, names)
+        if checkBefore is not None:
+            self.checkPass5(docs, checkBefore)
         self.result["seconds"] = {"open": openSeconds, "recompute": recomputed - t1}
         if roundTrip:
             _mark(self.label + "/roundtrip")
@@ -310,6 +354,39 @@ class _Step:
                 self.rollForwardPass(docs, names)
         _mark(self.label + "/end")
         _closeAll()
+
+    def checkPass5(self, docs, checkBefore):
+        """Pass 5 (3.3, PR E1): the difference check's comparison of the file as read with this
+        recompute (CompatCheck.compareRecords, at its tolerance, its objects left out) finds
+        exactly the objects whose delta entries change a value between the open and the
+        recompute pass by more than that tolerance; and its record of the file as read equals the
+        generation's at-open record."""
+        lines = []
+        for stem, doc in docs.items():
+            before = checkBefore[stem]
+            opened = CompatCheck._reduced(json.loads(json.dumps(self.opened[stem])))
+            found, _ = CompatRecord.compare(
+                opened,
+                before,
+                "open",
+                tolerance=self.crossPlatform if self.platformLocal else None,
+                names=False,
+                touched=False,
+                deltas=CompatRecord.deltasFor(self.intended.get(stem), "open"),
+                allDeltas=False,
+            )
+            lines += [f"{stem}: as read: {line}" for line in found]
+            if self.platformLocal:
+                continue  # the check's own comparison is a cross-platform recompute's
+            notCompared = CompatCheck.notComparedOf(doc)
+            notCompared.update(CompatCheck.stillTouched(doc, notCompared))
+            differing = CompatCheck.compareRecords(before, CompatCheck._record(doc), notCompared)
+            expected = expectedCheckObjects(self.intended.get(stem))
+            for name in sorted(set(differing) - expected):
+                lines += [f"{stem}: check found {name}: {line}" for line in differing[name][:5]]
+            for name in sorted(expected - set(differing)):
+                lines.append(f"{stem}: check missed {name} (its delta changes it at the recompute)")
+        self.result["check"] = {"differences": lines, "drift": None}
 
     def rollForwardPass(self, docs, names):
         """Features the recompute pass can't reach (held below the reorder bar) recomputed by
@@ -335,15 +412,35 @@ class _Step:
             compared = (only(self.saved[stem], touched=False), actual)
             if self.older:
                 compared = olderForm(*compared)
+            unbuilt = []
+            if self.platformLocal:
+                built, unbuilt = CompatRecord.recordWithBuilt(
+                    compared[0], CompatRecord.deltasFor(self.intended.get(stem), "recompute")
+                )
+                compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
                 "recompute",
                 tolerance=self.crossPlatform,
-                names=names,
-                deltas=CompatRecord.deltasFor(self.intended.get(stem), "recompute"),
+                names=names and not self.platformLocal,
+                deltas=(
+                    None
+                    if self.platformLocal
+                    else CompatRecord.deltasFor(self.intended.get(stem), "recompute")
+                ),
                 allDeltas=False,
             )
+            found = list(found) + unbuilt
+            if self.platformLocal:
+                found += invalidShapes(doc)
+                found += notOneCleanSolid(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
+                )
+            else:
+                found += invalidShapes(
+                    doc, CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
+                )
             lines += [f"{stem}: {line}" for line in found]
             drifts.append(drift)
         self.result["rollforward"] = {
@@ -351,6 +448,94 @@ class _Step:
             "drift": max(drifts, key=lambda d: d["abs"]) if drifts else None,
             "objects": held,
         }
+
+
+def platformLocalForm(record):
+    """A record as a platform-local model's other-platform half is compared after the open
+    (notes/compat-platform-local.md, ops#1370): each shape by its type and solid count only (a
+    null shape stays null); objects, types, properties, references, Touched states and the rest in
+    full."""
+    record = json.loads(json.dumps(record))
+    for entry in record.get("objects", {}).values():
+        shape = entry.get("shape")
+        if isinstance(shape, dict):
+            solids = (shape.get("counts") or [None])[0]
+            entry["shape"] = {"type": shape.get("type"), "solids": solids}
+    return record
+
+
+def invalidShapes(doc, only=None):
+    """Difference lines for the objects of `doc` (or only those named in `only`) whose non-null
+    shape is not valid: a platform-local model's, or a refusal a delta turned into a result
+    (notes/compat-refusal-before-state.md)."""
+    lines = []
+    for obj in doc.Objects:
+        if only is not None and obj.Name not in only:
+            continue
+        shape = getattr(obj, "Shape", None)
+        if shape is None or shape.isNull():
+            continue
+        if not shape.isValid():
+            why = "platform-local model" if only is None else "a refusal its delta turned into a result"
+            lines.append(f"{obj.Name}: shape is not valid ({why})")
+    if only is not None:
+        lines += notOneCleanSolid(doc, only)
+    return lines
+
+
+def notOneCleanSolid(doc, only):
+    """Difference lines for the objects of `doc` named in `only` (refusals a delta turned into
+    a result) whose non-null shape isn't one clean solid (`oneCleanSolid`)."""
+    lines = []
+    for obj in doc.Objects:
+        shape = getattr(obj, "Shape", None) if obj.Name in only else None
+        if shape is not None and not shape.isNull() and not oneCleanSolid(shape):
+            lines.append(
+                f"{obj.Name}: a refusal its delta turned into a result is not one solid with every "
+                f"face and edge its own ({len(shape.Solids)} solids, {len(shape.Faces)} faces)"
+            )
+    return lines
+
+
+def oneCleanSolid(shape):
+    """Whether `shape` is one solid, with no face, edge or vertex outside it (review gen9a-r1 T2)."""
+    if len(shape.Solids) != 1:
+        return False
+    solid = shape.Solids[0]
+    return (len(shape.Faces), len(shape.Edges), len(shape.Vertexes)) == (
+        len(solid.Faces), len(solid.Edges), len(solid.Vertexes))
+
+
+def expectedCheckObjects(deltas):
+    """The objects the difference check must find in a generation file (pass 5): those with a
+    field whose value at the open (the delta's open-pass entry, else the saved value) and after
+    the recompute (its recompute-pass entry, else the saved value) differ by more than the
+    check's tolerance."""
+    openDeltas = CompatRecord.deltasFor(deltas, "open") or {}
+    recomputeDeltas = CompatRecord.deltasFor(deltas, "recompute") or {}
+    rel, floor = CompatRecord.CROSS_PLATFORM_TOLERANCE
+    found = set()
+    for where in set(openDeltas) | set(recomputeDeltas):
+        o, r = openDeltas.get(where), recomputeDeltas.get(where)
+        if "built" in (r or {}):
+            # a refusal the recompute turns into a result (notes/compat-refusal-before-state.md):
+            # the check reads the refusal and recomputes the result (`built` never holds at the open)
+            found.add(re.split(r"[.:\s\[]", where, maxsplit=1)[0])
+            continue
+        if o is not None and r is not None:
+            a, b = o.get("new", CompatRecord.ABSENT), r.get("new", CompatRecord.ABSENT)
+        else:
+            entry = o or r
+            old = entry.get("old", CompatRecord.ABSENT)
+            new = entry.get("new", CompatRecord.ABSENT)
+            a, b = (new, old) if o is not None else (old, new)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+            if abs(a - b) <= max(floor, rel * max(abs(a), abs(b))):
+                continue
+        elif CompatRecord.sameValue(a, b):
+            continue
+        found.add(re.split(r"[.:\s\[]", where, maxsplit=1)[0])
+    return found
 
 
 def _guessKey(guess):
@@ -482,6 +667,9 @@ def childMain(outPath):
 CHILD_SCRIPT = """\
 import os, traceback
 try:
+    import FreeCAD
+    FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document").SetBool(
+        "MigrateNamingOnOpen", False)
     from PartDesignTests.Compat import TestCompatCorpus
     TestCompatCorpus.childMain(os.environ["FREECAD_COMPAT_CHILD_OUT"])
 except Exception:
@@ -559,6 +747,9 @@ def runChildren(corpus, kinds, work, offset=0):
         env["FREECAD_COMPAT_CORPUS"] = corpus
         env["FREECAD_COMPAT_WORK"] = work
         env["FREECAD_COMPAT_CHILD"] = kind
+        # passes 1-4 read the file as it was saved: no check and no naming migration at the open
+        # (3.3; CHILD_SCRIPT turns MigrateNamingOnOpen off); pass 5 runs the check's comparison
+        env["FREECAD_COMPAT_CHECK"] = "0"
         if kind == "rehearsal":
             env["FREECAD_TEST_NAMING_REVISION_OFFSET"] = str(offset + 1)
         elif offset:
@@ -828,6 +1019,8 @@ class TestCompatCorpus(unittest.TestCase):
             if optional and "error" not in step and passName not in step:
                 continue
             ran += 1
+            if step.get("platformLocal") and passName != "open":
+                print(f"COMPAT-PLATFORM-LOCAL {label} {passName}: {step['platformLocal']}")
             with self.subTest(model=label, passName=passName):
                 self.assertNotIn("error", step, f"{label}: {step.get('error')}")
                 found = step.get(passName)
@@ -953,6 +1146,136 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertLess(size, GENERATION_BUDGET, f"{gen} is {size} bytes")
         self.assertLess(total, CORPUS_BUDGET, f"the corpus is {total} bytes")
 
+    def testPlatformLocalMarks(self):
+        """Every platform-local mark (notes/compat-platform-local.md) names a model builder, a
+        model some generation holds, and cites its issue."""
+        from PartDesignTests.Compat import models
+
+        held = set()
+        for folder in generations().values():
+            held.update(manifest(folder).get("models", {}))
+        for name, reason in models.PLATFORM_LOCAL.items():
+            self.assertIn(name, models.MODELS, f"{name}: no such model")
+            self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
+            self.assertIn(name, held, f"{name}: in no generation")
+            self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
+
+    def testRefusalsAreRecorded(self):
+        """Every object a generation saved Invalid is a recorded refusal
+        (notes/compat-refusal-before-state.md): no shape, and in its oracle's `refusals`, with
+        what depends on it. Every `built` delta entry sits on such a refusal."""
+        for gen, folder in generations().items():
+            for model, stems in manifest(folder).get("models", {}).items():
+                with open(os.path.join(folder, model + ".oracle.json"), encoding="utf-8") as fh:
+                    oracle = json.load(fh)
+                refusals = oracle.get("refusals", {})
+                for stem, record in oracle["records"].items():
+                    for name, entry in record["objects"].items():
+                        if entry.get("invalid") is not True:
+                            continue
+                        where = f"{gen}/{model}/{stem}#{name}"
+                        self.assertIsNone(entry.get("shape"), f"{where}: Invalid with a shape")
+                        self.assertIn(name, refusals.get(stem, {}), f"{where}: not in refusals")
+                for stem, entries in CompatRecord.loadDeltas(folder, model).items():
+                    objects = oracle["records"][stem]["objects"]
+                    for key in entries:
+                        where = key.split(" @")[0]
+                        if where.endswith(".built"):
+                            name = where[: -len(".built")]
+                            self.assertTrue(
+                                name in objects and CompatRecord.isRefusal(objects[name]),
+                                f"{gen}/{model}.delta.json: {key} on no recorded refusal",
+                            )
+                            continue
+                        # a refusal's result changes only through `built` (review gen9a-r1 T1)
+                        refused = {n for n, o in objects.items() if CompatRecord.isRefusal(o)}
+                        self.assertFalse(
+                            CompatRecord._onRefusalResult(where, refused),
+                            f"{gen}/{model}.delta.json: {key} changes a refusal's result",
+                        )
+                        # nor a result list a built entry holds (ops#1367, s2314)
+                        for other, e in entries.items():
+                            if other.split(" @")[0].endswith(".built") and isinstance(e.get("built"), dict):
+                                name = other.split(" @")[0][: -len(".built")]
+                                self.assertFalse(
+                                    CompatRecord._coveredBy(where, name, e["built"].get("props") or {}),
+                                    f"{gen}/{model}.delta.json: {key} is part of {other}",
+                                )
+
+    def testPlatformLocalOpenAtCrossPlatformTolerance(self):
+        """The open of a platform-local model's other-platform half, and pass 5's record of it as
+        read, compare at the cross-platform tolerance (ops#1367: gen8's Windows FilletLoftRing
+        opened on macOS gives a bounding box 3.1e-11 off). A box 10 mm long, its record's x max
+        moved by 3.1e-11 (past the open tolerance's 1e-11 floor, far under the cross-platform
+        1e-5): the marked model's other half passes; the same model unmarked still differs at the
+        open, and a move of 1.5e-5 (past the cross-platform floor) still differs when marked."""
+        import Part  # noqa: F401  (Part::Box)
+        from PartDesignTests.Compat import models
+
+        other = "win32" if sys.platform != "win32" else "darwin"
+        work = os.path.realpath(tempfile.mkdtemp(prefix="compat-local-open-"))
+        try:
+            self.checkLocalOpen(models, work, other)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def checkLocalOpen(self, models, work, other):
+        genFolder = os.path.join(work, "gen9")
+        os.makedirs(genFolder)
+        os.makedirs(os.path.join(work, "report"))
+        doc = App.newDocument("CompatLocalOpen")
+        try:
+            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
+            doc.recompute()
+            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
+            record = CompatRecord.record(doc, names=True)
+        finally:
+            App.closeDocument(doc.Name)
+        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
+            json.dump({"records": {"LocalOpenBox": record}}, fh)
+        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
+            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+
+        def differences(marked, moved):
+            """The open's and pass 5's "as read" difference lines with x max moved by `moved`."""
+            saved = models.PLATFORM_LOCAL.copy()
+            if marked:
+                models.PLATFORM_LOCAL["LocalOpenBox"] = "designed test (ops#1367)"
+            label = f"gen9/LocalOpenBox-{marked}-{moved}"
+            docs = {}
+            try:
+                step = _Step(
+                    label,
+                    genFolder,
+                    "LocalOpenBox",
+                    ["LocalOpenBox"],
+                    "ordered",
+                    work,
+                    os.path.join(work, "report"),
+                )
+                self.assertIsNotNone(step.crossPlatform, "the half is not the other platform's")
+                self.assertEqual(bool(step.platformLocal), marked)
+                step.opened["LocalOpenBox"]["objects"]["Box"]["shape"]["box"][3] += moved
+                docs = step.open()
+                checkBefore = {s: CompatCheck._record(d) for s, d in docs.items()}
+                step.compare("open", docs, step.opened, "open", True)
+                step.checkPass5(docs, checkBefore)
+                return step.result["open"]["differences"], step.result["check"]["differences"]
+            finally:
+                models.PLATFORM_LOCAL.clear()
+                models.PLATFORM_LOCAL.update(saved)
+                for d in docs.values():
+                    App.closeDocument(d.Name)
+
+        self.assertEqual(differences(marked=False, moved=0.0), ([], []))
+        self.assertEqual(differences(marked=True, moved=3.1e-11), ([], []))
+        atOpen, asRead = differences(marked=False, moved=3.1e-11)
+        self.assertTrue(atOpen and asRead, "an unmarked half's open is no longer exact")
+        self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
+        atOpen, asRead = differences(marked=True, moved=1.5e-5)
+        self.assertTrue(atOpen and asRead, "a marked half's open passes beyond the tolerance")
+        self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
+
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""
         self.checkPass("gate", "open")
@@ -968,6 +1291,11 @@ class TestCompatCorpus(unittest.TestCase):
     def testRecompute(self):
         """Pass 2: after touching every object and recomputing, every record matches."""
         self.checkPass("gate", "recompute")
+
+    def testDifferenceCheck(self):
+        """Pass 5 (PR E1): the check at an open finds, in every generation file, exactly the
+        changes its delta entries make at the recompute (TestCompatCorpus._Step.checkPass5)."""
+        self.checkPass("gate", "check")
 
     def testRoundTrip(self):
         """Pass 3: saved by this build and reopened, the file has this build's release and its
@@ -1135,6 +1463,12 @@ class TestCompatCorpus(unittest.TestCase):
         for label, step in result["steps"].items():
             self.assertNotIn("error", step, f"{label}: {step.get('error')}")
             for passName, pas in step.items():
+                # Pass 5 compares the file as read with its recompute. A rewritten file whose stored
+                # name gives another element than the one it was saved with (no build writes that:
+                # a file's names and element maps come from one save) reads as a reference that
+                # moves at the recompute, which the check rightly reports; the oracle passes judge it
+                if passName == "check":
+                    continue
                 if isinstance(pas, dict) and "differences" in pas:
                     problems = list(pas["differences"]) + [
                         f"console: {line}"

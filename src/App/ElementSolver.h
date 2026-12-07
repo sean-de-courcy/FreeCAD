@@ -825,6 +825,11 @@ struct AppExport SolveInput
         bool exact = false;
         std::string exactElement;
         std::string exactName;
+        /// A missing reference's stored index (`Face1` for `?Face1`; empty for an exact
+        /// entry): a frame or turn break lists it after the place candidates, role `index`, as
+        /// the migration's Missing branch does (ops#1345). An index-only reference has no name
+        /// to solve from, and one whose name gives nothing keeps only its index.
+        std::string storedIndex;
         /// The target's findSimilarNames() result for oldName, of any type.
         std::vector<std::string> nameMatches;
         /// The fingerprint saved with the reference, before this update; invalid if none (tiers

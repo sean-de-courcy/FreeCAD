@@ -619,7 +619,17 @@ names it.
 | `ci/train-1204` | infra | ops#1217 | - | `integration` `9ba7d771b7` | `276033af12` (fork PR 640), 2026-12-02 | never (a train's merge branch; the topics' own rows say when each goes) |
 | `infra/i1235-ci-pacing` | infra | ops#1235 | - | `integration` `94fadb3b99` | `029d0124ae` (fork PR 607), 2026-12-02 | never (fork CI) |
 | `infra/merge-fork-2.0.0` | infra | ops#1338 | - | `integration` `029d0124ae` | `8e1f82d945` (fork PR 659), 2026-12-04 | never (release merge of fork-2.0.0, tag e2a1ddf23f) |
-| `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | (fork PR 660) | never (fork-2.0.0's compat generation) |
+| `infra/gen7-fork-2.0.0` | infra | ops#1338 | - | `infra/merge-fork-2.0.0` `e89f527d1d` (fork PR 659) | `bec6f90267` (fork PR 660), 2026-12-05 | never (fork-2.0.0's compat generation) |
+| `infra/417-moving-case` | infra | ops#417 | - | `infra/gen7-fork-2.0.0` `16adec177f` (fork PR 660) | `ba29d660ff` (fork PR 662), 2026-12-05 | with `infra/323-upgrade-check` (fork PR 661): a corpus case expectation |
+| `infra/1340-mac-quarantine-note` | infra | ops#1340 | - | `integration` `bec6f90267` | `81b6242bc1` (fork PR 664), 2026-12-05 | when the macOS release builds are notarized (no quarantine verify at the first launch) |
+| `fix/i1082-t2-volume` | fix | ops#1082 | - | `integration` `bec6f90267` | `9fb4ae5032` (fork PR 656), 2026-12-05 | when the sliver merge (ops#1082) leaves no open pcurve wires, so its merged faces integrate exactly |
+| `fix/i1348-feature-panel-eye` | fix | ops#1348 | - | `integration` `bec6f90267` | `70f44793c6` (fork PR 663), 2026-12-05 | never (the fork's feature panel) |
+| `fix/i1345-stored-index-candidate` | fix | ops#1345 | - | `integration` `bec6f90267` | `2448efc84b` (fork PR 665), 2026-12-05 | when the solver's break lists carry the hint of shape (a) |
+| `fix/i1232-chamfer-cone-point` | fix | ops#1232 | - | `integration` `bec6f90267` | `56efa9f929` (fork PR 666), 2026-12-05 | when a class C chamfer's cone changes its semi-angle after its hole is redrawn (listed in the break, never picked) |
+| `infra/323-upgrade-check` | infra | ops#323, ops#417 | - | integration (after fork PR 659) | `8ae107a558` (fork PR 661), 2026-12-05 | when `openDocuments`' end, `Document::restore`'s touch sites, or `CompatRecord`'s record change |
+| `infra/323-e2-gui` | infra | ops#323 | - | `infra/323-upgrade-check` (fork PR 661) | `19f03c0d54` (fork PR 667), 2026-12-05 | when `Document::save`/`restore`, `Gui::Document::save`/`saveAll`, or `CompatCheck`'s reports change |
+| `infra/train-c909-1-ledgers` | infra | ops#1217 | - | `cand/train-c909-1` `9b1c23e9d9` (train c909-1) | `de1d7929a0` (fork PR 670), 2026-12-06 | never (train c909-1's corpus ledgers) |
+| `infra/1346-lint-harfbuzz` | infra | ops#1346 | - | `integration` `19f03c0d54` | (fork PR 678) | when the Lint job's apt package list or SetupFreeType's dependencies change |
 
 ## Fork-only commits in carried topics
 
