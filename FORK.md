@@ -636,9 +636,12 @@ names it.
 | `infra/1367-corpus-models` | infra | ops#1367 | - | `integration` `34d0fca6ce` | `44728f854f` (fork PR 684), 2026-12-06 | when a declared result change needs a new corpus model |
 | `infra/1367-compat-timeout` | infra | ops#1367 | - | `integration` `34d0fca6ce` | `6facc69833` (fork PR 691), 2026-12-06 | when the compat gate's run time on CI or the desktop changes |
 | `infra/1377-compat-names-type` | infra | ops#1377 | - | `integration` `44728f854f` | `35e20a071f` (fork PR 692), 2026-12-06 | when the compat record's fields or the delta file format change |
-| `infra/1367-gen9b` | infra | ops#1367 | - | `infra/1367-gen9` `9d410a4924` (fork PR 688), with `integration` `f3c16e154e` | (fork PR 696) | when train B2's declared result changes need new or refreshed rows |
 | `fix/i1098-kink-corner` | fix | ops#1098 | - | `integration` `bec6f90267` | `bf7fd8ba93` (fork PR 635), 2026-12-07 | never (fork feature) |
-| `fix/i1136-vertex-mitre` | fix | ops#1136 | - | open | (fork PR 646) | drop if upstream's fillet builds Onshape's crease at a vertex where two picked edges meet |
+| `fix/i1136-vertex-mitre` | fix | ops#1136 | - | open | `f3c16e154e` (fork PR 646), 2026-12-07 | drop if upstream's fillet builds Onshape's crease at a vertex where two picked edges meet |
+| `infra/1367-gen9` | infra | ops#1367, ops#1377 | - | `infra/1367-corpus-models` `d7634501e5` (fork PR 684) | `091d4d0600` (fork PR 688), 2026-12-07 | when a refusal's recorded before-state or the compat delta file format changes |
+| `fix/i1334-ref-compat` | fix | ops#1334 | - | `integration` `67e6abb8af` | `5948dfd862` (fork PR 690), 2026-12-07 | drop if upstream's naming keeps unchanged elements' names when twins are added or removed |
+| `fix/i1334-ref-classifier` | fix | ops#1334 | - | `integration` `67e6abb8af` (stacked on PR 690) | (fork PR 693) | drop if upstream's naming stops giving a refine's remnant the merged element's name |
+| `fix/i1334-remnant-multi` | fix | ops#1334 | - | `fix/i1334-ref-classifier` `60f1004b94` (fork PR 693) | (fork PR 695) | when B2's remnant check tells a split's pieces from a remnant's slivers itself |
 
 ## Fork-only commits in carried topics
 

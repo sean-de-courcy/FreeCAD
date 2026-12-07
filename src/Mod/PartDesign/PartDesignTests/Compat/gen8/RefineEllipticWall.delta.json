@@ -1,0 +1,72 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048, 7476869298: the merge check takes the merged face's integration drift); from s966b's Windows gate on 8bb7ae9f83's code; both halves as Windows sees them",
+ "changes": {
+  "RefineEllipticWall": {
+   "Fuse.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(-0.8682,7.7919,4.0958) m=10.0000 : _;_^;_^;{SectorA}^;MLN^;3^;V^;0^;_^;_;{SectorAPrism};XTR;0;E;0;GEN;_",
+     "Edge c=(-0.8682,7.7919,4.0958) m=10.0000 : _;_^;_^;{SectorB}^;MLN^;2^;V^;0^;_^;_;{SectorBPrism};XTR;0;E;0;GEN;_",
+     "Edge c=(-1.0851,-1.2932,0.0000) m=22.6893 : _;_;{SectorB};MLN;5;E;0;_;_",
+     "Edge c=(-1.0851,4.4426,8.1915) m=22.6893 : _;_^;_^;{SectorB}^;MLN^;5^;E^;0^;_^;_;{SectorBPrism};XTR;0;E;0;PRJ;_",
+     "Edge c=(2.8213,3.3623,0.0000) m=8.7266 : _;_;{SectorA};MLN;5;E;0;_;_",
+     "Edge c=(2.8213,9.0980,8.1915) m=8.7266 : _;_^;_^;{SectorA}^;MLN^;5^;E^;0^;_^;_;{SectorAPrism};XTR;0;E;0;PRJ;_",
+     "Edge c=(5.0000,2.8679,4.0958) m=10.0000 : _;_^;_^;{SectorA}^;MLN^;2^;V^;0^;_^;_;{SectorAPrism};XTR;0;E;0;GEN;_",
+     "Edge c=(5.0000,2.8679,4.0958) m=10.0000 : _;_^;_^;{SectorB}^;MLN^;3^;V^;0^;_^;_;{SectorBPrism};XTR;0;E;0;GEN;_",
+     "Face c=(-1.0512,1.5151,4.0958) m=206.1315 : _;_^;_^;{SectorB}^;MLN^;5^;E^;0^;_^;_;{SectorBPrism};XTR;0;F;0;GEN;_",
+     "Face c=(2.6975,6.3395,4.0958) m=80.3267 : _;_^;_^;{SectorA}^;MLN^;5^;E^;0^;_^;_;{SectorAPrism};XTR;0;F;0;GEN;_",
+     "Vertex c=(5.0000,0.0000,0.0000) m=0.0000 : _;_;{SectorA};MLN;2;V;0;_;_",
+     "Vertex c=(5.0000,0.0000,0.0000) m=0.0000 : _;_;{SectorB};MLN;3;V;0;_;_",
+     "Vertex c=(5.0000,5.7358,8.1915) m=0.0000 : _;_^;_^;{SectorA}^;MLN^;2^;V^;0^;_^;_;{SectorAPrism};XTR;0;V;0;PRJ;_",
+     "Vertex c=(5.0000,5.7358,8.1915) m=0.0000 : _;_^;_^;{SectorB}^;MLN^;3^;V^;0^;_^;_;{SectorBPrism};XTR;0;V;0;PRJ;_"
+    ],
+    "new": [
+     "Edge c=(-1.0851,-1.2932,0.0000) m=22.6893 : _;_^;_^;{SectorA}^;MLN^;7^;F^;0^;_^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_;{Fuse};RFI;0;E;1of2;UPP,ORD;_",
+     "Edge c=(-1.0851,4.4426,8.1915) m=22.6893 : _;_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;7^^;F^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;PRJ^;_;{Fuse};RFI;0;E;1of2;UPP,ORD;_",
+     "Edge c=(2.8213,3.3623,0.0000) m=8.7266 : _;_^;_^;{SectorA}^;MLN^;7^;F^;0^;_^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_;{Fuse};RFI;0;E;0of2;UPP,ORD;_",
+     "Edge c=(2.8213,9.0980,8.1915) m=8.7266 : _;_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;7^^;F^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;PRJ^;_;{Fuse};RFI;0;E;0of2;UPP,ORD;_",
+     "Edge c=(5.0000,2.8679,4.0958) m=10.0000 : _;_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_;{Fuse};RFI;0;E;0;UPP;_",
+     "Face c=(0.0000,2.8679,4.0958) m=286.4582 : _;_^;_^;{SectorA}^;MLN^;5^;E^;0^;_^;_;{SectorAPrism};XTR;0;F;0;GEN;_",
+     "Face c=(0.0000,2.8679,4.0958) m=286.4582 : _;_^;_^;{SectorB}^;MLN^;5^;E^;0^;_^;_;{SectorBPrism};XTR;0;F;0;GEN;_",
+     "Vertex c=(5.0000,0.0000,0.0000) m=0.0000 : _;_^;_^;{SectorA}^;MLN^;7^;F^;0^;_^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_;{Fuse};RFI;0;V;0;UPP;_",
+     "Vertex c=(5.0000,5.7358,8.1915) m=0.0000 : _;_^;_^^;_^^;{SectorA}^^;MLN^^;5^^;E^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{SectorA}^^;MLN^^;7^^;F^^;0^^;_^^;_^;{SectorAPrism}^;XTR^;0^;F^;0^;PRJ^;_;{Fuse};RFI;0;V;0;UPP;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fuse.shape.area": {
+    "new": 443.53783778191405,
+    "old": 443.5378265612924,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fuse.shape.counts[1]": {
+    "exact": true,
+    "new": 3,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fuse.shape.counts[2]": {
+    "exact": true,
+    "new": 5,
+    "old": 6,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "why": "PR 671 (site U): a refined elliptic cylinder's wall in two pieces becomes one face with one seam edge; the merged face's area integrates 2.5e-8 apart"
+}

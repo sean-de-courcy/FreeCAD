@@ -1,5 +1,5 @@
 {
- "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); train A (c909 12-06)",
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); train A (c909 12-06); centre, area and volume rewritten 2026-12-07 from Windows: B2's pipe PRs (677, 694) moved them by up to 8e-9 relative (s966b's gate on 8bb7ae9f83)",
  "changes": {
   "PipeKinkCorner": {
    "Body.names": {
@@ -36,7 +36,7 @@
     ]
    },
    "Body.shape.area": {
-    "new": 545.225668176368,
+    "new": 545.2256683975065,
     "old": 537.4962210992175,
     "passes": [
      "recompute",
@@ -63,7 +63,7 @@
     "rel": 1e-09
    },
    "Body.shape.centre[0]": {
-    "new": 10.35120496282757,
+    "new": 10.351204884182494,
     "old": 9.772792614437368,
     "passes": [
      "recompute",
@@ -72,7 +72,7 @@
     "rel": 1e-09
    },
    "Body.shape.centre[1]": {
-    "new": -2.028876230725316e-06,
+    "new": -2.020811151229228e-06,
     "old": -0.009324879897839826,
     "passes": [
      "recompute",
@@ -81,7 +81,7 @@
     "rel": 1e-09
    },
    "Body.shape.centre[2]": {
-    "new": 13.33868482085641,
+    "new": 13.338684791574995,
     "old": 12.851799092183654,
     "passes": [
      "recompute",
@@ -117,7 +117,7 @@
     ]
    },
    "Body.shape.volume": {
-    "new": 520.2748723262579,
+    "new": 520.2748720812053,
     "old": 482.0463022086535,
     "passes": [
      "recompute",
@@ -159,7 +159,7 @@
     ]
    },
    "Pipe.shape.area": {
-    "new": 545.225668176368,
+    "new": 545.2256683975065,
     "old": 537.4962210987442,
     "passes": [
      "recompute",
@@ -186,7 +186,7 @@
     "rel": 1e-09
    },
    "Pipe.shape.centre[0]": {
-    "new": 10.35120496282757,
+    "new": 10.351204884182494,
     "old": 9.772792614459597,
     "passes": [
      "recompute",
@@ -195,7 +195,7 @@
     "rel": 1e-09
    },
    "Pipe.shape.centre[1]": {
-    "new": -2.028876230725316e-06,
+    "new": -2.020811151229228e-06,
     "old": -0.009324879898280422,
     "passes": [
      "recompute",
@@ -204,7 +204,7 @@
     "rel": 1e-09
    },
    "Pipe.shape.centre[2]": {
-    "new": 13.33868482085641,
+    "new": 13.338684791574995,
     "old": 12.851799092221828,
     "passes": [
      "recompute",
@@ -240,7 +240,7 @@
     ]
    },
    "Pipe.shape.volume": {
-    "new": 520.2748723262579,
+    "new": 520.2748720812053,
     "old": 482.04630220674386,
     "passes": [
      "recompute",
