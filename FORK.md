@@ -632,6 +632,7 @@ names it.
 | `infra/1346-lint-harfbuzz` | infra | ops#1346 | - | `integration` `19f03c0d54` | `693170af8d` (fork PR 678), 2026-12-06 | when the Lint job's apt package list or SetupFreeType's dependencies change |
 | `fix/i1349-save-time` | fix | ops#1349 | - | `integration` `bec6f90267` | `b5f60831b6` (fork PR 668), 2026-12-06 | binary shape entries by default; the recovery timer skips unmodified documents |
 | `fix/i1334-tier1-same-source` | fix | ops#1334 | - | `integration` `19f03c0d54` | (fork PR 681) | when tier 1's evidence check tells an identity code from the old element's itself |
+| `fix/i1334-remnant-multi` | fix | ops#1334 | - | `fix/i1334-ref-classifier` `60f1004b94` (fork PR 693) | (fork PR 695) | when B2's remnant check tells a split's pieces from a remnant's slivers itself |
 
 ## Fork-only commits in carried topics
 
