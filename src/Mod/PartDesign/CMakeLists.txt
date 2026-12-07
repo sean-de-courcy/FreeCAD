@@ -129,6 +129,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestUpToNextRule.py
     PartDesignTests/TestMergedSupportSplit.py
     PartDesignTests/TestUpToStrayFaces.py
+    PartDesignTests/TestPocketRefinedTool.py
     PartDesignTests/TestProfileRegions.py
     PartDesignTests/TestProfileJoin.py
     PartDesignTests/TestDerived.py
