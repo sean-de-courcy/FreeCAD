@@ -21,6 +21,7 @@
 # *                                                                         *
 # ***************************************************************************
 
+import itertools
 import math
 import os
 import re
@@ -6612,7 +6613,11 @@ class TestPipeKinkCorner(unittest.TestCase):
         circle almost reaches the second arc's axis: 0.094 percent). The reference mitre can't be
         built here (its booleans are the ones that fail), so membership is arithmetic instead: Halton
         points well inside a leg's own tube (nearest the leg's inner points) are in the solid, and
-        points well outside every leg's tube and both straight tubes through the corner are not."""
+        points well outside every leg's tube and both straight tubes through the corner are not.
+        Each row also runs on the spine read back from BRep, as a saved file holds it: on macOS arm64
+        that sweep's torus came out trimmed to 2 pi plus a rounding step around its circle, OCCT's
+        B-spline converter threw on it, and the retry never ran (ops#1380). Where the sweep's trim is
+        exactly 2 pi (Windows), the read-back rows take the same path as the live ones."""
         c1, r1 = V(0, -10, 20), 10.0
         start, corner = V(0, -10, 10), V(0, 0, 20)
         m1 = c1 + V(0, r1 * math.cos(-math.pi / 4), r1 * math.sin(-math.pi / 4))
@@ -6624,12 +6629,17 @@ class TestPipeKinkCorner(unittest.TestCase):
         first = Part.Arc(start, m1, corner)
         second = Part.Arc(corner, m2, end)
         line = Part.LineSegment(end, end + V(7, 0, 0))
-        for radius in (5, 9):
-            with self.subTest(radius=radius):
+        readBack = Part.Shape()
+        readBack.importBrepFromString(
+            Part.Wire([first.toShape(), second.toShape(), line.toShape()]).exportBrepToString()
+        )
+        for radius, spine in itertools.product((5, 9), ("live", "read back")):
+            with self.subTest(radius=radius, spine=spine):
                 self.renew()
                 # The circle normal to the spine at its start (the arc's tangent there is +Y)
                 at = App.Placement(start, App.Rotation(V(0, 0, 1), V(0, 1, 0)))
-                pipe = self.pipe([first, second, line], radius=radius, at=at)
+                edges = [first, second, line] if spine == "live" else readBack.Edges
+                pipe = self.pipe(edges, radius=radius, at=at)
                 self.assertValidSolid(pipe)
                 shape = pipe.Shape
                 legs = [Part.Wire([first.toShape()]), Part.Wire([second.toShape(), line.toShape()])]

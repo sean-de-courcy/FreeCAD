@@ -4686,13 +4686,86 @@ LegSweep sweepLeg(
     return leg;
 }
 
+/// Trims each face surface of \a shape that is trimmed over a periodic direction to more than one
+/// period, by at most a few rounding steps, to just under one period, in place, its other direction
+/// kept. A sweep's torus along an arc can come out with its circle's direction trimmed to 2 pi plus
+/// one rounding step (macOS arm64, a spine read back from BRep: [pi - 1e-15, 3 pi]), and OCCT's
+/// B-spline converter then throws (Convert_TorusToBSplineSurface takes at most 2 pi), so the retry
+/// of sweepLegsAndMitre's trim never ran (ops#1380). The face loses a few rounding steps of its
+/// parameter range. False when a surface stays over a period or its trim moves otherwise
+bool trimToPeriod(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(
+            BRep_Tool::Surface(TopoDS::Face(faces.Current()), location)
+        );
+        if (trimmed.IsNull()) {
+            continue;
+        }
+        const Handle(Geom_Surface) basis = trimmed->BasisSurface();
+        for (const bool alongU : {true, false}) {
+            if (!(alongU ? basis->IsUPeriodic() : basis->IsVPeriodic())) {
+                continue;
+            }
+            const double period = alongU ? basis->UPeriod() : basis->VPeriod();
+            double u1 = 0;
+            double u2 = 0;
+            double v1 = 0;
+            double v2 = 0;
+            trimmed->Bounds(u1, u2, v1, v2);
+            const double low = alongU ? u1 : v1;
+            const double high = alongU ? u2 : v2;
+            if (high - low <= period) {
+                continue;
+            }
+            if (high - low > period * (1 + 16 * std::numeric_limits<double>::epsilon())) {
+                return false;
+            }
+            // Strictly under one period, so OCCT's periodic adjustment keeps the bounds as given
+            double end = low + period;
+            while (end - low >= period) {
+                end = std::nextafter(end, low);
+            }
+            // Both directions given: the one-direction form resets the other to the basis surface's
+            const double others[2] = {alongU ? v1 : u1, alongU ? v2 : u2};
+            if (alongU) {
+                trimmed->SetTrim(low, end, others[0], others[1]);
+            }
+            else {
+                trimmed->SetTrim(others[0], others[1], low, end);
+            }
+            double w1 = 0;
+            double w2 = 0;
+            double x1 = 0;
+            double x2 = 0;
+            trimmed->Bounds(w1, w2, x1, x2);
+            const double newLow = alongU ? w1 : x1;
+            const double newHigh = alongU ? w2 : x2;
+            const double otherLow = alongU ? x1 : w1;
+            const double otherHigh = alongU ? x2 : w2;
+            if (newLow != low || newHigh - newLow > period || newHigh - newLow < period - Precision::PConfusion()
+                || std::abs(otherLow - others[0]) > Precision::PConfusion()
+                || std::abs(otherHigh - others[1]) > Precision::PConfusion()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 /// A copy of \a shape (one solid) with its curves and surfaces as B-splines, its element map kept by
 /// order: none unless the converter keeps every vertex, edge and face at its index and the copy is
-/// one valid solid of the same volume (the retry of sweepLegsAndMitre's trim, ops#1098)
+/// one valid solid of the same volume (the retry of sweepLegsAndMitre's trim, ops#1098). A surface
+/// trimmed a few rounding steps over its period is first trimmed to the period, on a copy (ops#1380)
 std::optional<Part::TopoShape> nurbsCopy(const Part::TopoShape& shape)
 {
     try {
-        BRepBuilderAPI_NurbsConvert convert(shape.getShape(), true);
+        BRepBuilderAPI_Copy copier(shape.getShape(), true);
+        if (!copier.IsDone() || !trimToPeriod(copier.Shape())) {
+            return std::nullopt;
+        }
+        BRepBuilderAPI_NurbsConvert convert(copier.Shape(), true);
         if (!convert.IsDone()) {
             return std::nullopt;
         }
@@ -4706,7 +4779,7 @@ std::optional<Part::TopoShape> nurbsCopy(const Part::TopoShape& shape)
                 return std::nullopt;
             }
             for (int i = 1; i <= these.Extent(); ++i) {
-                if (!convert.ModifiedShape(these(i)).IsSame(those(i))) {
+                if (!convert.ModifiedShape(copier.ModifiedShape(these(i))).IsSame(those(i))) {
                     return std::nullopt;
                 }
             }
