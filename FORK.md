@@ -629,7 +629,11 @@ names it.
 | `infra/323-upgrade-check` | infra | ops#323, ops#417 | - | integration (after fork PR 659) | `8ae107a558` (fork PR 661), 2026-12-05 | when `openDocuments`' end, `Document::restore`'s touch sites, or `CompatRecord`'s record change |
 | `infra/323-e2-gui` | infra | ops#323 | - | `infra/323-upgrade-check` (fork PR 661) | `19f03c0d54` (fork PR 667), 2026-12-05 | when `Document::save`/`restore`, `Gui::Document::save`/`saveAll`, or `CompatCheck`'s reports change |
 | `infra/train-c909-1-ledgers` | infra | ops#1217 | - | `cand/train-c909-1` `9b1c23e9d9` (train c909-1) | `de1d7929a0` (fork PR 670), 2026-12-06 | never (train c909-1's corpus ledgers) |
-| `infra/1346-lint-harfbuzz` | infra | ops#1346 | - | `integration` `19f03c0d54` | (fork PR 678) | when the Lint job's apt package list or SetupFreeType's dependencies change |
+| `infra/1346-lint-harfbuzz` | infra | ops#1346 | - | `integration` `19f03c0d54` | `693170af8d` (fork PR 678), 2026-12-06 | when the Lint job's apt package list or SetupFreeType's dependencies change |
+| `fix/i1349-save-time` | fix | ops#1349 | - | `integration` `bec6f90267` | `b5f60831b6` (fork PR 668), 2026-12-06 | binary shape entries by default; the recovery timer skips unmodified documents |
+| `fix/i1334-tier1-same-source` | fix | ops#1334 | - | `integration` `19f03c0d54` | `67e6abb8af` (fork PR 681), 2026-12-06 | when tier 1's evidence check tells an identity code from the old element's itself |
+| `infra/1369-cli-timeout` | infra | ops#1369 | - | `integration` `693170af8d` | `34d0fca6ce` (fork PR 685), 2026-12-06 | when the CLI test suite's run time or the job's cold-build time changes |
+| `infra/1367-corpus-models` | infra | ops#1367 | - | `integration` `34d0fca6ce` | (fork PR 684) | when a declared result change needs a new corpus model |
 
 ## Fork-only commits in carried topics
 

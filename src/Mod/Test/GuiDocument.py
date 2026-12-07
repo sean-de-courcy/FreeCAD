@@ -573,6 +573,59 @@ class TestGuiDocument(unittest.TestCase):
         self._processEventsUntil(lambda: False, 4.0)
         self.assertFalse(os.path.exists(self._recoveryArchive()))
 
+    # FreeCAD-CH (ops#1349): the timer's pass skips a document that matches its file. A save and
+    # an open leave the document marked for the next pass (the save's LastModifiedDate, the open's
+    # own changes), and a large document's snapshot froze the window as long as a save
+    def _setAutoSaveTimer(self, ms):
+        invoked = QtCore.QMetaObject.invokeMethod(
+            self._findAutoSaver(),
+            "setTimeout",
+            QtCore.Qt.ConnectionType.DirectConnection,
+            QtCore.Q_ARG(int, ms),
+        )
+        self.assertTrue(invoked)
+
+    def _restoreAutoSaveTimer(self):
+        group = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Document")
+        minutes = group.GetInt("AutoSaveTimeout", 15) if group.GetBool("AutoSaveEnabled", True) else 0
+        self._setAutoSaveTimer(minutes * 60000)
+
+    def testAutoSaverTimerPassSkipsASavedAndAnOpenedDocument(self):
+        obj = self.doc.addObject("App::FeaturePython", "AutoSaveTimerObject")
+        obj.Label = "AutoSaveTimerSaved"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "timer_pass.FCStd")
+            self._setAutoSaveTimer(1000)
+            try:
+                self.doc.saveAs(path)  # names the file
+                # Ctrl+S's own path (App's saveAs leaves the window's Modified flag as it was)
+                gdoc = FreeCADGui.getDocument(self.doc.Name)
+                gdoc.Modified = True
+                self.assertTrue(gdoc.save())
+                self.assertFalse(gdoc.Modified)
+                self._removeRecoveryArchive()
+                # Three timer passes, and the soon pass of the save's own change
+                self._processEventsUntil(lambda: False, 3.5)
+                self.assertFalse(os.path.exists(self._recoveryArchive()), "a snapshot of a just-saved document")
+
+                FreeCAD.closeDocument(self.doc.Name)
+                self.doc = None
+                self.doc = FreeCAD.openDocument(path)
+                self.assertFalse(FreeCADGui.getDocument(self.doc.Name).Modified)
+                self._processEventsUntil(lambda: False, 3.5)
+                self.assertFalse(os.path.exists(self._recoveryArchive()), "a snapshot of a just-opened document")
+
+                # A change is still saved by the timer, as before
+                self.doc.getObject("AutoSaveTimerObject").Label = "AutoSaveTimerChanged"
+                self.assertTrue(
+                    self._processEventsUntil(lambda: self._recoveryLabel("AutoSaveTimerChanged"), 10.0),
+                    "no snapshot of a changed document",
+                )
+            finally:
+                self._restoreAutoSaveTimer()
+                FreeCAD.closeDocument(self.doc.Name)
+                self.doc = None
+
     # FreeCAD-CH (ops#710): the active tab is kept in GuiDocument.xml, so an open and a recovery
     # come back on it
     def _secondStudio(self):

@@ -115,8 +115,9 @@ public:
     static AutoSaver* instance();
     /*!
      Sets the timeout in milliseconds. A value of 0 means that no timer is used.
+     Invokable so a test can run the timer's pass in seconds (ops#1349).
      */
-    void setTimeout(int ms);
+    Q_INVOKABLE void setTimeout(int ms);
     /*!
      Enables or disables to create compreesed recovery files.
      */

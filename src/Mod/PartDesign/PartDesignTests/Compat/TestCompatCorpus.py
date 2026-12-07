@@ -516,6 +516,10 @@ def expectedCheckObjects(deltas):
     rel, floor = CompatRecord.CROSS_PLATFORM_TOLERANCE
     found = set()
     for where in set(openDeltas) | set(recomputeDeltas):
+        if where.endswith(".names"):
+            # FreeCAD-CH (ops#1377): the check compares no names (CompatCheck._reduced drops them),
+            # so a names entry alone doesn't make it find an object
+            continue
         o, r = openDeltas.get(where), recomputeDeltas.get(where)
         if "built" in (r or {}):
             # a refusal the recompute turns into a result (notes/compat-refusal-before-state.md):

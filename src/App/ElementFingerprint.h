@@ -181,6 +181,11 @@ struct AppExport ElementFingerprint
     /// The text form of a reference's record with its target's frame (ops#557): version 7's
     /// fields, then the frame.
     static constexpr int VersionWithFrame = 8;
+    /// The text form of a reference's record with its element's code siblings (ops#1334): version
+    /// 8's fields, each of them `_` where empty, then `c<count>`. Only a record whose count is 1 or
+    /// more is written so; every other record keeps its version. An older build reads it as no
+    /// fingerprint.
+    static constexpr int VersionWithCodeSiblings = 9;
 
     /// An up-to face a far piece lies on (version 6): the object that owns it, by its name in its
     /// document, the face's bounding box and area in that object's own frame (its placement
@@ -226,6 +231,11 @@ struct AppExport ElementFingerprint
     /// D1); empty and 0 otherwise.
     std::optional<Base::Vector3d> twinCentroid;
     int twinCount = 0;
+    /// How many code siblings the element had in its target when the record was taken
+    /// (NameAncestry::isCodeSibling(), ops#1334), counted only up to 1: the solver's gate for
+    /// dropping them from tier 1. 0 for every element without an identity code in its name, and in
+    /// an older record (version 8 or lower).
+    int codeSiblings = 0;
     /// The element's outline (version 5, PR 366 round 5; in the frame of `center`): a line's two
     /// ends, a curve's points along it from end to end, a face's outer boundary convex about its
     /// plane, in order round it. Empty for a vertex and in an older fingerprint.
@@ -430,7 +440,7 @@ struct AppExport ElementFingerprint
             && a.twinCentroid == b.twinCentroid && a.twinCount == b.twinCount
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
-            && a.frame == b.frame && a.sources == b.sources;
+            && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {

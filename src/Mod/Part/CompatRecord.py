@@ -852,12 +852,36 @@ class _Comparison:
         self.used.add(where)
         old = entry.get("old", ABSENT)
         new = entry.get("new", ABSENT)
-        if not exactRecordable(old, new):
+        if not (exactRecordable(old, new) or shapeTypeRecordable(where, old, new)):
             self.differ(where + " (a delta can't hold this change)", expected, actual)
         elif not sameValue(expected, old):
             self.differ(where + " (the delta's old value)", old, expected)
         elif not sameValue(actual, new):
             self.differ(where + " (the delta's new value)", new, actual)
+
+    def namesReplaced(self, where, lines, entry):
+        """FreeCAD-CH (ops#1377): a names entry {"exact": true, "gone": [...], "new": [...]} applied
+        to the record's names lines: each gone line must be one of them, character for character
+        (counted), and is taken out; the new lines are put in. The result is compared with the
+        build's lines as any record's are (`unmatchedNameLines`), so a line outside the entry, a
+        gone line still there or a new line that doesn't come out stays red."""
+        self.used.add(where)
+        gone = entry.get("gone") if isinstance(entry, dict) else None
+        new = entry.get("new") if isinstance(entry, dict) else None
+        if (not isinstance(entry, dict) or set(entry) - {"exact", "gone", "new", "passes"}
+                or entry.get("exact") is not True or not isinstance(gone, list)
+                or not isinstance(new, list) or any(not isinstance(line, str) for line in gone + new)
+                or unmatchedNameLines(gone, new) == ([], [])):
+            # a names entry is exact and changes something (an empty or no-op one is a stale delta)
+            self.differ(where + " (a delta can't hold this change)", gone, new)
+            return lines
+        out = list(lines)
+        for line in gone:
+            if line in out:
+                out.remove(line)
+            else:
+                self.differ(where + " (the delta's gone line not in the record)", line, ABSENT)
+        return sorted(out + new)
 
     def delta(self, where, expected, actual, entry):
         """An intended change of one float (a generation's delta file): the record must hold the
@@ -998,6 +1022,19 @@ def exactRecordable(old, new):
     return _exactKind(old) and _exactKind(new) and type(old) is type(new)
 
 
+# FreeCAD-CH (ops#1377): a shape's type may change as an intended result (a fillet's compound that
+# becomes the solid Onshape builds), recorded as an exact entry at its `.shape.type` key only
+SHAPE_TYPES = ("Compound", "CompSolid", "Solid", "Shell", "Face", "Wire", "Edge", "Vertex")
+SHAPE_TYPE_KEY = re.compile(r"[^.\s]+\.shape\.type")  # an object's own shape, never deeper
+
+
+def shapeTypeRecordable(where, old, new):
+    """Whether an exact entry at `where` may hold old -> new as a shape type change: the key ends
+    `.shape.type` and both are different OCCT shape types."""
+    return (SHAPE_TYPE_KEY.fullmatch(where) is not None and isinstance(old, str)
+            and isinstance(new, str) and old in SHAPE_TYPES and new in SHAPE_TYPES and old != new)
+
+
 def exactEntry(old, new):
     """The exact delta entry of old -> new (an absent side leaves its key out)."""
     entry = {"exact": True}
@@ -1074,13 +1111,35 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
             c.value(where, er.get("key"), ar.get("key"))
         c.value(f"{name}.shape", e.get("shape"), a.get("shape"))
         c.value(f"{name}.geometry", e.get("geometry"), a.get("geometry"))
+        namesKey = f"{name}.names"
         if names:
-            moved = _namesMoved(e, a, name, c.deltas)
-            _compareNames(c, name, _namesDelta(c, name, moved, e, a, eobjs), a.get("names"))
-        elif f"{name}.names" in c.deltas:
-            # a pass that compares no names (the rehearsal, a generation of another naming
-            # revision) leaves a names entry to the passes that do
-            c.used.add(f"{name}.names")
+            lines = _namesMoved(e, a, name, c.deltas)
+            entry = c.deltas.get(namesKey)
+            if isGoneNewEntry(entry):
+                # FreeCAD-CH (ops#1377): names lines that went and came, held exactly
+                if any(k in entry for k in NAMES_GROUP_KEYS):
+                    # one object's names entry is of one kind: the two can't share its lines
+                    c.used.add(namesKey)
+                    c.differ(namesKey + " (a delta can't hold this change)", _short(entry), "one kind of names entry")
+                elif lines is not None:
+                    if lines is not e.get("names"):
+                        # moved centres are this platform's arithmetic, so a gone line can't be held
+                        # exactly against them (the skeptic of ops#1377): an entry here stays red
+                        c.used.add(namesKey)
+                        c.differ(namesKey + " (a names entry beside a placement move)", "names entry",
+                                 "placement moved")
+                    else:
+                        lines = c.namesReplaced(namesKey, lines, entry)
+            else:
+                # FreeCAD-CH (ops#1216, ops#1367): pairs, merges and carried renames
+                lines = _namesDelta(c, name, lines, e, a, eobjs)
+            _compareNames(c, name, lines, a.get("names"))
+        elif namesKey in c.deltas:
+            # FreeCAD-CH (ops#1377): a pass that compares no names line checks no names entry. Names
+            # are off for a whole generation (an older naming revision) or for the rehearsal child;
+            # a generation that ages past a naming bump keeps its names entries unchecked until its
+            # files are read at their own revision again
+            c.used.add(namesKey)
         if e.get("guesses", []) != a.get("guesses", []):
             c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
         if stage != "open" and e.get("dof") != a.get("dof"):
@@ -1329,6 +1388,8 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
             # FreeCAD-CH (ops#1223 E2, c882): a count, a flag, or a field that appeared or went
             # (a list's length is a comparison's, not a field: it stays red)
             entries[where] = exactEntry(e, a)
+        elif shapeTypeRecordable(where, e, a):
+            entries[where] = exactEntry(e, a)  # FreeCAD-CH (ops#1377)
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
@@ -1336,7 +1397,51 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
         # FreeCAD-CH (ops#1216): an object's elements that kept their names at another centre or
         # measure, each line paired with its partner by the name (`namesEntry`); FreeCAD-CH
         # (ops#1367, c909): a refine merge and the renames it carries downstream (`namesEntries`)
-        entries.update(namesEntries(expected, actual, entries))
+        refusedNames = set()
+        held = namesEntries(expected, actual, entries, refusedNames)
+        # FreeCAD-CH (ops#1377): the names lines that went and came, as the gate pairs them (after
+        # an intended placement move), an exact entry per object, where the entries above don't hold
+        # all of the object's changed lines; none when the lines match, and none for an object whose
+        # merge or carried group failed its checks (ops#1367's refusals stay red)
+        # An object whose carried groups traced to an upstream merge that is now held as gone/new
+        # instead loses its reason too (the skeptic of the 688/692 merge): it is held verbatim as
+        # well, until no entry changes (a chain of features on a refine).
+        eobjsAll, aobjs = expected.get("objects", {}), actual.get("objects", {})
+        changed = {}
+        for name, e in sorted(eobjsAll.items()):
+            a = aobjs.get(name)
+            if a is None or e.get("names") is None or a.get("names") is None:
+                continue
+            moved = _namesMoved(e, a, name, entries)
+            gone, new = unmatchedNameLines(moved, a["names"])
+            if gone or new:
+                changed[name] = (moved is not e["names"], gone, new)
+
+        def carriedStale(name, entry):
+            carried = (entry or {}).get("carried")
+            if not carried:
+                return False
+            upstream = upstreamMerges(eobjsAll, name, held)
+            if upstream is None:
+                return True
+            names = mergeNames(upstream)
+            return any(carriedProblem(group, names) for group in carried)
+
+        again = True
+        while again:
+            again = False
+            for name, (placementMoved, gone, new) in sorted(changed.items()):
+                key = f"{name}.names"
+                entry = held.get(key)
+                if isGoneNewEntry(entry) or name in refusedNames:
+                    continue
+                if namesEntryHolds(entry, gone, new) and not carriedStale(name, entry):
+                    continue
+                if placementMoved:
+                    continue  # a placement move: no gone/new entry (`compare` keeps the lines red)
+                held[key] = {"exact": True, "gone": gone, "new": new}
+                again = True
+        entries.update(held)
     # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
     # naming revision, which the open migrates (ops#1265)
     others, _ = compare(
@@ -1405,7 +1510,8 @@ def loadDeltas(folder, model):
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
     "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
-    ...]}} (`namesEntry`); an entry may hold in some passes only ("passes", or a key
+    ...]}} (`namesEntry`) or {"<object>.names": {"exact": true, "gone": [...], "new": [...]}}
+    (ops#1377, `isGoneNewEntry`); an entry may hold in some passes only ("passes", or a key
     "<where> @<pass>": `deltasFor`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
@@ -1621,6 +1727,35 @@ def namesRecordable(pairs):
         olds.add(old)
         news.add(new)
     return True
+
+
+# FreeCAD-CH (ops#1377 with ops#1216/ops#1367): an object's names entry is of one of two kinds. The
+# pairs kind holds "lines", "merges" and "carried" groups, each with its geometric reason checked
+# (`_namesDelta`); the gone/new kind {"exact": true, "gone": [...], "new": [...]} holds the lines
+# that went and came verbatim (`Comparison.namesReplaced`). make_delta writes the pairs kind when it
+# holds all of the object's changed lines, the gone/new kind otherwise (`deltaEntries`).
+NAMES_GROUP_KEYS = ("lines", "merges", "carried")
+
+
+def isGoneNewEntry(entry):
+    """Whether a names entry is of the gone/new kind (ops#1377)."""
+    return isinstance(entry, dict) and any(k in entry for k in ("exact", "gone", "new"))
+
+
+def namesEntryHolds(entry, gone, new):
+    """Whether a pairs-kind names entry (`namesEntries`) holds every line in `gone` and `new`."""
+    if not entry:
+        return False
+    g, n = list(gone), list(new)
+    olds = [p[0] for p in entry.get("lines", [])] + [x for k in ("merges", "carried") for grp in entry.get(k, []) for x in grp["old"]]
+    news = [p[1] for p in entry.get("lines", [])] + [x for k in ("merges", "carried") for grp in entry.get(k, []) for x in grp["new"]]
+    for line in olds:
+        if line in g:
+            g.remove(line)
+    for line in news:
+        if line in n:
+            n.remove(line)
+    return not g and not n
 
 
 def namesEntry(gone, new):
@@ -2106,14 +2241,16 @@ def _without(lines, groups):
     return out
 
 
-def namesEntries(expected, actual, entries):
+def namesEntries(expected, actual, entries, refused=None):
     """{"<object>.names": entry} for every object whose names changed in a way a names entry
     holds: merges (`mergeGroups`), carried renames (`carriedGroups`, upstream merges first) and
     pairs (`namesEntry`). A merge or carried group is written only when the object's checks pass
     (`objectMergeProblem`, `sameSolidProblem`); what no entry holds is left for the compare to
-    report."""
+    report. `refused`, a set, gets the objects whose merge or carried group was found and failed
+    its checks (ops#1377: no gone/new entry may stand in for a refused one)."""
     eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
     found, lines = {}, {}
+    refused = set() if refused is None else refused
     for name in sorted(set(eobjs) & set(aobjs)):
         elines, alines = _namesMoved(eobjs[name], aobjs[name], name, entries), aobjs[name].get("names")
         if elines and alines:
@@ -2132,6 +2269,8 @@ def namesEntries(expected, actual, entries):
         groups = mergeGroups(elines, alines, gone, new)
         if groups and checked(name, groups, []):
             merges[name] = groups
+        elif groups:
+            refused.add(name)
     held = {f"{n}.names": {"merges": g} for n, g in merges.items()}
     for name, (elines, alines, gone, new) in lines.items():
         own = merges.get(name, [])
@@ -2139,6 +2278,7 @@ def namesEntries(expected, actual, entries):
         names = mergeNames(upstreamMerges(eobjs, name, held) or [])
         carried = carriedGroups(elines, alines, g, n, names) if names else []
         if carried and not checked(name, own, carried):
+            refused.add(name)
             carried = []
         g, n = _without(g, carried), _without(n, carried)
         entry = {}

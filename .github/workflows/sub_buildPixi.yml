@@ -217,13 +217,14 @@ jobs:
 
     # On Windows the CLI tests run on the build dir (the install tests are skipped there);
     # FreeCAD's LibPack Windows build, which ran them upstream, isn't carried.
+    # 150 min (was 110, ops#1369: PR 676 cut at 110 in TestRevolve, 677 took 99, 675 93, 648 73);
     # 110 min (was 75, before that 30; ops#640): on 2026-12-02 the same suite took 51 min on one
     # Windows runner and was cut at 75 on another (PR 621, in TestStudioPatterns; ops#1259). The job
     # has no timeout of its own (GitHub's 360 min): a cold-cache Windows build of ~2 h 10 min plus
-    # these 110 and the later steps fits.
+    # these 150 and the later steps fits.
     - name: FreeCAD CLI tests on build dir
       if: (inputs.testOnBuildDir || runner.os == 'Windows') && !cancelled() && steps.build.outcome == 'success'
-      timeout-minutes: 110
+      timeout-minutes: 150
       uses: ./.github/workflows/actions/runPythonTests
       with:
         testDescription: "CLI tests on build dir"
