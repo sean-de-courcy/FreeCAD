@@ -1737,6 +1737,7 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
     if (feature == geo && (missing || reverse) && !inSolverDocument()) {
         bool resolvedMissing = false;
         std::string nameMatch;  // the name match's pick, to tell a geometric override (ops#20)
+        bool nameMatchExpands = false;  // the other matches are added too (a split, ops#88)
 
         if (elementName.newName.size() && !reverse) {
             size_t prefixOffset = strlen(subname) - strlen(element);
@@ -1767,6 +1768,8 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
 
                     missing = false;
                     nameMatch = elementName.oldName;
+                    nameMatchExpands =
+                        foundMappedElements.size() > 1 && canUseMultipleMatchedNames();
 
                     if (foundMappedElements.size() > 1) {
                         FC_WARN(propertyName(this)
@@ -1845,12 +1848,15 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                            << oldName << " -> " << newName);
                 }
             }
-            else if (!migrating && !nameMatch.empty() && oldElement && oldElement[0]
+            else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
+                     && oldElement[0]
                      && nameMatchIsRemnant(geo, oldElement, nameMatch, why)) {
                 // B2 (ops#1334, solver off): the name match alone, with no element at the old
                 // geometry, is smaller than the old element by more than the solver's guess ratio:
                 // a remnant (648's PE131 took a 7.5 um sliver of a merged edge), not the element.
                 // It breaks, loudly, as tier 1's partner does with the solver on.
+                // Not when the multi-match flags add the other matches too: the pieces of a split
+                // together are the element (ops#88; TestNamingSolver's multi-match expansion).
                 missing = true;
                 elementName.oldName = shadow.oldName;
                 std::size_t at = oldElement - shadow.oldName.c_str();

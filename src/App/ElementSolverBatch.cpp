@@ -2497,6 +2497,24 @@ bool solveElementReferences(DocumentObject* feature,
                     || !entry->guess.empty() || passThroughOf(*entry) != PassThrough::None) {
                     continue;
                 }
+                // The hits exactNeedsSolving() leaves to solveOwner() stay there (review
+                // macrefc7-r1 F1): a turned target (decisions 234, 236), an ordered hit, a marked
+                // cap or piece (ops#360, ops#386), a twin of two or more: the solver judges their
+                // places against their twins, which neither class below does.
+                {
+                    const std::string plain = Data::ownSectionsOf(entry->exactName);
+                    if (entry->turned || Data::isOrderedName(plain) || Data::isMarkedCapName(plain)
+                        || Data::isMarkedPieceName(plain)) {
+                        continue;
+                    }
+                    if (!entry->oldFingerprint.empty()) {
+                        const auto record =
+                            recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+                        if (record.isValid() && record.twinCount >= 2) {
+                            continue;
+                        }
+                    }
+                }
                 // Fix B's marker (ops#1334, ops#1303): an exact hit on a circle edge this build's
                 // refine fused from pieces (an alias whose last section is RFF) binds, with a
                 // lasting `fused` record and its Warning: the edge it named may be only a piece
@@ -2562,10 +2580,12 @@ bool solveElementReferences(DocumentObject* feature,
                 // Name evidence: another name on the element that isn't the held name's twin
                 const std::vector<std::string>* names = namesOf(hit);
                 const std::string held = entry->exactName;
+                // Pool names are plain; the held name is in the map's form (review macrefc7-r1 F2)
+                const std::string plainHeld = plainName(held);
                 const bool evidenced = names
                     && std::any_of(names->begin(), names->end(), [&](const std::string& name) {
-                           return !held.empty() && name != held && mapForm(name) != held
-                               && !Data::isTwinName(name, held);
+                           return !held.empty() && name != held && name != plainHeld
+                               && mapForm(name) != held && !Data::isTwinName(name, plainHeld);
                        });
                 if (!evidenced) {
                     continue;
