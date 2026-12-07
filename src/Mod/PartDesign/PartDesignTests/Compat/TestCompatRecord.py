@@ -1284,12 +1284,33 @@ class TestCompatExactDeltas(unittest.TestCase):
         self.assertEqual(CompatRecord.deltasFor(deltas, "open", rehearsal=True), {})
         gate = CompatRecord.compare(old, new, "recompute", deltas=CompatRecord.deltasFor(deltas, "recompute"))[0]
         self.assertTrue(any("(Edge17 -> ?Edge17).broken" in line for line in gate), gate)
-        # the gate's own entries don't hold in the rehearsal
+        # the gate's own entries don't hold in the rehearsal of a stem that has rehearsal keys
         plain, _ = CompatRecord.deltaEntries(old, new, "recompute")
-        self.assertEqual(CompatRecord.deltasFor(plain, "recompute", rehearsal=True), {})
+        both = dict(plain, **deltas)
+        self.assertEqual(CompatRecord.deltasFor(both, "recompute", rehearsal=True), held)
         with self.assertRaises(ValueError):
             CompatRecord.deltasFor({"X.invalid @rehearsal-recompute": {"exact": True, "old": False, "new": True,
                                                                        "passes": ["recompute"]}}, "recompute", True)
+
+    def testAStemWithNoRehearsalKeyKeepsItsGateEntriesInTheRehearsal(self):
+        # ops#1217 (c909 A1): train B2's rows hold no rehearsal key; its change (a refine merge, a
+        # volume) moves no referenced element, so the rehearsal sees the gate's change and must
+        # hold it, or every such model goes red in the rehearsal
+        old, new = self.records()
+        new = json.loads(json.dumps(old))
+        new["objects"]["Round"]["shape"]["volume"] += 1.5
+        plain, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(others, [])
+        self.assertEqual(sorted(plain), ["Round.shape.volume"])
+        held = CompatRecord.deltasFor(plain, "recompute", rehearsal=True)
+        self.assertEqual(held, CompatRecord.deltasFor(plain, "recompute"))
+        self.assertEqual(CompatRecord.compare(old, new, "rehearsal", deltas=held)[0], [])
+        # without the entries the rehearsal finds the change
+        self.assertNotEqual(CompatRecord.compare(old, new, "rehearsal")[0], [])
+        # a pass-keyed gate entry holds in the rehearsal's same pass only
+        keyed = {"Round.shape.volume @recompute": plain["Round.shape.volume"]}
+        self.assertIn("Round.shape.volume", CompatRecord.deltasFor(keyed, "recompute", rehearsal=True))
+        self.assertEqual(CompatRecord.deltasFor(keyed, "open", rehearsal=True), {})
 
     def testMakeDeltaKeysTheRehearsalDumps(self):
         from PartDesignTests.Compat import make_delta

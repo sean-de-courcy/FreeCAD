@@ -1537,6 +1537,11 @@ PASS_KEY = re.compile(
 )
 
 
+def hasRehearsalKeys(deltas):
+    """Whether a stem's delta entries hold a rehearsal key ("<where> @rehearsal-<pass>")."""
+    return any((m := PASS_KEY.fullmatch(key)) and m["rehearsal"] for key in deltas or {})
+
+
 def deltasFor(deltas, passName, rehearsal=False):
     """The entries of `deltas` that hold in the gate's pass `passName`: an entry with "passes"
     holds only in those (a change in what a recompute builds leaves the saved shape that the open
@@ -1550,9 +1555,15 @@ def deltasFor(deltas, passName, rehearsal=False):
     "<where> @rehearsal-<pass>", and those hold nowhere else. Its forced naming migration re-finds
     every reference at its saved place, so a change that moves a referenced element breaks the
     reference there (and only there: the gate's pass keeps it by its name). The gate's entries
-    don't hold in it: make_delta writes the rehearsal's own from its report dumps."""
+    don't hold in it: make_delta writes the rehearsal's own from its report dumps.
+
+    A stem whose entries hold no rehearsal key keeps its gate entries in the rehearsal (ops#1217,
+    c909 A1): its change moves no referenced element, so the rehearsal sees the gate's change, as
+    it did before rehearsal keys (train B2's rows, which were recorded that way)."""
     if not deltas:
         return deltas
+    if rehearsal and not hasRehearsalKeys(deltas):
+        rehearsal = False
     out = {}
     for key, entry in deltas.items():
         found = PASS_KEY.fullmatch(key)
