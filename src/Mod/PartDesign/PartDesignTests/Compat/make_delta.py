@@ -15,9 +15,13 @@ build's new one.
 A count, a flag (an object's `invalid`, a reference's `broken`) or a field present on one side
 only is written as an exact entry (CompatRecord.exactEntry; ops#1223 E2, c882), and so are a shape's type
 change and an object's names lines that went and came (`<Obj>.names`: {"exact", "gone", "new"}; ops#1377,
-notes/compat-names-type-entries.md). Any other change
-that isn't a float (a name, a type, a string or list changed into another) can't be a delta: it
-is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
+notes/compat-names-type-entries.md) where no names entry below holds them. An object's
+names lines that kept their name at another centre or measure are written as one names entry,
+each old line paired with its new one by the name (CompatRecord.namesEntry; ops#1216, c909). A
+refine merge of faces into one face of the same area and centre, and the renames it carries into
+the features built on it, are written in the same entry as "merges" and "carried" groups
+(CompatRecord.namesEntries; ops#1367, c909, notes/merge-names-entry-1367.md). Any
+other change that isn't a float (a type, a string or list changed into another) can't be a delta: it is printed and the script exits 1. An entry found in several passes must agree within its tolerance; the recompute
 pass's (against the saved record) is kept. One exception: a float whose open pass (the saved shape read) and built
 passes (recompute, roundtrip) give two new values from one old is written twice, "<where> @open" and `where` for the
 built passes (ops#1223 E2: a readout change seen on open, a fillet that fails on recompute). Windows and macOS halves: each half's delta takes its
@@ -60,6 +64,14 @@ def collect(report, rel):
         problems += [f"{fileName}: {line}" for line in others]
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
         held = stems.setdefault(m["stem"], {})
+        if any("built" in e for e in entries.values()) and halfPlatform(m["gen"]) != sys.platform:
+            # FreeCAD-CH (ops#1367 gen9): a built entry holds one platform's result with no
+            # tolerance of its own, so each half's comes from its own platform's gate report
+            problems.append(
+                f"{fileName}: a refusal turned into a result in {m['gen']}, the half saved on "
+                f"{halfPlatform(m['gen'])}: run make_delta on that platform's own gate report"
+            )
+            continue
         for where, entry in entries.items():
             entry["pass"] = m["pass"]
             entry["seen"] = {m["pass"]}
@@ -67,16 +79,30 @@ def collect(report, rel):
             if known is None:
                 held[where] = entry
                 continue
-            if not (entry.get("exact") or known.get("exact")):
+            if "built" in entry or "built" in known:
+                # FreeCAD-CH (ops#1367 gen9): a refusal turned into a result; every pass that
+                # built it must give the same result (at the recompute tolerance)
+                problems += builtDisagreement(known, entry, where, fileName)
+                entry["seen"] |= known["seen"]
+                known["seen"] |= entry["seen"]
+                keep, other = (entry, known) if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]] else (known, entry)
+                if "names" not in keep.get("built", {}) and "names" in other.get("built", {}):
+                    # a pass that recorded no names (the rehearsal's dump, which may overwrite the
+                    # gate's in the same report): the names come from the pass that has them
+                    keep["built"]["names"] = other["built"]["names"]
+                held[where] = keep
+                continue
+            if not (whole(entry) or whole(known)):
                 split = splitOpen(held, where, known, entry, rel, fileName)
                 if split is not None:
                     problems += split
                     continue
             entry["seen"] |= known["seen"]
             known["seen"] |= entry["seen"]
-            if entry.get("exact") or known.get("exact"):
-                # an exact entry (ops#1223 E2): every pass must see the same change, exactly
-                for key in ("exact", "old", "new", "gone"):
+            if whole(entry) or whole(known):
+                # an exact entry (ops#1223 E2) or a names entry (ops#1216, ops#1367, ops#1377): every pass must see
+                # the same change, exactly
+                for key in ("exact", "old", "new", "gone", "lines", "merges", "carried"):
                     a = known.get(key, CompatRecord.ABSENT)
                     b = entry.get(key, CompatRecord.ABSENT)
                     if not CompatRecord.sameValue(a, b):
@@ -88,6 +114,32 @@ def collect(report, rel):
             if PREFERRED[entry["pass"]] < PREFERRED[known["pass"]]:
                 held[where] = entry
     return found, problems
+
+
+def halfPlatform(gen):
+    """The platform that saves a generation's half (make_generation.HALVES)."""
+    return "darwin" if gen.endswith("-macos") else "win32"
+
+
+def builtDisagreement(known, entry, where, fileName):
+    """The lines for two passes' `built` entries of one object that don't give the same result."""
+    if "built" not in known or "built" not in entry:
+        return [f"{fileName}: {where} is a built entry in one pass and not in {known['pass']}"]
+    keys = [sorted(e["built"].get("props") or {}) for e in (known, entry)]
+    if keys[0] != keys[1]:
+        # `compare` walks the expected side's props only
+        return [f"{fileName}: {where} holds the lists {keys[1]}, {known['pass']}'s {keys[0]}"]
+    one = {"objects": {"o": known["built"]}}
+    two = {"objects": {"o": entry["built"]}}
+    names = "names" in known["built"] and "names" in entry["built"]
+    lines, _ = CompatRecord.compare(one, two, "recompute", touched=False, names=names)
+    return [f"{fileName}: {where} differs from {known['pass']}'s: {line}" for line in lines]
+
+
+def whole(entry):
+    """Whether an entry holds its change exactly (an exact or a names entry: pairs, merges or
+    carried renames, ops#1367), not as a float."""
+    return entry.get("exact") is True or any(k in entry for k in ("lines", "merges", "carried"))
 
 
 def disagreement(known, entry, where, rel, fileName):
@@ -134,7 +186,7 @@ def splitOpen(held, where, known, entry, rel, fileName):
 def entryOf(e):
     """A delta file's entry. A change the open pass didn't see (a recompute changes what the file
     holds, as C2's frames do: ops#683) holds only in the passes that saw it (`deltasFor`)."""
-    out = {k: e[k] for k in ("exact", "old", "new", "gone", "rel", "abs") if k in e}
+    out = {k: e[k] for k in ("exact", "old", "new", "gone", "lines", "merges", "carried", "rel", "abs", "built") if k in e}
     if "open" not in e["seen"]:
         out["passes"] = sorted(e["seen"])
     return out
