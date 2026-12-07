@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -5391,7 +5392,19 @@ Part::TopoShape sweepLegsAndMitre(
     };
     Part::TopoShape exact = trimLegs(solids, plains);
     // Tests only: take the retry on a pipe that builds, to compare the two paths
-    const bool forced = std::getenv("FREECAD_CH_FORCE_MITRE_RETRY") != nullptr;
+    const bool forced = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_FORCE_MITRE_RETRY") != 0 || !value) {
+            return false;
+        }
+        std::free(value);
+        return true;
+#else
+        return std::getenv("FREECAD_CH_FORCE_MITRE_RETRY") != nullptr;
+#endif
+    }();
     if ((!exact.isNull() && !forced) || reachRefused) {
         return exact;
     }
