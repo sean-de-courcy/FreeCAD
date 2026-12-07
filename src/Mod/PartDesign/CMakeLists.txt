@@ -1859,6 +1859,7 @@ set(PartDesign_CompatGen8
     PartDesignTests/Compat/gen8/FilletLoftRing.FCStd
     PartDesignTests/Compat/gen8/FilletLoftRing.oracle.json
     PartDesignTests/Compat/gen8/FilletNotchCrease.FCStd
+    PartDesignTests/Compat/gen8/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8/FilletNotchCrease.oracle.json
     PartDesignTests/Compat/gen8/HelixOnTubeWall.FCStd
     PartDesignTests/Compat/gen8/HelixOnTubeWall.oracle.json
@@ -1882,6 +1883,7 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/FilletLoftRing.FCStd
     PartDesignTests/Compat/gen8-macos/FilletLoftRing.oracle.json
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.FCStd
+    PartDesignTests/Compat/gen8-macos/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.oracle.json
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.FCStd
     PartDesignTests/Compat/gen8-macos/HelixOnTubeWall.oracle.json
