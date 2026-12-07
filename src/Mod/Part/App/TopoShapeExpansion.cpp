@@ -73,6 +73,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <atomic>
 #include <optional>
 #include <sstream>
 #include <tuple>
@@ -3018,6 +3019,21 @@ void checkForParallelOrCoplanar(
     }
 }
 
+namespace
+{
+/// Whether \a alias is refine's fuse marker: its last section has the op code RFF (ops#1303 B
+/// round 2; the reference classifier reads it by the same rule, ops#1334)
+bool isRefineFuseMarker(const Data::MappedName& alias)
+{
+    const std::string text = alias.toString();
+    if (text.find(Part::OpCodes::RefineFuse) == std::string::npos) {
+        return false;
+    }
+    return Data::NameAncestry::isRefineFused(Data::NameTable::instance().toPlain(text));
+}
+
+}  // namespace
+
 // TODO: Refactor makeShapeWithElementMap to reduce complexity
 TopoShape& TopoShape::makeShapeWithElementMap(
     const TopoDS_Shape& shape,
@@ -3810,6 +3826,19 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                                     incomingShapeElementMappedNames[incomingMappedNameIdx].first,
                                     masterTag
                                 );
+                            }
+                            // Refine's fuse marker (ops#1303 B round 2) is carried past the cap:
+                            // alias order is not stable, and a fused arc of three or more pieces
+                            // would lose it to a remap of the unchanged edge
+                            for (size_t incomingMappedNameIdx = MAXIMUM_REMAPPED_INCOMING_NAMES;
+                                 incomingMappedNameIdx < incomingShapeElementMappedNames.size();
+                                 incomingMappedNameIdx++) {
+                                const Data::MappedName& alias
+                                    = incomingShapeElementMappedNames[incomingMappedNameIdx].first;
+                                if (isRefineFuseMarker(alias)) {
+                                    ensureElementMap()->setElementName(element, alias, masterTag);
+                                    break;
+                                }
                             }
                         }
                         else {
@@ -10990,6 +11019,224 @@ bool mitreRunOnCandidate(
 }
 }  // namespace
 
+namespace
+{
+// ops#1303 B round 2 (N2 with refine's fuse marker; notes\refine-split-pieces-1303-design.md "B round
+// 2, r3"): refine hands a fillet one circle edge where it handed pieces, and on a few bodies OCCT's
+// round fails on the fused arc where it builds from pieces (the arc's vertex is all that differs).
+// The outermost fillet retries once, only on its own failed or invalid outcome, with the arcs refine
+// fused near the selection split at their middles; a result that builds is never retried
+thread_local bool inFilletRetry = false;  // the outermost call's retry wrapper is running
+thread_local int filletBodyDepth = 0;     // fillet bodies running on this thread
+thread_local bool filletRetryable = false;  // the depth-1 body failed, or returned OCCT's invalid shape
+std::atomic<unsigned long> fusedArcRetryCount {0};
+
+struct FilletBodyDepth
+{
+    FilletBodyDepth()
+    {
+        ++filletBodyDepth;
+    }
+    ~FilletBodyDepth()
+    {
+        --filletBodyDepth;
+    }
+    FilletBodyDepth(const FilletBodyDepth&) = delete;
+    FilletBodyDepth& operator=(const FilletBodyDepth&) = delete;
+};
+
+struct FilletRetryScope
+{
+    FilletRetryScope()
+    {
+        inFilletRetry = true;
+    }
+    ~FilletRetryScope()
+    {
+        inFilletRetry = false;
+    }
+    FilletRetryScope(const FilletRetryScope&) = delete;
+    FilletRetryScope& operator=(const FilletRetryScope&) = delete;
+};
+
+/// Marks the depth-1 body's outcome as one the wrapper retries (a failed or invalid outcome only:
+/// never the designed refusals, timeouts or argument errors)
+void noteFilletRetryable()
+{
+    if (filletBodyDepth == 1) {
+        filletRetryable = true;
+    }
+}
+
+constexpr double arcRetryTolerance = 1e-7;
+
+bool sameCircle(const TopoDS_Edge& a, const TopoDS_Edge& b)
+{
+    BRepAdaptor_Curve ca(a);
+    BRepAdaptor_Curve cb(b);
+    if (ca.GetType() != GeomAbs_Circle || cb.GetType() != GeomAbs_Circle) {
+        return false;
+    }
+    const gp_Circ x = ca.Circle();
+    const gp_Circ y = cb.Circle();
+    return x.Location().Distance(y.Location()) <= arcRetryTolerance
+        && std::fabs(x.Radius() - y.Radius()) <= arcRetryTolerance
+        && x.Axis().Direction().IsParallel(y.Axis().Direction(), arcRetryTolerance);
+}
+
+gp_Pnt middleOf(const TopoDS_Edge& edge)
+{
+    BRepAdaptor_Curve curve(edge);
+    return curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter()));
+}
+
+double lengthOf(const TopoDS_Shape& edge)
+{
+    GProp_GProps props;
+    BRepGProp::LinearProperties(edge, props);
+    return props.Mass();
+}
+
+bool liesOn(const gp_Pnt& point, const TopoDS_Shape& edge)
+{
+    BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(point).Vertex(), edge);
+    return distance.IsDone() && distance.Value() <= arcRetryTolerance;
+}
+
+/// The base's edges the retry splits: open circles that carry refine's fuse marker (any alias whose
+/// last section is RFF), closed on none of their faces (a sphere's seam), on a face that holds a
+/// vertex of a selected edge. No geometric guess decides "was in pieces": the marker does
+std::vector<TopoDS_Edge> markedArcsNear(const TopoShape& shape, const std::vector<TopoShape>& edges)
+{
+    std::vector<TopoDS_Edge> arcs;
+    if (shape.getElementMapSize(false) == 0) {
+        return arcs;
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape.getShape(), TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
+    TopExp::MapShapesAndUniqueAncestors(shape.getShape(), TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    TopTools_IndexedMapOfShape neighbourhood;
+    for (const auto& edge : edges) {
+        for (TopExp_Explorer xp(edge.getShape(), TopAbs_VERTEX); xp.More(); xp.Next()) {
+            const int index = vertexFaces.FindIndex(xp.Current());
+            if (index == 0) {
+                continue;
+            }
+            for (TopTools_ListIteratorOfListOfShape it(vertexFaces(index)); it.More(); it.Next()) {
+                neighbourhood.Add(it.Value());
+            }
+        }
+    }
+    TopTools_IndexedMapOfShape seen;
+    for (int i = 1; i <= neighbourhood.Extent(); ++i) {
+        for (TopExp_Explorer xp(neighbourhood(i), TopAbs_EDGE); xp.More(); xp.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(xp.Current());
+            if (seen.Contains(edge)) {
+                continue;
+            }
+            seen.Add(edge);
+            BRepAdaptor_Curve curve(edge);
+            if (curve.GetType() != GeomAbs_Circle
+                || curve.LastParameter() - curve.FirstParameter() >= 2 * M_PI - 1e-9) {
+                continue;
+            }
+            bool closed = false;
+            const int faces = edgeFaces.FindIndex(edge);
+            if (faces != 0) {
+                for (TopTools_ListIteratorOfListOfShape it(edgeFaces(faces)); it.More(); it.Next()) {
+                    closed = closed || BRep_Tool::IsClosed(edge, TopoDS::Face(it.Value()));
+                }
+            }
+            const int index = shape.findShape(edge);
+            if (closed || index <= 0) {
+                continue;
+            }
+            const auto names
+                = shape.getElementMappedNames(Data::IndexedName::fromConst("Edge", index));
+            if (std::any_of(names.begin(), names.end(), [](const auto& name) {
+                    return isRefineFuseMarker(name.first);
+                })) {
+                arcs.push_back(edge);
+            }
+        }
+    }
+    return arcs;
+}
+
+/// The retry's input: the base with a vertex at the middle of each marked arc (a general fuse, so
+/// the split is named from the base), and the selection on it, in the caller's order: an edge the
+/// split kept is itself, a marked arc it split is its pieces, which must cover it whole
+struct ArcRetry
+{
+    std::vector<TopoDS_Edge> arcs;
+    std::vector<gp_Pnt> middles;
+    TopoShape split;
+    std::vector<TopoShape> edges;
+};
+
+std::optional<ArcRetry> arcRetryInput(const TopoShape& shape, const std::vector<TopoShape>& edges)
+{
+    ArcRetry retry;
+    retry.arcs = markedArcsNear(shape, edges);
+    if (retry.arcs.empty() || shape.countSubShapes(TopAbs_SOLID) != 1) {
+        return std::nullopt;
+    }
+    std::vector<TopoShape> arguments {shape};
+    for (const auto& arc : retry.arcs) {
+        retry.middles.push_back(middleOf(arc));
+        arguments.emplace_back(BRepBuilderAPI_MakeVertex(retry.middles.back()).Vertex());
+    }
+    TopoShape fused(0, shape.Hasher);
+    try {
+        std::vector<std::vector<TopoShape>> modified;
+        fused.makeElementGeneralFuse(arguments, modified);
+    }
+    catch (Standard_Failure&) {
+        return std::nullopt;
+    }
+    catch (Base::Exception&) {
+        return std::nullopt;
+    }
+    if (fused.countSubShapes(TopAbs_SOLID) != 1) {
+        return std::nullopt;
+    }
+    retry.split = fused.getSubTopoShape(TopAbs_SOLID, 1);
+    const int count = static_cast<int>(retry.split.countSubShapes(TopAbs_EDGE));
+    for (const auto& selected : edges) {
+        const TopoDS_Shape& edge = selected.getShape();
+        const int kept = retry.split.findShape(edge);
+        if (kept > 0) {
+            retry.edges.push_back(retry.split.getSubTopoShape(TopAbs_EDGE, kept));
+            continue;
+        }
+        if (std::none_of(retry.arcs.begin(), retry.arcs.end(), [&edge](const TopoDS_Edge& arc) {
+                return arc.IsSame(edge);
+            })) {
+            return std::nullopt;
+        }
+        double covered = 0.0;
+        for (int i = 1; i <= count; ++i) {
+            const TopoDS_Edge piece = TopoDS::Edge(retry.split.getSubShape(TopAbs_EDGE, i));
+            if (sameCircle(piece, TopoDS::Edge(edge)) && liesOn(middleOf(piece), edge)) {
+                retry.edges.push_back(retry.split.getSubTopoShape(TopAbs_EDGE, i));
+                covered += lengthOf(piece);
+            }
+        }
+        const double length = lengthOf(edge);
+        if (std::fabs(covered - length) > arcRetryTolerance * std::max(1.0, length)) {
+            return std::nullopt;
+        }
+    }
+    return retry;
+}
+}  // namespace
+
+unsigned long Part::FilletFallback::fusedArcRetries()
+{
+    return fusedArcRetryCount.load();
+}
+
 TopoShape& TopoShape::makeElementFillet(
     const TopoShape& shape,
     const std::vector<TopoShape>& edges,
@@ -11016,6 +11263,185 @@ TopoShape& TopoShape::makeElementFillet(
             FC_THROWM(Base::CADKernelError, "edge does not belong to the shape");
         }
     }
+    if (filletBodyDepth == 0 && !inFilletRetry) {
+        // The outermost call (ops#1303 B round 2): the body once, then at most one retry on the
+        // marked arcs split at their middles. Where the retry fails in any way, the first try's
+        // outcome stands: its error raised again, or its invalid shape and note returned
+        const FilletRetryScope retryScope;
+        filletRetryable = false;
+        std::exception_ptr firstError;
+        std::optional<FilletFallback::Recorder> firstRecord(std::in_place);
+        try {
+            makeElementFillet(shape, edges, radius1, radius2, op);
+        }
+        catch (...) {
+            if (!filletRetryable) {
+                throw;
+            }
+            firstError = std::current_exception();
+        }
+        std::optional<ArcRetry> retry;
+        if (filletRetryable && radius1 == radius2 && !KernelBudget::pastDeadline()) {
+            retry = arcRetryInput(shape, edges);
+        }
+        filletRetryable = false;
+        if (!retry) {
+            if (firstError) {
+                std::rethrow_exception(firstError);
+            }
+            firstRecord->passOn();
+            return *this;
+        }
+        ++fusedArcRetryCount;
+        const TopoShape first = *this;
+        const std::string firstInvalid = firstError ? std::string() : FilletFallback::takeInvalidResult();
+        const std::string firstNaming = FilletFallback::takeNamingOrder();
+        // The first try's construction built nothing that stands (it failed, or refused OCCT's
+        // invalid shape): what it recorded is dropped, as a staged try's is (the fourth skeptic's M2)
+        firstRecord.reset();
+        std::string why;
+        bool built = false;
+        {
+            FilletFallback::Recorder retryRecord;
+            try {
+                makeElementFillet(retry->split, retry->edges, radius1, radius2, op);
+                built = !filletRetryable;
+                if (!built) {
+                    why = "OCCT's result is invalid: " + FilletFallback::takeInvalidResult();
+                }
+            }
+            catch (Base::Exception& e) {
+                why = e.what();
+            }
+            catch (Standard_Failure& e) {
+                why = e.GetMessageString() ? e.GetMessageString() : "an OCCT failure";
+            }
+            filletRetryable = false;
+            if (built) {
+                retryRecord.passOn();
+            }
+        }
+        if (!built) {
+            FC_LOG("fillet: the retry with " << retry->arcs.size()
+                                             << " refine-fused arcs split at their middles failed too: "
+                                             << why);
+            FilletFallback::takeNamingOrder();
+            if (!firstNaming.empty()) {
+                FilletFallback::noteNamingOrder(firstNaming);
+            }
+            if (firstError) {
+                std::rethrow_exception(firstError);
+            }
+            *this = first;
+            FilletFallback::noteInvalidResult(firstInvalid);
+            return *this;
+        }
+        FC_LOG("fillet: built on the retry, " << retry->arcs.size()
+                                              << " refine-fused arcs split at their middles");
+        // The output stays fused, as Onshape's: each inserted vertex still there between two edges
+        // of one circle and the same two faces is removed, nothing else
+        TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndUniqueAncestors(getShape(), TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+        TopExp::MapShapesAndUniqueAncestors(getShape(), TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        auto sameFaces = [&edgeFaces](const TopoDS_Shape& a, const TopoDS_Shape& b) {
+            const int ia = edgeFaces.FindIndex(a);
+            const int ib = edgeFaces.FindIndex(b);
+            if (ia == 0 || ib == 0 || edgeFaces(ia).Extent() != 2 || edgeFaces(ib).Extent() != 2) {
+                return false;
+            }
+            for (TopTools_ListIteratorOfListOfShape it(edgeFaces(ia)); it.More(); it.Next()) {
+                bool found = false;
+                for (TopTools_ListIteratorOfListOfShape jt(edgeFaces(ib)); jt.More(); jt.Next()) {
+                    found = found || it.Value().IsSame(jt.Value());
+                }
+                if (!found) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        std::vector<std::size_t> joinedArcs;  // indices into retry->arcs
+        TopTools_MapOfShape removed;
+        for (std::size_t k = 0; k < retry->middles.size(); ++k) {
+            for (int i = 1; i <= vertexEdges.Extent(); ++i) {
+                const TopoDS_Vertex& vertex = TopoDS::Vertex(vertexEdges.FindKey(i));
+                if (BRep_Tool::Pnt(vertex).Distance(retry->middles[k]) > arcRetryTolerance) {
+                    continue;
+                }
+                const TopTools_ListOfShape& around = vertexEdges(i);
+                if (around.Extent() == 2
+                    && sameCircle(TopoDS::Edge(around.First()), TopoDS::Edge(around.Last()))
+                    && sameFaces(around.First(), around.Last())) {
+                    removed.Add(vertex);
+                    joinedArcs.push_back(k);
+                }
+                else {
+                    FC_LOG("fillet: the retry's vertex at the middle of a refine-fused arc stays: "
+                           << around.Extent() << " edges there");
+                }
+                break;
+            }
+        }
+        if (removed.IsEmpty()) {
+            return *this;
+        }
+        TopTools_MapOfShape keep;
+        for (int i = 1; i <= vertexEdges.Extent(); ++i) {
+            if (!removed.Contains(vertexEdges.FindKey(i))) {
+                keep.Add(vertexEdges.FindKey(i));
+            }
+        }
+        try {
+            ShapeUpgrade_UnifySameDomain unify(getShape(), true, false, false);
+            unify.KeepShapes(keep);
+            unify.Build();
+            const TopoDS_Shape& joined = unify.Shape();
+            TopTools_IndexedMapOfShape left;
+            if (!joined.IsNull()) {
+                TopExp::MapShapes(joined, TopAbs_VERTEX, left);
+            }
+            if (joined.IsNull() || left.Extent() != vertexEdges.Extent() - removed.Extent()
+                || !BRepCheck_Analyzer(joined).IsValid()) {
+                FC_LOG("fillet: the retry's vertices at the refine-fused arcs' middles stay: "
+                       "joining their edges failed");
+                return *this;
+            }
+            const TopoShape pieces = *this;
+            const MapperHistory history(unify.History());
+            makeShapeWithElementMap(joined, history, {pieces}, op);
+        }
+        catch (Standard_Failure& e) {
+            FC_LOG("fillet: the retry's vertices at the refine-fused arcs' middles stay: "
+                   << (e.GetMessageString() ? e.GetMessageString() : "an OCCT failure"));
+            return *this;
+        }
+        // A rejoined arc takes its base edge's names, so a reference to an unselected fused arc
+        // holds whether the round builds or retries (the fifth skeptic's M4)
+        const int edgeCount = static_cast<int>(countSubShapes(TopAbs_EDGE));
+        for (std::size_t k : joinedArcs) {
+            const int baseIndex = shape.findShape(retry->arcs[k]);
+            if (baseIndex <= 0) {
+                continue;
+            }
+            const auto names
+                = shape.getElementMappedNames(Data::IndexedName::fromConst("Edge", baseIndex));
+            for (int i = 1; i <= edgeCount && !names.empty(); ++i) {
+                const TopoDS_Edge edge = TopoDS::Edge(getSubShape(TopAbs_EDGE, i));
+                if (!sameCircle(edge, retry->arcs[k]) || !liesOn(retry->middles[k], edge)) {
+                    continue;
+                }
+                const Data::IndexedName element = Data::IndexedName::fromConst("Edge", i);
+                ensureElementMap()->erase(element);
+                for (const auto& name : names) {
+                    setElementName(element, name.first, Tag);
+                }
+                break;
+            }
+        }
+        return *this;
+    }
+    const FilletBodyDepth bodyDepth;
     // The maker raises its input's tolerances in place: it runs on a copy (ops#345)
     std::vector<TopoShape> inputEdges = edges;
     TopoShape input = FilletFallback::makerInput(shape, inputEdges);
@@ -11477,6 +11903,7 @@ TopoShape& TopoShape::makeElementFillet(
             return *this;
         }
         if (outcome->failed) {
+            noteFilletRetryable();
             // ops#1038: where the mitre run-ons refused a corner, their reason is the user's too
             // (it went only to the log, and the message named the construction's ellipse edge)
             raiseDressUpError(
@@ -11524,6 +11951,7 @@ TopoShape& TopoShape::makeElementFillet(
             FC_LOG("fillet: OCCT's result is invalid, the exact construction refused: "
                    << outcome->reason);
             FilletFallback::noteInvalidResult(outcome->reason);
+            noteFilletRetryable();
         }
     }
     // FreeCAD-CH (ops#941): where a line's and an arc's concave rounds meet in a mitre, OCCT's
@@ -14942,6 +15370,49 @@ void restoreWholeFaceNamesSafely(
 
 }  // namespace
 
+namespace
+{
+/// Adds refine's fuse marker to each circle edge the uniter fused from pieces and \a result
+/// still has: one more alias, its first name with an RFF section appended. Nothing else is
+/// renamed; a body with no such edge keeps its names byte for byte (ops#1303 B round 2, c909's
+/// condition 1). A shape with no element map gets none
+void markRefineFusedCircles(TopoShape& result, const TopTools_ListOfShape& fused, long tag)
+{
+    if (fused.IsEmpty() || result.getElementMapSize(false) == 0) {
+        return;
+    }
+    for (TopTools_ListIteratorOfListOfShape it(fused); it.More(); it.Next()) {
+        const int index = result.findShape(it.Value());
+        if (index <= 0) {
+            continue;
+        }
+        const Data::IndexedName element = Data::IndexedName::fromConst("Edge", index);
+        const auto names = result.getElementMappedNames(element);
+        if (names.empty()
+            || std::any_of(names.begin(), names.end(), [](const auto& name) {
+                   return isRefineFuseMarker(name.first);
+               })) {
+            continue;
+        }
+        Data::MappedName marker(names.front().first);
+        marker.append(Data::NAME_SECTION_DELIMINATOR);
+        marker.append(Data::MappedName::makeEncodedSection(
+                          {},
+                          std::vector<Data::MappedName> {},
+                          static_cast<int>(tag),
+                          Part::OpCodes::RefineFuse,
+                          0,
+                          'E',
+                          0,
+                          {},
+                          std::vector<Data::MappedName> {}
+                      )
+                          .c_str());
+        result.setElementName(element, marker, tag);
+    }
+}
+}  // namespace
+
 class MyRefineMaker: public BRepBuilderAPI_RefineModel
 {
 public:
@@ -14995,6 +15466,7 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
         mapper.init(input, mkRefine.Shape());
         makeShapeWithElementMap(mkRefine.Shape(), mapper, {input}, op);
         restoreWholeFaceNamesSafely(*this, input, mapper);
+        markRefineFusedCircles(*this, mkRefine.fusedCircleEdges(), Tag != 0 ? Tag : input.Tag);
         // For some reason, refine operation may reverse the solid
         fixSolidOrientation();
         if (isClosed() == closed) {

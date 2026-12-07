@@ -229,7 +229,10 @@ namespace
 // crosses the ellipse's parameter origin is one edge, not two: the two pieces and the vertex between
 // them are gone, the joined edge is named from both pieces' sources, and a later feature's face on
 // it is one face.
-constexpr int ForkNamingRevision = 28;
+// 29: ops#1303 B round 2, refine marks each circle edge it fuses from pieces with one more alias,
+// its first name with an RFF section appended (the reference classifier warns on it, ops#1334);
+// no other name changes.
+constexpr int ForkNamingRevision = 29;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).

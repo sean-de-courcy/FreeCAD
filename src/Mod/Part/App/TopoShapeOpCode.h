@@ -71,6 +71,9 @@ public:
     static constexpr const char* Extrude = "XTR";
     static constexpr const char* GeneralFuse = "GFS";
     static constexpr const char* Refine = "RFI";
+    /// The section refine appends to one more alias of a circle edge it fused from pieces
+    /// (ops#1303 B round 2); App's NameAncestry::refineFuseOpCode reads it
+    static constexpr const char* RefineFuse = "RFF";
     static constexpr const char* Boolean = "BOL";
     static constexpr const char* Slice = "SLC";
     static constexpr const char* Maker = "MAK";

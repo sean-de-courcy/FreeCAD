@@ -228,6 +228,12 @@ public:
     {
         return deletedShapes;
     }
+    /// The circle edges this pass fused from two or more pieces (ops#1303 B round 2: refine marks
+    /// their names, and the fillet's retry splits only those)
+    const ShapeVectorType& getFusedCircleEdges() const
+    {
+        return fusedCircleEdges;
+    }
 
 private:
     bool processOnce();
@@ -245,6 +251,7 @@ private:
     std::vector<FaceTypedBase*> typeObjects;
     std::vector<ShapePairType> modifiedShapes;
     ShapeVectorType deletedShapes;
+    ShapeVectorType fusedCircleEdges;
     bool modifiedSignal;
     // ops#1106, ops#1334: the groups merged and sewn in this pass with their faces as built, and
     // the faces of the groups a later pass leaves as they are
@@ -320,6 +327,12 @@ public:
     {
         return myRefusedCylinders;
     }
+    /// The circle edges the face uniter fused from two or more pieces (ops#1303 B round 2), in the
+    /// result as built here
+    const TopTools_ListOfShape& fusedCircleEdges() const
+    {
+        return myFusedCircles;
+    }
 
 private:
     void LogModifications(const ModelRefine::FaceUniter& uniter);
@@ -330,5 +343,6 @@ protected:
     TopTools_DataMapOfShapeListOfShape myModified;
     TopTools_ListOfShape myEmptyList;
     TopTools_ListOfShape myDeleted;
+    TopTools_ListOfShape myFusedCircles;
 };
 }  // namespace Part

@@ -108,6 +108,7 @@
 #include "TopoShapeCompoundPy.h"
 #include "TopoShapePy.h"
 #include "FCBRepAlgoAPI_Cut.h"
+#include "FilletFallback.h"
 #include "TopoShapeEdgePy.h"
 #include "TopoShapeFacePy.h"
 #include "TopoShapeShellPy.h"
@@ -888,6 +889,20 @@ public:
             "__cylinderWrapCounts__() -> (pairs, failed)\n"
             "FreeCAD-CH ops#1082, tests only: cylinder pairs at a small angle that every Boolean\n"
             "since the start intersected again, and of those, the pairs left with OCCT's curves"
+        );
+        add_varargs_method(
+            "__elementMappedNames__",
+            &Module::elementMappedNamesPy,
+            "__elementMappedNames__(shape, element) -> list of str\n"
+            "FreeCAD-CH ops#1303, tests only: every mapped name of one element ('Edge3'), in the\n"
+            "element map's own order (ElementMap and ElementReverseMap list names sorted)"
+        );
+        add_varargs_method(
+            "__fusedArcRetries__",
+            &Module::fusedArcRetriesPy,
+            "__fusedArcRetries__() -> int\n"
+            "FreeCAD-CH ops#1303 B round 2, tests only: how many times the fillet retried with\n"
+            "refine-fused arcs split at their middles, in this process"
         );
         initialize("This is a module working with shapes.");  // register with Python
 
@@ -3190,6 +3205,31 @@ private:
         }
         else {
             list.append(Py::String());
+        }
+        return list;
+    }
+
+    Py::Object fusedArcRetriesPy(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        return Py::Long(static_cast<unsigned long>(Part::FilletFallback::fusedArcRetries()));
+    }
+
+    Py::Object elementMappedNamesPy(const Py::Tuple& args)
+    {
+        PyObject* pyShape;
+        const char* element;
+        if (!PyArg_ParseTuple(args.ptr(), "O!s", &(TopoShapePy::Type), &pyShape, &element)) {
+            throw Py::Exception();
+        }
+        const TopoShape& shape = *static_cast<TopoShapePy*>(pyShape)->getTopoShapePtr();
+        Py::List list;
+        std::string text;
+        for (const auto& name : shape.getElementMappedNames(Data::IndexedName(element))) {
+            text.clear();
+            list.append(Py::String(name.first.appendToBuffer(text)));
         }
         return list;
     }

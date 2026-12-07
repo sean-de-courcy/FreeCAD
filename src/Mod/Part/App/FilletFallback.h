@@ -921,6 +921,10 @@ private:
 /// The reason noted on this thread since the last call (empty if none), which it clears
 PartExport std::string takeInvalidResult();
 
+/// How many times, in this process, the outermost fillet retried with refine-fused arcs split at
+/// their middles (ops#1303 B round 2; tests only)
+PartExport unsigned long fusedArcRetries();
+
 /** Collects what the exact construction builds on this thread while it exists, for the feature's
  * Report-view line (decision 54). Recorders nest; the innermost collects.
  */
