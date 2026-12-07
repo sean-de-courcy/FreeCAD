@@ -154,6 +154,12 @@ public:
      */
     static bool describe(const DocumentObject* obj, Outcome& outcome);
 
+    /** The warning of \a obj's references that hold a naming migration's `merged` record and
+     * resolve, as describe() words them, in a document without the reference solver (ops#1378):
+     * nothing else of describe() runs there. True if there is one.
+     */
+    static bool describeMerged(const DocumentObject* obj, std::string& warning);
+
     /** Marks \a prop as one whose owner keeps a frozen copy of every reference's geometry and
      * computes on it when the reference is missing: a sketch's external geometry, as Onshape's
      * Use (facts GB33 (b), GB22: the sketch goes WARNING, the used entity stays where it was, and

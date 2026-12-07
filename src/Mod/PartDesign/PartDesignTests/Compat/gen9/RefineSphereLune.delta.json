@@ -1,0 +1,93 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048); from s966b's Windows gate on 8bb7ae9f83's code (9a490138ec + PR 695); both halves as Windows sees them",
+ "changes": {
+  "RefineSphereLune": {
+   "Fuse.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(1.0000,2.0000,-1.0000) m=0.0000 : _;_;{Lower};MLN;7;E;0;_;_",
+     "Edge c=(1.0000,2.0000,7.0000) m=0.0000 : _;_;{Upper};MLN;8;E;0;_;_",
+     "Edge c=(3.5465,4.5465,3.0000) m=6.2832 : _;_;{Lower};MLN;5;E;0;_;_",
+     "Edge c=(3.5465,4.5465,3.0000) m=6.2832 : _;_;{Upper};MLN;6;E;0;_;_",
+     "Face c=(3.0000,4.0000,1.0000) m=25.1327 : _;_;{Lower};MLN;12;F;0;_;_",
+     "Face c=(3.0000,4.0000,5.0000) m=25.1327 : _;_;{Upper};MLN;12;F;0;_;_"
+    ],
+    "new": [
+     "Face c=(3.0000,4.0000,3.0000) m=50.2655 : _;_;{Lower};MLN;12;F;0;_;_",
+     "Face c=(3.0000,4.0000,3.0000) m=50.2655 : _;_;{Upper};MLN;12;F;0;_;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fuse.shape.area": {
+    "new": 100.53096491396178,
+    "old": 100.53096491487348,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fuse.shape.centre[0]": {
+    "new": 2.50000000177316,
+    "old": 2.4999999999999996,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-07
+   },
+   "Fuse.shape.centre[1]": {
+    "new": 3.499999999052794,
+    "old": 3.4999999999999996,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-07
+   },
+   "Fuse.shape.centre[2]": {
+    "new": 3.0000000014949357,
+    "old": 3.0,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-07
+   },
+   "Fuse.shape.counts[1]": {
+    "exact": true,
+    "new": 3,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fuse.shape.counts[2]": {
+    "exact": true,
+    "new": 5,
+    "old": 8,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fuse.shape.volume": {
+    "new": 67.02064164188171,
+    "old": 67.02064327658228,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-07
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1344",
+ "label": "compat-change",
+ "why": "PR 682 (mechanism 5): a refined sphere lune in two pieces becomes one sphere face (3 faces, as Onshape)"
+}

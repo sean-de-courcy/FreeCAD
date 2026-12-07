@@ -142,6 +142,7 @@ from PartDesignTests.TestAttachAcrossContainers import TestAttachAcrossContainer
 # dressup features
 from PartDesignTests.TestFillet import TestFillet
 from PartDesignTests.TestFillet import TestSmoothEdgePicks  # FreeCAD-CH, ops#1005
+from PartDesignTests.TestFillet import TestFilletArcCorners  # FreeCAD-CH, ops#1343
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
@@ -177,6 +178,7 @@ from PartDesignTests.TestNamingLoad import *  # FreeCAD-CH, ops#6
 from PartDesignTests.TestNamingScenarios import *  # one class per scenario (FreeCAD-CH, ops#5)
 from PartDesignTests.TestNamingRList import TestNamingRList  # FreeCAD-CH, ops#5
 from PartDesignTests.TestNamingSolver import TestNamingSolver  # FreeCAD-CH, ops#7
+from PartDesignTests.TestMergedRederive import TestMergedRederive  # FreeCAD-CH, ops#1378
 from PartDesignTests.TestNameGrowth import TestNameGrowth  # FreeCAD-CH, ops#640
 from PartDesignTests.TestRefineWholeNames import TestRefineWholeNames  # FreeCAD-CH, ops#806
 from PartDesignTests.TestNamingRewrite import TestNamingRewrite  # FreeCAD-CH, ops#504
@@ -234,6 +236,7 @@ from PartDesignTests.TestOnshapeEndTypes import TestOnshapeEndTypes  # FreeCAD-C
 from PartDesignTests.TestUpToNextRule import TestUpToNextRule  # FreeCAD-CH, ops#1167
 from PartDesignTests.TestMergedSupportSplit import TestMergedSupportSplit  # FreeCAD-CH, ops#1334
 from PartDesignTests.TestUpToStrayFaces import TestUpToStrayFaces  # FreeCAD-CH, ops#1266
+from PartDesignTests.TestPocketRefinedTool import TestPocketRefinedTool  # FreeCAD-CH, ops#1275
 from PartDesignTests.TestProfileRegions import TestProfileRegions  # FreeCAD-CH, feat/profile-regions
 from PartDesignTests.TestProfileJoin import TestProfileJoin, TestProfileJoinRevolved  # FreeCAD-CH, ops#1149, ops#1152
 from PartDesignTests.TestDerived import TestDerived  # FreeCAD-CH, ops#640 round 6
@@ -275,6 +278,7 @@ from PartDesignTests.TestStudioMerge import TestStudioMerge
 from PartDesignTests.TestStudioDressUp import TestStudioDressUp
 from PartDesignTests.TestDressUpRelinkHome import TestDressUpRelinkHome  # FreeCAD-CH, ops#818
 from PartDesignTests.TestDressUpRelinkPlace import TestDressUpRelinkPlace  # FreeCAD-CH, ops#824
+from PartDesignTests.TestRemnantSplit import TestRemnantSplit  # FreeCAD-CH, ops#1334
 from PartDesignTests.TestConfigurations import TestConfigurations  # ops#671
 
 # The CI reopen gate (FreeCAD-CH, ops#323)

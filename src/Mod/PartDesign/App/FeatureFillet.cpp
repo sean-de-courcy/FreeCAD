@@ -29,7 +29,9 @@
 #include <optional>
 #include <set>
 #include <string_view>
+#include <utility>
 
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRep_Tool.hxx>
 #include <Geom_Circle.hxx>
@@ -113,6 +115,13 @@ PartDesignExport Part::TopoShape applyArcRunOns(
     Part::TopoShape shape,
     const Part::TopoShape& base,
     const std::vector<std::array<TopoDS_Shape, 3>>& runOns,
+    const Part::TopoShape& blank
+);
+PartDesignExport std::pair<Part::TopoShape, int> patchArcCorners(
+    const Part::TopoShape& occt,
+    const Part::TopoShape& base,
+    const std::vector<Part::TopoShape>& edges,
+    double radius,
     const Part::TopoShape& blank
 );
 }  // namespace PartDesign
@@ -653,6 +662,34 @@ App::DocumentObjectExecReturn* Fillet::build()
                 return new App::DocumentObjectExecReturn("The fillet" + bridged);
             }
             shape = exact;
+        }
+        // ops#1343: a boss arc's and a hole arc's rounds meet at their sharp corner as Onshape's,
+        // without OCCT's corner face. Only on OCCT's own result once every check above passed it
+        // (no exact construction, no rebuild, no run-on), and only where this compute's refine
+        // runs: it merges the patch's splits, and the patch stands only if the refined result is
+        // valid, one solid, and one face per corner fewer than OCCT's refined
+        if (!edges.empty() && runOut.empty() && arcRunOns.empty() && !recorder.built() && !rebuilt
+            && bridged.empty() && (refiner ? refiner : this)->Refine.getValue()
+            && (!joined || joined->empty())) {
+            ResultCheck::stopIfPastTheLimit("The fillet's corners of two arcs");
+            const auto [patched, corners]
+                = patchArcCorners(shape, baseShape, edges, radius, makeTopoShape());
+            if (corners > 0) {
+                const Fillet* refining = refiner ? refiner : this;
+                const Part::TopoShape occtRefined = refining->refineShapeIfActive(shape);
+                const Part::TopoShape patchedRefined = refining->refineShapeIfActive(patched);
+                const TopoDS_Shape& refinedShape = patchedRefined.getShape();
+                int solids = 0;
+                for (TopExp_Explorer xp(refinedShape, TopAbs_SOLID); xp.More(); xp.Next()) {
+                    ++solids;
+                }
+                if (!refinedShape.IsNull() && solids == 1
+                    && BRepCheck_Analyzer(refinedShape).IsValid()
+                    && patchedRefined.countSubShapes(TopAbs_FACE)
+                        == occtRefined.countSubShapes(TopAbs_FACE) - corners) {
+                    shape = patched;
+                }
+            }
         }
         // ops#655: each chained edge's fillet runs straight on until it leaves the body (GB13)
         for (const auto& edge : runOut) {

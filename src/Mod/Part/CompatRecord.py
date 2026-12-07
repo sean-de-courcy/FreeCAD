@@ -1831,7 +1831,10 @@ def _namesDelta(c, name, lines, expected=None, actual=None, eobjs=None):
 MERGE_AREA_REL = 1e-6  # the merged area and centre against the pieces', relative
 MERGE_PRINT = 5e-5  # half a unit of a names line's fourth decimal
 MERGE_MIN_FACE = 1e-3  # a piece's smallest area
-MERGE_SAME_SOLID_REL = 1e-9  # the object's area and volume across a merge, relative
+MERGE_SAME_SOLID_REL = 1e-7  # the object's area and volume across a merge, relative: a merged face's
+# own integration drift (RefineEllipticWall's area 2.5e-8, RefineSphereLune's volume 2.4e-8; c909 12-07,
+# ops#1217); a real change of the region past it is refused (ops#1367). The print check (MERGE_PRINT)
+# bounds each face on its own
 MERGE_MAX_CANDIDATES = 12  # vanished faces a merge's subset search takes
 _NAMES_LINE = re.compile(
     r"^(Face|Edge|Vertex) c=\((-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+)\) m=(-?\d+\.\d+) : (.+)$", re.S
@@ -2091,7 +2094,8 @@ def objectMergeProblem(name, merges, carried, expected, actual, deltas):
     """Why an object's merge and carried groups can't hold against its records, or None
     (notes/merge-names-entry-1367.md, conditions 8-11): its shape counts change by exactly what
     the merges remove and make, no two of its elements share a printed key, no delta entry
-    covers its area, volume or placement."""
+    covers its placement, and an area or volume entry stays within MERGE_SAME_SOLID_REL with no
+    tolerance above the delta tolerance."""
     if expected is None or actual is None:
         return "the object's records are needed"
     ecounts = (expected.get("shape") or {}).get("counts")
@@ -2122,9 +2126,9 @@ def objectMergeProblem(name, merges, carried, expected, actual, deltas):
             # the entry's own tolerance can't widen it either (it applies to the build's value)
             rel, floor = entry.get("rel", DELTA_TOLERANCE[0]), entry.get("abs", DELTA_TOLERANCE[1])
             if not isinstance(rel, (int, float)) or not isinstance(floor, (int, float)) or (
-                rel > MERGE_SAME_SOLID_REL or floor > DELTA_TOLERANCE[1]
+                rel > DELTA_TOLERANCE[0] or floor > DELTA_TOLERANCE[1]
             ):
-                return f"a delta entry on {where} whose tolerance is wider than {MERGE_SAME_SOLID_REL} beside a merge or carried rename"
+                return f"a delta entry on {where} whose tolerance is wider than {DELTA_TOLERANCE[0]} beside a merge or carried rename"
     return None
 
 

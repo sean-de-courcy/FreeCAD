@@ -146,9 +146,16 @@ from parttests.RefineSplitWallsTest import RefineMergedHoledWallReferenceTest  #
 from parttests.RefineSplitWallsTest import RefineMergedWallHoledInEachHalfReferenceTest  # ops#1044
 from parttests.RefineNotchedBandTest import RefineNotchedBandTest  # ops#1223
 from parttests.RefineCircularExtrusionTest import RefineCircularExtrusionTest  # ops#1223, class M
+from parttests.RefineObliqueExtrusionTest import RefineObliqueExtrusionTest  # ops#1303, site U
+from parttests.RefineStraightExtrusionTest import RefineStraightExtrusionTest  # ops#1303, site L
 from parttests.RefineSphereCornerTest import RefineSphereCornerTest  # ops#1223, class R
+from parttests.RefineRerunTest import RefineRerunTest  # ops#1334, Main Layer (1)
 from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
+from parttests.RefineSeamPairTest import RefineSeamPairTest  # ops#1223, BACKUP seam pairs
+from parttests.RefineRevolutionTest import RefineRevolutionTest  # ops#1334, Main Layer
+from parttests.RefineSplitPiecesTest import RefineSplitPiecesTest  # ops#1303, site U-a
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
+from parttests.RefineBSplineGuardTest import RefineBSplineGuardTest  # ops#1303 U-a2
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest
 from parttests.BooleanLostToolTest import BooleanLostToolTest

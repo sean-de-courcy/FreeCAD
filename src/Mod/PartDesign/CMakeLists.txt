@@ -91,6 +91,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestNamingScenarios.py
     PartDesignTests/TestCorpusGate.py
     PartDesignTests/TestNamingSolver.py
+    PartDesignTests/TestMergedRederive.py
     PartDesignTests/TestNameGrowth.py
     PartDesignTests/TestRefineWholeNames.py
     PartDesignTests/TestNamingRewrite.py
@@ -129,6 +130,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestUpToNextRule.py
     PartDesignTests/TestMergedSupportSplit.py
     PartDesignTests/TestUpToStrayFaces.py
+    PartDesignTests/TestPocketRefinedTool.py
     PartDesignTests/TestProfileRegions.py
     PartDesignTests/TestProfileJoin.py
     PartDesignTests/TestDerived.py
@@ -154,6 +156,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestStudioDressUp.py
     PartDesignTests/TestDressUpRelinkHome.py
     PartDesignTests/TestDressUpRelinkPlace.py
+    PartDesignTests/TestRemnantSplit.py
     PartDesignTests/TestConfigurations.py
 )
 
@@ -1868,10 +1871,13 @@ set(PartDesign_CompatGen8
     PartDesignTests/Compat/gen8/PipeKinkCorner.delta.json
     PartDesignTests/Compat/gen8/PipeKinkCorner.oracle.json
     PartDesignTests/Compat/gen8/PocketRefinedTee.FCStd
+    PartDesignTests/Compat/gen8/PocketRefinedTee.delta.json
     PartDesignTests/Compat/gen8/PocketRefinedTee.oracle.json
     PartDesignTests/Compat/gen8/RefineEllipticWall.FCStd
+    PartDesignTests/Compat/gen8/RefineEllipticWall.delta.json
     PartDesignTests/Compat/gen8/RefineEllipticWall.oracle.json
     PartDesignTests/Compat/gen8/RefineStraightSplineWall.FCStd
+    PartDesignTests/Compat/gen8/RefineStraightSplineWall.delta.json
     PartDesignTests/Compat/gen8/RefineStraightSplineWall.oracle.json
     PartDesignTests/Compat/gen8/SliverCrossingCap.FCStd
     PartDesignTests/Compat/gen8/SliverCrossingCap.oracle.json
@@ -1892,10 +1898,13 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.delta.json
     PartDesignTests/Compat/gen8-macos/PipeKinkCorner.oracle.json
     PartDesignTests/Compat/gen8-macos/PocketRefinedTee.FCStd
+    PartDesignTests/Compat/gen8-macos/PocketRefinedTee.delta.json
     PartDesignTests/Compat/gen8-macos/PocketRefinedTee.oracle.json
     PartDesignTests/Compat/gen8-macos/RefineEllipticWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineEllipticWall.delta.json
     PartDesignTests/Compat/gen8-macos/RefineEllipticWall.oracle.json
     PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.FCStd
+    PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.delta.json
     PartDesignTests/Compat/gen8-macos/RefineStraightSplineWall.oracle.json
     PartDesignTests/Compat/gen8-macos/SliverCrossingCap.FCStd
     PartDesignTests/Compat/gen8-macos/SliverCrossingCap.oracle.json
@@ -1910,9 +1919,12 @@ set(PartDesign_CompatGen9
     PartDesignTests/Compat/gen9/FilletHipWedge.oracle.json
     PartDesignTests/Compat/gen9/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9/PipeBendJoin.delta.json
     PartDesignTests/Compat/gen9/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9/RefineSphereLune.delta.json
     PartDesignTests/Compat/gen9/RefineSphereLune.oracle.json
     PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.delta.json
     PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.oracle.json
 )
 
@@ -1925,9 +1937,12 @@ set(PartDesign_CompatGen9Macos
     PartDesignTests/Compat/gen9-macos/FilletHipWedge.oracle.json
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.delta.json
     PartDesignTests/Compat/gen9-macos/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSphereLune.delta.json
     PartDesignTests/Compat/gen9-macos/RefineSphereLune.oracle.json
     PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.delta.json
     PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.oracle.json
 )
 

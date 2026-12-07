@@ -1,0 +1,85 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048); from s966b's Windows gate on 8bb7ae9f83's code (9a490138ec + PR 695); both halves as Windows sees them",
+ "changes": {
+  "RefineStraightSplineWall": {
+   "Body.names": {
+    "merges": [
+     {
+      "new": [
+       "Face c=(5.0000,0.0000,1.0000) m=20.0000 : _;g1^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_",
+       "Face c=(5.0000,0.0000,1.0000) m=20.0000 : _;g2^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_"
+      ],
+      "old": [
+       "Edge c=(5.0000,0.0000,1.0000) m=2.0000 : _;g1v2^,g2v1^;_^;{Sketch}^;SKT^;0^;V^;0^;SRC^;_;{Pad};XTR;0;E;0;GEN;_",
+       "Face c=(2.5000,0.0000,1.0000) m=10.0000 : _;g1^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_",
+       "Face c=(7.5000,0.0000,1.0000) m=10.0000 : _;g2^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_"
+      ]
+     }
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[1]": {
+    "exact": true,
+    "new": 6,
+    "old": 7,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[2]": {
+    "exact": true,
+    "new": 14,
+    "old": 15,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pad.names": {
+    "merges": [
+     {
+      "new": [
+       "Face c=(5.0000,0.0000,1.0000) m=20.0000 : _;g1^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_",
+       "Face c=(5.0000,0.0000,1.0000) m=20.0000 : _;g2^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_"
+      ],
+      "old": [
+       "Edge c=(5.0000,0.0000,1.0000) m=2.0000 : _;g1v2^,g2v1^;_^;{Sketch}^;SKT^;0^;V^;0^;SRC^;_;{Pad};XTR;0;E;0;GEN;_",
+       "Face c=(2.5000,0.0000,1.0000) m=10.0000 : _;g1^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_",
+       "Face c=(7.5000,0.0000,1.0000) m=10.0000 : _;g2^;_^;{Sketch}^;SKT^;0^;E^;0^;SRC^;_;{Pad};XTR;0;F;0;GEN;_"
+      ]
+     }
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pad.shape.counts[1]": {
+    "exact": true,
+    "new": 6,
+    "old": 7,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pad.shape.counts[2]": {
+    "exact": true,
+    "new": 14,
+    "old": 15,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "why": "PR 673 (site L): a refined wall of two straight cubic B-spline extrusions becomes one plane (6 faces, as Onshape)"
+}

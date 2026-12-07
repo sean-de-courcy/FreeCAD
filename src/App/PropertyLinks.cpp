@@ -26,7 +26,9 @@
 #include <iomanip>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
+#include <utility>
 
 #include <QDir>
 #include <QFileInfo>
@@ -491,6 +493,26 @@ static void setRetargetsOf(std::vector<ElementRecords>& records,
 // resolved in (a feature's element cache holds its shape before its last change in this session,
 // not the one the reference was saved against): the name decides alone (ops#103's rule 1).
 static bool _InConsumerPass = false;
+
+// Where _updateElementReference() puts a naming migration's `merged` record (ops#1378, solver
+// off): set by a caller that keeps the reference's record (MergedRecordScope), else null, and
+// the reference breaks or keeps as before.
+static thread_local GuessRecord* _MergedRecordOut = nullptr;
+struct MergedRecordScope
+{
+    explicit MergedRecordScope(GuessRecord* out)
+        : prior(_MergedRecordOut)
+    {
+        _MergedRecordOut = out;
+    }
+    ~MergedRecordScope()
+    {
+        _MergedRecordOut = prior;
+    }
+    MergedRecordScope(const MergedRecordScope&) = delete;
+    MergedRecordScope& operator=(const MergedRecordScope&) = delete;
+    GuessRecord* prior;
+};
 struct ConsumerPassScope
 {
     ConsumerPassScope()
@@ -668,6 +690,73 @@ static bool nameMatchIsRemnant(const GeoFeature* geo,
          << after << " of the old " << before << "; the old element is gone)";
     why = text.str();
     return true;
+}
+
+// B1's merged class in a naming migration, solver off (ops#1378): whether \a nameHit, the element
+// the reference's saved name \a held (a bare mapped name) gives now, is the element the old one
+// (\a oldElement, in the snapshot of the shape before the change) was merged into: the snapshot
+// says the old element lies on it (Part's point test), and it carries another name than the
+// held one or its twin (a merge keeps every piece's name, the design's S). False where it can't
+// be told: no snapshot, no names.
+static bool mergedNameHit(const GeoFeature* geo,
+                          const char* oldElement,
+                          const std::string& nameHit,
+                          const std::string& held)
+{
+    if (held.empty() || nameHit.empty() || !oldElement || !oldElement[0]) {
+        return false;
+    }
+    const auto contains = elementCacheContains(geo, oldElement, nameHit);
+    if (!contains || !*contains) {
+        return false;
+    }
+    const auto* prop = geo->getPropertyOfGeometry();
+    const auto* data = prop ? prop->getComplexData() : nullptr;
+    if (!data) {
+        return false;
+    }
+    for (const auto& mapped : data->getElementMappedNames(Data::IndexedName(nameHit.c_str()))) {
+        const std::string name = mapped.first.toString();
+        if (!name.empty() && name != held && !Data::isTwinName(name, held)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// B2's split exemption (ops#1334, solver off): whether the pieces a name matches (\a pieces, index
+// names) together hold the old element's size within the guess ratio, as a split's pieces do and a
+// remnant's slivers don't. A piece counts only when it is of the old element's type (the name
+// guess matches any type) and lies within the old element's box (a face that absorbed the old
+// element reaches beyond it, so an absorbed face's sliver stays a remnant); each index counts once
+// (the element map can hold several names of one index), and two or more must count. False where
+// a counted piece's size is unknown.
+static bool namePiecesAddUp(const GeoFeature* geo,
+                            const char* oldElement,
+                            const std::vector<std::string>& pieces)
+{
+    const Data::IndexedName old(oldElement);
+    std::set<std::string> counted;
+    for (const auto& piece : pieces) {
+        const Data::IndexedName index(piece.c_str());
+        if (old && index && std::strcmp(index.getType(), old.getType()) == 0
+            && elementCacheWithin(geo, oldElement, piece)) {
+            counted.insert(piece);
+        }
+    }
+    if (counted.size() < 2) {
+        return false;
+    }
+    double before = 0.0;
+    double sum = 0.0;
+    for (const auto& piece : counted) {
+        double after = 0.0;
+        if (!elementCacheSizes(geo, oldElement, piece, before, after) || before <= 0.0) {
+            return false;
+        }
+        sum += after;
+    }
+    return sum >= before * (1.0 - Data::GeometryTolerances().guessSize);
 }
 
 PropertyLinkBase::PropertyLinkBase() = default;
@@ -1710,6 +1799,9 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                                                bool notify,
                                                std::vector<Data::MappedElement> *matchedNames)
 {
+    // A caller that keeps the reference's record (ops#1378), set around this call; a nested
+    // update sees none
+    GuessRecord* merged = std::exchange(_MergedRecordOut, nullptr);
     if (!obj || !obj->getNameInDocument()) {
         return false;
     }
@@ -1781,12 +1873,18 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
     const std::string nameHit =
         migrating && !missing ? Data::findElementName(elementName.oldName.c_str()) : "";
     bool dropName = false;
+    bool mergedInto = false;  // a migration's merged class (ops#1378)
+    // The saved reference, for the merged record: its bare mapped name and its stored index
+    const std::string savedMapped = migrating ? bareMappedName(shadow.newName) : std::string();
+    const char* savedElement = migrating ? Data::findElementName(shadow.oldName.c_str()) : nullptr;
+    const std::string savedIndex = savedElement ? savedElement : "";
     // In a reference solver document (ops#7) this is the exact lookup only: no name match, no
     // geometric search. The solver takes the references that miss.
     if (feature == geo && (missing || reverse) && !inSolverDocument()) {
         bool resolvedMissing = false;
         std::string nameMatch;  // the name match's pick, to tell a geometric override (ops#20)
         bool nameMatchExpands = false;  // the other matches are added too (a split, ops#88)
+        std::vector<std::string> nameMatchPieces;  // every match's index name, when several
 
         if (elementName.newName.size() && !reverse) {
             size_t prefixOffset = strlen(subname) - strlen(element);
@@ -1826,6 +1924,9 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                         foundMappedElements.size() > 1 && canUseMultipleMatchedNames();
 
                     if (foundMappedElements.size() > 1) {
+                        for (const auto& piece : foundMappedElements) {
+                            nameMatchPieces.push_back(piece.index.toString());
+                        }
                         FC_WARN(propertyName(this)
                                 << " guessed element reference " << ret->getFullName() << " "
                                 << (shadow.newName.size() ? shadow.newName : shadow.oldName)
@@ -1911,19 +2012,34 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                 }
             }
             else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
-                     && oldElement[0]
-                     && nameMatchIsRemnant(geo, oldElement, nameMatch, why)) {
+                     && oldElement[0] && nameMatchIsRemnant(geo, oldElement, nameMatch, why)
+                     && !namePiecesAddUp(geo, oldElement, nameMatchPieces)) {
                 // B2 (ops#1334, solver off): the name match alone, with no element at the old
                 // geometry, is smaller than the old element by more than the solver's guess ratio:
                 // a remnant (648's PE131 took a 7.5 um sliver of a merged edge), not the element.
                 // It breaks, loudly, as tier 1's partner does with the solver on.
                 // Not when the multi-match flags add the other matches too: the pieces of a split
                 // together are the element (ops#88; TestNamingSolver's multi-match expansion).
+                // Nor when the name matches several pieces that together hold the old element's
+                // size: the element split, and the match is one of its pieces (the warning above
+                // names the pick), not a remnant (ops#1334, TestRemnantSplit; with fork PR 687,
+                // TestMergedSupportSplit). Slivers that don't add up still break.
                 missing = true;
                 elementName.oldName = shadow.oldName;
                 std::size_t at = oldElement - shadow.oldName.c_str();
                 elementName.oldName.insert(at, Data::MISSING_PREFIX);
                 elementName.newName = shadow.newName;  // for the warning
+            }
+            else if (migrating && !missing && merged && oldElement && oldElement[0]
+                     && mergedNameHit(geo, oldElement, nameHit, bareMappedName(shadow.newName))) {
+                // B1's merged class, solver off (ops#1378): the old element's geometry is gone,
+                // and the element its saved name gives now contains it (the snapshot's sample
+                // points lie on it) and carries another name too. It binds there, with a lasting
+                // `merged` record and its Warning, instead of breaking (rule 1 below). That holds
+                // when the merged element kept the stored index too, which rule 1 would keep
+                // silently. Only a caller that keeps the record takes it (\a merged): any other
+                // (an expression's reference) breaks or keeps as before.
+                mergedInto = true;
             }
             else if (migrating && !missing && oldElement && oldElement[0]
                      && nameHit != oldElement) {
@@ -2015,12 +2131,23 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
         }
     }
 
+    if (mergedInto) {
+        FC_WARN(propertyName(this) << " element reference " << ret->getFullName() << " "
+                                   << savedIndex << " -> " << nameHit
+                                   << " (re-derived from geometry: this build merged the old "
+                                      "element into it; bound with a warning)");
+        *merged = GuessRecord();
+        merged->kind = "merged";
+        merged->origName = savedMapped;
+        merged->origIndex = savedIndex;
+    }
+
     if (migrating) {
         auto outcome = MigrationOutcome::Kept;
         if (missing) {
             outcome = MigrationOutcome::Broken;
         }
-        else if (nameHit != Data::findElementName(shadow.oldName.c_str())) {
+        else if (mergedInto || nameHit != Data::findElementName(shadow.oldName.c_str())) {
             outcome = MigrationOutcome::Moved;
         }
         countReferenceMigration(freecad_cast<DocumentObject*>(getContainer()), outcome);
@@ -3082,6 +3209,19 @@ void PropertyLinkSub::setPyObject(PyObject* value)
     }
 }
 
+// A solver-off reference's `merged` record after its update (ops#1378): set by a naming
+// migration's merged class (\a merged), dropped when a later update moves the reference again
+// (\a moved), since nothing else maintains it without the solver.
+static void keepMergedRecord(GuessRecord& guess, const GuessRecord& merged, bool moved)
+{
+    if (!merged.empty()) {
+        guess = merged;
+    }
+    else if (moved && guess.kind == "merged") {
+        guess = GuessRecord();
+    }
+}
+
 static bool updateLinkReference(App::PropertyLinkBase* prop,
                                 App::DocumentObject* feature,
                                 bool reverse,
@@ -3089,7 +3229,8 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
                                 App::DocumentObject* link,
                                 std::vector<std::string>& subs,
                                 std::vector<int>& mapped,
-                                std::vector<PropertyLinkBase::ShadowSub>& shadows)
+                                std::vector<PropertyLinkBase::ShadowSub>& shadows,
+                                std::vector<ElementRecords>* records = nullptr)
 {
     if (!feature) {
         shadows.clear();
@@ -3115,6 +3256,11 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
 
     std::vector<std::string> newSubs = { };
     std::vector<PropertyLinkBase::ShadowSub> newShadows = { };
+    // The records ride along with their subs through the rebuild below (ops#1378)
+    std::vector<ElementRecords> newRecords;
+    if (records) {
+        records->resize(subs.size());
+    }
 
     // With multiple matched names on, the loop below adds the other matches itself
     const std::vector<std::size_t> ordinals = prop->canUseMultipleMatchedNames()
@@ -3122,6 +3268,9 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
         : matchOrdinals(nullptr, subs, shadows);
     for (size_t i = 0; i < subs.size(); i++) {
         MatchOrdinalScope ordinal(ordinals[i]);
+        GuessRecord merged;
+        const std::string before = subs[i];
+        MergedRecordScope out(records ? &merged : nullptr);
         if (prop->_updateElementReference(feature,
                                           link,
                                           subs[i],
@@ -3130,6 +3279,9 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
                                           notify && !touched,
                                           &extraMatchedNames))
         {
+            if (records) {
+                keepMergedRecord((*records)[i].guess, merged, before != subs[i]);
+            }
             // let's do the name matching here
             if (extraMatchedNames.size() > 1 && prop->canUseMultipleMatchedNames()) {
                 extraMatchedNames.erase(extraMatchedNames.begin());
@@ -3143,6 +3295,7 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
                     if (prop->canHaveDuplicateLinks() || std::find(newSubs.begin(), newSubs.end(), index) == newSubs.end()) {
                         newShadows.emplace_back(ss.str(), index);
                         newSubs.push_back(index);
+                        newRecords.emplace_back();
                     }
                     
                     ss.str("");
@@ -3157,6 +3310,14 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
         if (prop->canHaveDuplicateLinks() || std::find(newSubs.begin(), newSubs.end(), subs[i]) == newSubs.end()) {
             newShadows.push_back(shadows[i]);
             newSubs.push_back(subs[i]);
+            newRecords.push_back(records ? (*records)[i] : ElementRecords());
+        }
+        else if (records) {
+            // A duplicate dropped: its record goes to the survivor if that has none
+            const auto at = std::find(newSubs.begin(), newSubs.end(), subs[i]) - newSubs.begin();
+            if (newRecords[at].guess.empty()) {
+                newRecords[at].guess = (*records)[i].guess;
+            }
         }
     }
     if (!touched) {
@@ -3164,6 +3325,9 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
     }
     subs = newSubs;
     shadows = newShadows;
+    if (records) {
+        records->swap(newRecords);
+    }
     for (int idx : mapped) {
         if (idx < (int)subs.size() && !shadows[idx].newName.empty()) {
             subs[idx] = shadows[idx].newName;
@@ -3633,7 +3797,8 @@ void PropertyLinkSub::updateElementReference(DocumentObject* feature, bool rever
                                        _pcLinkSub,
                                        _cSubList,
                                        _mapped,
-                                       _ShadowSubList);
+                                       _ShadowSubList,
+                                       &_Records);
     _updateElementFingerprints(feature, _pcLinkSub, nullptr, _cSubList, _ShadowSubList, _Fingerprints);
     if (!changed) {
         return;
@@ -4221,7 +4386,9 @@ void PropertyLinkSub::Save(Base::Writer& writer) const
         if (saveFingerprints && i < _ExpandedFrom.size() && !_ExpandedFrom[i].empty()) {
             writer.Stream() << "\" " ATTR_FROM "=\"" << encodeAttribute(_ExpandedFrom[i]);
         }
-        if (saveFingerprints) {
+        // A solver-off reference keeps only a naming migration's `merged` record (ops#1378)
+        if (saveFingerprints
+            || (static_cast<std::size_t>(i) < _Records.size() && _Records[i].guess.kind == "merged")) {
             writeGuessRecord(writer, _Records, i);
         }
         writeRetargetRecord(writer, _Records, i);
@@ -5308,20 +5475,26 @@ void PropertyLinkSubList::updateElementReference(DocumentObject* feature, bool r
     }
     int i = 0;
     bool touched = false;
+    _Records.resize(_lSubList.size());
     const std::vector<std::size_t> ordinals = canUseMultipleMatchedNames()
         ? std::vector<std::size_t>(_lSubList.size(), 0)
         : matchOrdinals(&_lValueList, _lSubList, _ShadowSubList);
     for (auto& sub : _lSubList) {
         auto obj = _lValueList[i];
         MatchOrdinalScope ordinal(ordinals[i]);
+        GuessRecord merged;
+        const std::string before = sub;
+        MergedRecordScope out(&merged);
         if (_updateElementReference(feature,
                                     obj,
                                     sub,
-                                    _ShadowSubList[i++],
+                                    _ShadowSubList[i],
                                     reverse,
                                     notify && !touched)) {
             touched = true;
+            keepMergedRecord(_Records[i].guess, merged, before != sub);
         }
+        ++i;
     }
     _updateElementFingerprints(feature, nullptr, &_lValueList, _lSubList, _ShadowSubList, _Fingerprints);
     if (!touched) {
@@ -5406,7 +5579,9 @@ void PropertyLinkSubList::Save(Base::Writer& writer) const
         if (saveFingerprints && i < (int)_Fingerprints.size() && !_Fingerprints[i].empty()) {
             writer.Stream() << "\" " ATTR_FINGERPRINT "=\"" << encodeAttribute(_Fingerprints[i]);
         }
-        if (saveFingerprints) {
+        // A solver-off reference keeps only a naming migration's `merged` record (ops#1378)
+        if (saveFingerprints
+            || (static_cast<std::size_t>(i) < _Records.size() && _Records[i].guess.kind == "merged")) {
             writeGuessRecord(writer, _Records, i);
         }
         writeRetargetRecord(writer, _Records, i);
@@ -6361,7 +6536,8 @@ public:
                                               link->_pcLink,
                                               link->_SubList,
                                               link->_mapped,
-                                              link->_ShadowSubList)
+                                              link->_ShadowSubList,
+                                              &link->_Records)
                     || changed;
             }
         }
@@ -7568,7 +7744,8 @@ void PropertyXLink::updateElementReference(DocumentObject* feature, bool reverse
                                        _pcLink,
                                        _SubList,
                                        _mapped,
-                                       _ShadowSubList);
+                                       _ShadowSubList,
+                                       &_Records);
     _updateElementFingerprints(feature, _pcLink, nullptr, _SubList, _ShadowSubList, _Fingerprints);
     if (!changed) {
         return;
@@ -7717,7 +7894,9 @@ void PropertyXLink::Save(Base::Writer& writer) const
         if (saveFingerprints && i < _Fingerprints.size() && !_Fingerprints[i].empty()) {
             writer.Stream() << "\" " ATTR_FINGERPRINT "=\"" << encodeAttribute(_Fingerprints[i]);
         }
-        if (saveFingerprints) {
+        // A solver-off reference keeps only a naming migration's `merged` record (ops#1378)
+        if (saveFingerprints
+            || (static_cast<std::size_t>(i) < _Records.size() && _Records[i].guess.kind == "merged")) {
             writeGuessRecord(writer, _Records, i);
         }
         writeRetargetRecord(writer, _Records, i);

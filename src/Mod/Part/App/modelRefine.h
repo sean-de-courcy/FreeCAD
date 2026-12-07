@@ -26,6 +26,7 @@
 
 #include <list>
 #include <map>
+#include <functional>
 #include <vector>
 
 #include <BRepBuilderAPI_MakeShape.hxx>
@@ -55,7 +56,13 @@ using ShapeVectorType = std::vector<TopoDS_Shape>;
 using ShapePairType = std::pair<TopoDS_Shape, TopoDS_Shape>;
 
 void getFaceEdges(const TopoDS_Face& face, EdgeVectorType& edges);
-void boundaryEdges(const FaceVectorType& faces, EdgeVectorType& edgesOut);
+// The edges on one face of the group only; with skipInternal, INTERNAL and EXTERNAL occurrences
+// are left out before the pairing (ops#1303 U-a2)
+void boundaryEdges(
+    const FaceVectorType& faces,
+    EdgeVectorType& edgesOut,
+    bool skipInternal = false
+);
 TopoDS_Shell removeFaces(const TopoDS_Shell& shell, const FaceVectorType& faces);
 
 class FaceTypedBase
@@ -245,10 +252,22 @@ private:
     std::vector<ShapePairType> modifiedShapes;
     ShapeVectorType deletedShapes;
     bool modifiedSignal;
-    // ops#1106: the B-spline groups merged in this pass with their faces as built, and the faces of
-    // the groups a later pass leaves as they are
-    std::vector<std::pair<FaceVectorType, TopoDS_Face>> bsplineMerges;
+    // ops#1106, ops#1334: the groups merged and sewn in this pass with their faces as built, and
+    // the faces of the groups a later pass leaves as they are
+    struct SewnMerge
+    {
+        FaceVectorType group;
+        TopoDS_Face face;
+        bool bspline = false;
+        bool cylinder = false;
+    };
+    std::vector<SewnMerge> sewnMerges;
     FaceVectorType refusedFaces;
+    // the merged faces of a pass in the finished shell that fail their check, and the merges next
+    // to a face the sewing or the fuse spoiled (ops#1334): their groups' faces
+    FaceVectorType badMergeFaces(const std::function<bool()>& inputWasValid) const;
+    // a failed cylinder group's sub-groups that build, each with its face (ops#1334, class T)
+    std::vector<std::pair<FaceVectorType, TopoDS_Face>> grownCylinderGroups(const FaceVectorType& group);
 };
 
 // The edges of the cone, torus and sphere faces of `shape` that the face uniter would leave

@@ -262,11 +262,37 @@ using ElementCacheSizesFunction = bool (*)(const GeoFeature* geo,
                                            double& before,
                                            double& after);
 AppExport void setElementCacheSizesFunction(ElementCacheSizesFunction function);
+/** Whether the element \a newElement of \a geo's shape now lies within the box of \a oldElement in
+ * \a geo's snapshot taken before its shape changed, within a small slack (ops#1334 B2's split
+ * exemption: a split's piece does; a face that absorbed the old element reaches beyond it). False
+ * where it can't be told. Part sets it.
+ */
+using ElementCacheWithinFunction = bool (*)(const GeoFeature* geo,
+                                            const std::string& oldElement,
+                                            const std::string& newElement);
+AppExport void setElementCacheWithinFunction(ElementCacheWithinFunction function);
+AppExport bool elementCacheWithin(const GeoFeature* geo,
+                                  const std::string& oldElement,
+                                  const std::string& newElement);
 AppExport bool elementCacheSizes(const GeoFeature* geo,
                                  const std::string& oldElement,
                                  const std::string& newElement,
                                  double& before,
                                  double& after);
+
+/** Whether the element \a oldElement in \a geo's snapshot taken before its shape changed lies
+ * within \a newElement of the shape now (ops#1378, a naming migration's merged class): the same
+ * type, no smaller, every sample point of the old element on the new one. False where it can't
+ * be told. Part sets it.
+ */
+using ElementCacheContainsFunction = bool (*)(const GeoFeature* geo,
+                                              const std::string& oldElement,
+                                              const std::string& newElement);
+AppExport void setElementCacheContainsFunction(ElementCacheContainsFunction function);
+/// Whether the function is set and could answer (a snapshot exists), and its answer
+AppExport std::optional<bool> elementCacheContains(const GeoFeature* geo,
+                                                   const std::string& oldElement,
+                                                   const std::string& newElement);
 
 using ElementHoldsPointAlongFunction = bool (*)(const GeoFeature* geo,
                                                 const char* element,
