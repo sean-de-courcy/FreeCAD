@@ -1905,6 +1905,7 @@ set(PartDesign_CompatGen9
     PartDesignTests/Compat/gen9/FilletHipWedge.oracle.json
     PartDesignTests/Compat/gen9/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9/PipeBendJoin.delta.json
     PartDesignTests/Compat/gen9/RefineSphereLune.FCStd
     PartDesignTests/Compat/gen9/RefineSphereLune.oracle.json
     PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.FCStd
