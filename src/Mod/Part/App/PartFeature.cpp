@@ -3298,6 +3298,149 @@ bool Feature::elementCacheSizes(
     return true;
 }
 
+bool Feature::elementCacheContains(const std::string& oldElement, const std::string& newElement) const
+{
+    double before = 0.0;
+    double after = 0.0;
+    if (!elementCacheSizes(oldElement, newElement, before, after) || before <= 0.0
+        || after < before * (1.0 - 1e-6)) {
+        return false;
+    }
+    auto it = _elementCache.find(oldElement);
+    auto propShape = &Shape;
+    std::size_t skip = 0;
+    for (const auto& v : _elementCachePrefixMap) {
+        if (boost::starts_with(newElement, v.first)) {
+            propShape = v.second;
+            skip = v.first.size();
+            break;
+        }
+    }
+    const TopoDS_Shape& old = it->second.shape.getShape();
+    TopoDS_Shape now;
+    try {
+        now = propShape->getShape().getSubShape(newElement.c_str() + skip, true);
+    }
+    catch (const Base::Exception&) {
+        return false;
+    }
+    if (now.IsNull()) {
+        return false;
+    }
+    // The old element's sample points with its direction there (an edge's tangent, a face's
+    // normal): an edge's at 9 parameters; a face's at the points of a 7 x 7 grid over its
+    // parameter range that lie inside it, at least 3 (a thin or trimmed face that gives fewer
+    // can't be told). Each must lie on the new element within tol, with the same direction
+    // there (a face: the same normal; an edge: a parallel tangent), so a neighbour that only
+    // touches the old element, or lies back to back with it, isn't taken for it.
+    std::vector<std::pair<gp_Pnt, gp_Dir>> samples;
+    try {
+        const bool isEdge = old.ShapeType() == TopAbs_EDGE;
+        if (isEdge) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(old));
+            const double first = curve.FirstParameter();
+            const double last = curve.LastParameter();
+            for (int i = 0; i <= 8; ++i) {
+                gp_Pnt point;
+                gp_Vec tangent;
+                curve.D1(first + (last - first) * i / 8.0, point, tangent);
+                if (tangent.Magnitude() > gp::Resolution()) {
+                    samples.emplace_back(point, gp_Dir(tangent));
+                }
+            }
+        }
+        else {
+            const TopoDS_Face& face = TopoDS::Face(old);
+            double u0 = 0.0;
+            double u1 = 0.0;
+            double v0 = 0.0;
+            double v1 = 0.0;
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            BRepGProp_Face props(face);
+            const double faceTolerance = BRep_Tool::Tolerance(face);
+            for (int i = 1; i <= 7; ++i) {
+                for (int j = 1; j <= 7; ++j) {
+                    const gp_Pnt2d uv(u0 + (u1 - u0) * i / 8.0, v0 + (v1 - v0) * j / 8.0);
+                    BRepClass_FaceClassifier inside(face, uv, faceTolerance);
+                    if (inside.State() != TopAbs_IN) {
+                        continue;
+                    }
+                    gp_Pnt point;
+                    gp_Vec normal;
+                    props.Normal(uv.X(), uv.Y(), point, normal);
+                    if (normal.Magnitude() > gp::Resolution()) {
+                        samples.emplace_back(point, gp_Dir(normal));
+                    }
+                }
+            }
+            if (samples.size() < 3) {
+                return false;
+            }
+        }
+        if (samples.empty()) {
+            return false;
+        }
+        Bnd_Box box;
+        BRepBndLib::Add(propShape->getShape().getShape(), box);
+        const double diagonal = box.IsVoid() ? 0.0 : std::sqrt(box.SquareExtent());
+        const double tolerance = std::max(Precision::Confusion(), 1e-6 * diagonal);
+        const double parallel = 1.0 - 1e-6;
+        for (const auto& [point, direction] : samples) {
+            BRepExtrema_DistShapeShape distance(BRepBuilderAPI_MakeVertex(point).Vertex(), now);
+            if (!distance.IsDone() || distance.NbSolution() < 1 || distance.Value() > tolerance) {
+                return false;
+            }
+            // The direction on the new element, where the point's nearest point is inside it
+            // (on its boundary the direction isn't defined: the point test stands alone)
+            if (isEdge && distance.SupportTypeShape2(1) == BRepExtrema_IsOnEdge) {
+                double t = 0.0;
+                distance.ParOnEdgeS2(1, t);
+                BRepAdaptor_Curve curve(TopoDS::Edge(now));
+                gp_Pnt at;
+                gp_Vec tangent;
+                curve.D1(t, at, tangent);
+                if (tangent.Magnitude() > gp::Resolution()
+                    && std::abs(gp_Dir(tangent).Dot(direction)) < parallel) {
+                    return false;
+                }
+            }
+            else if (!isEdge && distance.SupportTypeShape2(1) == BRepExtrema_IsInFace) {
+                double u = 0.0;
+                double v = 0.0;
+                distance.ParOnFaceS2(1, u, v);
+                BRepGProp_Face props(TopoDS::Face(now));
+                gp_Pnt at;
+                gp_Vec normal;
+                props.Normal(u, v, at, normal);
+                if (normal.Magnitude() > gp::Resolution()
+                    && gp_Dir(normal).Dot(direction) < parallel) {
+                    return false;
+                }
+            }
+        }
+        // A face, exactly (review of ops#1378 round 1, F1): the grid misses a strip lost near
+        // the old face's border, so the part of the old face that lies on the new one must be
+        // all of it, short by at most tol along its border. A failed boolean can't tell: false
+        if (!isEdge) {
+            FCBRepAlgoAPI_Common common(old, now);
+            if (!common.IsDone() || common.Shape().IsNull()) {
+                return false;
+            }
+            GProp_GProps overlap;
+            GProp_GProps border;
+            BRepGProp::SurfaceProperties(common.Shape(), overlap);
+            BRepGProp::LinearProperties(old, border);
+            if (overlap.Mass() < before - tolerance * border.Mass()) {
+                return false;
+            }
+        }
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    return true;
+}
+
 bool Feature::elementCacheWithin(const std::string& oldElement, const std::string& newElement) const
 {
     TopoDS_Shape old;
@@ -3345,6 +3488,20 @@ bool elementCacheSizesOf(
 
 const bool elementCacheSizesRegistered
     = (App::setElementCacheSizesFunction(&elementCacheSizesOf), true);
+
+// App::ElementCacheContainsFunction (ops#1378)
+bool elementCacheContainsOf(
+    const App::GeoFeature* geo,
+    const std::string& oldElement,
+    const std::string& newElement
+)
+{
+    const auto feature = dynamic_cast<const Part::Feature*>(geo);
+    return feature && feature->elementCacheContains(oldElement, newElement);
+}
+
+const bool elementCacheContainsRegistered
+    = (App::setElementCacheContainsFunction(&elementCacheContainsOf), true);
 
 // App::ElementCacheWithinFunction (ops#1334 B2's split exemption)
 bool elementCacheWithinOf(
