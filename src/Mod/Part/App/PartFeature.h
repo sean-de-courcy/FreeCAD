@@ -264,6 +264,12 @@ public:
         double& after
     ) const;
 
+    /// Whether \a oldElement in the snapshot taken before the shape changed
+    /// (searchElementCache()'s) lies within \a newElement of the shape now (ops#1378): the same
+    /// type, an edge or a face, no smaller, and every sample point of the old element on the new
+    /// one (its bounds and holes respected). False where it can't be told: no snapshot, a vertex.
+    bool elementCacheContains(const std::string& oldElement, const std::string& newElement) const;
+
     static TopoShape makeTopoShape(
         const App::DocumentObject* documentObject,
         const TopoDS_Shape& newShape = TopoDS_Shape(),
