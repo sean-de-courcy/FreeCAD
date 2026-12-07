@@ -136,7 +136,11 @@ void ModelRefine::getFaceEdges(const TopoDS_Face& face, EdgeVectorType& edges)
     }
 }
 
-void ModelRefine::boundaryEdges(const FaceVectorType& faces, EdgeVectorType& edgesOut)
+void ModelRefine::boundaryEdges(
+    const FaceVectorType& faces,
+    EdgeVectorType& edgesOut,
+    bool skipInternal
+)
 {
     // this finds all the boundary edges. Maybe more than one boundary.
     std::list<TopoDS_Edge> edges;
@@ -146,6 +150,15 @@ void ModelRefine::boundaryEdges(const FaceVectorType& faces, EdgeVectorType& edg
         EdgeVectorType::iterator faceEdgesIt;
         getFaceEdges(*faceIt, faceEdges);
         for (faceEdgesIt = faceEdges.begin(); faceEdgesIt != faceEdges.end(); ++faceEdgesIt) {
+            // An INTERNAL or EXTERNAL occurrence (its orientation cumulated with its wire's, as the
+            // explorer gives it) bounds no region of its face. It is left out before the pairing,
+            // so that it never cancels a real occurrence of the same edge (ops#1303 U-a2).
+            if (skipInternal) {
+                const TopAbs_Orientation orientation = faceEdgesIt->Orientation();
+                if (orientation == TopAbs_INTERNAL || orientation == TopAbs_EXTERNAL) {
+                    continue;
+                }
+            }
             bool foundSignal(false);
             std::list<TopoDS_Edge>::iterator edgesIt;
             for (edgesIt = edges.begin(); edgesIt != edges.end(); ++edgesIt) {
@@ -464,14 +477,13 @@ static Handle(T) copyOfSurface(const Handle(T) & surface)
     return surface.IsNull() ? surface : Handle(T)::DownCast(surface->Copy());
 }
 
-void FaceTypedBase::boundarySplit(
-    const FaceVectorType& facesIn,
+// Chains boundary edges into closed boundaries by their vertices of cumulated orientation; an
+// open chain is dropped.
+static void chainBoundaries(
+    const EdgeVectorType& bEdges,
     std::vector<EdgeVectorType>& boundariesOut
-) const
+)
 {
-    EdgeVectorType bEdges;
-    boundaryEdges(facesIn, bEdges);
-
     std::list<TopoDS_Edge> edges;
     std::copy(bEdges.begin(), bEdges.end(), back_inserter(edges));
     while (!edges.empty()) {
@@ -507,6 +519,16 @@ void FaceTypedBase::boundarySplit(
             boundariesOut.push_back(boundary);
         }
     }
+}
+
+void FaceTypedBase::boundarySplit(
+    const FaceVectorType& facesIn,
+    std::vector<EdgeVectorType>& boundariesOut
+) const
+{
+    EdgeVectorType bEdges;
+    boundaryEdges(facesIn, bEdges);
+    chainBoundaries(bEdges, boundariesOut);
 }
 
 
@@ -3881,11 +3903,12 @@ TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
     }
     if (reversed) {
         try {
-            std::vector<EdgeVectorType> boundaries;
-            boundarySplit(faces, boundaries);
-            // every boundary edge in a closed boundary, else the group is left as it is
+            // every boundary edge in a closed boundary, else the group is left as it is; the
+            // boundary leaves out INTERNAL and EXTERNAL edges (ops#1303 U-a2), in the count too
             EdgeVectorType edges;
-            ModelRefine::boundaryEdges(faces, edges);
+            ModelRefine::boundaryEdges(faces, edges, true);
+            std::vector<EdgeVectorType> boundaries;
+            chainBoundaries(edges, boundaries);
             std::size_t inBoundaries = 0;
             for (const auto& boundary : boundaries) {
                 inBoundaries += boundary.size();
@@ -3946,8 +3969,14 @@ TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
 
     std::vector<TopoDS_Wire> wires;
 
+    // An INTERNAL edge (a dangling leftover of a split) has no vertex of cumulated orientation,
+    // so it would chain as a closed boundary of its own, which ShapeFix_Wire leaves without a
+    // pcurve on the copied surface: FixOrientation() then threw on its void 2D box (ops#1303 U-a2).
+    // It bounds no region of the face, so the boundary leaves it out, and EXTERNAL edges too.
+    EdgeVectorType boundaryEdgesOnly;
+    ModelRefine::boundaryEdges(faces, boundaryEdgesOnly, true);
     std::vector<EdgeVectorType> splitEdges;
-    this->boundarySplit(faces, splitEdges);
+    chainBoundaries(boundaryEdgesOnly, splitEdges);
     if (splitEdges.empty()) {
         return {};
     }
