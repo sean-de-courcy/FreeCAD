@@ -1,0 +1,9 @@
+# The refine lane's known gap (notes/refine-lane-1334.md, "Known gaps"): at scale 1000 the refined grooved cylinder,
+# turned -90 degrees, then cut by a slab across its band, fails the BOP check (SelfIntersect at vertices, TooSmallEdge).
+# It already failed on the restack of PR 622 without the lane's own commits (macref2; ops#1334 comment 7445052462), and
+# on the Mac at 5fd4cef82b (macref12). Remove this file when ops#1334 settles the case.
+
+issue: ops#1334
+
+reason: the slab cut of the refined cylinder at scale 1000, -90 degrees, is BOP-flagged (SelfIntersect, TooSmallEdge)
+cli  parttests.RefineSeamPairTest.RefineSeamPairTest.testFollowOnSlabCutAtScales

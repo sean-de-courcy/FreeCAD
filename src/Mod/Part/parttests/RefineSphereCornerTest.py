@@ -15,9 +15,12 @@ its pole at the patch's corner on Z, on the patch's edge between X and Y (on the
 patch on the split, outside the patch, and the south pole inside. Expected, geometrically: the patch
 is one face of area pi r^2 / 2 on the sphere; the shape is valid with 4 faces and volume pi r^3 / 6.
 
+A quarter sphere in two octants (a 90-degree lune, ops#1344: Runner Clamp #10's corners) merges to
+one face on every frame tried.
+
 Unchanged: a box corner with three equal fillets keeps its one corner sphere face; a hemisphere in
-two quarter-sphere faces (a patch past 80 degrees from its centre of mass) is left valid with its
-volume."""
+two quarter-sphere faces (its boundary holds every axis square to its centre of mass) is left valid
+with its volume."""
 
 import math
 import unittest
@@ -127,6 +130,37 @@ class RefineSphereCornerTest(unittest.TestCase):
                 self.assertTrue(relativelyEqual(cutRefined.Area, cutRaw.Area, 1e-9))
                 self.assertTrue(relativelyEqual(cutRefined.Volume, cutRaw.Volume, 1e-7))
 
+    def testQuarterInTwoOctants(self):
+        # ops#1344 (Runner Clamp #10): two octants x, y >= 0 above and below z = 0, sharing the
+        # quarter circle in z = 0: a quarter sphere (a 90-degree lune), its corners on Z, 90
+        # degrees from its centre of mass. Expected: one sphere face of area pi r^2, the two
+        # quarter discs on each of x = 0 and y = 0 merged, 3 faces, volume pi r^3 / 3
+        axes = {
+            "pole at the corners": V(0, 0, 1),
+            "pole on the split": V(1, 1, 0),
+            "pole inside, off the split": V(2, 1, 1),
+            "pole on a flat side": V(1, 0, 0),
+            "pole outside": V(-1, 1, 0),
+        }
+        for name, axis in axes.items():
+            with self.subTest(case=name):
+                ball = Part.makeSphere(R, C, axis)
+                upper = ball.common(Part.makeBox(L, L, L, C))
+                lower = ball.common(Part.makeBox(L, L, L, C + V(0, 0, -L)))
+                raw = upper.fuse(lower)
+                self.assertGreaterEqual(len(spheres(raw)), 2)
+                refined = raw.removeSplitter()
+                self.assertTrue(refined.isValid())
+                self.assertEqual(len(spheres(refined)), 1)
+                self.assertEqual(len(refined.Faces), 3)
+                self.assertTrue(relativelyEqual(spheres(refined)[0].Area, math.pi * R * R))
+                self.assertTrue(relativelyEqual(refined.Volume, math.pi * R**3 / 3))
+                refined.check(True)
+                face = spheres(refined)[0]
+                point = C + V(1, 1, 0).normalize() * R
+                u, v = face.Surface.parameter(point)
+                self.assertGreater(face.normalAt(u, v).dot(V(1, 1, 0).normalize()), 0.99)
+
     def testBoxCorner(self):
         box = Part.makeBox(10, 10, 10)
         corner = V(10, 10, 10)
@@ -139,7 +173,7 @@ class RefineSphereCornerTest(unittest.TestCase):
         self.assertTrue(relativelyEqual(spheres(refined)[0].Area, math.pi * 2.0 * 2.0 / 2))
 
     def testHemisphereLeftValid(self):
-        # two quarter spheres: past 80 degrees from the centre of mass, not this path's
+        # two quarter spheres: the boundary circle holds every axis square to the centre of mass
         ball = Part.makeSphere(R, C, V(1, 0, 0))
         half = Part.makeBox(L, 2 * L, 2 * L, C + V(-L / 2, 0, -L))
         upper = ball.common(half.common(Part.makeBox(2 * L, 2 * L, L, C + V(-L, -L, 0))))
