@@ -1,0 +1,137 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); train A (c909 12-06)",
+ "changes": {
+  "FilletNotchCrease": {
+   "Fillet.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(-10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(-12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(-15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(-6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Face c=(-13.2954,1.8884,3.0081) m=20.2335 : _;_^;_^;{Notch}^;MLN^;6^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(-5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(-6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(0.0000,26.2011,1.1899) m=4715.6001 : _;_;{Notch};MLN;49;F;0;_;_",
+     "Face c=(13.2956,1.8885,3.0079) m=20.2312 : _;_^;_^;{Notch}^;MLN^;8^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(-12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
+    ],
+    "new": [
+     "Edge c=(-12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(-8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Edge c=(8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+     "Face c=(-6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(-6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(0.0000,26.1633,1.1918) m=4722.9338 : _;_;{Notch};MLN;49;F;0;_;_",
+     "Face c=(6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Face c=(6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
+     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
+     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fillet.shape.area": {
+    "new": 30299.991359878728,
+    "old": 30303.295037534714,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fillet.shape.centre[0]": {
+    "new": 2.4867595312751545e-14,
+    "old": -1.5341193147014497e-05,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fillet.shape.centre[1]": {
+    "new": -1.9708343173176536e-16,
+    "old": 5.820587171747148e-05,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fillet.shape.centre[2]": {
+    "new": -8.300648484283254,
+    "old": -8.29988975082074,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Fillet.shape.counts[1]": {
+    "exact": true,
+    "new": 16,
+    "old": 18,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fillet.shape.counts[2]": {
+    "exact": true,
+    "new": 36,
+    "old": 40,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fillet.shape.counts[3]": {
+    "exact": true,
+    "new": 22,
+    "old": 24,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fillet.shape.type": {
+    "exact": true,
+    "new": "Solid",
+    "old": "Compound",
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Fillet.shape.volume": {
+    "new": 220355.26593003265,
+    "old": 220368.7785336504,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1136",
+ "label": "compat-change",
+ "why": "a fillet's 4-edge vertex where two picked edges meet is mitred as Onshape's crease"
+}
