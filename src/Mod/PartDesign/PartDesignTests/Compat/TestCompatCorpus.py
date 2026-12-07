@@ -518,9 +518,9 @@ def expectedCheckObjects(deltas):
     rel, floor = CompatRecord.CROSS_PLATFORM_TOLERANCE
     found = set()
     for where in set(openDeltas) | set(recomputeDeltas):
-        if where.endswith(".names"):
-            # FreeCAD-CH (ops#1377): the check compares no names (CompatCheck._reduced drops them),
-            # so a names entry alone doesn't make it find an object
+        if where.endswith(".names") or CompatRecord.GUESSES_KEY.fullmatch(where):
+            # FreeCAD-CH (ops#1377, ops#1374): the check compares no names or guess records
+            # (CompatCheck._reduced drops them), so such an entry alone doesn't make it find an object
             continue
         o, r = openDeltas.get(where), recomputeDeltas.get(where)
         if "built" in (r or {}):
@@ -583,6 +583,8 @@ def olderForm(expected, actual, atOpen=False):
                 entry["guesses"] = [list(k) for k in keys]
             else:
                 entry.pop("guesses", None)
+        # FreeCAD-CH (ops#1374): a guesses entry checks nothing on this reduced form
+        e2[CompatRecord.OLDER_GUESSES] = True
         exp["objects"][name], act["objects"][name] = e2, a2
     return exp, act
 

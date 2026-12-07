@@ -1850,6 +1850,50 @@ class TestCompatNamesAndTypeEntries(unittest.TestCase):
         lines = self.lines(old, new, entries)
         self.assertTrue(any("Fillet.names (a names entry beside a placement move)" in l for l in lines), lines)
 
+    def testAGuessesEntryIsExactAndOnlyAtItsKey(self):
+        # FreeCAD-CH (ops#1374): a reference a release broke binds again, warned (a tier-3 guess)
+        old, new = self.records()
+        guess = {"alternatives": [], "index": 0, "kind": "tier3", "original": "Vertex1",
+                 "property": "AttachmentSupport"}
+        new["objects"]["Fillet"]["guesses"] = [guess]
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(entries["Fillet.guesses"], {"exact": True, "old": [], "new": [guess]})
+        self.assertFalse(any("guesses" in l for l in others), others)
+        self.assertEqual(self.lines(old, new, entries), [])
+        # The build must give the entry's new records exactly
+        other = json.loads(json.dumps(new))
+        other["objects"]["Fillet"]["guesses"][0]["original"] = "Vertex2"
+        lines = self.lines(old, other, entries)
+        self.assertTrue(any("Fillet.guesses (the delta's new value)" in l for l in lines), lines)
+        # Without the entry it stays red
+        lines = self.lines(old, new, {k: v for k, v in entries.items() if k != "Fillet.guesses"})
+        self.assertTrue(any(l.startswith("Fillet.guesses:") for l in lines), lines)
+        for where, a, b in (("Fillet.guesses", [], []),
+                            ("Fillet.names", [], [guess]),
+                            ("Fillet.Base", ["Edge1"], ["Edge2"]),
+                            ("Fillet.props.guesses", [], [guess]),
+                            ("Fillet.Base[0] (Edge1 -> Edge2).guesses", [], [guess]),
+                            ("Fillet.shape.counts", [1, 2], [1, 3]),
+                            ("Fillet.guesses", [], ["Vertex1"]),
+                            ("Fillet.guesses", [], guess)):
+            self.assertFalse(CompatRecord.guessesRecordable(where, a, b), (where, a, b))
+        self.assertTrue(CompatRecord.guessesRecordable("Fillet.guesses", [], [guess]))
+        # An older generation's reduced record (olderForm): the entry checks nothing, and the
+        # reduced guesses compare as without it
+        aged = json.loads(json.dumps(old))
+        aged["objects"]["Fillet"][CompatRecord.OLDER_GUESSES] = True
+        self.assertEqual(self.lines(aged, old, entries), [])
+        moved = json.loads(json.dumps(old))
+        moved["objects"]["Fillet"]["guesses"] = [["AttachmentSupport", 0, "Vertex1"]]
+        lines = self.lines(aged, moved, entries)
+        self.assertTrue(any(l.startswith("Fillet.guesses:") for l in lines), lines)
+        self.assertFalse(CompatRecord.guessesRecordable("Fillet[0].guesses", [], [guess]))
+        # A list-valued property can't change through an exact entry at its own key
+        entry = CompatRecord.exactEntry(["Edge1"], ["Edge2"])
+        c = CompatRecord._Comparison(CompatRecord.TOLERANCE["recompute"], {"Fillet.Base": entry})
+        c.exact("Fillet.Base", ["Edge1"], ["Edge2"], entry)
+        self.assertTrue(any("a delta can't hold this change" in l for l in c.lines), c.lines)
+
     def testOnlyAnObjectsOwnShapeTypeFromTheList(self):
         for where, a, b in (("Fillet.shape.type", "Compound", "Compound"),
                             ("Fillet.shape.box.shape.type", "Compound", "Solid"),
