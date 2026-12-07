@@ -26,6 +26,7 @@
 #include <iomanip>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -672,6 +673,41 @@ static bool mergedNameHit(const GeoFeature* geo,
         }
     }
     return false;
+}
+
+// B2's split exemption (ops#1334, solver off): whether the pieces a name matches (\a pieces, index
+// names) together hold the old element's size within the guess ratio, as a split's pieces do and a
+// remnant's slivers don't. A piece counts only when it is of the old element's type (the name
+// guess matches any type) and lies within the old element's box (a face that absorbed the old
+// element reaches beyond it, so an absorbed face's sliver stays a remnant); each index counts once
+// (the element map can hold several names of one index), and two or more must count. False where
+// a counted piece's size is unknown.
+static bool namePiecesAddUp(const GeoFeature* geo,
+                            const char* oldElement,
+                            const std::vector<std::string>& pieces)
+{
+    const Data::IndexedName old(oldElement);
+    std::set<std::string> counted;
+    for (const auto& piece : pieces) {
+        const Data::IndexedName index(piece.c_str());
+        if (old && index && std::strcmp(index.getType(), old.getType()) == 0
+            && elementCacheWithin(geo, oldElement, piece)) {
+            counted.insert(piece);
+        }
+    }
+    if (counted.size() < 2) {
+        return false;
+    }
+    double before = 0.0;
+    double sum = 0.0;
+    for (const auto& piece : counted) {
+        double after = 0.0;
+        if (!elementCacheSizes(geo, oldElement, piece, before, after) || before <= 0.0) {
+            return false;
+        }
+        sum += after;
+    }
+    return sum >= before * (1.0 - Data::GeometryTolerances().guessSize);
 }
 
 PropertyLinkBase::PropertyLinkBase() = default;
@@ -1799,6 +1835,7 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
         bool resolvedMissing = false;
         std::string nameMatch;  // the name match's pick, to tell a geometric override (ops#20)
         bool nameMatchExpands = false;  // the other matches are added too (a split, ops#88)
+        std::vector<std::string> nameMatchPieces;  // every match's index name, when several
 
         if (elementName.newName.size() && !reverse) {
             size_t prefixOffset = strlen(subname) - strlen(element);
@@ -1833,6 +1870,9 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                         foundMappedElements.size() > 1 && canUseMultipleMatchedNames();
 
                     if (foundMappedElements.size() > 1) {
+                        for (const auto& piece : foundMappedElements) {
+                            nameMatchPieces.push_back(piece.index.toString());
+                        }
                         FC_WARN(propertyName(this)
                                 << " guessed element reference " << ret->getFullName() << " "
                                 << (shadow.newName.size() ? shadow.newName : shadow.oldName)
@@ -1910,14 +1950,18 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                 }
             }
             else if (!migrating && !nameMatch.empty() && !nameMatchExpands && oldElement
-                     && oldElement[0]
-                     && nameMatchIsRemnant(geo, oldElement, nameMatch, why)) {
+                     && oldElement[0] && nameMatchIsRemnant(geo, oldElement, nameMatch, why)
+                     && !namePiecesAddUp(geo, oldElement, nameMatchPieces)) {
                 // B2 (ops#1334, solver off): the name match alone, with no element at the old
                 // geometry, is smaller than the old element by more than the solver's guess ratio:
                 // a remnant (648's PE131 took a 7.5 um sliver of a merged edge), not the element.
                 // It breaks, loudly, as tier 1's partner does with the solver on.
                 // Not when the multi-match flags add the other matches too: the pieces of a split
                 // together are the element (ops#88; TestNamingSolver's multi-match expansion).
+                // Nor when the name matches several pieces that together hold the old element's
+                // size: the element split, and the match is one of its pieces (the warning above
+                // names the pick), not a remnant (ops#1334, TestRemnantSplit; with fork PR 687,
+                // TestMergedSupportSplit). Slivers that don't add up still break.
                 missing = true;
                 elementName.oldName = shadow.oldName;
                 std::size_t at = oldElement - shadow.oldName.c_str();

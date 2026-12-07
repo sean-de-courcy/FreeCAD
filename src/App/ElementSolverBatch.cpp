@@ -530,6 +530,23 @@ void setElementCacheSizesFunction(ElementCacheSizesFunction function)
     elementCacheSizesFunction = function;
 }
 
+namespace
+{
+ElementCacheWithinFunction elementCacheWithinFunction = nullptr;
+}
+
+void setElementCacheWithinFunction(ElementCacheWithinFunction function)
+{
+    elementCacheWithinFunction = function;
+}
+
+bool elementCacheWithin(const GeoFeature* geo,
+                        const std::string& oldElement,
+                        const std::string& newElement)
+{
+    return elementCacheWithinFunction && elementCacheWithinFunction(geo, oldElement, newElement);
+}
+
 bool elementCacheSizes(const GeoFeature* geo,
                        const std::string& oldElement,
                        const std::string& newElement,
