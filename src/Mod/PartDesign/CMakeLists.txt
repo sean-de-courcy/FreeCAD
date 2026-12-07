@@ -1921,6 +1921,7 @@ set(PartDesign_CompatGen9Macos
     PartDesignTests/Compat/gen9-macos/FilletHipWedge.oracle.json
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.delta.json
     PartDesignTests/Compat/gen9-macos/RefineSphereLune.FCStd
     PartDesignTests/Compat/gen9-macos/RefineSphereLune.oracle.json
     PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.FCStd

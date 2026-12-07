@@ -1,0 +1,184 @@
+{
+ "approved": "c909 (FreeCAD Coordinator), 2026-12-06, train B1 (ops#1217); macOS half from mac677d's gate on PR 677 1e3a32a40b",
+ "changes": {
+  "PipeBendJoin": {
+   "BodyReach.built": {
+    "built": {
+     "invalid": false,
+     "names": [
+      "Edge c=(-3.6013,-13.6013,10.0000) m=25.1327 : _;da9a9e75b0e6e124^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_|_;_;{PipeReach};CUT;0;E;1of3;MOD,ORD,CLS;_",
+      "Edge c=(-5.0260,-12.0818,15.1602) m=13.0892 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;0of2;GEN,ORD;_",
+      "Edge c=(-5.0260,-12.0818,4.8398) m=13.0892 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;1of2;GEN,ORD;_",
+      "Edge c=(-5.0930,-10.0000,10.0000) m=25.1327 : _;da9a9e75b0e6e124^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(0.0000,0.0000,0.0000) m=50.2655 : g1;_;{ProfileReach};SKT;0;E;0;SRC;_",
+      "Edge c=(10.9853,-5.5147,10.0000) m=5.0000 : _;_^;_^;{WireReach}^;MLN^;7^;E^;0^;_^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(13.4853,-13.5147,10.0000) m=50.2655 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;PRJ;_",
+      "Edge c=(4.8621,-7.2795,15.1304) m=13.2718 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;0of3;GEN,ORD;_",
+      "Edge c=(5.0805,-7.8100,4.3558) m=12.7789 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;1of3;GEN,ORD;_",
+      "Edge c=(7.9800,-5.5055,9.4784) m=1.0484 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;2of3;GEN,ORD;_",
+      "Edge c=(8.0000,-1.9308,5.0033) m=11.1006 : _;_^;_^;{WireReach}^;MLN^;5^;E^;0^;_^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(8.2124,-5.5023,10.0000) m=0.5466 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};RFI;0;E;0;UPP;_",
+      "Edge c=(8.4853,-13.5147,10.0000) m=50.2655 : _;f8ae4806d14c0e86^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Face c=(-0.5832,-0.9953,8.2234) m=724.4266 : _;_^;_^;{WireReach}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(-5.3630,-13.5227,10.0000) m=53.0193 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_|_;_;{PipeReach};CUT;0;F;1of3;MOD,ORD;_",
+      "Face c=(-6.2832,-11.3013,10.0000) m=53.0193 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(0.0000,0.0000,0.0000) m=201.0619 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};SEW;0;F;0;LOW;_",
+      "Face c=(10.9853,-13.5147,10.0000) m=251.3274 : _;_^;_^;{WireReach}^;MLN^;7^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(13.4853,-13.5147,10.0000) m=201.0619 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;PRJ^;_;{PipeReach};SEW;0;F;0;LOW;_",
+      "Face c=(2.7715,-15.6501,10.1025) m=426.2780 : _;_^;_^;{WireReach}^;MLN^;6^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(2.7715,-15.6501,10.1025) m=426.2780 : _;_^;_^;{WireReach}^;MLN^;6^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_|_;_;{PipeReach};CUT;0;F;0of3;MOD,ORD;_",
+      "Vertex c=(-8.0000,-13.3137,10.0000) m=0.0000 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_^|_^;_^;{PipeReach}^;CUT^;0^;F^;1of3^;MOD^,ORD^;_;{PipeReach};CUT;0;V;0;UPP;_",
+      "Vertex c=(0.0000,-10.0000,18.0000) m=0.0000 : _;_^;da9a9e75b0e6e124^^;_^^;{WireReach}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;0;V;0of2;GEN,ORD,CLS;_",
+      "Vertex c=(0.0000,-10.0000,2.0000) m=0.0000 : _;_^;da9a9e75b0e6e124^^;_^^;{WireReach}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;0;V;1of2;GEN,ORD,CLS;_",
+      "Vertex c=(13.4853,-5.5147,10.0000) m=0.0000 : _;g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;V;0;PRJ;_",
+      "Vertex c=(7.9403,-5.4774,10.0000) m=0.0000 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{ProfileReach}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;out;V;0;GEN,ORD;_",
+      "Vertex c=(8.0000,-5.5539,8.9573) m=0.0000 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{ProfileReach}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;in;V;0;GEN,ORD;_",
+      "Vertex c=(8.0000,0.0000,0.0000) m=0.0000 : g1v1;_;{ProfileReach};SKT;0;V;0;SRC;_",
+      "Vertex c=(8.4853,-5.5147,10.0000) m=0.0000 : _;f8ae4806d14c0e86^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;V;0;GEN;_"
+     ],
+     "shape": {
+      "area": 1910.1945574104295,
+      "box": [
+       -8.0000001,
+       -21.51471872576143,
+       -1.0000000111328645e-07,
+       13.485281374238573,
+       8.000000099999998,
+       18.0000001
+      ],
+      "boxExact": [
+       -8.0,
+       -21.514718625761432,
+       -2.449293598294707e-15,
+       13.485281374238573,
+       8.0,
+       18.0
+      ],
+      "centre": [
+       2.506948271149679,
+       -8.005782855894726,
+       8.638060373787077
+      ],
+      "counts": [
+       1,
+       7,
+       13,
+       8
+      ],
+      "type": "Solid",
+      "volume": 6048.4143959554995
+     },
+     "touched": false
+    },
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "PipeReach.built": {
+    "built": {
+     "invalid": false,
+     "names": [
+      "Edge c=(-3.6013,-13.6013,10.0000) m=25.1327 : _;da9a9e75b0e6e124^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_|_;_;{PipeReach};CUT;0;E;1of3;MOD,ORD,CLS;_",
+      "Edge c=(-5.0260,-12.0818,15.1602) m=13.0892 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;0of2;GEN,ORD;_",
+      "Edge c=(-5.0260,-12.0818,4.8398) m=13.0892 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;1of2;GEN,ORD;_",
+      "Edge c=(-5.0930,-10.0000,10.0000) m=25.1327 : _;da9a9e75b0e6e124^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(0.0000,0.0000,0.0000) m=50.2655 : g1;_;{ProfileReach};SKT;0;E;0;SRC;_",
+      "Edge c=(10.9853,-5.5147,10.0000) m=5.0000 : _;_^;_^;{WireReach}^;MLN^;7^;E^;0^;_^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(13.4853,-13.5147,10.0000) m=50.2655 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;PRJ;_",
+      "Edge c=(4.8621,-7.2795,15.1304) m=13.2718 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;0of3;GEN,ORD;_",
+      "Edge c=(5.0805,-7.8100,4.3558) m=12.7789 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;1of3;GEN,ORD;_",
+      "Edge c=(7.9800,-5.5055,9.4784) m=1.0484 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;0;E;2of3;GEN,ORD;_",
+      "Edge c=(8.0000,-1.9308,5.0033) m=11.1006 : _;_^;_^;{WireReach}^;MLN^;5^;E^;0^;_^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Edge c=(8.2124,-5.5023,10.0000) m=0.5466 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};RFI;0;E;0;UPP;_",
+      "Edge c=(8.4853,-13.5147,10.0000) m=50.2655 : _;f8ae4806d14c0e86^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;E;0;GEN;_",
+      "Face c=(-0.5832,-0.9953,8.2234) m=724.4266 : _;_^;_^;{WireReach}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(-5.3630,-13.5227,10.0000) m=53.0193 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_|_;_;{PipeReach};CUT;0;F;1of3;MOD,ORD;_",
+      "Face c=(-6.2832,-11.3013,10.0000) m=53.0193 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(0.0000,0.0000,0.0000) m=201.0619 : _;g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};SEW;0;F;0;LOW;_",
+      "Face c=(10.9853,-13.5147,10.0000) m=251.3274 : _;_^;_^;{WireReach}^;MLN^;7^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(13.4853,-13.5147,10.0000) m=201.0619 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;PRJ^;_;{PipeReach};SEW;0;F;0;LOW;_",
+      "Face c=(2.7715,-15.6501,10.1025) m=426.2780 : _;_^;_^;{WireReach}^;MLN^;6^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_",
+      "Face c=(2.7715,-15.6501,10.1025) m=426.2780 : _;_^;_^;{WireReach}^;MLN^;6^;E^;0^;_^;_,g1^;_^;{ProfileReach}^;SKT^;0^;E^;0^;SRC^;_;{PipeReach};PSH;0;F;0;GEN;_|_;_;{PipeReach};CUT;0;F;0of3;MOD,ORD;_",
+      "Vertex c=(-8.0000,-13.3137,10.0000) m=0.0000 : _;_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_^|_^;_^;{PipeReach}^;CUT^;0^;F^;1of3^;MOD^,ORD^;_;{PipeReach};CUT;0;V;0;UPP;_",
+      "Vertex c=(0.0000,-10.0000,18.0000) m=0.0000 : _;_^;da9a9e75b0e6e124^^;_^^;{WireReach}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;0;V;0of2;GEN,ORD,CLS;_",
+      "Vertex c=(0.0000,-10.0000,2.0000) m=0.0000 : _;_^;da9a9e75b0e6e124^^;_^^;{WireReach}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;0;V;1of2;GEN,ORD,CLS;_",
+      "Vertex c=(13.4853,-5.5147,10.0000) m=0.0000 : _;g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;V;0;PRJ;_",
+      "Vertex c=(7.9403,-5.4774,10.0000) m=0.0000 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{ProfileReach}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_;{PipeReach};CUT;out;V;0;GEN,ORD;_",
+      "Vertex c=(8.0000,-5.5539,8.9573) m=0.0000 : _;_^;_^^;_^^;{WireReach}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{ProfileReach}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;E^;0^;GEN^;_,_^;_^^;_^^;{WireReach}^^;MLN^^;6^^;E^^;0^^;_^^;_^,g1^^;_^^;{ProfileReach}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{PipeReach}^;PSH^;0^;F^;0^;GEN^;_;{PipeReach};CUT;in;V;0;GEN,ORD;_",
+      "Vertex c=(8.0000,0.0000,0.0000) m=0.0000 : g1v1;_;{ProfileReach};SKT;0;V;0;SRC;_",
+      "Vertex c=(8.4853,-5.5147,10.0000) m=0.0000 : _;f8ae4806d14c0e86^;_^;{WireReach}^;PCV^;0^;V^;0^;SRC^;_,g1v1^;_^;{ProfileReach}^;SKT^;0^;V^;0^;SRC^;_;{PipeReach};PSH;0;V;0;GEN;_"
+     ],
+     "props": {
+      "SpineEnds": [
+       "App::PropertyVectorList",
+       [
+        [
+         0.0,
+         0.0,
+         0.0
+        ],
+        [
+         13.4852813742386,
+         -13.5147186257614,
+         10.0
+        ]
+       ]
+      ],
+      "SpineEndsOf": [
+       "App::PropertyStringList",
+       [
+        "BinderReach",
+        "*",
+        "_;_;1073;MLN;5;E;0;_;_",
+        "_;_;1073;MLN;6;E;0;_;_",
+        "_;_;1073;MLN;7;E;0;_;_"
+       ]
+      ]
+     },
+     "shape": {
+      "area": 1910.1945574104295,
+      "box": [
+       -8.0000001,
+       -21.51471872576143,
+       -1.0000000111328645e-07,
+       13.485281374238573,
+       8.000000099999998,
+       18.0000001
+      ],
+      "boxExact": [
+       -8.0,
+       -21.514718625761432,
+       -2.449293598294707e-15,
+       13.485281374238573,
+       8.0,
+       18.0
+      ],
+      "centre": [
+       2.506948271149679,
+       -8.005782855894726,
+       8.638060373787077
+      ],
+      "counts": [
+       1,
+       7,
+       13,
+       8
+      ],
+      "type": "Solid",
+      "volume": 6048.4143959554995
+     },
+     "touched": false
+    },
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1098",
+ "label": "compat-change",
+ "why": "PR 677: a 'Right corner' pipe at fat arcs in crossing planes that refused now builds (extent-based reach; retry on B-spline copies)"
+}
