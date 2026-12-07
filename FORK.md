@@ -638,7 +638,8 @@ names it.
 | `infra/1377-compat-names-type` | infra | ops#1377 | - | `integration` `44728f854f` | `35e20a071f` (fork PR 692), 2026-12-06 | when the compat record's fields or the delta file format change |
 | `fix/i1098-kink-corner` | fix | ops#1098 | - | `integration` `bec6f90267` | `bf7fd8ba93` (fork PR 635), 2026-12-07 | never (fork feature) |
 | `fix/i1136-vertex-mitre` | fix | ops#1136 | - | open | `f3c16e154e` (fork PR 646), 2026-12-07 | drop if upstream's fillet builds Onshape's crease at a vertex where two picked edges meet |
-| `infra/1367-gen9` | infra | ops#1367, ops#1377 | - | `infra/1367-corpus-models` `d7634501e5` (fork PR 684) | (fork PR 688) | when a refusal's recorded before-state or the compat delta file format changes |
+| `infra/1367-gen9` | infra | ops#1367, ops#1377 | - | `infra/1367-corpus-models` `d7634501e5` (fork PR 684) | `091d4d0600` (fork PR 688), 2026-12-07 | when a refusal's recorded before-state or the compat delta file format changes |
+| `fix/i1334-ref-compat` | fix | ops#1334 | - | `integration` `67e6abb8af` | (fork PR 690) | drop if upstream's naming keeps unchanged elements' names when twins are added or removed |
 
 ## Fork-only commits in carried topics
 

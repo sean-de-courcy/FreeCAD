@@ -12725,3 +12725,598 @@ TEST(CodeSiblings, recordRoundTrip)
     EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "c0").isValid());
     EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, text.size() - 2) + "x1").isValid());
 }
+
+// ops#1334 fix (3): references saved by an older build whose elements are unchanged in place, under
+// names a later build renumbered (a twin group's `<k>of<n>` counter) or rehashed (a source's hash).
+// Names modelled on PR 682's PocketRefinedTee Cut (mac1334r). They pin today's outcomes (the
+// design's cases A1-A3, A5, B1; work in progress): fix 3a turns the first and the fourth into binds.
+namespace
+{
+
+// A rim vertex of the pocket's tool prism: `_;<a>,<b>;337;XTR;<index>;V;<count>;UPP;_`
+std::string prismVertex(const char* count, const char* index = "0")
+{
+    return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                {sketchEdge(1), sketchEdge(2)},
+                                                "337",
+                                                "XTR",
+                                                index,
+                                                'V',
+                                                count,
+                                                {"UPP"},
+                                                std::vector<std::string> {});
+}
+
+ElementFingerprint pointAt(double x, double y, double z)
+{
+    return fingerprint('V', "Point", {}, Base::Vector3d(x, y, z));
+}
+
+// The Tee's refined Cut, now: three survivors of a prism vertex group of 7, and a block vertex.
+std::vector<ElementFingerprint::Side> sidesOf(std::initializer_list<Base::Vector3d> directions)
+{
+    std::vector<ElementFingerprint::Side> sides;
+    for (const auto& d : directions) {
+        ElementFingerprint::Side side;
+        side.direction = d;
+        side.direction.Normalize();
+        sides.push_back(side);
+    }
+    return sides;
+}
+
+// PtV10's sides in the Tee (mac1334r's TeeCut record): the rim's two arcs' tangents and the wall line
+const std::vector<ElementFingerprint::Side>& rimSides()
+{
+    static const auto sides = sidesOf({Base::Vector3d(-1, 0, 0), Base::Vector3d(0, 0, -1), Base::Vector3d(0, 1, 0)});
+    return sides;
+}
+
+SolveInput renumberedRim(SolveInput::Entry entry,
+                         bool coincidentTwin = false,
+                         std::vector<ElementFingerprint::Side> nowSides = rimSides())
+{
+    SolveInput input;
+    input.diagonal = 400;
+    input.pool["Vertex"] = {
+        element("Vertex10", {prismVertex("3of7")}),
+        element("Vertex11", {prismVertex("0of7")}),
+        element("Vertex19", {prismVertex("6of7")}),
+        element("Vertex20", {lowFace({sketchEdge(5)})}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex10", pointAt(-60, 90, 0)},
+        {"Vertex11", pointAt(0, 30, -60)},
+        {"Vertex19", pointAt(0, 30, 60)},
+        {"Vertex20", pointAt(-180, -120, 120)},
+    };
+    now["Vertex10"].sides = nowSides;
+    if (coincidentTwin) {
+        input.pool["Vertex"].push_back(element("Vertex26", {prismVertex("5of7")}));
+        now["Vertex26"] = pointAt(-60, 90, 0);
+        now["Vertex26"].sides = nowSides;
+    }
+    input.entries = {std::move(entry)};
+    measure(input, now, nullptr);
+    return input;
+}
+
+SolveInput::Entry savedRimVertex(const char* count, Base::Vector3d at, int twins = 4, bool withSides = true)
+{
+    auto entry = missing(prismVertex(count), "Vertex");
+    entry.fingerprint = fingerprint('V', "Point", {}, at);
+    entry.fingerprint.twinCount = twins;
+    if (withSides) {
+        entry.fingerprint.sides = rimSides();
+    }
+    return entry;
+}
+
+}  // namespace
+
+TEST(RefCompat, renumberedTwinAloneAtThePlaceResolves)
+{
+    // A1 (PtV10): `1of5` saved, the group renumbered to `<k>of7`, Vertex10 alone at the place, sides kept
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0))))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Vertex10");
+    EXPECT_NE(outcome.evidence.find("twin renumbered: Vertex10 alone at its place, its sides kept (4 saved, 3 now)"),
+              std::string::npos)
+        << describe(outcome);
+}
+
+TEST(RefCompat, renumberedTwinNothingAtThePlace)
+{
+    // A2
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(10, 10, 10))))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex11 Vertex19 ] ambiguous");
+}
+
+TEST(RefCompat, renumberedTwinTwoAtThePlace)
+{
+    // A3
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0)), true))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex26 Vertex11 Vertex19 ] ambiguous: 2 elements at the saved place");
+}
+
+TEST(RefCompat, renumberedTwinOfAnotherIndexIsNoTwin)
+{
+    // A4: Vertex10 differs in the index too
+    auto input = renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0)));
+    input.pool["Vertex"][0] = element("Vertex10", {prismVertex("3of7", "1")});
+    auto outcome = Data::solveOwner(input)[0];
+    // Not a twin: 3a doesn't act; tier 3 takes it at the place as before (warned, tier 3)
+    EXPECT_EQ(describe(outcome).find("twin renumbered"), std::string::npos) << describe(outcome);
+}
+
+TEST(RefCompat, renumberedTwinWithItsSideReversedBreaks)
+{
+    // A9 (CC1 in kofN): the only member at the place, a side reversed: the other crossing
+    auto outcome = Data::solveOwner(renumberedRim(
+        savedRimVertex("1of5", Base::Vector3d(-60, 90, 0)), false,
+        sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 0, -1), Base::Vector3d(0, 1, 0)})))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex11 Vertex19 ] ambiguous: Vertex10 is the old element's twin (4 twins saved, 3 now)");
+}
+
+TEST(RefCompat, renumberedTwinWithoutSidesBreaks)
+{
+    // A10: no sides saved, or none now
+    for (bool savedSides : {false, true}) {
+        auto input = renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0), 4, savedSides),
+                                   false,
+                                   savedSides ? std::vector<ElementFingerprint::Side> {} : rimSides());
+        auto outcome = Data::solveOwner(input)[0];
+        EXPECT_EQ(describe(outcome), "broken  -1 [Vertex10 Vertex11 Vertex19 ] ambiguous: Vertex10 is the old element's twin (4 twins saved, 3 now)")
+            << savedSides;
+    }
+}
+
+TEST(RefCompat, renumberedTwinWithoutARecordBreaks)
+{
+    // A11: no twin count saved
+    auto outcome = Data::solveOwner(renumberedRim(savedRimVertex("1of5", Base::Vector3d(-60, 90, 0), 0)))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+// 646's class: an exact twin `V;1` saved at (10, 0, 0) moved 10 mm while a twin of another rank sits there
+SolveInput renumberedExact(int savedTwins,
+                           bool sidesThere = true,
+                           bool secondAtThePlace = false,
+                           int groupNow = 3)
+{
+    SolveInput input;
+    input.diagonal = 100;
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex1", pointAt(20, 0, 0)}, {"Vertex2", pointAt(10, 0, 0)}, {"Vertex3", pointAt(30, 0, 0)}};
+    input.pool["Vertex"] = {
+        element("Vertex1", {prismVertex("1")}),
+        element("Vertex2", {prismVertex("2")}),
+        element("Vertex3", {prismVertex("3")}),
+    };
+    if (groupNow >= 4) {
+        input.pool["Vertex"].push_back(element("Vertex4", {prismVertex("4")}));
+        now["Vertex4"] = pointAt(40, 0, 0);
+    }
+    if (secondAtThePlace) {
+        input.pool["Vertex"].push_back(element("Vertex5", {prismVertex("5")}));
+        now["Vertex5"] = pointAt(10, 0, 0);
+    }
+    for (auto& [index, fp] : now) {
+        fp.sides = rimSides();
+    }
+    if (!sidesThere) {
+        now["Vertex2"].sides = sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 0, -1), Base::Vector3d(0, 1, 0)});
+    }
+    auto entry = exact("Vertex1", "Vertex");
+    entry.exactName = prismVertex("1");
+    entry.fingerprint = pointAt(10, 0, 0);
+    entry.fingerprint.twinCount = savedTwins;
+    entry.fingerprint.sides = rimSides();
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    return input;
+}
+
+TEST(RefCompat, exactTwinMovedRenumberedGroupResolvesToThePlace)
+{
+    // A5 (646): group 4 saved, 3 now, Vertex2 alone at the place with the old sides
+    auto outcome = Data::solveOwner(renumberedExact(4))[0];
+    EXPECT_EQ(describe(outcome), "resolved Vertex2 4 [Vertex1 ] twin renumbered: Vertex2 alone where it was, its sides kept; Vertex1 holds the name (4 saved, 3 now)");
+}
+
+TEST(RefCompat, exactTwinMovedOtherSidesAtThePlaceBreaks)
+{
+    // A5b: the element there has other sides
+    auto outcome = Data::solveOwner(renumberedExact(4, false))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, exactTwinMovedGroupKeptIsATrade)
+{
+    // A6: the group as many as saved (a trade, ops#516)
+    auto outcome = Data::solveOwner(renumberedExact(3))[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, exactTwinMovedTwoAtThePlaceBreaks)
+{
+    // A7: two twins at the place
+    auto outcome = Data::solveOwner(renumberedExact(5, true, true))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(RefCompat, exactTwinMovedWithoutSidesBreaks)
+{
+    // A10 on the Exact path: no sides saved
+    auto input = renumberedExact(4);
+    input.entries[0].fingerprint.sides.clear();
+    EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
+}
+
+TEST(RefCompat, renumberedPermutationBindsBoth)
+{
+    // A15: X `V;1` at (10,0,0) (gone now), Y `V;2` at (20,0,0); now `V;2` at (10,0,0), `V;3` at (20,0,0),
+    // the group 4 saved, 3 now. Both bind, to different elements.
+    SolveInput input;
+    input.diagonal = 100;
+    input.pool["Vertex"] = {
+        element("Vertex2", {prismVertex("2")}),
+        element("Vertex3", {prismVertex("3")}),
+        element("Vertex4", {prismVertex("4")}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex2", pointAt(10, 0, 0)}, {"Vertex3", pointAt(20, 0, 0)}, {"Vertex4", pointAt(50, 0, 0)}};
+    for (auto& [index, fp] : now) {
+        fp.sides = rimSides();
+    }
+    auto x = missing(prismVertex("1"), "Vertex");
+    x.fingerprint = pointAt(10, 0, 0);
+    auto y = exact("Vertex2", "Vertex");
+    y.exactName = prismVertex("2");
+    y.fingerprint = pointAt(20, 0, 0);
+    for (auto* e : {&x, &y}) {
+        e->fingerprint.twinCount = 4;
+        e->fingerprint.sides = rimSides();
+    }
+    input.entries = {x, y};
+    measure(input, now, nullptr);
+    const auto outcomes = Data::solveOwner(input);
+    EXPECT_EQ(outcomes[1].status, SolveStatus::Resolved) << describe(outcomes[1]);
+    EXPECT_EQ(outcomes[1].element, "Vertex3") << describe(outcomes[1]);
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[0].element, "Vertex2") << describe(outcomes[0]);
+}
+
+TEST(RefCompat, rehashedLineWithCoincidentEdgeOfAnotherLineage)
+{
+    // A line whose name lost a source hash; another lineage's edge lies on it
+    auto cutEdge = [](int source) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(source)},
+                                                    "337", "CUT", "0", 'E', "1", {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    const std::string shell = Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {}, {sketchEdge(7)}, "337", "XTR", "0", 'E', "0of2", {"UPP"},
+        std::vector<std::string> {});
+    SolveInput input;
+    input.diagonal = 400;
+    input.pool["Edge"] = {
+        element("Edge12", {cutEdge(4)}),
+        element("Edge50", {shell}),
+        element("Edge3", {lowFace({sketchEdge(9)})}),
+    };
+    auto entry = missing(cutEdge(3), "Edge");
+    entry.fingerprint = lineX(-60, 60, 30, 0);
+    input.entries = {entry};
+    measure(input,
+            {{"Edge12", lineX(-60, 60, 30, 0)}, {"Edge50", lineX(-60, 60, 30, 0)}, {"Edge3", lineX(0, 50, -9, 9)}},
+            nullptr);
+    EXPECT_EQ(describe(Data::solveOwner(input)[0]), "resolved Edge12 1 [] overlap 0.33, sources overlap");
+}
+
+namespace
+{
+
+// LnE12 (mac1334r pair3): `_;<S1>,<S3>;337;CUT;0;E;<count>;GEN;_`, two identical lines in two shells; the build
+// renamed S3 to S4 in both. \a counts: the counters now (Edge12, Edge50); \a flags the mapper flags.
+SolveInput coincidentPair(std::pair<const char*, const char*> counts = {"1", "0"},
+                          int savedTwins = 2,
+                          std::vector<std::string> flags = {"GEN"},
+                          bool third = false,
+                          bool savedApart = false)
+{
+    auto cutEdge = [&](int source, const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(source)},
+                                                    "337", "CUT", "0", 'E', count, flags,
+                                                    std::vector<std::string> {});
+    };
+    SolveInput input;
+    input.diagonal = 400;
+    input.pool["Edge"] = {
+        element("Edge12", {cutEdge(4, counts.first)}),
+        element("Edge50", {cutEdge(4, counts.second)}),
+        element("Edge3", {lowFace({sketchEdge(9)})}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Edge12", lineX(-60, 60, 30, 0)}, {"Edge50", lineX(-60, 60, 30, 0)}, {"Edge3", lineX(0, 50, -9, 9)}};
+    const auto lineSides = sidesOf({Base::Vector3d(0, -1, 0), Base::Vector3d(0, -1, 0)});
+    now["Edge12"].sides = lineSides;
+    now["Edge50"].sides = lineSides;
+    if (third) {
+        input.pool["Edge"].push_back(element("Edge60", {cutEdge(4, "2")}));
+        now["Edge60"] = lineX(-60, 60, 30, 0);
+        now["Edge60"].sides = lineSides;
+    }
+    auto entry = missing(cutEdge(3, "1"), "Edge");
+    entry.fingerprint = lineX(-60, 60, 30, 0);
+    entry.fingerprint.twinCount = savedTwins;
+    entry.fingerprint.twinCentroid = savedApart ? Base::Vector3d(0, 60, 0) : *entry.fingerprint.center;
+    entry.fingerprint.sides = lineSides;
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    return input;
+}
+
+}  // namespace
+
+TEST(RefCompat, coincidentTwinsRenamedTogetherTheRankDecides)
+{
+    // B1 (LnE12)
+    auto outcome = Data::solveOwner(coincidentPair())[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge12") << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("coincident twins renamed together, Edge12 kept the old rank; Edge50 sits there too, its twin"),
+              std::string::npos)
+        << describe(outcome);
+    // Edge50 listed with the role `place`: the batch never gives it the quiet level
+    const auto at = std::find(outcome.candidates.begin(), outcome.candidates.end(), "Edge50");
+    ASSERT_NE(at, outcome.candidates.end()) << describe(outcome);
+    EXPECT_EQ(outcome.candidateRoles[at - outcome.candidates.begin()], "place");
+}
+
+TEST(RefCompat, coincidentTwinsRankedControlsBreak)
+{
+    // B2: `<k>of<n>` ORD twins; B10: `<k>of<n>` without ORD
+    for (const auto& flags : {std::vector<std::string> {"MOD", "ORD"}, std::vector<std::string> {"MOD"}}) {
+        auto input = coincidentPair({"1of2", "0of2"}, 2, flags);
+        auto outcome = Data::solveOwner(input)[0];
+        EXPECT_EQ(describe(outcome).find("renamed together"), std::string::npos) << describe(outcome);
+    }
+    // B2b: a third coincident twin (the group grew); B7: no twin record; B9: the group saved apart
+    EXPECT_EQ(Data::solveOwner(coincidentPair({"1", "0"}, 2, {"GEN"}, true))[0].status, SolveStatus::Broken);
+    EXPECT_EQ(Data::solveOwner(coincidentPair({"1", "0"}, 0))[0].status, SolveStatus::Broken);
+    EXPECT_EQ(Data::solveOwner(coincidentPair({"1", "0"}, 2, {"GEN"}, false, true))[0].status, SolveStatus::Broken);
+    // B4: both with the old counter (no rank to decide by): not twins of each other, never taken by rank
+    auto both = Data::solveOwner(coincidentPair({"1", "1"}))[0];
+    EXPECT_EQ(describe(both).find("renamed together"), std::string::npos) << describe(both);
+}
+
+TEST(RefCompat, coincidentTwinsRankKeptButSidesDifferBreaks)
+{
+    // B8: the pick's sides aren't the old element's (the shells reordered, the counter traded)
+    auto input = coincidentPair();
+    input.entries[0].fingerprint.sides = sidesOf({Base::Vector3d(0, 1, 0), Base::Vector3d(0, 1, 0)});
+    EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
+}
+
+namespace
+{
+
+// Data::rankAmongTwins() over \a input's edges at the saved place (\a place), as the batch's
+// migration calls it (ops#1334 fix 3h): the pick's index, or "" for none
+std::string migrationRank(const SolveInput& input, const std::vector<std::string>& place)
+{
+    std::vector<const std::vector<std::string>*> placeNames;
+    std::vector<ElementFingerprint> fingerprints;
+    std::vector<const std::vector<std::string>*> otherNames;
+    for (const auto& element : input.pool.at("Edge")) {
+        if (std::find(place.begin(), place.end(), element.index) == place.end()) {
+            otherNames.push_back(&element.names);
+        }
+    }
+    for (const auto& index : place) {
+        for (const auto& element : input.pool.at("Edge")) {
+            if (element.index == index) {
+                placeNames.push_back(&element.names);
+                fingerprints.push_back(input.fingerprintOf(index));
+            }
+        }
+    }
+    std::vector<const ElementFingerprint*> placeFingerprints;
+    for (const auto& fingerprint : fingerprints) {
+        placeFingerprints.push_back(&fingerprint);
+    }
+    const auto& entry = input.entries[0];
+    const int at = Data::rankAmongTwins(entry.oldName,
+                                        entry.fingerprint,
+                                        placeNames,
+                                        placeFingerprints,
+                                        otherNames,
+                                        input.continuationDistance * std::max(1.0, input.diagonal),
+                                        input.tolerances.angle);
+    return at < 0 ? std::string() : place[at];
+}
+
+}  // namespace
+
+TEST(RefCompat, migrationTakesTheRankAmongCoincidentTwins)
+{
+    // H1 (PtE28 in a naming migration): the batch's Missing branch finds Edge12 and Edge50 at the
+    // saved place, the stored index elsewhere; the member that kept the old rank is taken
+    const std::vector<std::string> pair {"Edge12", "Edge50"};
+    EXPECT_EQ(migrationRank(coincidentPair(), pair), "Edge12");
+    EXPECT_EQ(migrationRank(coincidentPair(), {"Edge50", "Edge12"}), "Edge12");
+    // H2-missing: none decided by the rank. A third twin (the group grew), no twin record, the
+    // group saved apart, `<k>of<n>` (ORD or not), both with the old counter, the pick's sides
+    // turned: the place stays ambiguous and the entry breaks as today
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, true), {"Edge12", "Edge50", "Edge60"}), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, true), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 0), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "0"}, 2, {"GEN"}, false, true), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1of2", "0of2"}, 2, {"MOD", "ORD"}), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1of2", "0of2"}, 2, {"MOD"}), pair), "");
+    EXPECT_EQ(migrationRank(coincidentPair({"1", "1"}), pair), "");
+    auto turned = coincidentPair();
+    turned.entries[0].fingerprint.sides = sidesOf({Base::Vector3d(0, 1, 0), Base::Vector3d(0, 1, 0)});
+    EXPECT_EQ(migrationRank(turned, pair), "");
+    // A coincident edge of another lineage at the place (A16's class): no rank among non-twins
+    auto other = coincidentPair();
+    other.pool["Edge"][1].names = {other.pool["Edge"][2].names[0]};
+    EXPECT_EQ(migrationRank(other, pair), "");
+}
+
+TEST(RefCompat, exactOrderedTwinMovedNearerTwinOffThePlaceBreaks)
+{
+    // Review pr1334-r1 C2: an ORD twin set translated +10 with a far member cut away. Nothing sits
+    // at the saved place (10, 0, 0); the twin block lists Vertex2, 7 mm off it, as the nearer twin.
+    // The renumbered rule wants the one element at the place itself: it breaks, as today.
+    auto ord = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(2)},
+                                                    "337", "XTR", "0", 'V', count, {"UPP", "ORD"},
+                                                    std::vector<std::string> {});
+    };
+    SolveInput input;
+    input.diagonal = 100;
+    input.pool["Vertex"] = {
+        element("Vertex1", {ord("1of3")}),
+        element("Vertex2", {ord("0of3")}),
+        element("Vertex3", {ord("2of3")}),
+    };
+    std::map<std::string, ElementFingerprint> now {
+        {"Vertex1", pointAt(20, 0, 0)}, {"Vertex2", pointAt(3, 0, 0)}, {"Vertex3", pointAt(40, 0, 0)}};
+    for (auto& [index, fp] : now) {
+        fp.sides = rimSides();
+    }
+    auto entry = exact("Vertex1", "Vertex");
+    entry.exactName = ord("1of3");
+    entry.fingerprint = pointAt(10, 0, 0);
+    entry.fingerprint.twinCount = 4;
+    entry.fingerprint.twinCentroid = Base::Vector3d(25, 0, 0);
+    entry.fingerprint.sides = rimSides();
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(describe(outcome).find("renumbered"), std::string::npos) << describe(outcome);
+}
+
+TEST(RefCompat, migrationRankedIndexMadePairIsNeverQuiet)
+{
+    // Review pr1334-r1 C1's premise: an index-made name (only IDX sections linked) can be ranked
+    // among coincident twins. The batch's P-beta 2 keep (no record, no warning) must not take a
+    // ranked pick (ElementSolverBatch.cpp, `place.ranked`): it goes to the warned place pick.
+    auto idx = [](const char* edge, int tag, const char* op) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {edge},
+                                                    std::vector<Data::MappedName> {},
+                                                    tag, op, 0, 'E', 0, {"IDX", "SRC"},
+                                                    std::vector<Data::MappedName> {});
+    };
+    auto cut = [&](const char* source, const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {idx("Edge1", 3088, "CUT"), idx(source, 3087, "MKR")},
+                                                    "337", "CUT", "0", 'E', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = coincidentPair();
+    input.pool["Edge"][0].names = {cut("Edge4", "1")};
+    input.pool["Edge"][1].names = {cut("Edge4", "0")};
+    input.entries[0].oldName = cut("Edge3", "1");
+    EXPECT_TRUE(App::indexMadeOnly(input.entries[0].oldName));
+    EXPECT_EQ(migrationRank(input, {"Edge12", "Edge50"}), "Edge12");
+}
+
+TEST(RefCompat, renumberedTwinsAreNeverQuiet)
+{
+    // The ops#1334 exceptions to I-S2, I-S5 and I-S6 (c909's ruling) bind only warned: a witness
+    // that fails if a 3a or 3b bind loses its warning. 3a: the pick is the old name's twin, so the
+    // batch's quiet test (mayBeQuietAtPlace) refuses it, and its evidence is the warned clause.
+    auto rim = renumberedRim(missing(prismVertex("1of5"), "Vertex"));
+    rim.entries[0].fingerprint = pointAt(-60, 90, 0);
+    rim.entries[0].fingerprint.twinCount = 4;
+    rim.entries[0].fingerprint.sides = rimSides();
+    const auto a1 = Data::solveOwner(rim)[0];
+    ASSERT_EQ(a1.status, SolveStatus::Resolved) << describe(a1);
+    // tier >= 2: the batch writes a record (and so a lasting warning) only for those
+    EXPECT_GE(a1.tier, 2) << describe(a1);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({a1.name}, rim.entries[0].oldName, true)) << describe(a1);
+    EXPECT_NE(a1.evidence.find("renumbered"), std::string::npos) << describe(a1);
+    const auto exactInput = renumberedExact(4);
+    const auto a5 = Data::solveOwner(exactInput)[0];
+    ASSERT_EQ(a5.status, SolveStatus::Resolved) << describe(a5);
+    EXPECT_GE(a5.tier, 2) << describe(a5);
+    EXPECT_FALSE(Data::mayBeQuietAtPlace({a5.name}, exactInput.entries[0].exactName, true)) << describe(a5);
+    EXPECT_NE(a5.evidence.find("twin renumbered"), std::string::npos) << describe(a5);
+    // 3b: the coincident twin listed with the role `place`, which App::reboundInPlace() never makes
+    // quiet, and the warned clause
+    const auto b1 = Data::solveOwner(coincidentPair())[0];
+    ASSERT_EQ(b1.status, SolveStatus::Resolved) << describe(b1);
+    EXPECT_GE(b1.tier, 2) << describe(b1);
+    EXPECT_NE(b1.evidence.find("coincident twins renamed together"), std::string::npos) << describe(b1);
+    EXPECT_NE(std::find(b1.candidateRoles.begin(), b1.candidateRoles.end(), "place"), b1.candidateRoles.end())
+        << describe(b1);
+}
+
+TEST(RefCompat, exactTwinMovedTwinOnlyThroughAnAliasBreaks)
+{
+    // Skeptic F1 (ops#1334 amendment): the element at the old place is a twin of the hit's other
+    // alias only, not of the name the reference holds. The batch's quiet test reads that name
+    // alone, so 3a's Exact path must judge twins by it too: no renumbered bind.
+    auto alias = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(7), sketchEdge(8)},
+                                                    "338", "CUT", "0", 'V', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = renumberedExact(4);
+    input.pool["Vertex"][0].names = {prismVertex("1"), alias("1")};
+    input.pool["Vertex"][1].names = {alias("2")};
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, exactTwinMovedGroupKeptThroughAnAliasIsATrade)
+{
+    // Review of the F1 fix: the group is counted over every alias of the hit, as the record counts
+    // it. Saved 3, now 3 (Vertex3 a twin through the hit's alias only): a trade, it breaks.
+    auto alias = [](const char* count) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(7), sketchEdge(8)},
+                                                    "338", "CUT", "0", 'V', count, {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    auto input = renumberedExact(3);
+    input.pool["Vertex"][0].names = {prismVertex("1"), alias("1")};
+    input.pool["Vertex"][2].names = {alias("3")};
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(describe(outcome), "broken  -1 [Vertex2 Vertex1 ] moved 10.000 mm; Vertex2 sits where it was");
+}
+
+TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
+{
+    // 3e (deferred, ops#1334): a vertex renamed by the build (a source hash), alone at the saved place, one of
+    // its sides now another direction (PtV18 on the Mac stack). The record holds the sides' directions, not
+    // where they sit, so no rule can call the neighbourhood unchanged: it must not bind silently. Today it
+    // breaks with the sides guard's words.
+    auto vertex = [](int source) {
+        return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                    {sketchEdge(1), sketchEdge(source)},
+                                                    "337", "CUT", "0", 'V', "0", {"GEN"},
+                                                    std::vector<std::string> {});
+    };
+    SolveInput input;
+    input.diagonal = 200;
+    input.pool["Vertex"] = {element("Vertex18", {vertex(4)}), element("Vertex2", {lowFace({sketchEdge(9)})})};
+    std::map<std::string, ElementFingerprint> now {{"Vertex18", pointAt(-0.5, 30.5, 60)}, {"Vertex2", pointAt(50, 0, 0)}};
+    now["Vertex18"].sides = sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 1, 0), Base::Vector3d(0, 0, 1)});
+    auto entry = missing(vertex(3), "Vertex");
+    entry.fingerprint = pointAt(-0.5, 30.5, 60);
+    entry.fingerprint.sides = sidesOf({Base::Vector3d(-1, 0, 0), Base::Vector3d(0, 1, 0), Base::Vector3d(0, 0, 1)});
+    input.entries = {entry};
+    measure(input, now, nullptr);
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("its sides are not the old element's"), std::string::npos) << describe(outcome);
+}
