@@ -652,6 +652,29 @@ class TestCompatMergeNames(unittest.TestCase):
             {"Wall.Placement.base[0]": {"old": 0.0, "new": 1.0}})
         self.assertIn("Placement", problem)
 
+    def testAMergedFacesIntegrationDriftIsHeld(self):
+        # FreeCAD-CH (ops#1367, c909 12-07): the merged face's own integration moves the solid's
+        # area by 2.5e-8 (RefineEllipticWall): the same solid, so the merge holds, with the area
+        # as a float entry at the delta tolerance
+        old, new = self.records()
+        new["objects"]["Wall"]["shape"]["area"] = 1000.0 * (1 + 2.5e-8)
+        entries, others = self.entries(old, new)
+        self.assertEqual(others, [])
+        self.assertIn("merges", entries["Wall.names"])
+        self.assertEqual(entries["Wall.shape.area"]["rel"], CompatRecord.DELTA_TOLERANCE[0])
+        self.assertEqual(self.lines(old, new, entries), [])
+
+    def testARealAreaChangeAcrossAMergeIsRefused(self):
+        # the region itself changed (1e-5 of the solid's area, 1e-6 of its volume), or the area just
+        # past the bound (2e-7): no merge entry
+        for field, value in (("area", 1000.0 * (1 + 1e-5)), ("volume", 5000.0 * (1 + 1e-6)),
+                             ("area", 1000.0 * (1 + 2e-7))):
+            old, new = self.records()
+            new["objects"]["Wall"]["shape"][field] = value
+            entries, _ = self.refused(old, new)
+            self.assertNotIn("merges", entries.get("Wall.names", {}), field)
+            self.assertIn("goes", CompatRecord.sameSolidProblem(old["objects"]["Wall"], new["objects"]["Wall"]))
+
     def testASmallFaceIsRefused(self):
         # each check alone: a piece under 1e-3 of a large face, and a new face too small for the print
         piece = {"a": ((0.0, 0.0, 0.0), 0.0004), "b": ((1.0, 0.0, 0.0), 10.0)}
