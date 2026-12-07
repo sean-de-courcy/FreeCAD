@@ -633,7 +633,8 @@ names it.
 | `fix/i1349-save-time` | fix | ops#1349 | - | `integration` `bec6f90267` | `b5f60831b6` (fork PR 668), 2026-12-06 | binary shape entries by default; the recovery timer skips unmodified documents |
 | `fix/i1334-tier1-same-source` | fix | ops#1334 | - | `integration` `19f03c0d54` | `67e6abb8af` (fork PR 681), 2026-12-06 | when tier 1's evidence check tells an identity code from the old element's itself |
 | `infra/1369-cli-timeout` | infra | ops#1369 | - | `integration` `693170af8d` | `34d0fca6ce` (fork PR 685), 2026-12-06 | when the CLI test suite's run time or the job's cold-build time changes |
-| `infra/1367-corpus-models` | infra | ops#1367 | - | `integration` `34d0fca6ce` | (fork PR 684) | when a declared result change needs a new corpus model |
+| `infra/1367-corpus-models` | infra | ops#1367 | - | `integration` `34d0fca6ce` | `44728f854f` (fork PR 684), 2026-12-06 | when a declared result change needs a new corpus model |
+| `infra/1367-compat-timeout` | infra | ops#1367 | - | `integration` `34d0fca6ce` | (fork PR 691) | when the compat gate's run time on CI or the desktop changes |
 
 ## Fork-only commits in carried topics
 
