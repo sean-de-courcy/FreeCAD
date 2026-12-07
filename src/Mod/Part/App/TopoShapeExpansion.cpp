@@ -11296,6 +11296,7 @@ TopoShape& TopoShape::makeElementFillet(
         const TopoShape first = *this;
         const std::string firstInvalid = firstError ? std::string() : FilletFallback::takeInvalidResult();
         const std::string firstNaming = FilletFallback::takeNamingOrder();
+        const std::string firstCornerBlend = FilletFallback::takeCornerBlend();
         // The first try's construction built nothing that stands (it failed, or refused OCCT's
         // invalid shape): what it recorded is dropped, as a staged try's is (the fourth skeptic's M2)
         firstRecord.reset();
@@ -11316,6 +11317,12 @@ TopoShape& TopoShape::makeElementFillet(
             catch (Standard_Failure& e) {
                 why = e.GetMessageString() ? e.GetMessageString() : "an OCCT failure";
             }
+            catch (const std::exception& e) {
+                why = e.what();
+            }
+            catch (...) {
+                why = "an unknown error";
+            }
             filletRetryable = false;
             if (built) {
                 retryRecord.passOn();
@@ -11328,6 +11335,10 @@ TopoShape& TopoShape::makeElementFillet(
             FilletFallback::takeNamingOrder();
             if (!firstNaming.empty()) {
                 FilletFallback::noteNamingOrder(firstNaming);
+            }
+            FilletFallback::takeCornerBlend();
+            if (!firstCornerBlend.empty()) {
+                FilletFallback::noteCornerBlend(firstCornerBlend);
             }
             if (firstError) {
                 std::rethrow_exception(firstError);
@@ -11434,7 +11445,7 @@ TopoShape& TopoShape::makeElementFillet(
                 const Data::IndexedName element = Data::IndexedName::fromConst("Edge", i);
                 ensureElementMap()->erase(element);
                 for (const auto& name : names) {
-                    setElementName(element, name.first, Tag);
+                    setElementName(element, name.first, Tag, &name.second);
                 }
                 break;
             }
@@ -12111,6 +12122,8 @@ TopoShape& TopoShape::makeElementFillet(
                 throw;
             }
             *this = exact;
+            // the exact construction stands where OCCT's shape was invalid: no retry (review r1 2)
+            filletRetryable = false;
         }
     }
     return *this;
