@@ -689,6 +689,9 @@ FRESH_SCRIPT = """\
 import os, traceback
 try:
     from PartDesignTests.Compat import make_generation
+    if os.environ.get("FREECAD_COMPAT_TEST_MODELS"):
+        from PartDesignTests.Compat import TestCompatCorpus
+        make_generation.models.MODELS.update(TestCompatCorpus.TEST_MODELS)
     make_generation.generate(
         os.environ["FREECAD_COMPAT_FRESH"], os.environ.get("FREECAD_COMPAT_MODELS", "").split() or None
     )
@@ -803,9 +806,11 @@ def runChildren(corpus, kinds, work, offset=0):
     return found
 
 
-def freshCorpus(work, models=None):
+def freshCorpus(work, models=None, testModels=False):
     """(corpus folder, None) of a fresh generation of every model (or of `models`) saved by this
-    build in `work` (FRESH_SCRIPT, in a child FreeCADCmd), or (None, why) if it saved none."""
+    build in `work` (FRESH_SCRIPT, in a child FreeCADCmd), or (None, why) if it saved none.
+    `testModels`: `models` may also name the test's own models (TEST_MODELS), which are in no
+    generation."""
     script = os.path.join(work, "fresh.py")
     with open(script, "w", encoding="utf-8") as fh:
         fh.write(FRESH_SCRIPT)
@@ -815,6 +820,9 @@ def freshCorpus(work, models=None):
     env.pop("FREECAD_TEST_NAMING_REVISION_OFFSET", None)
     env["FREECAD_COMPAT_FRESH"] = folder
     env.pop("FREECAD_COMPAT_MODELS", None)
+    env.pop("FREECAD_COMPAT_TEST_MODELS", None)
+    if testModels:
+        env["FREECAD_COMPAT_TEST_MODELS"] = "1"
     if models:
         env["FREECAD_COMPAT_MODELS"] = " ".join(models)
     logPath = os.path.join(work, "fresh.log")
@@ -837,6 +845,36 @@ def freshCorpus(work, models=None):
     os.makedirs(corpus)
     os.rename(folder, os.path.join(corpus, "gen0"))
     return corpus, None
+
+
+def RefusedRevolution(make):
+    """The test's own model (testRevisionBumpRetouchesARefusal), in no generation: a Body whose
+    only solid is a Revolution, through 360 degrees, of the rectangle x -5..5, y 0..10 about the
+    sketch's V axis (x = 0), which crosses it. A profile that straddles its axis sweeps through
+    itself, so the Revolution refuses by construction on every platform ("Revolve axis intersects
+    the sketch"), and the Body follows its Tip. The Sketch is valid."""
+    from PartDesignTests.Compat import models
+    from PartDesignTests.Scenarios import models as m
+
+    doc = make("RefusedRevolution")
+    body = m.body(doc)
+    sketch = models.attachedSketch(
+        body, "Sketch", models.plane(body, "XY_Plane"), m.rectangle(-5, 0, 5, 10)
+    )
+    revolution = body.newObject("PartDesign::Revolution", "Revolution")
+    revolution.Profile = sketch
+    revolution.ReferenceAxis = (sketch, ["V_Axis"])
+    revolution.Angle = 360
+    doc.recompute()
+    why = "ops#1303: the test's refusal by construction, an axis through the profile"
+    return {
+        "volumes": {},
+        "refused": {"Revolution": why, "Body": "ops#1303: follows its Tip, the refused Revolution"},
+    }
+
+
+# The tests' own models, built only into a test's fresh generation (freshCorpus's `testModels`)
+TEST_MODELS = {RefusedRevolution.__name__: RefusedRevolution}
 
 
 _work = None
@@ -1629,28 +1667,35 @@ class TestCompatCorpus(unittest.TestCase):
         print(f"COMPAT-FRESH every generation is older: {len(result['steps'])} fresh steps pass")
         shutil.rmtree(work, ignore_errors=True)
 
-    TOUCHED = re.compile(r"PipeBendJoin: (\w+)\.touched: expected false, got true")
+    TOUCHED = re.compile(r"RefusedRevolution: (\w+)\.touched: expected false, got true")
+    # the refused Revolution, and its Body, refused with it (it follows its Tip)
+    RETOUCHED = {"Revolution", "Body"}
 
     def testRevisionBumpRetouchesARefusal(self):
-        """FreeCAD-CH (ops#1303, c909's ruling 1; ops#1383): PipeBendJoin's Pipes fail on recompute
-        (recorded refusals), so they keep their naming stamp, and after a naming-revision bump the open
-        migrates them again: the roundtrip reopens them Touched where the saving build left them clean.
-        A fresh generation of it, saved by this build and gated with the test aid one revision up:
-        - with no entry, the roundtrip is red on Touched alone, and only on recorded refusals;
+        """FreeCAD-CH (ops#1303, c909's ruling 1; ops#1383): a refused object fails on recompute,
+        so it keeps its naming stamp, and after a naming-revision bump the open migrates it again:
+        the roundtrip reopens it Touched where the saving build left it clean. The test's own
+        model RefusedRevolution (a Revolution whose axis crosses its profile, refused by
+        construction on every platform; in no generation), saved by this build into a fresh
+        generation and gated with the test aid one revision up:
+        - with no entry, the roundtrip is red on Touched alone, on exactly RETOUCHED (the two
+          recorded refusals);
         - one touched entry per such object, with its why and revision, makes every pass green;
         - an entry with no why, and an entry on an object that isn't a refusal, are red."""
+        model = "RefusedRevolution"
         work = os.path.realpath(tempfile.mkdtemp(prefix="compat-touched-"))
         self.addCleanup(shutil.rmtree, work, True)
-        corpus, why = freshCorpus(work, ["PipeBendJoin"])
+        corpus, why = freshCorpus(work, [model], testModels=True)
         self.assertIsNone(why, f"the fresh generation (in {work}): {why}")
         folder = os.path.join(corpus, "gen0")
         info = manifest(folder)
-        stem = info["models"]["PipeBendJoin"][0]
-        with open(os.path.join(folder, "PipeBendJoin.oracle.json"), encoding="utf-8") as fh:
+        stem = info["models"][model][0]
+        with open(os.path.join(folder, model + ".oracle.json"), encoding="utf-8") as fh:
             saved = json.load(fh)["records"][stem]["objects"]
+        self.assertTrue(CompatRecord.isRefusal(saved["Revolution"]), "the Revolution builds")
 
         def run(entries, tag):
-            path = os.path.join(folder, "PipeBendJoin.delta.json")
+            path = os.path.join(folder, model + ".delta.json")
             if entries is not None:
                 with open(path, "w", encoding="utf-8") as fh:
                     json.dump({"format": 1, "issue": "ops#1303", "label": "compat-neutral",
@@ -1664,10 +1709,10 @@ class TestCompatCorpus(unittest.TestCase):
 
         found = run(None, "bare")
         lines = [line for problems in found.values() for line in problems]
-        self.assertEqual(sorted(found), ["gen0/PipeBendJoin/ordered, roundtrip"], lines)
+        self.assertEqual(sorted(found), [f"gen0/{model}/ordered, roundtrip"], lines)
         touched = {m[1] for m in map(self.TOUCHED.fullmatch, lines) if m}
         self.assertEqual(len(touched), len(lines), lines)
-        self.assertIn("PipeReach", touched)
+        self.assertEqual(touched, self.RETOUCHED, lines)
         for name in touched:
             self.assertTrue(CompatRecord.isRefusal(saved[name]), name)
         revision = info["namingRevision"] + 1
@@ -1678,12 +1723,12 @@ class TestCompatCorpus(unittest.TestCase):
 
         entries = {f"{name}.touched": entry(name) for name in touched}
         self.assertEqual(run(entries, "held"), {})
-        del entries["PipeReach.touched"]["why"]
-        entries["ProfileReach.touched"] = entry("ProfileReach")
+        del entries["Revolution.touched"]["why"]
+        entries["Sketch.touched"] = entry("Sketch")
         lines = [line for problems in run(entries, "bad").values() for line in problems]
-        self.assertTrue(any(l.startswith("PipeBendJoin: PipeReach.touched: a touched entry needs its why")
+        self.assertTrue(any(l.startswith(f"{model}: Revolution.touched: a touched entry needs its why")
                             for l in lines), lines)
-        self.assertTrue(any(l.startswith("PipeBendJoin: ProfileReach.touched: the object is no recorded refusal")
+        self.assertTrue(any(l.startswith(f"{model}: Sketch.touched: the object is no recorded refusal")
                             for l in lines), lines)
 
     def testTimings(self):
