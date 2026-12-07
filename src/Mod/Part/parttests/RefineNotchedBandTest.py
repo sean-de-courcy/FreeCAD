@@ -198,6 +198,44 @@ class RefineNotchedBandTest(unittest.TestCase):
                 normal = face.normalAt(u, v)
                 self.assertGreater(normal.x, 0.99)
 
+    def testConeFlattenedToItsCircle(self):
+        # The known class T divergence on a cone (ops#1303 site U, u1; notes/refine-classes-1223.md):
+        # a frustum widening upward from radius 5 to 10 over height 5, its lateral split on its seam
+        # line (u = 0), cut by a plane parallel to the axis at x = -5, tangent to the radius-5
+        # circle. The two hyperbolas the plane leaves meet at one vertex on that circle, so the
+        # lateral's boundary touches itself there: the refine keeps its two faces, where Onshape
+        # has one. With the plane 0.001 off the circle (no shared vertex) the lateral is one face.
+        # Pinned to today's split: face-count debt (ops#1223; Sean's ruling via c909, ops#673
+        # 7448296473: "Okay for now, goes as debt with the rest of the face number work").
+        def flattened(x):
+            cone = Part.makeCone(5, 10, 5)
+            blade = Part.Face(
+                Part.makePolygon([V(0, 0, -1), V(20, 0, -1), V(20, 0, 7), V(0, 0, 7), V(0, 0, -1)])
+            )
+            pieces = cone.generalFuse([blade])[0]
+            kept = [
+                f
+                for f in pieces.Faces
+                if not (
+                    f.Surface.TypeId == "Part::GeomPlane"
+                    and abs(abs(f.Surface.Axis.y) - 1) < 1e-9
+                    and abs(f.Surface.Position.y) < 1e-9
+                )
+            ]
+            split = Part.Solid(Part.Shell(kept))
+            return split.cut(Part.makeBox(40, 40, 20, V(x - 40, -20, -5)))
+
+        for x, faces in ((-5.0, 2), (-4.999, 1), (-5.001, 1)):
+            with self.subTest(x=x):
+                raw = flattened(x)
+                self.assertTrue(raw.isValid())
+                refined = raw.removeSplitter()
+                self.assertTrue(refined.isValid())
+                cones = [f for f in refined.Faces if f.Surface.TypeId == "Part::GeomCone"]
+                self.assertEqual(len(cones), faces)
+                self.assertTrue(relativelyEqual(refined.Volume, raw.Volume))
+                self.assertTrue(relativelyEqual(refined.Area, raw.Area))
+
 
 if __name__ == "__main__":
     unittest.main()
