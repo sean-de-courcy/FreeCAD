@@ -505,6 +505,55 @@ struct ConsumerPassScope
 // XLinks attached during an open whose owner documents were opened before it.
 static std::unordered_set<const PropertyLinkBase*> _ConsumerPassLinks;
 
+// The solver-off name match of a list's entry (ops#1334): entries of one list that held the same
+// stored name (a merge collapsed them onto one element) take that name's matches in turn when the
+// element splits again, the j-th such entry the j-th match, instead of all taking the first.
+// Set by the list loops around each entry's update; 0 everywhere else.
+static std::size_t _MatchOrdinal = 0;
+struct MatchOrdinalScope
+{
+    explicit MatchOrdinalScope(std::size_t ordinal)
+        : previous(_MatchOrdinal)
+    {
+        _MatchOrdinal = ordinal;
+    }
+    ~MatchOrdinalScope()
+    {
+        _MatchOrdinal = previous;
+    }
+    std::size_t previous;
+    MatchOrdinalScope(const MatchOrdinalScope&) = delete;
+    MatchOrdinalScope& operator=(const MatchOrdinalScope&) = delete;
+};
+
+// For each entry, how many earlier entries on the same object held the same stored name: the
+// name a solver-off update resolves (the shadow's new name, else its old name, else the sub),
+// taken before any entry is updated, since each update rewrites its shadow.
+static std::vector<std::size_t> matchOrdinals(const std::vector<App::DocumentObject*>* objs,
+                                              const std::vector<std::string>& subs,
+                                              const std::vector<PropertyLinkBase::ShadowSub>& shadows)
+{
+    std::vector<std::size_t> ordinals(subs.size(), 0);
+    std::map<std::pair<const App::DocumentObject*, std::string>, std::size_t> seen;
+    for (std::size_t i = 0; i < subs.size(); ++i) {
+        const App::DocumentObject* obj = objs && i < objs->size() ? (*objs)[i] : nullptr;
+        const std::string* name = &subs[i];
+        if (i < shadows.size()) {
+            if (!shadows[i].newName.empty()) {
+                name = &shadows[i].newName;
+            }
+            else if (!shadows[i].oldName.empty()) {
+                name = &shadows[i].oldName;
+            }
+        }
+        if (name->empty()) {
+            continue;
+        }
+        ordinals[i] = seen[{obj, *name}]++;
+    }
+    return ordinals;
+}
+
 // The properties whose references took the consumer pass in this session (ops#120), with the
 // names of the producer documents they took it for: their names into those are this build's from
 // then on, also while their document's revision stays older (it holds references into a document
@@ -1758,11 +1807,16 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                 std::vector<Data::MappedElement> foundMappedElements = geo->findSimilarNames(searchName);
                 
                 if (foundMappedElements.size()) {
-                    std::string frontIndexedName = foundMappedElements.front().index.toString();
+                    // Entries that held one name take its matches in turn (ops#1334); one past
+                    // the last match takes the first, as a single entry does
+                    const std::size_t taken =
+                        _MatchOrdinal < foundMappedElements.size() ? _MatchOrdinal : 0;
+                    const Data::MappedElement& match = foundMappedElements[taken];
+                    std::string frontIndexedName = match.index.toString();
                     elementName.oldName = namePrefix + frontIndexedName;
 
                     std::ostringstream ss;
-                    ss << namePrefix << Data::ComplexGeoData::elementMapPrefix() << foundMappedElements.front().name << '.' << frontIndexedName;
+                    ss << namePrefix << Data::ComplexGeoData::elementMapPrefix() << match.name << '.' << frontIndexedName;
 
                     elementName.newName = ss.str();
 
@@ -1776,8 +1830,16 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                                 << " guessed element reference " << ret->getFullName() << " "
                                 << (shadow.newName.size() ? shadow.newName : shadow.oldName)
                                 << " -> " << elementName.newName << ": "
-                                << foundMappedElements.size()
-                                << " names match, the first was taken"
+                                << foundMappedElements.size() << " names match, "
+                                << (taken == 0 ? std::string("the first")
+                                               : "match " + std::to_string(taken + 1))
+                                << " was taken"
+                                << (_MatchOrdinal >= foundMappedElements.size()
+                                        ? " (more entries held that name than it matches now)"
+                                        : _MatchOrdinal > 0
+                                        ? " (entries that held one name take its matches in "
+                                          "turn: their original order is not known)"
+                                        : "")
                                 << (canUseMultipleMatchedNames() ? " and the others added" : ""));
                     }
                 }
@@ -3054,7 +3116,12 @@ static bool updateLinkReference(App::PropertyLinkBase* prop,
     std::vector<std::string> newSubs = { };
     std::vector<PropertyLinkBase::ShadowSub> newShadows = { };
 
+    // With multiple matched names on, the loop below adds the other matches itself
+    const std::vector<std::size_t> ordinals = prop->canUseMultipleMatchedNames()
+        ? std::vector<std::size_t>(subs.size(), 0)
+        : matchOrdinals(nullptr, subs, shadows);
     for (size_t i = 0; i < subs.size(); i++) {
+        MatchOrdinalScope ordinal(ordinals[i]);
         if (prop->_updateElementReference(feature,
                                           link,
                                           subs[i],
@@ -5241,8 +5308,12 @@ void PropertyLinkSubList::updateElementReference(DocumentObject* feature, bool r
     }
     int i = 0;
     bool touched = false;
+    const std::vector<std::size_t> ordinals = canUseMultipleMatchedNames()
+        ? std::vector<std::size_t>(_lSubList.size(), 0)
+        : matchOrdinals(&_lValueList, _lSubList, _ShadowSubList);
     for (auto& sub : _lSubList) {
         auto obj = _lValueList[i];
+        MatchOrdinalScope ordinal(ordinals[i]);
         if (_updateElementReference(feature,
                                     obj,
                                     sub,
