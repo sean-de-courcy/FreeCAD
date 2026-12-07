@@ -28,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -71,6 +72,7 @@
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
@@ -4684,6 +4686,118 @@ LegSweep sweepLeg(
     return leg;
 }
 
+/// Trims each face surface of \a shape that is trimmed over a periodic direction to more than one
+/// period, by at most a few rounding steps, to just under one period, in place, its other direction
+/// kept. A sweep's torus along an arc can come out with its circle's direction trimmed to 2 pi plus
+/// one rounding step (macOS arm64, a spine read back from BRep: [pi - 1e-15, 3 pi]), and OCCT's
+/// B-spline converter then throws (Convert_TorusToBSplineSurface takes at most 2 pi), so the retry
+/// of sweepLegsAndMitre's trim never ran (ops#1380). The face loses a few rounding steps of its
+/// parameter range. False when a surface stays over a period or its trim moves otherwise
+bool trimToPeriod(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        TopLoc_Location location;
+        const Handle(Geom_RectangularTrimmedSurface) trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(
+            BRep_Tool::Surface(TopoDS::Face(faces.Current()), location)
+        );
+        if (trimmed.IsNull()) {
+            continue;
+        }
+        const Handle(Geom_Surface) basis = trimmed->BasisSurface();
+        for (const bool alongU : {true, false}) {
+            if (!(alongU ? basis->IsUPeriodic() : basis->IsVPeriodic())) {
+                continue;
+            }
+            const double period = alongU ? basis->UPeriod() : basis->VPeriod();
+            double u1 = 0;
+            double u2 = 0;
+            double v1 = 0;
+            double v2 = 0;
+            trimmed->Bounds(u1, u2, v1, v2);
+            const double low = alongU ? u1 : v1;
+            const double high = alongU ? u2 : v2;
+            if (high - low <= period) {
+                continue;
+            }
+            if (high - low > period * (1 + 16 * std::numeric_limits<double>::epsilon())) {
+                return false;
+            }
+            // Strictly under one period, so OCCT's periodic adjustment keeps the bounds as given
+            double end = low + period;
+            while (end - low >= period) {
+                end = std::nextafter(end, low);
+            }
+            // Both directions given: the one-direction form resets the other to the basis surface's
+            const double others[2] = {alongU ? v1 : u1, alongU ? v2 : u2};
+            if (alongU) {
+                trimmed->SetTrim(low, end, others[0], others[1]);
+            }
+            else {
+                trimmed->SetTrim(others[0], others[1], low, end);
+            }
+            double w1 = 0;
+            double w2 = 0;
+            double x1 = 0;
+            double x2 = 0;
+            trimmed->Bounds(w1, w2, x1, x2);
+            const double newLow = alongU ? w1 : x1;
+            const double newHigh = alongU ? w2 : x2;
+            const double otherLow = alongU ? x1 : w1;
+            const double otherHigh = alongU ? x2 : w2;
+            if (newLow != low || newHigh - newLow > period || newHigh - newLow < period - Precision::PConfusion()
+                || std::abs(otherLow - others[0]) > Precision::PConfusion()
+                || std::abs(otherHigh - others[1]) > Precision::PConfusion()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// A copy of \a shape (one solid) with its curves and surfaces as B-splines, its element map kept by
+/// order: none unless the converter keeps every vertex, edge and face at its index and the copy is
+/// one valid solid of the same volume (the retry of sweepLegsAndMitre's trim, ops#1098). A surface
+/// trimmed a few rounding steps over its period is first trimmed to the period, on a copy (ops#1380)
+std::optional<Part::TopoShape> nurbsCopy(const Part::TopoShape& shape)
+{
+    try {
+        BRepBuilderAPI_Copy copier(shape.getShape(), true);
+        if (!copier.IsDone() || !trimToPeriod(copier.Shape())) {
+            return std::nullopt;
+        }
+        BRepBuilderAPI_NurbsConvert convert(copier.Shape(), true);
+        if (!convert.IsDone()) {
+            return std::nullopt;
+        }
+        const TopoDS_Shape converted = convert.Shape();
+        for (TopAbs_ShapeEnum type : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
+            TopTools_IndexedMapOfShape these;
+            TopTools_IndexedMapOfShape those;
+            TopExp::MapShapes(shape.getShape(), type, these);
+            TopExp::MapShapes(converted, type, those);
+            if (these.Extent() != those.Extent()) {
+                return std::nullopt;
+            }
+            for (int i = 1; i <= these.Extent(); ++i) {
+                if (!convert.ModifiedShape(copier.ModifiedShape(these(i))).IsSame(those(i))) {
+                    return std::nullopt;
+                }
+            }
+        }
+        Part::TopoShape copy = shape;
+        copy.setShape(converted, false);
+        const double was = volumeOf(shape.getShape());
+        if (!isValidSolid(copy) || copy.countSubShapes(TopAbs_SOLID) != 1
+            || std::abs(volumeOf(converted) - was) > mitreVolumeTolerance * was) {
+            return std::nullopt;
+        }
+        return copy;
+    }
+    catch (const Standard_Failure&) {
+        return std::nullopt;
+    }
+}
+
 /// "Right corner" at the kinks of \a path where a leg is a curve (ops#1098), Onshape's rule
 /// (RB141, RB236-RB240; `notes\pipe-kink-corner-1098.md` sections 1 and 4): \a path is cut into
 /// its smooth legs at \a kinks, and each leg is swept on its own, the first from \a profiles,
@@ -4904,9 +5018,12 @@ Part::TopoShape sweepLegsAndMitre(
     // or from both legs less both sides' stubs, the result's torus came in three pieces (cutting
     // the stub after bared the parts of the torus before inside it), which refine doesn't merge
     auto volume = [](const Part::TopoShape& shape) { return volumeOf(shape.getShape()); };
+    // The piece's own extent, not its faces' control poles: on a torus cut from a fat tube the
+    // poles' box reached 1.3 times the reach for a stub that lies within 0.8 of it (ops#1098, a
+    // circle reaching near the axes of two arcs in crossing planes)
     auto within = [](const Part::TopoShape& piece, const gp_Pnt& at, double reach) {
         Bnd_Box box;
-        BRepBndLib::Add(piece.getShape(), box);
+        BRepBndLib::AddOptimal(piece.getShape(), box, false, false);
         if (box.IsVoid()) {
             return true;
         }
@@ -4961,121 +5078,26 @@ Part::TopoShape sweepLegsAndMitre(
             BRepPrimAPI_MakeBox(gp_Ax2(corner, side, frame.XDirection()), 2 * size, 2 * size, size).Shape()
         );
     };
-    Part::TopoShape joined = solids.front();
-    for (size_t k = 0; k < kinks.size(); ++k) {
-        const SpineKink& kink = kinks[k];
-        const Part::TopoShape& next = solids[k + 1];
-        Part::TopoShape fromBefore = make(TopoDS_Shape());
-        Part::TopoShape fromAfter = make(TopoDS_Shape());
-        try {
-            fromBefore.makeElementCut({joined, next});
-            fromAfter.makeElementCut({next, joined});
-        }
-        catch (const Base::Exception&) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        catch (const Standard_Failure&) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        // What is built so far holds the pipe's start; the leg after holds its own far end
-        const auto before = mainFirst(fromBefore.getSubTopoShapes(TopAbs_SOLID), caps.front().first);
-        const auto after = mainFirst(fromAfter.getSubTopoShapes(TopAbs_SOLID), caps[k + 1].second);
-        if (before.empty() || after.empty()) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        std::vector<Part::TopoShape> stubs;
-        double dropped = 0;
-        // The loose pieces kept, of the side before (never cut) and of the side after (fused)
-        std::vector<Part::TopoShape> keptBefore;
-        std::vector<Part::TopoShape> keptAfter;
-        double keptAfterVolume = 0;
-        // Each leg's straight extension with its section filled: the other side's envelope
-        TopoDS_Shape envelopes[2];
-        try {
-            for (int which = 0; which < 2; ++which) {
-                const TopoDS_Face section = TopoDS::Face(
-                    which == 0 ? kinkFaces[k] : kinkFaces[k].Moved(TopLoc_Location(turns[k]))
-                );
-                const gp_Vec along = which == 0 ? gp_Vec(kink.before) * extensions[k]
-                                                : gp_Vec(kink.after) * -extensions[k];
-                BRepBuilderAPI_MakeFace filled(BRepTools::OuterWire(section), true);
-                if (!filled.IsDone()) {
-                    return refuse(MitreRefusal::Reason::Join, kink);
-                }
-                envelopes[which] = BRepPrimAPI_MakePrism(filled.Face(), along).Shape();
-            }
-        }
-        catch (const Standard_Failure&) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        for (const auto* side : {&before, &after}) {
-            for (size_t i = 1; i < side->size(); ++i) {
-                if (!within((*side)[i].second, kink.at, reaches[k])) {
-                    return refuse(MitreRefusal::Reason::Join, kink);
-                }
-                // A piece the trim drops is a stub past the seam, holding some of its own leg's
-                // extension: Onshape drops the same, shortfall against the bisector mitre included
-                // (RB283-RB285, RB288; notes/pipe-kink-corner-1098.md section 12). A piece cut
-                // loose by the other leg's extension holds none of it and lies wholly in the plain
-                // leg: dropped, the arc leg lost 0.008 at "out" 5 with the circle 0.9 off (review
-                // r4). Onshape holds it (RB286): kept. A piece wholly on the other leg's side of
-                // the bisector plane (a hollow profile's wall in the other leg's bore) is what the
-                // mitre removes: dropped, the bore open as in Onshape (RB297-RB299, ops#1304).
-                // Readings that disagree refuse
-                const bool beforeSide = side == &before;
-                const DroppedPiece kind = droppedPieceKind(
-                    (*side)[i].second.getShape(),
-                    (*side)[i].first,
-                    plains[beforeSide ? k : k + 1].getShape(),
-                    kink,
-                    reaches[k],
-                    beforeSide,
-                    envelopes[beforeSide ? 1 : 0]
-                );
-                if (kind == DroppedPiece::Unsure) {
-                    return refuse(MitreRefusal::Reason::Join, kink);
-                }
-                if (kind == DroppedPiece::Loose) {
-                    if (beforeSide) {
-                        keptBefore.push_back((*side)[i].second);
-                    }
-                    else {
-                        keptAfter.push_back((*side)[i].second);
-                        keptAfterVolume += (*side)[i].first;
-                    }
-                    continue;
-                }
-                if (beforeSide) {
-                    stubs.push_back((*side)[i].second);
-                    dropped += (*side)[i].first;
-                }
-            }
-        }
-        Part::TopoShape fused = make(TopoDS_Shape());
-        try {
-            std::vector<Part::TopoShape> parts {joined, after.front().second};
-            parts.insert(parts.end(), keptAfter.begin(), keptAfter.end());
-            fused.makeElementFuse(parts);
-        }
-        catch (const Base::Exception&) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        catch (const Standard_Failure&) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        // One solid, of what is built so far plus the main piece after and the loose pieces kept
-        const double whole = volume(fused);
-        if (fused.getSubTopoShapes(TopAbs_SOLID).size() != 1
-            || std::abs(whole - volume(joined) - after.front().first - keptAfterVolume)
-                > mitreVolumeTolerance * whole) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        if (!stubs.empty()) {
-            std::vector<Part::TopoShape> trim {fused};
-            trim.insert(trim.end(), stubs.begin(), stubs.end());
-            Part::TopoShape trimmed = make(TopoDS_Shape());
+    // The trim and its checks, on the legs as swept, then, if it refuses, once more on B-spline copies
+    // of them: OCCT's booleans between two valid fat tubes around arcs in crossing planes came back
+    // silently wrong (an empty common, ops#1366), and on B-spline copies right. The retry keeps
+    // every check, adds its own (the cuts' common parts, the extensions' tips, the exact attempt's
+    // kinks), and is never taken for a path that crosses itself (ops#1098)
+    bool reachRefused = false;
+    bool retrying = false;
+    // Per kink the exact attempt passed: the volume built up to it
+    std::vector<double> exactJoined;
+    auto trimLegs = [&](const std::vector<Part::TopoShape>& solids,
+                        const std::vector<Part::TopoShape>& plains) -> Part::TopoShape {
+        Part::TopoShape joined = solids.front();
+        for (size_t k = 0; k < kinks.size(); ++k) {
+            const SpineKink& kink = kinks[k];
+            const Part::TopoShape& next = solids[k + 1];
+            Part::TopoShape fromBefore = make(TopoDS_Shape());
+            Part::TopoShape fromAfter = make(TopoDS_Shape());
             try {
-                trimmed.makeElementCut(trim);
+                fromBefore.makeElementCut({joined, next});
+                fromAfter.makeElementCut({next, joined});
             }
             catch (const Base::Exception&) {
                 return refuse(MitreRefusal::Reason::Join, kink);
@@ -5083,79 +5105,123 @@ Part::TopoShape sweepLegsAndMitre(
             catch (const Standard_Failure&) {
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
-            if (trimmed.getSubTopoShapes(TopAbs_SOLID).size() != 1) {
+            // What is built so far holds the pipe's start; the leg after holds its own far end
+            const auto before = mainFirst(fromBefore.getSubTopoShapes(TopAbs_SOLID), caps.front().first);
+            const auto after = mainFirst(fromAfter.getSubTopoShapes(TopAbs_SOLID), caps[k + 1].second);
+            if (before.empty() || after.empty()) {
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
-            const double made = volume(trimmed);
-            if (std::abs(made - (whole - dropped)) > mitreVolumeTolerance * made) {
-                return refuse(MitreRefusal::Reason::Join, kink);
+            // On the retry, the two cuts must take the same common part: the pieces of each side add up
+            // to its solid less one and the same overlap, which isn't empty (a cut that lost a stub kept
+            // the stub's leg whole, and every later check passed: the skeptic of ops#1098 section 17)
+            if (retrying) {
+                double sides[2] = {volume(joined), volume(next)};
+                for (const Part::TopoShape& piece : fromBefore.getSubTopoShapes(TopAbs_SOLID)) {
+                    sides[0] -= volume(piece);
+                }
+                for (const Part::TopoShape& piece : fromAfter.getSubTopoShapes(TopAbs_SOLID)) {
+                    sides[1] -= volume(piece);
+                }
+                const double slack = mitreVolumeTolerance * std::max(volume(joined), volume(next));
+                if (sides[0] <= slack || std::abs(sides[0] - sides[1]) > slack) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
             }
-            fused = trimmed;
-        }
-        if (byPlane[k]) {
-            // The section lies wholly on the inside of the turn: the legs meet in the bisector
-            // plane, the leg before with its extension up to the plane, the leg after with its
-            // extension back to it (Onshape, RB249-RB251). The trim kept a wedge of the leg
-            // before's extension past the plane, outside the leg after where a curved leg bends
-            // away from it: 0.006 at "out" 5 degrees (review r3). Each leg's straight extension
-            // less the other extended leg falls apart at the plane (the two straight tubes meet in
-            // it, in one ellipse); its pieces past the plane are cut from the trimmed result, as
-            // the stubs are. No boolean takes the plane itself: there the ellipse the tubes meet in
-            // lies in the plane's face, and OCCT's booleans with it came back silently wrong (a
-            // half lost, two solids, or the wedge unseen)
-            const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
-            Part::TopoShape atKink = make(kinkFaces[k]);
-            Part::TopoShape turnedKink = make(kinkFaces[k].Moved(TopLoc_Location(turns[k])));
-            std::vector<Part::TopoShape> past {fused};
-            double cutAway = 0;
-            for (const auto& [face, along, other, afterSide] :
-                 {std::tuple<const Part::TopoShape*, gp_Vec, const Part::TopoShape*, bool> {
-                      &atKink, gp_Vec(kink.before) * extensions[k], &next, true},
-                  std::tuple<const Part::TopoShape*, gp_Vec, const Part::TopoShape*, bool> {
-                      &turnedKink, gp_Vec(kink.after) * -extensions[k], &joined, false}}) {
-                Part::TopoShape outside = make(TopoDS_Shape());
-                try {
-                    Part::TopoShape tube = make(BRepPrimAPI_MakePrism(face->getShape(), along).Shape());
-                    outside.makeElementCut({tube, *other});
-                }
-                catch (const Base::Exception&) {
-                    return refuse(MitreRefusal::Reason::Join, kink);
-                }
-                catch (const Standard_Failure&) {
-                    return refuse(MitreRefusal::Reason::Join, kink);
-                }
-                for (const Part::TopoShape& piece : outside.getSubTopoShapes(TopAbs_SOLID)) {
-                    // A point of the piece (a thin crescent's centre of mass can lie outside it)
-                    const std::optional<gp_Pnt> held = pointInsideSolid(piece.getShape());
-                    if (!held) {
+            std::vector<Part::TopoShape> stubs;
+            double dropped = 0;
+            // The loose pieces kept, of the side before (never cut) and of the side after (fused)
+            std::vector<Part::TopoShape> keptBefore;
+            std::vector<Part::TopoShape> keptAfter;
+            double keptAfterVolume = 0;
+            // Each leg's straight extension with its section filled: the other side's envelope
+            TopoDS_Shape envelopes[2];
+            try {
+                for (int which = 0; which < 2; ++which) {
+                    const TopoDS_Face section = TopoDS::Face(
+                        which == 0 ? kinkFaces[k] : kinkFaces[k].Moved(TopLoc_Location(turns[k]))
+                    );
+                    const gp_Vec along = which == 0 ? gp_Vec(kink.before) * extensions[k]
+                                                    : gp_Vec(kink.after) * -extensions[k];
+                    BRepBuilderAPI_MakeFace filled(BRepTools::OuterWire(section), true);
+                    if (!filled.IsDone()) {
                         return refuse(MitreRefusal::Reason::Join, kink);
                     }
-                    const double side = gp_Vec(kink.at, *held).Dot(gp_Vec(normal));
-                    // Past the plane, and held by the result (the leg after's stubs were never
-                    // added): cut
-                    if ((afterSide ? side : -side) <= 0 || !inside(fused, *held)) {
-                        continue;
-                    }
-                    // Wholly past the plane: a piece across it would take material of this side
-                    // with it, unseen by the bookkeeping
-                    const double slack = 1e-6 * reaches[k] + Precision::Confusion();
-                    for (TopExp_Explorer it(piece.getShape(), TopAbs_FACE); it.More(); it.Next()) {
-                        for (const gp_Pnt& at : pointsInside(TopoDS::Face(it.Current()))) {
-                            const double from = gp_Vec(kink.at, at).Dot(gp_Vec(normal));
-                            if ((afterSide ? from : -from) < -slack) {
-                                return refuse(MitreRefusal::Reason::Join, kink);
-                            }
-                        }
-                    }
-                    past.push_back(piece);
-                    cutAway += volume(piece);
+                    envelopes[which] = BRepPrimAPI_MakePrism(filled.Face(), along).Shape();
                 }
             }
-            if (past.size() > 1) {
-                const double whole = volume(fused);
-                Part::TopoShape mitred = make(TopoDS_Shape());
+            catch (const Standard_Failure&) {
+                return refuse(MitreRefusal::Reason::Join, kink);
+            }
+            for (const auto* side : {&before, &after}) {
+                for (size_t i = 1; i < side->size(); ++i) {
+                    if (!within((*side)[i].second, kink.at, reaches[k])) {
+                        // The path crosses itself away from the kink: never retried
+                        reachRefused = true;
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    // A piece the trim drops is a stub past the seam, holding some of its own leg's
+                    // extension: Onshape drops the same, shortfall against the bisector mitre included
+                    // (RB283-RB285, RB288; notes/pipe-kink-corner-1098.md section 12). A piece cut
+                    // loose by the other leg's extension holds none of it and lies wholly in the plain
+                    // leg: dropped, the arc leg lost 0.008 at "out" 5 with the circle 0.9 off (review
+                    // r4). Onshape holds it (RB286): kept. A piece wholly on the other leg's side of
+                    // the bisector plane (a hollow profile's wall in the other leg's bore) is what the
+                    // mitre removes: dropped, the bore open as in Onshape (RB297-RB299, ops#1304).
+                    // Readings that disagree refuse
+                    const bool beforeSide = side == &before;
+                    const DroppedPiece kind = droppedPieceKind(
+                        (*side)[i].second.getShape(),
+                        (*side)[i].first,
+                        plains[beforeSide ? k : k + 1].getShape(),
+                        kink,
+                        reaches[k],
+                        beforeSide,
+                        envelopes[beforeSide ? 1 : 0]
+                    );
+                    if (kind == DroppedPiece::Unsure) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    if (kind == DroppedPiece::Loose) {
+                        if (beforeSide) {
+                            keptBefore.push_back((*side)[i].second);
+                        }
+                        else {
+                            keptAfter.push_back((*side)[i].second);
+                            keptAfterVolume += (*side)[i].first;
+                        }
+                        continue;
+                    }
+                    if (beforeSide) {
+                        stubs.push_back((*side)[i].second);
+                        dropped += (*side)[i].first;
+                    }
+                }
+            }
+            Part::TopoShape fused = make(TopoDS_Shape());
+            try {
+                std::vector<Part::TopoShape> parts {joined, after.front().second};
+                parts.insert(parts.end(), keptAfter.begin(), keptAfter.end());
+                fused.makeElementFuse(parts);
+            }
+            catch (const Base::Exception&) {
+                return refuse(MitreRefusal::Reason::Join, kink);
+            }
+            catch (const Standard_Failure&) {
+                return refuse(MitreRefusal::Reason::Join, kink);
+            }
+            // One solid, of what is built so far plus the main piece after and the loose pieces kept
+            const double whole = volume(fused);
+            if (fused.getSubTopoShapes(TopAbs_SOLID).size() != 1
+                || std::abs(whole - volume(joined) - after.front().first - keptAfterVolume)
+                    > mitreVolumeTolerance * whole) {
+                return refuse(MitreRefusal::Reason::Join, kink);
+            }
+            if (!stubs.empty()) {
+                std::vector<Part::TopoShape> trim {fused};
+                trim.insert(trim.end(), stubs.begin(), stubs.end());
+                Part::TopoShape trimmed = make(TopoDS_Shape());
                 try {
-                    mitred.makeElementCut(past);
+                    trimmed.makeElementCut(trim);
                 }
                 catch (const Base::Exception&) {
                     return refuse(MitreRefusal::Reason::Join, kink);
@@ -5163,131 +5229,289 @@ Part::TopoShape sweepLegsAndMitre(
                 catch (const Standard_Failure&) {
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
-                const double made = volume(mitred);
-                if (mitred.getSubTopoShapes(TopAbs_SOLID).size() != 1
-                    || std::abs(made - (whole - cutAway)) > mitreVolumeTolerance * made) {
+                if (trimmed.getSubTopoShapes(TopAbs_SOLID).size() != 1) {
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
-                fused = mitred;
-            }
-        }
-        // Nothing of either leg's extension is kept past the corner: the part of a main piece in
-        // its own extension, past the bisector plane of the turn, outside the other leg's tube
-        // run straight on from the kink, is empty in a right mitre (the two straight tubes
-        // meet in that plane, or the other leg holds it). An oblique turn of a rectangle kept a
-        // wedge of the arc's extension there, which no sampled point found (review r2,
-        // RectObliqueSliver): measured, not sampled
-        if (keepsExtension(before.front().second, kinkFaces[k], kink, extensions[k], reaches[k], true)
-            || keepsExtension(after.front().second, kinkFaces[k], kink, extensions[k], reaches[k], false)) {
-            return refuse(MitreRefusal::Reason::Join, kink);
-        }
-        // The loose pieces kept are checked as their main pieces are
-        for (const auto& [kept, beforeSide] : {std::pair {&keptBefore, true}, std::pair {&keptAfter, false}}) {
-            for (const Part::TopoShape& piece : *kept) {
-                if (keepsExtension(piece, kinkFaces[k], kink, extensions[k], reaches[k], beforeSide)) {
+                const double made = volume(trimmed);
+                if (std::abs(made - (whole - dropped)) > mitreVolumeTolerance * made) {
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
+                fused = trimmed;
             }
-        }
-        // Neither extension's far end is kept with its leg: where the two extended legs don't cut
-        // each other through (a profile set inward on a tight arc), a whole extension stayed
-        // attached to its leg, and the result grew with the extension's margin (review r1,
-        // SpurInward). Each end's points are asked of its own side's main piece: one inside the
-        // other leg lies outside that piece, as it does in a right mitre
-        for (const auto& [tips, kept, loose] :
-             {std::tuple {&caps[k].second, &before.front().second, &keptBefore},
-              std::tuple {&caps[k + 1].first, &after.front().second, &keptAfter}}) {
-            if (tips->empty() || std::ranges::any_of(*tips, [&](const gp_Pnt& tip) {
-                    return inside(*kept, tip)
-                        || std::ranges::any_of(*loose, [&](const Part::TopoShape& piece) {
-                               return inside(piece, tip);
-                           });
-                })) {
+            if (byPlane[k]) {
+                // The section lies wholly on the inside of the turn: the legs meet in the bisector
+                // plane, the leg before with its extension up to the plane, the leg after with its
+                // extension back to it (Onshape, RB249-RB251). The trim kept a wedge of the leg
+                // before's extension past the plane, outside the leg after where a curved leg bends
+                // away from it: 0.006 at "out" 5 degrees (review r3). Each leg's straight extension
+                // less the other extended leg falls apart at the plane (the two straight tubes meet in
+                // it, in one ellipse); its pieces past the plane are cut from the trimmed result, as
+                // the stubs are. No boolean takes the plane itself: there the ellipse the tubes meet in
+                // lies in the plane's face, and OCCT's booleans with it came back silently wrong (a
+                // half lost, two solids, or the wedge unseen)
+                const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
+                Part::TopoShape atKink = make(kinkFaces[k]);
+                Part::TopoShape turnedKink = make(kinkFaces[k].Moved(TopLoc_Location(turns[k])));
+                std::vector<Part::TopoShape> past {fused};
+                double cutAway = 0;
+                for (const auto& [face, along, other, afterSide] :
+                     {std::tuple<const Part::TopoShape*, gp_Vec, const Part::TopoShape*, bool> {
+                          &atKink, gp_Vec(kink.before) * extensions[k], &next, true},
+                      std::tuple<const Part::TopoShape*, gp_Vec, const Part::TopoShape*, bool> {
+                          &turnedKink, gp_Vec(kink.after) * -extensions[k], &joined, false}}) {
+                    Part::TopoShape outside = make(TopoDS_Shape());
+                    try {
+                        Part::TopoShape tube = make(BRepPrimAPI_MakePrism(face->getShape(), along).Shape());
+                        outside.makeElementCut({tube, *other});
+                    }
+                    catch (const Base::Exception&) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    catch (const Standard_Failure&) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    for (const Part::TopoShape& piece : outside.getSubTopoShapes(TopAbs_SOLID)) {
+                        // A point of the piece (a thin crescent's centre of mass can lie outside it)
+                        const std::optional<gp_Pnt> held = pointInsideSolid(piece.getShape());
+                        if (!held) {
+                            return refuse(MitreRefusal::Reason::Join, kink);
+                        }
+                        const double side = gp_Vec(kink.at, *held).Dot(gp_Vec(normal));
+                        // Past the plane, and held by the result (the leg after's stubs were never
+                        // added): cut
+                        if ((afterSide ? side : -side) <= 0 || !inside(fused, *held)) {
+                            continue;
+                        }
+                        // Wholly past the plane: a piece across it would take material of this side
+                        // with it, unseen by the bookkeeping
+                        const double slack = 1e-6 * reaches[k] + Precision::Confusion();
+                        for (TopExp_Explorer it(piece.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                            for (const gp_Pnt& at : pointsInside(TopoDS::Face(it.Current()))) {
+                                const double from = gp_Vec(kink.at, at).Dot(gp_Vec(normal));
+                                if ((afterSide ? from : -from) < -slack) {
+                                    return refuse(MitreRefusal::Reason::Join, kink);
+                                }
+                            }
+                        }
+                        past.push_back(piece);
+                        cutAway += volume(piece);
+                    }
+                }
+                if (past.size() > 1) {
+                    const double whole = volume(fused);
+                    Part::TopoShape mitred = make(TopoDS_Shape());
+                    try {
+                        mitred.makeElementCut(past);
+                    }
+                    catch (const Base::Exception&) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    catch (const Standard_Failure&) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    const double made = volume(mitred);
+                    if (mitred.getSubTopoShapes(TopAbs_SOLID).size() != 1
+                        || std::abs(made - (whole - cutAway)) > mitreVolumeTolerance * made) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                    fused = mitred;
+                }
+            }
+            // Nothing of either leg's extension is kept past the corner: the part of a main piece in
+            // its own extension, past the bisector plane of the turn, outside the other leg's tube
+            // run straight on from the kink, is empty in a right mitre (the two straight tubes
+            // meet in that plane, or the other leg holds it). An oblique turn of a rectangle kept a
+            // wedge of the arc's extension there, which no sampled point found (review r2,
+            // RectObliqueSliver): measured, not sampled
+            if (keepsExtension(before.front().second, kinkFaces[k], kink, extensions[k], reaches[k], true)
+                || keepsExtension(after.front().second, kinkFaces[k], kink, extensions[k], reaches[k], false)) {
                 return refuse(MitreRefusal::Reason::Join, kink);
             }
-        }
-        joined = fused;
-    }
-    if (!isValidSolid(joined)) {
-        return refuse(MitreRefusal::Reason::Join, kinks.front());
-    }
-    // It holds the legs: no less than their plain union, less, at a kink where the legs meet in the
-    // bisector plane, each plain leg's part past the plane outside the other leg (Onshape's mitre
-    // there doesn't hold all of a plain leg set inside the turn: the line doesn't cover the arc's
-    // start where it crosses the plane). Taken from the volume, not by fusing legs cut at the plane
-    Part::TopoShape plainUnion = make(TopoDS_Shape());
-    double notHeld = 0;
-    try {
-        plainUnion.makeElementFuse(plains);
-        for (size_t k = 0; k < kinks.size(); ++k) {
-            if (!byPlane[k]) {
-                continue;
+            // The loose pieces kept are checked as their main pieces are
+            for (const auto& [kept, beforeSide] : {std::pair {&keptBefore, true}, std::pair {&keptAfter, false}}) {
+                for (const Part::TopoShape& piece : *kept) {
+                    if (keepsExtension(piece, kinkFaces[k], kink, extensions[k], reaches[k], beforeSide)) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                }
             }
-            for (const auto& [leg, other, afterSide] :
-                 {std::tuple {k, k + 1, true}, std::tuple {k + 1, k, false}}) {
-                Part::TopoShape past = make(TopoDS_Shape());
-                past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(k, afterSide)});
-                Part::TopoShape outside = make(TopoDS_Shape());
-                outside.makeElementCut({past, plains[other]});
-                // A negative volume is a boolean gone wrong: taken as nothing, the stricter way
-                notHeld += std::max(0.0, volume(outside));
+            // Neither extension's far end is kept with its leg: where the two extended legs don't cut
+            // each other through (a profile set inward on a tight arc), a whole extension stayed
+            // attached to its leg, and the result grew with the extension's margin (review r1,
+            // SpurInward). Each end's points are asked of its own side's main piece: one inside the
+            // other leg lies outside that piece, as it does in a right mitre
+            for (const auto& [tips, kept, loose] :
+                 {std::tuple {&caps[k].second, &before.front().second, &keptBefore},
+                  std::tuple {&caps[k + 1].first, &after.front().second, &keptAfter}}) {
+                if (tips->empty() || std::ranges::any_of(*tips, [&](const gp_Pnt& tip) {
+                        return inside(*kept, tip)
+                            || std::ranges::any_of(*loose, [&](const Part::TopoShape& piece) {
+                                   return inside(piece, tip);
+                               });
+                    })) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
             }
+            if (retrying) {
+                // Neither extension's tip is in the result, unless the other leg holds it: its plain leg,
+                // as swept without extensions. Not the other side's main piece: that is the other leg less
+                // what is built so far, which lacks exactly the overlap the result holds, and a tip there is
+                // the other leg's own material (RP 5 and RP 9 of scripts/repro_1303_bend_join.py; ops#1098)
+                for (const auto& [tips, other] :
+                     {std::pair {&caps[k].second, &plains[k + 1]},
+                      std::pair {&caps[k + 1].first, &plains[k]}}) {
+                    // And none the other leg holds is missing from the result: the overlap is held (a
+                    // check that takes no boolean; not at a kink where the legs meet in the bisector
+                    // plane, whose result doesn't hold all of a plain leg)
+                    if (std::ranges::any_of(*tips, [&](const gp_Pnt& tip) {
+                            const bool held = inside(fused, tip);
+                            const bool theirs = inside(*other, tip);
+                            return (held && !theirs) || (!held && theirs && !byPlane[k]);
+                        })) {
+                        return refuse(MitreRefusal::Reason::Join, kink);
+                    }
+                }
+                // What the exact attempt built up to this kink, the retry builds too
+                if (k < exactJoined.size()
+                    && std::abs(volume(fused) - exactJoined[k]) > mitreVolumeTolerance * exactJoined[k]) {
+                    return refuse(MitreRefusal::Reason::Join, kink);
+                }
+            }
+            else {
+                exactJoined.push_back(volume(fused));
+            }
+            joined = fused;
         }
-    }
-    catch (const Base::Exception&) {
-        return refuse(MitreRefusal::Reason::Join, kinks.front());
-    }
-    catch (const Standard_Failure&) {
-        return refuse(MitreRefusal::Reason::Join, kinks.front());
-    }
-    const double made = volume(joined);
-    // The plain legs' fuse came back empty where the profile touches the turn's axis (both legs'
-    // caps there touch it at the kink). Where it isn't between the largest leg and the legs' sum,
-    // the result instead holds the points inside every plain leg's caps away from a kink and no
-    // less than the legs' sum less, per kink, both legs' straight extensions, which hold the part
-    // where the legs overlap
-    double largest = 0;
-    double sum = 0;
-    for (const Part::TopoShape& plain : plains) {
-        largest = std::max(largest, volume(plain));
-        sum += volume(plain);
-    }
-    const double united = plainUnion.isNull() ? 0 : volume(plainUnion);
-    if (united >= largest * (1 - mitreVolumeTolerance) && united <= sum * (1 + mitreVolumeTolerance)) {
-        if (made < (united - notHeld) * (1 - mitreVolumeTolerance)) {
+        if (!isValidSolid(joined)) {
             return refuse(MitreRefusal::Reason::Join, kinks.front());
         }
-    }
-    else {
-        double overlap = 0;
-        for (size_t k = 0; k < kinks.size(); ++k) {
-            GProp_GProps props;
-            BRepGProp::SurfaceProperties(kinkFaces[k], props);
-            overlap += 2 * props.Mass() * extensions[k];
-        }
-        if (made < sum - overlap) {
-            return refuse(MitreRefusal::Reason::Join, kinks.front());
-        }
-        for (size_t i = 0; i < plainCaps.size(); ++i) {
-            const std::vector<gp_Pnt>* ends[] = {i == 0 ? &plainCaps[i].first : nullptr,
-                                                 i + 1 == plainCaps.size() ? &plainCaps[i].second : nullptr};
-            for (const std::vector<gp_Pnt>* points : ends) {
-                if (points && (points->empty() || std::ranges::any_of(*points, [&](const gp_Pnt& at) {
-                        return !inside(joined, at);
-                    }))) {
-                    return refuse(MitreRefusal::Reason::Join, kinks.front());
+        // It holds the legs: no less than their plain union, less, at a kink where the legs meet in the
+        // bisector plane, each plain leg's part past the plane outside the other leg (Onshape's mitre
+        // there doesn't hold all of a plain leg set inside the turn: the line doesn't cover the arc's
+        // start where it crosses the plane). Taken from the volume, not by fusing legs cut at the plane
+        Part::TopoShape plainUnion = make(TopoDS_Shape());
+        double notHeld = 0;
+        try {
+            plainUnion.makeElementFuse(plains);
+            for (size_t k = 0; k < kinks.size(); ++k) {
+                if (!byPlane[k]) {
+                    continue;
+                }
+                for (const auto& [leg, other, afterSide] :
+                     {std::tuple {k, k + 1, true}, std::tuple {k + 1, k, false}}) {
+                    Part::TopoShape past = make(TopoDS_Shape());
+                    past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(k, afterSide)});
+                    Part::TopoShape outside = make(TopoDS_Shape());
+                    outside.makeElementCut({past, plains[other]});
+                    // A negative volume is a boolean gone wrong: taken as nothing, the stricter way
+                    notHeld += std::max(0.0, volume(outside));
                 }
             }
         }
-    }
-    if (joined.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
-        std::vector<std::pair<gp_Pnt, std::string>> breaks;
-        for (const SpineKink& kink : kinks) {
-            breaks.emplace_back(kink.at, "PCM" + corners.keyOf(kink.vertex));
+        catch (const Base::Exception&) {
+            return refuse(MitreRefusal::Reason::Join, kinks.front());
         }
-        markWhatTheFuseMade(joined, solids, breaks);
+        catch (const Standard_Failure&) {
+            return refuse(MitreRefusal::Reason::Join, kinks.front());
+        }
+        const double made = volume(joined);
+        // The plain legs' fuse came back empty where the profile touches the turn's axis (both legs'
+        // caps there touch it at the kink). Where it isn't between the largest leg and the legs' sum,
+        // the result instead holds the points inside every plain leg's caps away from a kink and no
+        // less than the legs' sum less, per kink, both legs' straight extensions, which hold the part
+        // where the legs overlap
+        double largest = 0;
+        double sum = 0;
+        for (const Part::TopoShape& plain : plains) {
+            largest = std::max(largest, volume(plain));
+            sum += volume(plain);
+        }
+        const double united = plainUnion.isNull() ? 0 : volume(plainUnion);
+        if (united >= largest * (1 - mitreVolumeTolerance) && united <= sum * (1 + mitreVolumeTolerance)) {
+            if (made < (united - notHeld) * (1 - mitreVolumeTolerance)) {
+                return refuse(MitreRefusal::Reason::Join, kinks.front());
+            }
+        }
+        else {
+            double overlap = 0;
+            for (size_t k = 0; k < kinks.size(); ++k) {
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(kinkFaces[k], props);
+                overlap += 2 * props.Mass() * extensions[k];
+            }
+            if (made < sum - overlap) {
+                return refuse(MitreRefusal::Reason::Join, kinks.front());
+            }
+            for (size_t i = 0; i < plainCaps.size(); ++i) {
+                const std::vector<gp_Pnt>* ends[] = {i == 0 ? &plainCaps[i].first : nullptr,
+                                                     i + 1 == plainCaps.size() ? &plainCaps[i].second : nullptr};
+                for (const std::vector<gp_Pnt>* points : ends) {
+                    if (points && (points->empty() || std::ranges::any_of(*points, [&](const gp_Pnt& at) {
+                            return !inside(joined, at);
+                        }))) {
+                        return refuse(MitreRefusal::Reason::Join, kinks.front());
+                    }
+                }
+            }
+        }
+        if (joined.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
+            std::vector<std::pair<gp_Pnt, std::string>> breaks;
+            for (const SpineKink& kink : kinks) {
+                breaks.emplace_back(kink.at, "PCM" + corners.keyOf(kink.vertex));
+            }
+            markWhatTheFuseMade(joined, solids, breaks);
+        }
+        return joined;
+    };
+    Part::TopoShape exact = trimLegs(solids, plains);
+    // Tests only: take the retry on a pipe that builds, to compare the two paths
+    const bool forced = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_FORCE_MITRE_RETRY") != 0 || !value) {
+            return false;
+        }
+        std::free(value);
+        return true;
+#else
+        return std::getenv("FREECAD_CH_FORCE_MITRE_RETRY") != nullptr;
+#endif
+    }();
+    if ((!exact.isNull() && !forced) || reachRefused) {
+        return exact;
     }
-    return joined;
+    const MitreRefusal first = refusal;
+    auto keepFirst = [&]() {
+        refusal = first;
+        return Part::TopoShape();
+    };
+    std::vector<Part::TopoShape> nurbsSolids;
+    std::vector<Part::TopoShape> nurbsPlains;
+    for (const auto& [from, to] : {std::pair {&solids, &nurbsSolids}, std::pair {&plains, &nurbsPlains}}) {
+        for (const Part::TopoShape& leg : *from) {
+            std::optional<Part::TopoShape> copy = nurbsCopy(leg);
+            if (!copy) {
+                return keepFirst();
+            }
+            to->push_back(*copy);
+        }
+    }
+    retrying = true;
+    Part::TopoShape retried;
+    try {
+        retried = trimLegs(nurbsSolids, nurbsPlains);
+    }
+    catch (const Base::Exception&) {
+        return keepFirst();
+    }
+    catch (const Standard_Failure&) {
+        return keepFirst();
+    }
+    if (retried.isNull() || reachRefused) {
+        return keepFirst();
+    }
+    return retried;
 }
 
 /// Whether \a a and \a b have their vertices at the same places

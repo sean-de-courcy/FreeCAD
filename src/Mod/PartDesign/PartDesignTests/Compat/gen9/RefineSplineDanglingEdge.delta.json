@@ -1,0 +1,47 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048); from s966b's Windows gate on 8bb7ae9f83's code (9a490138ec + PR 695); both halves as Windows sees them",
+ "changes": {
+  "RefineSplineDanglingEdge": {
+   "Refined.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(1.9993,0.0000,6.6614) m=4.0084 : _;_;{Source};MLN;19;E;0;_;_",
+     "Edge c=(4.1001,3.0024,6.7194) m=6.0199 : _;_;{Source};MLN;27;E;0;_;_",
+     "Edge c=(7.9993,0.0000,6.4373) m=8.0024 : _;_;{Source};MLN;20;E;0;_;_",
+     "Vertex c=(4.0000,0.0000,6.5440) m=0.0000 : _;_;{Source};MLN;5;V;0;_;_",
+     "Vertex c=(4.3000,6.0000,6.8900) m=0.0000 : _;_;{Source};MLN;10;V;0;_;_"
+    ],
+    "new": [
+     "Edge c=(5.9969,0.0000,6.5121) m=12.0107 : _;_;{Source};MLN;19;E;0;_;_",
+     "Edge c=(5.9969,0.0000,6.5121) m=12.0107 : _;_;{Source};MLN;20;E;0;_;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Refined.shape.counts[2]": {
+    "exact": true,
+    "new": 18,
+    "old": 20,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Refined.shape.counts[3]": {
+    "exact": true,
+    "new": 12,
+    "old": 14,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "why": "PR 686 (site U-a2): the B-spline uniter merges the patch's pieces despite an internal dangling edge, which the refine drops"
+}
