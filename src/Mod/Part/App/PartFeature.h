@@ -264,6 +264,12 @@ public:
         double& after
     ) const;
 
+    /// Whether \a oldElement in the snapshot taken before the shape changed
+    /// (searchElementCache()'s) lies within \a newElement of the shape now (ops#1378): the same
+    /// type, an edge or a face, no smaller, and every sample point of the old element on the new
+    /// one (its bounds and holes respected). False where it can't be told: no snapshot, a vertex.
+    bool elementCacheContains(const std::string& oldElement, const std::string& newElement) const;
+
     /// Whether \a newElement of the shape now lies within the box of \a oldElement in the snapshot
     /// (elementCacheSizes()'s), within a small slack: a split's piece does, a face that absorbed
     /// the old element doesn't (ops#1334 B2). False where it can't be told.
