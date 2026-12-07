@@ -12097,20 +12097,45 @@ class SmoothEdgeTest(unittest.TestCase):
         self.assertRefused(body, self.smoothEdges(body, V(13, 13, 0)))
 
 
-def lip_corner(blend, corner):
+class Tagger:
+    """Tags each shape it is given (1, 2, ...): Booleans of tagged shapes, and refine, build element
+    maps, as a document's features do; an untagged primitive has none (ops#1303 B round 2: the
+    retry reads refine's marker in the map)"""
+
+    def __init__(self):
+        self.tag = 0
+
+    def __call__(self, shape):
+        self.tag += 1
+        shape.Tag = self.tag
+        return shape
+
+
+def turned_cylinder(radius, height, base, axis, turn):
+    """Part.makeCylinder turned `turn` degrees about its own axis: the same solid, its seam and
+    its circles' parameters elsewhere (ops#1303 B round 2: results must not depend on them)"""
+    cylinder = Part.makeCylinder(radius, height, base, axis)
+    if turn:
+        cylinder.rotate(base, axis, turn)
+    return cylinder
+
+
+def lip_corner(blend, corner, turn=0.0, mapped=False):
     """RB6's corner (ops#898, ops#1027): a block 40 x 40 x 20; a sphere r 8 scaled 1.5 along z, centred
     (3, 3, 0), cut out above z 1; a cylinder r 7 about the same axis cut through z 0..1: a lip 1 thick
     whose floor at z 1 is 8 sqrt(1 - 1/144) - 7 = 0.972174 wide. Rounded `blend` where the scoop meets
     the outer walls (0: none) and `corner` on the lip's two vertical edges. Returns the body and the
-    rim chain at z 1: the r 7 arc, the two lip-corner arcs and the two short lines on the outer walls."""
-    block = Part.makeBox(40, 40, 20)
+    rim chain at z 1: the r 7 arc, the two lip-corner arcs and the two short lines on the outer walls.
+    `mapped`: the primitives are tagged, so the body carries an element map (as a document's does)."""
+    tag = Tagger() if mapped else (lambda shape: shape)
+    block = tag(Part.makeBox(40, 40, 20))
     sphere = Part.makeSphere(8)
     scale = FreeCAD.Matrix()
     scale.A33 = 1.5
-    sphere = sphere.transformGeometry(scale)
+    sphere = tag(sphere.transformGeometry(scale))
     sphere.translate(V(3, 3, 0))
-    upper = sphere.common(Part.makeBox(60, 60, 60, V(-30, -30, 1)))
-    body = block.cut(upper).cut(Part.makeCylinder(7, 1, V(3, 3, 0))).removeSplitter()
+    upper = sphere.common(tag(Part.makeBox(60, 60, 60, V(-30, -30, 1))))
+    body = block.cut(upper).cut(tag(turned_cylinder(7, 1, V(3, 3, 0), V(0, 0, 1), turn))).removeSplitter()
 
     def mid(edge):
         return edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2)
@@ -14000,3 +14025,314 @@ class RingMitreTest(unittest.TestCase):
     def testPartialRing(self):
         """11. Six consecutive ring edges of h6 (five mitres, two free ends at 4-edge vertices)"""
         self.skipTest("today's outcome not measured and no Onshape row (O15): asserted once it is")
+
+
+def old_vertices(unrefined, edges):
+    """The points of `unrefined`'s vertices that lie inside one of `edges` (not at its ends): where
+    the body's circles were in pieces before refine fused them (ops#1303 B)"""
+    points = []
+    for edge in edges:
+        ends = [v.Point for v in edge.Vertexes]
+        for v in unrefined.Vertexes:
+            p = v.Point
+            if edge.distToShape(v)[0] < 1e-7 and all((p - q).Length > 1e-6 for q in ends):
+                if all((p - q).Length > 1e-6 for q in points):
+                    points.append(p)
+    return points
+
+
+def resplit(body, points):
+    """`body` with its edges split at `points` (each on an edge): the same solid, in the pieces
+    refine left before ops#1303 B"""
+    pieces = body.generalFuse([Part.Vertex(p) for p in points])[0].Solids
+    assert len(pieces) == 1
+    return pieces[0]
+
+
+def edges_along(shape, chain):
+    """`shape`'s edges that lie on `chain` (another shape's edges, cut into edges differently)"""
+
+    def mid(e):
+        return Part.Vertex(e.valueAt((e.FirstParameter + e.LastParameter) / 2))
+
+    return [e for e in shape.Edges if any(c.distToShape(mid(e))[0] < 1e-7 for c in chain)]
+
+
+def circle_edges(edges, radius):
+    def isCircle(e):
+        try:
+            return e.Curve.TypeId == "Part::GeomCircle"
+        except TypeError:  # an edge with no curve type Python knows (the lip's scaled sphere)
+            return False
+
+    return [e for e in edges if isCircle(e) and abs(e.Curve.Radius - radius) < 1e-7]
+
+
+def middle_split(body, arcs):
+    """`body` with each of `arcs` split at its middle: the retry's input (ops#1303 B round 2)"""
+    return resplit(body, [a.valueAt((a.FirstParameter + a.LastParameter) / 2) for a in arcs])
+
+
+class FusedCircleInputTest(unittest.TestCase):
+    """ops#1303 B round 2: refine fuses a circle's pieces between the same two faces into one edge,
+    as Onshape's bodies have it, and marks the edge in its element map (an alias ending in an `RFF`
+    section). The dress-up gets each body below with that circle as one edge, where before it got
+    the pieces. Where the round fails on the fused arc, it retries once with the marked arcs near
+    the selection split at their middles, and builds what that split body builds. The result is a
+    property of the solid and the selection, not of where its circle's parameter starts: each case
+    is run with its cylinder turned about its own axis (0, 90 and 120 degrees: the seam and the
+    arcs' parameters move, the solid doesn't). The bodies are mapped (tagged primitives), as a
+    document's are; an unmapped body has no marker and keeps the refusal (macrefuab 5's triage,
+    r2/triage.md; the third to fifth skeptics)"""
+
+    TURNS = (0.0, 90.0, 120.0)
+
+    def assertFused(self, edges, radius):
+        circles = circle_edges(edges, radius)
+        self.assertEqual(len(circles), 1, "the circle reaches the dress-up as one edge")
+        return circles[0]
+
+    def assertSameSolid(self, fused, split):
+        self.assertTrue(fused.isValid())
+        self.assertEqual(len(fused.Solids), 1)
+        self.assertAlmostEqual(fused.Volume, split.Volume, delta=1e-6)
+        self.assertAlmostEqual(fused.Area, split.Area, delta=1e-5)
+        self.assertLess(symmetric_difference(fused, split), 1e-6)
+        self.assertEqual(len(fused.Faces), len(split.Faces))
+
+    def plate(self, turn, mapped=True):
+        tag = Tagger() if mapped else (lambda shape: shape)
+        box = tag(Part.makeBox(20, 20, 3))
+        return box.fuse(tag(turned_cylinder(12, 3, V(20, 10, 0), V(0, 0, 1), turn))).removeSplitter()
+
+    def testReflexCornerWithACircle(self):
+        # CornerWithACircleTest.testReflexCornerWithACircle's plate: the disc's rim outside the
+        # box is one 247 degree arc between the two reflex corners. Its control splits both arcs
+        # (top, selected; bottom, on the selected edges' wall) at their middles, not where the
+        # pieces ended: turned 120 degrees the cylinder's seam lands near one end of the arc, and a
+        # split near an end refuses r 3 where the solid takes it (the fourth skeptic's M8)
+        for turn in self.TURNS:
+            plate = self.plate(turn)
+            edges = edges_at(plate, 3.0)
+            arc = self.assertFused(edges, 12)
+            self.assertGreater(arc.LastParameter - arc.FirstParameter, math.pi)
+            split = middle_split(plate, circle_edges(plate.Edges, 12))
+            for r in (3.0, 1.0):
+                with self.subTest(turn=turn, r=r):
+                    self.assertSameSolid(plate.makeFillet(r, edges), split.makeFillet(r, edges_along(split, edges)))
+
+    def testLipCornerWithoutOverflow(self):
+        # LipCornerOverflowTest.testWithoutOverflowTheCornerAtLeastTheRadiusBuilds: the r 7 rim arc
+        # of the chain is one edge; Onshape's area changes (RB6). Turned 0 and 90 degrees, refine
+        # fused the arc from the cylinder's pieces: the round retries with both r 7 arcs (z 1,
+        # selected; z 0, on the same wall) split at their middles, 19 faces as from the pieces.
+        # Turned 120, the seam lies outside the arc: the cylinder left it whole, refine fused
+        # nothing, and r 0.9 and 0.97 refuse as before B (ops#1375, debt)
+        for turn in self.TURNS:
+            body, chain = lip_corner(0.8, 1.0, turn, mapped=True)
+            self.assertFused(chain, 7)
+            split = middle_split(body, circle_edges(body.Edges, 7))
+            for radius, area in ((0.9, -7.131906), (0.97, -7.665097)):
+                with self.subTest(turn=turn, r=radius):
+                    if turn == 120.0:
+                        with self.assertRaises(Exception):
+                            body.makeFillet(radius, chain)
+                        continue
+                    fused = body.makeFillet(radius, chain)
+                    self.assertAlmostEqual(fused.Area - body.Area, area, delta=1e-4)
+                    self.assertEqual(len(fused.Faces), 19)
+                    self.assertSameSolid(fused, split.makeFillet(radius, edges_along(split, chain)))
+
+    def half(self, x0, length, turn, r=9.0, tag=lambda shape: shape):
+        # RunOnPastEndTest.half with its cylinder turned
+        cyl = tag(turned_cylinder(r, length, V(x0, 10, 10), V(1, 0, 0), turn))
+        return cyl.common(tag(Part.makeBox(length, 20, r, V(x0, 0, 10 - r))))
+
+    def handle(self, turn, mapped=True):
+        tag = Tagger() if mapped else (lambda shape: shape)
+        return tag(Part.makeBox(30, 20, 10)).fuse(self.half(30, 10, turn, tag=tag)).removeSplitter()
+
+    def testFootRoundedFirst(self):
+        # RunOnPastEndTest.testFootRoundedFirst: the handle's foot half circle on the end face
+        # x = 30 is one edge; its round r 1 fails on it (OCCT's invalid shape), and the retry with
+        # both handle arcs split at their middles builds the split body's round; the r 4 round over
+        # it is refused for the same cause (ops#898 debt)
+        test = RunOnPastEndTest()
+        for turn in self.TURNS:
+            base = self.handle(turn)
+            foot = [e for e in circle_edges(base.Edges, 9) if all(abs(v.Point.x - 30) < 1e-7 for v in e.Vertexes)]
+            self.assertFused(foot, 9)
+            split = middle_split(base, circle_edges(base.Edges, 9))
+            with self.subTest(turn=turn):
+                rounded = base.makeFillet(1, foot)
+                splitRounded = split.makeFillet(1, edges_along(split, foot))
+                self.assertSameSolid(rounded, splitRounded)
+                self.assertAlmostEqual(rounded.Volume, 7278.563341, delta=1e-5)
+                self.assertEqual(len(rounded.Faces), 11)
+                for shape in (rounded, splitRounded):
+                    with self.assertRaisesRegex(Exception, "a vertex where 4 edges meet"):
+                        shape.makeFillet(4, test.tops(shape, 10, (0.0, 20.0)))
+
+    def testUnmappedBodiesKeepTheRefusal(self):
+        # The retry reads refine's marker in the element map: a body with no map has nothing
+        # marked, and the round on the fused arc refuses as on B before the retry (loud).
+        # Documents' bodies are always mapped. The lip and the foot are mapped even from untagged
+        # primitives (their own first round maps them), so their maps are cleared here
+        def unmapped(shape):
+            shape = shape.copy()
+            shape.ElementMap = {}
+            self.assertEqual(shape.ElementMapSize, 0)
+            return shape
+
+        for turn in (0.0, 90.0):
+            with self.subTest(turn=turn, case="reflex r 3"):
+                plate = self.plate(turn, mapped=False)
+                self.assertEqual(plate.ElementMapSize, 0)
+                with self.assertRaises(Exception):
+                    plate.makeFillet(3.0, edges_at(plate, 3.0))
+            with self.subTest(turn=turn, case="lip r 0.9"):
+                body, chain = lip_corner(0.8, 1.0, turn)
+                body = unmapped(body)
+                with self.assertRaises(Exception):
+                    body.makeFillet(0.9, edges_along(body, chain))
+            with self.subTest(turn=turn, case="foot r 1"):
+                base = unmapped(self.handle(turn, mapped=False))
+                foot = [e for e in circle_edges(base.Edges, 9) if all(abs(v.Point.x - 30) < 1e-7 for v in e.Vertexes)]
+                with self.assertRaises(Exception):
+                    base.makeFillet(1, foot)
+
+    def testRetryTriggers(self):
+        # The retry runs only on the outermost round's own failed or invalid outcome on a body with
+        # marked arcs near the selection: never where the round builds, on an unmapped body, or on a
+        # designed refusal (the rounded foot's r 4 over a vertex of 4 edges)
+        def retries(fn):
+            before = Part.__fusedArcRetries__()
+            try:
+                fn()
+            except Exception:
+                pass
+            return Part.__fusedArcRetries__() - before
+
+        plate = self.plate(0.0)
+        self.assertEqual(retries(lambda: plate.makeFillet(1.0, edges_at(plate, 3.0))), 0)
+        self.assertEqual(retries(lambda: plate.makeFillet(3.0, edges_at(plate, 3.0))), 1)
+        unmapped = self.plate(0.0, mapped=False)
+        self.assertEqual(retries(lambda: unmapped.makeFillet(3.0, edges_at(unmapped, 3.0))), 0)
+        base = self.handle(0.0)
+        foot = [e for e in circle_edges(base.Edges, 9) if all(abs(v.Point.x - 30) < 1e-7 for v in e.Vertexes)]
+        self.assertEqual(retries(lambda: base.makeFillet(1, foot)), 1)  # OCCT's invalid shape: retried
+        rounded = base.makeFillet(1, foot)
+        tops = RunOnPastEndTest().tops(rounded, 10, (0.0, 20.0))
+        self.assertEqual(retries(lambda: rounded.makeFillet(4, tops)), 0)
+
+    def testUnselectedArcKeepsItsNames(self):
+        # The fifth skeptic's M4: an unselected fused arc the round leaves in place is one edge
+        # with the base's names whether the round builds (the plate at r 1: copied) or retries
+        # (the lip at r 0.9: its z 0 r 7 arc split, then joined back), so a reference to it holds
+        # either way. The names are the first name and the same set: alias order past the first
+        # is not stable (MappedNameRef::append inserts after the head; the fifth skeptic's B2).
+        # The plate retries only at r 3, its thickness, where the round takes the whole wall and
+        # the bottom arc is the round's edge: there it stays in two, between two torus halves, as
+        # the pieces gave on integration (named in the PR as debt)
+        def bottomArc(shape, z, radius):
+            arcs = [
+                i
+                for i, e in enumerate(shape.Edges, 1)
+                if any(e.isSame(c) for c in circle_edges(edges_at(shape, z), radius))
+            ]
+            self.assertEqual(len(arcs), 1, "the unselected arc is one edge")
+            return Part.__elementMappedNames__(shape, "Edge%d" % arcs[0])
+
+        def assertSameNames(names, want):
+            self.assertEqual(names[0], want[0])
+            self.assertEqual(sorted(names), sorted(want))
+
+        for turn in (0.0, 90.0):
+            plate = self.plate(turn)
+            want = bottomArc(plate, 0.0, 12)
+            with self.subTest(turn=turn, case="plate r 1, built"):
+                retried = Part.__fusedArcRetries__()
+                result = plate.makeFillet(1.0, edges_at(plate, 3.0))
+                self.assertEqual(Part.__fusedArcRetries__(), retried)
+                assertSameNames(bottomArc(result, 0.0, 12), want)
+            body, chain = lip_corner(0.8, 1.0, turn, mapped=True)
+            want = bottomArc(body, 0.0, 7)
+            with self.subTest(turn=turn, case="lip r 0.9, retried"):
+                retried = Part.__fusedArcRetries__()
+                result = body.makeFillet(0.9, chain)
+                self.assertEqual(Part.__fusedArcRetries__(), retried + 1)
+                assertSameNames(bottomArc(result, 0.0, 7), want)
+
+    def testRunOnPastItsEndIsRefused(self):
+        # RunOnPastEndTest.testRefusals' first case, the acceptance test (P2: never a silent
+        # result): with the handle's arcs fused, the round built the plain handle's run-on
+        # (removed 230.132262) as if the block standing on the handle weren't there
+        test = RunOnPastEndTest()
+        for turn in self.TURNS:
+            block = Part.makeBox(30, 20, 10)
+            unrefined = block.fuse(self.half(30, 10, turn)).fuse(Part.makeBox(10, 20, 15, V(40, 0, 0)))
+            base = unrefined.removeSplitter()
+            arcs = circle_edges(base.Edges, 9)
+            self.assertEqual(len(arcs), 2)  # one at each end of the handle
+            split = resplit(base, old_vertices(unrefined, arcs))
+            for shape, name in ((base, "fused"), (split, "split")):
+                with self.subTest(turn=turn, arcs=name):
+                    with self.assertRaisesRegex(Exception, "run on past its end: the material past its end lies"):
+                        shape.makeFillet(4, test.tops(shape, 10, (0.0, 20.0)))
+
+    def testRightResultsKeepTheFusedArc(self):
+        # Where the dress-up builds from the fused arc, the result keeps one face per arc (the
+        # re-split is a retry after a refusal, never a change to a result that builds): a plate with
+        # a disc bulging past one side (a 96 degree arc between reflex corners), and a stadium made
+        # of a box and two discs, refined. From the pieces each arc's round is two faces
+        for turn in self.TURNS:
+            tag = Tagger()
+            box = tag(Part.makeBox(40, 40, 3))
+            unrefined = box.fuse(tag(turned_cylinder(12, 3, V(32, 20, 0), V(0, 0, 1), turn)))
+            plate = unrefined.removeSplitter()
+            edges = edges_at(plate, 3.0)
+            arc = self.assertFused(edges, 12)
+            split = resplit(plate, [arc.valueAt((arc.FirstParameter + arc.LastParameter) / 2)])
+            for r in (5.0, 3.0):
+                with self.subTest(turn=turn, r=r, body="plate"):
+                    fused = plate.makeFillet(r, edges)
+                    pieces = split.makeFillet(r, edges_along(split, edges))
+                    self.assertAlmostEqual(fused.Volume, pieces.Volume, delta=1e-6)
+                    self.assertEqual(len(fused.Faces), len(pieces.Faces) - 1)
+            ends = [tag(turned_cylinder(5, 4, V(x, 5, 0), V(0, 0, 1), turn)) for x in (0, 20)]
+            stadium = tag(Part.makeBox(20, 10, 4)).fuse(ends).removeSplitter()
+            top = edges_at(stadium, 4.0)
+            self.assertEqual(len(circle_edges(top, 5)), 2)
+            for r in (1.0, 3.9):
+                with self.subTest(turn=turn, r=r, body="stadium"):
+                    result = stadium.makeFillet(r, top)
+                    # the prism's 6 faces and one round face per top edge (2 lines, 2 arcs)
+                    self.assertEqual(len(result.Faces), 10)
+            with self.subTest(turn=turn, body="stadium chamfer"):
+                self.assertEqual(len(stadium.makeChamfer(1.0, top).Faces), 10)
+
+    def testNativeHandleRunOnIsRefused(self):
+        # ops#1372: the same solid as testRunOnPastItsEndIsRefused with the handle built from one arc
+        # (a half disc extruded along x, no Boolean on it, no refine): OCCT built the run-on through
+        # the handle to the standing block's wall silently. Refused whatever the arc's parameters
+        test = RunOnPastEndTest()
+        centre, a, b, bottom = V(30, 10, 10), V(30, 1, 10), V(30, 19, 10), V(30, 10, 1)
+        for turn in self.TURNS:
+            circle = Part.Circle(centre, V(1, 0, 0), 9)
+            circle.XAxis = FreeCAD.Rotation(V(1, 0, 0), turn).multVec(V(0, 1, 0))
+            first, last = circle.parameter(a), circle.parameter(b)
+            if last <= first:
+                last += 2 * math.pi
+            if (circle.value((first + last) / 2) - bottom).Length > 1e-7:
+                first, last = last - 2 * math.pi, first
+                if last <= first:
+                    last += 2 * math.pi
+            arc = Part.ArcOfCircle(circle, first, last).toShape()
+            self.assertLess((arc.valueAt((arc.FirstParameter + arc.LastParameter) / 2) - bottom).Length, 1e-7)
+            profile = Part.Face(Part.Wire([arc, Part.makeLine(arc.Vertexes[-1].Point, arc.Vertexes[0].Point)]))
+            handle = profile.extrude(V(10, 0, 0))
+            base = Part.makeBox(30, 20, 10).fuse(handle).fuse(Part.makeBox(10, 20, 15, V(40, 0, 0))).removeSplitter()
+            with self.subTest(turn=turn):
+                self.assertTrue(base.isValid())
+                with self.assertRaisesRegex(Exception, "run on past its end: the material past its end lies"):
+                    base.makeFillet(4, test.tops(base, 10, (0.0, 20.0)))

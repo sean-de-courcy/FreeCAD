@@ -95,6 +95,7 @@ from parttests.FilletFallbackTest import (
     FillPastANotchTest,
     FillToARimCuspTest,
     RunOnPastEndTest,
+    FusedCircleInputTest,  # ops#1303 B
     InvalidDressUpTest,
     KeyholeBossCornerTest,
     DPocketCornerTest,
@@ -152,6 +153,10 @@ from parttests.RefineRerunTest import RefineRerunTest  # ops#1334, Main Layer (1
 from parttests.IsoCurveJoinTest import IsoCurveJoinTest, IsoCurveJoinNamesTest  # ops#1223 E2
 from parttests.RefineSeamPairTest import RefineSeamPairTest  # ops#1223, BACKUP seam pairs
 from parttests.RefineRevolutionTest import RefineRevolutionTest  # ops#1334, Main Layer
+from parttests.RefineCircleFuseTest import RefineCircleFuseTest  # ops#1303, site U-b
+from parttests.RefineCircleFuseTest import RefineCircleFuseNamesTest  # ops#1303 B, row 10: names
+from parttests.RefineCircleFuseTest import RefineCircleFuseConicCasesTest  # ops#1303, Mantis 1450
+from parttests.RefineCircleFuseTest import RefineFuseMarkerTest  # ops#1303 B round 2, the marker
 from parttests.SplitEdgeNamesTest import SplitEdgeNamesTest
 from parttests.SweepFrenetTest import SweepFrenetTest, SweepApproximationTest
 from parttests.BooleanLocationsTest import BooleanLocationsTest
