@@ -640,17 +640,25 @@ class PatternGapCloseCases:
     # -- C11, C12, C15: removes, steep tilts, the instance path -----------------------------------
 
     def testC11RemoveStaysRigid(self):
-        """RB148 K1.2: a Remove's copies cut rigidly. Every copy keeps its flat side (Onshape: 0.44182 at t 2) and
-        the 40 floors are one plane at z 1.75. Not asserted, filed (pre-existing, the Remove path is untouched):
-        Onshape has 87 faces where the fork keeps 40 more strips (0.0294 each) between neighbouring pockets"""
+        """RB148 K1.2: a Remove's copies cut rigidly. Every copy and the seed keep their flat side, and the 40 floors
+        are one plane at z 1.75. Onshape: 87 faces (CYL 42, EXTRUDED 40, PLANE 5), the flat sides EXTRUDED
+        0.44182..0.500547 at z 1.75..2: the strips (0.0294) left between overlapping neighbouring walls are merged
+        into the flat sides, as refine's elliptic-extrusion type does. Not asserted, open (ops#1373): the fork makes
+        7 planes where Onshape makes 5"""
         body, ridge, pat = self.tiltedPost(2.0, pocket=True)
         if not pat.isValid():
             return  # loud before the fix as well: filed, never silent
         shape = pat.Shape
         self.assertEqual(len(shape.Solids), 1)
-        flat = [f for f in shape.Faces if type(f.Surface).__name__ == "SurfaceOfExtrusion"
-                and abs(f.Area - 0.44182) < 1e-4]
-        self.assertEqual(len(flat), 40, kinds(shape))
+        ext = [f for f in shape.Faces if type(f.Surface).__name__ == "SurfaceOfExtrusion"]
+        areas = sorted(f.Area for f in ext)
+        self.assertEqual(len(ext), 40, (kinds(shape), areas))
+        for f in ext:
+            self.assertTrue(0.44182 - 1e-4 < f.Area < 0.500547 + 1e-4, (f.Area, areas))
+            self.assertGreater(f.BoundBox.ZMin, 1.75 - 1e-6)
+            self.assertLess(f.BoundBox.ZMax, 2.0 + 1e-6)
+        self.assertAlmostEqual(areas[0], 0.44182, delta=1e-4)
+        self.assertAlmostEqual(areas[-1], 0.500547, delta=1e-4)
         floors = [f for f in shape.Faces if isinstance(f.Surface, Part.Plane)
                   and abs(f.BoundBox.ZMax - 1.75) < 1e-7 and abs(f.BoundBox.ZMin - 1.75) < 1e-7]
         self.assertEqual(len(floors), 1)
