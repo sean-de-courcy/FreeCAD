@@ -141,6 +141,30 @@ public:
         std::vector<std::string>* keptVertices = nullptr
     );
 
+    /** True if \a opCode is an identity code (ops#1334): an op code that carries the identity of
+     * one of several elements a maker generates from the same sources, so that two of them differ
+     * only in it. Today `FCW<n>_<line>`, a first-contact wall (FirstContactConstruction.cpp): `FCW`
+     * followed by a digit. A maker that keys its elements by code later adds its family here.
+     */
+    static bool isIdentityCode(std::string_view opCode);
+
+    /** True if \a name is a code sibling of \a oldName (ops#1334, notes\solver-code-siblings-1334.md):
+     * another element the same maker made from the same sources under another identity code, e.g.
+     * the inner wall of a revolution up to a folded face beside the outer wall, or an edge of it.
+     * The making sections (the first) are walked down together: the same iteration tag and element
+     * type at each level; where the op codes are the same, the same flags, connected elements and
+     * reference IDs, and exactly one linked name of each unmatched by the other's (as multisets),
+     * the pair walked down; where they differ, both generated (`GEN`) from the same linked names
+     * and reference IDs, under two identity codes of one family (isIdentityCode()). Index and
+     * duplicate count may differ at every level. \a codes (if given) gets the differing pair of
+     * codes, \a name's first. False for equal names and past a depth of 16.
+     */
+    static bool isCodeSibling(
+        std::string_view name,
+        std::string_view oldName,
+        std::pair<std::string, std::string>* codes = nullptr
+    );
+
     /// The op code of a profile join's section (ops#1149; PartDesign's FeatureExtrude.cpp)
     static constexpr const char* profileJoinOpCode = "PJN";
 
@@ -1062,7 +1086,8 @@ struct AppExport SolveOutcome
     /// was), `name` (the element the reference's name holds), `piece` (a piece of the old
     /// element), `structural` (tier 1's survivor), `geometric` (tiers 2-3 found it), `other
     /// faces` (a survivor the merged-neighbour test dropped, ops#446), `other generator` (one the
-    /// missing-generator test dropped, ops#454); and its centre's distance from the saved centre,
+    /// missing-generator test dropped, ops#454), `other code` (a code sibling CS dropped,
+    /// ops#1334); and its centre's distance from the saved centre,
     /// NaN where unknown.
     std::vector<std::string> candidateRoles;
     std::vector<double> candidateDistances;
