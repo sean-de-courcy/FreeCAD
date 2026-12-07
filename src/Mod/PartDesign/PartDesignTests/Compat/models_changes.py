@@ -538,6 +538,8 @@ PLATFORM_LOCAL = {
     "move with round-off (volume 1.3e-4, names 2e-4 mm between equivalent inputs)",
     PocketRefinedTee.__name__: "ops#1370: the refined pocket's second shell appears or not "
     "with round-off (R 60 against R x (1 +- 1e-9)), and refine's merge differs by platform",
+    PipeBendJoin.__name__: "ops#1370, ops#1380: the Right-corner retry on B-spline copies builds "
+    "BodyRetry with 8 faces on macOS and 7 on Windows (round-off; c909 12-07, ops#1217)",
 }
 
 MODELS = [

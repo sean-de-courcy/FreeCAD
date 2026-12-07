@@ -21,6 +21,7 @@
 # *                                                                         *
 # ***************************************************************************
 
+import itertools
 import math
 import os
 import re
@@ -6573,6 +6574,119 @@ class TestPipeKinkCorner(unittest.TestCase):
         self.assertValidSolid(pipe)
         self.assertOnshape(pipe.Shape.Volume, 646.237689285, 646.217839359, 394.784176044, 90)
         self.assertReference(pipe, [[ARC_R20.toShape()], [line.toShape()]])
+
+    def testFatCircleOnTwoArcsInCrossingPlanes(self):
+        """ops#1098: a quarter arc of R 10 in the YZ plane, a kink of 45 or 60 degrees out of its
+        plane, an arc of R 12 in the horizontal plane turning to +X, then a line of 5; a circle of
+        r 6 to 9, near the arcs' axes. The trim's reach check boxed a stub by its torus's control
+        poles, 1.3 times its size, and refused every row; measured by its extent, each builds the
+        reference's solid, below the sum of the legs' tubes (Pappus, pi r^2 times the spine's length)
+        by their overlap at the kink."""
+        for degrees, radius in ((45, 6), (45, 8), (45, 9), (60, 7)):
+            with self.subTest(degrees=degrees, radius=radius):
+                self.renew()
+                a = math.radians(degrees)
+                corner = V(0, -10, 10)
+                first = Part.Arc(V(0, 0, 0), V(0, -10 + 10 * math.cos(math.pi / 4), 10 * math.sin(math.pi / 4)), corner)
+                centre = corner + V(math.cos(a), math.sin(a), 0) * 12
+                turn = math.pi / 2 - a
+                end = centre + V(0, -12, 0)
+                middle = centre + ((corner - centre) + (end - centre)).normalize() * 12
+                second = Part.Arc(corner, middle, end)
+                line = Part.LineSegment(end, end + V(5, 0, 0))
+                pipe = self.pipe([first, second, line], radius=radius)
+                self.assertValidSolid(pipe)
+                self.assertReference(
+                    pipe, [[first.toShape()], [second.toShape(), line.toShape()]], radius=radius
+                )
+                tubes = math.pi * radius**2 * (10 * math.pi / 2 + 12 * turn + 5)
+                self.assertLess(pipe.Shape.Volume, tubes)
+                self.assertGreater(pipe.Shape.Volume, 0.99 * tubes)
+
+    def testFatCircleOnArcsInPerpendicularPlanesRetried(self):
+        """ops#1098, ops#1366: a quarter arc of R 10 in the plane x = 0 to a corner at (0, 0, 20), a kink of
+        about 32 degrees, an arc of R 10.6 in the plane y = 0 to (9, 0, 25), then a line of 7 along +X; a
+        circle of r 5 or 9. OCCT's booleans between the two fat tubes came back wrong on the exact legs
+        and the trim refused; it runs once more on B-spline copies, which pass every check. The result is
+        one valid solid, below the legs' tubes (Pappus, pi r^2 times the spine's length) by their
+        overlap at the kink, and by at most 0.2 percent of them (RP 5: 0.016 percent, RP 9, where the
+        circle almost reaches the second arc's axis: 0.094 percent). The reference mitre can't be
+        built here (its booleans are the ones that fail), so membership is arithmetic instead: Halton
+        points well inside a leg's own tube (nearest the leg's inner points) are in the solid, and
+        points well outside every leg's tube and both straight tubes through the corner are not.
+        Each row also runs on the spine read back from BRep, as a saved file holds it: on macOS arm64
+        that sweep's torus came out trimmed to 2 pi plus a rounding step around its circle, OCCT's
+        B-spline converter threw on it, and the retry never ran (ops#1380). Where the sweep's trim is
+        exactly 2 pi (Windows), the read-back rows take the same path as the live ones."""
+        c1, r1 = V(0, -10, 20), 10.0
+        start, corner = V(0, -10, 10), V(0, 0, 20)
+        m1 = c1 + V(0, r1 * math.cos(-math.pi / 4), r1 * math.sin(-math.pi / 4))
+        c2, end = V(9, 0, 14.4), V(9, 0, 25)
+        r2 = (corner - c2).Length
+        a0 = math.atan2(corner.z - c2.z, corner.x - c2.x)
+        am = (a0 + math.pi / 2) / 2
+        m2 = c2 + V(r2 * math.cos(am), 0, r2 * math.sin(am))
+        first = Part.Arc(start, m1, corner)
+        second = Part.Arc(corner, m2, end)
+        line = Part.LineSegment(end, end + V(7, 0, 0))
+        readBack = Part.Shape()
+        readBack.importBrepFromString(
+            Part.Wire([first.toShape(), second.toShape(), line.toShape()]).exportBrepToString()
+        )
+        for radius, spine in itertools.product((5, 9), ("live", "read back")):
+            with self.subTest(radius=radius, spine=spine):
+                self.renew()
+                # The circle normal to the spine at its start (the arc's tangent there is +Y)
+                at = App.Placement(start, App.Rotation(V(0, 0, 1), V(0, 1, 0)))
+                edges = [first, second, line] if spine == "live" else readBack.Edges
+                pipe = self.pipe(edges, radius=radius, at=at)
+                self.assertValidSolid(pipe)
+                shape = pipe.Shape
+                legs = [Part.Wire([first.toShape()]), Part.Wire([second.toShape(), line.toShape()])]
+                ends = [[start, corner], [corner, end + V(7, 0, 0)]]
+                # The two legs' straight tubes through the corner, along each leg's tangent there
+                tangent = V(corner.z - c2.z, 0, -(corner.x - c2.x)).normalize()
+                if tangent.z < 0:
+                    tangent = -tangent
+                straight = [
+                    Part.LineSegment(corner - along * 2 * radius, corner + along * 2 * radius).toShape()
+                    for along in (V(0, 0, 1), tangent)
+                ]
+                box = shape.BoundBox
+                box.enlarge(1)
+                margin = 0.05
+                held = clear = 0
+
+                def halton(i, base):
+                    f, x = 1.0, 0.0
+                    while i:
+                        f /= base
+                        x += f * (i % base)
+                        i //= base
+                    return x
+
+                for i in range(1, 1201):
+                    at = V(
+                        box.XMin + halton(i, 2) * box.XLength,
+                        box.YMin + halton(i, 3) * box.YLength,
+                        box.ZMin + halton(i, 5) * box.ZLength,
+                    )
+                    point = Part.Vertex(at)
+                    near = [leg.distToShape(point)[0] for leg in legs]
+                    for leg, d, (a, b) in zip(legs, near, ends):
+                        if d < radius - margin and min((at - a).Length, (at - b).Length) > d + margin:
+                            held += 1
+                            self.assertTrue(shape.isInside(at, 1e-6, True), (radius, tuple(at)))
+                            break
+                    else:
+                        if min(near + [axis.distToShape(point)[0] for axis in straight]) > radius + margin:
+                            clear += 1
+                            self.assertFalse(shape.isInside(at, 1e-6, True), (radius, tuple(at)))
+                self.assertGreater(held, 50)
+                self.assertGreater(clear, 50)
+                tubes = math.pi * radius**2 * (r1 * math.pi / 2 + r2 * (a0 - math.pi / 2) + 7)
+                self.assertLess(pipe.Shape.Volume, tubes)
+                self.assertGreater(pipe.Shape.Volume, 0.998 * tubes)
 
     def testArcsOfOtherSizesAgainstOnshape(self):
         """RB238 (R 5 through 180 degrees), RB239 (R 10 through 90) and RB240 (R 10 through 135),
