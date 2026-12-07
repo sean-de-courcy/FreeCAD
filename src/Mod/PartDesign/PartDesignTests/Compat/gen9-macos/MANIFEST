@@ -1,0 +1,33 @@
+{
+ "build": "26 3 0 52629 (Git) https://github.com/sean-de-courcy/FreeCAD 2026/12/03 16:08:34 origin/infra/release-head-c899,origin/fix/i1324-revolve-tangent-poles e2a1ddf23fd0736fc6f1a8f5a872a7e7821a5b5a",
+ "date": "2026-12-06 19:52 UTC",
+ "files": {
+  "FilletHipWedge.FCStd": "64861c611a9a8bc3128beacd35b8265e9703ca43a66c7ca510bb98aa120b759e",
+  "FilletHipWedge.oracle.json": "0316076b42f7a895978b2972dfeb3e1ae68368127dd506bbd714346343293216",
+  "PipeBendJoin.FCStd": "6f15cd96a40d5773d36cad113c2b9acb097939157c6d7728068ed0e01d3ca4c6",
+  "PipeBendJoin.oracle.json": "b04baef8d71c75603ad3179915ff4c22e710fa6a720e52ee39d1fbff082ac747",
+  "RefineSphereLune.FCStd": "6b1a5a9b17209b6f8d43d8fdaace484c8576169a750b3066a33e2251e6298290",
+  "RefineSphereLune.oracle.json": "e18d33a063db8d5f9cd52e66bfba378143a0d2464f34e9cf50a86d962487a66c",
+  "RefineSplineDanglingEdge.FCStd": "008836fced45f97e8bb0b795cc458e93cb93794fdc0f43b287624ce07abcae84",
+  "RefineSplineDanglingEdge.oracle.json": "d969e72084775ccd6244867c33ca3db1028f0f113b1ba66f386813486be538b8"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 9,
+ "models": {
+  "FilletHipWedge": [
+   "FilletHipWedge"
+  ],
+  "PipeBendJoin": [
+   "PipeBendJoin"
+  ],
+  "RefineSphereLune": [
+   "RefineSphereLune"
+  ],
+  "RefineSplineDanglingEdge": [
+   "RefineSplineDanglingEdge"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "darwin"
+}

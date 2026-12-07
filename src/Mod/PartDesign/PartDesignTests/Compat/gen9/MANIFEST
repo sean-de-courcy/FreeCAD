@@ -1,0 +1,33 @@
+{
+ "build": "26 3 0 Dev Build Dev Build Dev Build",
+ "date": "2026-12-06 18:46 UTC",
+ "files": {
+  "FilletHipWedge.FCStd": "523826e2744c524c950ba983412bbdbae483633ca704732bc055661947d88a9b",
+  "FilletHipWedge.oracle.json": "116d3090f0d82f296cce5eba4c2291fab5316197f657407d159db35f1cff9602",
+  "PipeBendJoin.FCStd": "5004c900f53b56ed7ef86a833c2f25af347ca5721b180a9babd3358c9c731b9c",
+  "PipeBendJoin.oracle.json": "9f9c1373bcada783643eda4267cf4efc9654b62094fe8de1565b5ec450975741",
+  "RefineSphereLune.FCStd": "561d4b226ea3c331763ad25795afa4b5fdaaba9f963be9411e57667309b046e2",
+  "RefineSphereLune.oracle.json": "13b0a23416ed07d03d5dbb472540bd2517444dbf3df6bfb22ede1008020bddea",
+  "RefineSplineDanglingEdge.FCStd": "2a303d78cf3abd1a45bd5c2f241fe020e4e48d22c7318094dc146e9c479b219c",
+  "RefineSplineDanglingEdge.oracle.json": "8dd657e1d5f393ac1f86d788f921af7623e78f96106a3b9da8a33c319111ed50"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 9,
+ "models": {
+  "FilletHipWedge": [
+   "FilletHipWedge"
+  ],
+  "PipeBendJoin": [
+   "PipeBendJoin"
+  ],
+  "RefineSphereLune": [
+   "RefineSphereLune"
+  ],
+  "RefineSplineDanglingEdge": [
+   "RefineSplineDanglingEdge"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "win32"
+}

@@ -62,6 +62,8 @@ From the command line, without FreeCAD: `python CompatRecord.py diff a.json b.js
 prints the differences of two record files.
 """
 
+import collections
+import itertools
 import json
 import math
 import os
@@ -866,7 +868,8 @@ class _Comparison:
         self.used.add(where)
         gone = entry.get("gone") if isinstance(entry, dict) else None
         new = entry.get("new") if isinstance(entry, dict) else None
-        if (not isinstance(entry, dict) or entry.get("exact") is not True or not isinstance(gone, list)
+        if (not isinstance(entry, dict) or set(entry) - {"exact", "gone", "new", "passes"}
+                or entry.get("exact") is not True or not isinstance(gone, list)
                 or not isinstance(new, list) or any(not isinstance(line, str) for line in gone + new)
                 or unmatchedNameLines(gone, new) == ([], [])):
             # a names entry is exact and changes something (an empty or no-op one is a stale delta)
@@ -1073,10 +1076,17 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         c.lines.append(f"{name}: new object ({aobjs[name].get('type')})")
     for name in sorted(set(eobjs) & set(aobjs)):
         e, a = eobjs[name], aobjs[name]
+        e = _withBuilt(c, name, e)
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
             # an object's validity may be an intended change (an exact entry); its type and id never
             entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
-            if entry is not None and entry.get("exact") is True:
+            if entry is not None and isRefusal(e):
+                # a refusal changes only through a `built` entry (review gen9a-r1 T1)
+                c.used.add(f"{name}.{field}")
+                c.lines.append(f"{name}.invalid: a refusal changes only through a built entry")
+                if e.get(field) != a.get(field):
+                    c.differ(f"{name}.{field}", e.get(field), a.get(field))
+            elif entry is not None and entry.get("exact") is True:
                 c.exact(f"{name}.{field}", e.get(field, ABSENT), a.get(field, ABSENT), entry)
             elif e.get(field) != a.get(field):
                 c.differ(f"{name}.{field}", e.get(field), a.get(field))
@@ -1105,15 +1115,24 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         if names:
             lines = _namesMoved(e, a, name, c.deltas)
             entry = c.deltas.get(namesKey)
-            if entry is not None and lines is not None:
-                if lines is not e.get("names"):
-                    # moved centres are this platform's arithmetic, so a gone line can't be held
-                    # exactly against them (the skeptic of ops#1377): an entry here stays red
+            if isGoneNewEntry(entry):
+                # FreeCAD-CH (ops#1377): names lines that went and came, held exactly
+                if any(k in entry for k in NAMES_GROUP_KEYS):
+                    # one object's names entry is of one kind: the two can't share its lines
                     c.used.add(namesKey)
-                    c.differ(namesKey + " (a names entry beside a placement move)", "names entry",
-                             "placement moved")
-                else:
-                    lines = c.namesReplaced(namesKey, lines, entry)
+                    c.differ(namesKey + " (a delta can't hold this change)", _short(entry), "one kind of names entry")
+                elif lines is not None:
+                    if lines is not e.get("names"):
+                        # moved centres are this platform's arithmetic, so a gone line can't be held
+                        # exactly against them (the skeptic of ops#1377): an entry here stays red
+                        c.used.add(namesKey)
+                        c.differ(namesKey + " (a names entry beside a placement move)", "names entry",
+                                 "placement moved")
+                    else:
+                        lines = c.namesReplaced(namesKey, lines, entry)
+            else:
+                # FreeCAD-CH (ops#1216, ops#1367): pairs, merges and carried renames
+                lines = _namesDelta(c, name, lines, e, a, eobjs)
             _compareNames(c, name, lines, a.get("names"))
         elif namesKey in c.deltas:
             # FreeCAD-CH (ops#1377): a pass that compares no names line checks no names entry. Names
@@ -1129,6 +1148,181 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         for where in sorted(set(c.deltas) - c.used):
             c.lines.append(f"{where}: a delta entry that nothing compared")
     return c.lines, c.drift.asDict()
+
+
+# FreeCAD-CH (ops#1367 gen9, notes/compat-refusal-before-state.md): a refusal turned into a result.
+# A delta entry "<Object>.built": {"built": {field: value}} holds the object's result fields as the
+# changing build records them; it applies only to a recorded refusal (Invalid, no shape), so the one
+# change it can record is R3's failure -> solid. Everything else of the object is compared with the
+# saved record as usual, with one exception (ops#1367, train B1's PR 677): a list property the
+# refusal left empty and the result fills (a Pipe's SpineEnds) is part of the result, so the entry
+# holds it too, under "props" ({prop: [type, value]}); no other entry may cover it. Only the lists
+# named here, by object type, are a result's: any other property is an input, and a change to it
+# needs its own entry (skeptic, s2314).
+BUILT_FIELDS = ("invalid", "touched", "shape", "names")
+BUILT_LIST_PROPS = {
+    "PartDesign::AdditivePipe": ("SpineEnds", "SpineEndsOf"),
+    "PartDesign::SubtractivePipe": ("SpineEnds", "SpineEndsOf"),
+}
+
+
+def _isEmptyList(value):
+    return isinstance(value, list) and not value
+
+
+def builtProps(expected, actual):
+    """{prop: [type, value]}: the result lists (`BUILT_LIST_PROPS`) of a refusal's saved record
+    (`expected`) that hold an empty list there and a non-empty list of the same type in `actual`."""
+    eprops, aprops = expected.get("props", {}), actual.get("props", {})
+    allowed = BUILT_LIST_PROPS.get(expected.get("type"), ())
+    out = {}
+    for prop in sorted(set(eprops) & set(aprops) & set(allowed)):
+        e, a = eprops[prop], aprops[prop]
+        if e[0] == a[0] and _isEmptyList(e[1]) and isinstance(a[1], list) and a[1]:
+            out[prop] = a
+    return out
+
+
+def _builtPropsProblem(entry, props):
+    """Why a `built` entry's "props" can't apply to a refusal's saved record `entry`, or None."""
+    if not isinstance(props, dict):
+        return "its props are no {property: [type, value]}"
+    eprops = entry.get("props", {})
+    allowed = BUILT_LIST_PROPS.get(entry.get("type"), ())
+    for prop in sorted(props):
+        new = props[prop]
+        if prop not in allowed:
+            return f"its {prop} is no result list of a {entry.get('type')} (BUILT_LIST_PROPS)"
+        if not (isinstance(new, list) and len(new) == 2 and isinstance(new[1], list) and new[1]):
+            return f"its {prop} is no [type, non-empty list]"
+        if prop not in eprops:
+            return f"its {prop} isn't a saved property"
+        if eprops[prop][0] != new[0] or not _isEmptyList(eprops[prop][1]):
+            return (f"its {prop} isn't a list property the refusal left empty; "
+                    "only those are part of a refusal's result")
+    return None
+
+
+def _coveredBy(where, name, props):
+    """Whether a record path `where` lies in one of object `name`'s properties `props`."""
+    for prop in props:
+        base = f"{name}.{prop}"
+        if where == base or where.startswith(base + "[") or where.startswith(base + " "):
+            return True
+    return False
+
+
+def isRefusal(entry):
+    """Whether an object's record is a refusal: Invalid, with a shape property that holds no
+    shape (an object with no shape property records no "shape" at all)."""
+    return entry.get("invalid") is True and "shape" in entry and entry["shape"] is None
+
+
+def _onRefusalResult(where, refused):
+    """Whether a record path `where` is a result field (validity, shape, names) of an object in
+    `refused`."""
+    name, _, rest = where.partition(".")
+    return name in refused and rest.split(".")[0].split(" ")[0] in ("invalid", "touched", "shape", "names")
+
+
+def isSolidResult(entry):
+    """Whether an object's record (or a `built` entry's fields) is a result R3 lets a refusal
+    become: valid, a shape holding one solid (counts[0], `_shapeEntry`). That every face and edge is
+    the solid's, and its BRep's validity, are the gate's to check on the live object
+    (TestCompatCorpus.invalidShapes)."""
+    shape = entry.get("shape")
+    return (
+        entry.get("invalid") is False
+        and isinstance(shape, dict)
+        and shape.get("type") in ("Solid", "CompSolid", "Compound")
+        and (shape.get("counts") or [0])[0] == 1
+    )
+
+
+def builtEntry(actual, expected=None):
+    """The `built` delta entry of an object's actual record; with the saved record `expected` (a
+    refusal), also the list properties the refusal left empty and the result fills (`builtProps`)."""
+    built = {k: actual[k] for k in BUILT_FIELDS if k in actual}
+    props = builtProps(expected, actual) if expected is not None else {}
+    if props:
+        built["props"] = props
+    return {"built": built}
+
+
+def builtObjects(deltas):
+    """The names of the objects that `deltas` (one pass's, `deltasFor`) holds `built` entries for."""
+    return {where[: -len(".built")] for where in (deltas or {}) if where.endswith(".built")}
+
+
+def applyBuilt(entry, built):
+    """The object's expected record with a `built` entry's fields in place of its own."""
+    entry = dict(entry)
+    for field in BUILT_FIELDS:
+        entry.pop(field, None)
+    entry.update({k: v for k, v in built["built"].items() if k in BUILT_FIELDS})
+    props = built["built"].get("props")
+    if props:
+        entry["props"] = dict(entry.get("props", {}), **props)
+    return entry
+
+
+def _withBuilt(c, name, entry):
+    """The expected record of object `name` with its `built` delta entry applied (none: as it is).
+    An entry on a record that isn't a refusal is a difference and isn't applied."""
+    where = f"{name}.built"
+    built = c.deltas.get(where)
+    if built is None:
+        return entry
+    c.used.add(where)
+    if not isinstance(built.get("built"), dict):
+        c.lines.append(f"{where}: not a built entry")
+        return entry
+    problem = builtProblem(entry, built)
+    if problem:
+        c.lines.append(f"{where}: {problem}")
+        return entry
+    props = built["built"].get("props") or {}
+    for other in sorted(c.deltas):
+        if other != where and _coveredBy(other, name, props):
+            # the built entry is the only one on a refusal's result (review gen9a-r1 T1)
+            c.used.add(other)
+            c.lines.append(f"{other}: the property is part of {where}; no other entry may cover it")
+    return applyBuilt(entry, built)
+
+
+def builtProblem(entry, built):
+    """Why a `built` entry can't apply to an object's saved record, or None."""
+    if not isRefusal(entry):
+        return "the saved record is no refusal (Invalid, with no shape); only a refusal may become a result"
+    if not isSolidResult(built["built"]):
+        return "the entry's result is no solid; a refusal may become only a solid (R3)"
+    unknown = sorted(set(built["built"]) - set(BUILT_FIELDS) - {"props"})
+    if unknown:
+        return f"the entry holds {', '.join(unknown)}, which no built entry may"
+    if "props" in built["built"]:
+        return _builtPropsProblem(entry, built["built"]["props"])
+    return None
+
+
+def recordWithBuilt(record, deltas):
+    """(record, problems): a whole record with the `built` entries of `deltas` applied where they
+    apply, and a line for each entry that applies nowhere (the gate's platform-local form, which
+    compares without the entries, reduces the expected record after this: TestCompatCorpus)."""
+    if not deltas:
+        return record, []
+    objects, problems = {}, []
+    for name, entry in record.get("objects", {}).items():
+        built = deltas.get(f"{name}.built")
+        if built is None:
+            objects[name] = entry
+            continue
+        problem = builtProblem(entry, built) if isinstance(built.get("built"), dict) else "not a built entry"
+        if problem:
+            problems.append(f"{name}.built: {problem}")
+        objects[name] = entry if problem else applyBuilt(entry, built)
+    for name in sorted(builtObjects(deltas) - set(record.get("objects", {}))):
+        problems.append(f"{name}.built: a delta entry that nothing compared")
+    return dict(record, objects=objects), problems
 
 
 def differences(expected, actual, stage):
@@ -1168,7 +1362,20 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     delta can't hold those, and a caller that writes delta files must stop on them (ops#640:
     make_delta skipped a names change and the corpus failed after it)."""
     entries = {}
-    for where, e, a in differences(expected, actual, stage):
+    # FreeCAD-CH (ops#1367 gen9): a recorded refusal the build turns into a result is one `built`
+    # entry; the rest of the object is diffed against the saved record with the entry applied
+    eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
+    for name in sorted(set(eobjs) & set(aobjs)):
+        # only a solid: a refusal that became anything else stays a difference (in `others`)
+        if isRefusal(eobjs[name]) and isSolidResult(aobjs[name]):
+            entries[f"{name}.built"] = builtEntry(aobjs[name], eobjs[name])
+    builtDiffed, _ = recordWithBuilt(expected, entries)
+    # a refusal's result changes only through `built` (review gen9a-r1 T1): no float or exact entry
+    # on its result fields, so a refusal that became anything but a solid stays in `others`
+    refused = {n for n, o in builtDiffed.get("objects", {}).items() if isRefusal(o)}
+    for where, e, a in differences(builtDiffed, actual, stage):
+        if _onRefusalResult(where, refused):
+            continue
         if isinstance(e, float) and isinstance(a, (int, float)) and not isinstance(a, bool):
             if PLACEMENT_FIELD.search(where):
                 # FreeCAD-CH (ops#683, c768): a placement's base or quaternion component holds to
@@ -1187,19 +1394,54 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
     if names:
+        # FreeCAD-CH (ops#1216): an object's elements that kept their names at another centre or
+        # measure, each line paired with its partner by the name (`namesEntry`); FreeCAD-CH
+        # (ops#1367, c909): a refine merge and the renames it carries downstream (`namesEntries`)
+        refusedNames = set()
+        held = namesEntries(expected, actual, entries, refusedNames)
         # FreeCAD-CH (ops#1377): the names lines that went and came, as the gate pairs them (after
-        # an intended placement move), an exact entry per object; none when the lines match
-        aobjs = actual.get("objects", {})
-        for name, e in sorted(expected.get("objects", {}).items()):
+        # an intended placement move), an exact entry per object, where the entries above don't hold
+        # all of the object's changed lines; none when the lines match, and none for an object whose
+        # merge or carried group failed its checks (ops#1367's refusals stay red)
+        # An object whose carried groups traced to an upstream merge that is now held as gone/new
+        # instead loses its reason too (the skeptic of the 688/692 merge): it is held verbatim as
+        # well, until no entry changes (a chain of features on a refine).
+        eobjsAll, aobjs = expected.get("objects", {}), actual.get("objects", {})
+        changed = {}
+        for name, e in sorted(eobjsAll.items()):
             a = aobjs.get(name)
             if a is None or e.get("names") is None or a.get("names") is None:
                 continue
             moved = _namesMoved(e, a, name, entries)
-            if moved is not e["names"]:
-                continue  # a placement move: no names entry (`compare` keeps the lines red)
             gone, new = unmatchedNameLines(moved, a["names"])
             if gone or new:
-                entries[f"{name}.names"] = {"exact": True, "gone": gone, "new": new}
+                changed[name] = (moved is not e["names"], gone, new)
+
+        def carriedStale(name, entry):
+            carried = (entry or {}).get("carried")
+            if not carried:
+                return False
+            upstream = upstreamMerges(eobjsAll, name, held)
+            if upstream is None:
+                return True
+            names = mergeNames(upstream)
+            return any(carriedProblem(group, names) for group in carried)
+
+        again = True
+        while again:
+            again = False
+            for name, (placementMoved, gone, new) in sorted(changed.items()):
+                key = f"{name}.names"
+                entry = held.get(key)
+                if isGoneNewEntry(entry) or name in refusedNames:
+                    continue
+                if namesEntryHolds(entry, gone, new) and not carriedStale(name, entry):
+                    continue
+                if placementMoved:
+                    continue  # a placement move: no gone/new entry (`compare` keeps the lines red)
+                held[key] = {"exact": True, "gone": gone, "new": new}
+                again = True
+        entries.update(held)
     # `touched` as the gate compares it: its open pass leaves it out for a generation of an older
     # naming revision, which the open migrates (ops#1265)
     others, _ = compare(
@@ -1267,7 +1509,9 @@ def loadDeltas(folder, model):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
-    "old", "new"}} (`exactEntry`); an entry may hold in some passes only ("passes", or a key
+    "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
+    ...]}} (`namesEntry`) or {"<object>.names": {"exact": true, "gone": [...], "new": [...]}}
+    (ops#1377, `isGoneNewEntry`); an entry may hold in some passes only ("passes", or a key
     "<where> @<pass>": `deltasFor`)."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
@@ -1308,6 +1552,9 @@ def deltasFor(deltas, passName):
         elif passName in entry.get("passes", (passName,)):
             where = key
         else:
+            continue
+        if passName == "open" and where.endswith(".built"):
+            # FreeCAD-CH (ops#1367 gen9): the open reads the file, which holds the refusal
             continue
         if where in out:
             raise ValueError(f"delta {where!r}: two entries in the {passName} pass")
@@ -1450,6 +1697,601 @@ def _pairOnRoundingEdge(eg, ag):
                     ag.setdefault(ekey, []).append(ag[akey].pop())
                 if not ag[akey]:
                     del ag[akey]
+
+
+# FreeCAD-CH (ops#1216, c909 under R3): an intended change of where named elements lie. A names
+# entry {"lines": [[old, new], ...]} keyed "<object>.names" replaces each old line of the record
+# with its new one before the names compare: the same element name at another centre or measure
+# (a chamfer that cuts a little deeper keeps its faces' names). The name text of each pair is the
+# same; a name that appears, goes or changes still can't be a delta.
+def nameText(line):
+    """A names line's name, the text after its " : " (None for a line without one)."""
+    parts = line.split(" : ", 1) if isinstance(line, str) else []
+    return parts[1] if len(parts) == 2 else None
+
+
+def namesRecordable(pairs):
+    """Whether a names entry's "lines" may hold: a non-empty list of distinct [old, new] pairs,
+    two different lines with the same name text, each old and each new line once."""
+    if not isinstance(pairs, list) or not pairs:
+        return False
+    olds, news = set(), set()
+    for pair in pairs:
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)):
+            return False
+        old, new = pair
+        if old == new or nameText(old) is None or nameText(old) != nameText(new):
+            return False
+        if old in olds or new in news:
+            return False
+        olds.add(old)
+        news.add(new)
+    return True
+
+
+# FreeCAD-CH (ops#1377 with ops#1216/ops#1367): an object's names entry is of one of two kinds. The
+# pairs kind holds "lines", "merges" and "carried" groups, each with its geometric reason checked
+# (`_namesDelta`); the gone/new kind {"exact": true, "gone": [...], "new": [...]} holds the lines
+# that went and came verbatim (`Comparison.namesReplaced`). make_delta writes the pairs kind when it
+# holds all of the object's changed lines, the gone/new kind otherwise (`deltaEntries`).
+NAMES_GROUP_KEYS = ("lines", "merges", "carried")
+
+
+def isGoneNewEntry(entry):
+    """Whether a names entry is of the gone/new kind (ops#1377)."""
+    return isinstance(entry, dict) and any(k in entry for k in ("exact", "gone", "new"))
+
+
+def namesEntryHolds(entry, gone, new):
+    """Whether a pairs-kind names entry (`namesEntries`) holds every line in `gone` and `new`."""
+    if not entry:
+        return False
+    g, n = list(gone), list(new)
+    olds = [p[0] for p in entry.get("lines", [])] + [x for k in ("merges", "carried") for grp in entry.get(k, []) for x in grp["old"]]
+    news = [p[1] for p in entry.get("lines", [])] + [x for k in ("merges", "carried") for grp in entry.get(k, []) for x in grp["new"]]
+    for line in olds:
+        if line in g:
+            g.remove(line)
+    for line in news:
+        if line in n:
+            n.remove(line)
+    return not g and not n
+
+
+def namesEntry(gone, new):
+    """The names entry that pairs the lines `gone` and `new` (`unmatchedNameLines`) by their name
+    text, or None when they don't pair one to one (a name that appears, goes, changes or is on
+    several lines of one side: no delta holds those)."""
+    def byName(lines):
+        out = {}
+        for line in lines:
+            out.setdefault(nameText(line), []).append(line)
+        return out
+
+    g, n = byName(gone), byName(new)
+    if not g or set(g) != set(n) or None in g:
+        return None
+    if any(len(v) != 1 for v in g.values()) or any(len(v) != 1 for v in n.values()):
+        return None
+    pairs = [[g[text][0], n[text][0]] for text in sorted(g)]
+    return {"lines": pairs} if namesRecordable(pairs) else None
+
+
+def _namesDelta(c, name, lines, expected=None, actual=None, eobjs=None):
+    """`lines` (the expected record's names) with the object's names entry applied: each pair's
+    old line, which the record must hold exactly, replaced by its new one; each merge or carried
+    group's old lines replaced by its new lines (ops#1367, `mergeProblem`, `carriedProblem`). A
+    wrong or stale entry is a difference, and the record's lines are compared as they are.
+    `expected`/`actual` are the object's records and `eobjs` the expected record's objects: what
+    a merge or carried group's object checks need (`namesGroupsProblem`)."""
+    where = f"{name}.names"
+    entry = c.deltas.get(where)
+    if entry is None:
+        return lines
+    c.used.add(where)
+    # "passes" is the pass scope `deltasFor` already applied (make_delta writes it on names entries)
+    if not isinstance(entry, dict) or set(entry) - {"lines", "merges", "carried", "passes"} or not any(
+        entry.get(k) for k in ("lines", "merges", "carried")
+    ):
+        c.lines.append(f"{where} (a delta can't hold this change): {_short(entry)}")
+        return lines
+    pairs = entry.get("lines")
+    if pairs is not None and not namesRecordable(pairs):
+        c.lines.append(f"{where} (a delta can't hold this change): {_short(pairs)}")
+        return lines
+    if entry.get("merges") or entry.get("carried"):
+        problem = namesGroupsProblem(name, entry, expected, actual, c.deltas, eobjs)
+        if problem:
+            c.lines.append(f"{where} (a delta can't hold this change): {problem}")
+            return lines
+    out = list(lines or [])
+    for group in list(entry.get("merges") or []) + list(entry.get("carried") or []):
+        for old in group["old"]:
+            if old not in out:
+                c.lines.append(f"{where} (the delta's old line): not in the record: {old}")
+                return lines
+            out.remove(old)
+        out.extend(group["new"])
+    for old, new in pairs or []:
+        if old not in out:
+            c.lines.append(f"{where} (the delta's old line): not in the record: {old}")
+            return lines
+        out.remove(old)
+        out.append(new)
+    return sorted(out)
+
+
+# FreeCAD-CH (ops#1367, c909; notes/merge-names-entry-1367.md): a refine merge joins faces of one
+# region into one face, and the features built on it carry the merged face's history in their own
+# names. A names entry may hold both, each group listed verbatim with the geometric reason checked
+# from its own lines and the object's record: "merges" [{"old": [...], "new": [...]}] (several
+# faces, and the edges and vertexes between them, become one face of the same area and centre)
+# and "carried" (one element, its geometry unchanged, whose changed names refer to an upstream
+# merge). Anything else still stops make_delta.
+MERGE_AREA_REL = 1e-6  # the merged area and centre against the pieces', relative
+MERGE_PRINT = 5e-5  # half a unit of a names line's fourth decimal
+MERGE_MIN_FACE = 1e-3  # a piece's smallest area
+MERGE_SAME_SOLID_REL = 1e-9  # the object's area and volume across a merge, relative
+MERGE_MAX_CANDIDATES = 12  # vanished faces a merge's subset search takes
+_NAMES_LINE = re.compile(
+    r"^(Face|Edge|Vertex) c=\((-?\d+\.\d+),(-?\d+\.\d+),(-?\d+\.\d+)\) m=(-?\d+\.\d+) : (.+)$", re.S
+)
+
+
+def _parsedLine(line):
+    """(kind, centre, measure, name) of a names line, or None."""
+    m = _NAMES_LINE.match(line) if isinstance(line, str) else None
+    if not m:
+        return None
+    centre = (float(m.group(2)), float(m.group(3)), float(m.group(4)))
+    return m.group(1), centre, float(m.group(5)), m.group(6)
+
+
+def _elementKey(line):
+    """A names line's element: its text before " : " (kind, centre and measure as printed)."""
+    return line.split(" : ", 1)[0]
+
+
+def _byElement(lines):
+    out = {}
+    for line in lines or []:
+        out.setdefault(_elementKey(line), []).append(line)
+    return out
+
+
+def _groupLines(group):
+    """(old, new) of a group, or None when it isn't {"old": [str...], "new": [str...]}, both
+    non-empty, each line once on its side."""
+    if not isinstance(group, dict) or set(group) != {"old", "new"}:
+        return None
+    old, new = group["old"], group["new"]
+    if not (isinstance(old, list) and isinstance(new, list) and old and new):
+        return None
+    if not all(isinstance(s, str) for s in old + new):
+        return None
+    if len(set(old)) != len(old) or len(set(new)) != len(new):
+        return None
+    return old, new
+
+
+def _regionProblem(faces, newCentre, newArea):
+    """Why faces {key: (centre, area)} aren't the region of one face (`mergeProblem` 3, 4, 7)."""
+    k = len(faces)
+    if k < 2:
+        return "fewer than two old faces"
+    if any(m < MERGE_MIN_FACE for _, m in faces.values()) or newArea < 0.5 * (k + 1):
+        return "a face too small for the names lines' four decimals"
+    total = sum(m for _, m in faces.values())
+    if abs(total - newArea) > MERGE_AREA_REL * newArea + (k + 1) * MERGE_PRINT:
+        return f"the old faces' areas add up to {_format(total)}, the new face's is {_format(newArea)}"
+    spread = max(math.dist(c, newCentre) for c, _ in faces.values())
+    for i in range(3):
+        mean = sum(m * c[i] for c, m in faces.values()) / total
+        tol = MERGE_AREA_REL * max(1.0, abs(newCentre[i])) + 2 * MERGE_PRINT + k * MERGE_PRINT * spread / newArea
+        if abs(mean - newCentre[i]) > tol:
+            return f"the new face's centre is off the old faces' area-weighted mean ({_format(mean)}, axis {i})"
+    return None
+
+
+def mergeProblem(group):
+    """Why a merge group can't hold, from its own lines (notes/merge-names-entry-1367.md,
+    conditions 1-7), or None: one new face whose area is the old faces' sum and whose centre is
+    their area-weighted mean, every old face name kept on it, each extra name a shorter history
+    (a "|"-section prefix) of an old one, and the edges and vertexes between the pieces in the
+    Euler balance of joining them (E - V = k - 1)."""
+    lines = _groupLines(group)
+    if lines is None:
+        return "not a merge group"
+    old, new = lines
+    po, pn = [_parsedLine(s) for s in old], [_parsedLine(s) for s in new]
+    if None in po or None in pn:
+        return "a line that isn't a names line"
+    if len({_elementKey(s) for s in new}) != 1 or pn[0][0] != "Face":
+        return "the new side isn't one face"
+    if {_elementKey(s) for s in new} & {_elementKey(s) for s in old}:
+        return "the new face is one of the old elements"
+    faces, texts = {}, set()
+    for line, (kind, centre, measure, text) in zip(old, po):
+        if kind == "Face":
+            faces[_elementKey(line)] = (centre, measure)
+            texts.add(text)
+    problem = _regionProblem(faces, pn[0][1], pn[0][2])
+    if problem:
+        return problem
+    newTexts = {p[3] for p in pn}
+    if texts - newTexts:
+        return f"an old face's name isn't on the new face: {_short(sorted(texts - newTexts)[0])}"
+    for text in sorted(newTexts - texts):
+        if not any(o.startswith(text + "|") for o in texts):
+            return f"a new name that is no shorter history of an old face's: {_short(text)}"
+    edges = {_elementKey(s) for s, p in zip(old, po) if p[0] == "Edge"}
+    vertexes = {_elementKey(s) for s, p in zip(old, po) if p[0] == "Vertex"}
+    if len(edges) - len(vertexes) != len(faces) - 1:
+        return f"{len(edges)} edges and {len(vertexes)} vertexes vanish joining {len(faces)} faces"
+    return None
+
+
+def _atDepth(text, depth):
+    """A name as it reads nested `depth` levels inside another (one "^" more after each token)."""
+    if depth == 0:
+        return text
+    return re.sub(r"([^;,|]+)", lambda m: m.group(1) + "^" * depth, text)
+
+
+def mergeNames(merges):
+    """(pieces, merged): the name texts of merge groups' old faces' lines (the pieces; the
+    vanished edges' and vertexes' names aren't pieces) and of their new lines."""
+    pieces, merged = set(), set()
+    for group in merges or []:
+        for side, out in (("old", pieces), ("new", merged)):
+            for line in group[side]:
+                parsed = _parsedLine(line)
+                if parsed and parsed[0] == "Face":
+                    out.add(parsed[3])
+    return pieces, merged
+
+
+CARRIED_MAX_DEPTH = 12
+
+
+def _substituted(text, pieces, merged):
+    """The texts made from `text` by replacing every whole-token occurrence of one piece's name,
+    at one nesting depth, with one merged face's name at that depth."""
+    out = set()
+    for piece in pieces:
+        for depth in range(CARRIED_MAX_DEPTH + 1):
+            p = _atDepth(piece, depth)
+            if p not in text:
+                continue
+            spans = [
+                m.start()
+                for m in re.finditer(re.escape(p), text)
+                if (m.start() == 0 or text[m.start() - 1] in ";,|")
+                and (m.end() == len(text) or text[m.end()] in ";,|")
+            ]
+            if not spans:
+                continue
+            for name in merged:
+                if name == piece:
+                    continue
+                q = _atDepth(name, depth)
+                parts, last = [], 0
+                for start in spans:
+                    parts += [text[last:start], q]
+                    last = start + len(p)
+                out.add("".join(parts) + text[last:])
+    return out
+
+
+def carriedProblem(group, names):
+    """Why a carried group can't hold, or None (notes/merge-names-entry-1367.md, carried 1-4):
+    one element on both sides, its lines changed, and each new line one old line's text with an
+    upstream merge's piece name replaced, at its nesting depth, by a name of the merged face
+    (`names` = `mergeNames`: (pieces, merged)), every old line making at least one new line."""
+    lines = _groupLines(group)
+    if lines is None:
+        return "not a carried group"
+    old, new = lines
+    if set(old) & set(new):
+        return "a line on both sides"
+    parsed = [_parsedLine(s) for s in old + new]
+    if None in parsed:
+        return "a line that isn't a names line"
+    if len({_elementKey(s) for s in old + new}) != 1:
+        return "the lines aren't one element"
+    pieces, merged = names if names else (set(), set())
+    if not pieces or not merged:
+        return "no upstream merge"
+    made = {line: _substituted(_parsedLine(line)[3], pieces, merged) for line in old}
+    newTexts = {_parsedLine(s)[3]: s for s in new}
+    for line, texts in made.items():
+        if not texts & set(newTexts):
+            return f"an old line that no merge name replacement turns into a new one: {_short(line)}"
+    allMade = set().union(*made.values())
+    for text, line in newTexts.items():
+        if text not in allMade:
+            return f"a new line that isn't an old one with a merge name replaced: {_short(line)}"
+    # a line that appears or goes is refused: each old line makes exactly one new line, one to one
+    if len(old) != len(new) or not _perfectMatching(
+        {i: {t for t in made[line] if t in newTexts} for i, line in enumerate(old)}
+    ):
+        return "the old and new lines don't pair one to one"
+    return None
+
+
+def _perfectMatching(options):
+    """Whether every key of {key: set of targets} gets its own target (Kuhn's augmenting paths)."""
+    owner = {}
+
+    def place(key, seen):
+        for target in options[key]:
+            if target not in seen:
+                seen.add(target)
+                if target not in owner or place(owner[target], seen):
+                    owner[target] = key
+                    return True
+        return False
+
+    return all(place(key, set()) for key in options)
+
+
+# The props whose links are an object's shape inputs (a Body's back links, Group and Origin aren't)
+SHAPE_INPUTS = ("BaseFeature", "Base", "Tool", "Profile", "Sections", "Spine", "Shapes", "Tip")
+
+
+def upstreamObjects(objects, name):
+    """The objects whose shapes the record's object `name` is built from: its SHAPE_INPUTS
+    links, transitively. None on a cycle (no order to carry a rename in)."""
+    def links(value):
+        if isinstance(value, dict):
+            if isinstance(value.get("link"), str):
+                yield value["link"]
+            for v in value.values():
+                yield from links(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from links(v)
+
+    seen, todo = set(), [name]
+    while todo:
+        props = objects.get(todo.pop(), {}).get("props", {})
+        for prop in SHAPE_INPUTS:
+            for target in links(props.get(prop, [None, None])[1] if isinstance(props.get(prop), list) else None):
+                if target == name:
+                    return None
+                if target not in seen and target in objects:
+                    seen.add(target)
+                    todo.append(target)
+    return seen
+
+
+def upstreamMerges(objects, name, deltas):
+    """The merge groups of the names entries of the objects upstream of `name` in `deltas`, or
+    None when one of them doesn't hold as a merge group (`mergeProblem`: a hand-edited group is
+    refused, never read)."""
+    out = []
+    for other in sorted(upstreamObjects(objects, name) or ()):
+        entry = deltas.get(f"{other}.names")
+        if not isinstance(entry, dict):
+            continue
+        merges = entry.get("merges") or []
+        if not isinstance(merges, list) or any(mergeProblem(g) for g in merges):
+            return None
+        out += merges
+    return out
+
+
+def _distinctCounts(lines):
+    """[faces, edges, vertexes]: the distinct elements of names lines."""
+    keys = {_elementKey(s) for s in lines or []}
+    return [sum(1 for k in keys if k.startswith(kind + " ")) for kind in ("Face", "Edge", "Vertex")]
+
+
+def objectMergeProblem(name, merges, carried, expected, actual, deltas):
+    """Why an object's merge and carried groups can't hold against its records, or None
+    (notes/merge-names-entry-1367.md, conditions 8-11): its shape counts change by exactly what
+    the merges remove and make, no two of its elements share a printed key, no delta entry
+    covers its area, volume or placement."""
+    if expected is None or actual is None:
+        return "the object's records are needed"
+    ecounts = (expected.get("shape") or {}).get("counts")
+    acounts = (actual.get("shape") or {}).get("counts")
+    if not (isinstance(ecounts, list) and isinstance(acounts, list) and len(ecounts) == len(acounts) == 4):
+        return "the object has no shape counts"
+    change = [0, 0, 0, 0]
+    for group in merges:
+        old = {_elementKey(s) for s in group["old"]}
+        change[1] += 1 - sum(1 for k in old if k.startswith("Face "))
+        change[2] -= sum(1 for k in old if k.startswith("Edge "))
+        change[3] -= sum(1 for k in old if k.startswith("Vertex "))
+    if [a - e for e, a in zip(ecounts, acounts)] != change:
+        return f"the shape counts go {ecounts} -> {acounts}, the groups explain {change}"
+    for side, lines, counts in (("record", expected.get("names"), ecounts), ("build", actual.get("names"), acounts)):
+        if _distinctCounts(lines) != list(counts[1:]):
+            return f"two of the {side}'s elements share a names line's key"
+    for where, entry in deltas.items():
+        if where.startswith(f"{name}.Placement."):
+            return f"a delta entry on {where} beside a merge or carried rename"
+        if where in (f"{name}.shape.area", f"{name}.shape.volume"):
+            # the same solid (condition 10): the readout's own drift, never a real change
+            o, n = (entry.get("old"), entry.get("new")) if isinstance(entry, dict) else (None, None)
+            if not isinstance(o, (int, float)) or not isinstance(n, (int, float)):
+                return f"a delta entry on {where} that isn't a float"
+            if abs(n - o) > MERGE_SAME_SOLID_REL * abs(o):
+                return f"a delta entry on {where} beyond {MERGE_SAME_SOLID_REL} beside a merge or carried rename"
+            # the entry's own tolerance can't widen it either (it applies to the build's value)
+            rel, floor = entry.get("rel", DELTA_TOLERANCE[0]), entry.get("abs", DELTA_TOLERANCE[1])
+            if not isinstance(rel, (int, float)) or not isinstance(floor, (int, float)) or (
+                rel > MERGE_SAME_SOLID_REL or floor > DELTA_TOLERANCE[1]
+            ):
+                return f"a delta entry on {where} whose tolerance is wider than {MERGE_SAME_SOLID_REL} beside a merge or carried rename"
+    return None
+
+
+def sameSolidProblem(expected, actual):
+    """Why an object's area or volume moved across a merge beyond MERGE_SAME_SOLID_REL, or None."""
+    es, a = expected.get("shape") or {}, actual.get("shape") or {}
+    for field in ("area", "volume"):
+        x, y = es.get(field), a.get(field)
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            return f"the object has no shape {field}"
+        if abs(x - y) > MERGE_SAME_SOLID_REL * max(abs(x), abs(y)):
+            return f"the object's {field} goes {x!r} -> {y!r}"
+    return None
+
+
+def namesGroupsProblem(name, entry, expected, actual, deltas, eobjs):
+    """Why a names entry's merge and carried groups can't hold at the gate, or None: each group
+    as `mergeProblem` and `carriedProblem` say, no line in two groups or in a group and a pair,
+    and the object's checks (`objectMergeProblem`)."""
+    merges, carried = entry.get("merges") or [], entry.get("carried") or []
+    if not isinstance(merges, list) or not isinstance(carried, list):
+        return "merges and carried are lists of groups"
+    for group in merges:
+        problem = mergeProblem(group)
+        if problem:
+            return f"merge: {problem}"
+    upstream = upstreamMerges(eobjs or {}, name, deltas) if carried else []
+    if upstream is None:
+        return "carried: an upstream merge group that doesn't hold"
+    names = mergeNames(upstream)
+    for group in carried:
+        problem = carriedProblem(group, names)
+        if problem:
+            return f"carried: {problem}"
+    olds, news = [], []
+    for group in merges + carried:
+        olds += group["old"]
+        news += group["new"]
+    for old, new in entry.get("lines") or []:
+        olds.append(old)
+        news.append(new)
+    if len(set(olds)) != len(olds) or len(set(news)) != len(news):
+        return "a line in two groups, or in a group and a pair"
+    return objectMergeProblem(name, merges, carried, expected, actual, deltas)
+
+
+def mergeGroups(elines, alines, gone, new):
+    """The merge groups that explain `gone` and `new` (`unmatchedNameLines` of an object's record
+    and build lines), each found as the one subset of the vanished faces that `_regionProblem`
+    passes for a face that appeared; [] when there is none, or no unique one (no choice), or a
+    group fails `mergeProblem`."""
+    eall, aall, gk, nk = _byElement(elines), _byElement(alines), _byElement(gone), _byElement(new)
+    whollyGone = sorted(k for k in gk if len(gk[k]) == len(eall.get(k, [])) and k not in aall)
+    whollyNew = sorted(k for k in nk if len(nk[k]) == len(aall.get(k, [])) and k not in eall)
+    goneFaces = [k for k in whollyGone if k.startswith("Face ")]
+    newFaces = [k for k in whollyNew if k.startswith("Face ")]
+    if not newFaces or len(goneFaces) < 2 or len(goneFaces) > MERGE_MAX_CANDIDATES:
+        return []
+    region = {}
+    for key in goneFaces:
+        parsed = _parsedLine(eall[key][0])
+        if parsed is None:
+            return []
+        region[key] = (parsed[1], parsed[2])
+    groups, claimed = [], set()
+    for key in newFaces:
+        parsed = _parsedLine(aall[key][0])
+        if parsed is None:
+            return []
+        hits = [
+            subset
+            for r in range(2, len(goneFaces) + 1)
+            for subset in itertools.combinations(goneFaces, r)
+            if _regionProblem({k: region[k] for k in subset}, parsed[1], parsed[2]) is None
+        ]
+        if len(hits) != 1:
+            # none, or a choice: no group (the lines stay for the compare to report)
+            return []
+        if claimed & set(hits[0]):
+            return []
+        claimed |= set(hits[0])
+        groups.append({"old": [s for k in hits[0] for s in eall[k]], "new": list(aall[key])})
+    rest = [k for k in whollyGone if not k.startswith("Face ")]
+    if rest:
+        if len(groups) != 1:
+            return []
+        groups[0]["old"] += [s for k in rest for s in eall[k]]
+    groups = [{"old": sorted(g["old"]), "new": sorted(g["new"])} for g in groups]
+    if any(mergeProblem(g) for g in groups):
+        return []
+    return sorted(groups, key=lambda g: g["new"])
+
+
+def carriedGroups(elines, alines, gone, new, names):
+    """The carried groups among `gone` and `new`: one per element on both sides whose lines
+    changed and pass `carriedProblem` against the upstream merges' names `names`."""
+    eall, aall, gk, nk = _byElement(elines), _byElement(alines), _byElement(gone), _byElement(new)
+    groups = []
+    for key in sorted(set(gk) & set(nk)):
+        if key in eall and key in aall:
+            group = {"old": sorted(gk[key]), "new": sorted(nk[key])}
+            if carriedProblem(group, names) is None:
+                groups.append(group)
+    return groups
+
+
+def _without(lines, groups):
+    out = list(lines)
+    for group in groups:
+        for side in ("old", "new"):
+            for s in group[side]:
+                if s in out:
+                    out.remove(s)
+    return out
+
+
+def namesEntries(expected, actual, entries, refused=None):
+    """{"<object>.names": entry} for every object whose names changed in a way a names entry
+    holds: merges (`mergeGroups`), carried renames (`carriedGroups`, upstream merges first) and
+    pairs (`namesEntry`). A merge or carried group is written only when the object's checks pass
+    (`objectMergeProblem`, `sameSolidProblem`); what no entry holds is left for the compare to
+    report. `refused`, a set, gets the objects whose merge or carried group was found and failed
+    its checks (ops#1377: no gone/new entry may stand in for a refused one)."""
+    eobjs, aobjs = expected.get("objects", {}), actual.get("objects", {})
+    found, lines = {}, {}
+    refused = set() if refused is None else refused
+    for name in sorted(set(eobjs) & set(aobjs)):
+        elines, alines = _namesMoved(eobjs[name], aobjs[name], name, entries), aobjs[name].get("names")
+        if elines and alines:
+            lines[name] = (elines, alines, *unmatchedNameLines(elines, alines))
+
+    def checked(name, merges, carried):
+        e, a = eobjs[name], aobjs[name]
+        if not merges and not carried:
+            return True
+        if objectMergeProblem(name, merges, carried, e, a, entries):
+            return False
+        return sameSolidProblem(e, a) is None
+
+    merges = {}
+    for name, (elines, alines, gone, new) in lines.items():
+        groups = mergeGroups(elines, alines, gone, new)
+        if groups and checked(name, groups, []):
+            merges[name] = groups
+        elif groups:
+            refused.add(name)
+    held = {f"{n}.names": {"merges": g} for n, g in merges.items()}
+    for name, (elines, alines, gone, new) in lines.items():
+        own = merges.get(name, [])
+        g, n = _without(gone, own), _without(new, own)
+        names = mergeNames(upstreamMerges(eobjs, name, held) or [])
+        carried = carriedGroups(elines, alines, g, n, names) if names else []
+        if carried and not checked(name, own, carried):
+            refused.add(name)
+            carried = []
+        g, n = _without(g, carried), _without(n, carried)
+        entry = {}
+        pairs = namesEntry(g, n)
+        if pairs is not None:
+            entry["lines"] = pairs["lines"]
+        if own:
+            entry["merges"] = own
+        if carried:
+            entry["carried"] = carried
+        if entry:
+            found[f"{name}.names"] = entry
+    return found
 
 
 def _compareNames(c, name, expected, actual, limit=8):

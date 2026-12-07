@@ -1900,6 +1900,36 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/SliverCrossingCap.oracle.json
 )
 
+# The Windows half of gen9, a partial generation (ops#1367): models of declared result changes,
+# some with a recorded refusal as fork-2.0.0's state (notes/compat-refusal-before-state.md), saved by fork-2.0.0's Windows build
+# (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen9
+    PartDesignTests/Compat/gen9/MANIFEST
+    PartDesignTests/Compat/gen9/FilletHipWedge.FCStd
+    PartDesignTests/Compat/gen9/FilletHipWedge.oracle.json
+    PartDesignTests/Compat/gen9/PipeBendJoin.FCStd
+    PartDesignTests/Compat/gen9/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9/RefineSphereLune.oracle.json
+    PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9/RefineSplineDanglingEdge.oracle.json
+)
+
+# The macOS half of gen9, a partial generation (ops#1367): models of declared result changes,
+# some with a recorded refusal as fork-2.0.0's state (notes/compat-refusal-before-state.md), saved by fork-2.0.0's macOS
+# release build (e2a1ddf23f) with scripts/compat_save_partial.py.
+set(PartDesign_CompatGen9Macos
+    PartDesignTests/Compat/gen9-macos/MANIFEST
+    PartDesignTests/Compat/gen9-macos/FilletHipWedge.FCStd
+    PartDesignTests/Compat/gen9-macos/FilletHipWedge.oracle.json
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.FCStd
+    PartDesignTests/Compat/gen9-macos/PipeBendJoin.oracle.json
+    PartDesignTests/Compat/gen9-macos/RefineSphereLune.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSphereLune.oracle.json
+    PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.FCStd
+    PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.oracle.json
+)
+
 set(PartDesign_GearScripts
     fcgear/__init__.py
     fcgear/fcgear.py
@@ -1951,6 +1981,8 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CompatGen7Macos}
     ${PartDesign_CompatGen8}
     ${PartDesign_CompatGen8Macos}
+    ${PartDesign_CompatGen9}
+    ${PartDesign_CompatGen9Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -1983,6 +2015,8 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CompatGen7Macos}
     ${PartDesign_CompatGen8}
     ${PartDesign_CompatGen8Macos}
+    ${PartDesign_CompatGen9}
+    ${PartDesign_CompatGen9Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -2160,6 +2194,20 @@ INSTALL(
         ${PartDesign_CompatGen8Macos}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat/gen8-macos
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen9}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen9
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen9Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen9-macos
        )
 
 INSTALL(
