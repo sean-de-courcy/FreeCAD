@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <tuple>
 #include <set>
@@ -17,6 +18,8 @@
 
 #include "src/App/InitApplication.h"
 #include <App/ElementNamingUtils.h>
+#include <App/ElementSolver.h>
+#include <App/NameTable.h>
 #include <Base/Exception.h>
 #include <Mod/Part/App/FilletFallback.h>
 #include <Mod/Part/App/KernelBudget.h>
@@ -4536,6 +4539,108 @@ TEST_F(FilletFallbackTest, aChamferPastBothFacesKeepsItsFarSideOnThePlate)
     EXPECT_NE(reason.find("runs past both its faces"), std::string::npos) << reason;
 }
 
+// ops#1374: the map of what a vertex mitre replaced (Data::MakerReplacements), noted by
+// makeElementFillet and kept by a fillet feature for the exact shape it set (MitreRecord).
+// FilletNotchCrease's notch: a gable slab (ridge along x at z 2.5) fused with the square peg
+// |x| + |y| <= 10. The peg's corners (10, 0, 2.5) and (-10, 0, 2.5) sit on the ridge, each a
+// 4-edge vertex where two of the 4 picked peg|roof edges meet: PR 646 mitres both.
+
+namespace
+{
+
+TopoShape namedNotch(std::vector<TopoShape>& pegEdges)
+{
+    TopoDS_Shape slab = BRepBuilderAPI_Transform(
+                            profileAlongX({{-50, -20}, {50, -20}, {50, 0}, {0, 2.5}, {-50, 0}}, 100),
+                            [] {
+                                gp_Trsf move;
+                                move.SetTranslation(gp_Vec(-50, 0, 0));
+                                return move;
+                            }(),
+                            Standard_True
+    )
+                            .Shape();
+    BRepBuilderAPI_MakePolygon square;
+    square.Add(gp_Pnt(10, 0, -5));
+    square.Add(gp_Pnt(0, 10, -5));
+    square.Add(gp_Pnt(-10, 0, -5));
+    square.Add(gp_Pnt(0, -10, -5));
+    square.Close();
+    TopoDS_Shape peg = BRepPrimAPI_MakePrism(
+                           BRepBuilderAPI_MakeFace(square.Wire(), Standard_True).Face(),
+                           gp_Vec(0, 0, 45)
+    )
+                           .Shape();
+    TopoShape notch(1L);
+    notch.makeElementFuse({TopoShape(slab, 2L), TopoShape(peg, 3L)});
+    notch = notch.makeElementRefine();
+    pegEdges = {
+        edgeBetween(notch, {10, 0, 2.5}, {0, 10, 2}),
+        edgeBetween(notch, {0, 10, 2}, {-10, 0, 2.5}),
+        edgeBetween(notch, {-10, 0, 2.5}, {0, -10, 2}),
+        edgeBetween(notch, {0, -10, 2}, {10, 0, 2.5})
+    };
+    return notch;
+}
+
+}  // namespace
+
+TEST_F(FilletFallbackTest, mitreMapNamesTheMitredVerticesAndTheirEdges)
+{
+    std::vector<TopoShape> edges;
+    TopoShape notch = namedNotch(edges);
+    ASSERT_FALSE(notch.getElementMap().empty());
+    FF::takeMitred();
+    TopoShape result(4L);
+    result.makeElementFillet(notch, edges, 5, 5);
+    ASSERT_FALSE(result.isNull());
+    auto map = FF::takeMitred();
+    ASSERT_TRUE(map);
+    // The note is taken once
+    EXPECT_FALSE(FF::takeMitred());
+    // The two ridge corners, each with its plain names and the names of its two picked edges
+    ASSERT_EQ(map->vertices.size(), 2U);
+    std::set<std::string> allEdges;
+    for (const auto& vertex : map->vertices) {
+        EXPECT_FALSE(vertex.names.empty());
+        for (const auto& name : vertex.names) {
+            EXPECT_EQ(name.find(Data::NameTable::Marker), std::string::npos) << name;
+        }
+        EXPECT_GE(vertex.edges.size(), 2U);
+        allEdges.insert(vertex.edges.begin(), vertex.edges.end());
+    }
+    // Each picked edge meets one ridge corner, (0, +-10, 2) are not mitred: 4 edges in all
+    EXPECT_GE(allEdges.size(), 4U);
+    EXPECT_NE(map->vertices[0].names, map->vertices[1].names);
+}
+
+TEST_F(FilletFallbackTest, mitreMapIsClearedByAFilletThatMitresNothing)
+{
+    std::vector<TopoShape> edges;
+    TopoShape notch = namedNotch(edges);
+    TopoShape mitred(4L);
+    mitred.makeElementFillet(notch, edges, 5, 5);
+    // A second call without a mitre replaces the first one's note, which nobody took
+    TopoShape plain(5L);
+    plain.makeElementFillet(notch, {edges[0]}, 5, 5);
+    EXPECT_FALSE(FF::takeMitred());
+}
+
+TEST_F(FilletFallbackTest, mitreRecordHoldsOnlyForItsShape)
+{
+    auto map = std::make_shared<Data::MakerReplacements>();
+    map->vertices.push_back({{"Vertex1;:H2,V"}, {"Edge1;:H2,E"}});
+    TopoDS_Shape kept = box(1, 1, 1);
+    FF::MitreRecord record;
+    EXPECT_EQ(record.validFor(kept), nullptr);
+    record.set(map, kept);
+    EXPECT_EQ(record.validFor(kept), map.get());
+    // Another build of the same box (an undo, a file open, a recompute): no map
+    EXPECT_EQ(record.validFor(box(1, 1, 1)), nullptr);
+    EXPECT_EQ(record.validFor(TopoDS_Shape()), nullptr);
+    record.clear();
+    EXPECT_EQ(record.validFor(kept), nullptr);
+}
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
 
 // ops#941: a fillet's mitre corner, a line's and an arc's concave rounds meeting past a corner
