@@ -24623,6 +24623,45 @@ std::string takeCornerBlend()
     return note;
 }
 
+namespace
+{
+thread_local std::shared_ptr<const Data::MakerReplacements> mitredNote;
+}  // namespace
+
+void noteMitred(std::shared_ptr<const Data::MakerReplacements> map)
+{
+    mitredNote = std::move(map);
+}
+
+std::shared_ptr<const Data::MakerReplacements> takeMitred()
+{
+    std::shared_ptr<const Data::MakerReplacements> note;
+    note.swap(mitredNote);
+    return note;
+}
+
+void MitreRecord::set(std::shared_ptr<const Data::MakerReplacements> kept, const TopoDS_Shape& of)
+{
+    map = std::move(kept);
+    shape = map ? of : TopoDS_Shape();
+}
+
+void MitreRecord::clear()
+{
+    map.reset();
+    shape.Nullify();
+}
+
+const Data::MakerReplacements* MitreRecord::validFor(const TopoDS_Shape& now) const
+{
+    if (!map || map->vertices.empty() || shape.IsNull() || now.IsNull() || !now.IsPartner(shape)) {
+        return nullptr;
+    }
+    return map.get();
+}
+
+MitreMapOwner::~MitreMapOwner() = default;
+
 Recorder::Recorder()
     : outer(innermostRecorder)
 {

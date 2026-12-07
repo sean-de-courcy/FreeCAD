@@ -134,6 +134,7 @@ from PartDesignTests.TestCornerSplitNaming import (  # FreeCAD-CH, ops#852
     TestCornerThroughSketchEditBody,
 )
 from PartDesignTests.TestHoleDepth import TestHoleDepth  # FreeCAD-CH, ops#640
+from PartDesignTests.TestMitreMigration import TestMitreMigration  # FreeCAD-CH, ops#1374
 from PartDesignTests.TestBoolean import TestBoolean
 from PartDesignTests.TestBaseFeature import TestBaseFeature
 from PartDesignTests.TestCrossBody import TestCrossBody

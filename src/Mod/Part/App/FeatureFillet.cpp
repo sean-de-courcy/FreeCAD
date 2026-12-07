@@ -126,6 +126,10 @@ App::DocumentObjectExecReturn* Fillet::execute()
         Part::FilletFallback::Recorder recorder;
         Part::FilletFallback::takeNamingOrder();
         Part::FilletFallback::takeCornerBlend();
+        // ops#1374: the map of what the vertex mitres replaced, for the shape this run sets only
+        mitreRecord.clear();
+        std::shared_ptr<const Data::MakerReplacements> mitred;
+        TopoDS_Shape mitredShape;
         TopoShape res = makeTopoShape(false);
         if (sameRadii && !edgeShapes.empty()) {
             // The same maker as below, and the exact construction where OCCT fails or builds an
@@ -137,6 +141,8 @@ App::DocumentObjectExecReturn* Fillet::execute()
                 radii.front().second,
                 Part::OpCodes::Fillet
             );
+            mitred = Part::FilletFallback::takeMitred();
+            mitredShape = res.getShape();
         }
         else {
             // OCCT's maker raises its input's tolerances in place: it runs on a copy (ops#345)
@@ -252,6 +258,10 @@ App::DocumentObjectExecReturn* Fillet::execute()
         }
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
         recorder.report(Label.getValue());
+        // Before Shape.setValue(): the references that target the fillet are solved in it
+        if (mitred && !mitredShape.IsNull() && res.getShape().IsPartner(mitredShape)) {
+            mitreRecord.set(mitred, res.getShape());
+        }
         this->Shape.setValue(res);
         // ops#951: a merged face whose edges' history does not say which round names it
         if (const std::string note = Part::FilletFallback::takeNamingOrder(); !note.empty()) {

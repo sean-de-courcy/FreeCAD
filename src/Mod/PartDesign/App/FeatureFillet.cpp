@@ -265,7 +265,7 @@ public:
     }
 
 private:
-    // The edge of that name in the result of the feature at  at, or null
+    // The edge of that name in the result of the feature at \a at, or null
     TopoDS_Shape edgeNamed(size_t at, const Data::MappedName& name) const
     {
         const auto* feature = dynamic_cast<const Part::Feature*>(chain[at].object);
@@ -456,6 +456,11 @@ App::DocumentObjectExecReturn* Fillet::build()
     Part::TopoShape reapplyBase;
     std::vector<Part::TopoShape> reapplyEdges;
     const bool reapplying = dressUpReapplying(reapplyBase, reapplyEdges);
+    // ops#1374: the map of what the vertex mitres replaced belongs to the shape this run sets; a
+    // re-entrant run (a pattern's instance, a studio owner's try) leaves the fillet's own alone
+    if (!reapplying) {
+        mitreRecord.clear();
+    }
     // FreeCAD-CH ops#654 P8a: a studio feature over several parts computes no shape of its own;
     // its steps read its parameters, and one whose part failed passes its base through (O2)
     if (!reapplying && runsAsStudioOwner(this)) {
@@ -560,6 +565,7 @@ App::DocumentObjectExecReturn* Fillet::build()
         else {
             shape.makeElementFillet(baseShape, edges, Radius.getValue(), Radius.getValue());
         }
+        std::shared_ptr<const Data::MakerReplacements> mitred = Part::FilletFallback::takeMitred();
         if (shape.isNull()) {
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is null")
@@ -623,6 +629,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             catch (const Standard_Failure&) {
                 again = TopoShape();
             }
+            auto mitredAgain = Part::FilletFallback::takeMitred();
             rebuilt = recorder.built() && !again.isNull()
                 && Part::checkDressUp(again, baseShape, Part::LooseParts::drop)
                 && Part::filledPocket(again, baseShape, edges, radius).empty()
@@ -630,6 +637,7 @@ App::DocumentObjectExecReturn* Fillet::build()
                     || Part::lostMaterial(again, baseShape, edges, radius).empty());
             if (rebuilt) {
                 shape = again;
+                mitred = std::move(mitredAgain);
             }
         }
         if (!lost.empty() && !rebuilt) {
@@ -772,6 +780,9 @@ App::DocumentObjectExecReturn* Fillet::build()
         // Where OCCT failed, the exact construction built it (ops#300, decision 54), once
         // the feature has its result
         recorder.report(Label.getValue());
+        // ops#1374: tied to the exact shape set, before Shape.setValue(), in which the references
+        // that target the fillet are solved
+        mitreRecord.set(std::move(mitred), shape.getShape());
         this->Shape.setValue(shape);
         // ops#951: a merged face whose edges' history does not say which round names it
         if (const std::string note = Part::FilletFallback::takeNamingOrder(); !note.empty()) {

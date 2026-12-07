@@ -15,6 +15,11 @@
 #include "ElementRecords.h"
 #include "PropertyLinks.h"
 
+namespace Data
+{
+struct MakerReplacements;
+}
+
 namespace App
 {
 
@@ -346,6 +351,14 @@ using ElementUpToPathFunction
                               const Data::ElementFingerprint::UpToFace& saved,
                               const Base::Vector3d& point);
 AppExport void setElementUpToPathFunction(ElementUpToPathFunction function);
+
+/** The map of what \a maker replaced in its last build (ops#1374, Data::MakerReplacements), or
+ * null: \a maker isn't a fillet (Part::Fillet, PartDesign::Fillet), or holds no map valid for the
+ * shape it holds now. Part sets it; without it no reference takes PR 646's migration.
+ */
+using MakerReplacementsFunction
+    = const Data::MakerReplacements* (*)(const DocumentObject* maker);
+AppExport void setMakerReplacementsFunction(MakerReplacementsFunction function);
 
 /** ElementUpToFacesFunction's answer for the far piece \a element (`Face7`) of \a geo's shape,
  * whose fingerprint is \a fingerprint, at its inside point or else its centre: false when the
