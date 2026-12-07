@@ -56,7 +56,13 @@ using ShapeVectorType = std::vector<TopoDS_Shape>;
 using ShapePairType = std::pair<TopoDS_Shape, TopoDS_Shape>;
 
 void getFaceEdges(const TopoDS_Face& face, EdgeVectorType& edges);
-void boundaryEdges(const FaceVectorType& faces, EdgeVectorType& edgesOut);
+// The edges on one face of the group only; with skipInternal, INTERNAL and EXTERNAL occurrences
+// are left out before the pairing (ops#1303 U-a2)
+void boundaryEdges(
+    const FaceVectorType& faces,
+    EdgeVectorType& edgesOut,
+    bool skipInternal = false
+);
 TopoDS_Shell removeFaces(const TopoDS_Shell& shell, const FaceVectorType& faces);
 
 class FaceTypedBase
