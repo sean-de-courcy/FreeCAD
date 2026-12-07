@@ -114,8 +114,10 @@ MIGRATION = re.compile(
     r"naming change: (\d+) moved back to their element, (\d+) broken"
 )
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-# One deadline for both children (they run in parallel): well inside CI's test step limits.
-CHILD_TIMEOUT = 600
+# One deadline for both children (they run in parallel): well inside CI's test step limits. 1800 s, not
+# 600 (ops#1367): on a loaded 6-core Windows machine the gate child passed in more than 600 s, since the
+# compatibility check at open costs about 25 s per ChamferVaryingAngle generation file
+CHILD_TIMEOUT = 1800
 
 # A generation's two halves (make_generation.HALVES, ops#538): gen<k> saved on Windows,
 # gen<k>-macos on macOS, each its own generation in every pass.

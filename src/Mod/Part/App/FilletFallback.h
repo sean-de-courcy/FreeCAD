@@ -141,6 +141,14 @@ struct Request
     /// Booleans alone, with OCCT's contour edges that meet the selection at a merged joint added,
     /// and taken only where it built through such a joint; else OCCT's result stands as today
     bool mergedJointOnly = false;
+    /// The mitres at vertices where two picked edges meet (ops#1136,
+    /// notes/ring-fillet-loose-tolerance-gypsum.md section 4): asked before OCCT where
+    /// mitreVertices() finds such vertices, all in its scope. No rim route and no route under an
+    /// overhang, the strips checked below the limit too, and a refusal before any Boolean unless
+    /// every end at a vertex of two picked edges is a mitre the construction builds (a corner of
+    /// three faces, or Corner2Mitre4 and Corner2Meet at four); its result has one face per picked
+    /// edge
+    bool vertexMitre = false;
     /// The route under an overhang tries once more with fuzzy Booleans where it refused (ops#1053).
     /// Off where OCCT's result comes after the construction's refusal and stood before: the
     /// preferred construction, tried before OCCT's maker
@@ -330,6 +338,59 @@ PartExport bool mitreCircleCorner(
     const Request& request,
     std::vector<MitreCorner>* corners = nullptr
 );
+
+/// What mitreVertices() finds at a vertex where two picked edges meet (ops#1136)
+enum class MitreKind
+{
+    /// The unpicked edges have the picked edges' convexity (four edges): the rounds' union
+    Meeting,
+    /// The unpicked edges have the other convexity, and the faces mirror in the plane through
+    /// them (with three faces: equal dihedral angles): each round cut by that plane
+    PartingMirrored,
+    /// The other convexity, the faces not mirrored: no rule known yet (#22's Corner2Part);
+    /// OCCT's result stands
+    PartingUnmirrored,
+    /// Outside the construction's scope (MitreVertex::reason): OCCT's result stands, and no
+    /// crease is said (a convex and a concave picked edge: Onshape's corner is a torus)
+    OutOfScope
+};
+
+/// A vertex of mitreVertices(): where it is, its kind, and why no class of the construction
+/// takes it (empty if one does)
+struct MitreVertex
+{
+    gp_Pnt at;
+    MitreKind kind = MitreKind::OutOfScope;
+    std::string reason;
+};
+
+/** The vertices where exactly two picked edges meet, not tangent, with one or two unpicked edges
+ * (seams and degenerated edges not counted), where OCCT's corner blend is not Onshape's crease
+ * (ops#1136, notes/ring-fillet-loose-tolerance-gypsum.md 4.3): vertices of four edges whose two
+ * unpicked edges have one convexity, and vertices of three edges whose unpicked edge has the
+ * other convexity than the picked edges. Not a fillet's mitre corner of ops#941
+ * (mitreCircleCorner()), where OCCT builds the mitre. Fillets of one radius and chamfers by equal
+ * distances only. The edges are the selection with what tangent propagation adds (the maker's
+ * contour). Whether the construction is asked (Request::vertexMitre): some vertex found, a class
+ * of the construction takes every one (Corner2, Corner2Mitre4, Corner2Meet; whether every face
+ * is a plane is each class's own test, 9.4), and no vertex has three or more picked edges.
+ * vertices, if not null, receives every vertex found, with why no class takes it (empty if one
+ * does). Reads only plain shapes, as construct().
+ */
+PartExport bool mitreVertices(
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    std::vector<MitreVertex>* vertices = nullptr
+);
+
+/// The warning of a vertex of mitreVertices() where OCCT's result stands, for the kinds where
+/// Onshape's rounds meet in a crease (cornerBlendAt())
+PartExport std::string cornerBlendWarning(const gp_Pnt& at);
+
+/// Whether OCCT's corner blend at a vertex of mitreVertices() differs from Onshape's crease:
+/// Meeting, PartingMirrored and PartingUnmirrored, never OutOfScope
+PartExport bool cornerBlendAt(const MitreVertex& vertex);
 
 /// How far a result's mitres are off (mitreOff()): negative where a corner has no mitre edge
 struct MitreOff
@@ -957,6 +1018,16 @@ PartExport void noteNamingOrder(const std::string& warning);
 
 /// The note made on this thread since the last call (empty if none), which it clears
 PartExport std::string takeNamingOrder();
+
+/** Notes that OCCT's result stands at a vertex where Onshape's rounds meet in a crease
+ * (cornerBlendWarning(), ops#1136). Notes accumulate, once each; the feature takes them after
+ * makeElementFillet() or makeElementChamfer() and shows them as its warning.
+ */
+PartExport void noteCornerBlend(const std::string& warning);
+
+/// The notes made on this thread since the last call, one per line (empty if none), which it
+/// clears
+PartExport std::string takeCornerBlend();
 
 /** ops#1022: a straight run-out tool (PartDesign's fillet or chamfer of an edge whose tangent
  * chain goes on, with tangent propagation off) at an end where the chain does not go on, on a face
