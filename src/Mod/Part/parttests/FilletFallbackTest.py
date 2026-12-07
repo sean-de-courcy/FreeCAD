@@ -2255,12 +2255,12 @@ class BridgedRecessTest(unittest.TestCase):
         hole = Part.makeCylinder(3, 10, V(15, 4, 0))
         self.assertRight(Part.makeBox(30, 20, 10).cut(hole), self.rounded().cut(hole))
 
-    def testThroughHoleNearTheEdgeStillFails(self):
-        # O1 with the rim 0.5 mm from the edge (OCCT's bridge 1.34 mm3 off): the construction
-        # refuses, and the bridge stays an error
-        self.assertBridgeFails(
-            Part.makeBox(30, 20, 10).cut(Part.makeCylinder(3, 10, V(15, 3.5, 0)))
-        )
+    def testThroughHoleNearTheEdge(self):
+        # O1 with the rim 0.5 mm from the edge (OCCT's bridge 1.34 mm3 off): the construction builds
+        # Onshape's shape. (Its volume checks refused it while the changed faces measured off; they
+        # measure the material taken too since ops#1216 D)
+        hole = Part.makeCylinder(3, 10, V(15, 3.5, 0))
+        self.assertRight(Part.makeBox(30, 20, 10).cut(hole), self.rounded().cut(hole))
 
     def testBlindHoleAcrossTheBand(self):
         # O2: 4 deep
@@ -2336,21 +2336,17 @@ class BridgedRecessTest(unittest.TestCase):
                 self.assertTrue(fillet.Shape.isValid())
 
     def testPartFilletAcrossAHole(self):
-        # Part::Fillet with one radius builds the same (ops#993); near the edge it fails the same
+        # Part::Fillet with one radius builds the same (ops#993), near the edge too (ops#1216 D)
         hole = Part.makeCylinder(3, 10, V(15, 4, 0))
         shape = Part.makeBox(30, 20, 10).cut(hole)
         feature = InvalidDressUpTest.dressUp(self, "Fillet", shape, front_top(shape), [(2, 2)])
         self.assertTrue(feature.isValid(), feature.getStatusString())
         self.assertLess(symmetric_difference(feature.Shape, self.rounded().cut(hole)), 1e-6)
-        shape = Part.makeBox(30, 20, 10).cut(Part.makeCylinder(3, 10, V(15, 3.5, 0)))
+        hole = Part.makeCylinder(3, 10, V(15, 3.5, 0))
+        shape = Part.makeBox(30, 20, 10).cut(hole)
         feature = InvalidDressUpTest.dressUp(self, "Fillet", shape, front_top(shape), [(2, 2)])
-        self.assertFalse(feature.isValid())
-        self.assertTrue(
-            feature.getStatusString().startswith(
-                "The fillet's band crosses a hole or pocket on Face"
-            ),
-            feature.getStatusString(),
-        )
+        self.assertTrue(feature.isValid(), feature.getStatusString())
+        self.assertLess(symmetric_difference(feature.Shape, self.rounded().cut(hole)), 1e-6)
 
     def rimBlock(self, sink_y=None):
         # ops#932: the block 60 x 40 x 10 with its 4 vertical edges rounded r 6, and a countersink

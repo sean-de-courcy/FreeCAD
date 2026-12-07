@@ -1537,6 +1537,41 @@ class TestChamfer(unittest.TestCase):
         self.assertAlmostEqual(legs[0], w, delta=1e-6, msg=legs)
         self.assertAlmostEqual(legs[1], w, delta=1e-6, msg=legs)
 
+    def testChamferConeRimAcrossTheSeamIsBuilt(self):
+        # ops#1216 D (macOS): the same hole turned onto the cone's seam has its rim in two or three
+        # pieces, and the faces the cut changes integrate up to 0.36 off there; the chamfer is right
+        # (its material measured alone) and is built, with the material it takes off the seam
+        V = FreeCAD.Vector
+        cuts = []
+        for deg in (90.0, 0.0, -0.3, 0.3):
+            p = math.radians(deg)
+            cx, cy = 160 * math.cos(p), 160 * math.sin(p)
+            shape = Part.makeCone(200, 140, 12).cut(Part.makeCylinder(3, 40, V(cx, cy, -10)))
+            rim = ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges)
+                   if not e.Degenerated
+                   and all(abs(math.hypot(q.x - cx, q.y - cy) - 3) < 1e-5 and q.z > 1
+                           for q in e.discretize(8))]
+            # the reference point 60 degrees round the hole from its tangential direction
+            a = math.radians(60) + p - math.radians(90)
+            ray = Part.makeLine(V(cx + 3 * math.cos(a), cy + 3 * math.sin(a), -50),
+                                V(cx + 3 * math.cos(a), cy + 3 * math.sin(a), 50))
+            point = shape.getElement(rim[0]).distToShape(ray)[1][0][0]
+            if len(rim) > 1:
+                point = min((shape.getElement(n).distToShape(ray)[1][0][0] for n in rim),
+                            key=lambda q: math.hypot(q.x - cx - 3 * math.cos(a), q.y - cy - 3 * math.sin(a)))
+                # the piece holding the point leads
+                rim.sort(key=lambda n: shape.getElement(n).distToShape(Part.Vertex(point))[0])
+            self.assertEqual(len(rim) > 1, deg != 90.0, (deg, rim))
+            base, chamfer = self._varyingChamfer(shape, 2, rim, 0.75)
+            chamfer.WidthPoints = [point] * len(rim)
+            self.Doc.recompute()
+            self.assertTrue(chamfer.isValid(), (deg, chamfer.getStatusString()))
+            cuts.append(sum(s.Volume for s in shape.cut(chamfer.Shape).Solids))
+            for name in ("Chamfer", "Body", "Base"):
+                self.Doc.removeObject(name)
+        for deg, cut in zip((0.0, -0.3, 0.3), cuts[1:]):
+            self.assertLess(abs(cut - cuts[0]), 2e-5 * cuts[0], (deg, cut, cuts[0]))
+
     def testChamferConeRimConcaveBothLegsW(self):
         # A rod of radius 3 standing on the cone at (0, 160): the rim at its foot is concave, the
         # ball in the air. Not measured on Onshape for this kind (the free-form kind refuses a
@@ -1708,7 +1743,9 @@ class TestChamfer(unittest.TestCase):
         result = chamfer.Shape
         self.assertEqual(len(result.Faces), len(shape.Faces) + 4)
         one, d, a = self._coneWallChamfer(1.0, "narrowest")
-        self._assertVolume(shape.cut(result).Volume, 4 * one)
+        # each hole's material on its own: the four as one compound integrate 1.2e-5 short on
+        # macOS (ops#1216 D), each alone right to 1e-6
+        self._assertVolume(sum(s.Volume for s in shape.cut(result).Solids), 4 * one)
         wide, d, a = self._coneWallChamfer(1.0, "widest")
         lowest = []
         for name in chamfer.Base[1]:

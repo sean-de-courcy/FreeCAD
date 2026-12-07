@@ -16902,6 +16902,20 @@ TopoDS_Shape applyTools(
         }
     }
     if (std::abs(change - expected) > bound) {
+        // The changed faces can still integrate badly: a hole's rim across a cone's seam (macOS,
+        // ops#1216 D) put 8.3e-3 into the body's own volume and 0.012 into the changed faces',
+        // while the material the cut took was right to 1e-7. Measure that material itself, a small
+        // solid, and what the stage moved the other way, which must be none
+        BRepAlgoAPI_Cut taken(cut ? shape : result, cut ? result : shape);
+        BRepAlgoAPI_Cut stray(cut ? result : shape, cut ? shape : result);
+        if (taken.IsDone() && !taken.HasErrors() && stray.IsDone() && !stray.HasErrors()) {
+            double strayVolume = std::abs(volumeOf(stray.Shape()));
+            if (strayVolume <= bound) {
+                change = volumeOf(taken.Shape()) - strayVolume;
+            }
+        }
+    }
+    if (std::abs(change - expected) > bound) {
         refuse(std::string(cut ? "the cut removed " : "the fuse added ") + describe(change)
                + " instead of " + describe(expected));
     }
@@ -22542,6 +22556,17 @@ TopoDS_Shape constructShape(
             // And over the faces that changed only, as in applyTools: the base's adaptive volume
             // plus the change
             measured = expected + cutVolume - fusedVolume + changedVolume(base.getShape(), shape);
+        }
+        if (std::abs(measured - expected) > volumeTolerance * scale + allowance) {
+            // And as the material itself, as in applyTools: what left the base and what joined it,
+            // each a small solid of its own (ops#1216 D: a hole's rim across a cone's seam on macOS
+            // puts 1.3e-2 into the changed faces' measure of a body of 1.1e6)
+            BRepAlgoAPI_Cut removed(base.getShape(), shape);
+            BRepAlgoAPI_Cut added(shape, base.getShape());
+            if (removed.IsDone() && !removed.HasErrors() && added.IsDone() && !added.HasErrors()) {
+                measured = expected + cutVolume - fusedVolume - volumeOf(removed.Shape())
+                    + volumeOf(added.Shape());
+            }
         }
         if (std::abs(measured - expected) > volumeTolerance * scale + allowance) {
             refuse("the result's volume " + describe(measured) + " differs from its closed form "
