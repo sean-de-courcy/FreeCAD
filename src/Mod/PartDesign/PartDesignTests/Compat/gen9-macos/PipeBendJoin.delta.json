@@ -359,5 +359,5 @@
  "format": 1,
  "issue": "ops#1098",
  "label": "compat-change",
- "why": "PR 677: a 'Right corner' pipe at fat arcs in crossing planes that refused now builds (extent-based reach; retry on B-spline copies)"
+ "why": "PR 677: a 'Right corner' pipe at fat arcs in crossing planes that refused now builds (extent-based reach; retry on B-spline copies). Platform-local (models_changes.PLATFORM_LOCAL, ops#1370): this macOS built entry holds on the Mac only; Windows compares this half by kinds (c909 12-07, ops#1217)"
 }
