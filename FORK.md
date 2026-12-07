@@ -640,7 +640,8 @@ names it.
 | `fix/i1136-vertex-mitre` | fix | ops#1136 | - | open | `f3c16e154e` (fork PR 646), 2026-12-07 | drop if upstream's fillet builds Onshape's crease at a vertex where two picked edges meet |
 | `infra/1367-gen9` | infra | ops#1367, ops#1377 | - | `infra/1367-corpus-models` `d7634501e5` (fork PR 684) | `091d4d0600` (fork PR 688), 2026-12-07 | when a refusal's recorded before-state or the compat delta file format changes |
 | `fix/i1334-ref-compat` | fix | ops#1334 | - | `integration` `67e6abb8af` | `5948dfd862` (fork PR 690), 2026-12-07 | drop if upstream's naming keeps unchanged elements' names when twins are added or removed |
-| `fix/i1334-ref-classifier` | fix | ops#1334 | - | `integration` `67e6abb8af` (stacked on PR 690) | (fork PR 693) | drop if upstream's naming stops giving a refine's remnant the merged element's name |
+| `fix/i1334-ref-classifier` | fix | ops#1334 | - | `integration` `67e6abb8af` (stacked on PR 690) | `a86363d826` (fork PR 693), 2026-12-07 | drop if upstream's naming stops giving a refine's remnant the merged element's name |
+| `fix/i1334-solveroff-guess` | fix | ops#1334 | - | `integration` | (fork PR 687) | drop if upstream's solver-off name guess gives each entry its own piece of a split element |
 
 ## Fork-only commits in carried topics
 
