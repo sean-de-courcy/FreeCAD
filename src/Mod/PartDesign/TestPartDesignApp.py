@@ -277,6 +277,7 @@ from PartDesignTests.TestStudioMerge import TestStudioMerge
 from PartDesignTests.TestStudioDressUp import TestStudioDressUp
 from PartDesignTests.TestDressUpRelinkHome import TestDressUpRelinkHome  # FreeCAD-CH, ops#818
 from PartDesignTests.TestDressUpRelinkPlace import TestDressUpRelinkPlace  # FreeCAD-CH, ops#824
+from PartDesignTests.TestRemnantSplit import TestRemnantSplit  # FreeCAD-CH, ops#1334
 from PartDesignTests.TestConfigurations import TestConfigurations  # ops#671
 
 # The CI reopen gate (FreeCAD-CH, ops#323)

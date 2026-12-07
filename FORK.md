@@ -642,6 +642,7 @@ names it.
 | `fix/i1334-ref-compat` | fix | ops#1334 | - | `integration` `67e6abb8af` | `5948dfd862` (fork PR 690), 2026-12-07 | drop if upstream's naming keeps unchanged elements' names when twins are added or removed |
 | `fix/i1334-ref-classifier` | fix | ops#1334 | - | `integration` `67e6abb8af` (stacked on PR 690) | `a86363d826` (fork PR 693), 2026-12-07 | drop if upstream's naming stops giving a refine's remnant the merged element's name |
 | `fix/i1334-solveroff-guess` | fix | ops#1334 | - | `integration` | (fork PR 687) | drop if upstream's solver-off name guess gives each entry its own piece of a split element |
+| `fix/i1334-remnant-multi` | fix | ops#1334 | - | `fix/i1334-ref-classifier` `60f1004b94` (fork PR 693) | (fork PR 695) | when B2's remnant check tells a split's pieces from a remnant's slivers itself |
 
 ## Fork-only commits in carried topics
 

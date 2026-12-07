@@ -3238,11 +3238,11 @@ const std::vector<std::string>& Feature::searchElementCache(
     return it->second.names;
 }
 
-bool Feature::elementCacheSizes(
+bool Feature::elementCacheShapes(
     const std::string& oldElement,
     const std::string& newElement,
-    double& before,
-    double& after
+    TopoDS_Shape& old,
+    TopoDS_Shape& now
 ) const
 {
     auto it = _elementCache.find(oldElement);
@@ -3258,15 +3258,26 @@ bool Feature::elementCacheSizes(
             break;
         }
     }
-    const TopoDS_Shape& old = it->second.shape.getShape();
-    TopoDS_Shape now;
+    old = it->second.shape.getShape();
     try {
         now = propShape->getShape().getSubShape(newElement.c_str() + skip, true);
     }
     catch (const Base::Exception&) {
         return false;
     }
-    if (old.IsNull() || now.IsNull() || old.ShapeType() != now.ShapeType()) {
+    return !old.IsNull() && !now.IsNull() && old.ShapeType() == now.ShapeType();
+}
+
+bool Feature::elementCacheSizes(
+    const std::string& oldElement,
+    const std::string& newElement,
+    double& before,
+    double& after
+) const
+{
+    TopoDS_Shape old;
+    TopoDS_Shape now;
+    if (!elementCacheShapes(oldElement, newElement, old, now)) {
         return false;
     }
     auto sizeOf = [](const TopoDS_Shape& shape) {
@@ -3287,6 +3298,36 @@ bool Feature::elementCacheSizes(
     return true;
 }
 
+bool Feature::elementCacheWithin(const std::string& oldElement, const std::string& newElement) const
+{
+    TopoDS_Shape old;
+    TopoDS_Shape now;
+    if (!elementCacheShapes(oldElement, newElement, old, now)) {
+        return false;
+    }
+    Bnd_Box before;
+    Bnd_Box after;
+    try {
+        BRepBndLib::AddOptimal(old, before, /*useTriangulation=*/false, /*useShapeTolerance=*/false);
+        BRepBndLib::AddOptimal(now, after, /*useTriangulation=*/false, /*useShapeTolerance=*/false);
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    if (before.IsVoid() || after.IsVoid()) {
+        return false;
+    }
+    // A split's piece lies inside the old element's box; a face that absorbed it reaches beyond.
+    // The slack takes the optimal boxes' own spread
+    const double slack = Precision::Confusion() + 1e-7 * std::sqrt(before.SquareExtent());
+    before.Enlarge(slack);
+    double x0, y0, z0, x1, y1, z1;
+    double u0, v0, w0, u1, v1, w1;
+    before.Get(x0, y0, z0, x1, y1, z1);
+    after.Get(u0, v0, w0, u1, v1, w1);
+    return u0 >= x0 && v0 >= y0 && w0 >= z0 && u1 <= x1 && v1 <= y1 && w1 <= z1;
+}
+
 namespace
 {
 // App::ElementCacheSizesFunction (ops#1334 B2)
@@ -3304,6 +3345,20 @@ bool elementCacheSizesOf(
 
 const bool elementCacheSizesRegistered
     = (App::setElementCacheSizesFunction(&elementCacheSizesOf), true);
+
+// App::ElementCacheWithinFunction (ops#1334 B2's split exemption)
+bool elementCacheWithinOf(
+    const App::GeoFeature* geo,
+    const std::string& oldElement,
+    const std::string& newElement
+)
+{
+    const auto feature = dynamic_cast<const Part::Feature*>(geo);
+    return feature && feature->elementCacheWithin(oldElement, newElement);
+}
+
+const bool elementCacheWithinRegistered
+    = (App::setElementCacheWithinFunction(&elementCacheWithinOf), true);
 }  // namespace
 
 TopLoc_Location Feature::getLocation() const
