@@ -9,8 +9,9 @@ Designed geometry. A box 40 x 40 x 10 (a padded square), and a pocket 5 deep fro
 profile starts as a notch 1 wide and 5 long (inside the box) at the edge y = 0 (the top stays one face). A datum
 point sits at the centre of mass of the pocket's top face. The edit:
 - split: the notch becomes a slot across the top, x 29..30: two pieces, 29 x 40 and 10 x 40,
-  1560 of the old 1595 (the smaller piece alone is 25 %, under B2's half: the test checks that
-  the entry took it, so B2 is reached);
+  1560 of the old 1595 (the smaller piece alone is 25 %, under B2's half). The name guess takes the
+  first match, here the small piece; the test checks that it did, so a change of that order fails
+  the test instead of passing it without reaching B2;
 - slivers: the notch becomes a rectangle x 2..38 across the top: two strips 2 x 40, 160 of 1595.
 The expected point in the split case is the centre of mass of the piece its sub names; in the
 slivers case the support is missing ('?'), the point invalid.

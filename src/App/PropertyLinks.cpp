@@ -672,22 +672,33 @@ static bool nameMatchIsRemnant(const GeoFeature* geo,
 }
 
 // B2's split exemption (ops#1334, solver off): whether the pieces a name matches (\a pieces, index
-// names; two or more) together hold the old element's size within the guess ratio, as a split's
-// pieces do and a remnant's slivers don't. Each index counts once (the element map can hold
-// several names of one index). False where a size is unknown.
+// names) together hold the old element's size within the guess ratio, as a split's pieces do and a
+// remnant's slivers don't. A piece counts only when it is of the old element's type (the name
+// guess matches any type) and lies within the old element's box (a face that absorbed the old
+// element reaches beyond it, so an absorbed face's sliver stays a remnant); each index counts once
+// (the element map can hold several names of one index), and two or more must count. False where
+// a counted piece's size is unknown.
 static bool namePiecesAddUp(const GeoFeature* geo,
                             const char* oldElement,
                             const std::vector<std::string>& pieces)
 {
-    const std::set<std::string> distinct(pieces.begin(), pieces.end());
-    if (distinct.size() < 2) {
+    const Data::IndexedName old(oldElement);
+    std::set<std::string> counted;
+    for (const auto& piece : pieces) {
+        const Data::IndexedName index(piece.c_str());
+        if (old && index && std::strcmp(index.getType(), old.getType()) == 0
+            && elementCacheWithin(geo, oldElement, piece)) {
+            counted.insert(piece);
+        }
+    }
+    if (counted.size() < 2) {
         return false;
     }
     double before = 0.0;
     double sum = 0.0;
-    for (const auto& piece : distinct) {
+    for (const auto& piece : counted) {
         double after = 0.0;
-        if (!elementCacheSizes(geo, oldElement, piece.c_str(), before, after) || before <= 0.0) {
+        if (!elementCacheSizes(geo, oldElement, piece, before, after) || before <= 0.0) {
             return false;
         }
         sum += after;
