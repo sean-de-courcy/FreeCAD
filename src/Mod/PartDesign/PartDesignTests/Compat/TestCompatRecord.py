@@ -2174,6 +2174,22 @@ class TestCompatTouchedDeltas(unittest.TestCase):
         self.assertTrue(any("is exact, with old, new, why and revision only" in l
                             for l in self.lines(*self.records(), deltas)))
 
+    def testAnEntryIsARetouchInAPassThatComparesIt(self):
+        # a bump re-touches a refusal (false to true); a refusal that reopens clean is no such change
+        old, new = self.records()
+        old["objects"]["Pipe"]["touched"], new["objects"]["Pipe"]["touched"] = True, False
+        deltas = self.held()
+        deltas["Pipe.touched"].update(old=True, new=False)
+        lines = self.lines(old, new, deltas)
+        self.assertTrue(any(l.startswith("Pipe.touched: a touched entry holds a refusal re-touched") for l in lines),
+                        lines)
+        self.assertIn("Pipe.touched: expected true, got false", lines)
+        # an entry for the open pass alone, which compares no Touched state, is never checked
+        entry = dict(self.entry(), passes=["open"])
+        self.assertIn("compares Touched", CompatRecord.touchedEntryProblem(entry, old["objects"]["Body"]))
+        entry["passes"] = ["roundtrip"]
+        self.assertIsNone(CompatRecord.touchedEntryProblem(entry, old["objects"]["Body"]))
+
     def testOnlyARefusalTakesOne(self):
         old, new = self.records()
         new["objects"]["Profile"]["touched"] = True
@@ -2251,8 +2267,8 @@ class TestCompatTouchedDeltas(unittest.TestCase):
         return code, out.getvalue(), written
 
     def testMakeDeltaFillsThemFromTouched(self):
-        code, out, written = self.makeDelta(["--touched", "Pipe", "29", "the pipe refuses",
-                                             "--touched", "Body", "29", "it follows the pipe"])
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "the pipe refuses",
+                                             "--touched", "Model/Body", "29", "it follows the pipe"])
         self.assertEqual(code, 0, out)
         self.assertEqual(written["Pipe.touched"], {"exact": True, "old": False, "new": True,
                                                    "why": "the pipe refuses", "revision": 29,
@@ -2261,15 +2277,24 @@ class TestCompatTouchedDeltas(unittest.TestCase):
 
     def testMakeDeltaStopsWithoutTheirReasons(self):
         # one object with no --touched
-        code, out, written = self.makeDelta(["--touched", "Pipe", "29", "the pipe refuses"])
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "the pipe refuses"])
         self.assertEqual(code, 1, out)
         self.assertIn("Body.touched: a touched entry needs its why", out)
         self.assertIsNone(written)
         # a --touched that matched nothing
-        code, out, written = self.makeDelta(["--touched", "Pipe", "29", "a", "--touched", "Body", "29", "b",
-                                             "--touched", "Profile", "29", "c"])
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "a", "--touched", "Model/Body", "29", "b",
+                                             "--touched", "Model/Profile", "29", "c"])
         self.assertEqual(code, 1, out)
-        self.assertIn("--touched Profile: no touched change of it in the report", out)
+        self.assertIn("--touched Model/Profile: no touched change of it in the report", out)
         # a bad revision
-        code, out, _ = self.makeDelta(["--touched", "Pipe", "x", "a", "--touched", "Body", "29", "b"])
+        code, out, _ = self.makeDelta(["--touched", "Model/Pipe", "x", "a", "--touched", "Model/Body", "29", "b"])
         self.assertEqual(code, 1, out)
+        # the model scopes the name: a bare name, and another model's object of the same name
+        code, out, written = self.makeDelta(["--touched", "Pipe", "29", "a", "--touched", "Model/Body", "29", "b"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("--touched Pipe: <Model>/<Object>", out)
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "a", "--touched", "Other/Body", "29", "b"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Body.touched: a touched entry needs its why", out)
+        self.assertIn("--touched Other/Body: no touched change of it in the report", out)
+        self.assertIsNone(written)

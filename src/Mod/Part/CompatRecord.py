@@ -1232,7 +1232,7 @@ def _coveredBy(where, name, props):
 # open's migration touches it again (ops#1383, deferred). Each such object is one exact entry
 # "<Object>.touched" with its reason and the naming revision that caused it.
 TOUCHED_KEYS = {"exact", "old", "new", "why", "revision", "passes"}
-TOUCHED_HINT = "make_delta --touched <Object> <revision> <why>"
+TOUCHED_HINT = "make_delta --touched <Model>/<Object> <revision> <why>"
 
 
 def touchedEntryProblem(entry, record, built=False):
@@ -1240,6 +1240,12 @@ def touchedEntryProblem(entry, record, built=False):
     `built`: the object has a `built` entry, which holds its touched state itself."""
     if not isinstance(entry, dict) or set(entry) - TOUCHED_KEYS or entry.get("exact") is not True:
         return "a touched entry is exact, with old, new, why and revision only"
+    if entry.get("old") is not False or entry.get("new") is not True:
+        return "a touched entry holds a refusal re-touched at the open: old false, new true"
+    passes = entry.get("passes")
+    if passes is not None and (not isinstance(passes, list) or not set(passes) - {"open"}):
+        # an older generation's open pass compares no Touched state: such an entry is never checked
+        return "a touched entry names a pass that compares Touched (roundtrip, not open only)"
     why, revision = entry.get("why"), entry.get("revision")
     if not isinstance(why, str) or not why.strip():
         return f"a touched entry needs its why ({TOUCHED_HINT})"

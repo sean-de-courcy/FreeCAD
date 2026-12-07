@@ -8,7 +8,7 @@ build's new one.
        differs dumps `<label>.<pass>.<stem>.expected.json` and `.actual.json` there.
     2. python make_delta.py <report> <corpus> --issue ops#n --label compat-change
            --approved "<who, when>" --why "<the change>" [--rel 1e-9]
-           [--touched <Object> <revision> <why> ...]
+           [--touched <Model>/<Object> <revision> <why> ...]
        (<corpus> is the folder holding gen<k>/; CompatRecord.py must be importable: run it with
        src/Mod/Part on PYTHONPATH, or from the build's Mod/Part folder.)
     3. Rerun the gate: it must pass. Review every entry: a delta is a result change the user sees.
@@ -30,9 +30,10 @@ own old values from its own report, so run the gate over both halves (the corpus
 the new values, one build's, hold on the other platform within --rel (CompatRecord.DELTA_TOLERANCE).
 
 A recorded refusal that a naming-revision bump re-touches at the open (ops#1303, ops#1383) is a touched
-entry, written only for the objects named by `--touched <Object> <revision> <why>` (repeated, one per
-object: its reason and the naming revision that caused it; CompatRecord.touchedEntryProblem). A
-touched change of an object not named stops the script, and so does a `--touched` that matched none.
+entry, written only for the objects named by `--touched <Model>/<Object> <revision> <why>` (repeated, one
+per object: its reason and the naming revision that caused it; CompatRecord.touchedEntryProblem). The model
+scopes the name: another model's object of the same name (a Body) needs its own. A touched change of an
+object not named stops the script, and so does a `--touched` that matched none.
 """
 
 import argparse
@@ -52,7 +53,7 @@ PREFERRED = {"recompute": 0, "roundtrip": 1, "open": 2}
 
 def collect(report, rel, touchedReasons=None):
     """{gen: {model: {stem: {where: entry}}}} and the lines that can't be deltas. `touchedReasons`
-    {object: (revision, why)}: the objects whose touched changes are touched entries."""
+    {(model, object): (revision, why)}: the objects whose touched changes are touched entries."""
     found, problems = {}, []
     for fileName in sorted(os.listdir(report)):
         m = REPORT.fullmatch(fileName)
@@ -66,7 +67,8 @@ def collect(report, rel, touchedReasons=None):
         # The open pass's touched flags aren't compared by the gate for an older generation, whose
         # open migrates it; a real difference there still shows when the gate is rerun (step 3)
         entries, others = CompatRecord.deltaEntries(
-            expected, actual, stage, rel, touched=m["pass"] != "open", touchedReasons=touchedReasons
+            expected, actual, stage, rel, touched=m["pass"] != "open",
+            touchedReasons={o: r for (mo, o), r in (touchedReasons or {}).items() if mo == m["model"]},
         )
         problems += [f"{fileName}: {line}" for line in others]
         stems = found.setdefault(m["gen"], {}).setdefault(m["model"], {})
@@ -124,19 +126,23 @@ def collect(report, rel, touchedReasons=None):
 
 
 def touchedReasons(given):
-    """{object: (revision, why)} of the --touched arguments, and the lines for bad ones."""
+    """{(model, object): (revision, why)} of the --touched arguments, and the lines for bad ones."""
     reasons, problems = {}, []
     for name, revision, why in given:
+        model, _, obj = name.partition("/")
+        if not model or not obj or "/" in obj:
+            problems.append(f"--touched {name}: <Model>/<Object>, the model scopes the object's name")
+            continue
         try:
             number = int(revision)
         except ValueError:
             number = 0
         if number < 1 or not why.strip():
             problems.append(f"--touched {name} {revision!r} {why!r}: a revision of at least 1 and a why")
-        elif name in reasons:
+        elif (model, obj) in reasons:
             problems.append(f"--touched {name}: given twice")
         else:
-            reasons[name] = (number, why)
+            reasons[(model, obj)] = (number, why)
     return reasons, problems
 
 
@@ -230,20 +236,21 @@ def main(argv):
     parser.add_argument("--why", required=True)
     parser.add_argument("--rel", type=float, default=CompatRecord.DELTA_TOLERANCE[0])
     parser.add_argument("--touched", nargs=3, action="append", default=[],
-                        metavar=("OBJECT", "REVISION", "WHY"))
+                        metavar=("MODEL/OBJECT", "REVISION", "WHY"))
     args = parser.parse_args(argv)
     reasons, problems = touchedReasons(args.touched)
     found, more = collect(args.report, args.rel, reasons)
     problems += more
     written = {
-        where.partition(".")[0]
+        (model, where.partition(".")[0])
         for models in found.values()
-        for stems in models.values()
+        for model, stems in models.items()
         for held in stems.values()
         for where in held
         if where.endswith(".touched")
     }
-    problems += [f"--touched {name}: no touched change of it in the report" for name in sorted(set(reasons) - written)]
+    problems += [f"--touched {model}/{name}: no touched change of it in the report"
+                 for model, name in sorted(set(reasons) - written)]
     for line in problems:
         print("not a delta:", line)
     if problems:
