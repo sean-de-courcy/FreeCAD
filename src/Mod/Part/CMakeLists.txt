@@ -95,6 +95,7 @@ set(Part_tests
     parttests/RefineNotchedBandTest.py
     parttests/RefineCircularExtrusionTest.py
     parttests/RefineObliqueExtrusionTest.py
+    parttests/RefineStraightExtrusionTest.py
     parttests/RefineSphereCornerTest.py
     parttests/RefineRerunTest.py
     parttests/RefineSeamPairTest.py
