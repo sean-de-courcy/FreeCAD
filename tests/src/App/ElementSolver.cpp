@@ -13320,3 +13320,64 @@ TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
     EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
     EXPECT_NE(outcome.evidence.find("its sides are not the old element's"), std::string::npos) << describe(outcome);
 }
+
+TEST(RefCompat, tier1RemnantOfAMergedEdgeBreaks)
+{
+    // B1's tier-1 screen (ops#1334 case 1, 682's LnE34): the reference's line edge is gone, the faces
+    // either side merged by a refine; the only tier-1 survivor shares its sources and is a line along
+    // it, but a 7.5 um remnant of the 60 mm edge. It breaks, loudly, the remnant listed; never binds.
+    const auto oldName = generated({sketchEdge(1)}, 6, "XTR", 'E');
+    const auto survivor = generated({sketchEdge(1), sketchEdge(2)}, 6, "XTR", 'E');
+    SolveInput input;
+    input.diagonal = 200.0;
+    input.pool["Edge"] = {element("Edge27", {survivor})};
+    auto entry = missing(oldName, "Edge");
+    entry.fingerprint = fingerprint('E', "Line", 60, Base::Vector3d(0, 30, -60), Base::Vector3d(0, 1, 0));
+    input.entries = {entry};
+    auto partner = [&](double size, const Base::Vector3d& centre) {
+        measure(input, {{"Edge27", fingerprint('E', "Line", size, centre, Base::Vector3d(0, 1, 0))}}, nullptr);
+        return Data::solveOwner(input)[0];
+    };
+    const auto remnant = partner(0.0075, Base::Vector3d(0, 0.004, -60));
+    EXPECT_EQ(remnant.status, SolveStatus::Broken) << describe(remnant);
+    EXPECT_NE(remnant.evidence.find("Edge27 is tier 1's partner but a remnant"), std::string::npos)
+        << describe(remnant);
+    ASSERT_EQ(remnant.candidates.size(), 1u);
+    EXPECT_EQ(remnant.candidates[0], "Edge27");
+    //   controls, tier 1 as before: half the size (the ratio's edge), grown, moved far
+    EXPECT_EQ(partner(30, Base::Vector3d(0, 15, -60)).status, SolveStatus::Resolved);
+    EXPECT_EQ(partner(180, Base::Vector3d(0, 90, -60)).status, SolveStatus::Resolved);
+    EXPECT_EQ(partner(60, Base::Vector3d(80, 30, 40)).status, SolveStatus::Resolved);
+    //   just past the ratio's edge it breaks
+    EXPECT_EQ(partner(29.9, Base::Vector3d(0, 15, -60)).status, SolveStatus::Broken);
+    //   and the check off (Tier1Check::None) keeps tier 1's old verdict
+    input.check = Data::Tier1Check::None;
+    EXPECT_EQ(partner(0.0075, Base::Vector3d(0, 0.004, -60)).status, SolveStatus::Resolved);
+}
+
+TEST(RefCompat, tier1ScreenLeavesTheGuessedPieceAlone)
+{
+    // Review pr1334c-r1 B1: G3's piece at the saved centre is smaller than the whole by nature. An
+    // edge 0..20 split into 0..6, 6..14 and 14..20: the piece 6..14 (0.4 of the old) holds the saved
+    // centre and is guessed, as before the screen; never a remnant.
+    const auto old = generated({sketchEdge(1)}, 7, "Extrude", 'E');
+    auto lineX = [](double from, double to) {
+        return fingerprint('E', "Line", to - from, Base::Vector3d((from + to) / 2, 0, 10),
+                           Base::Vector3d(1, 0, 0));
+    };
+    SolveInput input;
+    input.diagonal = 30.0;
+    input.guess = true;
+    input.pool["Edge"] = {
+        element("Edge2", {piece(old, 9, "CUT", 0, 'E')}),
+        element("Edge3", {piece(old, 9, "CUT", 1, 'E')}),
+        element("Edge4", {piece(old, 9, "CUT", 2, 'E')}),
+    };
+    input.entries = {missing(old, "Edge")};
+    input.entries[0].fingerprint = lineX(0, 20);
+    measure(input, {{"Edge2", lineX(0, 6)}, {"Edge3", lineX(6, 14)}, {"Edge4", lineX(14, 20)}}, nullptr);
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.guessKind, "piece");
+}
