@@ -635,7 +635,8 @@ names it.
 | `infra/1369-cli-timeout` | infra | ops#1369 | - | `integration` `693170af8d` | `34d0fca6ce` (fork PR 685), 2026-12-06 | when the CLI test suite's run time or the job's cold-build time changes |
 | `infra/1367-corpus-models` | infra | ops#1367 | - | `integration` `34d0fca6ce` | `44728f854f` (fork PR 684), 2026-12-06 | when a declared result change needs a new corpus model |
 | `infra/1367-compat-timeout` | infra | ops#1367 | - | `integration` `34d0fca6ce` | `6facc69833` (fork PR 691), 2026-12-06 | when the compat gate's run time on CI or the desktop changes |
-| `infra/1377-compat-names-type` | infra | ops#1377 | - | `integration` `44728f854f` | (fork PR 692) | when the compat record's fields or the delta file format change |
+| `infra/1377-compat-names-type` | infra | ops#1377 | - | `integration` `44728f854f` | `35e20a071f` (fork PR 692), 2026-12-06 | when the compat record's fields or the delta file format change |
+| `fix/i1098-kink-corner` | fix | ops#1098 | - | `integration` `bec6f90267` | (fork PR 635) | never (fork feature) |
 
 ## Fork-only commits in carried topics
 

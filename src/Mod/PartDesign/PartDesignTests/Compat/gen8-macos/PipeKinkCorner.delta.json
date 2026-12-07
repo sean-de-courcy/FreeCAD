@@ -1,0 +1,257 @@
+{
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); train A (c909 12-06)",
+ "changes": {
+  "PipeKinkCorner": {
+   "Body.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(18.0000,0.0000,13.9443) m=7.8885 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1v1^;_^;{Profile}^;SKT^;0^;V^;0^;SRC^;_;{Pipe};PSH;0;E;0;GEN;_",
+     "Edge c=(18.7978,1.3458,19.9365) m=7.6525 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;0of2;GEN;_",
+     "Edge c=(18.7979,-1.3459,19.9365) m=7.6528 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;1of2;GEN;_",
+     "Face c=(20.1888,0.0000,15.4764) m=133.5976 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(6.6960,0.0000,12.4924) m=378.7659 : _;_^;_^;{Wire}^;MLN^;4^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,17.8885) m=0.0000 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1v1^;_^;{Profile}^;SKT^;0^;V^;0^;SRC^;_;{Pipe};PSH;0;V;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,21.9089) m=0.0000 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;V;0;GEN;_"
+    ],
+    "new": [
+     "Edge c=(18.0000,0.0000,13.9443) m=7.8885 : _;_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};RFI;0;E;0;UPP;_",
+     "Edge c=(18.7976,-1.3475,18.7476) m=3.8804 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;1of2;GEN,ORD;_",
+     "Edge c=(18.7976,1.3475,18.7476) m=3.8804 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;0of2;GEN,ORD;_",
+     "Edge c=(20.0000,0.0000,21.2732) m=6.2832 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;0;GEN;_",
+     "Edge c=(21.2018,-1.3459,21.2018) m=3.8202 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;1of2;GEN,ORD;_",
+     "Edge c=(21.2018,1.3459,21.2018) m=3.8202 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;0of2;GEN,ORD;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_|_;_;{Pipe};CUT;0;F;1of3;MOD,ORD;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_|_;_;{Pipe};CUT;0;F;1of3;MOD,ORD;_",
+     "Face c=(20.7854,0.0000,21.5708) m=8.0000 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(6.9552,0.0000,12.6799) m=386.7734 : _;_^;_^;{Wire}^;MLN^;4^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,17.8885) m=0.0000 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;0;GEN;_",
+     "Vertex c=(20.0000,-2.0000,20.0000) m=0.0000 : _;_^;9c06e0a3376bfb72^^;_^^;{Wire}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;1of2;GEN,ORD,CLS;_",
+     "Vertex c=(20.0000,2.0000,20.0000) m=0.0000 : _;_^;9c06e0a3376bfb72^^;_^^;{Wire}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;0of2;GEN,ORD,CLS;_",
+     "Vertex c=(22.0000,0.0000,22.0000) m=0.0000 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_^|_^;_^;{Pipe}^;CUT^;0^;F^;1of3^;MOD^,ORD^;_;{Pipe};CUT;0;V;0;UPP;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.area": {
+    "new": 545.2256681763673,
+    "old": 537.4962210992136,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.box[0]": {
+    "new": -2.0000001,
+    "old": -2.0000000997349736,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.box[5]": {
+    "new": 22.0000001,
+    "old": 21.908902401979542,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[0]": {
+    "new": 10.351204962827602,
+    "old": 9.772782620107144,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[1]": {
+    "new": -2.028876235854206e-06,
+    "old": -0.009326099583564928,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[2]": {
+    "new": 13.338684820856432,
+    "old": 12.851791238450549,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body.shape.counts[1]": {
+    "exact": true,
+    "new": 5,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[2]": {
+    "exact": true,
+    "new": 9,
+    "old": 6,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.counts[3]": {
+    "exact": true,
+    "new": 6,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Body.shape.volume": {
+    "new": 520.2748723262573,
+    "old": 482.04630120846775,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(18.0000,0.0000,13.9443) m=7.8885 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1v1^;_^;{Profile}^;SKT^;0^;V^;0^;SRC^;_;{Pipe};PSH;0;E;0;GEN;_",
+     "Edge c=(18.7978,1.3458,19.9365) m=7.6525 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;0of2;GEN;_",
+     "Edge c=(18.7979,-1.3459,19.9365) m=7.6528 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;1of2;GEN;_",
+     "Face c=(20.1888,0.0000,15.4764) m=133.5976 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(6.6960,0.0000,12.4924) m=378.7659 : _;_^;_^;{Wire}^;MLN^;4^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,17.8885) m=0.0000 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1v1^;_^;{Profile}^;SKT^;0^;V^;0^;SRC^;_;{Pipe};PSH;0;V;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,21.9089) m=0.0000 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;V;0;GEN;_"
+    ],
+    "new": [
+     "Edge c=(18.0000,0.0000,13.9443) m=7.8885 : _;_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};RFI;0;E;0;UPP;_",
+     "Edge c=(18.7976,-1.3475,18.7476) m=3.8804 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;1of2;GEN,ORD;_",
+     "Edge c=(18.7976,1.3475,18.7476) m=3.8804 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;0of2;GEN,ORD;_",
+     "Edge c=(20.0000,0.0000,21.2732) m=6.2832 : _;9c06e0a3376bfb72^;_^;{Wire}^;PCV^;0^;V^;0^;SRC^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;E;0;GEN;_",
+     "Edge c=(21.2018,-1.3459,21.2018) m=3.8202 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;1of2;GEN,ORD;_",
+     "Edge c=(21.2018,1.3459,21.2018) m=3.8202 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_;{Pipe};CUT;0;E;0of2;GEN,ORD;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;_^;_^;{Wire}^;MLN^;5^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_|_;_;{Pipe};CUT;0;F;1of3;MOD,ORD;_",
+     "Face c=(20.2052,0.0000,15.0913) m=125.3195 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_|_;_;{Pipe};CUT;0;F;1of3;MOD,ORD;_",
+     "Face c=(20.7854,0.0000,21.5708) m=8.0000 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Face c=(6.9552,0.0000,12.6799) m=386.7734 : _;_^;_^;{Wire}^;MLN^;4^;E^;0^;_^;_,g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Pipe};PSH;0;F;0;GEN;_",
+     "Vertex c=(18.0000,0.0000,17.8885) m=0.0000 : _;_^;_^^;_^^;{Wire}^^;MLN^^;4^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_,_^;_^^;_^^;{Wire}^^;MLN^^;5^^;E^^;0^^;_^^;_^,g1v1^^;_^^;{Profile}^^;SKT^^;0^^;V^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;0;GEN;_",
+     "Vertex c=(20.0000,-2.0000,20.0000) m=0.0000 : _;_^;9c06e0a3376bfb72^^;_^^;{Wire}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;1of2;GEN,ORD,CLS;_",
+     "Vertex c=(20.0000,2.0000,20.0000) m=0.0000 : _;_^;9c06e0a3376bfb72^^;_^^;{Wire}^^;PCV^^;0^^;V^^;0^^;SRC^^;_^,g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;E^;0^;GEN^;_;{Pipe};CUT;0;V;0of2;GEN,ORD,CLS;_",
+     "Vertex c=(22.0000,0.0000,22.0000) m=0.0000 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Pipe}^;PSH^;0^;F^;0^;GEN^;_^|_^;_^;{Pipe}^;CUT^;0^;F^;1of3^;MOD^,ORD^;_;{Pipe};CUT;0;V;0;UPP;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pipe.shape.area": {
+    "new": 545.2256681763673,
+    "old": 537.4962210987404,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.box[0]": {
+    "new": -2.0000001,
+    "old": -2.0000000997349736,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.box[5]": {
+    "new": 22.0000001,
+    "old": 21.908902401979542,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.centre[0]": {
+    "new": 10.351204962827602,
+    "old": 9.772782620129362,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.centre[1]": {
+    "new": -2.028876235854206e-06,
+    "old": -0.009326099584004948,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.centre[2]": {
+    "new": 13.338684820856432,
+    "old": 12.851791238488714,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Pipe.shape.counts[1]": {
+    "exact": true,
+    "new": 5,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pipe.shape.counts[2]": {
+    "exact": true,
+    "new": 9,
+    "old": 6,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pipe.shape.counts[3]": {
+    "exact": true,
+    "new": 6,
+    "old": 4,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Pipe.shape.volume": {
+    "new": 520.2748723262573,
+    "old": 482.04630120655804,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   }
+  }
+ },
+ "format": 1,
+ "issue": "ops#1098",
+ "label": "compat-change",
+ "why": "a Right-corner pipe kink beside a curved leg builds Onshape's mitre"
+}
