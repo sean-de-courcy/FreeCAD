@@ -298,12 +298,14 @@ class TestMergedRederive(unittest.TestCase):
         self.assertLess((V(*again["repicked"]["PtSide"]["pos"]) - V(10, 0, 5)).Length, TOL)
         self.assertMerged(again["repicked"]["PtLow"], V(10, 0, 0), log)
 
-    def notch(self, solver):
-        # Pad1 drops to 5 high with the refine: Pad1's old front face (z 0..10) doesn't lie on
+    def notch(self, solver, length=5):
+        # Pad1 drops to `length` high with the refine: Pad1's old front face (z 0..10) doesn't lie on
         # the merged L-shaped front. Solver off, the point test refuses it; solver on (no
-        # snapshot: case 2's box test) it binds, warned, never silently (design section 6, 4)
+        # snapshot: case 2's box test) it binds, warned, never silently (design section 6, 4).
+        # At 9.5 the lost strip lies within the sample grid's margin: the face's area test
+        # refuses it (review round 1, F1)
         p1, p2, _ = self.twoPads(solver)
-        p1.Length = 5
+        p1.Length = length
         p2.Refine = True
         path = self.save()
         result, summaries, log = self.reopen(path, 1)
@@ -342,6 +344,12 @@ class TestMergedRederive(unittest.TestCase):
 
     def testNotchSolverOff(self):
         self.notch(False)
+
+    def testNotchStripSolverOn(self):
+        self.notch(True, 9.5)
+
+    def testNotchStripSolverOff(self):
+        self.notch(False, 9.5)
 
     def testRemnantSolverOn(self):
         self.remnant(True)

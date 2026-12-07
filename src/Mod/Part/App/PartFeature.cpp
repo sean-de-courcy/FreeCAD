@@ -3407,6 +3407,22 @@ bool Feature::elementCacheContains(const std::string& oldElement, const std::str
                 }
             }
         }
+        // A face, exactly (review of ops#1378 round 1, F1): the grid misses a strip lost near
+        // the old face's border, so the part of the old face that lies on the new one must be
+        // all of it, short by at most tol along its border. A failed boolean can't tell: false
+        if (!isEdge) {
+            FCBRepAlgoAPI_Common common(old, now);
+            if (!common.IsDone() || common.Shape().IsNull()) {
+                return false;
+            }
+            GProp_GProps overlap;
+            GProp_GProps border;
+            BRepGProp::SurfaceProperties(common.Shape(), overlap);
+            BRepGProp::LinearProperties(old, border);
+            if (overlap.Mass() < before - tolerance * border.Mass()) {
+                return false;
+            }
+        }
     }
     catch (const Standard_Failure&) {
         return false;
