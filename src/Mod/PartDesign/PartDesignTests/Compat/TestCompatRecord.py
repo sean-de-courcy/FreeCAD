@@ -2191,3 +2191,207 @@ class TestCompatBoxExplained(unittest.TestCase):
     def testAShapeWithoutFacesHasNoExplanation(self):
         entry = CompatRecord._shapeEntry(Part.makeCircle(3))
         self.assertNotIn("boxExact", entry)
+
+
+class TestCompatOrderMark(unittest.TestCase):
+    """The order mark (notes/compat-platform-order.md, ops#1367, ops#1216): a reference's delta
+    rows serve it at whatever index the build gives the same kind of element (rule 1), and the
+    other-platform half compares no face, edge or vertex count (rule 2). Hand-made records: a
+    datum on a chamfer face, face 4 of its feature when saved, which a change moves by 0.007 mm;
+    the build that recorded the rows numbers it Face6, this one Face5."""
+
+    SLOT = "Point.AttachmentSupport[0]"
+
+    def records(self, newSub="Face5", oldSub="Face4"):
+        def rec(sub, area, centre, counts):
+            return {"objects": {
+                "Chamfer": {"type": "PartDesign::Chamfer", "id": 1, "invalid": False,
+                            "shape": {"type": "Solid", "counts": counts, "volume": 20004.77,
+                                      "area": 4000.5}},
+                "Point": {"type": "PartDesign::Point", "id": 2, "invalid": False, "props": {},
+                          "refs": {"AttachmentSupport[0]": {
+                              "target": "Chamfer", "sub": sub,
+                              "key": {"kind": "Face", "area": area, "centre": centre}}}}}}
+        old = rec(oldSub, 26.315177141236354, [-12.43585441570518, -12.435854414957852, 10.19], [1, 15, 23, 12])
+        new = rec(newSub, 25.449597625412387, [-12.442575587290207, -12.442575587912902, 10.19], [1, 15, 23, 12])
+        return old, new
+
+    def rows(self, sub="Face6", oldSub="Face4"):
+        # as the other platform's build recorded them: its own index, its own round-off
+        label = f"{self.SLOT} ({oldSub} -> {sub})"
+        return {
+            label + ".area": {"old": 26.315177141236354, "new": 25.44959759355138, "rel": 1e-8},
+            label + ".centre[0]": {"old": -12.43585441570518, "new": -12.442575585673175, "rel": 1e-8},
+            label + ".centre[1]": {"old": -12.435854414957852, "new": -12.442575589521537, "rel": 1e-8},
+        }
+
+    def lines(self, old, new, deltas, anySub=True):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas, anySub=anySub)[0]
+
+    def testARenumberedReferenceTakesTheRows(self):
+        old, new = self.records()
+        self.assertEqual(self.lines(old, new, self.rows()), [])
+
+    def testWithoutTheMarkTheRowsServeTheirIndexOnly(self):
+        old, new = self.records()
+        text = "\n".join(self.lines(old, new, self.rows(), anySub=False))
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5).area: expected", text)
+        self.assertIn(f"{self.SLOT} (Face4 -> Face6).area: a delta entry that nothing compared", text)
+
+    def testTheRowsOwnIndexNeedsNoMark(self):
+        old, new = self.records(newSub="Face6")
+        for anySub in (False, True):
+            self.assertEqual(self.lines(old, new, self.rows(), anySub=anySub), [])
+
+    def testAnotherOldSubElementIsRed(self):
+        # the saved reference was to Face3: the rows are another reference's
+        old, new = self.records(oldSub="Face3")
+        text = "\n".join(self.lines(old, new, self.rows()))
+        self.assertIn(f"{self.SLOT} (Face3 -> Face5).area: expected", text)
+        self.assertIn(f"{self.SLOT} (Face4 -> Face6).area: a delta entry that nothing compared", text)
+
+    def testAnotherSlotOrObjectIsRed(self):
+        old, new = self.records()
+        for other in ("Point.AttachmentSupport[1]", "Point2.AttachmentSupport[0]"):
+            rows = {key.replace(self.SLOT, other): entry for key, entry in self.rows().items()}
+            text = "\n".join(self.lines(old, new, rows))
+            self.assertIn(f"{self.SLOT} (Face4 -> Face5).area: expected", text)
+            self.assertIn("a delta entry that nothing compared", text)
+
+    def testARebindToAnotherElementIsRed(self):
+        # the datum lands on the same hole's neighbour: the row's new values don't hold
+        old, new = self.records()
+        key = new["objects"]["Point"]["refs"]["AttachmentSupport[0]"]["key"]
+        key["centre"][0] = 12.442575587290207
+        text = "\n".join(self.lines(old, new, self.rows()))
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5).centre[0] (the delta's new value)", text)
+        # and a field no row covers is compared with the saved record
+        old, new = self.records()
+        new["objects"]["Point"]["refs"]["AttachmentSupport[0]"]["key"]["centre"][2] = 10.2
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5).centre[2]: expected",
+                      "\n".join(self.lines(old, new, self.rows())))
+
+    def testAnotherTargetIsRed(self):
+        old, new = self.records()
+        new["objects"]["Point"]["refs"]["AttachmentSupport[0]"]["target"] = "Pad"
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5) target", "\n".join(self.lines(old, new, self.rows())))
+
+    def testABrokenReferenceOrAnotherKindTakesNoRows(self):
+        for sub, key in (("?Face4", {"broken": True}),
+                         ("Edge5", {"kind": "Edge", "length": 25.4, "centre": [0.0, 0.0, 0.0]}),
+                         ("Sub.Face5", None), ("", None)):
+            old, new = self.records(newSub=sub)
+            if key is not None:
+                new["objects"]["Point"]["refs"]["AttachmentSupport[0]"]["key"] = key
+            text = "\n".join(self.lines(old, new, self.rows()))
+            self.assertIn(f"{self.SLOT} (Face4 -> Face6).area: a delta entry that nothing compared", text, sub)
+        # nor do a broken reference's rows serve a whole one (borrowed, the row would be compared)
+        old, new = self.records()
+        rows = {f"{self.SLOT} (Face4 -> ?Face4).area": {"exact": True, "old": 26.315177141236354}}
+        text = "\n".join(self.lines(old, new, rows))
+        self.assertIn(f"{self.SLOT} (Face4 -> ?Face4).area: a delta entry that nothing compared", text)
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5).area: expected", text)
+
+    def testTwoCandidateIndexesAreRed(self):
+        old, new = self.records()
+        rows = dict(self.rows("Face6"), **self.rows("Face7"))
+        text = "\n".join(self.lines(old, new, rows))
+        self.assertIn(f"{self.SLOT} (Face4 -> Face5).area: expected", text)
+        self.assertEqual(text.count("a delta entry that nothing compared"), 6)
+
+    def testRowsOfItsOwnIndexLeaveTheOthersStale(self):
+        old, new = self.records()
+        rows = dict(self.rows("Face5"), **self.rows("Face6"))
+        lines = self.lines(old, new, rows)
+        self.assertEqual(len(lines), 3, lines)
+        self.assertTrue(all("(Face4 -> Face6)" in line and "nothing compared" in line for line in lines))
+
+    def testABorrowedRowNothingVisitsIsStale(self):
+        old, new = self.records()
+        rows = self.rows()
+        rows[f"{self.SLOT} (Face4 -> Face6).normal[0]"] = {"old": 0.0, "new": 1.0}
+        self.assertEqual(self.lines(old, new, rows),
+                         [f"{self.SLOT} (Face4 -> Face6).normal[0]: a delta entry that nothing compared"])
+
+    def testSameKindOfSub(self):
+        same = CompatRecord.sameKindOfSub
+        self.assertTrue(same("Face6", "Face5"))
+        self.assertTrue(same("Pad.Edge11", "Pad.Edge13"))
+        for a, b in (("Face6", "Edge6"), ("Face6", "?Face6"), ("Pad.Face6", "Face6"),
+                     ("Pad.Face6", "Pocket.Face6"), ("Face6", ""), ("Face6", None), ("Face", "Face"),
+                     ("Pad001", "Pad002"), ("Wire1", "Wire2")):
+            self.assertFalse(same(a, b), (a, b))
+
+    # rule 2
+
+    def testACountChangeIsRedOnTheOwnPlatform(self):
+        old, new = self.records(newSub="Face4")
+        new["objects"]["Point"] = json.loads(json.dumps(old["objects"]["Point"]))
+        new["objects"]["Chamfer"]["shape"]["counts"] = [1, 15, 24, 13]
+        text = "\n".join(self.lines(old, new, None))
+        self.assertIn("Chamfer.shape.counts[2]", text)
+        self.assertIn("Chamfer.shape.counts[3]", text)
+        # the other platform's half leaves the edge and vertex counts out, and nothing else
+        form = CompatRecord.orderLocalForm
+        self.assertEqual(self.lines(form(old), form(new), None), [])
+        for change, where in (
+            (lambda s: s["counts"].__setitem__(0, 2), "Chamfer.shape.counts[0]"),
+            (lambda s: s.__setitem__("area", 4000.6), "Chamfer.shape.area"),
+            (lambda s: s.__setitem__("volume", 20004.78), "Chamfer.shape.volume"),
+            (lambda s: s.__setitem__("type", "Compound"), "Chamfer.shape.type"),
+        ):
+            wrong = json.loads(json.dumps(new))
+            change(wrong["objects"]["Chamfer"]["shape"])
+            self.assertIn(where, "\n".join(self.lines(form(old), form(wrong), None)))
+        lost = json.loads(json.dumps(new))
+        lost["objects"]["Chamfer"]["shape"] = None
+        self.assertIn("Chamfer.shape", "\n".join(self.lines(form(old), form(lost), None)))
+        self.assertEqual(old["objects"]["Chamfer"]["shape"]["counts"], [1, 15, 23, 12])  # a copy
+
+    def testCountRowsAndABuiltEntryInTheOtherPlatformsForm(self):
+        # a refusal the other platform built with 132 edges, this one with 131
+        old = {"objects": {"Fillet": {"type": "Part::Fillet", "id": 2, "invalid": True, "touched": True,
+                                      "props": {}, "shape": None, "names": None}}}
+        theirs = json.loads(json.dumps(old))
+        theirs["objects"]["Fillet"].update(
+            invalid=False, touched=False, names=["Edge c=(0.0000,0.0000,1.0000) m=2.0000 : Edge1"],
+            shape={"type": "Solid", "counts": [1, 50, 132, 84], "volume": 249508.80585499337})
+        entries, others = CompatRecord.deltaEntries(old, theirs, "recompute")
+        self.assertEqual(others, [])
+        ours = json.loads(json.dumps(theirs))
+        ours["objects"]["Fillet"]["shape"]["counts"] = [1, 50, 131, 83]
+        ours["objects"]["Fillet"]["names"] = []
+        self.assertIn("Fillet.shape.counts[2]", "\n".join(self.lines(old, ours, entries, anySub=False)))
+        form, rows = CompatRecord.orderLocalForm, CompatRecord.orderLocalDeltas(entries)
+        self.assertEqual(entries["Fillet.built"]["built"]["shape"]["counts"], [1, 50, 132, 84])  # a copy
+
+        def lines(actual):
+            return CompatRecord.compare(form(old), form(actual), "recompute", names=False, deltas=rows)[0]
+
+        self.assertEqual(lines(ours), [])
+        for change, where in (
+            (lambda r: r["shape"].__setitem__("volume", 249508.9), "Fillet.shape.volume"),
+            (lambda r: r["shape"]["counts"].__setitem__(0, 2), "Fillet.shape.counts[0]"),
+            (lambda r: r.update(invalid=True, shape=None, names=None), "Fillet.invalid"),
+        ):
+            wrong = json.loads(json.dumps(ours))
+            change(wrong["objects"]["Fillet"])
+            self.assertIn(where, "\n".join(lines(wrong)))
+        # a row on a face, edge or vertex count is the other platform's; one on the solids stays
+        counted = {"Chamfer.shape.counts[2]": {"exact": True, "old": 23, "new": 24},
+                   "Chamfer.shape.counts[0]": {"exact": True, "old": 1, "new": 2},
+                   "Chamfer.shape.area": {"old": 4000.5, "new": 4000.6}}
+        self.assertEqual(sorted(CompatRecord.orderLocalDeltas(counted)),
+                         ["Chamfer.shape.area", "Chamfer.shape.counts[0]"])
+        self.assertIsNone(CompatRecord.orderLocalDeltas(None))
+        # through `compare`: the other platform's edge count row is neither applied nor stale
+        chamfer = {"objects": {"Chamfer": {"type": "PartDesign::Chamfer", "id": 1, "invalid": False,
+                                           "shape": {"type": "Solid", "counts": [1, 15, 23, 12],
+                                                     "area": 4000.5}}}}
+        grown = json.loads(json.dumps(chamfer))
+        grown["objects"]["Chamfer"]["shape"]["area"] = 4000.6
+        rows = {key: counted[key] for key in ("Chamfer.shape.counts[2]", "Chamfer.shape.area")}
+        self.assertEqual(CompatRecord.compare(form(chamfer), form(grown), "recompute",
+                                              deltas=CompatRecord.orderLocalDeltas(rows))[0], [])
+        self.assertEqual(CompatRecord.compare(form(chamfer), form(grown), "recompute", deltas=rows)[0],
+                         ["Chamfer.shape.counts[2]: a delta entry that nothing compared"])

@@ -1375,6 +1375,13 @@ def UpToCylinderBeside(make):
     return {"volumes": {"Pad": cylinderReach(40, 14, 16, 4, 6)}}
 
 
+# The same geometry on both platforms, numbered by round-off (notes/compat-platform-order.md)
+PLATFORM_LOCAL_ORDER = {
+    ChamferVaryingAngle.__name__: (("references",), "ops#1216: OCCT orders the cone face's four "
+                                   "hole wires by round-off, so HoleChamfer's faces and edges are "
+                                   "numbered by platform (the datums bind to the same elements)"),
+}
+
 MODELS = [
     RevolutionGroove,
     SidedVariants,
