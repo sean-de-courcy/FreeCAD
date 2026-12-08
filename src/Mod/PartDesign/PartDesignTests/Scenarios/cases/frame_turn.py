@@ -248,30 +248,32 @@ class SquareDisk(EllipseDisk):
     """The disk with a square pocket of half-side 8 (its corners outside the disk): four rim
     arcs, four walls, four caps. References: the +x wall (`wall_px`, a sketch on it), the
     crossing of the +x wall and the rim at +y (`cross_pp`), the -y rim arc (`rim_m`), the -y cap
-    (`cap_m`), the +x wall's top edge (`edge_px`) and the disk's seam vertex at (10, 0, 20)
-    (`seam`), which turns with the disk's sketch: nothing is at its old place, and the
-    reference follows it."""
+    (`cap_m`), the +x wall's top edge (`edge_px`) and the +x rim arc (`rim_px`, from (8, -6, 20)
+    through (10, 0, 20) to (8, 6, 20)), held through its point at 20 degrees.
+
+    `rim_px` replaces the disk's seam vertex at (10, 0, 20) (`seam`, retired). The seam split the
+    +x rim arc into two pieces between the same two faces (the +x cap and the cylinder); refine
+    fuses them into one edge, as Onshape does (ops#1303, fix B), so the vertex no longer exists
+    in Onshape or in the fork. The point at 20 degrees is on one piece where the arc is split
+    and on the whole arc where it is fused, so the expectation holds on both. Under fix B the
+    fused arc's name depends on where the seam was, so a turn of the disk's sketch breaks the
+    reference (loud) until ops#1387."""
 
     abstract = True
-    REFS = ("wall_px", "cross_pp", "rim_m", "cap_m", "edge_px", "seam")
+    REFS = ("wall_px", "cross_pp", "rim_m", "cap_m", "edge_px", "rim_px")
     ELEMENTS = {
         "wall_px": ("plane", (8, 0, 10)),
         "cross_pp": ("vertex", (8, 6, 20)),
         "rim_m": ("arc", (0, -10, 20)),
         "cap_m": ("plane", (0, -9, 20)),
         "edge_px": ("line", (8, 0, 20)),
-        "seam": ("vertex", (10, 0, 20)),
+        "rim_px": ("arc", (10 * math.cos(math.radians(20)), 10 * math.sin(math.radians(20)), 20)),
     }
 
     def cutter(self):
         a = 8
         pts = [V(-a, -a, 0), V(a, -a, 0), V(a, a, 0), V(-a, a, 0), V(-a, -a, 0)]
         return [Part.LineSegment(pts[i], pts[i + 1]) for i in range(4)]
-
-    def where(self, pt):
-        if self.stepName and tuple(pt) == self.ELEMENTS["seam"][1]:
-            return self.motion.multVec(V(*pt))
-        return EllipseDisk.where(self, pt)
 
 
 class FrameSquareDiskTurnedToolFixed(SquareDisk):
@@ -285,7 +287,7 @@ class FrameSquareDiskTurnedToolOnPart180(SquareDisk):
 
 
 class FrameSquareDiskTurnedToolOnPart90(SquareDisk):
-    __doc__ = SquareDisk.__doc__ + " As FrameSquareDiskTurnedToolOnPart180 with a 90-degree turn (the square is symmetric under it too; the seam lands on the +y arc)."
+    __doc__ = SquareDisk.__doc__ + " As FrameSquareDiskTurnedToolOnPart180 with a 90-degree turn (the square is symmetric under it too; the disk's seam lands on the +y arc, whose pieces refine fuses as well)."
     toolOn = "part"
     follow = True
     motion = turn(90)
