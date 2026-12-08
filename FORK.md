@@ -644,7 +644,7 @@ names it.
 | `fix/i1334-solveroff-guess` | fix | ops#1334 | - | `integration` | `55ece6abf3` (fork PR 687), 2026-12-07 | drop if upstream's solver-off name guess gives each entry its own piece of a split element |
 | `infra/1367-gen9b` | infra | ops#1367 | - | `infra/1367-gen9` `9d410a4924` (fork PR 688), with `integration` `f3c16e154e` | (fork PR 696) | when train B2's declared result changes need new or refreshed rows |
 | `fix/i1334-remnant-multi` | fix | ops#1334 | - | `fix/i1334-ref-classifier` `60f1004b94` (fork PR 693) | (fork PR 695) | when B2's remnant check tells a split's pieces from a remnant's slivers itself |
-| `cand/train-fgc-b2r2` | infra | ops#1217 | - | `integration` `55ece6abf3` | (fork PR 700) | never (train B2: 682, 671, 686, 673, 669, 683, 695, 696, 697) |
+| `cand/train-fgc-b2r2` | infra | ops#1217 | - | `integration` `55ece6abf3` | `c461eee86f` (fork PR 700), 2026-12-07 | never (train B2: 682, 671, 686, 673, 669, 683, 695, 696, 697) |
 | `fix/i1334-refine-lane` | fix | ops#1334, ops#1223, ops#1343, ops#1344 | - | `integration` | `c461eee86f` (fork PR 682 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1303-refine-u` | fix | ops#1303 | - | `fix/i1334-refine-lane` (fork PR 682) | `c461eee86f` (fork PR 671 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1303-refine-bspline-guard` | fix | ops#1303 | - | `fix/i1303-refine-u` `9be2aaae0b` (fork PR 671) | `c461eee86f` (fork PR 686 in fork PR 700), 2026-12-07 | never (fork feature) |
@@ -652,6 +652,7 @@ names it.
 | `fix/i1275-recut-l2` | fix | ops#1275 | - | `fix/i1334-refine-lane` `e37df123a8` (fork PR 622's restack) | `c461eee86f` (fork PR 669 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1303-refine-split-pieces` | fix | ops#1303 | - | `fix/i1303-refine-u` `9be2aaae0b` (fork PR 671) | `c461eee86f` (fork PR 683 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1378-merged-rederive` | fix | ops#1378 | - | `integration` `a86363d826` | `c461eee86f` (fork PR 697 in fork PR 700), 2026-12-07 | drop if upstream's naming keeps a merged element's references by itself |
+| `fix/i1303-framesquaredisk-corpus` | corpus | ops#1303, ops#1387 | - | `integration` `c461eee86f` | (fork PR 703) | never (fork corpus) |
 
 ## Fork-only commits in carried topics
 
