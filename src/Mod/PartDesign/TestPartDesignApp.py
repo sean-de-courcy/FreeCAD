@@ -294,3 +294,4 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatBuiltDeltas, TestC
 from PartDesignTests.Compat.TestCompatRecord import TestCompatNamesAndTypeEntries, TestCompatNamesBothKinds  # ops#1377
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
+from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367

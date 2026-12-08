@@ -839,6 +839,38 @@ class _Comparison:
         self.drift = _Drift()
         self.deltas = deltas or {}
         self.used = set()
+        self.borrowed = {}  # {a row's key relabelled: the row's own key} (`borrow`)
+
+    def borrow(self, slot, old, new):
+        """FreeCAD-CH (ops#1367, ops#1216; notes/compat-platform-order.md, rule 1): the delta rows
+        of the reference `slot` ("<Object>.<ref>") from the sub-element `old`, recorded where the
+        build numbered the new element otherwise, serve it as `new`: when no row holds this very
+        label, the rows hold one other new sub-element, and that is the same kind of element on
+        the same path (`sameKindOfSub`; never a broken one). A row then compares as if its key held
+        `new`, and counts as compared where it does."""
+        prefix = f"{slot} ({old} -> "
+        found = {}
+        for key in self.deltas:
+            if not key.startswith(prefix):
+                continue
+            other, closed, rest = key[len(prefix):].partition(")")
+            if closed:
+                found.setdefault(other, []).append((key, rest))
+        if new in found or len(found) != 1:
+            return  # its own rows, none, or two candidates (which stay "nothing compared")
+        (other, rows), = found.items()
+        if not sameKindOfSub(other, new):
+            return
+        self.deltas = dict(self.deltas)
+        for key, rest in rows:
+            alias = f"{slot} ({old} -> {new}){rest}"
+            self.deltas[alias] = self.deltas[key]
+            self.borrowed[alias] = key
+
+    def stale(self):
+        """The delta keys that nothing compared (a borrowed row by its own key)."""
+        used = self.used | {key for alias, key in self.borrowed.items() if alias in self.used}
+        return sorted(set(self.deltas) - used - set(self.borrowed))
 
     def differ(self, where, expected, actual):
         self.lines.append(f"{where}: expected {_shown(expected)}, got {_shown(actual)}")
@@ -1073,8 +1105,57 @@ def sameValue(a, b):
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
+# FreeCAD-CH (ops#1367, ops#1216; notes/compat-platform-order.md): a sub-element name as a
+# reference records it: its path (with the dots), the kind of element and its index
+SUB_ELEMENT = re.compile(r"(?P<path>(?:.*\.)?)(?P<kind>Face|Edge|Vertex)(?P<index>\d+)", re.S)
+
+
+def sameKindOfSub(a, b):
+    """Whether two sub-element names are the same kind of element on the same path, whatever
+    their indexes ("Face6" and "Face5"); never a broken one ("?Face4"), nor a whole object ("", "Pad001")."""
+    if not isinstance(a, str) or not isinstance(b, str) or "?" in a or "?" in b:
+        return False
+    x, y = SUB_ELEMENT.fullmatch(a), SUB_ELEMENT.fullmatch(b)
+    return bool(x and y and x["path"] == y["path"] and x["kind"] == y["kind"])
+
+
+# The rows of an object's element counts past its solids (faces, edges, vertices)
+COUNTS_ROW = re.compile(r"[^.\s]+\.shape\.counts\[[123]\]")
+
+
+def orderLocalForm(record):
+    """A record as an order-marked model's other-platform half is compared after the open
+    (notes/compat-platform-order.md, rule 2): each shape's counts reduced to its solids, the rest
+    in full (names are left out by the caller: `compare(names=False)`)."""
+    record = json.loads(json.dumps(record))
+    for entry in record.get("objects", {}).values():
+        shape = entry.get("shape")
+        if isinstance(shape, dict) and isinstance(shape.get("counts"), list):
+            shape["counts"] = shape["counts"][:1]
+    return record
+
+
+def orderLocalDeltas(deltas):
+    """One pass's delta entries (`deltasFor`) for that comparison: no row on a face, edge or vertex
+    count (the other platform's), and a `built` entry's shape counts reduced as `orderLocalForm`
+    reduces a record's. A names entry stays: a pass that compares no names line checks none."""
+    if not deltas:
+        return deltas
+    out = {}
+    for where, entry in deltas.items():
+        if COUNTS_ROW.fullmatch(where):
+            continue
+        built = entry.get("built") if where.endswith(".built") and isinstance(entry, dict) else None
+        if isinstance(built, dict) and isinstance(built.get("shape"), dict) \
+                and isinstance(built["shape"].get("counts"), list):
+            entry = json.loads(json.dumps(entry))
+            entry["built"]["shape"]["counts"] = entry["built"]["shape"]["counts"][:1]
+        out[where] = entry
+    return out
+
+
 def compare(expected, actual, stage, tolerance=None, names=None, touched=True, deltas=None,
-            allDeltas=True):
+            allDeltas=True, anySub=False):
     """The differences between two records as lines, and the drift (largest float deviations).
 
     Objects, their types and ids must match. A saved property that is gone or whose type
@@ -1128,6 +1209,9 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
                 continue
             er, ar = erefs[ref], arefs[ref]
             where = f"{name}.{ref} ({er.get('sub')} -> {ar.get('sub')})"
+            if anySub:
+                # an order-marked model (notes/compat-platform-order.md, rule 1)
+                c.borrow(f"{name}.{ref}", er.get("sub"), ar.get("sub"))
             if er.get("target") != ar.get("target"):
                 c.differ(where + " target", er.get("target"), ar.get("target"))
             c.value(where, er.get("key"), ar.get("key"))
@@ -1179,7 +1263,7 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         if stage != "open" and e.get("dof") != a.get("dof"):
             c.differ(f"{name}.dof", e.get("dof"), a.get("dof"))
     if allDeltas:
-        for where in sorted(set(c.deltas) - c.used):
+        for where in c.stale():
             c.lines.append(f"{where}: a delta entry that nothing compared")
     return c.lines, c.drift.asDict()
 

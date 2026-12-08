@@ -616,6 +616,13 @@ OPEN_CROSS_TOLERANCE = {
     "in full",
 }
 
+# The same geometry on both platforms, counted by round-off (notes/compat-platform-order.md)
+PLATFORM_LOCAL_ORDER = {
+    FilletHipWedge.__name__: (("counts",), "ops#1388: the fuse splits one edge by a 2.2e-4 mm "
+                              "sliver on Windows (132 edges, 84 vertices) and not on macOS (131, "
+                              "83); area and volume agree"),
+}
+
 MODELS = [
     RefineStraightSplineWall,
     RefineEllipticWall,

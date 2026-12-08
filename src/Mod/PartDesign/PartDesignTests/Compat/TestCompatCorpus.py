@@ -260,6 +260,16 @@ class _Step:
         self.openTolerance = (
             self.crossPlatform if self.platformLocal or self.openCross else None
         )
+        # an order mark (notes/compat-platform-order.md, ops#1367): a reference's delta rows serve
+        # it at whatever index this build gives the element (every half); the other-platform
+        # half's passes after the open compare no names line and no face, edge or vertex count
+        rules, reason = models.PLATFORM_LOCAL_ORDER.get(model, ((), None))
+        self.orderRefs = "references" in rules
+        self.orderCounts = "counts" in rules and self.crossPlatform is not None
+        if self.orderRefs or self.orderCounts:
+            self.result["platformOrder"] = {
+                "references": self.orderRefs, "counts": self.orderCounts, "reason": reason
+            }
 
     def open(self):
         """Opens the documents in order; {stem: document} of the ones opened by name."""
@@ -283,6 +293,8 @@ class _Step:
             if self.older:
                 compared = olderForm(*compared, atOpen=passName == "open")
             unbuilt = []
+            deltas = None if local else CompatRecord.deltasFor(self.intended.get(stem), passName, rehearsal)
+            counted = not (self.orderCounts and passName != "open")
             if local:
                 # a refusal the PR turned into a result is reduced as that result
                 # (notes/compat-refusal-before-state.md)
@@ -290,6 +302,11 @@ class _Step:
                     compared[0], CompatRecord.deltasFor(self.intended.get(stem), passName, rehearsal)
                 )
                 compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
+            elif not counted:
+                # an order mark's other-platform half (rule 2); a `built` entry is applied by
+                # `compare`, its counts reduced with the records'
+                compared = tuple(CompatRecord.orderLocalForm(r) for r in compared)
+                deltas = CompatRecord.orderLocalDeltas(deltas)
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
@@ -297,9 +314,10 @@ class _Step:
                 # a platform-local or open-only marked half's open too: its BRep reads 3.1e-11
                 # apart (ops#1367), or 6e-11 (ops#1374)
                 tolerance=self.crossPlatform if passName != "open" else self.openTolerance,
-                names=names and not local,
+                names=names and not local and counted,
                 touched=touched,
-                deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName, rehearsal),
+                deltas=deltas,
+                anySub=self.orderRefs,
             )
             found = list(found) + unbuilt
             if local:
@@ -401,7 +419,12 @@ class _Step:
                 continue  # the check's own comparison is a cross-platform recompute's
             notCompared = CompatCheck.notComparedOf(doc)
             notCompared.update(CompatCheck.stillTouched(doc, notCompared))
-            differing = CompatCheck.compareRecords(before, CompatCheck._record(doc), notCompared)
+            after = CompatCheck._record(doc)
+            if self.orderCounts:
+                # an order mark's other-platform half (rule 2): the check's comparison is a
+                # cross-platform recompute's in its face, edge and vertex counts only
+                before, after = (CompatRecord.orderLocalForm(r) for r in (before, after))
+            differing = CompatCheck.compareRecords(before, after, notCompared)
             expected = expectedCheckObjects(self.intended.get(stem))
             for name in sorted(set(differing) - expected):
                 lines += [f"{stem}: check found {name}: {line}" for line in differing[name][:5]]
@@ -448,23 +471,29 @@ class _Step:
             if self.older:
                 compared = olderForm(*compared)
             unbuilt = []
+            deltas = (
+                None
+                if self.platformLocal
+                else CompatRecord.deltasFor(self.intended.get(stem), "recompute")
+            )
             if self.platformLocal:
                 built, unbuilt = CompatRecord.recordWithBuilt(
                     compared[0], CompatRecord.deltasFor(self.intended.get(stem), "recompute")
                 )
                 compared = tuple(platformLocalForm(r) for r in (built, compared[1]))
+            elif self.orderCounts:
+                # an order mark's other-platform half (notes/compat-platform-order.md, rule 2)
+                compared = tuple(CompatRecord.orderLocalForm(r) for r in compared)
+                deltas = CompatRecord.orderLocalDeltas(deltas)
             found, drift = CompatRecord.compare(
                 compared[0],
                 compared[1],
                 "recompute",
                 tolerance=self.crossPlatform,
-                names=names and not self.platformLocal,
-                deltas=(
-                    None
-                    if self.platformLocal
-                    else CompatRecord.deltasFor(self.intended.get(stem), "recompute")
-                ),
+                names=names and not self.platformLocal and not self.orderCounts,
+                deltas=deltas,
                 allDeltas=False,
+                anySub=self.orderRefs,
             )
             found = list(found) + unbuilt
             if self.platformLocal:
@@ -1242,6 +1271,12 @@ class TestCompatCorpus(unittest.TestCase):
                 print(f"COMPAT-PLATFORM-LOCAL {label} {passName}: {step['platformLocal']}")
             if step.get("openCrossTolerance") and passName in ("open", "check"):
                 print(f"COMPAT-OPEN-CROSS {label} {passName}: {step['openCrossTolerance']}")
+            order = step.get("platformOrder") or {}
+            rules = [rule for rule in ("references", "counts")
+                     if order.get(rule) and (rule == "references" or passName != "open")]
+            if rules:
+                # never silent (notes/compat-platform-order.md)
+                print(f"COMPAT-PLATFORM-ORDER {label} {passName} ({', '.join(rules)}): {order['reason']}")
             with self.subTest(model=label, passName=passName):
                 self.assertNotIn("error", step, f"{label}: {step.get('error')}")
                 found = step.get(passName)
@@ -1390,6 +1425,18 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertIn(name, held, f"{name}: in no generation")
             self.assertRegex(reason, r"ops#\d+", f"{name}: the open-only mark cites no issue")
             self.assertNotIn(name, models.PLATFORM_LOCAL, f"{name}: marked both ways")
+        for name, mark in models.PLATFORM_LOCAL_ORDER.items():
+            # the order mark (notes/compat-platform-order.md): its rules, its reason with the issue
+            self.assertIn(name, models.MODELS, f"{name}: no such model")
+            self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
+            self.assertIn(name, held, f"{name}: in no generation")
+            self.assertEqual(len(mark), 2, f"{name}: not (rules, reason)")
+            rules, reason = mark
+            self.assertTrue(rules and set(rules) <= set(models.ORDER_RULES)
+                            and len(set(rules)) == len(rules), f"{name}: rules {rules!r}")
+            self.assertRegex(reason, r"ops#\d+", f"{name}: the order mark cites no issue")
+            self.assertNotIn(name, models.PLATFORM_LOCAL, f"{name}: marked both ways")
+            self.assertNotIn(name, models.OPEN_CROSS_TOLERANCE, f"{name}: marked both ways")
 
     def testRefusalsAreRecorded(self):
         """Every object a generation saved Invalid is a recorded refusal
