@@ -434,6 +434,47 @@ TEST_F(RollingBallBlendTest, blendsRunningOutThroughAPlane)
     }
 }
 
+// The same model (ops#1370): a user's fillet has its end edges interpolated through 32 points (35
+// poles), as every build before Corner2Part made them; only a tool's correction (a tolerance bound
+// above 0) takes 128 (131 poles). With 131 poles on a saved fillet's end edges, OCCT's cut in the
+// next fillet's recess check failed silently on a team document, and a right fillet was refused (R3)
+TEST_F(RollingBallBlendTest, endEdgesOfAUsersFilletKeepTheirPoles)
+{
+    const double radius = 1.5;
+    for (const double bound : {0.0, 1e-4}) {
+        TopoDS_Face lid;
+        const TopoDS_Shape base = runOutBase(0.02, lid);
+        const Filleted occt = occtFillet(base, lid, radius, 9.9);
+        ASSERT_FALSE(occt.shape.IsNull());
+
+        const RB::Report report = RB::correct(occt.shape, occt.blends, radius, bound);
+
+        ASSERT_EQ(report.outcome, RB::Outcome::Corrected) << report.reason;
+        // The end edges: the corrected blends' B-spline edges in the cut plane x = 10
+        TopTools_IndexedMapOfShape ends;
+        for (const TopoDS_Face& blend : report.blendFaces) {
+            for (TopExp_Explorer it(blend, TopAbs_EDGE); it.More(); it.Next()) {
+                const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+                const BRepAdaptor_Curve curve(edge);
+                if (curve.GetType() != GeomAbs_BSplineCurve) {
+                    continue;
+                }
+                bool inPlane = true;
+                for (int k = 0; k <= 4; ++k) {
+                    const double t = curve.FirstParameter()
+                        + (curve.LastParameter() - curve.FirstParameter()) * k / 4.0;
+                    inPlane = inPlane && std::fabs(curve.Value(t).X() - 10) < 1e-6;
+                }
+                if (inPlane && !ends.Contains(edge)) {
+                    ends.Add(edge);
+                    EXPECT_EQ(curve.NbPoles(), bound > 0 ? 131 : 35) << "bound " << bound;
+                }
+            }
+        }
+        EXPECT_GE(ends.Extent(), 2) << "bound " << bound;
+    }
+}
+
 // A contact side in four edges in a row: the vertices between them slide onto the new contact curve
 TEST_F(RollingBallBlendTest, contactSideInSeveralEdges)
 {

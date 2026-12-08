@@ -1523,14 +1523,21 @@ void solveStations(const Context& context, Blend& blend, int interior)
     blend.stations = std::move(stations);
 }
 
+/// The spans an end edge is interpolated over (one point more): a correction without a tolerance
+/// bound, and one with (correct()'s toleranceBound above 0)
+constexpr int endPointsOfFillet = 32;
+constexpr int endPointsOfTool = 128;
+
 // The end edge on a face of the base: where the new surface is cut by that face, per arc fraction
-void solveEnd(Blend& blend, int which)
+void solveEnd(Blend& blend, int which, int count)
 {
     FaceEnd& end = blend.ends[which];
     // The end edge's 3D curve and pcurve are interpolated through these points; their gap, the edge's
     // tolerance, grows with the radius and falls 16-fold per doubling: 32 gave 3e-6 at r 20, over
-    // resultBound (ops#1136, mac1136d: a Corner2Part loft round's end edge); 128 about 1e-8
-    const int count = 128;
+    // resultBound (ops#1136, mac1136d: a Corner2Part loft round's end edge); 128 about 1e-8. Only a
+    // correction with a tolerance bound takes 128 (endPointsOfTool, Corner2Part's wedge): every other
+    // one keeps 32, so a saved fillet's end edges stay as they were (R3; ops#1370: NS44's 131-pole end edges made OCCT's cut in
+    // the next fillet's recess check fail silently, and the check refused a right result)
     end.across.clear();
     end.along.clear();
     end.points.clear();
@@ -2276,7 +2283,11 @@ Report correctNow(
                 report.poles = std::max(report.poles, context.blends[index].surface->NbVPoles());
                 for (int end = 0; end < 2; ++end) {
                     if (context.blends[index].ends[end].present) {
-                        solveEnd(context.blends[index], end);
+                        solveEnd(
+                            context.blends[index],
+                            end,
+                            toleranceBound > 0 ? endPointsOfTool : endPointsOfFillet
+                        );
                     }
                 }
             }
