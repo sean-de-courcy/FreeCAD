@@ -1,5 +1,5 @@
 {
- "approved": "standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2); c909 (FreeCAD Coordinator) decision C, 2026-12-07 (ops#673 7493310225), train C pre-cut (ops#1217); macOS half from macc 2's gate on 82c50d5741 (648 on b2r2 af9d82b7cf)",
+ "approved": "standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2); c909 (FreeCAD Coordinator) decision C, 2026-12-07 (ops#673 7493310225) and 7504186277 (648 takes 092aad5004), train C pre-cut (ops#1217); macOS half remade by macc 5 from its gate on e46171d112",
  "changes": {
   "FilletHipWedge": {
    "Fillet.built": {
@@ -78,8 +78,8 @@
       "Edge c=(0.0000,60.0000,-10.0000) m=20.0000 : _;_;{Ring};MLN;66;E;0;_;_",
       "Edge c=(0.0001,15.5777,4.4422) m=0.0114 : _;_^;_^;{Ring}^;MLN^;149^;F^;0^;_^;_,_^;_^^;_^^;{Ring}^^;MLN^^;91^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
       "Edge c=(0.0101,12.0227,6.7239) m=8.9489 : _;_^;_^^;_^^;{Ring}^^;MLN^^;91^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Ring}^^;MLN^^;93^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-      "Edge c=(10.0000,0.0000,10.4160) m=0.0101 : _;_;{Ring};MLN;111;E;0;_;_|_;_;{Fillet};FLT;0;E;0;MOD;_",
-      "Edge c=(10.0000,0.0000,25.2105) m=29.5790 : _;_;{Ring};MLN;111;E;0;_;_|_;_;{Fillet};FLT;0;E;0;MOD;_^;_^;{Ring}^;MLN^;170^;F^;0^;_^;_,_^;_^;{Ring}^;MLN^;38^;V^;0^;_^;_",
+      "Edge c=(10.0000,0.0000,10.4160) m=0.0101 : _;_^;_^;{Ring}^;MLN^;158^;F^;0^;_^;_,_^;_^^;_^^;{Ring}^^;MLN^^;108^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
+      "Edge c=(10.0000,0.0000,25.2105) m=29.5790 : _;_;{Ring};MLN;111;E;0;_;_",
       "Edge c=(10.4069,6.0201,6.7239) m=8.9489 : _;_^;_^^;_^^;{Ring}^^;MLN^^;86^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Ring}^^;MLN^^;89^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
       "Edge c=(10.4289,-6.0211,6.7594) m=8.9979 : _;_^;_^^;_^^;{Ring}^^;MLN^^;107^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Ring}^^;MLN^^;108^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
       "Edge c=(10.6538,10.6612,4.4677) m=8.0773 : _;_^;_^;{Ring}^;MLN^;147^;F^;0^;_^;_,_^;_^^;_^^;{Ring}^^;MLN^^;89^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
@@ -185,7 +185,7 @@
       "Face c=(6.8305,6.8298,25.2195) m=153.0190 : _;_;{Ring};MLN;159;F;0;_;_",
       "Face c=(8.3668,8.3799,6.5235) m=54.8648 : _;_^;_^;{Ring}^;MLN^;89^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
       "Face c=(8.3799,-8.3668,6.5235) m=54.8648 : _;_^;_^;{Ring}^;MLN^;107^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-      "Face c=(9.3301,2.5000,25.2055) m=153.1649 : _;_;{Ring};MLN;158;F;0;_;_",
+      "Face c=(9.3301,2.5000,25.2055) m=153.1644 : _;_;{Ring};MLN;158;F;0;_;_",
       "Face c=(9.3303,-2.4995,25.2195) m=153.0190 : _;_;{Ring};MLN;169;F;0;_;_",
       "Vertex c=(-0.0002,-15.5721,4.4428) m=0.0000 : _;_^;_^;{Ring}^;MLN^;155^;F^;0^;_^;_,_^;_^^;_^^;{Ring}^^;MLN^^;103^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Ring}^^;MLN^^;105^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
       "Vertex c=(-10.0000,0.0000,10.4109) m=0.0000 : _;_^;_^;{Ring}^;MLN^;164^;F^;0^;_^;_,_^;_^^;_^^;{Ring}^^;MLN^^;97^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Ring}^^;MLN^^;99^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
@@ -272,7 +272,7 @@
       "Vertex c=(8.6603,5.0000,40.0000) m=0.0000 : _;_;{Ring};MLN;37;V;0;_;_"
      ],
      "shape": {
-      "area": 31232.97908434303,
+      "area": 31232.978577401518,
       "box": [
        -60.00000010000001,
        -60.0000001,
@@ -290,9 +290,9 @@
        40.0
       ],
       "centre": [
-       4.9098701591190704e-08,
-       1.435647694125721e-10,
-       -7.5657715279564846
+       -2.3230685791233988e-11,
+       -2.528526205493816e-11,
+       -7.565771712886698
       ],
       "counts": [
        1,
@@ -301,7 +301,7 @@
        83
       ],
       "type": "Compound",
-      "volume": 249508.8056648917
+      "volume": 249508.80566507604
      },
      "touched": false
     },
@@ -315,5 +315,5 @@
  "format": 1,
  "issue": "ops#1136",
  "label": "compat-change",
- "why": "PR 648 (Corner2Part): the ring's corner blends at r 20 (an invalid 62-face shape) become Onshape's round, 50 faces, round 5937.36; the hip wedge at r 6 that refused builds Onshape's round, 50 faces, 425.4723 (RB308 425.4725)"
+ "why": "PR 648 (Corner2Part): the hip wedge at r 6 that refused builds Onshape's round, 50 faces, 425.4723 (RB308 425.4725); with the hip needle swap the needle edges are named by the fill"
 }
