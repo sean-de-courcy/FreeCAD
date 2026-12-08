@@ -1947,6 +1947,23 @@ set(PartDesign_CompatGen9Macos
     PartDesignTests/Compat/gen9-macos/RefineSplineDanglingEdge.oracle.json
 )
 
+# gen10, a partial generation (ops#1374): FilletNotchCreaseRefs, fork PR 698's declared result change
+# (fork PR 646's mitred corners), saved by fork-2.0.0 with scripts/compat_save_partial.py: the
+# Windows half and the macOS half by the release builds of their platform.
+set(PartDesign_CompatGen10
+    PartDesignTests/Compat/gen10/MANIFEST
+    PartDesignTests/Compat/gen10/FilletNotchCreaseRefs.FCStd
+    PartDesignTests/Compat/gen10/FilletNotchCreaseRefs.delta.json
+    PartDesignTests/Compat/gen10/FilletNotchCreaseRefs.oracle.json
+)
+
+set(PartDesign_CompatGen10Macos
+    PartDesignTests/Compat/gen10-macos/MANIFEST
+    PartDesignTests/Compat/gen10-macos/FilletNotchCreaseRefs.FCStd
+    PartDesignTests/Compat/gen10-macos/FilletNotchCreaseRefs.delta.json
+    PartDesignTests/Compat/gen10-macos/FilletNotchCreaseRefs.oracle.json
+)
+
 set(PartDesign_GearScripts
     fcgear/__init__.py
     fcgear/fcgear.py
@@ -2000,6 +2017,8 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CompatGen8Macos}
     ${PartDesign_CompatGen9}
     ${PartDesign_CompatGen9Macos}
+    ${PartDesign_CompatGen10}
+    ${PartDesign_CompatGen10Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -2034,6 +2053,8 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CompatGen8Macos}
     ${PartDesign_CompatGen9}
     ${PartDesign_CompatGen9Macos}
+    ${PartDesign_CompatGen10}
+    ${PartDesign_CompatGen10Macos}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
 )
@@ -2225,6 +2246,20 @@ INSTALL(
         ${PartDesign_CompatGen9Macos}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat/gen9-macos
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen10}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen10
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatGen10Macos}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/gen10-macos
        )
 
 INSTALL(
