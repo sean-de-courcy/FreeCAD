@@ -726,6 +726,29 @@ enum class PlaceVerdict
     /// element's only source: the record was taken after that object had left the model, so
     /// nothing of the old element survives (policy D): never quiet.
     SourceGone,
+    /// FreeCAD-CH ops#1374 (fork PR 646's migration): a vertex whose sides aren't the record's
+    /// only because the fillet that made it now mitres a corner the record saw blended. The
+    /// corner blend its old name links is gone and at most a picked edge's round took its
+    /// place (placeVerdict() given the maker's MakerReplacements: R1-R4 of
+    /// `notes\sides-guard-3e-1374.md` section 10.4). Bound with a Warning, never quiet; the
+    /// caller checks R5 (alone at the place, no twin).
+    MitreReplaced,
+};
+
+/** What a fillet replaced in its last build (ops#1374, `notes\sides-guard-3e-1374.md` 10.5): for
+ * each base vertex the build mitred, every plain mapped name it has in the fillet's input, and
+ * the plain mapped names of the picked edges that meet at it. Transient: rebuilt on every
+ * execute, never saved, and valid only for the shape the fillet holds (the hook returns none
+ * otherwise).
+ */
+struct MakerReplacements
+{
+    struct Vertex
+    {
+        std::vector<std::string> names;
+        std::vector<std::string> edges;
+    };
+    std::vector<Vertex> vertices;
 };
 
 /** The record's verdict on \a pick, an element at \a saved's place named \a names, for a
@@ -738,7 +761,10 @@ enum class PlaceVerdict
  * if none was but one's object isn't listed, Quiet otherwise. Unjudged without marks, without
  * an unshared source to judge, or when a source of the old name's maker has no mark; SourceGone
  * there when \a oldName was made from an index. Without \a lostSource: Unjudged unless the sides
- * disagree. \a why, if given, gets the evidence.
+ * disagree. \a why, if given, gets the evidence. Given \a replacements (the old name's maker's
+ * MakerReplacements, ops#1374), sides that disagree give MitreReplaced instead of OtherSide when
+ * the pick is the old vertex with the corner blend its maker no longer builds swapped out
+ * (mitreReplaced(), R1-R4); the caller checks R5.
  */
 AppExport PlaceVerdict placeVerdict(
     const ElementFingerprint& saved,
@@ -747,7 +773,8 @@ AppExport PlaceVerdict placeVerdict(
     std::string_view oldName,
     bool lostSource,
     const GeometryTolerances& tolerances,
-    std::string* why = nullptr
+    std::string* why = nullptr,
+    const MakerReplacements* replacements = nullptr
 );
 
 /** T1''s test (ops#173) for an element named \a names: true if it lost one of the sources of
@@ -1066,6 +1093,11 @@ struct AppExport SolveInput
                                       const ElementFingerprint::UpToFace& saved,
                                       const Base::Vector3d& point)>
         upToPathInside;
+    /// The map of what the object tagged \a makerTag (an old name's maker, either sign)
+    /// replaced in its last build, if it is a fillet holding one valid for its shape now
+    /// (ops#1374, MakerReplacements); null otherwise. Unset: no map, so no
+    /// PlaceVerdict::MitreReplaced.
+    std::function<const MakerReplacements*(const std::string& makerTag)> replacementsOf;
 };
 
 enum class SolveStatus

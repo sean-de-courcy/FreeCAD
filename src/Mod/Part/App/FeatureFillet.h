@@ -26,13 +26,14 @@
 
 #include <Mod/Part/PartGlobal.h>
 
+#include "FilletFallback.h"
 #include "PartFeature.h"
 
 
 namespace Part
 {
 
-class PartExport Fillet: public Part::FilletBase
+class PartExport Fillet: public Part::FilletBase, public FilletFallback::MitreMapOwner
 {
     PROPERTY_HEADER_WITH_OVERRIDE(Part::Fillet);
 

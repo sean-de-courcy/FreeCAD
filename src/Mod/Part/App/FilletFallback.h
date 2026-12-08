@@ -37,7 +37,13 @@
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Shape.hxx>
 #include <TopTools_DataMapOfShapeReal.hxx>
+
+namespace Data
+{
+struct MakerReplacements;
+}
 
 #include <Mod/Part/PartGlobal.h>
 #include "TopoShape.h"
@@ -539,7 +545,7 @@ PartExport bool roundUnderPlane(
  * - else the rounds' own measure (roundUnderPlane(), summed) must agree within 2e-4, without the
  *   slack (it follows the plan, not the base's vertices), while the bodies' agrees within
  *   rimVolumeCoarse(): the rounds' measure alone is blind to a wrong wall;
- * - where the rounds have no measure ( rounds null), the bodies' passes within the slack.
+ * - where the rounds have no measure (\a rounds null), the bodies' passes within the slack.
  */
 PartExport bool rimVolumeAccepted(
     double expected,
@@ -1033,6 +1039,45 @@ PartExport void noteCornerBlend(const std::string& warning);
 /// The notes made on this thread since the last call, one per line (empty if none), which it
 /// clears
 PartExport std::string takeCornerBlend();
+
+/** What makeElementFillet() replaced in its last build on this thread (ops#1374,
+ * `notes\sides-guard-3e-1374.md` 10.5): the base vertices the construction mitred, each with its
+ * plain mapped names and those of the picked edges that meet at it. Each makeElementFillet()
+ * replaces the note (empty when it mitred nothing); it never accumulates. The fillet features
+ * take it right after the call whose result they keep (Data::MakerReplacements).
+ */
+PartExport void noteMitred(std::shared_ptr<const Data::MakerReplacements> map);
+
+/// The note made on this thread since the last call (null if none), which it clears
+PartExport std::shared_ptr<const Data::MakerReplacements> takeMitred();
+
+/** A fillet feature's transient map of what its last build replaced (ops#1374, takeMitred()),
+ * tied to the exact shape it set as its Shape: valid only while the feature holds that shape
+ * (TopoDS_Shape::IsPartner(), so an undo, a file open or a copy reads as none). Never saved.
+ */
+class PartExport MitreRecord
+{
+public:
+    /// Keeps \a map for \a shape, the shape about to be passed to Shape.setValue()
+    void set(std::shared_ptr<const Data::MakerReplacements> map, const TopoDS_Shape& shape);
+    void clear();
+    /// The map if \a now (the feature's Shape) is the shape it was kept for, else null
+    const Data::MakerReplacements* validFor(const TopoDS_Shape& now) const;
+
+private:
+    std::shared_ptr<const Data::MakerReplacements> map;
+    TopoDS_Shape shape;
+};
+
+/** What the reference solver asks a fillet feature for (Part's MakerReplacementsFunction):
+ * implemented by Part::Fillet and PartDesign::Fillet only, which is R1's type test.
+ */
+class PartExport MitreMapOwner
+{
+public:
+    virtual ~MitreMapOwner();
+    MitreRecord mitreRecord;
+};
 
 /** ops#1022: a straight run-out tool (PartDesign's fillet or chamfer of an edge whose tangent
  * chain goes on, with tangent propagation off) at an end where the chain does not go on, on a face

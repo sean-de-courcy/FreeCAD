@@ -13343,6 +13343,270 @@ TEST(RefCompat, renamedVertexWithATurnedSideIsLoud)
     EXPECT_NE(outcome.evidence.find("its sides are not the old element's"), std::string::npos) << describe(outcome);
 }
 
+// ---------------------------------------------------------------------------------------------
+// PR 646's migration (ops#1374, `notes\sides-guard-3e-1374.md` section 10): a fillet vertex that
+// fork-2.0.0 named with its corner blend (made from the base vertex X), after 646 mitres X. Box
+// tag 10 (history-less, MLN ids), fillet tag 20, the corner at (0, 0, 10).
+
+namespace
+{
+
+struct MitreCorner
+{
+    static std::string boxElement(int id, char type)
+    {
+        return section({}, {}, 10, "MLN", id, type, {});
+    }
+    // A face of the fillet made from \a from (a round from a picked edge, the blend from X)
+    static std::string blend(const std::string& from, int maker = 20)
+    {
+        return generated({from}, maker, "FLT", 'F');
+    }
+    // A fillet vertex named by its faces
+    static std::string vertex(const std::vector<std::string>& faces, int maker = 20)
+    {
+        return section({}, faces, maker, "FLT", 0, 'V', {"UPP"});
+    }
+
+    std::string x = boxElement(25, 'V');
+    std::string p = boxElement(89, 'E');
+    std::string q = boxElement(108, 'E');
+    std::string fa = boxElement(3, 'F');
+    std::string fb = boxElement(5, 'F');
+    std::string fc = boxElement(6, 'F');
+    Data::MakerReplacements map {{{{x}, {p, q}}}};
+
+    // Class A (29 of the 59): {a, b, round p, blend X} -> {a, b, round p, round q}, K 2
+    std::string oldA() const
+    {
+        return vertex({fa, fb, blend(p), blend(x)});
+    }
+    std::string nowA() const
+    {
+        return vertex({fa, fb, blend(p), blend(q)});
+    }
+    // Class B (30): {a, b, c, round p, blend X} -> {a, b, c, round p}, K 3
+    std::string oldB() const
+    {
+        return vertex({fa, fb, fc, blend(p), blend(x)});
+    }
+    std::string nowB() const
+    {
+        return vertex({fa, fb, fc, blend(p)});
+    }
+
+    static ElementFingerprint record(std::initializer_list<Base::Vector3d> sides)
+    {
+        ElementFingerprint fp = pointAt(0, 0, 10);
+        fp.location = Base::Vector3d(0, 0, 10);
+        fp.sides = sidesOf(sides);
+        fp.marks = {{10, -1}, {20, -1}};
+        return fp;
+    }
+    // The saved sides: two kept (+x, +y), the blend's two gone
+    static ElementFingerprint savedA()
+    {
+        return record({Base::Vector3d(1, 0, 0),
+                       Base::Vector3d(0, 1, 0),
+                       Base::Vector3d(1, 1, -1),
+                       Base::Vector3d(-1, 1, -1)});
+    }
+    static ElementFingerprint nowSidesA()
+    {
+        return record({Base::Vector3d(1, 0, 0),
+                       Base::Vector3d(0, 1, 0),
+                       Base::Vector3d(0, -1, -1),
+                       Base::Vector3d(-1, 0, -1)});
+    }
+    static ElementFingerprint savedB()
+    {
+        return record({Base::Vector3d(1, 0, 0),
+                       Base::Vector3d(0, 1, 0),
+                       Base::Vector3d(0, 0, -1),
+                       Base::Vector3d(1, 1, -1),
+                       Base::Vector3d(-1, 1, -1)});
+    }
+    static ElementFingerprint nowSidesB()
+    {
+        return record({Base::Vector3d(1, 0, 0),
+                       Base::Vector3d(0, 1, 0),
+                       Base::Vector3d(0, 0, -1),
+                       Base::Vector3d(-1, -1, -1)});
+    }
+
+    // The whole solve: W (Vertex38) alone at the place, another fillet vertex 40 away
+    SolveInput input(const std::string& oldName,
+                     const std::string& now,
+                     const ElementFingerprint& saved,
+                     const ElementFingerprint& nowFp,
+                     const Data::MakerReplacements* replacements) const
+    {
+        SolveInput in;
+        in.diagonal = 200;
+        in.pool["Vertex"] = {element("Vertex38", {now}),
+                             element("Vertex2", {vertex({fa, fc, blend(boxElement(77, 'E'))})})};
+        std::map<std::string, ElementFingerprint> fps {{"Vertex38", nowFp}, {"Vertex2", pointAt(40, 0, 10)}};
+        fps["Vertex2"].sides = sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 0, 1)});
+        auto entry = missing(oldName, "Vertex");
+        entry.fingerprint = saved;
+        in.entries = {entry};
+        measure(in, fps, nullptr);
+        if (replacements) {
+            in.replacementsOf = [replacements](const std::string& tag) -> const Data::MakerReplacements* {
+                return tag == "20" || tag == "-20" ? replacements : nullptr;
+            };
+        }
+        return in;
+    }
+
+    Data::PlaceVerdict verdict(const std::string& oldName,
+                               const std::vector<std::string>& names,
+                               const ElementFingerprint& saved,
+                               const ElementFingerprint& now,
+                               const Data::MakerReplacements* replacements,
+                               std::string* why = nullptr) const
+    {
+        return Data::placeVerdict(saved, now, names, oldName, true, {}, why, replacements);
+    }
+};
+
+}  // namespace
+
+TEST(RefCompat, mitreReplacedClassABindsWarned)
+{
+    // M1: one blend dropped, one picked edge's round added, K 2: bound at the saved point, with
+    // the migration's words. The batch's quiet test asks without the map: OtherSide, never quiet.
+    MitreCorner c;
+    std::string why;
+    EXPECT_EQ(c.verdict(c.oldA(), {c.nowA()}, c.savedA(), c.nowSidesA(), &c.map, &why),
+              Data::PlaceVerdict::MitreReplaced);
+    EXPECT_NE(why.find("2 of its 4 sides kept"), std::string::npos) << why;
+    EXPECT_NE(why.find("at (0, 0, 10)"), std::string::npos) << why;
+    EXPECT_EQ(c.verdict(c.oldA(), {c.nowA()}, c.savedA(), c.nowSidesA(), nullptr),
+              Data::PlaceVerdict::OtherSide);
+    const auto outcome =
+        Data::solveOwner(c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Vertex38") << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("corner blend"), std::string::npos) << describe(outcome);
+    // Without the map (no fillet, no map valid for its shape: N2): broken with the sides text
+    const auto loud =
+        Data::solveOwner(c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), nullptr))[0];
+    EXPECT_EQ(loud.status, SolveStatus::Broken) << describe(loud);
+}
+
+TEST(RefCompat, mitreReplacedClassBBindsWarned)
+{
+    // M2: the blend dropped, nothing added, K 3
+    MitreCorner c;
+    EXPECT_EQ(c.verdict(c.oldB(), {c.nowB()}, c.savedB(), c.nowSidesB(), &c.map),
+              Data::PlaceVerdict::MitreReplaced);
+    const auto outcome =
+        Data::solveOwner(c.input(c.oldB(), c.nowB(), c.savedB(), c.nowSidesB(), &c.map))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Vertex38") << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("replaced by nothing; 3 of its 5 sides kept"), std::string::npos)
+        << describe(outcome);
+}
+
+TEST(RefCompat, mitreReplacedXPPickBindsWarned)
+{
+    // M1 with another vertex 0.5 from the place, within d_max: XP's pick at the place. T1''s
+    // source test is R4's for it (every source but X's kept), so it binds, warned.
+    MitreCorner c;
+    auto in = c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map);
+    in.pool["Vertex"].push_back(element("Vertex9", {MitreCorner::vertex({c.fa, c.fc, c.fb})}));
+    std::map<std::string, ElementFingerprint> fps {{"Vertex38", MitreCorner::nowSidesA()},
+                                                  {"Vertex2", pointAt(40, 0, 10)},
+                                                  {"Vertex9", pointAt(0.5, 0, 10)}};
+    measure(in, fps, nullptr);
+    const auto outcome = Data::solveOwner(in)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Vertex38") << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("corner blend"), std::string::npos) << describe(outcome);
+}
+
+TEST(RefCompat, mitreReplacedEachRuleAloneStaysOtherSide)
+{
+    MitreCorner c;
+    auto other = [&](const std::string& oldName,
+                     const std::string& now,
+                     const ElementFingerprint& saved,
+                     const ElementFingerprint& nowFp,
+                     const Data::MakerReplacements* map) {
+        return c.verdict(oldName, {now}, saved, nowFp, map) == Data::PlaceVerdict::OtherSide;
+    };
+    // R1: an empty map; the fillet's tag not in the record's marks
+    Data::MakerReplacements none;
+    EXPECT_TRUE(other(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &none));
+    auto unmarked = MitreCorner::savedA();
+    unmarked.marks = {{10, -1}};
+    EXPECT_TRUE(other(c.oldA(), c.nowA(), unmarked, c.nowSidesA(), &c.map));
+    // R2 (N9): one side kept (the part turned about the place); an edge record
+    auto turned = MitreCorner::record({Base::Vector3d(1, 0, 0),
+                                       Base::Vector3d(0, -1, 0),
+                                       Base::Vector3d(0, -1, -1),
+                                       Base::Vector3d(-1, 0, -1)});
+    EXPECT_TRUE(other(c.oldA(), c.nowA(), c.savedA(), turned, &c.map));
+    auto edge = MitreCorner::savedA();
+    edge.type = 'E';
+    EXPECT_TRUE(other(c.oldA(), c.nowA(), edge, c.nowSidesA(), &c.map));
+    // R3 (N4): two links dropped; one dropped and two added; one kept only
+    EXPECT_TRUE(other(c.oldA(), MitreCorner::vertex({c.fa, MitreCorner::blend(c.p), MitreCorner::blend(c.q)}),
+                      c.savedA(), c.nowSidesA(), &c.map));
+    EXPECT_TRUE(other(c.oldB(),
+                      MitreCorner::vertex({c.fa, c.fb, c.fc, MitreCorner::blend(c.p), MitreCorner::blend(c.q),
+                                           MitreCorner::blend(MitreCorner::boxElement(91, 'E'))}),
+                      c.savedB(), c.nowSidesB(), &c.map));
+    // R3 (N3): the added round is another edge's, not one of X's picked edges
+    EXPECT_TRUE(other(c.oldA(),
+                      MitreCorner::vertex({c.fa, c.fb, MitreCorner::blend(c.p),
+                                           MitreCorner::blend(MitreCorner::boxElement(91, 'E'))}),
+                      c.savedA(), c.nowSidesA(), &c.map));
+    // R3: X not in the map (another corner mitred: N1's case for this one)
+    Data::MakerReplacements elsewhere {{{{MitreCorner::boxElement(26, 'V')}, {c.p, c.q}}}};
+    EXPECT_TRUE(other(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &elsewhere));
+    // R3 (N8): the dropped and added faces are another maker's (a later Pad's corner, tag 30)
+    const std::string other30 =
+        MitreCorner::vertex({c.fa, c.fb, MitreCorner::blend(c.p), MitreCorner::blend(c.x, 30)});
+    EXPECT_TRUE(other(other30,
+                      MitreCorner::vertex({c.fa, c.fb, MitreCorner::blend(c.p), MitreCorner::blend(c.q, 30)}),
+                      c.savedA(), c.nowSidesA(), &c.map));
+    // R3: another copy context, or another later section
+    EXPECT_TRUE(other(c.oldA(), copied(c.nowA(), 40, "1", 'V'), c.savedA(), c.nowSidesA(), &c.map));
+    EXPECT_TRUE(other(piece(c.oldA(), 40, "CUT", 1, 'V'), c.nowA(), c.savedA(), c.nowSidesA(), &c.map));
+    // R4 (N10): X named by its index, no known sources: the comparison would hold vacuously
+    const std::string indexX = section({}, {}, 10, "MKR", 25, 'V', {"IDX"});
+    Data::MakerReplacements byIndex {{{{indexX}, {c.p, c.q}}}};
+    EXPECT_TRUE(other(MitreCorner::vertex({c.fa, c.fb, MitreCorner::blend(c.p), MitreCorner::blend(indexX)}),
+                      c.nowA(), c.savedA(), c.nowSidesA(), &byIndex));
+    // N5/N6: a kept face replaced in the pick as well (the face a by another face d): two dropped
+    EXPECT_TRUE(other(c.oldA(),
+                      MitreCorner::vertex({MitreCorner::boxElement(4, 'F'), c.fb, MitreCorner::blend(c.p),
+                                           MitreCorner::blend(c.q)}),
+                      c.savedA(), c.nowSidesA(), &c.map));
+}
+
+TEST(RefCompat, mitreReplacedNotAloneOrTwinBreaks)
+{
+    MitreCorner c;
+    // N7: another vertex at the place (coincident shells): broken (here by the place pick's
+    // two at the place, before placeBreaks' R5; R5 itself is reached from a subset, not tested yet)
+    auto in = c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map);
+    in.pool["Vertex"].push_back(element("Vertex70", {MitreCorner::vertex({c.fa, c.fc, c.fb})}));
+    measure(in,
+            {{"Vertex38", MitreCorner::nowSidesA()}, {"Vertex2", pointAt(40, 0, 10)},
+             {"Vertex70", MitreCorner::nowSidesA()}},
+            nullptr);
+    const auto two = Data::solveOwner(in)[0];
+    EXPECT_EQ(two.status, SolveStatus::Broken) << describe(two);
+    // N7: the record saved twins: broken (the twin clause)
+    auto twins = c.input(c.oldA(), c.nowA(), c.savedA(), c.nowSidesA(), &c.map);
+    twins.entries[0].fingerprint.twinCount = 2;
+    const auto twin = Data::solveOwner(twins)[0];
+    EXPECT_EQ(twin.status, SolveStatus::Broken) << describe(twin);
+}
+
 TEST(RefCompat, tier1RemnantOfAMergedEdgeBreaks)
 {
     // B1's tier-1 screen (ops#1334 case 1, 682's LnE34): the reference's line edge is gone, the faces

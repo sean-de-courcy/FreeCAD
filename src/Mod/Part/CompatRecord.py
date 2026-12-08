@@ -852,7 +852,8 @@ class _Comparison:
         self.used.add(where)
         old = entry.get("old", ABSENT)
         new = entry.get("new", ABSENT)
-        if not (exactRecordable(old, new) or shapeTypeRecordable(where, old, new)):
+        if not (exactRecordable(old, new) or shapeTypeRecordable(where, old, new)
+                or guessesRecordable(where, old, new)):
             self.differ(where + " (a delta can't hold this change)", expected, actual)
         elif not sameValue(expected, old):
             self.differ(where + " (the delta's old value)", old, expected)
@@ -1035,6 +1036,26 @@ def shapeTypeRecordable(where, old, new):
             and isinstance(new, str) and old in SHAPE_TYPES and new in SHAPE_TYPES and old != new)
 
 
+# FreeCAD-CH (ops#1374): an object's guess records (`App.getReferenceReport`) may change as an
+# intended result (a reference a release broke that a migration binds again, warned), recorded as an
+# exact entry at its `.guesses` key only: no other list-valued field may change through one
+GUESSES_KEY = re.compile(r"\w+\.guesses")  # an object's own guess records, never deeper
+
+
+# The flag an older generation's reduced record carries (TestCompatCorpus.olderForm): its guess
+# records are the saved ones' keys only, so no guesses entry applies to it
+OLDER_GUESSES = "olderGuesses"
+
+
+def guessesRecordable(where, old, new):
+    """Whether an exact entry at `where` may hold old -> new as a change of an object's guess
+    records: the key is `<Obj>.guesses`, both sides are lists of guess records (dicts) and differ.
+    A record without guesses holds none (`entry` leaves the key out), which reads as []."""
+    return (GUESSES_KEY.fullmatch(where) is not None and isinstance(old, list)
+            and isinstance(new, list) and all(isinstance(g, dict) for g in old + new)
+            and not sameValue(old, new))
+
+
 def exactEntry(old, new):
     """The exact delta entry of old -> new (an absent side leaves its key out)."""
     entry = {"exact": True}
@@ -1141,7 +1162,19 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
             # a generation that ages past a naming bump keeps its names entries unchecked until its
             # files are read at their own revision again
             c.used.add(namesKey)
-        if e.get("guesses", []) != a.get("guesses", []):
+        guessesEntry = c.deltas.get(f"{name}.guesses")
+        if guessesEntry is not None and guessesEntry.get("exact") is True and not e.get(OLDER_GUESSES):
+            # FreeCAD-CH (ops#1374): an intended change of the guess records (guessesRecordable)
+            c.exact(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []), guessesEntry)
+            guessesChecked = True
+        else:
+            guessesChecked = False
+        if guessesEntry is not None and e.get(OLDER_GUESSES):
+            # an older generation's records keep only the saved guesses' keys (the corpus's
+            # olderForm), which the migration's added records never reach: the entry checks
+            # nothing there, as a names entry where names aren't compared (skeptic, ops#1374)
+            c.used.add(f"{name}.guesses")
+        if not guessesChecked and e.get("guesses", []) != a.get("guesses", []):
             c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
         if stage != "open" and e.get("dof") != a.get("dof"):
             c.differ(f"{name}.dof", e.get("dof"), a.get("dof"))
@@ -1349,6 +1382,9 @@ def differences(expected, actual, stage, touched=False):
             c.value(f"{name}.{ref} ({er.get('sub')} -> {ar.get('sub')})", er.get("key"), ar.get("key"))
         c.value(f"{name}.shape", e.get("shape"), a.get("shape"))
         c.value(f"{name}.geometry", e.get("geometry"), a.get("geometry"))
+        # FreeCAD-CH (ops#1374): the guess records as one leaf, as `compare` holds them
+        if e.get("guesses", []) != a.get("guesses", []):
+            c.differ(f"{name}.guesses", e.get("guesses", []), a.get("guesses", []))
     return c.found
 
 
@@ -1394,6 +1430,8 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
             entries[where] = exactEntry(e, a)
         elif shapeTypeRecordable(where, e, a):
             entries[where] = exactEntry(e, a)  # FreeCAD-CH (ops#1377)
+        elif guessesRecordable(where, e, a):
+            entries[where] = exactEntry(e, a)  # FreeCAD-CH (ops#1374)
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)
@@ -1509,14 +1547,19 @@ def _namesMoved(expected, actual, name, deltas):
     return sorted(out)
 
 
-def loadDeltas(folder, model):
+def loadDeltas(folder, model, forced=False):
     """{stem: {where: entry}} of `<folder>/<model>.delta.json`, or {} when there is none. The
     file (beta-compatibility 3.5): {"format": 1, "issue", "label", "approved", "why", "changes":
     {stem: {where: {"old", "new", "rel", "abs"}}}}, or an exact entry {where: {"exact": true,
     "old", "new"}} (`exactEntry`), or a names entry {"<object>.names": {"lines": [[old, new],
     ...]}} (`namesEntry`) or {"<object>.names": {"exact": true, "gone": [...], "new": [...]}}
     (ops#1377, `isGoneNewEntry`); an entry may hold in some passes only ("passes", or a key
-    "<where> @<pass>": `deltasFor`)."""
+    "<where> @<pass>": `deltasFor`).
+
+    `forced` (FreeCAD-CH ops#1374, the corpus rehearsal): the entries of the file's
+    "forcedMigration" section instead, when it has one: {"why", "changes"}, the results of the
+    forced naming migration (FREECAD_TEST_NAMING_REVISION_OFFSET), never the normal path's. They
+    replace "changes" whole: the rehearsal compares with them alone."""
     path = os.path.join(folder, model + ".delta.json")
     if not os.path.isfile(path):
         return {}
@@ -1527,7 +1570,45 @@ def loadDeltas(folder, model):
             raise ValueError(f"{path}: no {key!r}")
     if data["label"] not in ("compat-change", "compat-neutral"):
         raise ValueError(f"{path}: label {data['label']!r}")
+    if forced and FORCED in data:
+        for key in ("why", "changes"):
+            if key not in data[FORCED]:
+                raise ValueError(f"{path}: {FORCED} has no {key!r}")
+        return data[FORCED]["changes"]
     return data["changes"]
+
+
+# FreeCAD-CH (ops#1374): a delta file's section for the forced naming migration's results
+FORCED = "forcedMigration"
+def forcedCounts(folder, model):
+    """{document: (moved, broken)}: the counts of the forced naming migration's console line
+    (ElementSolverBatch) that the delta file's forcedMigration section pins, {} without one. The
+    rehearsal requires them exactly (gate rule (a), c909 on ops#1374; the skeptic's fix: a
+    reference's record holds no element name, so a move to another name at the same place shows
+    only in the count, and an allowance above it would let such a move through)."""
+    if not hasForced(folder, model):
+        return {}
+    path = os.path.join(folder, model + ".delta.json")
+    with open(path, encoding="utf-8") as fh:
+        counts = json.load(fh)[FORCED].get("counts")
+    if not isinstance(counts, dict) or not counts:
+        raise ValueError(f"{path}: {FORCED} pins no counts")
+    out = {}
+    for doc, c in counts.items():
+        if not (isinstance(c, dict) and set(c) == {"moved", "broken"}
+                and all(type(c[k]) is int and c[k] >= 0 for k in c)):
+            raise ValueError(f"{path}: {FORCED} counts of {doc!r}: {c!r}")
+        out[doc] = (c["moved"], c["broken"])
+    return out
+
+
+def hasForced(folder, model):
+    """Whether `<folder>/<model>.delta.json` has a forcedMigration section."""
+    path = os.path.join(folder, model + ".delta.json")
+    if not os.path.isfile(path):
+        return False
+    with open(path, encoding="utf-8") as fh:
+        return FORCED in json.load(fh)
 
 
 # FreeCAD-CH (ops#1223 E2): a delta key "<where> @<pass>" is an entry for `where` in that one pass.

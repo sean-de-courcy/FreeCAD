@@ -130,7 +130,8 @@ HALVES = {"": "win32", "-macos": "darwin"}
 # tolerance; the open pass, the platform's own half, and gen1 to gen4 (whose other halves never
 # drifted past 3.6e-12) keep CompatRecord.TOLERANCE, except the open of a platform-local model's
 # other half (models.PLATFORM_LOCAL, ops#1367: macOS reads gen8's Windows FilletLoftRing with a
-# box 3.1e-11 off), which compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
+# box 3.1e-11 off) or of an open-only marked model (models.OPEN_CROSS_TOLERANCE, ops#1374), which
+# compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
 # (ops#883, coordinator c813, D2): a varying-angle chamfer's approximated surfaces leave a centre
 # residue near 0 that differs by platform (gen6 ChamferVaryingAngle: 1.3e-6 mm on a 40 mm body),
 # which no relative bound can pass; 1e-5 mm is far below any modelling meaning.
@@ -201,7 +202,8 @@ def buildNamingRevision(folder):
 class _Step:
     """One model opened one way: its documents in a fresh copy, opened, recomputed, saved."""
 
-    def __init__(self, label, genFolder, model, stems, order, work, report, older=False):
+    def __init__(self, label, genFolder, model, stems, order, work, report, older=False,
+                 forced=False):
         self.label = label
         self.older = older
         saved = manifest(genFolder).get("platform", sys.platform)
@@ -219,7 +221,8 @@ class _Step:
         # as saved (a recompute must give it) and as the saving build reopened it (an open must)
         self.saved = oracle["records"]
         # the generation's intended changes (a compat-change or compat-neutral PR's delta file)
-        self.intended = CompatRecord.loadDeltas(genFolder, model)
+        # (the rehearsal's forced migration: its own section, ops#1374)
+        self.intended = CompatRecord.loadDeltas(genFolder, model, forced=forced)
         deltas = oracle.get("openedDelta", {})
         self.opened = {
             stem: CompatRecord.applyDelta(record, deltas.get(stem))
@@ -245,6 +248,18 @@ class _Step:
         )
         if self.platformLocal:
             self.result["platformLocal"] = self.platformLocal
+        # an open-only mark (notes/compat-platform-local.md, "Open-only mark", ops#1374): the
+        # other-platform half's open and pass 5's record as read compare at the cross-platform
+        # tolerance; every other pass is unchanged
+        self.openCross = (
+            models.OPEN_CROSS_TOLERANCE.get(model) if self.crossPlatform is not None else None
+        )
+        if self.openCross:
+            self.result["openCrossTolerance"] = self.openCross
+        # the tolerance of the open and of pass 5's record as read (None: the tight open one)
+        self.openTolerance = (
+            self.crossPlatform if self.platformLocal or self.openCross else None
+        )
 
     def open(self):
         """Opens the documents in order; {stem: document} of the ones opened by name."""
@@ -279,10 +294,9 @@ class _Step:
                 compared[0],
                 compared[1],
                 stage,
-                # a platform-local half's open too: its BRep reads 3.1e-11 apart (ops#1367)
-                tolerance=(
-                    self.crossPlatform if passName != "open" or self.platformLocal else None
-                ),
+                # a platform-local or open-only marked half's open too: its BRep reads 3.1e-11
+                # apart (ops#1367), or 6e-11 (ops#1374)
+                tolerance=self.crossPlatform if passName != "open" else self.openTolerance,
                 names=names and not local,
                 touched=touched,
                 deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName, rehearsal),
@@ -376,7 +390,7 @@ class _Step:
                 opened,
                 before,
                 "open",
-                tolerance=self.crossPlatform if self.platformLocal else None,
+                tolerance=self.openTolerance,
                 names=False,
                 touched=False,
                 deltas=CompatRecord.deltasFor(self.intended.get(stem), "open"),
@@ -568,9 +582,9 @@ def expectedCheckObjects(deltas):
     rel, floor = CompatRecord.CROSS_PLATFORM_TOLERANCE
     found = set()
     for where in set(openDeltas) | set(recomputeDeltas):
-        if where.endswith(".names"):
-            # FreeCAD-CH (ops#1377): the check compares no names (CompatCheck._reduced drops them),
-            # so a names entry alone doesn't make it find an object
+        if where.endswith(".names") or CompatRecord.GUESSES_KEY.fullmatch(where):
+            # FreeCAD-CH (ops#1377, ops#1374): the check compares no names or guess records
+            # (CompatCheck._reduced drops them), so such an entry alone doesn't make it find an object
             continue
         o, r = openDeltas.get(where), recomputeDeltas.get(where)
         if "built" in (r or {}):
@@ -633,6 +647,8 @@ def olderForm(expected, actual, atOpen=False):
                 entry["guesses"] = [list(k) for k in keys]
             else:
                 entry.pop("guesses", None)
+        # FreeCAD-CH (ops#1374): a guesses entry checks nothing on this reduced form
+        e2[CompatRecord.OLDER_GUESSES] = True
         exp["objects"][name], act["objects"][name] = e2, a2
     return exp, act
 
@@ -700,7 +716,8 @@ def childMain(outPath):
                 label = f"{gen}/{model}/{order}"
                 step = None
                 try:
-                    step = _Step(label, genFolder, model, stems, order, work, report, older)
+                    step = _Step(label, genFolder, model, stems, order, work, report, older,
+                                 forced=kind == "rehearsal")
                     step.run(stage, names, roundTrip=kind == "gate")
                     step.result["names"] = names
                     result["steps"][label] = step.result
@@ -1022,28 +1039,86 @@ def rehearsalEntryProblems(entries):
     return problems
 
 
+# a rehearsal entry's key, "<where> @rehearsal-<pass>" (ops#1216; CompatRecord.PASS_KEY's rehearsal form)
+REHEARSAL_KEY = re.compile(r"^(?P<where>.+) @rehearsal-(?P<pass>open|recompute|roundtrip)$", re.S)
+
+
+def rehearsalRecorded(label):
+    """FreeCAD-CH (ops#1374 gate rule (a) with ops#1216's rehearsal entries; c909's ruling (x),
+    ops#673 7502122220; notes/compat-rehearsal-counts.md): ({document: (moved, broken)}, clashes)
+    for the rehearsal's segment `label` ("gen7/Model/ordered/recompute"). Per document (a delta
+    stem): the counts the model's forcedMigration section pins (`CompatRecord.forcedCounts`), plus,
+    to broken, the references its rehearsal entries record as broken in the segment's pass (exact
+    `<ref>.broken @rehearsal-<pass>`, new true). The rehearsal's forced migration must give exactly
+    that. `clashes` are lines for a reference recorded in both forms (a forcedMigration entry on it
+    and a rehearsal `.broken` entry): it would count twice, so the gate fails on it."""
+    parts = label.split("/")
+    folder = generations().get(parts[0]) if len(parts) > 3 else None
+    if not folder:
+        return {}, []
+    model, passName = parts[1], parts[3]
+    counts = dict(CompatRecord.forcedCounts(folder, model))
+    forced = (
+        CompatRecord.loadDeltas(folder, model, forced=True)
+        if CompatRecord.hasForced(folder, model)
+        else {}
+    )
+    clashes = []
+    for stem, entries in CompatRecord.loadDeltas(folder, model).items():
+        refs = []
+        for key, entry in entries.items():
+            found = REHEARSAL_KEY.fullmatch(key)
+            if not (found and found["pass"] == passName):
+                continue
+            where = found["where"]
+            if where.endswith(").broken") and entry.get("exact") is True and entry.get("new") is True:
+                refs.append(where[: -len("broken")])
+        if not refs:
+            continue
+        moved, broken = counts.get(stem, (0, 0))
+        counts[stem] = (moved, broken + len(refs))
+        forcedKeys = [
+            (CompatRecord.PASS_KEY.fullmatch(k) or {"where": k})["where"] for k in forced.get(stem, {})
+        ]
+        for ref in refs:
+            if any(k.startswith(ref) for k in forcedKeys):
+                clashes.append(
+                    f"{label}: {stem}: {ref}broken is recorded both in the forcedMigration section "
+                    f"and as a rehearsal entry: it would count twice"
+                )
+    return counts, clashes
+
+
 def rehearsalProblems(console, recorded=None):
-    """(problems, migrated) of the rehearsal's migration lines: a reference moved back to its
-    element is a problem, and so is a broken one, unless the segment's broken references are
-    exactly as many as `recorded(label)` says its rehearsal delta entries record (ops#1216, c909:
-    a result change that moves a referenced element breaks the reference under a forced
-    migration; the gate's pass, which keeps it by name, still allows none)."""
+    """(problems, migrated) of the rehearsal's migration lines. Without `recorded`, a reference
+    moved back to its element is a problem, and so is a broken one. With it, `recorded(label)` is
+    `rehearsalRecorded`'s ({document: (moved, broken)}, clashes): each document's line must give
+    exactly its recorded counts ((0, 0) for one not recorded), and each clash is a problem
+    (ops#1374 rule (a) with ops#1216's rehearsal entries, c909 (x): a result change that moves a
+    referenced element breaks the reference under a forced migration; the gate's pass, which keeps
+    it by name, still allows none)."""
     problems, migrated = [], 0
     for label, lines in sorted(console.items()):
-        brokenLines, brokenInSegment = [], 0
+        counts, clashes = recorded(label) if recorded else ({}, [])
+        problems += clashes
         for line in lines:
             found = MIGRATION.search(line)
             if not found:
                 continue
             total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
             migrated += total
-            if moved:
-                problems.append(f"{label}: {moved} of {total} references moved back: {line}")
-            if broken:
-                brokenLines.append(f"{label}: {broken} of {total} references broken: {line}")
-                brokenInSegment += broken
-        if brokenLines and not (recorded and brokenInSegment == recorded(label)):
-            problems += brokenLines
+            if recorded is None:
+                if moved:
+                    problems.append(f"{label}: {moved} of {total} references moved back: {line}")
+                if broken:
+                    problems.append(f"{label}: {broken} of {total} references broken: {line}")
+                continue
+            pinned = counts.get(found.group(1), (0, 0))
+            if (moved, broken) != pinned:
+                problems.append(
+                    f"{label}: {moved} moved back and {broken} broken of {total} references, but "
+                    f"the delta records {pinned} (forcedMigration counts plus rehearsal entries): {line}"
+                )
     return problems, migrated
 
 
@@ -1165,6 +1240,8 @@ class TestCompatCorpus(unittest.TestCase):
             ran += 1
             if step.get("platformLocal") and passName != "open":
                 print(f"COMPAT-PLATFORM-LOCAL {label} {passName}: {step['platformLocal']}")
+            if step.get("openCrossTolerance") and passName in ("open", "check"):
+                print(f"COMPAT-OPEN-CROSS {label} {passName}: {step['openCrossTolerance']}")
             with self.subTest(model=label, passName=passName):
                 self.assertNotIn("error", step, f"{label}: {step.get('error')}")
                 found = step.get(passName)
@@ -1307,6 +1384,12 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
             self.assertIn(name, held, f"{name}: in no generation")
             self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
+        for name, reason in models.OPEN_CROSS_TOLERANCE.items():
+            self.assertIn(name, models.MODELS, f"{name}: no such model")
+            self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
+            self.assertIn(name, held, f"{name}: in no generation")
+            self.assertRegex(reason, r"ops#\d+", f"{name}: the open-only mark cites no issue")
+            self.assertNotIn(name, models.PLATFORM_LOCAL, f"{name}: marked both ways")
 
     def testRefusalsAreRecorded(self):
         """Every object a generation saved Invalid is a recorded refusal
@@ -1368,21 +1451,7 @@ class TestCompatCorpus(unittest.TestCase):
             shutil.rmtree(work, ignore_errors=True)
 
     def checkLocalOpen(self, models, work, other):
-        genFolder = os.path.join(work, "gen9")
-        os.makedirs(genFolder)
-        os.makedirs(os.path.join(work, "report"))
-        doc = App.newDocument("CompatLocalOpen")
-        try:
-            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
-            doc.recompute()
-            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
-            record = CompatRecord.record(doc, names=True)
-        finally:
-            App.closeDocument(doc.Name)
-        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
-            json.dump({"records": {"LocalOpenBox": record}}, fh)
-        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
-            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+        genFolder = self.localOpenGeneration(work, other)
 
         def differences(marked, moved):
             """The open's and pass 5's "as read" difference lines with x max moved by `moved`."""
@@ -1423,6 +1492,126 @@ class TestCompatCorpus(unittest.TestCase):
         atOpen, asRead = differences(marked=True, moved=1.5e-5)
         self.assertTrue(atOpen and asRead, "a marked half's open passes beyond the tolerance")
         self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
+
+    def localOpenGeneration(self, work, other):
+        """A generation folder `gen9` saved on `other` (so its half is the other platform's)
+        holding one model, LocalOpenBox: a Part Box 10 x 10 x 10."""
+        genFolder = os.path.join(work, "gen9")
+        os.makedirs(genFolder)
+        os.makedirs(os.path.join(work, "report"))
+        doc = App.newDocument("CompatLocalOpen")
+        try:
+            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
+            doc.recompute()
+            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
+            record = CompatRecord.record(doc, names=True)
+        finally:
+            App.closeDocument(doc.Name)
+        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
+            json.dump({"records": {"LocalOpenBox": record}}, fh)
+        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
+            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+        return genFolder
+
+    def testOpenCrossToleranceIsOpenOnly(self):
+        """An open-only mark (models.OPEN_CROSS_TOLERANCE, notes/compat-platform-local.md,
+        ops#1374) loosens the other-platform half's open and pass 5's record as read to the
+        cross-platform tolerance, and nothing else. With the designed box of
+        testPlatformLocalOpenAtCrossPlatformTolerance: x max moved by 6e-11 at the open differs
+        unmarked and passes marked, and 1.5e-5 differs marked; at the recompute, a marked half
+        still fails on a changed name and on a shape number moved 1.5e-5, which a platform-local
+        mark lets through (the contrast shows the recompute compares names and numbers)."""
+        import Part  # noqa: F401  (Part::Box)
+        from PartDesignTests.Compat import models
+
+        other = "win32" if sys.platform != "win32" else "darwin"
+        work = os.path.realpath(tempfile.mkdtemp(prefix="compat-open-cross-"))
+        try:
+            self.checkOpenOnly(models, work, other)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def checkOpenOnly(self, models, work, other):
+        genFolder = self.localOpenGeneration(work, other)
+        count = [0]
+
+        def run(mark, atOpen=0.0, rename=False, atRecompute=0.0):
+            """{pass: difference lines} of the open, pass 5 "as read" and the recompute, with
+            `mark` one of None, "open" (OPEN_CROSS_TOLERANCE) or "local" (PLATFORM_LOCAL)."""
+            saved = models.OPEN_CROSS_TOLERANCE.copy(), models.PLATFORM_LOCAL.copy()
+            if mark == "open":
+                models.OPEN_CROSS_TOLERANCE["LocalOpenBox"] = "designed test (ops#1374)"
+            elif mark == "local":
+                models.PLATFORM_LOCAL["LocalOpenBox"] = "designed test (ops#1367)"
+            count[0] += 1
+            docs = {}
+            try:
+                step = _Step(
+                    f"gen9/LocalOpenBox-only-{count[0]}",
+                    genFolder,
+                    "LocalOpenBox",
+                    ["LocalOpenBox"],
+                    "ordered",
+                    work,
+                    os.path.join(work, "report"),
+                )
+                self.assertIsNotNone(step.crossPlatform, "the half is not the other platform's")
+                self.assertEqual(bool(step.openCross), mark == "open")
+                self.assertEqual(bool(step.platformLocal), mark == "local")
+                step.opened["LocalOpenBox"]["objects"]["Box"]["shape"]["box"][3] += atOpen
+                box = step.recomputed["LocalOpenBox"]["objects"]["Box"]
+                box["shape"]["box"][3] += atRecompute
+                if rename:
+                    names = box["names"]
+                    self.assertTrue(names, "the box's record has no names")
+                    names[0] += ";:H7"
+                    self.assertNotIn(names[0], step.saved["LocalOpenBox"]["objects"]["Box"]["names"])
+                docs = step.open()
+                checkBefore = {s: CompatCheck._record(d) for s, d in docs.items()}
+                step.compare("open", docs, step.opened, "open", True)
+                step.checkPass5(docs, checkBefore)
+                for doc in docs.values():
+                    for obj in doc.Objects:
+                        obj.touch()
+                    doc.recompute()
+                step.compare("recompute", docs, step.recomputed, "recompute", True)
+                return {
+                    "open": step.result["open"]["differences"],
+                    "asRead": [l for l in step.result["check"]["differences"] if " as read: " in l],
+                    "recompute": step.result["recompute"]["differences"],
+                }
+            finally:
+                models.OPEN_CROSS_TOLERANCE.clear()
+                models.OPEN_CROSS_TOLERANCE.update(saved[0])
+                models.PLATFORM_LOCAL.clear()
+                models.PLATFORM_LOCAL.update(saved[1])
+                for d in docs.values():
+                    App.closeDocument(d.Name)
+
+        clean = {"open": [], "asRead": [], "recompute": []}
+        self.assertEqual(run(None), clean)
+        self.assertEqual(run("open"), clean)
+        # the open: tight unmarked, cross-platform marked
+        found = run(None, atOpen=6e-11)
+        self.assertTrue(found["open"] and found["asRead"], f"unmarked open no longer tight: {found}")
+        self.assertEqual(run("open", atOpen=6e-11), clean)
+        found = run("open", atOpen=1.5e-5)
+        self.assertTrue(found["open"] and found["asRead"], f"marked open past the tolerance: {found}")
+        self.assertFalse(found["recompute"], found)
+        # the recompute: names and numbers still compared when marked open-only
+        found = run("open", rename=True)
+        self.assertEqual(found["open"], [], found)
+        self.assertTrue(
+            any("Box.names" in line for line in found["recompute"]),
+            f"a marked half passed a changed name: {found}",
+        )
+        self.assertEqual(run("local", rename=True)["recompute"], [])
+        found = run("open", atRecompute=1.5e-5)
+        self.assertTrue(
+            any("box[3]" in line for line in found["recompute"]),
+            f"a marked half passed a moved number at the recompute: {found}",
+        )
+        self.assertEqual(run("local", atRecompute=1.5e-5)["recompute"], [])
 
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""
@@ -1502,9 +1691,10 @@ class TestCompatCorpus(unittest.TestCase):
         self.saySkipped(self.child("rehearsal"))
 
     def testRehearsalRecompute(self):
-        """Rehearsal, pass 2: the forced naming migration moves nothing back and breaks nothing
-        beyond the references its delta entries record as broken (`rehearsalProblems`), and every
-        reference and shape stays the same. Older generations are not rehearsed (the
+        """Rehearsal, pass 2: the forced naming migration moves back and breaks exactly what the
+        model's delta records (`rehearsalRecorded`: its forcedMigration section's counts plus its
+        rehearsal entries' broken references; `rehearsalProblems`), and every reference and shape
+        stays the same. Older generations are not rehearsed (the
         gate pass migrates them for real), so a corpus of only those migrates nothing here."""
         self.checkPass("rehearsal", "recompute")
         result = self.child("rehearsal")
@@ -1512,9 +1702,7 @@ class TestCompatCorpus(unittest.TestCase):
         self.assertIn(
             "FREECAD_TEST_NAMING_REVISION_OFFSET=1", result["fullLog"], "the test aid wasn't on"
         )
-        problems, migrated = rehearsalProblems(
-            result["console"], lambda label: recordedBroken(label, rehearsal=True)
-        )
+        problems, migrated = rehearsalProblems(result["console"], rehearsalRecorded)
         self.assertEqual(problems, [], "\n".join(problems))
         # a generation the rehearsal skips holds no rehearsal entry: none would be compared (after
         # a naming revision bump its breaks are the gate's, `recordedBroken`; the skeptic's F4)
@@ -1584,10 +1772,96 @@ class TestCompatCorpus(unittest.TestCase):
             "gen7/B/ordered/recompute": [line.format(total=4, moved=0, broken=0)],
         }
         self.assertEqual(len(rehearsalProblems(console)[0]), 1)
-        self.assertEqual(rehearsalProblems(console, lambda label: 3), ([], 15))
-        self.assertEqual(len(rehearsalProblems(console, lambda label: 2)[0]), 1)
+
+        def recorded(counts, clashes=()):
+            return lambda label: (counts if "/A/" in label else {}, list(clashes) if "/A/" in label else [])
+
+        self.assertEqual(rehearsalProblems(console, recorded({"A": (0, 3)})), ([], 15))
+        self.assertEqual(len(rehearsalProblems(console, recorded({"A": (0, 2)}))[0]), 1)
         moved = {"gen7/A/ordered/recompute": [line.format(total=11, moved=1, broken=3)]}
-        self.assertEqual(len(rehearsalProblems(moved, lambda label: 3)[0]), 1)
+        self.assertEqual(len(rehearsalProblems(moved, recorded({"A": (0, 3)}))[0]), 1)
+        self.assertEqual(rehearsalProblems(moved, recorded({"A": (1, 3)})), ([], 11))
+        self.assertEqual(rehearsalProblems(console, recorded({"A": (0, 3)}, ["clash"]))[0], ["clash"])
+
+    def testRehearsalRecordedCombinesBothForms(self):
+        """Gate rule (a) with rehearsal entries (ops#1374, ops#1216; c909's ruling (x), ops#673
+        7502122220; notes/compat-rehearsal-counts.md): a document's forced migration must give
+        exactly its forcedMigration counts plus its rehearsal entries' broken references; a
+        reference recorded in both forms fails. Designed delta files in a corpus of their own."""
+        line = (
+            "Document '{doc}': {total} element references re-derived from their geometry after a "
+            "naming change: {moved} moved back to their element, {broken} broken (their "
+            "features name them)"
+        )
+        ref = "P{i}.AttachmentSupport[0] (Face{i} -> ?Face{i})"
+        broken = {"exact": True, "old": None, "new": True}
+
+        def rehearsalOnly(n, start=0):
+            return {ref.format(i=i) + ".broken @rehearsal-recompute": broken for i in range(start, start + n)}
+
+        def forcedSection(moved, brokenCount, changes):
+            return {"why": "w", "counts": {"M": {"moved": moved, "broken": brokenCount}}, "changes": {"M": changes}}
+
+        files = {
+            "Rehearsal": {"M": rehearsalOnly(3)},  # @rehearsal- entries only
+            "Forced": ({}, forcedSection(1, 2, {ref.format(i=7) + ".broken": broken})),  # section only
+            "Both": ({"M": rehearsalOnly(2)}, forcedSection(1, 4, {ref.format(i=7) + ".broken": broken})),
+            "Same": ({"M": rehearsalOnly(1)}, forcedSection(0, 1, {ref.format(i=0) + ".broken": broken})),
+            # the section's key with a pass suffix is the same reference (the skeptic's point 3)
+            "SamePass": ({"M": rehearsalOnly(1)},
+                         forcedSection(0, 1, {ref.format(i=0) + ".broken @recompute": broken})),
+        }
+        corpus = os.path.realpath(tempfile.mkdtemp(prefix="compat-rehearsal-counts-"))
+        saved = os.environ.get("FREECAD_COMPAT_CORPUS")
+        try:
+            os.makedirs(os.path.join(corpus, "gen7"))
+            for model, spec in files.items():
+                changes, forced = spec if isinstance(spec, tuple) else (spec, None)
+                body = {"format": 1, "issue": "ops#1374", "label": "compat-change", "approved": "a",
+                        "why": "w", "changes": changes}
+                if forced:
+                    body["forcedMigration"] = forced
+                with open(os.path.join(corpus, "gen7", model + ".delta.json"), "w", encoding="utf-8") as fh:
+                    json.dump(body, fh)
+            os.environ["FREECAD_COMPAT_CORPUS"] = corpus
+
+            def problems(model, moved, brokenCount, doc="M"):
+                label = f"gen7/{model}/ordered/recompute"
+                console = {label: [line.format(doc=doc, total=11, moved=moved, broken=brokenCount)]}
+                return rehearsalProblems(console, rehearsalRecorded)[0]
+
+            self.assertEqual(rehearsalRecorded("gen7/Rehearsal/ordered/recompute"), ({"M": (0, 3)}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Rehearsal/ordered/open"), ({}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Forced/ordered/recompute"), ({"M": (1, 2)}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Both/ordered/recompute"), ({"M": (1, 6)}, []))
+            # @rehearsal- entries only, and a forcedMigration section only, pass
+            self.assertEqual(problems("Rehearsal", 0, 3), [])
+            self.assertEqual(problems("Forced", 1, 2), [])
+            # "Both" passes the count only: a real rehearsal compares the records with the section
+            # alone (loadDeltas(forced=True)), so a break recorded only as a rehearsal entry beside a
+            # section shows there as a difference (notes/compat-rehearsal-counts.md)
+            self.assertEqual(problems("Both", 1, 6), [])
+            # an unrecorded break fails: a model with no delta, another document of a recorded one
+            self.assertEqual(len(problems("Unrecorded", 0, 1)), 1)
+            self.assertEqual(len(problems("Rehearsal", 0, 3, doc="Other")), 1)
+            # a count off by one fails, either way and on either form
+            for model, moved, brokenCount in (("Rehearsal", 0, 2), ("Rehearsal", 0, 4), ("Rehearsal", 1, 3),
+                                              ("Forced", 1, 3), ("Forced", 0, 2), ("Both", 1, 5)):
+                self.assertEqual(len(problems(model, moved, brokenCount)), 1, (model, moved, brokenCount))
+            # the same reference in both forms fails, whatever the line says
+            counts, clashes = rehearsalRecorded("gen7/Same/ordered/recompute")
+            self.assertEqual(len(clashes), 1, clashes)
+            self.assertIn("P0.AttachmentSupport[0] (Face0 -> ?Face0).broken", clashes[0])
+            self.assertEqual(problems("Same", *counts["M"]), clashes)
+            counts, clashes = rehearsalRecorded("gen7/SamePass/ordered/recompute")
+            self.assertEqual(len(clashes), 1, clashes)
+            self.assertEqual(problems("SamePass", *counts["M"]), clashes)
+        finally:
+            if saved is None:
+                os.environ.pop("FREECAD_COMPAT_CORPUS", None)
+            else:
+                os.environ["FREECAD_COMPAT_CORPUS"] = saved
+            shutil.rmtree(corpus, ignore_errors=True)
 
     def testRehearsalEntryProblems(self):
         """A stem's rehearsal entries are its gate entries plus the references the rehearsal

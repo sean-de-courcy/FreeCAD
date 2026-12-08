@@ -247,6 +247,71 @@ def FilletNotchCrease(make):
     return {"volumes": {"Notch": 220033.0 + 1.0 / 3.0}}
 
 
+RIDGE_CORNERS = (V(10, 0, 2.5), V(-10, 0, 2.5))
+
+
+def FilletNotchCreaseRefs(make):
+    """A Body on FilletNotchCrease's notch (see there): a PartDesign Fillet, radius 5, of the 4
+    peg|roof edges, with a datum point on each of the fillet's vertices within 8 of a ridge corner
+    and a TangentPlane on each such vertex and each curved face through it (fork PR 698, ops#1374:
+    the migration of 2.0.0's vertex references on a corner that fork PR 646 mitres).
+
+    Before (fork-2.0.0): OCCT's corner blends; the datums sit on the blends' vertices, some named
+    by a corner blend face. After 646 alone, such a vertex reference breaks (its blend is gone);
+    after 698 it binds again to the crease's vertex at the saved point, with a Warning. A vertex
+    datum's placement is unchanged; a TangentPlane keeps its origin and normal, and its x axis
+    may be reversed (the 646 round's parametrization)."""
+    doc = make("FilletNotchCreaseRefs")
+
+    def profile(x):
+        return [V(x, -50, -20), V(x, 50, -20), V(x, 50, 0), V(x, 0, 2.5), V(x, -50, 0)]
+
+    a, b = profile(-50.0), profile(50.0)
+    slab = convexSolid([a, b] + [[a[k], a[(k + 1) % 5], b[(k + 1) % 5], b[k]] for k in range(5)])
+    peg = prism([V(10, 0, -5), V(0, 10, -5), V(-10, 0, -5), V(0, -10, -5)], 45.0)
+    notch = stored(doc, "Notch", slab.fuse(peg).removeSplitter())
+    body = newBody(doc, "Body")
+    body.BaseFeature = notch
+    doc.recompute()
+    bases = [o for o in body.Group if o.isDerivedFrom("PartDesign::FeatureBase")]
+    tip = bases[0] if bases else notch
+    edges = [
+        "Edge%d" % (i + 1)
+        for i, edge in enumerate(tip.Shape.Edges)
+        if all(
+            abs(v.Point.x) + abs(v.Point.y) <= 10 + 1e-6 and -1e-6 <= v.Point.z < 39
+            for v in edge.Vertexes
+        )
+    ]
+    if len(edges) != 4:
+        raise AssertionError(f"Notch: {len(edges)} picks")
+    fillet = body.newObject("PartDesign::Fillet", "Fillet")
+    fillet.Base = (tip, edges)
+    fillet.Radius = 5.0
+    doc.recompute()
+    shape = fillet.Shape
+    count = 0
+    for k, vertex in enumerate(shape.Vertexes):
+        if min((vertex.Point - c).Length for c in RIDGE_CORNERS) > 8.0:
+            continue
+        point = body.newObject("PartDesign::Point", "Point%d" % (k + 1))
+        point.AttachmentSupport = [(fillet, "Vertex%d" % (k + 1))]
+        point.MapMode = "Vertex"
+        count += 1
+        for j, face in enumerate(shape.Faces):
+            if isinstance(face.Surface, Part.Plane):
+                continue
+            if face.distToShape(vertex)[0] > 1e-7:
+                continue
+            tangent = body.newObject("PartDesign::Plane", "PlT%d_%d" % (k + 1, j + 1))
+            tangent.AttachmentSupport = [(fillet, "Face%d" % (j + 1)), (fillet, "Vertex%d" % (k + 1))]
+            tangent.MapMode = "TangentPlane"
+    doc.recompute()
+    if not count or not fillet.isValid():
+        raise AssertionError(f"FilletNotchCreaseRefs: {count} vertices, {fillet.getStatusString()}")
+    return {"volumes": {"Notch": 220033.0 + 1.0 / 3.0}}
+
+
 H6B_RAISED = (2, 5, 8, 11)
 H6B_LOFTS = (1, 2, 4, 5, 7, 8, 10, 11)
 
@@ -542,12 +607,22 @@ PLATFORM_LOCAL = {
     "BodyRetry with 8 faces on macOS and 7 on Windows (round-off; c909 12-07, ops#1217)",
 }
 
+# fork-2.0.0's file of these reads a little differently on the other platform, while its recompute
+# and round trip pass there at the cross-platform tolerance, names included: only the open of the
+# other half compares at that tolerance (notes/compat-platform-local.md, "Open-only mark").
+OPEN_CROSS_TOLERANCE = {
+    FilletNotchCreaseRefs.__name__: "ops#1370, ops#1374: macOS reads gen10's Windows file with "
+    "TangentPlane offsets PlT12/PlT8 6e-11 off (rel 2.5e-11); its recompute and round trip pass "
+    "in full",
+}
+
 MODELS = [
     RefineStraightSplineWall,
     RefineEllipticWall,
     SliverCrossingCap,
     HelixOnTubeWall,
     FilletNotchCrease,
+    FilletNotchCreaseRefs,
     FilletLoftRing,
     PipeKinkCorner,
     PocketRefinedTee,

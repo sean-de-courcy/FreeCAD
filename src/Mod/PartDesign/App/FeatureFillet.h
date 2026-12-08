@@ -27,12 +27,13 @@
 
 #include <App/PropertyStandard.h>
 #include <App/PropertyUnits.h>
+#include <Mod/Part/App/FilletFallback.h>
 #include "FeatureDressUp.h"
 
 namespace PartDesign
 {
 
-class PartDesignExport Fillet: public DressUp
+class PartDesignExport Fillet: public DressUp, public Part::FilletFallback::MitreMapOwner
 {
     PROPERTY_HEADER_WITH_OVERRIDE(PartDesign::Fillet);
 
