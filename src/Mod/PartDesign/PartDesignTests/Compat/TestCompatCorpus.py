@@ -926,6 +926,89 @@ def migrationProblems(console, gens, recorded=None):
     return problems, (migrated, moved)
 
 
+# a rehearsal entry's key, "<where> @rehearsal-<pass>" (ops#1216; CompatRecord.PASS_KEY's rehearsal form)
+REHEARSAL_KEY = re.compile(r"^(?P<where>.+) @rehearsal-(?P<pass>open|recompute|roundtrip)$", re.S)
+
+
+def rehearsalRecorded(label):
+    """FreeCAD-CH (ops#1374 gate rule (a) with ops#1216's rehearsal entries; c909's ruling (x),
+    ops#673 7502122220; notes/compat-rehearsal-counts.md): ({document: (moved, broken)}, clashes)
+    for the rehearsal's segment `label` ("gen7/Model/ordered/recompute"). Per document (a delta
+    stem): the counts the model's forcedMigration section pins (`CompatRecord.forcedCounts`), plus,
+    to broken, the references its rehearsal entries record as broken in the segment's pass (exact
+    `<ref>.broken @rehearsal-<pass>`, new true). The rehearsal's forced migration must give exactly
+    that. `clashes` are lines for a reference recorded in both forms (a forcedMigration entry on it
+    and a rehearsal `.broken` entry): it would count twice, so the gate fails on it."""
+    parts = label.split("/")
+    folder = generations().get(parts[0]) if len(parts) > 3 else None
+    if not folder:
+        return {}, []
+    model, passName = parts[1], parts[3]
+    counts = dict(CompatRecord.forcedCounts(folder, model))
+    forced = (
+        CompatRecord.loadDeltas(folder, model, forced=True)
+        if CompatRecord.hasForced(folder, model)
+        else {}
+    )
+    clashes = []
+    for stem, entries in CompatRecord.loadDeltas(folder, model).items():
+        refs = []
+        for key, entry in entries.items():
+            found = REHEARSAL_KEY.fullmatch(key)
+            if not (found and found["pass"] == passName):
+                continue
+            where = found["where"]
+            if where.endswith(").broken") and entry.get("exact") is True and entry.get("new") is True:
+                refs.append(where[: -len("broken")])
+        if not refs:
+            continue
+        moved, broken = counts.get(stem, (0, 0))
+        counts[stem] = (moved, broken + len(refs))
+        forcedKeys = [
+            (CompatRecord.PASS_KEY.fullmatch(k) or {"where": k})["where"] for k in forced.get(stem, {})
+        ]
+        for ref in refs:
+            if any(k.startswith(ref) for k in forcedKeys):
+                clashes.append(
+                    f"{label}: {stem}: {ref}broken is recorded both in the forcedMigration section "
+                    f"and as a rehearsal entry: it would count twice"
+                )
+    return counts, clashes
+
+
+def rehearsalProblems(console, recorded=None):
+    """(problems, migrated) of the rehearsal's migration lines. Without `recorded`, a reference
+    moved back to its element is a problem, and so is a broken one. With it, `recorded(label)` is
+    `rehearsalRecorded`'s ({document: (moved, broken)}, clashes): each document's line must give
+    exactly its recorded counts ((0, 0) for one not recorded), and each clash is a problem
+    (ops#1374 rule (a) with ops#1216's rehearsal entries, c909 (x): a result change that moves a
+    referenced element breaks the reference under a forced migration; the gate's pass, which keeps
+    it by name, still allows none)."""
+    problems, migrated = [], 0
+    for label, lines in sorted(console.items()):
+        counts, clashes = recorded(label) if recorded else ({}, [])
+        problems += clashes
+        for line in lines:
+            found = MIGRATION.search(line)
+            if not found:
+                continue
+            total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
+            migrated += total
+            if recorded is None:
+                if moved:
+                    problems.append(f"{label}: {moved} of {total} references moved back: {line}")
+                if broken:
+                    problems.append(f"{label}: {broken} of {total} references broken: {line}")
+                continue
+            pinned = counts.get(found.group(1), (0, 0))
+            if (moved, broken) != pinned:
+                problems.append(
+                    f"{label}: {moved} moved back and {broken} broken of {total} references, but "
+                    f"the delta records {pinned} (forcedMigration counts plus rehearsal entries): {line}"
+                )
+    return problems, migrated
+
+
 def rewriteDocument(path, edit):
     """Replaces the Document.xml of the FCStd `path` by edit(xml); the other members stay."""
     with zipfile.ZipFile(path) as z:
@@ -1452,8 +1535,10 @@ class TestCompatCorpus(unittest.TestCase):
         self.saySkipped(self.child("rehearsal"))
 
     def testRehearsalRecompute(self):
-        """Rehearsal, pass 2: the forced naming migration moves nothing back and breaks nothing,
-        and every reference and shape stays the same. Older generations are not rehearsed (the
+        """Rehearsal, pass 2: the forced naming migration moves back and breaks exactly what the
+        model's delta records (`rehearsalRecorded`: its forcedMigration section's counts plus its
+        rehearsal entries' broken references; `rehearsalProblems`), and every reference and shape
+        stays the same. Older generations are not rehearsed (the
         gate pass migrates them for real), so a corpus of only those migrates nothing here."""
         self.checkPass("rehearsal", "recompute")
         result = self.child("rehearsal")
@@ -1461,28 +1546,8 @@ class TestCompatCorpus(unittest.TestCase):
         self.assertIn(
             "FREECAD_TEST_NAMING_REVISION_OFFSET=1", result["fullLog"], "the test aid wasn't on"
         )
-        migrated = 0
-        for label, lines in result["console"].items():
-            for line in lines:
-                found = MIGRATION.search(line)
-                if not found:
-                    continue
-                total, moved, broken = (int(found.group(i)) for i in (2, 3, 4))
-                migrated += total
-                # Gate rule (a) (c909, ops#1374): a move or a break passes only when the model's
-                # delta records it in its forcedMigration section: each reference's record is
-                # compared with the section (checkPass), and its counts are pinned exactly
-                parts = label.split("/")
-                folder = generations().get(parts[0]) if len(parts) > 2 else None
-                pinned = (
-                    CompatRecord.forcedCounts(folder, parts[1]).get(found.group(1), (0, 0))
-                    if folder
-                    else (0, 0)
-                )
-                with self.subTest(step=label):
-                    self.assertEqual(
-                        (moved, broken), pinned, f"{label}: {line}; forcedMigration pins {pinned}"
-                    )
+        problems, migrated = rehearsalProblems(result["console"], rehearsalRecorded)
+        self.assertEqual(problems, [], "\n".join(problems))
         if set(result.get("skipped", {})) == set(generations()):
             print("COMPAT-REHEARSAL every generation is older than this build: nothing rehearsed")
         else:
@@ -1499,6 +1564,110 @@ class TestCompatCorpus(unittest.TestCase):
         problems, (migrated, moved) = migrationProblems(result["console"], older, recordedBroken)
         print(f"COMPAT-OLDER {older}: {migrated} references migrated, {moved} moved back")
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def testRehearsalProblems(self):
+        """The rehearsal's migration lines: a reference moved back is a problem; a broken one is,
+        unless the segment's rehearsal delta entries record exactly that many (ops#1216)."""
+        line = (
+            "Document 'A': {total} element references re-derived from their geometry after a "
+            "naming change: {moved} moved back to their element, {broken} broken (their "
+            "features name them)"
+        )
+        console = {
+            "gen7/A/ordered/recompute": [line.format(total=11, moved=0, broken=3)],
+            "gen7/B/ordered/recompute": [line.format(total=4, moved=0, broken=0)],
+        }
+        self.assertEqual(len(rehearsalProblems(console)[0]), 1)
+
+        def recorded(counts, clashes=()):
+            return lambda label: (counts if "/A/" in label else {}, list(clashes) if "/A/" in label else [])
+
+        self.assertEqual(rehearsalProblems(console, recorded({"A": (0, 3)})), ([], 15))
+        self.assertEqual(len(rehearsalProblems(console, recorded({"A": (0, 2)}))[0]), 1)
+        moved = {"gen7/A/ordered/recompute": [line.format(total=11, moved=1, broken=3)]}
+        self.assertEqual(len(rehearsalProblems(moved, recorded({"A": (0, 3)}))[0]), 1)
+        self.assertEqual(rehearsalProblems(moved, recorded({"A": (1, 3)})), ([], 11))
+        self.assertEqual(rehearsalProblems(console, recorded({"A": (0, 3)}, ["clash"]))[0], ["clash"])
+
+    def testRehearsalRecordedCombinesBothForms(self):
+        """Gate rule (a) with rehearsal entries (ops#1374, ops#1216; c909's ruling (x), ops#673
+        7502122220; notes/compat-rehearsal-counts.md): a document's forced migration must give
+        exactly its forcedMigration counts plus its rehearsal entries' broken references; a
+        reference recorded in both forms fails. Designed delta files in a corpus of their own."""
+        line = (
+            "Document '{doc}': {total} element references re-derived from their geometry after a "
+            "naming change: {moved} moved back to their element, {broken} broken (their "
+            "features name them)"
+        )
+        ref = "P{i}.AttachmentSupport[0] (Face{i} -> ?Face{i})"
+        broken = {"exact": True, "old": None, "new": True}
+
+        def rehearsalOnly(n, start=0):
+            return {ref.format(i=i) + ".broken @rehearsal-recompute": broken for i in range(start, start + n)}
+
+        def forcedSection(moved, brokenCount, changes):
+            return {"why": "w", "counts": {"M": {"moved": moved, "broken": brokenCount}}, "changes": {"M": changes}}
+
+        files = {
+            "Rehearsal": {"M": rehearsalOnly(3)},  # @rehearsal- entries only
+            "Forced": ({}, forcedSection(1, 2, {ref.format(i=7) + ".broken": broken})),  # section only
+            "Both": ({"M": rehearsalOnly(2)}, forcedSection(1, 4, {ref.format(i=7) + ".broken": broken})),
+            "Same": ({"M": rehearsalOnly(1)}, forcedSection(0, 1, {ref.format(i=0) + ".broken": broken})),
+            # the section's key with a pass suffix is the same reference (the skeptic's point 3)
+            "SamePass": ({"M": rehearsalOnly(1)},
+                         forcedSection(0, 1, {ref.format(i=0) + ".broken @recompute": broken})),
+        }
+        corpus = os.path.realpath(tempfile.mkdtemp(prefix="compat-rehearsal-counts-"))
+        saved = os.environ.get("FREECAD_COMPAT_CORPUS")
+        try:
+            os.makedirs(os.path.join(corpus, "gen7"))
+            for model, spec in files.items():
+                changes, forced = spec if isinstance(spec, tuple) else (spec, None)
+                body = {"format": 1, "issue": "ops#1374", "label": "compat-change", "approved": "a",
+                        "why": "w", "changes": changes}
+                if forced:
+                    body["forcedMigration"] = forced
+                with open(os.path.join(corpus, "gen7", model + ".delta.json"), "w", encoding="utf-8") as fh:
+                    json.dump(body, fh)
+            os.environ["FREECAD_COMPAT_CORPUS"] = corpus
+
+            def problems(model, moved, brokenCount, doc="M"):
+                label = f"gen7/{model}/ordered/recompute"
+                console = {label: [line.format(doc=doc, total=11, moved=moved, broken=brokenCount)]}
+                return rehearsalProblems(console, rehearsalRecorded)[0]
+
+            self.assertEqual(rehearsalRecorded("gen7/Rehearsal/ordered/recompute"), ({"M": (0, 3)}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Rehearsal/ordered/open"), ({}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Forced/ordered/recompute"), ({"M": (1, 2)}, []))
+            self.assertEqual(rehearsalRecorded("gen7/Both/ordered/recompute"), ({"M": (1, 6)}, []))
+            # @rehearsal- entries only, and a forcedMigration section only, pass
+            self.assertEqual(problems("Rehearsal", 0, 3), [])
+            self.assertEqual(problems("Forced", 1, 2), [])
+            # "Both" passes the count only: a real rehearsal compares the records with the section
+            # alone (loadDeltas(forced=True)), so a break recorded only as a rehearsal entry beside a
+            # section shows there as a difference (notes/compat-rehearsal-counts.md)
+            self.assertEqual(problems("Both", 1, 6), [])
+            # an unrecorded break fails: a model with no delta, another document of a recorded one
+            self.assertEqual(len(problems("Unrecorded", 0, 1)), 1)
+            self.assertEqual(len(problems("Rehearsal", 0, 3, doc="Other")), 1)
+            # a count off by one fails, either way and on either form
+            for model, moved, brokenCount in (("Rehearsal", 0, 2), ("Rehearsal", 0, 4), ("Rehearsal", 1, 3),
+                                              ("Forced", 1, 3), ("Forced", 0, 2), ("Both", 1, 5)):
+                self.assertEqual(len(problems(model, moved, brokenCount)), 1, (model, moved, brokenCount))
+            # the same reference in both forms fails, whatever the line says
+            counts, clashes = rehearsalRecorded("gen7/Same/ordered/recompute")
+            self.assertEqual(len(clashes), 1, clashes)
+            self.assertIn("P0.AttachmentSupport[0] (Face0 -> ?Face0).broken", clashes[0])
+            self.assertEqual(problems("Same", *counts["M"]), clashes)
+            counts, clashes = rehearsalRecorded("gen7/SamePass/ordered/recompute")
+            self.assertEqual(len(clashes), 1, clashes)
+            self.assertEqual(problems("SamePass", *counts["M"]), clashes)
+        finally:
+            if saved is None:
+                os.environ.pop("FREECAD_COMPAT_CORPUS", None)
+            else:
+                os.environ["FREECAD_COMPAT_CORPUS"] = saved
+            shutil.rmtree(corpus, ignore_errors=True)
 
     def testMigrationProblems(self):
         """The migration lines of the older generations' segments only: broken references and a
