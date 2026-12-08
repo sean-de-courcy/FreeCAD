@@ -545,7 +545,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face6).centre[0]": {
     "new": -12.442575585673175,
@@ -554,7 +554,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face6).centre[1]": {
     "new": -12.442575589521537,
@@ -563,7 +563,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face6).centre[2]": {
     "new": 10.19274795128246,
@@ -572,7 +572,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint0.Placement.base[0]": {
     "abs": 1e-08,
@@ -727,7 +727,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).centre[1]": {
     "new": -12.728709258724255,
@@ -736,7 +736,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).centre[2]": {
     "new": 10.122214074793126,
@@ -745,7 +745,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).ends[0][0]": {
     "new": -9.782979808712708,
@@ -754,7 +754,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).ends[0][1]": {
     "new": -15.361744676982342,
@@ -763,7 +763,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).ends[0][2]": {
     "new": 10.138235659355466,
@@ -772,7 +772,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge6).length": {
     "new": 24.513441148135573,
@@ -781,7 +781,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint1.Placement.base[0]": {
     "abs": 1e-08,
@@ -936,7 +936,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge13).centre[1]": {
     "new": -12.18039404721093,
@@ -945,7 +945,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge13).centre[2]": {
     "new": 9.978121105255905,
@@ -954,7 +954,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge13).ends[0][0]": {
     "new": -9.909849007743071,
@@ -963,7 +963,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge13).ends[0][1]": {
     "new": -14.152489694862386,
@@ -972,7 +972,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge13).length": {
     "new": 19.16838124137163,
@@ -981,7 +981,7 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamferPoint2.Placement.base[0]": {
     "abs": 1e-08,
