@@ -1061,7 +1061,8 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
     it) is not. Names are compared unless `names` is False (by default, in every stage but
     "rehearsal"); a caller turns them off when the file's naming revision isn't the build's.
     Guess records are compared in every stage. `touched=False` leaves out which objects are
-    Touched (a forced naming migration touches every migrated object at the open).
+    Touched (a forced naming migration touches every migrated object at the open). A touched entry
+    (`touchedEntryProblem`) holds a recorded refusal that a naming bump re-touches at the open.
 
     `deltas` {where: {"old", "new", "rel", "abs"}}: a generation's intended changes for this
     record (`loadDeltas`), each a float the record holds as old and the build must give as new;
@@ -1079,8 +1080,18 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
         e = _withBuilt(c, name, e)
         for field in ("type", "id", "invalid") + (("touched",) if touched else ()):
             # an object's validity may be an intended change (an exact entry); its type and id never
-            entry = c.deltas.get(f"{name}.{field}") if field == "invalid" else None
-            if entry is not None and isRefusal(e):
+            entry = c.deltas.get(f"{name}.{field}") if field in ("invalid", "touched") else None
+            if field == "touched" and entry is not None:
+                # FreeCAD-CH (ops#1303, c909): a refusal re-touched at the open after a naming bump
+                c.used.add(f"{name}.touched")
+                problem = touchedEntryProblem(entry, e, f"{name}.built" in c.deltas)
+                if problem:
+                    c.lines.append(f"{name}.touched: {problem}")
+                    if e.get(field) != a.get(field):
+                        c.differ(f"{name}.{field}", e.get(field), a.get(field))
+                else:
+                    c.exact(f"{name}.touched", e.get(field, ABSENT), a.get(field, ABSENT), entry)
+            elif entry is not None and isRefusal(e):
                 # a refusal changes only through a `built` entry (review gen9a-r1 T1)
                 c.used.add(f"{name}.{field}")
                 c.lines.append(f"{name}.invalid: a refusal changes only through a built entry")
@@ -1090,6 +1101,10 @@ def compare(expected, actual, stage, tolerance=None, names=None, touched=True, d
                 c.exact(f"{name}.{field}", e.get(field, ABSENT), a.get(field, ABSENT), entry)
             elif e.get(field) != a.get(field):
                 c.differ(f"{name}.{field}", e.get(field), a.get(field))
+        if not touched and f"{name}.touched" in c.deltas:
+            # a pass that compares no Touched state (an older generation's open, which migrates it)
+            # checks no touched entry
+            c.used.add(f"{name}.touched")
         eprops, aprops = e.get("props", {}), a.get("props", {})
         for prop in sorted(eprops):
             if prop not in aprops:
@@ -1212,6 +1227,38 @@ def _coveredBy(where, name, props):
     return False
 
 
+# FreeCAD-CH (ops#1303, c909's ruling 1; notes/beta-compatibility.md 3.5 "Touched entries"): a
+# feature whose recompute fails keeps its old naming stamp, so after a naming-revision bump the
+# open's migration touches it again (ops#1383, deferred). Each such object is one exact entry
+# "<Object>.touched" with its reason and the naming revision that caused it.
+TOUCHED_KEYS = {"exact", "old", "new", "why", "revision", "passes"}
+TOUCHED_HINT = "make_delta --touched <Model>/<Object> <revision> <why>"
+
+
+def touchedEntryProblem(entry, record, built=False):
+    """Why a touched entry can't hold for an object whose expected record is `record`, or None.
+    `built`: the object has a `built` entry, which holds its touched state itself."""
+    if not isinstance(entry, dict) or set(entry) - TOUCHED_KEYS or entry.get("exact") is not True:
+        return "a touched entry is exact, with old, new, why and revision only"
+    if entry.get("old") is not False or entry.get("new") is not True:
+        return "a touched entry holds a refusal re-touched at the open: old false, new true"
+    passes = entry.get("passes")
+    if passes is not None and (not isinstance(passes, list) or not set(passes) - {"open"}):
+        # an older generation's open pass compares no Touched state: such an entry is never checked
+        return "a touched entry names a pass that compares Touched (roundtrip, not open only)"
+    why, revision = entry.get("why"), entry.get("revision")
+    if not isinstance(why, str) or not why.strip():
+        return f"a touched entry needs its why ({TOUCHED_HINT})"
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        return f"a touched entry needs the naming revision that caused it ({TOUCHED_HINT})"
+    if built:
+        return "the object has a built entry, which holds its touched state"
+    if not isRefusal(record):
+        return ("the object is no recorded refusal (Invalid, no shape): only a feature whose "
+                "recompute fails is re-touched at the open (ops#1383)")
+    return None
+
+
 def isRefusal(entry):
     """Whether an object's record is a refusal: Invalid, with a shape property that holds no
     shape (an object with no shape property records no "shape" at all)."""
@@ -1222,7 +1269,9 @@ def _onRefusalResult(where, refused):
     """Whether a record path `where` is a result field (validity, shape, names) of an object in
     `refused`."""
     name, _, rest = where.partition(".")
-    return name in refused and rest.split(".")[0].split(" ")[0] in ("invalid", "touched", "shape", "names")
+    # FreeCAD-CH (ops#1303): a refusal's touched state is no result; its touched entry is checked
+    # by `touchedEntryProblem`
+    return name in refused and rest.split(".")[0].split(" ")[0] in ("invalid", "shape", "names")
 
 
 def isSolidResult(entry):
@@ -1354,13 +1403,16 @@ def differences(expected, actual, stage):
 DELTA_TOLERANCE = (1e-9, 1e-12)
 
 
-def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
+def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True, touchedReasons=None):
     """{where: entry} for every float leaf that differs, old from `expected`, new from `actual`,
     and an exact entry (`exactEntry`) for every count, flag or field present on one side only;
     and, as lines, every difference those entries don't cover: whatever `compare` (names, refs,
     guesses, objects, types included) still reports with the entries as the record's deltas. A
     delta can't hold those, and a caller that writes delta files must stop on them (ops#640:
-    make_delta skipped a names change and the corpus failed after it)."""
+    make_delta skipped a names change and the corpus failed after it).
+
+    `touchedReasons` {object: (revision, why)}: a touched change of such an object is written as a
+    touched entry (`touchedEntryProblem`); one of any other object stays in the lines."""
     entries = {}
     # FreeCAD-CH (ops#1367 gen9): a recorded refusal the build turns into a result is one `built`
     # entry; the rest of the object is diffed against the saved record with the entry applied
@@ -1390,6 +1442,20 @@ def deltaEntries(expected, actual, stage, rel=DELTA_TOLERANCE[0], touched=True):
             entries[where] = exactEntry(e, a)
         elif shapeTypeRecordable(where, e, a):
             entries[where] = exactEntry(e, a)  # FreeCAD-CH (ops#1377)
+    if touched:
+        # FreeCAD-CH (ops#1303): the Touched state of a recorded refusal that stays one, changed as
+        # the gate compares it, is a touched entry with its reason and revision from
+        # `touchedReasons`; without them `compare` below keeps it in the lines. Any other object's
+        # stays a line (a built entry holds its object's touched state itself)
+        for name in sorted(set(eobjs) & set(aobjs)):
+            e, a = eobjs[name].get("touched", ABSENT), aobjs[name].get("touched", ABSENT)
+            if (f"{name}.built" in entries or sameValue(e, a) or not exactRecordable(e, a)
+                    or not (isRefusal(eobjs[name]) and isRefusal(aobjs[name]))):
+                continue
+            entries[f"{name}.touched"] = exactEntry(e, a)
+            if name in (touchedReasons or {}):
+                revision, why = touchedReasons[name]
+                entries[f"{name}.touched"].update(revision=revision, why=why)
     # names as the gate compares them: a pass that skipped them (a generation of another naming
     # revision) recorded none for the build
     names = _hasNames(expected) and _hasNames(actual)

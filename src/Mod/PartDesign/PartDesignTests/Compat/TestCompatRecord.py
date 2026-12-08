@@ -2097,3 +2097,204 @@ class TestCompatBoxExplained(unittest.TestCase):
     def testAShapeWithoutFacesHasNoExplanation(self):
         entry = CompatRecord._shapeEntry(Part.makeCircle(3))
         self.assertNotIn("boxExact", entry)
+
+
+class TestCompatTouchedDeltas(unittest.TestCase):
+    """FreeCAD-CH (ops#1303, c909's ruling 1; ops#1383): a recorded refusal that a naming-revision
+    bump re-touches at the open is one exact touched entry per object, with its why and the revision
+    that caused it. Without its entry the change is red; a listed object that isn't touched is red
+    (stale); an entry with no why or revision, on an object that isn't a refusal, or beside a built
+    entry is red. Hand-made records of a Pipe that refuses, its Body following it, and its profile."""
+
+    def records(self):
+        old = {"objects": {
+            "Profile": {"type": "Sketcher::SketchObject", "id": 1, "invalid": False, "touched": False,
+                        "shape": {"counts": [0, 0, 1, 1], "length": 31.41592653589793}},
+            "Pipe": {"type": "PartDesign::AdditivePipe", "id": 2, "invalid": True, "touched": False,
+                     "shape": None, "names": None},
+            "Body": {"type": "PartDesign::Body", "id": 3, "invalid": True, "touched": False,
+                     "shape": None, "names": None}}}
+        new = json.loads(json.dumps(old))
+        for name in ("Pipe", "Body"):
+            new["objects"][name]["touched"] = True
+        return old, new
+
+    @staticmethod
+    def entry(why="re-touched after the bump", revision=29):
+        out = {"exact": True, "old": False, "new": True}
+        if why is not None:
+            out["why"] = why
+        if revision is not None:
+            out["revision"] = revision
+        return out
+
+    def lines(self, old, new, deltas=None, touched=True, allDeltas=True):
+        return CompatRecord.compare(old, new, "recompute", deltas=deltas, touched=touched,
+                                    allDeltas=allDeltas)[0]
+
+    def held(self):
+        return {"Pipe.touched": self.entry(), "Body.touched": self.entry()}
+
+    def testWithoutEntriesTheyAreRed(self):
+        lines = self.lines(*self.records())
+        self.assertEqual(lines, ["Body.touched: expected false, got true",
+                                 "Pipe.touched: expected false, got true"])
+
+    def testOneEntryPerObjectHoldsIt(self):
+        self.assertEqual(self.lines(*self.records(), self.held()), [])
+        # one object's entry holds that object only (no blanket)
+        deltas = self.held()
+        del deltas["Body.touched"]
+        self.assertEqual(self.lines(*self.records(), deltas), ["Body.touched: expected false, got true"])
+
+    def testAListedObjectThatIsntTouchedIsRed(self):
+        old, new = self.records()
+        new["objects"]["Body"]["touched"] = False
+        lines = self.lines(old, new, self.held())
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("Body.touched (the delta's new value)"), lines)
+
+    def testAnEntryNeedsItsWhyAndRevision(self):
+        for why, revision, text in (
+            (None, 29, "a touched entry needs its why"),
+            ("  ", 29, "a touched entry needs its why"),
+            ("why", None, "a touched entry needs the naming revision"),
+            ("why", 0, "a touched entry needs the naming revision"),
+            ("why", True, "a touched entry needs the naming revision"),
+            ("why", "29", "a touched entry needs the naming revision"),
+        ):
+            with self.subTest(why=why, revision=revision):
+                deltas = self.held()
+                deltas["Pipe.touched"] = self.entry(why, revision)
+                lines = self.lines(*self.records(), deltas)
+                self.assertTrue(any(l.startswith(f"Pipe.touched: {text}") for l in lines), lines)
+                self.assertIn("Pipe.touched: expected false, got true", lines)
+        deltas = self.held()
+        deltas["Pipe.touched"]["extra"] = 1
+        self.assertTrue(any("is exact, with old, new, why and revision only" in l
+                            for l in self.lines(*self.records(), deltas)))
+
+    def testAnEntryIsARetouchInAPassThatComparesIt(self):
+        # a bump re-touches a refusal (false to true); a refusal that reopens clean is no such change
+        old, new = self.records()
+        old["objects"]["Pipe"]["touched"], new["objects"]["Pipe"]["touched"] = True, False
+        deltas = self.held()
+        deltas["Pipe.touched"].update(old=True, new=False)
+        lines = self.lines(old, new, deltas)
+        self.assertTrue(any(l.startswith("Pipe.touched: a touched entry holds a refusal re-touched") for l in lines),
+                        lines)
+        self.assertIn("Pipe.touched: expected true, got false", lines)
+        # an entry for the open pass alone, which compares no Touched state, is never checked
+        entry = dict(self.entry(), passes=["open"])
+        self.assertIn("compares Touched", CompatRecord.touchedEntryProblem(entry, old["objects"]["Body"]))
+        entry["passes"] = ["roundtrip"]
+        self.assertIsNone(CompatRecord.touchedEntryProblem(entry, old["objects"]["Body"]))
+
+    def testOnlyARefusalTakesOne(self):
+        old, new = self.records()
+        new["objects"]["Profile"]["touched"] = True
+        deltas = self.held()
+        deltas["Profile.touched"] = self.entry()
+        lines = self.lines(old, new, deltas)
+        self.assertTrue(any(l.startswith("Profile.touched: the object is no recorded refusal") for l in lines),
+                        lines)
+        self.assertIn("Profile.touched: expected false, got true", lines)
+
+    def testNotBesideABuiltEntry(self):
+        old, new = self.records()
+        deltas = self.held()
+        deltas["Pipe.built"] = {"built": {"invalid": False, "touched": True, "names": [],
+                                          "shape": {"type": "Solid", "counts": [1, 3, 2, 2], "volume": 1.0}}}
+        new["objects"]["Pipe"].update(invalid=False, names=[], shape=deltas["Pipe.built"]["built"]["shape"])
+        lines = self.lines(old, new, deltas)
+        self.assertTrue(any(l.startswith("Pipe.touched: the object has a built entry") for l in lines), lines)
+
+    def testAPassThatComparesNoTouchedChecksNoEntry(self):
+        # an older generation's open pass (touched=False): neither red nor a stale entry
+        old, new = self.records()
+        self.assertEqual(self.lines(old, new, self.held(), touched=False), [])
+        # and elsewhere a stale entry, on an object gone, is still red
+        deltas = self.held()
+        deltas["Gone.touched"] = self.entry()
+        self.assertIn("Gone.touched: a delta entry that nothing compared", self.lines(old, new, deltas))
+
+    def testDeltaEntriesWritesThemWithTheirReasons(self):
+        old, new = self.records()
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute")
+        self.assertEqual(set(entries), {"Pipe.touched", "Body.touched"})
+        self.assertTrue(others and all("a touched entry needs its why" in l or "expected false" in l
+                                       for l in others), others)
+        reasons = {"Pipe": (29, "the pipe"), "Body": (29, "its body")}
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute", touchedReasons=reasons)
+        self.assertEqual(others, [])
+        self.assertEqual(entries["Pipe.touched"], {"exact": True, "old": False, "new": True,
+                                                   "revision": 29, "why": "the pipe"})
+        # an object that isn't a refusal takes none: its change stays a line
+        new["objects"]["Profile"]["touched"] = True
+        entries, others = CompatRecord.deltaEntries(old, new, "recompute", touchedReasons=reasons)
+        self.assertNotIn("Profile.touched", entries)
+        self.assertEqual(others, ["Profile.touched: expected false, got true"])
+
+    def testCheckPassIgnoresThem(self):
+        from PartDesignTests.Compat.TestCompatCorpus import expectedCheckObjects
+
+        self.assertEqual(expectedCheckObjects(self.held()), set())
+
+    def makeDelta(self, extra):
+        from PartDesignTests.Compat import make_delta
+        import contextlib
+        import io
+
+        old, new = self.records()
+        folder = tempfile.mkdtemp(prefix="compat_make_delta_")
+        self.addCleanup(shutil.rmtree, folder, True)
+        report, corpus = os.path.join(folder, "report"), os.path.join(folder, "corpus")
+        os.makedirs(report)
+        os.makedirs(os.path.join(corpus, "gen9"))
+        stem = "gen9-Model-ordered.roundtrip.Doc"
+        for rec, kind in ((old, "expected"), (new, "actual")):
+            with open(os.path.join(report, f"{stem}.{kind}.json"), "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = make_delta.main([report, corpus, "--issue", "ops#1303", "--label", "compat-neutral",
+                                    "--approved", "test", "--why", "test"] + extra)
+        path = os.path.join(corpus, "gen9", "Model.delta.json")
+        written = None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                written = json.load(fh)["changes"]["Doc"]
+        return code, out.getvalue(), written
+
+    def testMakeDeltaFillsThemFromTouched(self):
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "the pipe refuses",
+                                             "--touched", "Model/Body", "29", "it follows the pipe"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(written["Pipe.touched"], {"exact": True, "old": False, "new": True,
+                                                   "why": "the pipe refuses", "revision": 29,
+                                                   "passes": ["roundtrip"]})
+        self.assertEqual(written["Body.touched"]["why"], "it follows the pipe")
+
+    def testMakeDeltaStopsWithoutTheirReasons(self):
+        # one object with no --touched
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "the pipe refuses"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Body.touched: a touched entry needs its why", out)
+        self.assertIsNone(written)
+        # a --touched that matched nothing
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "a", "--touched", "Model/Body", "29", "b",
+                                             "--touched", "Model/Profile", "29", "c"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("--touched Model/Profile: no touched change of it in the report", out)
+        # a bad revision
+        code, out, _ = self.makeDelta(["--touched", "Model/Pipe", "x", "a", "--touched", "Model/Body", "29", "b"])
+        self.assertEqual(code, 1, out)
+        # the model scopes the name: a bare name, and another model's object of the same name
+        code, out, written = self.makeDelta(["--touched", "Pipe", "29", "a", "--touched", "Model/Body", "29", "b"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("--touched Pipe: <Model>/<Object>", out)
+        code, out, written = self.makeDelta(["--touched", "Model/Pipe", "29", "a", "--touched", "Other/Body", "29", "b"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Body.touched: a touched entry needs its why", out)
+        self.assertIn("--touched Other/Body: no touched change of it in the report", out)
+        self.assertIsNone(written)
