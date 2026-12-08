@@ -386,8 +386,22 @@ class _Step:
             expected = expectedCheckObjects(self.intended.get(stem))
             for name in sorted(set(differing) - expected):
                 lines += [f"{stem}: check found {name}: {line}" for line in differing[name][:5]]
+            built = CompatRecord.builtObjects(CompatRecord.deltasFor(self.intended.get(stem), "recompute"))
+            savedTouched = savedTouchedObjects(os.path.join(self.folder, stem + ".FCStd"))
             for name in sorted(expected - set(differing)):
-                lines.append(f"{stem}: check missed {name} (its delta changes it at the recompute)")
+                # A refusal saved Touched is held by the check ("not compared") and never compared,
+                # so the check reports it by that line, not as a difference (c909, ops#673
+                # 7500060696): all three of its conditions, else the miss stands
+                why = heldAsNotCompared(name, savedTouched, notCompared, built)
+                if why is None:
+                    line = f"{stem}: {name} reported as not compared (saved Touched, refused -> built)"
+                    self.result.setdefault("checkHeld", []).append(line)
+                    print(f"COMPAT CHECK HELD {line}")
+                    continue
+                lines.append(
+                    f"{stem}: check missed {name} (its delta changes it at the recompute; "
+                    f"held as not compared: {why})"
+                )
         self.result["check"] = {"differences": lines, "drift": None}
 
     def rollForwardPass(self, docs, names):
@@ -506,6 +520,37 @@ def oneCleanSolid(shape):
     solid = shape.Solids[0]
     return (len(shape.Faces), len(shape.Edges), len(shape.Vertexes)) == (
         len(solid.Faces), len(solid.Edges), len(solid.Vertexes))
+
+
+def heldAsNotCompared(name, savedTouched, notCompared, built):
+    """None when pass 5 counts object `name`, which the check did not find, as reported: it was saved
+    Touched (`savedTouched`, from the saved file's own Document.xml), the check's not-compared set
+    names it, and its recompute delta is `built` (c909, ops#673 7500060696). Otherwise each
+    condition, yes or no, for the miss's message."""
+    held = {
+        "saved Touched": name in savedTouched,
+        "named not compared": name in notCompared,
+        "built row": name in built,
+    }
+    if all(held.values()):
+        return None
+    return ", ".join(f"{k} {'yes' if v else 'no'}" for k, v in held.items())
+
+
+def savedTouchedObjects(path):
+    """The objects the file at `path` was saved with Touched="1" (its Document.xml's Objects list)."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("Document.xml").decode("utf-8", "replace")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return set()
+    objects = re.search(r"<Objects[\s>].*?</Objects>", xml, re.S)
+    names = set()
+    for tag in re.findall(r"<Object\s[^>]*>", objects.group(0) if objects else ""):
+        name = re.search(r'\sname="([^"]*)"', tag)
+        if name and re.search(r'\sTouched="1"', tag):
+            names.add(name.group(1))
+    return names
 
 
 def expectedCheckObjects(deltas):
@@ -1302,6 +1347,45 @@ class TestCompatCorpus(unittest.TestCase):
         """Pass 5 (PR E1): the check at an open finds, in every generation file, exactly the
         changes its delta entries make at the recompute (TestCompatCorpus._Step.checkPass5)."""
         self.checkPass("gate", "check")
+
+    def testDifferenceCheckHold(self):
+        """Pass 5's hold (c909, ops#673 7500060696): an object the check did not find counts as
+        reported only when it was saved Touched (Document.xml's own Objects list), the check names
+        it not compared, and it has a recompute `built` row; each other case keeps the miss."""
+        self.assertIsNone(heldAsNotCompared("Fillet", {"Fillet"}, {"Fillet"}, {"Fillet"}))
+        for touched, held, built, no in (
+            (set(), {"Fillet"}, {"Fillet"}, "saved Touched no"),
+            ({"Fillet"}, set(), {"Fillet"}, "named not compared no"),
+            ({"Fillet"}, {"Fillet"}, set(), "built row no"),
+            ({"Fillet"}, {"Fillet"}, {"Fillet001"}, "built row no"),
+        ):
+            why = heldAsNotCompared("Fillet", touched, held, built)
+            self.assertIsNotNone(why)
+            self.assertIn(no, why)
+        self.assertEqual(
+            CompatRecord.builtObjects({"Fillet.built": {}, "Fillet001.invalid": {"built": {}}}),
+            {"Fillet"},
+        )
+        xml = (
+            '<Document><Objects Count="3">'
+            '<Object type="Part::Fillet" name="Fillet" id="1" Touched="1" Invalid="1" '
+            'Error="a &quot;Touched=&quot;1&quot;&quot; &gt; text"/>'
+            '<Object type="Part::Fillet" name="Fillet001" id="2" Invalid="1" '
+            'Error="Touched=&quot;1&quot;"/>'
+            '<Object type="Part::Box" name="Box" id="3" Touched="0"/>'
+            '</Objects><ObjectData Count="3"><Object name="Box" Touched="1">'
+            "</Object></ObjectData></Document>"
+        )
+        folder = tempfile.mkdtemp(prefix="compat-hold-")
+        try:
+            path = os.path.join(folder, "m.FCStd")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Document.xml", xml)
+            # only the Objects list counts, not ObjectData's tags
+            self.assertEqual(savedTouchedObjects(path), {"Fillet"})
+            self.assertEqual(savedTouchedObjects(os.path.join(folder, "missing.FCStd")), set())
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def testRoundTrip(self):
         """Pass 3: saved by this build and reopened, the file has this build's release and its
