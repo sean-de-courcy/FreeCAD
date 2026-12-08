@@ -507,6 +507,13 @@ ROLL_FORWARD = {"ReorderBar": ReorderBarRollForward}
 # citing its issue}. Gathered from the groups' PLATFORM_LOCAL below.
 PLATFORM_LOCAL = {}
 
+# Models whose other-platform half is read a little differently at the open only (its recompute
+# and round trip pass at full strength): that half's open, and pass 5's record of it as read,
+# compare at the cross-platform tolerance; every other pass is unchanged, names and shape numbers
+# included (notes/compat-platform-local.md, "Open-only mark"): {name: reason, citing its issue}.
+# Gathered from the groups' OPEN_CROSS_TOLERANCE below.
+OPEN_CROSS_TOLERANCE = {}
+
 
 # The B1 models, in generation order.
 MODELS = {
@@ -543,6 +550,7 @@ for _group in (
 ):
     MODELS.update((f.__name__, f) for f in _group.MODELS)
     PLATFORM_LOCAL.update(getattr(_group, "PLATFORM_LOCAL", {}))
+    OPEN_CROSS_TOLERANCE.update(getattr(_group, "OPEN_CROSS_TOLERANCE", {}))
 
 # ops#317 PR E1: a variables copy, for the next generation.
 MODELS[VarSetCopyDriven.__name__] = VarSetCopyDriven

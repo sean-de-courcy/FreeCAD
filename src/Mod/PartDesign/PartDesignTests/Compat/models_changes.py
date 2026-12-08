@@ -607,6 +607,15 @@ PLATFORM_LOCAL = {
     "BodyRetry with 8 faces on macOS and 7 on Windows (round-off; c909 12-07, ops#1217)",
 }
 
+# fork-2.0.0's file of these reads a little differently on the other platform, while its recompute
+# and round trip pass there at the cross-platform tolerance, names included: only the open of the
+# other half compares at that tolerance (notes/compat-platform-local.md, "Open-only mark").
+OPEN_CROSS_TOLERANCE = {
+    FilletNotchCreaseRefs.__name__: "ops#1370, ops#1374: macOS reads gen10's Windows file with "
+    "TangentPlane offsets PlT12/PlT8 6e-11 off (rel 2.5e-11); its recompute and round trip pass "
+    "in full",
+}
+
 MODELS = [
     RefineStraightSplineWall,
     RefineEllipticWall,

@@ -130,7 +130,8 @@ HALVES = {"": "win32", "-macos": "darwin"}
 # tolerance; the open pass, the platform's own half, and gen1 to gen4 (whose other halves never
 # drifted past 3.6e-12) keep CompatRecord.TOLERANCE, except the open of a platform-local model's
 # other half (models.PLATFORM_LOCAL, ops#1367: macOS reads gen8's Windows FilletLoftRing with a
-# box 3.1e-11 off), which compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
+# box 3.1e-11 off) or of an open-only marked model (models.OPEN_CROSS_TOLERANCE, ops#1374), which
+# compares at this tolerance too. The absolute floor is 1e-5 mm since gen6
 # (ops#883, coordinator c813, D2): a varying-angle chamfer's approximated surfaces leave a centre
 # residue near 0 that differs by platform (gen6 ChamferVaryingAngle: 1.3e-6 mm on a 40 mm body),
 # which no relative bound can pass; 1e-5 mm is far below any modelling meaning.
@@ -247,6 +248,18 @@ class _Step:
         )
         if self.platformLocal:
             self.result["platformLocal"] = self.platformLocal
+        # an open-only mark (notes/compat-platform-local.md, "Open-only mark", ops#1374): the
+        # other-platform half's open and pass 5's record as read compare at the cross-platform
+        # tolerance; every other pass is unchanged
+        self.openCross = (
+            models.OPEN_CROSS_TOLERANCE.get(model) if self.crossPlatform is not None else None
+        )
+        if self.openCross:
+            self.result["openCrossTolerance"] = self.openCross
+        # the tolerance of the open and of pass 5's record as read (None: the tight open one)
+        self.openTolerance = (
+            self.crossPlatform if self.platformLocal or self.openCross else None
+        )
 
     def open(self):
         """Opens the documents in order; {stem: document} of the ones opened by name."""
@@ -278,10 +291,9 @@ class _Step:
                 compared[0],
                 compared[1],
                 stage,
-                # a platform-local half's open too: its BRep reads 3.1e-11 apart (ops#1367)
-                tolerance=(
-                    self.crossPlatform if passName != "open" or self.platformLocal else None
-                ),
+                # a platform-local or open-only marked half's open too: its BRep reads 3.1e-11
+                # apart (ops#1367), or 6e-11 (ops#1374)
+                tolerance=self.crossPlatform if passName != "open" else self.openTolerance,
                 names=names and not local,
                 touched=touched,
                 deltas=None if local else CompatRecord.deltasFor(self.intended.get(stem), passName),
@@ -373,7 +385,7 @@ class _Step:
                 opened,
                 before,
                 "open",
-                tolerance=self.crossPlatform if self.platformLocal else None,
+                tolerance=self.openTolerance,
                 names=False,
                 touched=False,
                 deltas=CompatRecord.deltasFor(self.intended.get(stem), "open"),
@@ -1032,6 +1044,8 @@ class TestCompatCorpus(unittest.TestCase):
             ran += 1
             if step.get("platformLocal") and passName != "open":
                 print(f"COMPAT-PLATFORM-LOCAL {label} {passName}: {step['platformLocal']}")
+            if step.get("openCrossTolerance") and passName in ("open", "check"):
+                print(f"COMPAT-OPEN-CROSS {label} {passName}: {step['openCrossTolerance']}")
             with self.subTest(model=label, passName=passName):
                 self.assertNotIn("error", step, f"{label}: {step.get('error')}")
                 found = step.get(passName)
@@ -1170,6 +1184,12 @@ class TestCompatCorpus(unittest.TestCase):
             self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
             self.assertIn(name, held, f"{name}: in no generation")
             self.assertRegex(reason, r"ops#\d+", f"{name}: the mark cites no issue")
+        for name, reason in models.OPEN_CROSS_TOLERANCE.items():
+            self.assertIn(name, models.MODELS, f"{name}: no such model")
+            self.assertEqual(models.MODELS[name].__name__, name, f"{name}: not its builder's name")
+            self.assertIn(name, held, f"{name}: in no generation")
+            self.assertRegex(reason, r"ops#\d+", f"{name}: the open-only mark cites no issue")
+            self.assertNotIn(name, models.PLATFORM_LOCAL, f"{name}: marked both ways")
 
     def testRefusalsAreRecorded(self):
         """Every object a generation saved Invalid is a recorded refusal
@@ -1231,21 +1251,7 @@ class TestCompatCorpus(unittest.TestCase):
             shutil.rmtree(work, ignore_errors=True)
 
     def checkLocalOpen(self, models, work, other):
-        genFolder = os.path.join(work, "gen9")
-        os.makedirs(genFolder)
-        os.makedirs(os.path.join(work, "report"))
-        doc = App.newDocument("CompatLocalOpen")
-        try:
-            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
-            doc.recompute()
-            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
-            record = CompatRecord.record(doc, names=True)
-        finally:
-            App.closeDocument(doc.Name)
-        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
-            json.dump({"records": {"LocalOpenBox": record}}, fh)
-        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
-            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+        genFolder = self.localOpenGeneration(work, other)
 
         def differences(marked, moved):
             """The open's and pass 5's "as read" difference lines with x max moved by `moved`."""
@@ -1286,6 +1292,126 @@ class TestCompatCorpus(unittest.TestCase):
         atOpen, asRead = differences(marked=True, moved=1.5e-5)
         self.assertTrue(atOpen and asRead, "a marked half's open passes beyond the tolerance")
         self.assertTrue(all("box[3]" in line for line in atOpen + asRead), atOpen + asRead)
+
+    def localOpenGeneration(self, work, other):
+        """A generation folder `gen9` saved on `other` (so its half is the other platform's)
+        holding one model, LocalOpenBox: a Part Box 10 x 10 x 10."""
+        genFolder = os.path.join(work, "gen9")
+        os.makedirs(genFolder)
+        os.makedirs(os.path.join(work, "report"))
+        doc = App.newDocument("CompatLocalOpen")
+        try:
+            doc.addObject("Part::Box", "Box")  # 10 x 10 x 10
+            doc.recompute()
+            doc.saveAs(os.path.join(genFolder, "LocalOpenBox.FCStd"))
+            record = CompatRecord.record(doc, names=True)
+        finally:
+            App.closeDocument(doc.Name)
+        with open(os.path.join(genFolder, "LocalOpenBox.oracle.json"), "w", encoding="utf-8") as fh:
+            json.dump({"records": {"LocalOpenBox": record}}, fh)
+        with open(os.path.join(genFolder, "MANIFEST"), "w", encoding="utf-8") as fh:
+            json.dump({"platform": other, "models": {"LocalOpenBox": ["LocalOpenBox"]}}, fh)
+        return genFolder
+
+    def testOpenCrossToleranceIsOpenOnly(self):
+        """An open-only mark (models.OPEN_CROSS_TOLERANCE, notes/compat-platform-local.md,
+        ops#1374) loosens the other-platform half's open and pass 5's record as read to the
+        cross-platform tolerance, and nothing else. With the designed box of
+        testPlatformLocalOpenAtCrossPlatformTolerance: x max moved by 6e-11 at the open differs
+        unmarked and passes marked, and 1.5e-5 differs marked; at the recompute, a marked half
+        still fails on a changed name and on a shape number moved 1.5e-5, which a platform-local
+        mark lets through (the contrast shows the recompute compares names and numbers)."""
+        import Part  # noqa: F401  (Part::Box)
+        from PartDesignTests.Compat import models
+
+        other = "win32" if sys.platform != "win32" else "darwin"
+        work = os.path.realpath(tempfile.mkdtemp(prefix="compat-open-cross-"))
+        try:
+            self.checkOpenOnly(models, work, other)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def checkOpenOnly(self, models, work, other):
+        genFolder = self.localOpenGeneration(work, other)
+        count = [0]
+
+        def run(mark, atOpen=0.0, rename=False, atRecompute=0.0):
+            """{pass: difference lines} of the open, pass 5 "as read" and the recompute, with
+            `mark` one of None, "open" (OPEN_CROSS_TOLERANCE) or "local" (PLATFORM_LOCAL)."""
+            saved = models.OPEN_CROSS_TOLERANCE.copy(), models.PLATFORM_LOCAL.copy()
+            if mark == "open":
+                models.OPEN_CROSS_TOLERANCE["LocalOpenBox"] = "designed test (ops#1374)"
+            elif mark == "local":
+                models.PLATFORM_LOCAL["LocalOpenBox"] = "designed test (ops#1367)"
+            count[0] += 1
+            docs = {}
+            try:
+                step = _Step(
+                    f"gen9/LocalOpenBox-only-{count[0]}",
+                    genFolder,
+                    "LocalOpenBox",
+                    ["LocalOpenBox"],
+                    "ordered",
+                    work,
+                    os.path.join(work, "report"),
+                )
+                self.assertIsNotNone(step.crossPlatform, "the half is not the other platform's")
+                self.assertEqual(bool(step.openCross), mark == "open")
+                self.assertEqual(bool(step.platformLocal), mark == "local")
+                step.opened["LocalOpenBox"]["objects"]["Box"]["shape"]["box"][3] += atOpen
+                box = step.recomputed["LocalOpenBox"]["objects"]["Box"]
+                box["shape"]["box"][3] += atRecompute
+                if rename:
+                    names = box["names"]
+                    self.assertTrue(names, "the box's record has no names")
+                    names[0] += ";:H7"
+                    self.assertNotIn(names[0], step.saved["LocalOpenBox"]["objects"]["Box"]["names"])
+                docs = step.open()
+                checkBefore = {s: CompatCheck._record(d) for s, d in docs.items()}
+                step.compare("open", docs, step.opened, "open", True)
+                step.checkPass5(docs, checkBefore)
+                for doc in docs.values():
+                    for obj in doc.Objects:
+                        obj.touch()
+                    doc.recompute()
+                step.compare("recompute", docs, step.recomputed, "recompute", True)
+                return {
+                    "open": step.result["open"]["differences"],
+                    "asRead": [l for l in step.result["check"]["differences"] if " as read: " in l],
+                    "recompute": step.result["recompute"]["differences"],
+                }
+            finally:
+                models.OPEN_CROSS_TOLERANCE.clear()
+                models.OPEN_CROSS_TOLERANCE.update(saved[0])
+                models.PLATFORM_LOCAL.clear()
+                models.PLATFORM_LOCAL.update(saved[1])
+                for d in docs.values():
+                    App.closeDocument(d.Name)
+
+        clean = {"open": [], "asRead": [], "recompute": []}
+        self.assertEqual(run(None), clean)
+        self.assertEqual(run("open"), clean)
+        # the open: tight unmarked, cross-platform marked
+        found = run(None, atOpen=6e-11)
+        self.assertTrue(found["open"] and found["asRead"], f"unmarked open no longer tight: {found}")
+        self.assertEqual(run("open", atOpen=6e-11), clean)
+        found = run("open", atOpen=1.5e-5)
+        self.assertTrue(found["open"] and found["asRead"], f"marked open past the tolerance: {found}")
+        self.assertFalse(found["recompute"], found)
+        # the recompute: names and numbers still compared when marked open-only
+        found = run("open", rename=True)
+        self.assertEqual(found["open"], [], found)
+        self.assertTrue(
+            any("Box.names" in line for line in found["recompute"]),
+            f"a marked half passed a changed name: {found}",
+        )
+        self.assertEqual(run("local", rename=True)["recompute"], [])
+        found = run("open", atRecompute=1.5e-5)
+        self.assertTrue(
+            any("box[3]" in line for line in found["recompute"]),
+            f"a marked half passed a moved number at the recompute: {found}",
+        )
+        self.assertEqual(run("local", atRecompute=1.5e-5)["recompute"], [])
 
     def testOpen(self):
         """Pass 1: at the open, before any recompute, every record matches."""
