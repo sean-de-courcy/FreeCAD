@@ -644,7 +644,8 @@ names it.
 | `fix/i1334-solveroff-guess` | fix | ops#1334 | - | `integration` | `55ece6abf3` (fork PR 687), 2026-12-07 | drop if upstream's solver-off name guess gives each entry its own piece of a split element |
 | `infra/1367-gen9b` | infra | ops#1367 | - | `infra/1367-gen9` `9d410a4924` (fork PR 688), with `integration` `f3c16e154e` | (fork PR 696) | when train B2's declared result changes need new or refreshed rows |
 | `fix/i1334-remnant-multi` | fix | ops#1334 | - | `fix/i1334-ref-classifier` `60f1004b94` (fork PR 693) | (fork PR 695) | when B2's remnant check tells a split's pieces from a remnant's slivers itself |
-| `cand/train-fgc-b2r2` | infra | ops#1217 | - | `integration` `55ece6abf3` | (fork PR 700) | never (train B2: 682, 671, 686, 673, 669, 683, 695, 696, 697) |
+| `cand/train-fgc-b2r2` | infra | ops#1217 | - | `integration` `55ece6abf3` | `c461eee86f` (fork PR 700), 2026-12-07 | never (train B2: 682, 671, 686, 673, 669, 683, 695, 696, 697) |
+| `fix/i1303-framesquaredisk-corpus` | corpus | ops#1303, ops#1387 | - | `integration` `c461eee86f` | (fork PR 703) | never (fork corpus) |
 
 ## Fork-only commits in carried topics
 
