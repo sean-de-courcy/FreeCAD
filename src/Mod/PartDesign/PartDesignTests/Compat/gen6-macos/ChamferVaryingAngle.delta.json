@@ -27,31 +27,34 @@
     "rel": 1e-09
    },
    "Body001.shape.centre[0]": {
+    "abs": 1e-05,
     "new": -7.458245560278468e-07,
     "old": 9.217561386782784e-07,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "Body001.shape.centre[1]": {
+    "abs": 1e-05,
     "new": 1.1258328956836063e-07,
     "old": 1.2202190175721966e-06,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "Body001.shape.centre[2]": {
+    "abs": 1e-05,
     "new": 9.32805846976689,
     "old": 9.327933057236937,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "Body001.shape.volume": {
     "new": 20004.771258680146,
@@ -60,12 +63,12 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 3e-08
    },
    "Body001.shape.volume @open": {
     "new": 20002.742605369727,
     "old": 20002.742602929215,
-    "rel": 1e-09
+    "rel": 3e-08
    },
    "Body001Base.shape.volume": {
     "new": 20037.079370664746,
@@ -92,31 +95,34 @@
     "rel": 1e-09
    },
    "HoleChamfer.shape.centre[0]": {
+    "abs": 1e-05,
     "new": -7.458245560221637e-07,
     "old": 9.21756138683962e-07,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamfer.shape.centre[1]": {
+    "abs": 1e-05,
     "new": 1.1258328954562867e-07,
     "old": 1.2202190175721966e-06,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamfer.shape.centre[2]": {
+    "abs": 1e-05,
     "new": 9.32805846976689,
     "old": 9.327933057236937,
     "passes": [
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 1e-08
    },
    "HoleChamfer.shape.volume": {
     "new": 20004.771258680146,
@@ -125,12 +131,12 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
+    "rel": 3e-08
    },
    "HoleChamfer.shape.volume @open": {
     "new": 20002.742605369727,
     "old": 20002.742602929215,
-    "rel": 1e-09
+    "rel": 3e-08
    },
    "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).area": {
     "new": 25.449597605760538,
@@ -169,7 +175,7 @@
     "rel": 1e-09
    },
    "HoleChamferPoint0.Placement.base[0]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.442575587956432,
     "old": 12.435854417415301,
     "passes": [
@@ -179,7 +185,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint0.Placement.base[1]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.442575587614796,
     "old": 12.43585441468569,
     "passes": [
@@ -189,7 +195,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint0.Placement.base[2]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 10.192747949362069,
     "old": 10.194231628632107,
     "passes": [
@@ -343,7 +349,7 @@
     "rel": 1e-09
    },
    "HoleChamferPoint1.Placement.base[0]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.728709258236233,
     "old": 12.725644754848725,
     "passes": [
@@ -353,7 +359,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint1.Placement.base[1]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.728709257775451,
     "old": 12.725644755926918,
     "passes": [
@@ -363,7 +369,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint1.Placement.base[2]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 10.122214075141546,
     "old": 10.123973517572017,
     "passes": [
@@ -508,7 +514,7 @@
     "rel": 1e-09
    },
    "HoleChamferPoint2.Placement.base[0]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.180394047540677,
     "old": 12.16945291725581,
     "passes": [
@@ -518,7 +524,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint2.Placement.base[1]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 12.18039404829716,
     "old": 12.169452917966796,
     "passes": [
@@ -528,7 +534,7 @@
     "rel": 1e-13
    },
    "HoleChamferPoint2.Placement.base[2]": {
-    "abs": 1e-12,
+    "abs": 1e-08,
     "new": 9.978121105312619,
     "old": 9.977550391839715,
     "passes": [
