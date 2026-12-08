@@ -8,6 +8,7 @@ models; the expectations are analytic volumes.
 """
 
 import math
+import sys
 import time
 import unittest
 
@@ -14150,9 +14151,9 @@ class RingMitreTest(unittest.TestCase):
         rounds, F38 -> F50; each loft round a rolling ball's surface (its centre r from a plane and
         from the loft's patch extended); every crease on both rounds and in the vertical plane
         through its vertex's hip; Onshape's dV (measured as the added solid's volume: Shape.Volume
-        does not integrate the lofts adaptively). r 8, 10 and 20 (3.9 x the edge, #22's ratio) build;
-        r 6, 7 and 9 are refused today: r 6 by its face count, r 7 and 9 as not one solid (the hip
-        wedge, notes 9.13; ops#1136, mac1136f)"""
+        does not integrate the lofts adaptively). r 6, 8, 10 and 20 (3.9 x the edge, #22's ratio)
+        build: r 6 with its hip needles swapped onto their planes (notes 9.13-9.16); the band radii
+        (r 7 an empty fuse, 9 two solids before the fills' vertex tolerances were lowered) are test 15d"""
         base, picks = rm_ring_h6b()
         eave, ring = rm_h6b_points()
         lofts = []
@@ -14165,7 +14166,14 @@ class RingMitreTest(unittest.TestCase):
         planes = [g.Surface for g in base.Faces if g.Surface.TypeId == "Part::GeomPlane"]
         # r 10 (1.9 x the edge) has no Onshape row (O16): its rounds, creases and ball are asserted
         # r 20: check 5 cut the block by all airs in one Boolean, which OCCT returned whole (mac1136e)
-        for r, onshape in ((2.0, 43.817802005), (5.0, 290.065512308), (10.0, None), (20.0, 5937.363167762)):
+        # r 6: RB308 (F50 E124 V76, one solid, like r 5), with the hip needles swapped onto their planes
+        for r, onshape in (
+            (2.0, 43.817802005),
+            (5.0, 290.065512308),
+            (6.0, 425.472521660),
+            (10.0, None),
+            (20.0, 5937.363167762),
+        ):
             with self.subTest(r=r):
                 result = base.makeFillet(r, picks)
                 new, creases = self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=r > 5)
@@ -14212,6 +14220,109 @@ class RingMitreTest(unittest.TestCase):
                         plane = abs(abs(wall_plane.Axis.dot(centre - wall_plane.Position)) - r)
                         self.assertLess(wall, 1e-7 * max(1.0, r))
                         self.assertLess(plane, 1e-7 * max(1.0, r))
+
+    def testHipNeedleKeepsItsNames(self):
+        """15b. h6b at r 6, where a hip needle (a sliver of loft past the plane round's reach) is
+        swapped onto its plane (notes 9.14, 6): each loft's name resolves to one face, a B-spline,
+        never to the plane face the needle went into; each plane's name to one plane"""
+        base, picks = rm_ring_h6b()
+        base.Tag = 1  # a tagged shape gets an element map
+        result = base.makeFillet(6.0, picks)
+        self.assertEqual(len(result.Faces), 50)
+        for i, face in enumerate(base.Faces):
+            own = "Face%d;" % (i + 1)
+            images = {index for name, index in result.ElementMap.items() if name.startswith(own)}
+            with self.subTest(face=own):
+                self.assertEqual(len(images), 1, images)
+                self.assertEqual(result.getElement(images.pop()).Surface.TypeId, face.Surface.TypeId)
+
+    def testBandRadiiBuildWithHonestFillTolerances(self):
+        """15d. h6b in the band (notes 9.20-9.22): at r 6.5 the one-shot fuse came back empty and at r 9
+        split in 2 solids, because a plane round's fill, cut by a loft round's air, kept a vertex
+        tolerance of 2e-5 that reached the base's loft face at the hip. With the fills' vertex
+        tolerances lowered to what their edges need, both build Onshape's F50 (RB278, RB308: 50 at
+        r 6, 7 and 9). Expected dV: an independent build, the Python copy of the construction on the
+        same fills with only that vertex lowered (9.20 M2b). r 8 is a control that built before, its
+        dV kept. With the lowering switched to restore (test only, as a failed guard would), r 6.5 is
+        refused loudly, as before"""
+        import os
+
+        base, picks = rm_ring_h6b()
+        base.Tag = 1  # a tagged shape gets an element map
+        for r, expected, tolerance in ((6.5, 503.903351, 1e-6), (9.0, 1009.815438, 1e-6), (8.0, 784.051056, 1e-7)):
+            with self.subTest(r=r):
+                result = base.makeFillet(r, picks)
+                self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=True)
+                self.assertEqual(len(result.Faces), 50)
+                dv = result.cut(base).Volume - base.cut(result).Volume
+                self.assertLessEqual(abs(dv - expected), tolerance * expected, dv)
+                for i, face in enumerate(base.Faces):
+                    own = "Face%d;" % (i + 1)
+                    images = {index for name, index in result.ElementMap.items() if name.startswith(own)}
+                    self.assertEqual(len(images), 1, (own, images))
+                    self.assertEqual(result.getElement(images.pop()).Surface.TypeId, face.Surface.TypeId)
+        old = os.environ.get("FREECAD_CH_FILL_TOLERANCE")
+        os.environ["FREECAD_CH_FILL_TOLERANCE"] = "restore"
+        try:
+            # Without the lowering the one-shot fuse at r 6.5 is round-off at a threshold: on macOS
+            # it comes back empty (9.20); on Windows (c648w, 12-08) it builds. Either is right, as
+            # long as it is the refusal or Onshape's F50 with the band's dV, never just "no error"
+            try:
+                result = base.makeFillet(6.5, picks)
+            except Exception as refused:  # pylint: disable=broad-exception-caught
+                self.assertIn("Corner2Part: the fuse of the rounds returned no solid", str(refused))
+            else:
+                self.assertNotEqual(sys.platform, "darwin", "r 6.5 built with the lowering off")
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertEqual(len(result.Faces), 50)
+                dv = result.cut(base).Volume - base.cut(result).Volume
+                self.assertLessEqual(abs(dv - 503.903351), 1e-6 * 503.903351, dv)
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_FILL_TOLERANCE"]
+            else:
+                os.environ["FREECAD_CH_FILL_TOLERANCE"] = old
+
+    def testLoftIslandByAHipIsNeverMadePlane(self):
+        """15c. 9.14, 3: h6b with a shallow groove (0.05 deep, 1 wide) in the loft beside the hip at 30
+        degrees, 5e-3 from it, from 3 out along the hip (under the round) to past the eave: the strip
+        of loft between the hip and the groove lies within 3e-4 of the plane. It stays loft, or
+        Corner2Part refuses; it is never swapped onto the plane. (Today r 6 is refused before the
+        swap: the round would overflow the strip the groove leaves)"""
+        base0, picks0 = rm_ring_h6b()
+        a = math.radians(30)
+        along, across = V(math.cos(a), math.sin(a), 0), V(-math.sin(a), math.cos(a), 0)
+        vertex = V(10 * math.cos(a), 10 * math.sin(a), 0)
+        w = 5e-3
+        pts = [vertex + along * s + across * t for s, t in ((3, w), (70, w), (70, w + 1), (3, w + 1))]
+        pts = [V(p.x, p.y, -50) for p in pts]
+        strip = Part.Face(Part.makePolygon(pts + [pts[0]])).extrude(V(0, 0, 100))
+        low = base0.copy()
+        low.translate(V(0, 0, -0.05))
+        base = base0.cut(strip.cut(low)).removeSplitter()
+        self.assertTrue(base.isValid())
+        picks = [
+            e for e in base.Edges
+            if any(e.distToShape(p)[0] < 1e-9 and abs(e.Length - p.Length) < 1e-9 for p in picks0)
+        ]
+        self.assertEqual(len(picks), 12)
+        probe = vertex + along * 30 + across * (w / 2)
+        line = Part.makeLine(V(probe.x, probe.y, -30), V(probe.x, probe.y, 30))
+        for r in (2.0, 6.0):
+            with self.subTest(r=r):
+                try:
+                    result = base.makeFillet(r, picks)
+                except Exception:
+                    continue
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                top = max(
+                    ((max(q[0].z for q in g.distToShape(line)[1]), g) for g in result.Faces
+                     if g.distToShape(line)[0] < 1e-9),
+                    key=lambda t: t[0],
+                )[1]
+                self.assertEqual(top.Surface.TypeId, "Part::GeomBSplineSurface")
 
     def testUpToNextThroughLoftRounds(self):
         """16. Up to next through test 15's rounds (the #24 pattern), expected by RB268's rule"""
