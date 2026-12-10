@@ -23656,41 +23656,49 @@ RuledEdge ruledEdge(const Context& ctx, const TopoDS_Edge& edge)
     return out;
 }
 
-/** Corner2Part's cost bound (ops#1370): seconds of CPU time of the thread that builds the ring,
- * the clock of GeometryTimeLimit (KernelBudget::limit()). Its Booleans on the extended rounds cost
- * seconds each, and the reach's doublings rebuild every round: a 12-edge ring of lofts took minutes
- * where OCCT's corner blend takes under a second. Past the bound Corner2Part refuses (9.5), so that
- * today's outcome (OCCT's corner blend and the crease warning, or its error) stands. Checked before
- * each of its Booleans and each doubling, so a single Boolean can run past it
+/** Corner2Part in this release (ops#1370): off. Its Booleans on the extended rounds cost seconds
+ * each, and the reach's doublings rebuild every round: a 12-edge ring of lofts took minutes where
+ * OCCT's corner blend takes under a second. A bound on computing time would make one saved file
+ * build differently on a fast and a slow machine, so Corner2Part refuses (9.5) at entry, before
+ * any Boolean, and today's outcome (OCCT's corner blend and the crease warning, or its error)
+ * stands on every machine. Tests of the construction itself (as FREECAD_CH_ROLLINGBALL) set the
+ * environment's FREECAD_CH_C2P: "on" builds with no bound; a number of seconds builds with that
+ * bound of CPU time of the thread that builds the ring (the clock of GeometryTimeLimit,
+ * KernelBudget::limit()), checked before each of its Booleans and each doubling, so a single
+ * Boolean can run past it. Unset or anything else: off
  */
-constexpr double corner2PartCpuBound = 5.0;
+constexpr double corner2PartOff = -1.0;
 
 /// The thread CPU time past which Corner2Part refuses (< 0: none), and the bound it was set from
 thread_local double c2pDeadline = -1.0;
 thread_local double c2pBound = 0.0;
 
-/// The bound for this run: corner2PartCpuBound, or (tests of the construction itself, as
-/// FREECAD_CH_ROLLINGBALL) the environment's FREECAD_CH_C2P_BOUND in seconds, "off" for none
+/// The bound for this run from FREECAD_CH_C2P: corner2PartOff, 0 for none, or seconds
 double corner2PartBound()
 {
-    const char* value = std::getenv("FREECAD_CH_C2P_BOUND");
+    const char* value = std::getenv("FREECAD_CH_C2P");
     if (!value || !*value) {
-        return corner2PartCpuBound;
+        return corner2PartOff;
     }
-    if (std::string(value) == "off") {
+    if (std::string(value) == "on") {
         return 0.0;
     }
-    const double seconds = std::atof(value);
-    return seconds > 0.0 ? seconds : corner2PartCpuBound;
+    char* end = nullptr;
+    const double seconds = std::strtod(value, &end);
+    return end != value && *end == '\0' && seconds > 0.0 ? seconds : corner2PartOff;
 }
 
-/// Sets the deadline for one constructCorner2Part() and clears it after
+/// Refuses where Corner2Part is off; sets the deadline for one constructCorner2Part() and clears
+/// it after
 struct C2pBudget
 {
     C2pBudget()
         : start(KernelBudget::threadCpuSeconds())
     {
         c2pBound = corner2PartBound();
+        if (c2pBound < 0.0) {
+            refuse("Corner2Part: off in this release (ops#1370)");
+        }
         c2pDeadline = c2pBound > 0.0 ? start + c2pBound : -1.0;
     }
     double spent() const
