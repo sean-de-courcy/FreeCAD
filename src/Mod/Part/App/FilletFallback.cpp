@@ -23656,6 +23656,65 @@ RuledEdge ruledEdge(const Context& ctx, const TopoDS_Edge& edge)
     return out;
 }
 
+/** Corner2Part's cost bound (ops#1370): seconds of CPU time of the thread that builds the ring,
+ * the clock of GeometryTimeLimit (KernelBudget::limit()). Its Booleans on the extended rounds cost
+ * seconds each, and the reach's doublings rebuild every round: a 12-edge ring of lofts took minutes
+ * where OCCT's corner blend takes under a second. Past the bound Corner2Part refuses (9.5), so that
+ * today's outcome (OCCT's corner blend and the crease warning, or its error) stands. Checked before
+ * each of its Booleans and each doubling, so a single Boolean can run past it
+ */
+constexpr double corner2PartCpuBound = 5.0;
+
+/// The thread CPU time past which Corner2Part refuses (< 0: none), and the bound it was set from
+thread_local double c2pDeadline = -1.0;
+thread_local double c2pBound = 0.0;
+
+/// The bound for this run: corner2PartCpuBound, or (tests of the construction itself, as
+/// FREECAD_CH_ROLLINGBALL) the environment's FREECAD_CH_C2P_BOUND in seconds, "off" for none
+double corner2PartBound()
+{
+    const char* value = std::getenv("FREECAD_CH_C2P_BOUND");
+    if (!value || !*value) {
+        return corner2PartCpuBound;
+    }
+    if (std::string(value) == "off") {
+        return 0.0;
+    }
+    const double seconds = std::atof(value);
+    return seconds > 0.0 ? seconds : corner2PartCpuBound;
+}
+
+/// Sets the deadline for one constructCorner2Part() and clears it after
+struct C2pBudget
+{
+    C2pBudget()
+        : start(KernelBudget::threadCpuSeconds())
+    {
+        c2pBound = corner2PartBound();
+        c2pDeadline = c2pBound > 0.0 ? start + c2pBound : -1.0;
+    }
+    double spent() const
+    {
+        return KernelBudget::threadCpuSeconds() - start;
+    }
+    const double start;
+    ~C2pBudget()
+    {
+        c2pDeadline = -1.0;
+    }
+    C2pBudget(const C2pBudget&) = delete;
+    C2pBudget& operator=(const C2pBudget&) = delete;
+};
+
+/// Refuses where Corner2Part is past its bound
+void c2pWithinBound(const std::string& what)
+{
+    if (c2pDeadline >= 0.0 && KernelBudget::threadCpuSeconds() > c2pDeadline) {
+        refuse("Corner2Part: past its cost bound of " + describe(c2pBound) + " s of computing time, before "
+               + what);
+    }
+}
+
 template<class Operation>
 TopoDS_Shape c2pBoolean(
     const TopoDS_Shape& shape,
@@ -23675,6 +23734,7 @@ TopoDS_Shape c2pBoolean(
     operation.SetTools(toolShapes);
     operation.SetNonDestructive(Standard_True);
     operation.SetRunParallel(Standard_False);
+    c2pWithinBound(what);
     operation.Build();
     if (!operation.IsDone() || operation.HasErrors()) {
         refuseBoolean("Corner2Part: " + what + " failed");
@@ -24461,6 +24521,7 @@ TopoDS_Shape constructCorner2Part(
     ShapeMapper& mapper
 )
 {
+    const C2pBudget budget;
     const TopoShape base(baseShape);
     Context ctx(base, request);
     for (const auto& edge : edges) {
@@ -24498,17 +24559,21 @@ TopoDS_Shape constructCorner2Part(
     // (from r / 4: a parting vertex's crease is near it, and a run-on along a loft's extended patch
     // is the shorter the better)
     double reach = 0.25 * radius;
+    // The round that kept an end cap at the last reach: cut first at the next, since a pass with a
+    // cap left is only doubled (ops#1370: at h6b r 2 a fifth of the time). The fills keep their order
+    size_t capped = n;
     for (;; reach *= 2.0) {
         if (reach > cap * (1.0 + 1e-12)) {
             refuse("Corner2Part: a round's run-on is not cut away by its partners within "
                    + describe(cap));
         }
+        c2pWithinBound("the rounds at the reach " + describe(reach));
         rounds.clear();
         airs.clear();
-        fills.clear();
+        fills.assign(n, TopoDS_Shape());
         partners.assign(n, {});
         std::vector<Bnd_Box> boxes;
-        std::vector<TopoDS_Shape> rounded;
+        std::vector<TopoDS_Shape> rounded(n);
         std::vector<double> t0(n);
         std::vector<double> t1(n);
         for (size_t i = 0; i < n; ++i) {
@@ -24520,17 +24585,21 @@ TopoDS_Shape constructCorner2Part(
             // The air A_i (outside both faces, extended) over the fill and well past it
             // (a partner's fill lies within its reach and a contact distance of the vertex)
             airs.push_back(airOf(ring[i], reach + 1.5 * radius, 2.0 * (reach + 2.0 * radius)));
-            rounded.push_back(
-                c2pBoolean<BRepAlgoAPI_Cut>(airs.back(), {rounds.back().fill}, "a rounded air")
-            );
         }
-        bool capLeft = false;
-        for (size_t i = 0; i < n; ++i) {
+        // A round's air less its fill, made when a partner's cut first needs it
+        auto roundedAir = [&](size_t j) -> const TopoDS_Shape& {
+            if (rounded[j].IsNull()) {
+                rounded[j] = c2pBoolean<BRepAlgoAPI_Cut>(airs[j], {rounds[j].fill}, "a rounded air");
+            }
+            return rounded[j];
+        };
+        // Cuts round i by its partners' airs; true if a face of its end caps is left
+        auto cutRound = [&](size_t i) {
             std::vector<TopoDS_Shape> cutters;
             for (size_t j = 0; j < n; ++j) {
                 if (j != i && !boxes[i].IsOut(boxes[j])) {
                     partners[i].push_back(j);
-                    cutters.push_back(rounded[j]);
+                    cutters.push_back(roundedAir(j));
                 }
             }
             if (partners[i].empty()) {
@@ -24556,11 +24625,23 @@ TopoDS_Shape constructCorner2Part(
                 }
             }
             rounds[i].faces = faces;
-            for (TopExp_Explorer it(fill, TopAbs_FACE); it.More() && !capLeft; it.Next()) {
+            fills[i] = fill;
+            for (TopExp_Explorer it(fill, TopAbs_FACE); it.More(); it.Next()) {
                 const TopoDS_Face& face = TopoDS::Face(it.Current());
-                capLeft = onEndCap(face, ring[i], t0[i]) || onEndCap(face, ring[i], t1[i]);
+                if (onEndCap(face, ring[i], t0[i]) || onEndCap(face, ring[i], t1[i])) {
+                    return true;
+                }
             }
-            fills.push_back(fill);
+            return false;
+        };
+        bool capLeft = capped < n && cutRound(capped);
+        for (size_t i = 0; i < n && !capLeft; ++i) {
+            if (i != capped) {
+                capLeft = cutRound(i);
+                if (capLeft) {
+                    capped = i;
+                }
+            }
         }
         if (!capLeft) {
             break;
@@ -24712,7 +24793,8 @@ TopoDS_Shape constructCorner2Part(
         }
     }
     FC_LOG("Corner2Part: built " << n << " rounds at the reach " << reach << ", residual "
-                                 << residual << ", tolerance " << largestTolerance(shape));
+                                 << residual << ", tolerance " << largestTolerance(shape) << ", in "
+                                 << budget.spent() << " s of computing time");
     return shape;
 }
 
