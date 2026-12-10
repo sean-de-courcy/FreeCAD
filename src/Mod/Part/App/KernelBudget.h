@@ -54,6 +54,9 @@ namespace Part::KernelBudget
  * isn't counted: a backstop on the clock, wallBackstop times the limit, stops a hang there.
  */
 PartExport double limit();
+/// The calling thread's own CPU time (user and kernel), in seconds; 0 where it can't be read. For a
+/// bound of a construction's own (Corner2Part's, ops#1370) on the same clock as limit()
+PartExport double threadCpuSeconds();
 
 /** The memory ceiling, in GB (ops#640, breakthrough 3): the same group's float
  * "GeometryMemoryLimit", default 4; 0 or less means none. A feature (any Scope, time-limited or

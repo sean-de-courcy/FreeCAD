@@ -13767,6 +13767,25 @@ class RingMitreTest(unittest.TestCase):
     as the cross-check. Three-edge vertices (h0, its chamfer, D's two, the box corner) are not
     asked: OCCT's result there is already Onshape's, asserted as a control that stays right"""
 
+    @classmethod
+    def setUpClass(cls):
+        # Corner2Part is off in this release (ops#1370); its construction is asserted here with it
+        # on and unbounded (its designed rings take 5 s to minutes). Tests 17c and 17d assert the
+        # bound and the release's default
+        import os
+
+        cls.oldBound = os.environ.get("FREECAD_CH_C2P")
+        os.environ["FREECAD_CH_C2P"] = "on"
+
+    @classmethod
+    def tearDownClass(cls):
+        import os
+
+        if cls.oldBound is None:
+            del os.environ["FREECAD_CH_C2P"]
+        else:
+            os.environ["FREECAD_CH_C2P"] = cls.oldBound
+
     def newFaces(self, base, result, scale=1.0):
         """The result's faces that lie in no base face's plane; asserts every base plane kept"""
         planes = [(f.Surface.Axis, f.Surface.Position) for f in base.Faces]
@@ -14359,6 +14378,98 @@ class RingMitreTest(unittest.TestCase):
                 del os.environ["FREECAD_CH_ROLLINGBALL"]
             else:
                 os.environ["FREECAD_CH_ROLLINGBALL"] = old
+
+    def testCorner2PartCostBound(self):
+        """17c. Corner2Part's cost bound (ops#1370): h6b at r 2 costs its construction about 34 s of
+        computing time (four reaches, 12 loft and plane rounds cut by their partners), 7 times the
+        bound of 5 s (the test hook FREECAD_CH_C2P=5). With the bound on, Corner2Part refuses and
+        today's outcome stands: the same as where it refuses for another reason (test 17b's
+        unmeasured round), never its 50 faces, and well inside the time the construction takes"""
+        import os
+        import time
+
+        base, picks = rm_ring_h6b()
+
+        def outcome():
+            try:
+                result = base.makeFillet(2.0, picks)
+            except Exception as refused:  # pylint: disable=broad-exception-caught
+                return ("error", str(refused))
+            return ("built", len(result.Faces), round(result.Volume, 6), result.isValid())
+
+        os.environ["FREECAD_CH_C2P"] = "5"
+        try:
+            start = time.process_time()
+            bounded = outcome()
+            spent = time.process_time() - start
+        finally:
+            os.environ["FREECAD_CH_C2P"] = "on"
+        old = os.environ.get("FREECAD_CH_ROLLINGBALL")
+        os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
+        try:
+            refused = outcome()
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_ROLLINGBALL"]
+            else:
+                os.environ["FREECAD_CH_ROLLINGBALL"] = old
+        if bounded[0] == "built":
+            self.assertNotEqual(bounded[1], 50)
+            self.assertEqual(bounded, refused)
+        else:
+            # Today's error, which names the refusal: the bound's here, 17b's there
+            mitres = "the vertex mitres refused: "
+            self.assertEqual(refused[0], "error")
+            self.assertIn(mitres + "Corner2Part: past its cost bound of 5 s", bounded[1])
+            self.assertEqual(bounded[1].split(mitres)[0], refused[1].split(mitres)[0])
+        self.assertLess(spent, 25.0)
+
+    def testCorner2PartOffByDefault(self):
+        """17d. Corner2Part is off in this release (ops#1370): with the test hook unset, h6b at r 2
+        (test 17c's ring) gives today's outcome, refused at Corner2Part's entry before any Boolean
+        with its own reason, the same as where it refuses for another reason (test 17b's
+        unmeasured round), never its 50 faces, and far below Corner2Part's cost"""
+        import os
+        import time
+
+        base, picks = rm_ring_h6b()
+
+        def outcome():
+            try:
+                result = base.makeFillet(2.0, picks)
+            except Exception as refused:  # pylint: disable=broad-exception-caught
+                return ("error", str(refused))
+            return ("built", len(result.Faces), round(result.Volume, 6), result.isValid())
+
+        del os.environ["FREECAD_CH_C2P"]
+        try:
+            start = time.process_time()
+            off = outcome()
+            spent = time.process_time() - start
+        finally:
+            os.environ["FREECAD_CH_C2P"] = "on"
+        old = os.environ.get("FREECAD_CH_ROLLINGBALL")
+        os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
+        try:
+            refused = outcome()
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_ROLLINGBALL"]
+            else:
+                os.environ["FREECAD_CH_ROLLINGBALL"] = old
+        # Today's outcome, the same as the reference run's. OCCT's corner blend on this ring moves
+        # with round-off (PLATFORM_LOCAL), so it may build on another platform, as 17c allows;
+        # an error names the refusal: the release's here, 17b's there
+        mitres = "the vertex mitres refused: "
+        self.assertEqual(off[0], refused[0])
+        if off[0] == "error":
+            self.assertIn(mitres + "Corner2Part: off in this release (ops#1370)", off[1])
+            self.assertEqual(off[1].split(mitres)[0], refused[1].split(mitres)[0])
+        else:
+            self.assertNotEqual(off[1], 50)
+            self.assertEqual(off[1:], refused[1:])
+        # Refused at entry: far below the unbounded construction's 34 s and 17c's 5 s bound
+        self.assertLess(spent, 5.0)
 
     def testCorner2PartNeutral(self):
         """18. Rings Corner2Part does not take keep section 4's construction: h6 at r 5 and notch D

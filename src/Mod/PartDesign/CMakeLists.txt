@@ -1865,7 +1865,6 @@ set(PartDesign_CompatGen8
     PartDesignTests/Compat/gen8/MANIFEST
     PartDesignTests/Compat/gen8/FilletLoftRing.FCStd
     PartDesignTests/Compat/gen8/FilletLoftRing.oracle.json
-    PartDesignTests/Compat/gen8/FilletLoftRing.delta.json
     PartDesignTests/Compat/gen8/FilletNotchCrease.FCStd
     PartDesignTests/Compat/gen8/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8/FilletNotchCrease.oracle.json
@@ -1893,7 +1892,6 @@ set(PartDesign_CompatGen8Macos
     PartDesignTests/Compat/gen8-macos/MANIFEST
     PartDesignTests/Compat/gen8-macos/FilletLoftRing.FCStd
     PartDesignTests/Compat/gen8-macos/FilletLoftRing.oracle.json
-    PartDesignTests/Compat/gen8-macos/FilletLoftRing.delta.json
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.FCStd
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.delta.json
     PartDesignTests/Compat/gen8-macos/FilletNotchCrease.oracle.json
@@ -1922,7 +1920,6 @@ set(PartDesign_CompatGen9
     PartDesignTests/Compat/gen9/MANIFEST
     PartDesignTests/Compat/gen9/FilletHipWedge.FCStd
     PartDesignTests/Compat/gen9/FilletHipWedge.oracle.json
-    PartDesignTests/Compat/gen9/FilletHipWedge.delta.json
     PartDesignTests/Compat/gen9/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9/PipeBendJoin.oracle.json
     PartDesignTests/Compat/gen9/PipeBendJoin.delta.json
@@ -1941,7 +1938,6 @@ set(PartDesign_CompatGen9Macos
     PartDesignTests/Compat/gen9-macos/MANIFEST
     PartDesignTests/Compat/gen9-macos/FilletHipWedge.FCStd
     PartDesignTests/Compat/gen9-macos/FilletHipWedge.oracle.json
-    PartDesignTests/Compat/gen9-macos/FilletHipWedge.delta.json
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.FCStd
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.oracle.json
     PartDesignTests/Compat/gen9-macos/PipeBendJoin.delta.json
