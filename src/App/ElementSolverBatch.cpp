@@ -63,6 +63,7 @@ ElementHoldsPointAlongFunction elementHoldsPointAlongFunction = nullptr;
 ElementSweepDirectionFunction elementSweepDirectionFunction = nullptr;
 ElementUpToFacesFunction elementUpToFacesFunction = nullptr;
 ElementUpToPathFunction elementUpToPathFunction = nullptr;
+MakerReplacementsFunction makerReplacementsFunction = nullptr;
 
 struct MigrationCounts
 {
@@ -593,6 +594,11 @@ void setElementUpToFacesFunction(ElementUpToFacesFunction function)
 void setElementUpToPathFunction(ElementUpToPathFunction function)
 {
     elementUpToPathFunction = function;
+}
+
+void setMakerReplacementsFunction(MakerReplacementsFunction function)
+{
+    makerReplacementsFunction = function;
 }
 
 void countReferenceMigration(const DocumentObject* owner, MigrationOutcome outcome)
@@ -3227,6 +3233,21 @@ bool solveElementReferences(DocumentObject* feature,
                 return elementUpToFacesFunction(geo, name.c_str(), point, faces, &all);
             };
             input.targetTag = namingTagOf(geo);  // FreeCAD-CH ops#654 S2
+        }
+        if (makerReplacementsFunction) {
+            // R1 (ops#1374): the old name's maker, by its tag either sign, in the target's
+            // document; the hook answers only for a fillet with a map valid for its shape now
+            const auto* doc = geo->getDocument();
+            input.replacementsOf =
+                [doc](const std::string& makerTag) -> const Data::MakerReplacements* {
+                const char* digits = makerTag.c_str() + (makerTag.rfind('-', 0) == 0 ? 1 : 0);
+                if (!doc || *digits == 0 || std::strlen(digits) > 15
+                    || std::strspn(digits, "0123456789") != std::strlen(digits)) {
+                    return nullptr;
+                }
+                const auto* maker = doc->getObjectByID(std::atol(digits));
+                return maker ? makerReplacementsFunction(maker) : nullptr;
+            };
         }
         if (elementUpToPathFunction) {
             input.upToPathInside = [geo](const std::string& name,

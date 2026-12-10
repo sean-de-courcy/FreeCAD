@@ -10990,6 +10990,82 @@ bool mitreRunOnCandidate(
 }
 }  // namespace
 
+namespace
+{
+
+// The plain mapped names of \a shape's element \a type \a index (the solver's form, plainName())
+std::vector<std::string> plainNamesOf(const TopoShape& shape, const char* type, int index)
+{
+    std::vector<std::string> names;
+    for (const auto& mapped :
+         shape.getElementMappedNames(Data::IndexedName::fromConst(type, index))) {
+        std::string name = mapped.first.toString();
+        if (name.find(Data::NameTable::Marker) != std::string::npos) {
+            name = Data::NameTable::instance().toPlain(name);
+        }
+        if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) {
+            names.push_back(std::move(name));
+        }
+    }
+    return names;
+}
+
+// What the fillet's vertex mitres replaced (ops#1374, `notes\sides-guard-3e-1374.md` 10.5): each
+// base vertex of \a input the construction mitred (\a vertices, every one in a class's scope when
+// it ran), with its plain names and those of the picked edges (\a contour) that meet at it. A
+// vertex whose names can't be read is left out, so the solver's rule refuses it.
+std::shared_ptr<const Data::MakerReplacements>
+mitreMap(const TopoShape& input,
+         const std::vector<FilletFallback::MitreVertex>& vertices,
+         const std::vector<TopoDS_Shape>& contour)
+{
+    auto map = std::make_shared<Data::MakerReplacements>();
+    const int count = input.countSubShapes(TopAbs_VERTEX);
+    auto touches = [](const TopoDS_Vertex& vertex, const gp_Pnt& at) {
+        const double tolerance = std::max(BRep_Tool::Tolerance(vertex), Precision::Confusion());
+        return BRep_Tool::Pnt(vertex).Distance(at) <= tolerance;
+    };
+    for (const auto& vertex : vertices) {
+        if (!vertex.reason.empty()) {
+            continue;
+        }
+        Data::MakerReplacements::Vertex entry;
+        for (int i = 1; i <= count; ++i) {
+            if (touches(TopoDS::Vertex(input.getSubShape(TopAbs_VERTEX, i)), vertex.at)) {
+                entry.names = plainNamesOf(input, "Vertex", i);
+                break;
+            }
+        }
+        for (const auto& edge : contour) {
+            if (edge.ShapeType() != TopAbs_EDGE) {
+                continue;
+            }
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(TopoDS::Edge(edge), first, last);
+            if ((first.IsNull() || !touches(first, vertex.at))
+                && (last.IsNull() || !touches(last, vertex.at))) {
+                continue;
+            }
+            const int index = input.findShape(edge);
+            if (index <= 0) {
+                continue;
+            }
+            for (auto& name : plainNamesOf(input, "Edge", index)) {
+                if (std::find(entry.edges.begin(), entry.edges.end(), name) == entry.edges.end()) {
+                    entry.edges.push_back(std::move(name));
+                }
+            }
+        }
+        if (!entry.names.empty() && !entry.edges.empty()) {
+            map->vertices.push_back(std::move(entry));
+        }
+    }
+    return map->vertices.empty() ? nullptr : map;
+}
+
+}  // namespace
+
 TopoShape& TopoShape::makeElementFillet(
     const TopoShape& shape,
     const std::vector<TopoShape>& edges,
@@ -11001,6 +11077,19 @@ TopoShape& TopoShape::makeElementFillet(
     if (!op) {
         op = Part::OpCodes::Fillet;
     }
+    // ops#1374: this build's map replaces the last one, and only its own mitred return leaves
+    // one: a nested call's note is cleared on every other exit
+    FilletFallback::noteMitred(nullptr);
+    struct MitreNoteScope
+    {
+        bool keep = false;
+        ~MitreNoteScope()
+        {
+            if (!keep) {
+                FilletFallback::noteMitred(nullptr);
+            }
+        }
+    } mitreNote;
     if (shape.isNull()) {
         FC_THROWM(NullShapeException, "Null shape");
     }
@@ -11337,6 +11426,11 @@ TopoShape& TopoShape::makeElementFillet(
     );
     if (outcome->vertexMitred) {
         if (finishConstruction(*this, *outcome, input, op)) {
+            // What the mitres replaced, for PR 646's migration of saved references (ops#1374)
+            FilletFallback::noteMitred(
+                mitreMap(input, creaseVertices, contourEdges.empty() ? edgeShapes : contourEdges)
+            );
+            mitreNote.keep = true;
             return *this;
         }
         // Naming it failed: today's path whole, as without the vertex mitres (the preference as
@@ -11345,6 +11439,8 @@ TopoShape& TopoShape::makeElementFillet(
         outcome = buildDressUp(
             mkFillet, input, inputEdges, request, "The fillet", prefer, reflex, mergedJointFirst
         );
+        // The corner-blend warning still says why the mitres are not in the result (P2)
+        outcome->vertexMitreReason = "their result could not be named";
     }
     if (outcome->blocked) {
         // Neither construction builds it, and OCCT's own round is valid and wrong there: never
@@ -11631,7 +11727,9 @@ TopoShape& TopoShape::makeElementFillet(
     }
     for (const auto& vertex : creaseVertices) {
         if (FilletFallback::cornerBlendAt(vertex)) {
-            FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+            FilletFallback::noteCornerBlend(
+                FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+            );
         }
     }
     makeElementShape(*mkFillet, input, op);
@@ -11842,7 +11940,8 @@ TopoShape& TopoShape::makeElementChamfer(
         }
         // FreeCAD-CH ops#942 (notes/chamfer-varying-angle-942.md 3 c, 4): every picked edge a
         // closed contour of its own, one of them along which the faces' angle varies: Onshape's
-        // chamfer is one ball rolled round it, which the construction builds before OCCT, with
+        // chamfer is a ball rolled round it (two offsets on a cone or free-form face, ops#1216),
+        // which the construction builds before OCCT, with
         // the width where PartDesign::Chamfer's WidthAt puts it (ChamferWidthScope)
         const FilletFallback::ChamferWidth& width = FilletFallback::chamferWidth();
         bool varying = false;
@@ -12085,6 +12184,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 "The chamfer",
                 varying
             );
+            // The corner-blend warning still says why the mitres are not in the result (P2)
+            outcome->vertexMitreReason = "their result could not be named";
         }
         if (varying) {
             if (outcome->preferred && finishConstruction(*this, *outcome, input, op)) {
@@ -12093,9 +12194,13 @@ TopoShape& TopoShape::makeElementChamfer(
             // A rim on a free-form face (freeFormRim above) or a rim in pieces fails at every WidthAt
             // where the construction refuses: OCCT's width all round there was never a varying
             // edge's chamfer before ops#1216 PR 3, and P2 wants no silent fallback (the Mac
-            // coordinator's ruling, ops#673 7330738649; c879's)
+            // coordinator's ruling, ops#673 7330738649; c879's). So does a rim whose two offsets
+            // could not be solved (ops#1216's cone-legs fix, skeptic change 1): it built one ball
+            // before, and OCCT's width all round would be a larger silent error
+            const bool legsUnsolved = !outcome->preferred
+                && outcome->reason.find(FilletFallback::legsUnsolvedRefusal) != std::string::npos;
             if (width.at != FilletFallback::WidthAt::narrowest || !narrowestKeepsOcctChamfer
-                || freeFormRim || rimInPieces) {
+                || freeFormRim || rimInPieces || legsUnsolved) {
                 FC_THROWM(
                     Base::CADKernelError,
                     "The chamfer along an edge whose faces' angle varies could not be built with "
@@ -12108,7 +12213,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 );
             }
             // The narrowest angle: OCCT's chamfer, the width on both faces all round, stands where
-            // it builds, as before (a chamfer that builds today never starts failing)
+            // it builds, as before (a chamfer that builds today never starts failing; except, since
+            // ops#1216's cone-legs fix, a cone rim whose two offsets can't be solved: above)
             if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
                 std::vector<TopoDS_Shape> plain;
                 for (const auto& edge : inputEdges) {
@@ -12190,7 +12296,9 @@ TopoShape& TopoShape::makeElementChamfer(
         keepOcctNarrowest();
         for (const auto& vertex : creaseVertices) {
             if (FilletFallback::cornerBlendAt(vertex)) {
-                FilletFallback::noteCornerBlend(FilletFallback::cornerBlendWarning(vertex.at));
+                FilletFallback::noteCornerBlend(
+                    FilletFallback::cornerBlendWarning(vertex.at, outcome->vertexMitreReason)
+                );
             }
         }
         return makeElementShape(mkChamfer, input, op);

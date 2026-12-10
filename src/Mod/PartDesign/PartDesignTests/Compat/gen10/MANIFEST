@@ -1,0 +1,18 @@
+{
+ "build": "26 3 0 Dev Build Dev Build Dev Build",
+ "date": "2026-12-07 21:36 UTC",
+ "files": {
+  "FilletNotchCreaseRefs.FCStd": "d3db28ee64223f83cb9f15e6c0d831332e52a3aa6a34c5dbaa48545985424cc8",
+  "FilletNotchCreaseRefs.oracle.json": "c8b6d957003663c4855e13f8926b899999bc4c891d73a3cdf6b9a49498223895"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 10,
+ "models": {
+  "FilletNotchCreaseRefs": [
+   "FilletNotchCreaseRefs"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "win32"
+}

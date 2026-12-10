@@ -1,0 +1,18 @@
+{
+ "build": "26 3 0 52629 (Git) https://github.com/sean-de-courcy/FreeCAD 2026/12/03 16:08:34 origin/infra/release-head-c899,origin/fix/i1324-revolve-tangent-poles e2a1ddf23fd0736fc6f1a8f5a872a7e7821a5b5a",
+ "date": "2026-12-08 00:00 UTC",
+ "files": {
+  "FilletNotchCreaseRefs.FCStd": "ea17f76a6b747b9aa8f723006af1c70db79135015c391a98f448a46b609e9ba8",
+  "FilletNotchCreaseRefs.oracle.json": "959b18ca21e17149326d977177735ea627e0e6df0bbe5d080048d92bfe80a782"
+ },
+ "forkRelease": 15,
+ "format": 1,
+ "generation": 10,
+ "models": {
+  "FilletNotchCreaseRefs": [
+   "FilletNotchCreaseRefs"
+  ]
+ },
+ "namingRevision": 28,
+ "platform": "darwin"
+}

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <locale>
@@ -4089,13 +4090,235 @@ int rankAmongTwins(std::string_view oldName,
     return pick;
 }
 
+namespace
+{
+
+// The most sides of \a a matched one-to-one by sides of \a b under sidesAgree()'s test (a
+// direction within \a angle with its sense, a curved side by its sign): an augmenting match.
+int keptSides(const std::vector<ElementFingerprint::Side>& a,
+              const std::vector<ElementFingerprint::Side>& b,
+              double angle)
+{
+    if (a.size() > 64 || b.size() > 64) {
+        return 0;
+    }
+    auto agree = [&](const ElementFingerprint::Side& x, const ElementFingerprint::Side& y) {
+        return x.curve == y.curve
+            && (x.curve
+                || std::atan2((x.direction % y.direction).Length(), x.direction * y.direction)
+                    <= angle);
+    };
+    std::vector<int> owner(b.size(), -1);
+    std::function<bool(std::size_t, std::vector<bool>&)> augment =
+        [&](std::size_t i, std::vector<bool>& seen) {
+            for (std::size_t j = 0; j < b.size(); ++j) {
+                if (seen[j] || !agree(a[i], b[j])) {
+                    continue;
+                }
+                seen[j] = true;
+                if (owner[j] < 0 || augment(static_cast<std::size_t>(owner[j]), seen)) {
+                    owner[j] = static_cast<int>(i);
+                    return true;
+                }
+            }
+            return false;
+        };
+    int kept = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        std::vector<bool> seen(b.size(), false);
+        if (augment(i, seen)) {
+            ++kept;
+        }
+    }
+    return kept;
+}
+
+// A source set as (tag number or tag, type, ID) triples, sorted and unique: one object whatever
+// its tag's sign (tagNumber()).
+std::set<std::tuple<std::string, char, std::string>> sourceIds(const std::vector<SourceSection>& sources)
+{
+    std::set<std::tuple<std::string, char, std::string>> ids;
+    for (const auto& source : sources) {
+        const auto number = tagNumber(source.tag);
+        const std::string tag = number ? std::to_string(*number) : source.tag;
+        for (const auto& id : source.ids) {
+            ids.emplace(tag, source.type, id);
+        }
+    }
+    return ids;
+}
+
+bool sameMakerTag(const std::string& a, const std::string& b)
+{
+    const auto x = tagNumber(a);
+    return !a.empty() && (x ? x == tagNumber(b) : a == b);
+}
+
+// R1-R4 of ops#1374 (`notes\sides-guard-3e-1374.md` 10.4) for a pick whose sides disagree with
+// the record's: true if the pick is the old vertex, with the corner blend its fillet no longer
+// builds (the old name's dropped linked name, made from a vertex the map lists) swapped for at
+// most one of that vertex's picked edges' rounds. R1's object test (a fillet, a map valid for its
+// shape) is the hook's; R5 (alone at the place) the caller's. \a text gets the evidence.
+bool mitreReplaced(const ElementFingerprint& saved,
+                   const ElementFingerprint& pick,
+                   const std::vector<std::string>& names,
+                   std::string_view oldName,
+                   const MakerReplacements& map,
+                   double angle,
+                   std::string& text)
+{
+    if (map.vertices.empty() || oldName.empty()) {
+        return false;
+    }
+    // R1: the maker's tag in the record's marks (the closure the target was built from)
+    const std::string maker = NameAncestry::makerTag(oldName);
+    const auto makerNumber = tagNumber(maker);
+    if (!makerNumber || saved.marks.empty()
+        || std::none_of(saved.marks.begin(), saved.marks.end(), [&](const auto& mark) {
+               return mark.tag == *makerNumber;
+           })) {
+        return false;
+    }
+    // R2: vertices with sides, at least two kept
+    if (saved.type != 'V' || pick.type != 'V' || saved.sides.empty() || pick.sides.empty()) {
+        return false;
+    }
+    const int kept = keptSides(saved.sides, pick.sides, angle);
+    if (kept < 2) {
+        return false;
+    }
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    if (oldSections.empty()) {
+        return false;
+    }
+    const auto oldCopies = copyContexts(oldName);
+    const DecodedMappedSection oldTop = decodeSection(oldSections.front());
+    const auto oldIds = sourceIds(knownSourcesOf(oldName));
+    auto has = [](const std::vector<std::string>& list, const std::string& x) {
+        return std::find(list.begin(), list.end(), x) != list.end();
+    };
+    auto reaches = [](const std::string& name, const std::string& ancestor) {
+        return NameAncestry::reaches(name, ancestor) != NameAncestry::Reach::None;
+    };
+    for (const auto& name : names) {
+        // R3: the same sections but the maker's, the same copies, the maker's section equal but
+        // for its linked names
+        const auto sections = NameAncestry::splitSections(name);
+        if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies
+            || !std::equal(sections.begin() + 1, sections.end(), oldSections.begin() + 1)) {
+            continue;
+        }
+        DecodedMappedSection top = decodeSection(sections.front());
+        std::vector<std::string> dropped;
+        std::vector<std::string> added;
+        int linksKept = 0;
+        auto placeholder = [](const std::string& link) {
+            return link.empty() || link == Data::EMPTY_VALUE;
+        };
+        for (const auto& link : oldTop.linkedNames) {
+            if (placeholder(link)) {
+                continue;
+            }
+            if (has(top.linkedNames, link)) {
+                ++linksKept;
+            }
+            else {
+                dropped.push_back(link);
+            }
+        }
+        for (const auto& link : top.linkedNames) {
+            if (!placeholder(link) && !has(oldTop.linkedNames, link)) {
+                added.push_back(link);
+            }
+        }
+        top.linkedNames = oldTop.linkedNames;
+        if (!(top == oldTop) || dropped.size() != 1 || added.size() > 1 || linksKept < 2) {
+            continue;
+        }
+        const std::string& d = dropped.front();
+        if (!sameMakerTag(NameAncestry::makerTag(d), maker)) {
+            continue;
+        }
+        const auto dIds = sourceIds(knownSourcesOf(d));
+        if (dIds.empty()) {
+            continue;
+        }
+        // The map's vertex the blend was made from: in D's ancestry, with D's sources
+        const MakerReplacements::Vertex* x = nullptr;
+        for (const auto& vertex : map.vertices) {
+            if (std::any_of(vertex.names.begin(), vertex.names.end(), [&](const auto& v) {
+                    return reaches(d, v) && sourceIds(knownSourcesOf(v)) == dIds;
+                })) {
+                x = &vertex;
+                break;
+            }
+        }
+        if (!x) {
+            continue;
+        }
+        // X's picked edges' sources: the only ones the pick may bring in
+        std::set<std::tuple<std::string, char, std::string>> edgeIds;
+        for (const auto& edge : x->edges) {
+            const auto ids = sourceIds(knownSourcesOf(edge));
+            edgeIds.insert(ids.begin(), ids.end());
+        }
+        if (!added.empty()) {
+            const std::string& a = added.front();
+            const auto aIds = sourceIds(knownSourcesOf(a));
+            if (!sameMakerTag(NameAncestry::makerTag(a), maker) || aIds.empty()
+                || std::none_of(x->edges.begin(), x->edges.end(), [&](const auto& edge) {
+                       const auto ids = sourceIds(knownSourcesOf(edge));
+                       return reaches(a, edge) && !ids.empty()
+                           && std::includes(ids.begin(), ids.end(), aIds.begin(), aIds.end());
+                   })) {
+                continue;
+            }
+        }
+        // R4: every old source but X's kept in this name, and nothing brought in but X's edges'
+        const auto ids = sourceIds(knownSourcesOf(name));
+        bool others = false;
+        bool lost = false;
+        for (const auto& id : oldIds) {
+            if (dIds.count(id)) {
+                continue;
+            }
+            others = true;
+            if (!ids.count(id)) {
+                lost = true;
+                break;
+            }
+        }
+        if (!others || lost
+            || std::any_of(ids.begin(), ids.end(), [&](const auto& id) {
+                   return !oldIds.count(id) && !edgeIds.count(id);
+               })) {
+            continue;
+        }
+        std::ostringstream corner;
+        corner.imbue(std::locale::classic());
+        if (const auto& at = saved.location ? saved.location : saved.center) {
+            corner << " at (" << at->x << ", " << at->y << ", " << at->z << ")";
+        }
+        text = "the fillet now meets in a crease at the corner" + corner.str()
+            + " it blended (FreeCAD-CH ops#1136), so its corner blend "
+            + d + " is replaced by " + (added.empty() ? std::string("nothing") : added.front())
+            + "; " + std::to_string(kept) + " of its " + std::to_string(saved.sides.size())
+            + " sides kept";
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 PlaceVerdict placeVerdict(const ElementFingerprint& saved,
                           const ElementFingerprint& pick,
                           const std::vector<std::string>& names,
                           std::string_view oldName,
                           bool lostSource,
                           const GeometryTolerances& tolerances,
-                          std::string* why)
+                          std::string* why,
+                          const MakerReplacements* replacements)
 {
     auto say = [&](PlaceVerdict verdict, std::string text) {
         if (why) {
@@ -4106,6 +4329,13 @@ PlaceVerdict placeVerdict(const ElementFingerprint& saved,
     // The sides (the "as it was" of I-S6): another element of the same size at the same place
     if (!saved.sides.empty() && !pick.sides.empty()
         && !sidesAgree(saved.sides, pick.sides, tolerances.angle)) {
+        // Unless the fillet that made the vertex now mitres the corner the record saw blended
+        // (ops#1374): its own migration, never quiet
+        std::string text;
+        if (replacements
+            && mitreReplaced(saved, pick, names, oldName, *replacements, tolerances.angle, text)) {
+            return say(PlaceVerdict::MitreReplaced, text);
+        }
         return say(PlaceVerdict::OtherSide, "its sides are not the old element's");
     }
     // An old name made from an index (a primitive's `Edge10;_;<Box1>;MKR;...;IDX`) has no source
@@ -5659,6 +5889,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         int twinSurvivor = -1;
         int renumbered = -1;
         std::string renumberedClause;
+        // The pick the fillet's own migration took (PlaceVerdict::MitreReplaced, ops#1374; -1:
+        // none) and its evidence clause: warned, never quiet
+        int mitrePick = -1;
+        std::string mitreClause;
         // The pick at renumbered is a twin of a renumbered group (TwinPick::Renumbered, ops#1334 3a)
         bool twinRenumbered = false;
         // Coincident twins renamed together (ops#1334 fix 3b): the ones at the place beside the
@@ -6908,10 +7142,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // feature that replaced the maker from another sketch (a rim padded again larger, its
         // inner edge where the old outer one was) shares nothing with it: its sides still break
         // it. The marks are judged as before.
+        // With \a withMap, a verdict still OtherSide after that is asked again with the old name's
+        // maker's map (MakerReplacements, ops#1374): PR 646's own migration, MitreReplaced.
         auto verdictOf = [&](const ElementFingerprint& pick,
                              const std::vector<std::string>& names,
                              bool lostSource,
-                             std::string* why) {
+                             std::string* why,
+                             bool withMap) {
             PlaceVerdict verdict =
                 placeVerdict(*saved, pick, names, oldName, lostSource, input.tolerances, why);
             if (verdict == PlaceVerdict::OtherSide && makerAbsent()
@@ -6922,6 +7159,19 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 sideless.sides.clear();
                 verdict =
                     placeVerdict(sideless, pick, names, oldName, lostSource, input.tolerances, why);
+            }
+            if (verdict == PlaceVerdict::OtherSide && withMap && input.replacementsOf) {
+                if (const MakerReplacements* map =
+                        input.replacementsOf(NameAncestry::makerTag(oldName))) {
+                    verdict = placeVerdict(*saved,
+                                           pick,
+                                           names,
+                                           oldName,
+                                           lostSource,
+                                           input.tolerances,
+                                           why,
+                                           map);
+                }
             }
             return verdict;
         };
@@ -7367,7 +7617,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // The record's verdict on a pick at the saved place (ops#526 D2, placeVerdict()): its
         // sides, and, when it lost the old name's sources (T1''s test), its sources' marks. Under
         // T1' only; Unjudged for a pick elsewhere. \a why gets the evidence.
-        auto verdictAt = [&](int position, std::string& why) {
+        auto verdictAt = [&](int position, std::string& why, bool withMap = false) {
             why.clear();
             if (!saved || !input.sameSource
                 || !atSamePlace(*saved,
@@ -7380,7 +7630,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             return verdictOf(fingerprintOf(pool.elements[position]),
                              pool.elements[position].names,
                              lostOldSource(position),
-                             &why);
+                             &why,
+                             withMap);
         };
         // The record's verdict applied to a single pick at \a position, chosen among \a rest: true
         // if the entry broke (another element at the old place: other sides, or a source that was
@@ -7392,12 +7643,40 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                const char* role,
                                std::string* clause = nullptr) {
             std::string why;
-            const PlaceVerdict verdict = verdictAt(position, why);
+            PlaceVerdict verdict = verdictAt(position, why, true);
             if (verdict == PlaceVerdict::Quiet || verdict == PlaceVerdict::Normal) {
                 if (clause) {
                     *clause = "; " + why;
                 }
                 return false;
+            }
+            // PR 646's own migration (ops#1374): the pick binds, warned, when it is alone at the
+            // place and no twin (R5); its text never goes into \a clause, which means drawn again
+            // (T1''s test off, the quieter level). Otherwise it breaks as other sides do.
+            if (verdict == PlaceVerdict::MitreReplaced) {
+                const auto& names = pool.elements[position].names;
+                std::size_t atPlace = 0;
+                for (const auto& element : pool.elements) {
+                    if (atSamePlace(*saved,
+                                    fingerprintOf(element),
+                                    input.diagonal,
+                                    input.tolerances,
+                                    input.continuationDistance)) {
+                        ++atPlace;
+                    }
+                }
+                const std::string old(oldName);
+                if (atPlace == 1 && saved->twinCount < 2 && state.twinSurvivor < 0
+                    && std::none_of(names.begin(),
+                                    names.end(),
+                                    [&](const auto& n) { return isTwinName(n, oldName); })
+                    && !holdsCodeSibling(names, old)) {
+                    state.mitrePick = position;
+                    state.mitreClause = "; " + why;
+                    return false;
+                }
+                verdict = PlaceVerdict::OtherSide;
+                why = "its sides are not the old element's";
             }
             if (verdict != PlaceVerdict::OtherSide && verdict != PlaceVerdict::WasThere
                 && verdict != PlaceVerdict::SourceGone) {
@@ -7455,6 +7734,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // GuessAnySource and D2's verdict at the place. \a redrawn: D2's verdict; \a gap: tier 3
         // found no nearest.
         auto takenOnIntegration = [&](int position, bool reach, bool redrawn, bool gap) {
+            // PR 646's migration's pick (ops#1374): `integration` broke it at the place
+            if (position == state.mitrePick) {
+                return false;
+            }
             const bool survivor = state.twinSurvivor >= 0;
             if ((reach ? !input.guessAnySource || survivor : survivor)
                 && otherOrigin(pool.elements[position], oldName)) {
@@ -7931,8 +8214,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     // old circle moved on, its other crossing tier 1's survivor, gives a pick D2
                     // calls drawn again, with the old circle's source lost. Outside the clause, D2's
                     // verdict stands for XP's pick at the place
+                    // A pick the fillet's own migration took (ops#1374) kept every source but the
+                    // mitred corner's (R4): T1''s source test is R4's there; the clause still breaks
                     if (!lacks && (twinClause || (nearest.index < 0 && !redrawn))
-                        && lostOldSource(pick)) {
+                        && !(state.mitrePick == pick && !twinClause) && lostOldSource(pick)) {
                         lacks = "source element";
                     }
                     if (!lacks && nearest.index < 0 && input.sameSource) {
@@ -8443,6 +8728,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 // The twin-pick rule's pure renumbering (ops#503 D1): its own words, which the
                 // batch never warns at the quieter level
+                if (k == state.mitrePick) {
+                    state.outcome.evidence += state.mitreClause;
+                }
                 if (k == state.renumbered) {
                     state.outcome.evidence += state.renumberedClause;
                     listCandidates(state, state.rankedTwins, "place");

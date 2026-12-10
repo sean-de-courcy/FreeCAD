@@ -1555,6 +1555,11 @@ std::string describe(const SampleReport& report)
 }
 
 
+double threadCpuSeconds()
+{
+    return ownCpuSeconds();
+}
+
 double limit()
 {
     const double value = App::GetApplication()

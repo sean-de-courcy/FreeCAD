@@ -134,6 +134,7 @@ from PartDesignTests.TestCornerSplitNaming import (  # FreeCAD-CH, ops#852
     TestCornerThroughSketchEditBody,
 )
 from PartDesignTests.TestHoleDepth import TestHoleDepth  # FreeCAD-CH, ops#640
+from PartDesignTests.TestMitreMigration import TestMitreMigration  # FreeCAD-CH, ops#1374
 from PartDesignTests.TestBoolean import TestBoolean
 from PartDesignTests.TestBaseFeature import TestBaseFeature
 from PartDesignTests.TestCrossBody import TestCrossBody
@@ -249,6 +250,7 @@ from PartDesignTests.TestSolidOps import TestThicken, TestThickenOnshapeOptions,
 # TestThickenObliqueLeg fails on Windows at its fixture (5 tests, known: tests/known-failures, ops#753)
 from PartDesignTests.TestSolidOps import TestThickenObliqueLeg, TestThickenSeamLeg, TestThickenPlanarCaps  # FreeCAD-CH (ops#640)
 from PartDesignTests.TestSolidOps import TestThickenSheetCaps  # FreeCAD-CH (ops#889)
+from PartDesignTests.TestSolidOps import TestThickenLegEnd  # FreeCAD-CH (ops#1223)
 
 # Studio features (FreeCAD-CH, ops#654, ops#655)
 from PartDesignTests.TestStudioList import (
@@ -292,3 +294,4 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatBuiltDeltas, TestC
 from PartDesignTests.Compat.TestCompatRecord import TestCompatNamesAndTypeEntries, TestCompatNamesBothKinds  # ops#1377
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
+from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367

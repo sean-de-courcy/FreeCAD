@@ -217,6 +217,8 @@ jobs:
 
     # On Windows the CLI tests run on the build dir (the install tests are skipped there);
     # FreeCAD's LibPack Windows build, which ran them upstream, isn't carried.
+    # 200 min (was 150; ops#1235, ops#1217): train C's candidate 615b3e7061 was cut at 150 in TestRevolve on 2026-12-10;
+    # a warm-cache build (~25 min) plus 200 fits GitHub's 360. Before:
     # 150 min (was 110, ops#1369: PR 676 cut at 110 in TestRevolve, 677 took 99, 675 93, 648 73);
     # 110 min (was 75, before that 30; ops#640): on 2026-12-02 the same suite took 51 min on one
     # Windows runner and was cut at 75 on another (PR 621, in TestStudioPatterns; ops#1259). The job
@@ -224,7 +226,7 @@ jobs:
     # these 150 and the later steps fits.
     - name: FreeCAD CLI tests on build dir
       if: (inputs.testOnBuildDir || runner.os == 'Windows') && !cancelled() && steps.build.outcome == 'success'
-      timeout-minutes: 150
+      timeout-minutes: 200
       uses: ./.github/workflows/actions/runPythonTests
       with:
         testDescription: "CLI tests on build dir"
@@ -290,9 +292,11 @@ jobs:
     # macOS only. Green runs took 6.4-9.9 min on 2026-10-12, and 10 min timed out (ops#302). On 2026-10-27 the
     # same tests took 946-1213 s (runner variance), and 20 min timed out. On 2026-11-13 (fork PR 445, lx6) 35 min
     # timed out with the suite still passing, grown past 9000 tests, as the build-dir step before it (ops#640).
+    # On 2026-12-08 the suite (10911 tests) took 75.2 min and 75 min cut it twice (fork PRs 702, 705): 120 (ops#1235).
+    # On 2026-12-10 train C's candidate 615b3e7061 was cut at 120 in FilletFallbackTest (two tests of 12-15 min each): 200.
     - name: FreeCAD CLI tests on install
       if: runner.os != 'Windows' && !cancelled() && steps.build.outcome == 'success'
-      timeout-minutes: 75
+      timeout-minutes: 200
       uses: ./.github/workflows/actions/runPythonTests
       with:
         testDescription: "CLI tests on install"

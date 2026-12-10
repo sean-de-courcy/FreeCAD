@@ -95,6 +95,7 @@
 #include <App/ElementSolverBatch.h>
 #include <App/ElementNamingUtils.h>
 #include <App/ElementSolver.h>
+#include "FilletFallback.h"
 #include <App/NameTable.h>
 #include <App/Placement.h>
 #include <App/Datums.h>
@@ -1382,6 +1383,22 @@ bool elementHoldsPoint(
 }
 
 const bool elementHoldsPointRegistered = (App::setElementHoldsPointFunction(&elementHoldsPoint), true);
+
+// What a fillet replaced in its last build, if it holds the shape that build gave (ops#1374,
+// App::MakerReplacementsFunction): R1's object test. Only Part::Fillet and PartDesign::Fillet
+// keep one (FilletFallback::MitreMapOwner); any other object answers none.
+const Data::MakerReplacements* makerReplacements(const App::DocumentObject* maker)
+{
+    const auto* owner = dynamic_cast<const FilletFallback::MitreMapOwner*>(maker);
+    const auto* feature = dynamic_cast<const Part::Feature*>(maker);
+    if (!owner || !feature) {
+        return nullptr;
+    }
+    return owner->mitreRecord.validFor(feature->Shape.getShape().getShape());
+}
+
+const bool makerReplacementsRegistered
+    = (App::setMakerReplacementsFunction(&makerReplacements), true);
 
 // Whether the line through a point along a direction meets a face of Shape inside it, not on its
 // boundary, within the distance of the point (App::ElementHoldsPointAlongFunction, PR 366 round

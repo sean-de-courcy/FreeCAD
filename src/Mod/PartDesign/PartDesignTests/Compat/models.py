@@ -507,6 +507,22 @@ ROLL_FORWARD = {"ReorderBar": ReorderBarRollForward}
 # citing its issue}. Gathered from the groups' PLATFORM_LOCAL below.
 PLATFORM_LOCAL = {}
 
+# Models whose other-platform half is read a little differently at the open only (its recompute
+# and round trip pass at full strength): that half's open, and pass 5's record of it as read,
+# compare at the cross-platform tolerance; every other pass is unchanged, names and shape numbers
+# included (notes/compat-platform-local.md, "Open-only mark"): {name: reason, citing its issue}.
+# Gathered from the groups' OPEN_CROSS_TOLERANCE below.
+OPEN_CROSS_TOLERANCE = {}
+
+# Models whose result is the same geometry on both platforms with its elements numbered or
+# counted by round-off (notes/compat-platform-order.md): {name: (rules, reason citing its issue)},
+# `rules` holding "references" (a reference's delta rows serve it at whatever index the build
+# gives the same kind of element: every half), "counts" (the other-platform half's passes after
+# the open compare no names line and no face, edge or vertex count), or both. Gathered from the
+# groups' PLATFORM_LOCAL_ORDER below.
+PLATFORM_LOCAL_ORDER = {}
+ORDER_RULES = ("references", "counts")
+
 
 # The B1 models, in generation order.
 MODELS = {
@@ -543,6 +559,8 @@ for _group in (
 ):
     MODELS.update((f.__name__, f) for f in _group.MODELS)
     PLATFORM_LOCAL.update(getattr(_group, "PLATFORM_LOCAL", {}))
+    OPEN_CROSS_TOLERANCE.update(getattr(_group, "OPEN_CROSS_TOLERANCE", {}))
+    PLATFORM_LOCAL_ORDER.update(getattr(_group, "PLATFORM_LOCAL_ORDER", {}))
 
 # ops#317 PR E1: a variables copy, for the next generation.
 MODELS[VarSetCopyDriven.__name__] = VarSetCopyDriven

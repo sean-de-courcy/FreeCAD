@@ -1,59 +1,633 @@
 {
- "approved": "standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02",
+ "approved": "ops#1265 volumes: standing rule: a silent-wrong fix goes ahead (WORKFLOW.md section 2), mac1265 2026-12-02; ops#1216: Sean, typed in the coordinator's chat 12-05 ~22:1xZ: \"Yes, allow the change everywhere.\" (c909, R3)",
  "changes": {
   "ChamferVaryingAngle": {
    "BaseFeature.shape.volume": {
-    "abs": 1e-05,
     "new": 114283.18530716901,
     "old": 114283.18530197836,
-    "rel": 1e-08
+    "rel": 1e-09
    },
    "BaseFeature001.shape.volume": {
-    "abs": 1e-05,
     "new": 20037.079370664746,
     "old": 20037.079371177122,
-    "rel": 1e-08
+    "rel": 1e-09
    },
    "Body.shape.volume": {
-    "abs": 1e-05,
     "new": 114355.82567897277,
     "old": 114355.82582249568,
+    "rel": 1e-09
+   },
+   "Body001.shape.area": {
+    "new": 5004.503960044192,
+    "old": 5003.3096219243425,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "Body001.shape.centre[0]": {
+    "abs": 1e-05,
+    "new": -7.458245560278468e-07,
+    "old": 9.217561386782784e-07,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "Body001.shape.centre[1]": {
+    "abs": 1e-05,
+    "new": 1.1258328956836063e-07,
+    "old": 1.2202190175721966e-06,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "Body001.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 9.32805846976689,
+    "old": 9.327933057236937,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
     "rel": 1e-08
    },
    "Body001.shape.volume": {
-    "abs": 1e-05,
+    "new": 20004.771258680146,
+    "old": 20002.742602929215,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 3e-08
+   },
+   "Body001.shape.volume @open": {
     "new": 20002.742605369727,
     "old": 20002.742602929215,
-    "rel": 1e-08
+    "rel": 3e-08
    },
    "Body001Base.shape.volume": {
-    "abs": 1e-05,
     "new": 20037.079370664746,
     "old": 20037.079371177122,
-    "rel": 1e-08
+    "rel": 1e-09
    },
    "BodyBase.shape.volume": {
-    "abs": 1e-05,
     "new": 114283.18530716901,
     "old": 114283.18530197836,
-    "rel": 1e-08
+    "rel": 1e-09
    },
    "Chamfer.shape.volume": {
-    "abs": 1e-05,
     "new": 114355.82567897277,
     "old": 114355.82582249568,
+    "rel": 1e-09
+   },
+   "HoleChamfer.shape.area": {
+    "new": 5004.503960044192,
+    "old": 5003.3096219243425,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamfer.shape.centre[0]": {
+    "abs": 1e-05,
+    "new": -7.458245560221637e-07,
+    "old": 9.21756138683962e-07,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.centre[1]": {
+    "abs": 1e-05,
+    "new": 1.1258328954562867e-07,
+    "old": 1.2202190175721966e-06,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-08
+   },
+   "HoleChamfer.shape.centre[2]": {
+    "abs": 1e-05,
+    "new": 9.32805846976689,
+    "old": 9.327933057236937,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
     "rel": 1e-08
    },
    "HoleChamfer.shape.volume": {
-    "abs": 1e-05,
+    "new": 20004.771258680146,
+    "old": 20002.742602929215,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 3e-08
+   },
+   "HoleChamfer.shape.volume @open": {
     "new": 20002.742605369727,
     "old": 20002.742602929215,
-    "rel": 1e-08
+    "rel": 3e-08
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).area": {
+    "new": 25.449597605760538,
+    "old": 26.315177136886653,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[0]": {
+    "new": 12.442575587956432,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[1]": {
+    "new": 12.442575587614796,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.AttachmentSupport[0] (Face4 -> Face4).centre[2]": {
+    "new": 10.192747949362069,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.Placement.base[0]": {
+    "abs": 1e-08,
+    "new": 12.442575587956432,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint0.Placement.base[1]": {
+    "abs": 1e-08,
+    "new": 12.442575587614796,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint0.Placement.base[2]": {
+    "abs": 1e-08,
+    "new": 10.192747949362069,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint0.shape.box[0]": {
+    "new": 12.442575587956432,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.box[1]": {
+    "new": 12.442575587614796,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.box[2]": {
+    "new": 10.192747949362069,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.box[3]": {
+    "new": 12.442575587956432,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.box[4]": {
+    "new": 12.442575587614796,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.box[5]": {
+    "new": 10.192747949362069,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.centre[0]": {
+    "new": 12.442575587956432,
+    "old": 12.435854417415301,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.centre[1]": {
+    "new": 12.442575587614796,
+    "old": 12.43585441468569,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint0.shape.centre[2]": {
+    "new": 10.192747949362069,
+    "old": 10.194231628632107,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[0]": {
+    "new": 12.728709258236233,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[1]": {
+    "new": 12.728709257775451,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).centre[2]": {
+    "new": 10.122214075141546,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][0]": {
+    "new": 9.78297980775749,
+    "old": 9.750868161636244,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][1]": {
+    "new": 15.361744677583753,
+    "old": 15.381725377847323,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).ends[0][2]": {
+    "new": 10.138235659388506,
+    "old": 10.140257887197565,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.AttachmentSupport[0] (Edge4 -> Edge4).length": {
+    "new": 24.513441153717714,
+    "old": 24.735911801059586,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.Placement.base[0]": {
+    "abs": 1e-08,
+    "new": 12.728709258236233,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint1.Placement.base[1]": {
+    "abs": 1e-08,
+    "new": 12.728709257775451,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint1.Placement.base[2]": {
+    "abs": 1e-08,
+    "new": 10.122214075141546,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint1.shape.box[0]": {
+    "new": 12.728709258236233,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.box[1]": {
+    "new": 12.728709257775451,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.box[2]": {
+    "new": 10.122214075141546,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.box[3]": {
+    "new": 12.728709258236233,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.box[4]": {
+    "new": 12.728709257775451,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.box[5]": {
+    "new": 10.122214075141546,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.centre[0]": {
+    "new": 12.728709258236233,
+    "old": 12.725644754848725,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.centre[1]": {
+    "new": 12.728709257775451,
+    "old": 12.725644755926918,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint1.shape.centre[2]": {
+    "new": 10.122214075141546,
+    "old": 10.123973517572017,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[0]": {
+    "new": 12.180394047540677,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[1]": {
+    "new": 12.18039404829716,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).centre[2]": {
+    "new": 9.978121105312619,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][0]": {
+    "new": 9.909849007444258,
+    "old": 9.89612067793501,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).ends[0][1]": {
+    "new": 14.152489694563581,
+    "old": 14.13876136505421,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.AttachmentSupport[0] (Edge9 -> Edge9).length": {
+    "new": 19.16838124397517,
+    "old": 19.175577489336206,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.Placement.base[0]": {
+    "abs": 1e-08,
+    "new": 12.180394047540677,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint2.Placement.base[1]": {
+    "abs": 1e-08,
+    "new": 12.18039404829716,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint2.Placement.base[2]": {
+    "abs": 1e-08,
+    "new": 9.978121105312619,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "HoleChamferPoint2.shape.box[0]": {
+    "new": 12.180394047540677,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.box[1]": {
+    "new": 12.18039404829716,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.box[2]": {
+    "new": 9.978121105312619,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.box[3]": {
+    "new": 12.180394047540677,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.box[4]": {
+    "new": 12.18039404829716,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.box[5]": {
+    "new": 9.978121105312619,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.centre[0]": {
+    "new": 12.180394047540677,
+    "old": 12.16945291725581,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.centre[1]": {
+    "new": 12.18039404829716,
+    "old": 12.169452917966796,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "HoleChamferPoint2.shape.centre[2]": {
+    "new": 9.978121105312619,
+    "old": 9.977550391839715,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
    }
   }
  },
  "format": 1,
- "issue": "ops#1265",
+ "issue": "ops#1265, ops#1216",
  "label": "compat-change",
- "why": "Shape.Volume: exact boundary integrals for plane, cylinder and extrusion faces (OCCT's adaptive integration read up to 2e-5 off on cylinders bounded by B-spline edges); volumes move by at most 1.0e-7 relative, StadiumPad to its closed form; held at the gate's cross-platform tolerance (1e-8, 1e-5 mm): a varying-angle chamfer's approximated surfaces recompute 2.4e-9 apart on macOS from run to run"
+ "why": "ops#1265: Shape.Volume: exact boundary integrals for plane, cylinder and extrusion faces (OCCT's adaptive integration read up to 2e-5 off on cylinders bounded by B-spline edges); volumes move by at most 1.0e-7 relative, StadiumPad to its closed form; held at the gate's cross-platform tolerance (1e-8, 1e-5 mm): a varying-angle chamfer's approximated surfaces recompute 2.4e-9 apart on macOS from run to run. ops#1216: A varying-angle chamfer along a hole's rim in a cone (the cone kind) is two constant offsets solved so that both legs are the width at the reference station, Onshape's construction (RB304): each hole's cut goes 8.584185 to 8.077110 (-5.9 %), the chamfer's elements keep their names at their new places (names entries), and on a naming migration (gen6) the three datum points on the chamfer face and its rails break Float entries hold at the gate's cross-platform tolerance (1e-8, 1e-5 mm): each half's new values are the macOS build's, re-recorded on integration c461eee86f (ops#1217; the Windows halves' datum renumbering is the base's face order: Face6 is the same -135 deg hole's chamfer face), read on the other platform too, and the chamfer's approximated surfaces recompute 2.4e-9 apart on macOS (ops#1265)."
 }
