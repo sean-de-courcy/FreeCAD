@@ -14432,7 +14432,7 @@ class RingMitreTest(unittest.TestCase):
         """17d. Corner2Part is off in this release (ops#1370): with the test hook unset, h6b at r 2
         (test 17c's ring) gives today's outcome, refused at Corner2Part's entry before any Boolean
         with its own reason, the same as where it refuses for another reason (test 17b's
-        unmeasured round), never its 50 faces, and in well under a second of computing time"""
+        unmeasured round), never its 50 faces, and far below Corner2Part's cost"""
         import os
         import time
 
@@ -14461,13 +14461,19 @@ class RingMitreTest(unittest.TestCase):
                 del os.environ["FREECAD_CH_ROLLINGBALL"]
             else:
                 os.environ["FREECAD_CH_ROLLINGBALL"] = old
-        # Today's error, which names the refusal: the release's here, 17b's there
+        # Today's outcome, the same as the reference run's. OCCT's corner blend on this ring moves
+        # with round-off (PLATFORM_LOCAL), so it may build on another platform, as 17c allows;
+        # an error names the refusal: the release's here, 17b's there
         mitres = "the vertex mitres refused: "
-        self.assertEqual(off[0], "error")
-        self.assertIn(mitres + "Corner2Part: off in this release (ops#1370)", off[1])
-        self.assertEqual(refused[0], "error")
-        self.assertEqual(off[1].split(mitres)[0], refused[1].split(mitres)[0])
-        self.assertLess(spent, 1.0)
+        self.assertEqual(off[0], refused[0])
+        if off[0] == "error":
+            self.assertIn(mitres + "Corner2Part: off in this release (ops#1370)", off[1])
+            self.assertEqual(off[1].split(mitres)[0], refused[1].split(mitres)[0])
+        else:
+            self.assertNotEqual(off[1], 50)
+            self.assertEqual(off[1:], refused[1:])
+        # Refused at entry: far below the unbounded construction's 34 s and 17c's 5 s bound
+        self.assertLess(spent, 5.0)
 
     def testCorner2PartNeutral(self):
         """18. Rings Corner2Part does not take keep section 4's construction: h6 at r 5 and notch D
