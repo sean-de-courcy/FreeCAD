@@ -23676,16 +23676,29 @@ thread_local double c2pBound = 0.0;
 /// The bound for this run from FREECAD_CH_C2P: corner2PartOff, 0 for none, or seconds
 double corner2PartBound()
 {
+    std::string text;
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_C2P") == 0 && value) {
+        text = value;
+        std::free(value);
+    }
+#else
     const char* value = std::getenv("FREECAD_CH_C2P");
-    if (!value || !*value) {
+    if (value) {
+        text = value;
+    }
+#endif
+    if (text.empty()) {
         return corner2PartOff;
     }
-    if (std::string(value) == "on") {
+    if (text == "on") {
         return 0.0;
     }
     char* end = nullptr;
-    const double seconds = std::strtod(value, &end);
-    return end != value && *end == '\0' && seconds > 0.0 ? seconds : corner2PartOff;
+    const double seconds = std::strtod(text.c_str(), &end);
+    return end != text.c_str() && *end == '\0' && seconds > 0.0 ? seconds : corner2PartOff;
 }
 
 /// Refuses where Corner2Part is off; sets the deadline for one constructCorner2Part() and clears
