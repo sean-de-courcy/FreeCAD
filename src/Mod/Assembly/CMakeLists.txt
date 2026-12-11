@@ -82,6 +82,7 @@ SET(AssemblyTests_SRCS
     AssemblyTests/TestAssemblyPatternsGui.py
     AssemblyTests/TestUndoRegenerateGui.py
     AssemblyTests/TestTriadGui.py
+    AssemblyTests/TestGizmoGui.py
     AssemblyTests/TestFreeInstances.py
     AssemblyTests/TestFreeInstancesGui.py
     AssemblyTests/TestMateAfterEdits.py
