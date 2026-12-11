@@ -1654,6 +1654,11 @@ bool OverlayTabWidget::getAutoHideRect(QRect& rect) const
         default:
             break;
     }
+    // An idle Tasks card hides even while the focus is still in it (it stays there after OK or
+    // Cancel, and a focused overlay is not overlaid): that kept the empty "Tasks" panel (ops#1403)
+    if (idleTaskOverlay(autoMode, count())) {
+        return true;
+    }
     return _state != State::Showing && overlaid && checkAutoHide();
 }
 

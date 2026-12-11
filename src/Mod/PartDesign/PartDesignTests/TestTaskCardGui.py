@@ -297,8 +297,8 @@ class TestTaskCardGui(unittest.TestCase):
 
     def testFastenedMateHasOneTitle(self):
         self.card.fastened()
+        # the Assembly solver's messages box (a contextual panel, headerless) may sit above it
         self.assertOneTitle("Fastened")
-        self.assertEqual(headers()[0][0], 0, "the title is not the first box's")
         titles = [b.text() for b in headers()[0][1].findChildren(QtWidgets.QToolButton) if b.text()]
         self.assertEqual(titles, ["Joint"], "the untitled form takes its .ui's title")
 
@@ -481,6 +481,9 @@ EXISTING_CFG = """<?xml version="1.0" encoding="utf-8" standalone="no" ?>
             <FCBool Name="TaskShow" Value="1"/>
             <FCBool Name="Transparent" Value="1"/>
             <FCInt Name="Width" Value="320"/>
+          </FCParamGroup>
+          <FCParamGroup Name="OverlayRight">
+            <FCText Name="Widgets"></FCText>
           </FCParamGroup>
         </FCParamGroup>
       </FCParamGroup>

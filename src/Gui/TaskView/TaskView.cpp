@@ -1503,6 +1503,13 @@ void TaskView::addContextualPanel(QWidget* panel, App::Document* doc)
         return;
     }
 
+    // FreeCAD-CH (ops#1403, GUI C1): a box joining the card later (the Assembly solver's
+    // messages) is under the card's one title too
+    auto box = qobject_cast<TaskBox*>(panel);
+    if (box && Gui::ForkKeymap::isOnshape() && box->isGroupVisible()
+        && !foundTaskInfo->ActiveDialog->inherits("SketcherGui::TaskDlgEditSketch")) {
+        box->setHeader(false);
+    }
     foundTaskInfo->taskPanel->contextualPanelsLayout->addWidget(panel);
     foundTaskInfo->taskPanel->contextualPanels.append(panel);
     panel->show();
