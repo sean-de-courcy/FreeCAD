@@ -250,3 +250,116 @@ class TestSketchToolbarGui(SketcherGuiTestCase):
         self.edit()
         self.assertFalse(toolbar("Visual Helpers").isHidden())
         self.assertTrue(toolbar("Sketcher Tools").isHidden())
+
+
+# -- the context bar (ops#1401, design row S2): the Sketch row, with Shell/ContextBar on -----------
+
+SHELL = "User parameter:BaseApp/Preferences/Shell"
+
+SKETCH_CAPTIONS = ["Draw", "Edit", "", "", "Constrain", "", ""]
+SKETCH_FRONT = [
+    "Sketcher_CreateLine", "Sketcher_CompCreateRectangles", "Sketcher_CreateCircle", "Sketcher_CreateArc",
+    "Sketcher_CompCreateFillets", "Sketcher_Trimming", "Sketcher_Offset", "Sketcher_Symmetry",
+    "Sketcher_CompExternal",
+    "Sketcher_ToggleConstruction",
+    "Sketcher_Dimension", "Sketcher_ConstrainCoincidentUnified", "Sketcher_CompHorVer",
+    "Sketcher_ConstrainParallel", "Sketcher_ConstrainPerpendicular", "Sketcher_ConstrainTangent",
+    "Sketcher_ConstrainEqual",
+    "PartDesign_Pad", "PartDesign_Revolution",
+    "Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle",
+]  # fmt: skip
+# what the four Sketcher toolbar settings would add, set below to their non-default values
+SEPARATE_TOOLS = [
+    "Sketcher_CompDimensionTools", "Sketcher_ConstrainDistanceX", "Sketcher_ConstrainDistanceY",
+    "Sketcher_ConstrainDistance", "Sketcher_CompConstrainRadDia", "Sketcher_ConstrainAngle",
+    "Sketcher_ConstrainCoincident", "Sketcher_ConstrainPointOnObject",
+    "Sketcher_ConstrainHorizontal", "Sketcher_ConstrainVertical",
+]  # fmt: skip
+
+
+class TestSketchContextBarGui(SketcherGuiTestCase):
+    """Shell/ContextBar on, a sketch in edit in a Part Studio tab: the bar holds 1.13's Sketch
+    row; one Dimension, one Coincident, one Horizontal/Vertical whatever the Sketcher's toolbar
+    settings say; Insert DXF once."""
+
+    def setUp(self):
+        super().setUp()
+        if not FreeCADGui.DocumentTabs.isOn():
+            self.skipTest("the context bar follows the typed tabs, on under the Onshape keymap")
+        import PartDesignGui  # noqa: F401  the Extrude and Revolve buttons' commands
+
+        self.group = FreeCAD.ParamGet(SHELL)
+        self.had = self.group.GetBool("ContextBar", False)
+        self.group.SetBool("ContextBar", True)
+        self.saved_prefs = []
+        for sub, name, value in (
+            ("dimensioning", "SeparatedDimensioningTools", True),
+            ("dimensioning", "SingleDimensioningTool", False),
+            ("Constraints", "UnifiedCoincident", False),
+            ("Constraints", "AutoHorVer", False),
+        ):
+            group = FreeCAD.ParamGet(f"{SKETCHER}/{sub}")
+            if name in group.GetBools():
+                self.saved_prefs.append((sub, name, group.GetBool(name)))
+            group.SetBool(name, value)
+        self.doc = FreeCAD.newDocument("TestSketchContextBarGui")
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        self.sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+        self.sketch.addGeometry(
+            Part.LineSegment(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(10, 0, 0)), False
+        )
+        self.doc.recompute()
+        FreeCADGui.getMainWindow().show()
+        FreeCADGui.DocumentTabs.reconcile(self.doc)
+        done, refusal = FreeCADGui.DocumentTabs.switchTo(self.doc, "*")
+        self.assertTrue(done, refusal)
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(500)
+        self.assertEqual(FreeCADGui.DocumentTabs.context(), "Sketch")
+
+    def tearDown(self):
+        try:
+            if FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.getInEdit():
+                FreeCADGui.ActiveDocument.resetEdit()
+            self.flush_gui(100)
+            super().tearDown()
+        finally:
+            self.group.SetBool("ContextBar", self.had)
+            for sub, name in (
+                ("dimensioning", "SeparatedDimensioningTools"),
+                ("dimensioning", "SingleDimensioningTool"),
+                ("Constraints", "UnifiedCoincident"),
+                ("Constraints", "AutoHorVer"),
+            ):
+                FreeCAD.ParamGet(f"{SKETCHER}/{sub}").RemBool(name)
+            for sub, name, value in self.saved_prefs:
+                FreeCAD.ParamGet(f"{SKETCHER}/{sub}").SetBool(name, value)
+
+    def test_the_bar_is_the_sketch_row(self):
+        bar = FreeCADGui.DocumentTabs.contextBar()
+        self.assertEqual([g[0] for g in bar], SKETCH_CAPTIONS)
+        self.assertEqual([c for g in bar for c in g[1]], SKETCH_FRONT)
+
+    def test_one_dimension_one_coincident_one_horizontal_vertical(self):
+        everything = [c for g in FreeCADGui.DocumentTabs.contextBar() for c in g[1] + g[2]]
+        for name in ("Sketcher_Dimension", "Sketcher_ConstrainCoincidentUnified", "Sketcher_CompHorVer"):
+            self.assertEqual(everything.count(name), 1, name)
+        for name in SEPARATE_TOOLS:
+            self.assertNotIn(name, everything)
+
+    def test_insert_dxf_is_on_the_bar_once(self):
+        bar = FreeCADGui.DocumentTabs.contextBar()
+        everything = [c for g in bar for c in g[1] + g[2]]
+        self.assertEqual(everything.count("Sketcher_InsertDxf"), 1)
+        use = [g for g in bar if g[1] == ["Sketcher_CompExternal"]]
+        self.assertEqual(use[0][2], ["Sketcher_InsertDxf"])
+
+    def test_no_workbench_toolbar_is_shown(self):
+        shown = {
+            tb.objectName()
+            for tb in FreeCADGui.getMainWindow().findChildren(QtWidgets.QToolBar)
+            if tb.isVisible() and tb.objectName()
+        }
+        self.assertIn("ContextBar", shown)
+        for name in ("Sketch", "Sketcher edit mode", "Sketcher Constraints"):
+            self.assertNotIn(name, shown)

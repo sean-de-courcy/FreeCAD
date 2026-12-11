@@ -84,6 +84,7 @@
 #include "MainWindow.h"
 #include "MDIView.h"
 #include "Shell.h"
+#include "ContextBar.h"
 #include "View3DInventor.h"
 #include "View3DInventorViewer.h"
 #include "ViewProviderDocumentObject.h"
@@ -2438,6 +2439,12 @@ public:
             "file, else ''"
         );
         add_varargs_method(
+            "contextBar",
+            &Module::pyContextBar,
+            "contextBar() -> what the context bar shows (ops#1401): a list of (caption, front "
+            "commands, overflow commands), empty while it is hidden"
+        );
+        add_varargs_method(
             "layoutVersion",
             &Module::pyLayoutVersion,
             "layoutVersion() -> the build's layout version (ops#1399)"
@@ -2566,6 +2573,32 @@ private:
             throw Py::RuntimeError(e.what());
         }
         return Py::String(backup);
+    }
+    Py::Object pyContextBar(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        Py::List result;
+        ContextBar* bar = ContextBar::instance();
+        if (!bar || bar->isHidden()) {
+            return result;
+        }
+        auto names = [](const std::vector<std::string>& list) {
+            Py::List out;
+            for (const auto& name : list) {
+                out.append(Py::String(name));
+            }
+            return out;
+        };
+        for (const auto& group : bar->shown()) {
+            Py::Tuple item(3);
+            item.setItem(0, Py::String(group.caption));
+            item.setItem(1, names(group.front));
+            item.setItem(2, names(group.more));
+            result.append(item);
+        }
+        return result;
     }
     Py::Object pyLayoutVersion(const Py::Tuple& args)
     {
@@ -2923,6 +2956,7 @@ void DocumentTabs::setup(MainWindow* mw)
     if (!Controller::instance()) {
         new Controller(mw);
     }
+    ContextBar::create(mw);
 }
 
 PyObject* DocumentTabs::pythonModule()

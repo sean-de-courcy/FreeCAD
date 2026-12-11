@@ -481,6 +481,7 @@ SET(Command_CPP_SRCS
     ForkKeymap.cpp
     DocumentTabBar.cpp
     Shell.cpp
+    ContextBar.cpp
     VariableStudioView.cpp
     CommandCompleter.cpp
     CommandActionPy.cpp
@@ -495,6 +496,7 @@ SET(Command_SRCS
     ForkKeymap.h
     DocumentTabBar.h
     Shell.h
+    ContextBar.h
     VariableStudioView.h
     CommandCompleter.h
     CommandActionPy.h

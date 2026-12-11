@@ -254,6 +254,7 @@ void DlgSettingsGeneral::saveSettings()
         requireRestart();
     }
     ui->FineGrainedRecompute->onSave();
+    ui->ContextBarCaptions->onSave();  // FreeCAD-CH (ops#1401)
     ui->ComboBoxWheelEventFilter->onSave();
     // FreeCAD-CH (ops#194): the keymap; ShortcutManager applies a change at once
     ForkKeymap::preferenceGroup()->SetASCII(
@@ -314,6 +315,7 @@ void DlgSettingsGeneral::loadSettings()
     ui->ActivateOverlay->onRestore();
     setProperty("ActivateOverlay", ui->ActivateOverlay->isChecked());
     ui->FineGrainedRecompute->onRestore();
+    ui->ContextBarCaptions->onRestore();  // FreeCAD-CH (ops#1401)
     ui->ComboBoxWheelEventFilter->onRestore();
     auto keymap = ForkKeymap::preferenceGroup()->GetASCII("Keymap", "Onshape");
     ui->Keymap->setCurrentIndex(keymap == "FreeCAD" ? 1 : 0);

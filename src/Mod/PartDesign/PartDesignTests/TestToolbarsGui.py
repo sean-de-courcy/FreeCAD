@@ -284,3 +284,118 @@ class TestToolbarsGui(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# -- the context bar (ops#1401, design row S2): its table, with Shell/ContextBar on -----------------
+
+SHELL = "User parameter:BaseApp/Preferences/Shell"
+
+PART_STUDIO_CAPTIONS = ["", "Sketch", "Create", "Modify", "Pattern", "Parts", "Construct", ""]
+PART_STUDIO_FRONT = [
+    "Std_Undo", "Std_Redo",
+    "PartDesign_NewSketch",
+    "PartDesign_Pad", "PartDesign_Revolution", "PartDesign_AdditivePipe", "PartDesign_AdditiveLoft",
+    "PartDesign_Fillet", "PartDesign_Chamfer", "PartDesign_Hole",
+    "PartDesign_PolarPattern", "PartDesign_Mirrored",
+    "PartDesign_Boolean",
+    "PartDesign_Plane", "Std_AddVariable",
+    "Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle",
+]  # fmt: skip
+OFF_THE_BAR = [
+    "PartDesign_Body", "PartDesign_SubShapeBinder", "Sketcher_ValidateSketch",
+    "PartDesign_ToggleModelTree",
+]  # fmt: skip
+
+
+def pump(seconds=0.3):
+    import time
+
+    app = QtWidgets.QApplication.instance()
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def visible_toolbars():
+    return {
+        tb.objectName()
+        for tb in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
+        if tb.isVisible() and tb.objectName()
+    }
+
+
+class TestContextBarGui(unittest.TestCase):
+    """Shell/ContextBar on, in a Part Studio tab: the fork's bar holds 1.13's Part Studio row and
+    no workbench toolbar is shown. Off (the default), TestToolbarsGui above holds."""
+
+    def setUp(self):
+        if not Gui.DocumentTabs.isOn():
+            self.skipTest("the context bar follows the typed tabs, on under the Onshape keymap")
+        Gui.getMainWindow().show()
+        self.group = App.ParamGet(SHELL)
+        self.had = self.group.GetBool("ContextBar", False)
+        self.group.SetBool("ContextBar", True)
+        self.doc = App.newDocument("TestContextBarGui")
+        self.body = self.doc.addObject("PartDesign::Body", "Body")
+        self.doc.recompute()
+        Gui.DocumentTabs.reconcile(self.doc)
+        done, refusal = Gui.DocumentTabs.switchTo(self.doc, "*")
+        self.assertTrue(done, refusal)
+        Gui.activateWorkbench("PartDesignWorkbench")
+        pump(0.5)
+        self.assertEqual(Gui.DocumentTabs.context(), "PartStudio")
+
+    def tearDown(self):
+        if Gui.Control.activeDialog():
+            Gui.Control.closeDialog()
+        self.group.SetBool("ContextBar", self.had)
+        App.closeDocument(self.doc.Name)
+        Gui.activateWorkbench("PartWorkbench")
+        Gui.activateWorkbench("PartDesignWorkbench")
+        pump(0.3)
+
+    def test_the_bar_is_the_part_studio_row(self):
+        bar = Gui.DocumentTabs.contextBar()
+        self.assertEqual([g[0] for g in bar], PART_STUDIO_CAPTIONS)
+        self.assertEqual([c for g in bar for c in g[1]], PART_STUDIO_FRONT)
+        everything = [c for g in bar for c in g[1] + g[2]]
+        for name in ("PartDesign_Thicken", "PartDesign_ScalePart", "PartDesign_OffsetSurface",
+                     "PartDesign_TransformParts", "PartDesign_Thickness", "PartDesign_Draft",
+                     "PartDesign_AdditiveHelix", "PartDesign_MultiTransform"):  # fmt: skip
+            self.assertEqual(everything.count(name), 1, name)
+        for name in OFF_THE_BAR:
+            self.assertNotIn(name, everything)
+
+    def test_no_workbench_toolbar_is_shown(self):
+        shown = visible_toolbars()
+        self.assertIn("ContextBar", shown)
+        for name in ("Features", "File", "View", "Part Design Modeling Features"):
+            self.assertNotIn(name, shown)
+
+    def test_an_overflow_entry_runs_its_command(self):
+        Gui.activeView().setActiveObject("pdbody", self.body)
+        more = [
+            b for b in Gui.getMainWindow().findChildren(QtWidgets.QToolButton, "ContextBarMore")
+            if b.property("caption") == "Construct"
+        ]  # fmt: skip
+        self.assertEqual(len(more), 1)
+        actions = [a for a in more[0].menu().actions() if a.objectName() == "PartDesign_CoordinateSystem"]
+        self.assertEqual(len(actions), 1)
+        before = len(self.body.Group)
+        actions[0].trigger()
+        pump(0.5)
+        self.assertTrue(
+            any(o.isDerivedFrom("PartDesign::CoordinateSystem") for o in self.body.Group[before:]),
+            [o.TypeId for o in self.body.Group],
+        )
+
+    def test_switched_off_the_workbench_toolbars_come_back(self):
+        self.group.SetBool("ContextBar", False)
+        Gui.activateWorkbench("PartWorkbench")
+        Gui.activateWorkbench("PartDesignWorkbench")
+        pump(0.5)
+        self.assertEqual(Gui.DocumentTabs.contextBar(), [])
+        shown = visible_toolbars()
+        self.assertNotIn("ContextBar", shown)
+        self.assertIn("Features", shown)

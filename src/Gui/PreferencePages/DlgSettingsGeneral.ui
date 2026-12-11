@@ -420,6 +420,25 @@ and spin boxes with hover focus</string>
          </item>
         </widget>
        </item>
+       <item row="9" column="0" colspan="2">
+        <widget class="Gui::PrefCheckBox" name="ContextBarCaptions">
+         <property name="toolTip">
+          <string>Names above the groups of the context bar (Onshape keymap)</string>
+         </property>
+         <property name="text">
+          <string>Group names on the context bar</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+         <property name="prefEntry" stdset="0">
+          <cstring>ContextBarCaptions</cstring>
+         </property>
+         <property name="prefPath" stdset="0">
+          <cstring>Shell</cstring>
+         </property>
+        </widget>
+       </item>
       </layout>
      </widget>
     </item>

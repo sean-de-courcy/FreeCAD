@@ -16,6 +16,7 @@ from SketcherTests.TestSketchCopyElementsGui import TestMergeExternalPairingGui
 from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypesGui
 from SketcherTests.TestSketchCommandsGui import TestSketchCommandsGui
 from SketcherTests.TestSketchToolbarGui import TestSketchToolbarGui  # FreeCAD-CH, ops#605
+from SketcherTests.TestSketchToolbarGui import TestSketchContextBarGui  # FreeCAD-CH, ops#1401
 from SketcherTests.TestSketchDxfGui import TestSketchDxfGui  # FreeCAD-CH, the DXF lane
 from SketcherTests.TestSketchModelPicksGui import TestSketchModelPicksGui  # FreeCAD-CH, ops#634
 from SketcherTests.TestSketchMidpointPicksGui import (  # FreeCAD-CH, selection parity 10 (b)
@@ -86,6 +87,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestMergeExternalPairingGui
     and TestSketchCommandsGui
     and TestSketchToolbarGui
+    and TestSketchContextBarGui
     and TestSketchModelPicksGui
     and TestModelEdgeMidpointMarkerGui
     and TestSketchModelMidpointPickGui

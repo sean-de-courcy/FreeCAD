@@ -79,6 +79,7 @@ from PartDesignTests.TestCrossBodyGui import TestOkInErrorGui  # FreeCAD-CH, ops
 from PartDesignTests.TestCrossBodyGui import TestRevolveAxisGui  # FreeCAD-CH, ops#643
 from PartDesignTests.TestNewSketchDialogGui import TestNewSketchDialogGui
 from PartDesignTests.TestToolbarsGui import TestToolbarsGui  # FreeCAD-CH, ops#605
+from PartDesignTests.TestToolbarsGui import TestContextBarGui  # FreeCAD-CH, ops#1401
 from PartDesignTests.TestContextMenuGui import TestContextMenuGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestOnshapeStudioGui import TestOnshapeStudioGui
 from PartDesignTests.TestOriginRaiseGui import TestOriginRaiseGui  # FreeCAD-CH, ops#1396
