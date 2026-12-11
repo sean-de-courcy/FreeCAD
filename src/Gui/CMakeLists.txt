@@ -480,6 +480,7 @@ SET(Command_CPP_SRCS
     ShortcutManager.cpp
     ForkKeymap.cpp
     DocumentTabBar.cpp
+    Shell.cpp
     VariableStudioView.cpp
     CommandCompleter.cpp
     CommandActionPy.cpp
@@ -493,6 +494,7 @@ SET(Command_SRCS
     ShortcutManager.h
     ForkKeymap.h
     DocumentTabBar.h
+    Shell.h
     VariableStudioView.h
     CommandCompleter.h
     CommandActionPy.h

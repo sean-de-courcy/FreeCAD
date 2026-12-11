@@ -129,6 +129,8 @@ protected:
     void addPermanentMenuItems(MenuItem*) const;
 
 private:
+    /// The toolbars activate() builds: none under the shell's context bar (ops#1399)
+    ToolBarItem* toolBarsToBuild() const;
     /**
      * The method imports the user defined toolbars or toolbox bars and creates
      * a ToolBarItem tree structure.

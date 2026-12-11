@@ -83,6 +83,7 @@
 #include "ForkKeymap.h"
 #include "MainWindow.h"
 #include "MDIView.h"
+#include "Shell.h"
 #include "View3DInventor.h"
 #include "View3DInventorViewer.h"
 #include "ViewProviderDocumentObject.h"
@@ -259,6 +260,8 @@ public:
 private:
     void leave(Gui::Document* gdoc);
     void arrive(App::Document* doc, const AppTabs::Tab& tab);
+    /// The shell's context from the active tab and the edit (ops#1399): only here
+    void updateContext();
     void onViewActivated(QMdiSubWindow* window);
     void activatedElsewhere(App::Document* doc, const std::string& before, const std::string& tag);
     void onCommit(const App::Document& doc);
@@ -565,9 +568,20 @@ Controller::Controller(MainWindow* mw)
     connections.emplace_back(
         app.signalRedoDocument.connect([this](const App::Document& doc) { stepApplied(doc); })
     );
+    // The shell's context follows the tab and a sketch's edit (ops#1399)
+    connections.emplace_back(Application::Instance->signalInEdit.connect(
+        [this](const ViewProviderDocumentObject&) { updateContext(); }
+    ));
+    connections.emplace_back(Application::Instance->signalResetEdit.connect(
+        [this](const ViewProviderDocumentObject&) {
+            // _resetEdit emits before it clears the edited provider
+            QTimer::singleShot(0, this, [this] { updateContext(); });
+        }
+    ));
     ForkKeymap::preferenceGroup()->Attach(this);
     qApp->installEventFilter(this);
     applyKeymap();
+    updateContext();
 }
 
 Controller::~Controller()
@@ -627,6 +641,7 @@ void Controller::keymapChanged()
         pageViews.clear();
     }
     applyKeymap();
+    updateContext();
 }
 
 void Controller::applyKeymap()
@@ -1030,6 +1045,7 @@ void Controller::reconcile(App::Document* doc)
 
 void Controller::refreshBars()
 {
+    updateContext();
     if (!isOn()) {
         return;
     }
@@ -1219,6 +1235,47 @@ void Controller::arrive(App::Document* doc, const AppTabs::Tab& tab)
             Application::Instance->activateWorkbench("VariableStudioWorkbench");
             break;
     }
+    updateContext();
+}
+
+void Controller::updateContext()
+{
+    Shell* shell = Shell::instance();
+    if (!shell) {
+        return;
+    }
+    // The active document's active tab, as the bar shows it; a sketch in edit there makes it
+    // the Sketch context. Selection plays no part
+    Shell::Context context = Shell::Context::None;
+    App::Document* doc = isOn() ? App::GetApplication().getActiveDocument() : nullptr;
+    AppTabs::Tab tab {};
+    const std::string name = doc ? activeTab(doc) : std::string();
+    if (doc && !name.empty() && AppTabs::findTab(doc, name, tab)) {
+        switch (tab.kind) {
+            case AppTabs::Kind::PartStudio:
+                context = Shell::Context::PartStudio;
+                break;
+            case AppTabs::Kind::Assembly:
+                context = Shell::Context::Assembly;
+                break;
+            case AppTabs::Kind::Drawing:
+                context = Shell::Context::Drawing;
+                break;
+            case AppTabs::Kind::VariableStudio:
+                context = Shell::Context::VariableStudio;
+                break;
+        }
+        if (context == Shell::Context::PartStudio) {
+            const Base::Type sketch = Base::Type::fromName("Sketcher::SketchObject");
+            auto gdoc = Application::Instance->getDocument(doc);
+            auto vp = gdoc ? dynamic_cast<ViewProviderDocumentObject*>(gdoc->getInEdit()) : nullptr;
+            App::DocumentObject* obj = vp ? vp->getObject() : nullptr;
+            if (obj && !sketch.isBad() && obj->getTypeId().isDerivedFrom(sketch)) {
+                context = Shell::Context::Sketch;
+            }
+        }
+    }
+    shell->setContext(context);
 }
 
 void Controller::onCommit(const App::Document& doc)
@@ -2368,6 +2425,12 @@ public:
             "activeTab(doc) -> the active tab's name"
         );
         add_varargs_method(
+            "context",
+            &Module::pyContext,
+            "context() -> the shell's context: None, PartStudio, Sketch, Assembly, Drawing or "
+            "VariableStudio (ops#1399)"
+        );
+        add_varargs_method(
             "switchTo",
             &Module::pySwitchTo,
             "switchTo(doc, name) -> (switched, refusal), as a click on the tab"
@@ -2451,6 +2514,16 @@ private:
         result.setItem(0, Py::Boolean(allowed));
         result.setItem(1, Py::String(refusal));
         return result;
+    }
+    Py::Object pyContext(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        Shell* shell = Shell::instance();
+        return Py::String(
+            Shell::name(shell ? shell->context() : Shell::Context::None).toStdString()
+        );
     }
     Py::Object pyActiveTab(const Py::Tuple& args)
     {
@@ -2797,6 +2870,7 @@ bool DocumentTabs::switchTo(App::Document* doc, const std::string& name, std::st
 
 void DocumentTabs::setup(MainWindow* mw)
 {
+    Shell::create(mw);
     if (!Controller::instance()) {
         new Controller(mw);
     }

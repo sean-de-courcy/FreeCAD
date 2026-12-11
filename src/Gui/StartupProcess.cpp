@@ -59,6 +59,7 @@
 #include "Language/Translator.h"
 #include "Dialogs/DlgVersionMigrator.h"
 #include "FreeCADStyle.h"
+#include "Shell.h"
 
 #include <App/Application.h>
 #include <App/ApplicationDirectories.h>
@@ -349,21 +350,13 @@ void StartupPostProcess::migrateOldTheme(const std::string& style)
     }
 }
 
-void StartupProcess::applyFirstStartPack()
+bool StartupProcess::runsTestsOrScript()
 {
-    // A new settings folder starts with the fork's Onshape-like settings (ops#605 Tier 1): the
-    // "FreeCAD-CH Onshape" pack, applied once, as the user would from Preferences > General. An
-    // existing user.cfg is never touched. Runs that start tests (-t) or a script or macro from the
-    // command line keep the code defaults, so test runs on a fresh folder see what they always saw.
-    // It runs before the main window exists, which then starts from the pack's values: applied
-    // later, the overlays' own parameter observers wrote their current width over the pack's.
+    // Tests (-t) and a script or macro on the command line
     const auto& config = App::Application::Config();
-    if (!config.contains("UserParameterCreated")) {
-        return;
-    }
     const auto mode = config.find("RunMode");
     if (mode != config.end() && mode->second == "Internal") {
-        return;
+        return true;
     }
     const auto count = config.find("OpenFileCount");
     const int files = count != config.end() ? std::atoi(count->second.c_str()) : 0;
@@ -374,8 +367,53 @@ void StartupProcess::applyFirstStartPack()
         }
         const QString ext = QFileInfo(QString::fromStdString(file->second)).suffix().toLower();
         if (ext == QLatin1String("py") || ext == QLatin1String("fcmacro")) {
-            return;
+            return true;
         }
+    }
+    return false;
+}
+
+void StartupProcess::resetLayoutIfStale()
+{
+    // FreeCAD-CH (ops#1399, design row S1, question 7 answered by Ward 12-11): the layout a build
+    // expects reaches existing settings folders. This reverses "an existing user.cfg is never
+    // touched" (applyFirstStartPack) for bars and panels only, with a dated backup of user.cfg
+    // first. Same place and same skips as the pack: before the main window exists, whose save at
+    // exit would otherwise write the old layout back, and never for tests or scripts. A new
+    // folder has just had the pack: it is at the build's version.
+    if (runsTestsOrScript()) {
+        return;
+    }
+    auto& params = App::GetApplication().GetUserParameter();
+    if (App::Application::Config().contains("UserParameterCreated")) {
+        Shell::markLayoutCurrent(params);
+        return;
+    }
+    try {
+        const auto pack = Application::Instance->prefPackManager()->getResourcePreferencePacksPath()
+            / "FreeCAD-CH Onshape" / "FreeCAD-CH Onshape.cfg";
+        Shell::resetLayoutIfStale(
+            params,
+            params.GetSerializeFileName(),
+            Base::FileInfo::pathToString(pack)
+        );
+    }
+    catch (const std::exception& e) {
+        Base::Console().warning("Layout reset: %s\n", e.what());
+    }
+}
+
+void StartupProcess::applyFirstStartPack()
+{
+    // A new settings folder starts with the fork's Onshape-like settings (ops#605 Tier 1): the
+    // "FreeCAD-CH Onshape" pack, applied once, as the user would from Preferences > General. An
+    // existing user.cfg is never touched. Runs that start tests (-t) or a script or macro from the
+    // command line keep the code defaults, so test runs on a fresh folder see what they always saw.
+    // It runs before the main window exists, which then starts from the pack's values: applied
+    // later, the overlays' own parameter observers wrote their current width over the pack's.
+    const auto& config = App::Application::Config();
+    if (!config.contains("UserParameterCreated") || runsTestsOrScript()) {
+        return;
     }
 
     try {
