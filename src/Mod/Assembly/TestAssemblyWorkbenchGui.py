@@ -58,6 +58,10 @@ True if TestTriadGui else False
 True if TestTriadMouseGui else False
 True if TestTriadOriginGui else False
 
+from AssemblyTests.TestGizmoGui import TestGizmoGui  # ops#1404, GUI V1 (d)
+
+True if TestGizmoGui else False
+
 from AssemblyTests.TestFreeInstancesGui import (  # ops#683, C4
     TestFreeInstancesGui,
     TestHiddenInstanceGui,
