@@ -30,6 +30,7 @@
 #include <vector>
 
 #include <App/Application.h>
+#include <Base/Tools2D.h>
 #include <Base/Vector3D.h>
 #include <Mod/Sketcher/App/GeoList.h>
 #include "GeometryCreationMode.h"
@@ -341,12 +342,16 @@ public:
     /// Use an outline origin marker while a drawing tool is active.
     void setOriginPointMarker(bool hollow);
 
-    // Updates the Axes extension to span the specified area.
-    void updateAxesLength(const Base::BoundBox2d& bb);
+    // Updates the Axes extension to span the specified area (the viewport on the sketch's plane;
+    // under the fork's keymap, a rectangle around the geometry instead: ops#1397, GUI V3).
+    void updateAxesLength(const Base::BoundBox2d& viewport);
 
     void updateElementSizeParameters();
 
 private:
+    /// The subdued axes' rectangle: the drawn geometry and the origin, with a margin (ops#1397)
+    Base::BoundBox2d subduedAxesExtent(const Base::BoundBox2d& viewport) const;
+
     PreselectionResult detectConstraintPreselection(
         const SoPickedPointList& points,
         const SbVec2s& cursorPos
@@ -421,6 +426,9 @@ private:
 
     /// The pointers to Coin Scenegraph
     EditModeScenegraphNodes editModeScenegraphNodes;
+    // The last viewport the axes were sized for (ops#1397: the subdued axes follow the geometry)
+    Base::BoundBox2d axesViewport;
+    bool hasAxesViewport = false;
 
     /// Mapping between external and internal indices
     CoinMapping coinMapping;

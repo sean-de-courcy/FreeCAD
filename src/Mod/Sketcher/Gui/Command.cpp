@@ -40,6 +40,7 @@
 #include <set>
 
 #include <Precision.hxx>
+#include <Inventor/nodes/SoCamera.h>
 
 
 #include <App/DocumentObjectGroup.h>
@@ -59,6 +60,10 @@
 #include <Gui/QuantitySpinBox.h>
 #include <Gui/Selection/SelectionFilter.h>
 #include <Gui/Selection/SelectionObject.h>
+#include <Gui/View3DInventor.h>
+#include <Gui/View3DInventorViewer.h>
+#include <App/DocumentObserver.h>
+#include <App/GeoFeature.h>
 #include <Mod/Part/App/Attacher.h>
 #include <Mod/Part/App/BodyBase.h>
 #include <Mod/Part/App/Part2DObject.h>
@@ -1111,6 +1116,116 @@ void CmdSketcherViewSketch::activated(int iMsg)
 bool CmdSketcherViewSketch::isActive()
 {
     return isSketchInEdit(getActiveGuiDocument());
+}
+
+// FreeCAD-CH (ops#1397, GUI V4): Onshape leaves the camera where it is on sketch entry (Ward,
+// 12-11, question 5) and turns it from the sketch's right-click menu instead: View sketch, in the
+// 3D view's menu on a sketch pick and on the sketch's Features-list row. It looks along the
+// sketch's normal (the camera's orientation is the sketch's global rotation, as
+// Sketcher_ViewSketch's in edit) and fits the sketch, with or without the sketch in edit.
+namespace
+{
+
+/// The one sketch the selection is in (whole or by its elements) and its global placement
+/// along the selection's path; nullptr when the selection holds anything else.
+Sketcher::SketchObject* selectedSketch(Base::Placement& placement)
+{
+    Sketcher::SketchObject* found = nullptr;
+    for (const auto& sel : Gui::Selection().getSelection(nullptr, Gui::ResolveMode::NoResolve)) {
+        if (!sel.pObject) {
+            return nullptr;
+        }
+        const std::string sub = sel.SubName ? sel.SubName : "";
+        auto sketch = freecad_cast<Sketcher::SketchObject*>(sel.pObject->getSubObject(sub.c_str()));
+        if (!sketch || (found && found != sketch)) {
+            return nullptr;
+        }
+        if (!found) {
+            found = sketch;
+            placement = sel.pObject == sketch
+                ? App::GeoFeature::getGlobalPlacement(sketch)
+                : App::GeoFeature::getGlobalPlacement(sketch, sel.pObject, sub);
+        }
+    }
+    return found;
+}
+
+/// Turns the viewer to look along the sketch's normal and fits the sketch, at once (the turn
+/// and the fit would each start an animation, and the second stops the first mid-turn).
+void viewNormalToSketch(Gui::View3DInventorViewer* viewer,
+                        Sketcher::SketchObject* sketch,
+                        const Base::Placement& placement)
+{
+    SoCamera* camera = viewer->getSoRenderManager()->getCamera();
+    if (!camera) {
+        return;
+    }
+    const bool animated = viewer->isAnimationEnabled();
+    viewer->setAnimationEnabled(false);
+    // As Sketcher's edit entry with OrientViewOnEdit: the focal point on the sketch's origin, then
+    // the turn about it
+    SbVec3f direction;
+    camera->orientation.getValue().multVec(SbVec3f(0, 0, -1), direction);
+    const Base::Vector3d origin = placement.getPosition();
+    camera->position.setValue(
+        SbVec3f(float(origin.x), float(origin.y), float(origin.z))
+        - camera->focalDistance.getValue() * direction
+    );
+    const Base::Rotation& rotation = placement.getRotation();
+    viewer->setCameraOrientation(
+        SbRotation(float(rotation[0]), float(rotation[1]), float(rotation[2]), float(rotation[3]))
+    );
+    if (sketch->Geometry.getSize() > 0 || sketch->ExternalGeometry.getSize() > 0) {
+        viewer->viewObjects({App::SubObjectT(sketch, "")});
+    }
+    viewer->setAnimationEnabled(animated);
+}
+
+}  // namespace
+
+DEF_STD_CMD_A(CmdSketcherViewSketchNormal)
+
+CmdSketcherViewSketchNormal::CmdSketcherViewSketchNormal()
+    : Command("Sketcher_ViewSketchNormal")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("View sketch");
+    sToolTipText = QT_TR_NOOP("Turns the view normal to the selected sketch and fits it");
+    sWhatsThis = "Sketcher_ViewSketchNormal";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_ViewSketch";
+    eType = Alter3DView;
+}
+
+void CmdSketcherViewSketchNormal::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    auto view = qobject_cast<Gui::View3DInventor*>(Gui::Application::Instance->activeView());
+    if (!view || !view->getViewer()) {
+        return;
+    }
+    Base::Placement placement;
+    Sketcher::SketchObject* sketch = selectedSketch(placement);
+    Gui::Document* guiDoc = getActiveGuiDocument();
+    auto inEdit = guiDoc ? dynamic_cast<ViewProviderSketch*>(guiDoc->getInEdit()) : nullptr;
+    if (inEdit && (!sketch || inEdit->getSketchObject() == sketch)) {
+        // in edit (a link's sketch too): the editing transform, as Sketcher_ViewSketch
+        sketch = inEdit->getSketchObject();
+        placement = Base::Placement(guiDoc->getEditingTransform());
+    }
+    if (sketch) {
+        viewNormalToSketch(view->getViewer(), sketch, placement);
+    }
+}
+
+bool CmdSketcherViewSketchNormal::isActive()
+{
+    if (!qobject_cast<Gui::View3DInventor*>(Gui::Application::Instance->activeView())) {
+        return false;
+    }
+    Base::Placement placement;
+    return selectedSketch(placement) != nullptr || isSketchInEdit(getActiveGuiDocument());
 }
 
 // FreeCAD-CH (ops#644): Onshape's repair of a missing sketch reference from inside the sketch: each
@@ -2757,6 +2872,7 @@ void CreateSketcherCommands()
     rcCmdMgr.addCommand(new CmdSketcherReorientSketch());
     rcCmdMgr.addCommand(new CmdSketcherMapSketch());
     rcCmdMgr.addCommand(new CmdSketcherViewSketch());
+    rcCmdMgr.addCommand(new CmdSketcherViewSketchNormal());  // FreeCAD-CH, ops#1397
     rcCmdMgr.addCommand(new CmdSketcherUseClosestReferenceMatches());  // FreeCAD-CH (ops#644)
     rcCmdMgr.addCommand(new CmdSketcherValidateSketch());
     rcCmdMgr.addCommand(new CmdSketcherMirrorSketch());

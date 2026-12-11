@@ -913,6 +913,39 @@ class TestFeaturesViewGui(unittest.TestCase):
         self.assertIn("featureExportDxf", names)
         self.assertEqual(seen, [("Export DXF", "SkB")])
 
+    def testSketchRowViewSketch(self):
+        """ops#1397 V4 (Ward, 12-11, question 5): the camera stays put on sketch entry, as
+        Onshape's, and a sketch's row offers View sketch: the view turns normal to the sketch
+        (the camera's orientation is the sketch's global rotation, its body's turn included);
+        the sketch is not opened. A feature's row has no such entry."""
+        names = self.popupAction(self.list, self.rowRect("PadA").center(), "")
+        self.assertNotIn("featureViewSketch", names)
+        self.body2.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 30))
+        self.doc.recompute()
+        guiDoc = Gui.getDocument(self.doc.Name)
+        view = guiDoc.ActiveView
+        view.setAnimationEnabled(False)
+        view.viewIsometric()
+        pump(0.1)
+        expected = self.skB.getGlobalPlacement().Rotation
+        self.assertFalse(self.sameRotation(view.getCameraOrientation(), expected))
+        names = self.popupAction(self.list, self.rowRect("SkB").center(), "featureViewSketch")
+        pump(0.2)
+        self.assertIn("featureViewSketch", names)
+        self.assertTrue(
+            self.sameRotation(view.getCameraOrientation(), expected),
+            "%s, expected %s" % (view.getCameraOrientation().Q, expected.Q),
+        )
+        self.assertIsNone(guiDoc.getInEdit())
+
+    @staticmethod
+    def sameRotation(actual, expected, tolerance=1e-5):
+        """Quaternions up to sign."""
+        a, b = actual.Q, expected.Q
+        return all(abs(x - y) < tolerance for x, y in zip(a, b)) or all(
+            abs(x + y) < tolerance for x, y in zip(a, b)
+        )
+
     def testSketchThatCouldNotSolveIsRed(self):
         """Onshape's list reads a sketch with conflicting constraints red (PL1d), though the sketch
         solves the rest and its pad builds (a warning, not an error, to the document): SkA's bottom
