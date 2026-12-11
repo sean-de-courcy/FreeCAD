@@ -86,10 +86,11 @@ OverlayTabWidget* OverlayTabWidget::_BottomOverlay;
 
 // FreeCAD-CH (ops#1403, GUI C1): under the Onshape keymap an "Auto task" overlay is hidden, with
 // no edge hint to hover, whenever no dialog is open: the card goes away on OK or Cancel and no
-// empty "Tasks" panel is left behind, transparent or not
-static bool idleTaskOverlay(OverlayTabWidget::AutoMode mode)
+// empty "Tasks" panel is left behind, transparent or not. Only an overlay holding the Tasks panel
+// alone (the pack's): one that holds other panels too keeps upstream's behaviour and its hint
+static bool idleTaskOverlay(OverlayTabWidget::AutoMode mode, int count)
 {
-    return mode == OverlayTabWidget::AutoMode::TaskShow && ForkKeymap::isOnshape()
+    return count == 1 && mode == OverlayTabWidget::AutoMode::TaskShow && ForkKeymap::isOnshape()
         && (!Control().taskPanel() || Control().taskPanel()->isEmpty(false));
 }
 
@@ -1261,7 +1262,7 @@ bool OverlayTabWidget::checkAutoHide() const
         return !activeDocInEdit && (!Control().taskPanel() || Control().taskPanel()->isEmpty(false));
     }
 
-    if (idleTaskOverlay(autoMode)) {
+    if (idleTaskOverlay(autoMode, count())) {
         return true;
     }
 
@@ -1754,6 +1755,12 @@ void OverlayTabWidget::setRect(QRect rect)
 
     QPoint offset = getMainWindow()->getMdiArea()->pos();
 
+    // An idle Tasks card has no hint (idleTaskOverlay): leave a hint state it was in, or the
+    // hidden hint (HintHidden) would keep the next dialog's card from showing (ops#1403)
+    if ((_state == State::Hint || _state == State::HintHidden) && idleTaskOverlay(autoMode, count())) {
+        setState(State::Normal);
+    }
+
     if (getAutoHideRect(rect) || _state == State::Hint || _state == State::Hidden) {
         QRect rectHint = rect;
         if (_state != State::Hint && _state != State::Hidden) {
@@ -1792,7 +1799,7 @@ void OverlayTabWidget::setRect(QRect rect)
             setGeometry(rect.translated(offset));
         }
         proxyWidget->setGeometry(rectHint.translated(offset));
-        if (count() && !idleTaskOverlay(autoMode)) {
+        if (count() && !idleTaskOverlay(autoMode, count())) {
             proxyWidget->show();
             proxyWidget->raise();
         }

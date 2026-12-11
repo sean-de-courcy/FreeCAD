@@ -232,7 +232,7 @@ class Card:
             box.Length = box.Width = box.Height = 10
             box.Placement.Base.x = x
         doc.recompute()
-        Gui.ActiveDocument = Gui.getDocument(doc.Name)
+        Gui.setActiveDocument(doc.Name)
         Gui.ActiveDocument.setEdit(assembly.Name)
         if not waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None):
             raise AssertionError("the assembly is not in edit")
@@ -299,6 +299,8 @@ class TestTaskCardGui(unittest.TestCase):
         self.card.fastened()
         self.assertOneTitle("Fastened")
         self.assertEqual(headers()[0][0], 0, "the title is not the first box's")
+        titles = [b.text() for b in headers()[0][1].findChildren(QtWidgets.QToolButton) if b.text()]
+        self.assertEqual(titles, ["Joint"], "the untitled form takes its .ui's title")
 
     def testMeasureHasOneTitle(self):
         self.card.measure()

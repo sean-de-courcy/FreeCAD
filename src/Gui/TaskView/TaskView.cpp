@@ -88,26 +88,48 @@ bool enterFromGraphics = false;
 
 // FreeCAD-CH (ops#1403, GUI C1): under the Onshape keymap every dialog is one card under one
 // title. The first box with a header keeps it as the card's title and cannot fold; the other
-// boxes lose their headers. A folded box keeps its header, or its contents could not be opened.
-// A dialog that chooses its own title box (PartDesign's feature dialogs) does so in open(), which
-// runs after this. The sketch editor's panel is not flattened (GUI C4)
+// boxes lose their headers. A folded box keeps its header and fold button, or its contents could
+// not be opened. With no titled box (a Python form with no window title, as the Assembly joint
+// dialog's), the first box takes the first window title set inside it. A dialog that chooses its
+// own title box (PartDesign's feature dialogs) does so in open(), which runs after this. The
+// sketch editor's panel is not flattened (GUI C4)
 void flattenDialog(TaskDialog* dlg, const std::vector<QWidget*>& content)
 {
     if (!Gui::ForkKeymap::isOnshape() || dlg->inherits("SketcherGui::TaskDlgEditSketch")) {
         return;
     }
+    auto makeTitle = [](TaskBox* box) {
+        box->setHeader(true);
+        if (box->isGroupVisible()) {
+            box->setExpandable(false);
+        }
+    };
+    TaskBox* first = nullptr;
     bool titled = false;
     for (QWidget* wgt : content) {
         auto box = qobject_cast<TaskBox*>(wgt);
         if (!box) {
             continue;
         }
+        if (!first) {
+            first = box;
+        }
         if (!titled && !box->headerText().isEmpty()) {
-            box->setExpandable(false);
+            makeTitle(box);
             titled = true;
         }
         else if (box->isGroupVisible()) {
             box->setHeader(false);
+        }
+    }
+    if (titled || !first) {
+        return;
+    }
+    for (QWidget* child : first->findChildren<QWidget*>()) {
+        if (!child->windowTitle().isEmpty()) {
+            first->setHeaderText(child->windowTitle());
+            makeTitle(first);
+            return;
         }
     }
 }
