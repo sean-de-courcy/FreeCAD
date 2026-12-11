@@ -1819,6 +1819,14 @@ void OverlayTabWidget::setRect(QRect rect)
             splitter->widget(i)->show();
         }
 
+        // Shown again while hiding (a dialog opened as the idle Tasks card went): stop the
+        // hide, which hides it, and show it now; else it vanishes at the animation's end and
+        // comes back a refresh later (ops#1403)
+        if (_animator->state() == QAbstractAnimation::Running
+            && _animator->startValue().toReal() == 0.0) {
+            _animator->stop();
+        }
+
         if (!isVisible() && count()) {
             proxyWidget->hide();
             startShow();

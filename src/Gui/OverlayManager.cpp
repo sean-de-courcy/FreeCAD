@@ -1696,6 +1696,14 @@ void OverlayManager::onTaskViewUpdate()
     }
     if (dock) {
         auto it = d->_overlayMap.find(dock);
+        // An idle Tasks card is hidden (OverlayTabWidget::checkAutoHide): a dialog opening
+        // shows it now, with its buttons, not a refresh tick later (ops#1403).
+        if (it != d->_overlayMap.end() && it->second->tabWidget->count() == 1
+            && it->second->tabWidget->getAutoMode() == OverlayTabWidget::AutoMode::TaskShow
+            && ForkKeymap::isOnshape() && !taskview->isEmpty(false)) {
+            d->onTimer();
+            return;
+        }
         if (it == d->_overlayMap.end() || it->second->tabWidget->count() < 2
             || it->second->tabWidget->getAutoMode() != OverlayTabWidget::AutoMode::TaskShow) {
             return;
