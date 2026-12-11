@@ -193,6 +193,12 @@ class TestDefaultGeometryGui(unittest.TestCase):
             colours = planeColours(plane.ViewObject)
             self.assertNotIn(NEUTRAL, colours, role)
             self.assertNotIn(DARKER, colours, role)
+            # Stock materials: ambient as diffuse, the name's a copy of the face's
+            ambients = [
+                tuple(round(c, 2) for c in m.ambientColor[0].getValue())
+                for m in nodes(plane.ViewObject.RootNode, coin.SoMaterial)[1:]
+            ]
+            self.assertEqual(ambients, colours, role)
             seen.add(colours[0])
             self.assertEqual(planeLabel(plane.ViewObject), (stock[role], False), role)
         self.assertEqual(len(seen), 3, seen)

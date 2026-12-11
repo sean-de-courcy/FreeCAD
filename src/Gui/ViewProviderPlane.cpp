@@ -199,8 +199,10 @@ void ViewProviderPlane::applyLook()
     }
     pMaterial->ambientColor.setValue(color);
     pMaterial->diffuseColor.setValue(color);
-    pLabelMaterial->ambientColor.setValue(color * 0.55F);  // NOLINT: the name darker, readable
-    pLabelMaterial->diffuseColor.setValue(onshapeLook() ? color * 0.55F : color);  // NOLINT
+    // Under the Onshape look the name is darker, readable; stock, the face's colour (a copy of it)
+    const SbColor labelColor = onshapeLook() ? color * 0.55F : color;  // NOLINT
+    pLabelMaterial->ambientColor.setValue(labelColor);
+    pLabelMaterial->diffuseColor.setValue(labelColor);
     pLabel->string.setValue(text.c_str());
     setLabelVisibility(labelWanted);
     updatePlaneSize();
