@@ -528,8 +528,8 @@ void ViewProviderBody::showNewStepTip(bool editEnding)
 {
     // ops#1392 B0 bug 1: after OK on a new Extrude (a studio feature, its solid a step in a new
     // part) or an Unsuppress, the step was the Tip but hidden, so the part showed nothing until
-    // its eye was clicked twice (show() shows the Tip). As there and as showTipIfNoneShown() at a
-    // dialog's close: a shown Body that shows none of its solid features shows its Tip. Not while
+    // its eye was clicked twice (show() shows the Tip). A shown Body shows its new step, in place
+    // of the solid features it showed before (below). Not while
     // an edit owns the display (its preview): the edit's end (onResetEdit) comes back here
     auto body = getObject<PartDesign::Body>();
     App::Document* doc = body && body->isAttachedToDocument() ? body->getDocument() : nullptr;
@@ -552,10 +552,17 @@ void ViewProviderBody::showNewStepTip(bool editEnding)
         || body->isRemoving()) {
         return;
     }
-    const bool shown = std::ranges::any_of(body->Group.getValues(), [](App::DocumentObject* obj) {
-        return obj && obj->isDerivedFrom<PartDesign::Feature>() && obj->Visibility.getValue();
-    });
-    if (!shown) {
+    // The new step is the part's picture: a solid feature the part showed before (its own Pad, an
+    // older step) shows the old solid, without the new feature (b0chk: after an Extrude's OK into
+    // a part with its own Pad, the view drew that Pad's solid). As a finished PartDesign feature
+    // hides the one before it, those are hidden
+    for (auto obj : body->Group.getValues()) {
+        if (obj && obj != tip && obj->isDerivedFrom<PartDesign::Feature>()
+            && obj->Visibility.getValue()) {
+            obj->Visibility.setValue(false);
+        }
+    }
+    if (!tip->Visibility.getValue()) {
         tip->Visibility.setValue(true);
     }
 }

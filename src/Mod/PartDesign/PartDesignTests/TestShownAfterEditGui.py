@@ -213,6 +213,29 @@ class TestNewStepTipGui(StudioDialog, unittest.TestCase):
         self.assertEqual(self.body("A").Tip.Name, first.Name)
         self.assertEqual(self.shownInA(), [])
 
+    def drawnSolids(self):
+        """A's solid features whose faces are drawn, with their top (z), from the scene."""
+        return [
+            (m.Name, round(m.Shape.BoundBox.ZMax, 3))
+            for m in self.body("A").Group
+            if m.isDerivedFrom("PartDesign::Feature") and drawn(m)
+        ]
+
+    def testOkIntoAPartWithItsOwnPadDrawsTheNewSolid(self):
+        """A has its own Pad (APad, 10 high). Extrude 1 into A, 10 deep on A's top, OK: the view
+        draws A's new solid (step 1, its top at z = 20), not APad's old one (z = 10). Extrude 2
+        into A, OK: step 2 only (b0chk: APad stayed the drawn solid)."""
+        self.assertEqual(self.drawnSolids(), [("APad", 10.0)])
+        first = self.step(self.extrudeInA("Sk1"))
+        pump(0.3)
+        self.assertEqual(self.body("A").Tip, first)
+        self.assertAlmostEqual(self.body("A").Shape.BoundBox.ZMax, 20.0, places=3)
+        self.assertEqual(self.drawnSolids(), [(first.Name, 20.0)])
+        second = self.step(self.extrudeInA("Sk2"))
+        pump(0.3)
+        self.assertEqual(self.body("A").Tip, second)
+        self.assertEqual(self.drawnSolids(), [(second.Name, 20.0)])
+
     def testBarMovedBackKeepsAHiddenPartHidden(self):
         """Extrudes 1 and 2 OK, the user hides A; the bar before Extrude 2 makes step 1 A's Tip,
         and A still shows nothing; the bar at the end again, nothing either."""
