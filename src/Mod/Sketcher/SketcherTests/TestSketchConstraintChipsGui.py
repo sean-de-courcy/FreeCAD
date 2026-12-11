@@ -116,7 +116,9 @@ class TestSketchConstraintChipsGui(SketcherGuiTestCase):
             return None, None
         image = coin.cast(sep.getChild(FIRST_ICON), "SoImage")
         info = coin.cast(sep.getChild(FIRST_ID), "SoInfo")
-        ids = {int(i) for i in info.string.getValue().getString().split(",") if i}
+        # An icon merged into another's image keeps no ids ("<Undefined info>")
+        words = info.string.getValue().getString().split(",")
+        ids = {int(i) for i in words if i.strip().isdigit()}
         text = image.image.get()
         text = text.getString() if hasattr(text, "getString") else str(text)
         words = text.split()
@@ -162,11 +164,13 @@ class TestSketchConstraintChipsGui(SketcherGuiTestCase):
         self.enter()
 
         merged = None
+        seen = []
         for index in (horizontal, equal):
             image, ids = self.first_icon(index)
+            seen.append((index, image[:2] if image else None, ids))
             if image and image[0] and {horizontal, equal} <= ids:
                 merged = image
-        self.assertIsNotNone(merged, "Expected the bottom line's two icons merged into one image")
+        self.assertIsNotNone(merged, f"Expected the bottom line's two icons in one image: {seen}")
         width, height, pixels = merged
         self.assertGreaterEqual(width, CHIP)
         self.assertGreaterEqual(height, 2 * CHIP)
