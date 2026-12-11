@@ -3230,7 +3230,9 @@ QImage EditModeConstraintCoinManager::renderConstraintChip(
     const bool hasLabel = !labels.join(QString()).isEmpty();
     const int gap = hasLabel ? border * 2 : 0;
     const int labelWidth = hasLabel ? qfm.boundingRect(joined).width() + gap : 0;
-    const int pxBelowBase = hasLabel ? qfm.boundingRect(joined).bottom() + 1 : 0;
+    // The descent, not boundingRect().bottom() + 1: off screen the bounding rectangle is not
+    // placed at the baseline (Qt's offscreen fonts report it at y 100000)
+    const int pxBelowBase = hasLabel ? qfm.descent() : 0;
     if (vPad) {
         *vPad = pxBelowBase;
     }

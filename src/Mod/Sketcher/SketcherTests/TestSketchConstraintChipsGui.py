@@ -184,15 +184,25 @@ class TestSketchConstraintChipsGui(SketcherGuiTestCase):
         def near(pixel, colour, tolerance=40):
             return pixel[3] > 200 and all(abs(p - c) <= tolerance for p, c in zip(pixel, colour))
 
-        halves = {"first": (0, height // 2), "second": (height // 2, height)}
+        # Coin keeps the rows bottom up: turn the image the right way up. The merged image stacks
+        # one chip per constraint type; the first fills rows 0-15, the second starts at row 16
+        # (or a few rows lower, after the first row's label descent)
+        pixels = pixels[::-1]
+        def inkier(pixel):
+            to_ink = sum(abs(p - c) for p, c in zip(pixel, ink))
+            to_surface = sum(abs(p - c) for p, c in zip(pixel, surface))
+            return to_ink < to_surface
+
+        bands = {"first": (0, CHIP), "second": (CHIP, height)}
         surface_count = 0
-        for half, (y0, y1) in halves.items():
+        for band, (y0, y1) in bands.items():
             chip_pixels = [pixels[y][x] for y in range(y0, y1) for x in range(CHIP)]
             fill = sum(1 for p in chip_pixels if near(p, surface, 12))
-            dark = sum(1 for p in chip_pixels if near(p, ink))
+            # pictogram pixels: nearer the ink than the surface (its strokes are antialiased)
+            dark = sum(1 for p in chip_pixels if p[3] > 200 and inkier(p))
             surface_count += fill
-            self.assertGreater(fill, 40, f"Expected a filled chip background in the {half} chip")
-            self.assertGreater(dark, 6, f"Expected a dark pictogram in the {half} chip")
+            self.assertGreater(fill, 40, f"Expected a filled chip background in the {band} chip")
+            self.assertGreater(dark, 6, f"Expected a dark pictogram in the {band} chip ({dark})")
         # More filled background than one 16 px chip holds: two chips
         self.assertGreater(surface_count, (CHIP - 2) ** 2)
 
