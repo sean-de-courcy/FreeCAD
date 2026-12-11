@@ -1812,6 +1812,11 @@ void EditModeCoinManager::processGeometryConstraintsInformationOverlay(
 
     pEditModeGeometryCoinManager->processGeometry(geolistfacade);
 
+    // FreeCAD-CH (ops#1397, GUI V3): the subdued axes follow the geometry as well as the camera
+    if (hasAxesViewport && DrawingParameters::subduedAxes()) {
+        updateAxesLength(axesViewport);
+    }
+
     updateOverlayParameters();
 
     processGeometryInformationOverlay(geolistfacade);
@@ -1859,31 +1864,80 @@ void EditModeCoinManager::processGeometryInformationOverlay(const GeoListFacade&
     overlayParameters.visibleInformationChanged = false;  // just updated
 }
 
-void EditModeCoinManager::updateAxesLength(const Base::BoundBox2d& bb)
+void EditModeCoinManager::updateAxesLength(const Base::BoundBox2d& viewport)
 {
+    axesViewport = viewport;
+    hasAxesViewport = true;
+    // FreeCAD-CH (ops#1397, GUI V3): under the fork's keymap the axes cross a rectangle around the
+    // sketch's geometry and origin, not the whole view
+    const Base::BoundBox2d bb = DrawingParameters::subduedAxes() ? subduedAxesExtent(viewport)
+                                                                 : viewport;
     auto zCrossH = ViewProviderSketchCoinAttorney::getViewOrientationFactor(viewProvider)
         * drawingParameters.zCross;
-    editModeScenegraphNodes.RootCrossHCoordinate->point.set1Value(0, SbVec3f(bb.MinX, 0.0f, zCrossH));
-    editModeScenegraphNodes.RootCrossHCoordinate->point.set1Value(1, SbVec3f(bb.MaxX, 0.0f, zCrossH));
-    editModeScenegraphNodes.RootCrossHCoordinateOccluded->point.set1Value(
-        0,
-        SbVec3f(bb.MinX, 0.0f, zCrossH)
-    );
-    editModeScenegraphNodes.RootCrossHCoordinateOccluded->point.set1Value(
-        1,
-        SbVec3f(bb.MaxX, 0.0f, zCrossH)
-    );
+    // Each axis's two ends, set only when they change: under the fork's keymap every draw sizes the
+    // axes again (ops#1397), and an unchanged field mustn't touch the scene
+    auto setEnds = [](SoCoordinate3* coordinates, const SbVec3f& start, const SbVec3f& end) {
+        if (coordinates->point.getNum() == 2 && coordinates->point[0] == start
+            && coordinates->point[1] == end) {
+            return;
+        }
+        const SbVec3f ends[2] = {start, end};
+        coordinates->point.setValues(0, 2, ends);
+    };
+    const SbVec3f hStart(float(bb.MinX), 0.0f, float(zCrossH));
+    const SbVec3f hEnd(float(bb.MaxX), 0.0f, float(zCrossH));
+    const SbVec3f vStart(0.0f, float(bb.MinY), float(zCrossH));
+    const SbVec3f vEnd(0.0f, float(bb.MaxY), float(zCrossH));
+    setEnds(editModeScenegraphNodes.RootCrossHCoordinate, hStart, hEnd);
+    setEnds(editModeScenegraphNodes.RootCrossHCoordinateOccluded, hStart, hEnd);
+    setEnds(editModeScenegraphNodes.RootCrossVCoordinate, vStart, vEnd);
+    setEnds(editModeScenegraphNodes.RootCrossVCoordinateOccluded, vStart, vEnd);
+}
 
-    editModeScenegraphNodes.RootCrossVCoordinate->point.set1Value(0, SbVec3f(0.0f, bb.MinY, zCrossH));
-    editModeScenegraphNodes.RootCrossVCoordinate->point.set1Value(1, SbVec3f(0.0f, bb.MaxY, zCrossH));
-    editModeScenegraphNodes.RootCrossVCoordinateOccluded->point.set1Value(
-        0,
-        SbVec3f(0.0f, bb.MinY, zCrossH)
-    );
-    editModeScenegraphNodes.RootCrossVCoordinateOccluded->point.set1Value(
-        1,
-        SbVec3f(0.0f, bb.MaxY, zCrossH)
-    );
+Base::BoundBox2d EditModeCoinManager::subduedAxesExtent(const Base::BoundBox2d& viewport) const
+{
+    // The drawn geometry's sketch coordinates (curves and points of every layer) and the origin
+    double minX = 0.0;
+    double minY = 0.0;
+    double maxX = 0.0;
+    double maxY = 0.0;
+    auto add = [&](const SoCoordinate3* coordinates) {
+        if (!coordinates) {
+            return;
+        }
+        const SbVec3f* points = coordinates->point.getValues(0);
+        for (int i = 0; i < coordinates->point.getNum(); ++i) {
+            const double x = points[i][0];
+            const double y = points[i][1];
+            if (!std::isfinite(x) || !std::isfinite(y)) {
+                continue;
+            }
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+            minY = std::min(minY, y);
+            maxY = std::max(maxY, y);
+        }
+    };
+    for (const auto& layer : editModeScenegraphNodes.CurvesCoordinate) {
+        for (const auto* coordinates : layer) {
+            add(coordinates);
+        }
+    }
+    for (const auto* coordinates : editModeScenegraphNodes.PointsCoordinate) {
+        add(coordinates);
+    }
+    // A margin of a fifth of the geometry's size, at least a twelfth of the view's smaller side
+    // (an empty sketch: a short cross at the origin)
+    const double size = std::max(maxX - minX, maxY - minY);
+    const double viewSize = std::min(viewport.Width(), viewport.Height());
+    double margin = 0.2 * size;
+    if (std::isfinite(viewSize) && viewSize > 0.0) {
+        margin = std::max(margin, viewSize / 12.0);
+    }
+    if (!std::isfinite(margin) || margin <= 0.0) {
+        margin = 1.0;
+    }
+    return {minX - margin, minY - margin, maxX + margin, maxY + margin};
 }
 
 void EditModeCoinManager::updateColor()
@@ -1956,7 +2010,7 @@ void EditModeCoinManager::createEditModeInventorNodes()
 
     editModeScenegraphNodes.RootCrossDrawStyle = new SoDrawStyle;
     editModeScenegraphNodes.RootCrossDrawStyle->setName("RootCrossDrawStyle");
-    editModeScenegraphNodes.RootCrossDrawStyle->lineWidth = 2 * drawingParameters.pixelScalingFactor;
+    editModeScenegraphNodes.RootCrossDrawStyle->lineWidth = drawingParameters.axisLineWidth();
     crossRoot->addChild(editModeScenegraphNodes.RootCrossDrawStyle);
 
     auto* visibleAxes = new SoSeparator;
@@ -1966,9 +2020,9 @@ void EditModeCoinManager::createEditModeInventorNodes()
     // horizontal axis
     editModeScenegraphNodes.RootCrossHMaterials = new SoMaterial;
     editModeScenegraphNodes.RootCrossHMaterials->setName("RootCrossHMaterials");
-    editModeScenegraphNodes.RootCrossHMaterials->diffuseColor.setValue(drawingParameters.CrossColorH);
+    editModeScenegraphNodes.RootCrossHMaterials->diffuseColor.setValue(drawingParameters.axisColorH());
     editModeScenegraphNodes.RootCrossHMaterials->transparency.setValue(
-        drawingParameters.axisTransparency
+        drawingParameters.visibleAxisTransparency()
     );
     visibleAxes->addChild(editModeScenegraphNodes.RootCrossHMaterials);
 
@@ -1984,9 +2038,9 @@ void EditModeCoinManager::createEditModeInventorNodes()
     // vertical axis
     editModeScenegraphNodes.RootCrossVMaterials = new SoMaterial;
     editModeScenegraphNodes.RootCrossVMaterials->setName("RootCrossVMaterials");
-    editModeScenegraphNodes.RootCrossVMaterials->diffuseColor.setValue(drawingParameters.CrossColorV);
+    editModeScenegraphNodes.RootCrossVMaterials->diffuseColor.setValue(drawingParameters.axisColorV());
     editModeScenegraphNodes.RootCrossVMaterials->transparency.setValue(
-        drawingParameters.axisTransparency
+        drawingParameters.visibleAxisTransparency()
     );
     visibleAxes->addChild(editModeScenegraphNodes.RootCrossVMaterials);
 
@@ -2049,8 +2103,7 @@ void EditModeCoinManager::createEditModeInventorNodes()
 
     editModeScenegraphNodes.RootCrossDrawStyleOccluded = new SoDrawStyle;
     editModeScenegraphNodes.RootCrossDrawStyleOccluded->setName("RootCrossDrawStyleOccluded");
-    editModeScenegraphNodes.RootCrossDrawStyleOccluded->lineWidth = 2
-        * drawingParameters.pixelScalingFactor;
+    editModeScenegraphNodes.RootCrossDrawStyleOccluded->lineWidth = drawingParameters.axisLineWidth();
     occludedOverlayRoot->addChild(editModeScenegraphNodes.RootCrossDrawStyleOccluded);
 
     // Occluded horizontal axis
@@ -2062,7 +2115,7 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.RootCrossMaterialsOccludedH = new SoMaterial;
     editModeScenegraphNodes.RootCrossMaterialsOccludedH->setName("RootCrossMaterialsOccludedH");
     editModeScenegraphNodes.RootCrossMaterialsOccludedH->diffuseColor.setValue(
-        drawingParameters.CrossColorH
+        drawingParameters.axisColorH()
     );
     editModeScenegraphNodes.RootCrossMaterialsOccludedH->transparency.setValue(
         drawingParameters.occludedAxisTransparency
@@ -2083,7 +2136,7 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.RootCrossMaterialsOccludedV = new SoMaterial;
     editModeScenegraphNodes.RootCrossMaterialsOccludedV->setName("RootCrossMaterialsOccludedV");
     editModeScenegraphNodes.RootCrossMaterialsOccludedV->diffuseColor.setValue(
-        drawingParameters.CrossColorV
+        drawingParameters.axisColorV()
     );
     editModeScenegraphNodes.RootCrossMaterialsOccludedV->transparency.setValue(
         drawingParameters.occludedAxisTransparency
@@ -2424,10 +2477,8 @@ void EditModeCoinManager::updateInventorNodeSizes()
         * drawingParameters.pixelScalingFactor;
     setOriginPointMarker(originPointMarkerHollow);
 
-    editModeScenegraphNodes.RootCrossDrawStyle->lineWidth = drawingParameters.AxisLineWidth
-        * drawingParameters.pixelScalingFactor;
-    editModeScenegraphNodes.RootCrossDrawStyleOccluded->lineWidth = drawingParameters.AxisLineWidth
-        * drawingParameters.pixelScalingFactor;
+    editModeScenegraphNodes.RootCrossDrawStyle->lineWidth = drawingParameters.axisLineWidth();
+    editModeScenegraphNodes.RootCrossDrawStyleOccluded->lineWidth = drawingParameters.axisLineWidth();
 
     editModeScenegraphNodes.RootCrossDrawStyle->linePattern = drawingParameters.AxisLinePattern;
     editModeScenegraphNodes.RootCrossDrawStyleOccluded->linePattern = drawingParameters.AxisLinePattern;
@@ -2480,13 +2531,13 @@ void EditModeCoinManager::updateInventorPatterns()
 
 void EditModeCoinManager::updateInventorColors()
 {
-    editModeScenegraphNodes.RootCrossHMaterials->diffuseColor.setValue(drawingParameters.CrossColorH);
+    editModeScenegraphNodes.RootCrossHMaterials->diffuseColor.setValue(drawingParameters.axisColorH());
     editModeScenegraphNodes.RootCrossHMaterials->transparency.setValue(
-        drawingParameters.axisTransparency
+        drawingParameters.visibleAxisTransparency()
     );
-    editModeScenegraphNodes.RootCrossVMaterials->diffuseColor.setValue(drawingParameters.CrossColorV);
+    editModeScenegraphNodes.RootCrossVMaterials->diffuseColor.setValue(drawingParameters.axisColorV());
     editModeScenegraphNodes.RootCrossVMaterials->transparency.setValue(
-        drawingParameters.axisTransparency
+        drawingParameters.visibleAxisTransparency()
     );
     editModeScenegraphNodes.OriginPointMaterial->transparency.setValue(
         drawingParameters.originTransparency

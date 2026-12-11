@@ -653,7 +653,9 @@ names it.
 | `fix/i1275-recut-l2` | fix | ops#1275 | - | `fix/i1334-refine-lane` `e37df123a8` (fork PR 622's restack) | `c461eee86f` (fork PR 669 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1303-refine-split-pieces` | fix | ops#1303 | - | `fix/i1303-refine-u` `9be2aaae0b` (fork PR 671) | `c461eee86f` (fork PR 683 in fork PR 700), 2026-12-07 | never (fork feature) |
 | `fix/i1378-merged-rederive` | fix | ops#1378 | - | `integration` `a86363d826` | `c461eee86f` (fork PR 697 in fork PR 700), 2026-12-07 | drop if upstream's naming keeps a merged element's references by itself |
-| `cand/train-fgc-c` | infra | ops#1217 | - | `integration` `e3840f668c` | (fork PR 705) | never (train C: 648, 674, 698, 701, 702, mark2) |
+| `cand/train-fgc-c` | infra | ops#1217 | - | `integration` `e3840f668c` | `fa8091ee98` (fork PR 705), 2026-12-10 | never (train C: 648, 674, 698, 701, 702, mark2) |
+| `fix/i1392-gui-b0` | fix | ops#1392 | - | `integration` `fa8091ee98` | `1cb493f408` (fork PR 708), 2026-12-11 | never (fork GUI, notes/gui-overhaul-design.md) |
+| `feat/i1397-gui-v3v4` | feat | ops#1397 | - | `integration` `fa8091ee98` | (fork PR 709) | never (fork GUI, notes/gui-overhaul-design.md) |
 
 ## Fork-only commits in carried topics
 

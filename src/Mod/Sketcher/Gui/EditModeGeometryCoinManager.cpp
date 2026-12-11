@@ -637,7 +637,7 @@ void EditModeGeometryCoinManager::updateGeometryColor(
                 crosscolorH[0] = drawingParameters.PreselectColor;
             }
             else {
-                crosscolorH[0] = drawingParameters.CrossColorH;
+                crosscolorH[0] = drawingParameters.axisColorH();  // FreeCAD-CH, ops#1397
             }
 
             if (ViewProviderSketchCoinAttorney::isCurveSelected(viewProvider, Sketcher::GeoEnum::VAxis)) {
@@ -647,7 +647,7 @@ void EditModeGeometryCoinManager::updateGeometryColor(
                 crosscolorV[0] = drawingParameters.PreselectColor;
             }
             else {
-                crosscolorV[0] = drawingParameters.CrossColorV;
+                crosscolorV[0] = drawingParameters.axisColorV();  // FreeCAD-CH, ops#1397
             }
         }
 

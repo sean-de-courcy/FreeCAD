@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 
+#include <algorithm>
 #include <string_view>
 #include <vector>
 
@@ -42,6 +43,7 @@
 #include <Mod/Part/App/Attacher.h>
 #include <Mod/Part/App/PartFeature.h>
 #include <Mod/Part/App/TopoShape.h>
+#include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/Sketcher/Gui/Workbench.h>
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/FeatureMultiTransform.h>
@@ -366,6 +368,23 @@ void Workbench::setupContextMenu(const char* recipient, Gui::MenuItem* item) con
             section->setCommand("Std_SectionView");
             if (!item->insertItem(before, section)) {
                 delete section;
+            }
+        }
+    }
+
+    // FreeCAD-CH (ops#1397, GUI V4): View normal to sketch on a sketch's pick, where View normal
+    // to stands on a face (the camera stays put on sketch entry, as Onshape's: Ward, 12-11,
+    // question 5)
+    if (onshape && Gui::Selection().hasPreselection() && !selection.empty()
+        && std::all_of(selection.begin(), selection.end(), [&selection](const auto& sel) {
+               return sel.pObject && sel.pObject == selection.front().pObject
+                   && sel.pObject->template isDerivedFrom<Sketcher::SketchObject>();
+           })) {
+        if (Gui::MenuItem* before = item->findItem("Std_ViewFitSelection")) {
+            auto viewSketch = new Gui::MenuItem;
+            viewSketch->setCommand("Sketcher_ViewSketchNormal");
+            if (!item->insertItem(before, viewSketch)) {
+                delete viewSketch;
             }
         }
     }
