@@ -497,7 +497,11 @@ void Application::initStyleParameterManager()
             bool tiledBG = hGrp->GetBool("TiledBackground", false);
 
             setStyleSheet(QString::fromStdString(sheet), tiledBG);
-            OverlayManager::instance()->refresh(nullptr, true);
+            // FreeCAD-CH (ops#1403): the first-start pack sets the theme before the main window
+            // exists; an OverlayManager made then has no parent and no panel is ever an overlay
+            if (getMainWindow()) {
+                OverlayManager::instance()->refresh(nullptr, true);
+            }
         }
     );
 

@@ -78,7 +78,7 @@ def shownBoxes():
     boxes = [
         w
         for w in view.findChildren(QtWidgets.QWidget)
-        if className(w) == "Gui::TaskView::TaskBox" and w.isVisible()
+        if w.inherits("Gui::TaskView::TaskBox") and w.isVisible()
     ]
     return sorted(boxes, key=lambda w: w.mapToGlobal(QtCore.QPoint(0, 0)).y())
 
@@ -337,6 +337,7 @@ class TestTaskCardGui(unittest.TestCase):
                 Gui.Control.closeDialog()
                 return True
 
+        self.card.studio()
         Gui.Control.showDialog(Panel())
         self.card.opened("Python")
         shown = headers()
