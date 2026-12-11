@@ -385,6 +385,11 @@ void StartupProcess::resetLayoutIfStale()
         return;
     }
     auto& params = App::GetApplication().GetUserParameter();
+    if (params.IgnoreSave()) {
+        // user.cfg could not be read (its lock was held): the tree is empty, and a reset saved
+        // over the file would lose every setting
+        return;
+    }
     if (App::Application::Config().contains("UserParameterCreated")) {
         Shell::markLayoutCurrent(params);
         return;

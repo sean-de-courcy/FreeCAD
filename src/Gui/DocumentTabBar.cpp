@@ -2554,6 +2554,10 @@ private:
             if (params->LoadDocument(cfgFile.c_str()) != 1) {
                 throw Py::RuntimeError("cannot read " + cfgFile);
             }
+            if (params->IgnoreSave()) {
+                // Its lock was held: an empty tree, as at a start (StartupProcess)
+                return Py::String(backup);
+            }
             if (Shell::resetLayoutIfStale(*params, cfgFile, packFile, &backup)) {
                 params->SaveDocument(cfgFile.c_str());
             }

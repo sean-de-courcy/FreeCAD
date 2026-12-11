@@ -2279,3 +2279,46 @@ class TestShellLayoutGui(unittest.TestCase):
             proc.wait(timeout=60)
         self.assertEqual(len(self.backups(folder)), 1)
         self.assertReset(cfg)
+
+    def testALockedSettingsFileIsNotReset(self):
+        """A settings file whose lock another process holds is read as an empty tree (the
+        manager then ignores saves): the reset must not run on it. The holder lets go after 7 s,
+        between the read's 5 s timeout and the end of a save's, so without the guard a reset
+        would be saved over the file."""
+        if os.name != "nt":
+            self.skipTest("the lock holder uses msvcrt")
+        import subprocess
+        import sys
+        import tempfile
+
+        cfg = self.seed(self.dir)
+        with open(cfg, "rb") as f:
+            before = f.read()
+        lock = os.path.join(tempfile.gettempdir(), "user.cfg.lock")
+        ready = os.path.join(self.dir, "locked")
+        holder = (
+            "import msvcrt, os, sys, time\n"
+            "f = open(sys.argv[1], 'a+b')\n"
+            "f.seek(0)\n"
+            "msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+            "open(sys.argv[2], 'w').close()\n"
+            "time.sleep(7)\n"
+            "f.seek(0)\n"
+            "msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)\n"
+        )
+        python = os.path.join(sys.base_prefix, "python.exe")
+        if not os.path.isfile(python):
+            self.skipTest("no python.exe beside FreeCAD's Python")
+        proc = subprocess.Popen([python, "-I", "-c", holder, lock, ready])
+        try:
+            end = time.time() + 30
+            while not os.path.exists(ready) and time.time() < end and proc.poll() is None:
+                time.sleep(0.05)
+            self.assertTrue(os.path.exists(ready), "the lock holder did not start")
+            self.assertEqual(GuiTabs.resetLayout(cfg, self.pack), "")
+        finally:
+            proc.wait(timeout=60)
+        time.sleep(0.5)
+        with open(cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(self.backups(self.dir), [])

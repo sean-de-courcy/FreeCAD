@@ -414,6 +414,8 @@ void StdCmdResetLayout::activated(int iMsg)
     // The reset runs at the next start, before the main window exists: run now, the window's save
     // at exit would write the current layout back (MainWindow::saveWindowSettings)
     Shell::requestLayoutReset();
+    // Saved now: a restarted process may read user.cfg before this one saves at exit
+    App::GetApplication().GetUserParameter().SaveDocument();
 
     QMessageBox box(Gui::getMainWindow());
     box.setObjectName(QStringLiteral("ResetLayoutBox"));
