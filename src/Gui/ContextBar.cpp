@@ -188,6 +188,7 @@ ContextBar::ContextBar(MainWindow* mw)
     workbenchConnection = Application::Instance->signalActivateWorkbench.connect(
         [this](const char*) { scheduleRebuild(); }
     );
+    wasOn = Shell::contextBarOn();
     shellParams()->Attach(this);
     ForkKeymap::preferenceGroup()->Attach(this);
     scheduleRebuild();
@@ -202,9 +203,13 @@ ContextBar::~ContextBar()
 void ContextBar::OnChange(Base::Subject<const char*>& caller, const char* reason)
 {
     (void)caller;
-    if (reason && std::strcmp(reason, "ContextBar") == 0) {
-        // The switch takes effect at once: the active workbench builds its toolbars again, or
-        // none (Workbench::toolBarsToBuild)
+    (void)reason;
+    // The switch takes effect at once, whether Shell/ContextBar or the keymap changed it: the
+    // active workbench builds its toolbars again, or none (Workbench::toolBarsToBuild). Without
+    // this a keymap change at run time left no toolbars at all until the next activation
+    const bool on = Shell::contextBarOn();
+    if (on != wasOn) {
+        wasOn = on;
         QTimer::singleShot(0, this, [] {
             if (Workbench* active = WorkbenchManager::instance()->active()) {
                 active->activate();
@@ -228,7 +233,16 @@ void ContextBar::scheduleRebuild()
 
 void ContextBar::rebuild()
 {
+    // The commands' actions belong to their commands; the separators and the widget actions
+    // made by addSeparator() and addWidget() belong to the bar and would pile up otherwise. Later,
+    // not now: a rebuild can come while an overflow menu's button is still on the stack
+    const QList<QAction*> old = actions();
     clear();
+    for (QAction* action : old) {
+        if (action->parent() == this) {
+            action->deleteLater();
+        }
+    }
     for (const auto& widget : widgets) {
         if (widget) {
             widget->deleteLater();

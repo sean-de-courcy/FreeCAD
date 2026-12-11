@@ -92,6 +92,7 @@ private:
     std::vector<QPointer<QWidget>> widgets;
     fastsignals::scoped_connection workbenchConnection;
     bool pending = false;
+    bool wasOn = false;  // Shell::contextBarOn() at the last parameter change
 };
 
 }  // namespace Gui

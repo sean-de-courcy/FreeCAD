@@ -399,3 +399,35 @@ class TestContextBarGui(unittest.TestCase):
         shown = visible_toolbars()
         self.assertNotIn("ContextBar", shown)
         self.assertIn("Features", shown)
+
+    def test_a_keymap_switch_brings_the_workbench_toolbars_back_at_once(self):
+        """S2 review (s4r): the keymap switched at run time (Preferences > General) turns the bar
+        off; the workbench's toolbars come back without a workbench change, and go again when the
+        keymap comes back. Before the fix nothing rebuilt them: no toolbar at all."""
+        general = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        saved = general.GetString("Keymap") if "Keymap" in general.GetStrings() else None
+        try:
+            general.SetString("Keymap", "FreeCAD")
+            # The workbench is re-activated on a queued call: waited for, not a fixed time (in
+            # suite order 0.5 s was too short once)
+            for _ in range(30):
+                pump(0.1)
+                if "Features" in visible_toolbars():
+                    break
+            self.assertEqual(Gui.DocumentTabs.contextBar(), [])
+            shown = visible_toolbars()
+            self.assertNotIn("ContextBar", shown)
+            self.assertIn("Features", shown)
+        finally:
+            if saved is None:
+                general.RemString("Keymap")
+            else:
+                general.SetString("Keymap", saved)
+            for _ in range(30):
+                pump(0.1)
+                if "ContextBar" in visible_toolbars():
+                    break
+        self.assertNotEqual(Gui.DocumentTabs.contextBar(), [])
+        shown = visible_toolbars()
+        self.assertIn("ContextBar", shown)
+        self.assertNotIn("Features", shown)
