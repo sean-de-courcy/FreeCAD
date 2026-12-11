@@ -352,6 +352,30 @@ class TestSketchContextBarGui(SketcherGuiTestCase):
             for sub, name, value in self.saved_prefs:
                 FreeCAD.ParamGet(f"{SKETCHER}/{sub}").SetBool(name, value)
 
+    def test_toolbars_built_before_the_switch_stay_hidden_in_edit(self):
+        """S3 review (s4r): workbench toolbars built while the bar was off (the Sketcher's edit
+        mode toolbars) stay hidden when a sketch is edited with the bar on: the edit mode asks
+        the toolbar manager for them by name."""
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(200)
+        set_context_bar(self, False)
+        FreeCADGui.activateWorkbench("SketcherWorkbench")
+        self.flush_gui(200)
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(300)
+        shown = {tb.objectName() for tb in FreeCADGui.getMainWindow().findChildren(QtWidgets.QToolBar) if tb.isVisible()}
+        self.assertIn("Sketch", shown)  # built, so the check below means something
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(200)
+        set_context_bar(self, True)
+        self.flush_gui(300)
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(500)
+        shown = {tb.objectName() for tb in FreeCADGui.getMainWindow().findChildren(QtWidgets.QToolBar) if tb.isVisible()}
+        for name in ("Sketch", "Edit Mode", "Sketcher Tools", "Visual Helpers"):
+            self.assertNotIn(name, shown)
+        self.assertIn("ContextBar", shown)
+
     def test_the_bar_is_the_sketch_row(self):
         bar = FreeCADGui.DocumentTabs.contextBar()
         self.assertEqual([g[0] for g in bar], SKETCH_CAPTIONS)

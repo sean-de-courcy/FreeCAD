@@ -39,6 +39,7 @@
 #include <Base/Tools.h>
 
 #include "ToolBarManager.h"
+#include "Shell.h"
 #include "ToolBarAreaWidget.h"
 #include "Application.h"
 #include "Command.h"
@@ -1306,6 +1307,14 @@ void ToolBarManager::setState(const QString& name, State state)
     };
 
     QToolBar* tb = findToolBar(toolBars(), name);
+    // FreeCAD-CH (S3 review, ops#1405): under the context bar no workbench toolbar shows, and
+    // none's visibility is saved. A sketch's edit mode asks for its toolbars by name
+    // (Sketcher's enterEditMode); ones built before the switch went on would come back
+    if (tb && Shell::contextBarOn() && state != State::ForceHidden) {
+        tb->toggleViewAction()->setVisible(false);
+        tb->hide();
+        return;
+    }
     if (tb) {
 
         auto policy = getToolbarPolicy(tb);
