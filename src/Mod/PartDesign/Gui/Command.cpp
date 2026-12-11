@@ -5027,7 +5027,15 @@ CmdPartDesignTogglePlanes::CmdPartDesignTogglePlanes()
 void CmdPartDesignTogglePlanes::activated(int /*iMsg*/)
 {
     PartDesign::Body* body = PartDesignGui::getBody(/*messageIfNot = */ false, false);
-    App::Origin* origin = body ? body->getOrigin() : nullptr;
+    // The Origin drawn for the Body: its studio's under the Onshape keymap when the Body sits at
+    // the studio's origin, whose own is never drawn then (ops#1398)
+    App::Origin* origin = nullptr;
+    try {
+        origin = body ? PartDesignGui::raisedOrigin(body) : nullptr;
+    }
+    catch (const Base::Exception&) {
+        return;
+    }
     Gui::ViewProvider* originVp = viewProviderOf(origin);
     if (!originVp) {
         return;
@@ -5062,6 +5070,164 @@ void CmdPartDesignTogglePlanes::activated(int /*iMsg*/)
 }
 
 bool CmdPartDesignTogglePlanes::isActive()
+{
+    return PartDesignGui::getBody(/*messageIfNot = */ false, false) != nullptr;
+}
+
+//===========================================================================
+// PartDesign_HideAllPlanes, PartDesign_ShowAllPlanes (FreeCAD-CH, ops#1398, GUI V2: Onshape's
+// "Hide all planes" and "Show all planes" on empty space in the 3D view)
+//===========================================================================
+
+namespace
+{
+
+/// What the two act on: the default planes' Origin drawn for the active Body (its studio's under
+/// the Onshape keymap), the other Origins of its studio's Bodies, and their datum planes
+struct StudioPlanes
+{
+    App::Origin* origin = nullptr;
+    std::vector<App::Origin*> others;
+    std::vector<App::DocumentObject*> datums;
+};
+
+StudioPlanes studioPlanes()
+{
+    StudioPlanes out;
+    PartDesign::Body* body = PartDesignGui::getBody(/*messageIfNot = */ false, false);
+    if (!body) {
+        return out;
+    }
+    try {
+        out.origin = PartDesignGui::raisedOrigin(body);
+    }
+    catch (const Base::Exception&) {
+        return out;
+    }
+    std::vector<PartDesign::Body*> bodies;
+    if (App::Part* studio = App::Part::getPartOfObject(body, /*recursive=*/false)) {
+        for (App::DocumentObject* obj : studio->Group.getValues()) {
+            if (auto member = freecad_cast<PartDesign::Body*>(obj)) {
+                bodies.push_back(member);
+            }
+        }
+    }
+    if (bodies.empty()) {
+        bodies.push_back(body);
+    }
+    for (PartDesign::Body* member : bodies) {
+        auto own = freecad_cast<App::Origin*>(member->Origin.getValue());
+        if (own && own != out.origin) {
+            out.others.push_back(own);
+        }
+        for (App::DocumentObject* obj : member->Group.getValues()) {
+            if (obj->isDerivedFrom<PartDesign::Plane>()) {
+                out.datums.push_back(obj);
+            }
+        }
+    }
+    return out;
+}
+
+/// Hides the Origin's planes, and the Origin when nothing of it is left shown (as the eye)
+void hideOriginPlanes(App::Origin* origin)
+{
+    Gui::ViewProvider* originVp = viewProviderOf(origin);
+    if (!originVp) {
+        return;
+    }
+    for (App::Plane* plane : origin->planes()) {
+        if (Gui::ViewProvider* vp = viewProviderOf(plane)) {
+            vp->hide();
+        }
+    }
+    bool any = false;
+    for (App::DocumentObject* obj : origin->OriginFeatures.getValues()) {
+        Gui::ViewProvider* vp = viewProviderOf(obj);
+        any = any || (vp && vp->isShow());
+    }
+    if (!any) {
+        originVp->hide();
+    }
+}
+
+}  // namespace
+
+DEF_STD_CMD_A(CmdPartDesignHideAllPlanes)
+
+CmdPartDesignHideAllPlanes::CmdPartDesignHideAllPlanes()
+    : Command("PartDesign_HideAllPlanes")
+{
+    sAppModule = "PartDesign";
+    sGroup = QT_TR_NOOP("PartDesign");
+    sMenuText = QT_TR_NOOP("Hide all planes");
+    sToolTipText = QT_TR_NOOP("Hides the part studio's default planes and its datum planes");
+    sWhatsThis = "PartDesign_HideAllPlanes";
+    sStatusTip = sToolTipText;
+    eType = Alter3DView;
+}
+
+void CmdPartDesignHideAllPlanes::activated(int /*iMsg*/)
+{
+    StudioPlanes planes = studioPlanes();
+    hideOriginPlanes(planes.origin);
+    for (App::Origin* other : planes.others) {
+        hideOriginPlanes(other);
+    }
+    for (App::DocumentObject* obj : planes.datums) {
+        if (Gui::ViewProvider* vp = viewProviderOf(obj)) {
+            vp->hide();
+        }
+    }
+}
+
+bool CmdPartDesignHideAllPlanes::isActive()
+{
+    return PartDesignGui::getBody(/*messageIfNot = */ false, false) != nullptr;
+}
+
+DEF_STD_CMD_A(CmdPartDesignShowAllPlanes)
+
+CmdPartDesignShowAllPlanes::CmdPartDesignShowAllPlanes()
+    : Command("PartDesign_ShowAllPlanes")
+{
+    sAppModule = "PartDesign";
+    sGroup = QT_TR_NOOP("PartDesign");
+    sMenuText = QT_TR_NOOP("Show all planes");
+    sToolTipText = QT_TR_NOOP("Shows the part studio's default planes and its datum planes");
+    sWhatsThis = "PartDesign_ShowAllPlanes";
+    sStatusTip = sToolTipText;
+    eType = Alter3DView;
+}
+
+void CmdPartDesignShowAllPlanes::activated(int /*iMsg*/)
+{
+    StudioPlanes planes = studioPlanes();
+    if (Gui::ViewProvider* originVp = viewProviderOf(planes.origin)) {
+        if (!originVp->isShow()) {
+            // The Origin for its planes only: its axes and point stay hidden (as the eye)
+            for (App::DocumentObject* obj : planes.origin->OriginFeatures.getValues()) {
+                Gui::ViewProvider* vp = viewProviderOf(obj);
+                if (vp && !obj->isDerivedFrom<App::Plane>()) {
+                    vp->hide();
+                }
+            }
+            originVp->show();
+        }
+        for (App::Plane* plane : planes.origin->planes()) {
+            if (Gui::ViewProvider* vp = viewProviderOf(plane)) {
+                vp->show();
+            }
+        }
+    }
+    for (App::DocumentObject* obj : planes.datums) {
+        if (Gui::ViewProvider* vp = viewProviderOf(obj)) {
+            vp->show();
+        }
+    }
+}
+
+bool CmdPartDesignShowAllPlanes::isActive()
 {
     return PartDesignGui::getBody(/*messageIfNot = */ false, false) != nullptr;
 }
@@ -5202,6 +5368,8 @@ void CreatePartDesignCommands()
     rcCmdMgr.addCommand(new CmdPartDesignCompSketches());
     rcCmdMgr.addCommand(new CmdPartDesignToggleSketches());
     rcCmdMgr.addCommand(new CmdPartDesignTogglePlanes());
+    rcCmdMgr.addCommand(new CmdPartDesignHideAllPlanes());
+    rcCmdMgr.addCommand(new CmdPartDesignShowAllPlanes());
     rcCmdMgr.addCommand(new CmdPartDesignEditPickFeature());
     rcCmdMgr.addCommand(new CmdPartDesignEditPickSketch());
 }

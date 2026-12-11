@@ -39,6 +39,7 @@ namespace App
 {
 class Document;
 class DocumentObject;
+class LocalCoordinateSystem;
 class Origin;
 class Part;
 }  // namespace App
@@ -133,6 +134,13 @@ App::Origin* raisedOrigin(App::Origin* origin);
 void rememberRaised(QObject* owner, const App::Origin* origin);
 /// The view provider of the Origin remembered on @p owner; null if none or it is gone
 Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner);
+/** FreeCAD-CH (ops#1398, GUI V2; ops#1347): whether @p lcs may be drawn. A Body's Origin that
+ * coincides with its studio's (raisedOrigin() gives the studio's) is never drawn under the Onshape
+ * keymap: the studio's stands for it. The scene only; its Visibility stays as saved
+ */
+bool originMayBeDrawn(const App::LocalCoordinateSystem* lcs);
+/// The scene of @p body's own Origin again after the rule's answer may have changed (it moved)
+void refreshOriginDrawn(const PartDesign::Body* body);
 
 /// Fix sketch support after moving a free sketch into a body
 void fixSketchSupport(Sketcher::SketchObject* sketch);

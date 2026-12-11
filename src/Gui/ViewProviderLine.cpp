@@ -27,11 +27,15 @@
 #include <Inventor/nodes/SoIndexedLineSet.h>
 #include <Inventor/nodes/SoPickStyle.h>
 #include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoSwitch.h>
 #include <Inventor/nodes/SoTranslation.h>
 
 
 #include <Base/Tools.h>
 #include <App/Datums.h>
+#include <App/Origin.h>
+#include <Gui/Application.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/Utilities.h>
 #include <Gui/ViewParams.h>
 
@@ -93,8 +97,35 @@ void ViewProviderLine::attach(App::DocumentObject* obj)
         {"DatumLineSize", "DatumScale"},
         [this](const ParameterGrp::handle&) { updateLineSize(); }
     );
+    // The keymap decides whether an Origin's axis is drawn outside a raise (ops#1398)
+    handlers.addDelayedHandler(
+        ForkKeymap::preferenceGroup(),
+        std::vector<const char*> {"Keymap"},
+        [this](const ParameterGrp::handle&) {
+            if (Visibility.getValue()) {
+                setModeSwitch();
+            }
+        }
+    );
 
     updateLineSize();
+}
+
+void ViewProviderLine::setModeSwitch()
+{
+    auto element = getObject<App::DatumElement>();
+    auto origin = element ? freecad_cast<App::Origin*>(element->getLCS()) : nullptr;
+    if (origin && ForkKeymap::isOnshape()) {
+        auto vp = dynamic_cast<ViewProviderCoordinateSystem*>(
+            Application::Instance->getViewProvider(origin)
+        );
+        if (!vp || !vp->isAxesRaised()) {
+            // The scene only: no Visibility written, no extension told
+            getModeSwitch()->whichChild = -1;
+            return;
+        }
+    }
+    ViewProviderDatum::setModeSwitch();
 }
 
 void ViewProviderLine::updateLineSize()

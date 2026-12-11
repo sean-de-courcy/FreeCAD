@@ -519,6 +519,8 @@ void ViewProviderBody::finishRestoring()
     updateStoppedDisplay();
     // A file saved with the Body hidden opens with its studio's sketches and datums shown
     updateStudioShown(this);
+    // Its Origin drawn or not by the rule, now that its placement and studio are read (ops#1398)
+    refreshOriginDrawn(getObject<PartDesign::Body>());
 }
 
 void ViewProviderBody::refreshOverlays()
@@ -799,6 +801,10 @@ void ViewProviderBody::updateData(const App::Property* prop)
     // (ops#654 P3a)
     if (prop == &body->Group || prop == &body->Origin) {
         updateStudioShown(this);
+    }
+    // Moved off or onto its studio's origin: its own Origin drawn or not (ops#1398)
+    if ((prop == &body->Placement || prop == &body->Origin) && !isRestoring()) {
+        refreshOriginDrawn(body);
     }
 }
 

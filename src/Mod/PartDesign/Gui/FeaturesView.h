@@ -57,6 +57,12 @@ public:
     static constexpr int EyeRole = Qt::UserRole + 2;
     /// A default geometry row (Origin, Top, Front, Right; ops#640 rank 33): true
     static constexpr int DefaultRole = Qt::UserRole + 3;
+    /** FreeCAD-CH (ops#1398, GUI V2): the "Default geometry" group's header row, under the
+     * Onshape keymap: a click folds or unfolds the default rows below it
+     */
+    static constexpr int GroupType = QListWidgetItem::UserType + 2;
+    /// The group header's fold state, for the tests: true while folded (ops#1398)
+    static constexpr int FoldedRole = Qt::UserRole + 4;
     /// Where a row's eye is drawn and clicked: at the row's right end, or at the visible
     /// area's right end where the row is wider (ops#1348)
     static QRect eyeRect(const QRect& row, const QRect& visible);
@@ -85,6 +91,8 @@ Q_SIGNALS:
     void barStepped(int delta);
     /// A click on a row's eye (EyeRole)
     void eyeClicked(QListWidgetItem* item);
+    /// A click on the "Default geometry" header (GroupType; ops#1398)
+    void groupClicked();
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -229,6 +237,9 @@ private:
     void preselectRow(App::DocumentObject* obj);
     /// A row's eye: shows or hides obj (a default plane with its Origin)
     void toggleRowVisibility(App::DocumentObject* obj);
+    /// FreeCAD-CH (ops#1398): the "Default geometry" group is folded, kept in user.cfg
+    static bool defaultGeometryFolded();
+    static void setDefaultGeometryFolded(bool folded);
     /// Opens the editor on view's current row (F2, Shift+N, the menus' Rename)
     void renameCurrent(QAbstractItemView* view);
     /// The editor's text as obj's Label, in one undo step "Rename"

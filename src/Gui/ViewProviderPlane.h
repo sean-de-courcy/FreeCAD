@@ -34,6 +34,7 @@ class SoSwitch;
 class SoTranslation;
 class SoAsciiText;
 class SoCoordinate3;
+class SoMaterial;
 
 namespace Gui
 {
@@ -58,6 +59,13 @@ public:
 
 private:
     void updatePlaneSize();
+    /** FreeCAD-CH (ops#1398, GUI V2): under the Onshape keymap a default plane is drawn in one
+     * pale neutral colour with its name (Top, Front, Right) at its corner, as Onshape's; under
+     * FreeCAD's its role's colour and XY, XZ, YZ. The scene's materials only: ShapeAppearance and
+     * every saved property stay as they are
+     */
+    void applyLook();
+    bool onshapeLook() const;
 
     bool isHovered {false};
     bool isSelected {false};
@@ -66,6 +74,10 @@ private:
     CoinPtr<SoAsciiText> pLabel;
     CoinPtr<SoCoordinate3> pCoords;
     CoinPtr<SoTranslation> pTextTranslation;
+    CoinPtr<SoMaterial> pMaterial;
+    CoinPtr<SoMaterial> pLabelMaterial;
+    /// The label asked for by setLabelVisibility (a dialog's raise); the Onshape look shows it always
+    bool labelWanted {false};
 
     ParamHandlers handlers;
 };

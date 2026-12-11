@@ -50,6 +50,12 @@ public:
 
     void attach(App::DocumentObject*) override;
 
+protected:
+    /** FreeCAD-CH (ops#1398, GUI V2): under the Onshape keymap an Origin's axis is drawn only
+     * while a dialog raises its Origin's axes (a field that takes an axis); its Visibility stays
+     */
+    void setModeSwitch() override;
+
 private:
     void updateLineSize();
 

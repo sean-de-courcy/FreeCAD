@@ -36,6 +36,9 @@
 #include <App/Datums.h>
 #include <App/Document.h>
 #include <Gui/ViewParams.h>
+#include <Gui/ForkKeymap.h>
+
+#include <QCoreApplication>
 
 #include "ViewProviderPlane.h"
 #include "ViewProviderCoordinateSystem.h"
@@ -78,6 +81,7 @@ void ViewProviderPlane::attach(App::DocumentObject* obj)
     // ShapeAppearance.setTransparency(0.8);
     auto material = new SoMaterial();
     material->transparency.setValue(0.85f);
+    pMaterial = material;
 
     if (!role.empty()) {
         ShapeAppearance.setDiffuseColor(getColor(role));
@@ -135,6 +139,7 @@ void ViewProviderPlane::attach(App::DocumentObject* obj)
 
     auto labelMaterial = static_cast<SoMaterial*>(material->copy());
     labelMaterial->transparency = 0.0;
+    pLabelMaterial = labelMaterial;
 
     labelSwitch->addChild(font);
     labelSwitch->addChild(labelMaterial);
@@ -150,13 +155,55 @@ void ViewProviderPlane::attach(App::DocumentObject* obj)
         {"DatumLineSize", "DatumScale"},
         [this](ParameterGrp::handle) { updatePlaneSize(); }
     );
+    // The keymap decides the look (ops#1398)
+    handlers.addDelayedHandler(ForkKeymap::preferenceGroup(), std::vector<const char*> {"Keymap"}, [this](ParameterGrp::handle) {
+        applyLook();
+    });
 
+    applyLook();
+}
+
+bool ViewProviderPlane::onshapeLook() const
+{
+    return ForkKeymap::isOnshape() && !getRole().empty();
+}
+
+void ViewProviderPlane::applyLook()
+{
+    if (!pMaterial || !pLabelMaterial) {
+        return;
+    }
+    const std::string role = getRole();
+    SbColor color;
+    std::string text;
+    if (onshapeLook()) {
+        // One pale neutral colour for the three, the outline drawn in it (ops#1398)
+        color.setValue(0.80F, 0.82F, 0.86F);  // NOLINT
+        auto planesRoles = App::LocalCoordinateSystem::PlaneRoles;
+        const char* name = role == planesRoles[0] ? QT_TRANSLATE_NOOP("Gui::ViewProviderPlane", "Top")
+            : role == planesRoles[1]              ? QT_TRANSLATE_NOOP("Gui::ViewProviderPlane", "Front")
+                                                  : QT_TRANSLATE_NOOP("Gui::ViewProviderPlane", "Right");
+        text = QCoreApplication::translate("Gui::ViewProviderPlane", name).toStdString();
+    }
+    else {
+        // Stock: attach() gave ShapeAppearance the role's colour
+        color = ShapeAppearance.getDiffuseColor().asValue<SbColor>();
+        text = getLabelText(role);
+    }
+    pMaterial->ambientColor.setValue(color);
+    pMaterial->diffuseColor.setValue(color);
+    pLabelMaterial->ambientColor.setValue(color * 0.55F);  // NOLINT: the name darker, readable
+    pLabelMaterial->diffuseColor.setValue(onshapeLook() ? color * 0.55F : color);  // NOLINT
+    pLabel->string.setValue(text.c_str());
+    setLabelVisibility(labelWanted);
     updatePlaneSize();
 }
 
 void ViewProviderPlane::setLabelVisibility(bool val)
 {
-    labelSwitch->whichChild = val ? SO_SWITCH_ALL : SO_SWITCH_NONE;
+    labelWanted = val;
+    // Under the Onshape keymap a default plane's name is always at its corner (ops#1398)
+    labelSwitch->whichChild = val || onshapeLook() ? SO_SWITCH_ALL : SO_SWITCH_NONE;
 }
 
 void ViewProviderPlane::onSelectionChanged(const SelectionChanges& msg)
@@ -219,7 +266,13 @@ void ViewProviderPlane::updatePlaneSize()
         verts[3] = SbVec3f(-size, size, 0);
     }
 
-    pTextTranslation->translation.setValue(verts[0] / 2 - SbVec3f(2, 6, 0));  // NOLINT
+    if (onshapeLook()) {
+        // The name in the plane's far corner, inside it (ops#1398)
+        pTextTranslation->translation.setValue(verts[0] - SbVec3f(1, 4, 0));  // NOLINT
+    }
+    else {
+        pTextTranslation->translation.setValue(verts[0] / 2 - SbVec3f(2, 6, 0));  // NOLINT
+    }
     pCoords->point.setNum(4);
     pCoords->point.setValues(0, 4, verts);
 }

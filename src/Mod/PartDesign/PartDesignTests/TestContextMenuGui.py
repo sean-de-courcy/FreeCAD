@@ -91,6 +91,15 @@ def pump(seconds=0.1):
         time.sleep(0.01)
 
 
+def waitFor(condition, timeout=5.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if condition():
+            return True
+        pump(0.05)
+    return bool(condition())
+
+
 def menuText(name):
     """The menu text of a command, as a user reads it (no accelerator mark)."""
     command = Gui.Command.get(name)
@@ -600,6 +609,34 @@ class TestContextMenuGui(unittest.TestCase):
         Gui.Selection.clearPreselection()
         pump(0.1)
         self.assertEmptySpaceMenu(self.openMenu())
+
+    def testHideAndShowAllPlanesOnEmptySpace(self):
+        """ops#1398 (GUI V2): Onshape's Hide all planes and Show all planes follow Show all parts on
+        empty space; Show all planes draws the Body's three planes, Hide all planes none."""
+        Gui.Selection.clearSelection()
+        Gui.Selection.clearPreselection()
+        pump(0.1)
+        Gui.ActiveDocument.ActiveView.setActiveObject("pdbody", self.body)
+        origin = self.body.Origin
+        planes = [f for f in origin.OriginFeatures if f.Role.endswith("_Plane")]
+
+        def drawn():
+            return [origin.ViewObject.isVisible() and p.ViewObject.isVisible() for p in planes]
+
+        actions = self.openMenu()
+        found = texts(actions)
+        at = found.index(menuText("Std_ShowParts"))
+        self.assertEqual(
+            found[at + 1 : at + 3],
+            [menuText("PartDesign_HideAllPlanes"), menuText("PartDesign_ShowAllPlanes")],
+            found,
+        )
+        self.clickEntry(actions, "PartDesign_ShowAllPlanes")
+        self.assertTrue(waitFor(lambda: drawn() == [True] * 3), drawn())
+        self.closePopups()
+        actions = self.openMenu()
+        self.clickEntry(actions, "PartDesign_HideAllPlanes")
+        self.assertTrue(waitFor(lambda: drawn() == [False] * 3), drawn())
 
     def testOnEmptySpaceWithASelection(self):
         """ctx-1: a right click on empty space with the pad selected (from the tree) shows the

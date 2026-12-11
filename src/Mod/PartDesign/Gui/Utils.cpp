@@ -543,6 +543,40 @@ void rememberRaised(QObject* owner, const App::Origin* origin)
     );
 }
 
+bool originMayBeDrawn(const App::LocalCoordinateSystem* lcs)
+{
+    auto origin = freecad_cast<const App::Origin*>(lcs);
+    if (!origin || !origin->isAttachedToDocument() || !Gui::ForkKeymap::isOnshape()) {
+        return true;
+    }
+    for (auto user : origin->getInList()) {
+        auto body = freecad_cast<PartDesign::Body*>(user);
+        if (body && body->Origin.getValue() == origin) {
+            try {
+                App::Origin* raised = raisedOrigin(body);
+                return !raised || raised == origin;
+            }
+            catch (const Base::Exception&) {
+                return true;
+            }
+        }
+    }
+    return true;
+}
+
+void refreshOriginDrawn(const PartDesign::Body* body)
+{
+    if (!body || !Gui::Application::Instance) {
+        return;
+    }
+    auto vp = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+        Gui::Application::Instance->getViewProvider(body->Origin.getValue())
+    );
+    if (vp) {
+        vp->refreshDrawn();
+    }
+}
+
 Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner)
 {
     if (!owner || !Gui::Application::Instance) {

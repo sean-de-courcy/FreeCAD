@@ -344,6 +344,21 @@ void Workbench::setupContextMenu(const char* recipient, Gui::MenuItem* item) con
     }
     Gui::StdWorkbench::setupContextMenu(recipient, item);
 
+    // Onshape's Hide all planes / Show all planes on empty space (ops#1398, GUI V2), after Show
+    // parts: no preselection is empty space, as Gui::StdWorkbench decides
+    if (onshape && !(Gui::Selection().hasPreselection() && !selection.empty())) {
+        if (Gui::MenuItem* showParts = item->findItem("Std_ShowParts")) {
+            Gui::MenuItem* before = item->afterItem(showParts);
+            for (const char* name : {"PartDesign_HideAllPlanes", "PartDesign_ShowAllPlanes"}) {
+                auto entry = new Gui::MenuItem;
+                entry->setCommand(name);
+                if (!before || !item->insertItem(before, entry)) {
+                    item->appendItem(entry);
+                }
+            }
+        }
+    }
+
     // Onshape's Section view... on a face (GB16), after the Hide and Isolate group
     if (onshape && Gui::Selection().hasPreselection() && subElementKind(selection) == "Face") {
         if (Gui::MenuItem* before = item->findItem("Std_SelectOther")) {

@@ -25,6 +25,9 @@
 #pragma once
 
 #include "ViewProviderDatum.h"
+#include "ParamHandler.h"
+
+class SoSphere;
 
 namespace Gui
 {
@@ -39,6 +42,16 @@ public:
     ~ViewProviderPoint() override;
 
     void attach(App::DocumentObject*) override;
+    void updateData(const App::Property* prop) override;
+
+    /** FreeCAD-CH (ops#1398, GUI V2): under the Onshape keymap an Origin's point is a small dot;
+     * the scene only. Its Origin calls it once the point is its element (getLCS())
+     */
+    void updatePointSize();
+
+private:
+    CoinPtr<SoSphere> pSphere;
+    ParamHandlers handlers;
 };
 
 }  // namespace Gui
