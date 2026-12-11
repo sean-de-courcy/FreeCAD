@@ -330,6 +330,31 @@ class SketcherGuiTestCases(unittest.TestCase):
         self.doc.recompute()
         self.pump_gui_events()
 
+        # ops#1406: the datum text rightly wins over the curve (testDistanceDatumText-
+        # WinsOverOverlappingCurve), and it keeps its size in pixels, so at fitAll's zoom it can
+        # reach the probe band: on macOS since the subdued axes (ops#1397) widened the fit, 4.5
+        # instead of 6.2 pixels a millimetre, the text's left edge fell 8 pixels right of the
+        # midpoint. Move the text along the line until no probe finds the constraint. The
+        # dimension line stays on the curve (label distance 0), so a line that wins over the
+        # curve still fails below.
+        label_position = 12.0
+        for _ in range(8):
+            if not any(
+                self.classify_preselection(
+                    SketcherGui.getActiveSketchPreselection(
+                        (midpoint_coin[0] + dx, midpoint_coin[1] + dy)
+                    ),
+                    self.expected_constraint_name,
+                )
+                == "target_constraint"
+                for dx, dy in edge_offsets
+            ):
+                break
+            label_position += 6.0
+            self.sketch.setLabelPosition(constraint_id, label_position)
+            self.doc.recompute()
+            self.pump_gui_events()
+
         probe_results = []
         for dx, dy in edge_offsets:
             probe_coin = (midpoint_coin[0] + dx, midpoint_coin[1] + dy)
