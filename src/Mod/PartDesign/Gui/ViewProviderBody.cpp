@@ -30,6 +30,7 @@
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/nodes/SoGroup.h>
@@ -437,6 +438,9 @@ void ViewProviderBody::afterUndoRedo(const App::Document& doc)
     if (!body || !body->isAttachedToDocument() || body->getDocument() != &doc) {
         return;
     }
+    // ops#1392 B0: an undo or a redo makes no new step
+    newStepTip.clear();
+    newSteps.clear();
     // The step's regeneration may have stopped or repaired the Body (F37)
     updateStoppedDisplay();
     if (!changedShown || !body->Visibility.getValue()) {
@@ -493,6 +497,74 @@ void ViewProviderBody::afterRecompute(const App::Document& /* doc */, const std:
 {
     updateStoppedDisplay();
     refreshOverlays();
+    showNewStepTip();
+}
+
+void ViewProviderBody::noteNewSteps()
+{
+    // ops#1392 B0 (b0 review 2): the studio steps that join the Body outside a restore, an undo
+    // or a redo; the first Group seen is the baseline
+    auto body = getObject<PartDesign::Body>();
+    App::Document* doc = body ? body->getDocument() : nullptr;
+    const bool counts = membersSeen && doc && !isRestoring()
+        && !doc->testStatus(App::Document::Restoring) && !doc->isPerformingTransaction();
+    std::set<std::string> members;
+    for (auto obj : body ? body->Group.getValues() : std::vector<App::DocumentObject*>()) {
+        if (!obj || !obj->isAttachedToDocument()) {
+            continue;
+        }
+        std::string name = obj->getNameInDocument();
+        if (counts && !knownMembers.contains(name) && PartDesign::StudioList::isStep(obj)) {
+            newSteps.insert(name);
+        }
+        members.insert(std::move(name));
+    }
+    std::erase_if(newSteps, [&members](const std::string& name) { return !members.contains(name); });
+    knownMembers = std::move(members);
+    membersSeen = true;
+}
+
+void ViewProviderBody::showNewStepTip(bool editEnding)
+{
+    // ops#1392 B0 bug 1: after OK on a new Extrude (a studio feature, its solid a step in a new
+    // part) or an Unsuppress, the step was the Tip but hidden, so the part showed nothing until
+    // its eye was clicked twice (show() shows the Tip). A shown Body shows its new step, in place
+    // of the solid features it showed before (below). Not while
+    // an edit owns the display (its preview): the edit's end (onResetEdit) comes back here
+    auto body = getObject<PartDesign::Body>();
+    App::Document* doc = body && body->isAttachedToDocument() ? body->getDocument() : nullptr;
+    Gui::Document* gdoc = getDocument();
+    if (!doc || !gdoc || isRestoring() || doc->isPerformingTransaction()
+        || (!editEnding && gdoc->getInEdit())) {
+        return;
+    }
+    // The display is settled: what joined until now is no longer new
+    newSteps.clear();
+    if (newStepTip.empty()) {
+        return;
+    }
+    const std::string flagged = std::exchange(newStepTip, std::string());
+    App::DocumentObject* tip = body->Tip.getValue();
+    // Only the new step itself (b0 review 1): a Cancel's abort puts the old Tip back, which may be
+    // one the user hid (ops#637)
+    if (!tip || !tip->isAttachedToDocument() || flagged != tip->getNameInDocument()
+        || !body->hasObject(tip) || !body->Visibility.getValue() || !isShow()
+        || body->isRemoving()) {
+        return;
+    }
+    // The new step is the part's picture: a solid feature the part showed before (its own Pad, an
+    // older step) shows the old solid, without the new feature (b0chk: after an Extrude's OK into
+    // a part with its own Pad, the view drew that Pad's solid). As a finished PartDesign feature
+    // hides the one before it, those are hidden
+    for (auto obj : body->Group.getValues()) {
+        if (obj && obj != tip && obj->isDerivedFrom<PartDesign::Feature>()
+            && obj->Visibility.getValue()) {
+            obj->Visibility.setValue(false);
+        }
+    }
+    if (!tip->Visibility.getValue()) {
+        tip->Visibility.setValue(true);
+    }
 }
 
 bool ViewProviderBody::isStopped() const
@@ -762,6 +834,9 @@ void ViewProviderBody::updateData(const App::Property* prop)
         // ensure all model features are in visual body mode
         setVisualBodyMode(true);
     }
+    if (prop == &body->Group) {
+        noteNewSteps();
+    }
 
     // Rolled back, the Body shows the feature its bar follows, as in "Through" mode (ops#127)
     if ((prop == &body->Tip || prop == &body->Group) && !isRestoring()
@@ -781,6 +856,24 @@ void ViewProviderBody::updateData(const App::Property* prop)
     if (prop == &body->Tip) {
         // We changed Tip
         App::DocumentObject* tip = body->Tip.getValue();
+
+        // FreeCAD-CH (ops#1392 B0): a studio feature's new step (an Extrude's OK, an Unsuppress)
+        // is made hidden; the Body shows it once the recompute or the edit is over
+        // (showNewStepTip). Not on restore, nor in an undo or a redo (afterUndoRedo's rule), nor
+        // for a Tip moved back onto an older step (the bar, a delete: b0 review 2). An undo, a
+        // redo or a Cancel's abort that moves the Tip drops the flag (b0 review 1)
+        App::Document* bodyDoc = body->getDocument();
+        if (!bodyDoc || isRestoring() || bodyDoc->testStatus(App::Document::Restoring)
+            || bodyDoc->isPerformingTransaction()) {
+            newStepTip.clear();
+        }
+        else if (tip && tip->isAttachedToDocument() && !tip->Visibility.getValue()
+                 && PartDesign::StudioList::isStep(tip)) {
+            const std::string name = tip->getNameInDocument();
+            if (newSteps.contains(name) || (membersSeen && !knownMembers.contains(name))) {
+                newStepTip = name;
+            }
+        }
 
         auto features = body->Group.getValues();
 
@@ -1169,6 +1262,11 @@ void ViewProviderBody::onResetEdit(const Gui::ViewProviderDocumentObject& vp)
     auto body = getObject<PartDesign::Body>();
     if (!body) {
         return;
+    }
+    // ops#1392 B0: only at the end of an edit in this Body's document; another document's edit
+    // ending leaves this one's open edit alone (b0 review 3)
+    if (vp.getDocument() == getDocument()) {
+        showNewStepTip(/*editEnding=*/true);
     }
     // Rolled back with another Body's edit (ops#640 rank 32): only this Body has an edit roll
     // point without a member of its own in edit

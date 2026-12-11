@@ -191,6 +191,7 @@ if(BUILD_GUI)
         PartDesignTests/TestForkKeymapGui.py
         PartDesignTests/TestEnterInPickListGui.py
         PartDesignTests/TestHiddenPartEditGui.py
+        PartDesignTests/TestShownAfterEditGui.py
         PartDesignTests/TestTaskStatusGui.py
         PartDesignTests/TestProblemNavigationGui.py
         PartDesignTests/TestToolbarsGui.py

@@ -98,6 +98,7 @@
 #include <Mod/Sketcher/App/ExternalGeometryFacade.h>
 #include <Mod/Sketcher/App/GeoList.h>
 #include <Mod/Sketcher/App/GeometryFacade.h>
+#include <Mod/Part/App/TopoShape.h>  // FreeCAD-CH (ops#1392 B0)
 #include <Mod/Sketcher/App/ParkedReference.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/Sketcher/App/SolverGeometryExtension.h>
@@ -125,6 +126,8 @@
 #include <BRepClass_FaceClassifier.hxx>
 #include <BRepGProp.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <Standard_Failure.hxx>
+#include <TopLoc_Location.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
@@ -4396,7 +4399,16 @@ void ViewProviderSketch::updateData(const App::Property* prop) {
         signalChangeIcon();
     }
 
+    // FreeCAD-CH (ops#1392 B0): a solve in edit wrote new geometry; the regions follow it in
+    // slotSolverUpdate (redrawRegionsInEdit)
+    if (prop == &getSketchObject()->Geometry && isInEditMode()) {
+        regionsStale = true;
+    }
+
     if (prop == &getSketchObject()->InternalShape) {
+        regionsStale = false;
+        regionsPreviewed = false;
+        previewRegions.Nullify();
         const auto& shape = getSketchObject()->InternalShape.getValue();
         setupCoinGeometry(shape,
                 pcSketchFaces,
@@ -4453,9 +4465,66 @@ void ViewProviderSketch::slotSolverUpdate()
         }
         if (mdi && mdi->isDerivedFrom<Gui::View3DInventor>()) {
             draw(false, true);
+            redrawRegionsInEdit();  // FreeCAD-CH (ops#1392 B0)
         }
 
         signalConstraintsChanged();
+    }
+}
+
+void ViewProviderSketch::redrawRegionsInEdit()
+{
+    // ops#1392 B0 bug 2 (walk-through 10, "the picture lies while editing"): a typed dimension
+    // solved the sketch and its curves were drawn anew, but the closed regions' shading is built
+    // from InternalShape (updateData), which only SketchObject::execute writes; a sketch's edit
+    // holds the recompute (Sketcher's AutoRecompute is off by default), so the regions kept their
+    // old size until the sketch was left. Here they are drawn from the solved geometry as
+    // buildShape() makes them: its non-construction curves and its defining external edges, the
+    // faces by buildInternals(). Display only: no property is written; the next recompute's
+    // InternalShape replaces them. Not inside the sketch's own recompute, which writes it next
+    auto sketch = getSketchObject();
+    if (!regionsStale || !isInEditMode() || isRestoring() || sketch->isRecomputing()) {
+        return;
+    }
+    regionsStale = false;
+    try {
+        std::vector<Part::TopoShape> edges;
+        for (auto geo : sketch->getInternalGeometry()) {
+            if (geo && !GeometryFacade::getConstruction(geo)
+                && !geo->isDerivedFrom<Part::GeomPoint>()) {
+                edges.emplace_back(geo->toShape());
+            }
+        }
+        const auto& external = sketch->ExternalGeo.getValues();
+        for (std::size_t i = 2; i < external.size(); ++i) {
+            auto geo = external[i];
+            if (geo && !geo->isDerivedFrom<Part::GeomPoint>()
+                && ExternalGeometryFacade::getFacade(geo)->testFlag(
+                    ExternalGeometryExtension::Defining
+                )) {
+                edges.emplace_back(geo->toShape());
+            }
+        }
+        Part::TopoShape regions;
+        if (!edges.empty()) {
+            Part::TopoShape wires(0);
+            wires.makeElementWires(edges);
+            regions = sketch->buildInternals(wires.located(TopLoc_Location()));
+        }
+        setupCoinGeometry(regions.getShape(), pcSketchFaces, Deviation.getValue(), AngularDeflection.getValue());
+        regionsPreviewed = true;
+        previewRegions = regions.getShape();
+        // As for a new InternalShape (updateData): the selected regions' shading follows the
+        // regions drawn (b0 review 4), and the next move finds the hovered one (picking
+        // recomputes a touched sketch first, internalFaceAt)
+        updateSelectedRegions();
+        hoveredRegion = 0;
+        hoveredRegionCurves.clear();
+    }
+    catch (const Standard_Failure&) {
+        // The regions stay as they were drawn; the next recompute draws them
+    }
+    catch (const Base::Exception&) {
     }
 }
 
@@ -5099,6 +5168,18 @@ void ViewProviderSketch::unsetEdit(int ModNum)
         return PartGui::ViewProvider2DObject::unsetEdit(ModNum);
     }
     clearGlyphHover();  // FreeCAD-CH (ops#640 polish P1b)
+
+    // FreeCAD-CH (ops#1392 B0): an edit left without a recompute (Cancel) shows the regions of
+    // the saved InternalShape again, not those drawn from the edit's solved geometry
+    regionsStale = false;
+    if (regionsPreviewed) {
+        regionsPreviewed = false;
+        previewRegions.Nullify();
+        setupCoinGeometry(getSketchObject()->InternalShape.getValue(),
+                          pcSketchFaces,
+                          Deviation.getValue(),
+                          AngularDeflection.getValue());
+    }
 
     if (dragAutoConstraintHandler) {
         dragAutoConstraintHandler->clear();
@@ -6415,7 +6496,9 @@ void ViewProviderSketch::updateSelectedRegions()
     if (!isInEditMode() || !editCoinManager) {
         return;
     }
-    const TopoDS_Shape& shape = getSketchObject()->InternalShape.getValue();
+    // In edit after a solve, the regions drawn are redrawRegionsInEdit()'s (ops#1392 B0)
+    const TopoDS_Shape& shape =
+        regionsPreviewed ? previewRegions : getSketchObject()->InternalShape.getValue();
     TopoDS_Compound selected;
     BRep_Builder builder;
     builder.MakeCompound(selected);
