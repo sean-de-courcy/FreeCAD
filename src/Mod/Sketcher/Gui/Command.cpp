@@ -1119,9 +1119,9 @@ bool CmdSketcherViewSketch::isActive()
 }
 
 // FreeCAD-CH (ops#1397, GUI V4): Onshape leaves the camera where it is on sketch entry (Ward,
-// 12-11, question 5) and turns it from the sketch's right-click menu instead: View sketch, in the
-// 3D view's menu on a sketch pick and on the sketch's Features-list row. It looks along the
-// sketch's normal (the camera's orientation is the sketch's global rotation, as
+// 12-11, question 5) and turns it from the sketch's right-click menu instead: View normal to
+// sketch, in the 3D view's menu on a sketch pick and on the sketch's Features-list row (both under
+// the Onshape keymap only). It looks along the sketch's normal (the camera's orientation is the sketch's global rotation, as
 // Sketcher_ViewSketch's in edit) and fits the sketch, with or without the sketch in edit.
 namespace
 {
@@ -1160,8 +1160,24 @@ void viewNormalToSketch(Gui::View3DInventorViewer* viewer,
     if (!camera) {
         return;
     }
-    const bool animated = viewer->isAnimationEnabled();
-    viewer->setAnimationEnabled(false);
+    // Animation off for the turn and the fit, and back as it was even if either throws
+    struct AnimationOff
+    {
+        Gui::View3DInventorViewer* viewer;
+        bool animated;
+        explicit AnimationOff(Gui::View3DInventorViewer* v)
+            : viewer(v)
+            , animated(v->isAnimationEnabled())
+        {
+            viewer->setAnimationEnabled(false);
+        }
+        ~AnimationOff()
+        {
+            viewer->setAnimationEnabled(animated);
+        }
+        AnimationOff(const AnimationOff&) = delete;
+        AnimationOff& operator=(const AnimationOff&) = delete;
+    } animationOff(viewer);
     // As Sketcher's edit entry with OrientViewOnEdit: the focal point on the sketch's origin, then
     // the turn about it
     SbVec3f direction;
@@ -1178,7 +1194,6 @@ void viewNormalToSketch(Gui::View3DInventorViewer* viewer,
     if (sketch->Geometry.getSize() > 0 || sketch->ExternalGeometry.getSize() > 0) {
         viewer->viewObjects({App::SubObjectT(sketch, "")});
     }
-    viewer->setAnimationEnabled(animated);
 }
 
 }  // namespace
@@ -1190,7 +1205,7 @@ CmdSketcherViewSketchNormal::CmdSketcherViewSketchNormal()
 {
     sAppModule = "Sketcher";
     sGroup = "Sketcher";
-    sMenuText = QT_TR_NOOP("View sketch");
+    sMenuText = QT_TR_NOOP("View normal to sketch");
     sToolTipText = QT_TR_NOOP("Turns the view normal to the selected sketch and fits it");
     sWhatsThis = "Sketcher_ViewSketchNormal";
     sStatusTip = sToolTipText;
@@ -1224,8 +1239,13 @@ bool CmdSketcherViewSketchNormal::isActive()
     if (!qobject_cast<Gui::View3DInventor*>(Gui::Application::Instance->activeView())) {
         return false;
     }
+    // Edit first: the selection walk copies the whole selection (thousands of elements after a
+    // box select in edit) and this runs on every command poll
+    if (isSketchInEdit(getActiveGuiDocument())) {
+        return true;
+    }
     Base::Placement placement;
-    return selectedSketch(placement) != nullptr || isSketchInEdit(getActiveGuiDocument());
+    return selectedSketch(placement) != nullptr;
 }
 
 // FreeCAD-CH (ops#644): Onshape's repair of a missing sketch reference from inside the sketch: each

@@ -357,8 +357,9 @@ void Workbench::setupContextMenu(const char* recipient, Gui::MenuItem* item) con
         }
     }
 
-    // FreeCAD-CH (ops#1397, GUI V4): View sketch on a sketch's pick, where View normal to stands
-    // on a face (the camera stays put on sketch entry, as Onshape's: Ward, 12-11, question 5)
+    // FreeCAD-CH (ops#1397, GUI V4): View normal to sketch on a sketch's pick, where View normal
+    // to stands on a face (the camera stays put on sketch entry, as Onshape's: Ward, 12-11,
+    // question 5)
     if (onshape && Gui::Selection().hasPreselection() && !selection.empty()
         && std::all_of(selection.begin(), selection.end(), [&selection](const auto& sel) {
                return sel.pObject && sel.pObject == selection.front().pObject

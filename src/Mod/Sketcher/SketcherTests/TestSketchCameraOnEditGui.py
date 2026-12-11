@@ -5,8 +5,8 @@ Mod/Sketcher/General/OrientViewOnEdit, off by default. Off, opening a sketch doe
 view at all (no turn, no fit); Sketcher_ViewSketch turns it on demand.
 
 ops#1397 V4 (Ward, 12-11, question 5: "No, as Onshape"): the default stays off under the fork's
-keymap, so entering a sketch keeps the camera (C2), and View sketch (Sketcher_ViewSketchNormal,
-in the sketch's right-click menus: TestContextMenuGui, TestFeaturesViewGui) turns the view normal
+keymap, so entering a sketch keeps the camera (C2), and View normal to sketch
+(Sketcher_ViewSketchNormal, in the sketch's right-click menus: TestContextMenuGui, TestFeaturesViewGui) turns the view normal
 to a selected sketch, in edit or not (C7)."""
 
 import math
@@ -291,11 +291,11 @@ class TestSketchCameraOnEditGui(SketcherGuiTestCase):
         self.flush_gui(100)
         self.assertGreater(self.grid_part_count(), 0, "Expected the grid back")
 
-    # C7: View sketch (ops#1397 V4) -----------------------------------------------------------------
+    # C7: View normal to sketch (ops#1397 V4) -------------------------------------------------------
 
     def test_c7_view_sketch_turns_to_the_selected_sketch(self):
-        """C7: Sketcher_ViewSketchNormal (View sketch in the sketch's right-click menus) turns
-        the view normal to a selected sketch without opening it, and to the sketch in edit,
+        """C7: Sketcher_ViewSketchNormal (View normal to sketch in the sketch's right-click
+        menus) turns the view normal to a selected sketch without opening it, and to the sketch in edit,
         whose entry kept the camera."""
         self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
         self.add_line(V(0, 0, 0), V(10, 0, 0))
@@ -305,9 +305,9 @@ class TestSketchCameraOnEditGui(SketcherGuiTestCase):
         FreeCADGui.runCommand("Sketcher_ViewSketchNormal")
         self.flush_gui(200)
         self.assert_same_rotation(
-            self.camera()["orientation"], self.sketch.Placement.Rotation, "Expected View sketch's turn"
+            self.camera()["orientation"], self.sketch.Placement.Rotation, "Expected the turn"
         )
-        self.assertIsNone(FreeCADGui.ActiveDocument.getInEdit(), "View sketch opened the sketch")
+        self.assertIsNone(FreeCADGui.ActiveDocument.getInEdit(), "the command opened the sketch")
         FreeCADGui.Selection.clearSelection()
 
         before = self.start_from_isometric()
