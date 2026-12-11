@@ -2216,6 +2216,11 @@ void ProfileBased::getAxis(
     App::DocumentObject* profile = Profile.getValue();
     gp_Pln sketchplane;
 
+    // FreeCAD-CH (ops#1409): a Revolve or Groove opened with an axis and no profile yet (the
+    // Profile field armed) reaches here from its dialog's suggestion; that dereferenced null
+    if (!profile) {
+        throw Base::ValueError("No profile to revolve");
+    }
     if (profile->isDerivedFrom<Part::Part2DObject>()) {
         Part::Part2DObject* sketch = getVerifiedSketch();
         Base::Placement SketchPlm = sketch->Placement.getValue();
