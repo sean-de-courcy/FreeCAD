@@ -488,7 +488,14 @@ bool Workbench::activate()
     MenuItem* mb = setupMenuBar();
     addPermanentMenuItems(mb);
     WorkbenchManipulator::changeMenuBar(mb);
+    // FreeCAD-CH (ops#1407, design row S4): File, Edit, View, the context's menu, Tools, Help
+    if (Shell::contextBarOn()) {
+        Shell::trimMenuBar(mb);
+    }
     MenuManager::getInstance()->setup(mb);
+    if (Shell::contextBarOn()) {
+        Shell::nameContextMenu();
+    }
     delete mb;
 
     setupCustomShortcuts();

@@ -51,6 +51,8 @@ namespace Gui
  * before the main window exists. Shortcuts, units, recent files and the team folder are never
  * touched.
  */
+class MenuItem;
+
 class GuiExport Shell: public QObject
 {
     Q_OBJECT
@@ -81,6 +83,20 @@ public:
 
     /// Whether a workbench hands back no toolbars: the Onshape keymap and `Shell/ContextBar`
     static bool contextBarOn();
+
+    /// The title of the menu that holds a context's commands ("Part Studio", "Sketch", ...)
+    static const char* menuTitle(Context context);
+
+    /** Row S4 (ops#1407): the menu bar under the context bar. File, Edit, View, the context's
+     * menu, Tools, Help. File holds New, Open, Recent, Save, Save As, Save a Copy, Save All,
+     * Revert, Import, Export, Print, Exit; Macro goes under Tools and Windows under View. Every
+     * other top-level menu of the workbench (its own and the manipulators') goes into the one
+     * menu named after the context, in order, with separators between them. Called by
+     * Workbench::activate() while contextBarOn().
+     */
+    static void trimMenuBar(MenuItem* root);
+    /// Names the context's menu after the context now, hidden while there is none
+    static void nameContextMenu();
 
     /// The build's layout version: raise it when the layout a build expects changes
     static constexpr long layoutVersion = 1;

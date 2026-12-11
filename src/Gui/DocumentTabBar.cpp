@@ -2445,6 +2445,12 @@ public:
             "Onshape keymap and Shell/ContextBar (ops#1405)"
         );
         add_varargs_method(
+            "contextBarText",
+            &Module::pyContextBarText,
+            "contextBarText(command) -> (name, tooltip): the context bar's name and tooltip for a "
+            "command (ops#1407)"
+        );
+        add_varargs_method(
             "contextBar",
             &Module::pyContextBar,
             "contextBar() -> what the context bar shows (ops#1401): a list of (caption, front "
@@ -2586,6 +2592,17 @@ private:
             throw Py::Exception();
         }
         return Py::Boolean(Shell::contextBarOn());
+    }
+    Py::Object pyContextBarText(const Py::Tuple& args)
+    {
+        const char* command = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "s", &command)) {
+            throw Py::Exception();
+        }
+        Py::Tuple result(2);
+        result.setItem(0, Py::String(ContextBar::entryName(command).toStdString()));
+        result.setItem(1, Py::String(ContextBar::entryToolTip(command).toStdString()));
+        return result;
     }
     Py::Object pyContextBar(const Py::Tuple& args)
     {

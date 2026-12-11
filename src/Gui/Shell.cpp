@@ -21,9 +21,12 @@
  *                                                                          *
  ****************************************************************************/
 
+#include <QApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QMenu>
+#include <QMenuBar>
 
 #include <App/Application.h>
 #include <Base/Console.h>
@@ -31,6 +34,8 @@
 
 #include "Shell.h"
 #include "ForkKeymap.h"
+#include "MainWindow.h"
+#include "MenuManager.h"
 
 using namespace Gui;
 
@@ -81,6 +86,133 @@ void Shell::setContext(Context context)
     }
     current = context;
     Q_EMIT contextChanged(name(context));
+}
+
+const char* Shell::menuTitle(Context context)
+{
+    switch (context) {
+        case Context::PartStudio:
+            return QT_TRANSLATE_NOOP("Workbench", "Part Studio");
+        case Context::Sketch:
+            return QT_TRANSLATE_NOOP("Workbench", "Sketch");
+        case Context::Assembly:
+            return QT_TRANSLATE_NOOP("Workbench", "Assembly");
+        case Context::Drawing:
+            return QT_TRANSLATE_NOOP("Workbench", "Drawing");
+        case Context::VariableStudio:
+            return QT_TRANSLATE_NOOP("Workbench", "Variable Studio");
+        case Context::None:
+            break;
+    }
+    return QT_TRANSLATE_NOOP("Workbench", "Commands");
+}
+
+namespace
+{
+
+bool isContextMenuTitle(const QString& title)
+{
+    for (auto context :
+         {Shell::Context::None,
+          Shell::Context::PartStudio,
+          Shell::Context::Sketch,
+          Shell::Context::Assembly,
+          Shell::Context::Drawing,
+          Shell::Context::VariableStudio}) {
+        if (title == QLatin1String(Shell::menuTitle(context))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+void Shell::trimMenuBar(MenuItem* root)
+{
+    if (!root) {
+        return;
+    }
+    MenuItem* file = root->findItem("&File");
+    MenuItem* view = root->findItem("&View");
+    MenuItem* tools = root->findItem("&Tools");
+    if (file) {
+        file->clear();
+        *file << "Std_New" << "Std_Open" << "Std_RecentFiles" << "Separator" << "Std_Save"
+              << "Std_SaveAs" << "Std_SaveCopy" << "Std_SaveAll" << "Std_Revert" << "Separator"
+              << "Std_Import" << "Std_Export" << "Separator" << "Std_Print" << "Separator"
+              << "Std_Quit";
+    }
+    // Macro under Tools, Windows under View: moved whole, as submenus
+    auto moveUnder = [root](const char* name, MenuItem* parent) {
+        MenuItem* item = root->findItem(name);
+        if (!item) {
+            return;
+        }
+        root->removeItem(item);
+        if (parent) {
+            *parent << "Separator" << item;
+        }
+        else {
+            delete item;
+        }
+    };
+    moveUnder("&Macro", tools);
+    moveUnder("&Windows", view);
+
+    // Every other top-level menu goes into the context's menu, in order
+    Shell* shell = instance();
+    auto context = new MenuItem;
+    context->setCommand(menuTitle(shell ? shell->context() : Context::None));
+    for (MenuItem* item : root->getItems()) {
+        const std::string name = item->command();
+        if (name == "&File" || name == "&Edit" || name == "&View" || name == "&Tools"
+            || name == "&Help") {
+            continue;
+        }
+        root->removeItem(item);
+        if (name != "Separator") {
+            if (context->hasItems()) {
+                *context << "Separator";
+            }
+            for (MenuItem* sub : item->getItems()) {
+                item->removeItem(sub);
+                context->appendItem(sub);
+            }
+        }
+        delete item;
+    }
+    // File, Edit, View, the context's menu, Tools, Help
+    if (!context->hasItems()) {
+        delete context;
+    }
+    else if (!tools || !root->insertItem(tools, context)) {
+        root->appendItem(context);
+    }
+}
+
+void Shell::nameContextMenu()
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw) {
+        return;
+    }
+    Shell* shell = instance();
+    const Context context = shell ? shell->context() : Context::None;
+    const char* title = menuTitle(context);
+    for (QAction* action : mw->menuBar()->actions()) {
+        const QString id = action->data().toString();
+        if (!action->menu() || !isContextMenuTitle(id)) {
+            continue;
+        }
+        if (id != QLatin1String(title)) {
+            action->setText(QApplication::translate("Workbench", title));
+            action->setData(QString::fromLatin1(title));
+            action->setObjectName(QString::fromLatin1(title));
+            action->menu()->setObjectName(QString::fromLatin1(title));
+        }
+        action->setVisible(context != Context::None);
+    }
 }
 
 bool Shell::contextBarOn()

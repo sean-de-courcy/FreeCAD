@@ -67,6 +67,8 @@
 #endif
 
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <vector>
 #include <boost/algorithm/string/predicate.hpp>
 
@@ -131,6 +133,8 @@
 
 #include <Base/Color.h>
 #include "QtWidgets.h"
+#include "Shell.h"
+#include "ForkKeymap.h"
 
 FC_LOG_LEVEL_INIT("MainWindow", false, true, true)
 
@@ -327,8 +331,55 @@ struct StatusBarItem
 
 // -------------------------------------
 // Pimpl class
+namespace
+{
+
+// FreeCAD-CH (ops#1407, design row S4): the status bar follows the shell's context bar switch,
+// changed by Shell/ContextBar or by the keymap. Calls back only when the switch's value changes
+class ShellSwitchObserver: public ParameterGrp::ObserverType
+{
+public:
+    explicit ShellSwitchObserver(std::function<void()> changed)
+        : changed(std::move(changed))
+        , wasOn(Shell::contextBarOn())
+        , groups {App::GetApplication().GetParameterGroupByPath(Shell::paramPath), ForkKeymap::preferenceGroup()}
+    {
+        for (auto& group : groups) {
+            group->Attach(this);
+        }
+    }
+    ~ShellSwitchObserver() override
+    {
+        for (auto& group : groups) {
+            group->Detach(this);
+        }
+    }
+    void OnChange(Base::Subject<const char*>& /*caller*/, const char* /*reason*/) override
+    {
+        const bool on = Shell::contextBarOn();
+        if (on != wasOn) {
+            wasOn = on;
+            changed();
+        }
+    }
+
+private:
+    std::function<void()> changed;
+    bool wasOn;
+    std::vector<ParameterGrp::handle> groups;
+};
+
+// Under the context bar: input hints at the left end, the navigation style left to Preferences
+bool shellHidesStatusBarItem(const QByteArray& id)
+{
+    return id == "NavigationIndicator" && Shell::contextBarOn();
+}
+
+}  // namespace
+
 struct MainWindowP
 {
+    std::unique_ptr<ShellSwitchObserver> shellSwitch;
     DimensionWidget* sizeLabel;
     StatusBarLabel* actionLabel;
     InputHintWidget* hintLabel;
@@ -599,6 +650,10 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
         });
     });
 
+    d->shellSwitch = std::make_unique<ShellSwitchObserver>([this] {
+        QTimer::singleShot(0, this, [this] { relayoutStatusBar(); });
+    });
+
     // clears the action label
     d->actionTimer = new QTimer(this);
     d->actionTimer->setObjectName(QStringLiteral("actionTimer"));
@@ -649,6 +704,7 @@ MainWindow::~MainWindow()
         disconnect(d->mdiArea, &QMdiArea::subWindowActivated, this, &MainWindow::onWindowActivated);
     }
     delete d->status;
+    d->shellSwitch.reset();
     delete d;
     instance = nullptr;
 }
@@ -2873,15 +2929,25 @@ void MainWindow::relayoutStatusBar()
         }
     }
 
+    // FreeCAD-CH (ops#1407, design row S4): under the context bar the input hints sit at the
+    // left end; the registered spec (and what is saved) is unchanged
+    const bool shell = Shell::contextBarOn();
+    auto slotOf = [shell](const StatusBarItem& item) {
+        return shell && item.spec.id == "hintLabel" ? StatusBarSlot::Left : item.spec.slot;
+    };
+    auto orderOf = [shell](const StatusBarItem& item) {
+        return shell && item.spec.id == "hintLabel" ? -100 : item.spec.order;
+    };
+
     // Left slot before Right slot; within a slot, ascending order.
     std::stable_sort(
         d->statusBarItems.begin(),
         d->statusBarItems.end(),
-        [](const StatusBarItem& a, const StatusBarItem& b) {
-            if (a.spec.slot != b.spec.slot) {
-                return a.spec.slot == StatusBarSlot::Left;
+        [&](const StatusBarItem& a, const StatusBarItem& b) {
+            if (slotOf(a) != slotOf(b)) {
+                return slotOf(a) == StatusBarSlot::Left;
             }
-            return a.spec.order < b.spec.order;
+            return orderOf(a) < orderOf(b);
         }
     );
 
@@ -2889,7 +2955,11 @@ void MainWindow::relayoutStatusBar()
         if (!item.widget) {
             continue;
         }
-        if (item.spec.slot == StatusBarSlot::Left) {
+        if (shellHidesStatusBarItem(item.spec.id)) {
+            item.widget->setVisible(false);
+            continue;
+        }
+        if (slotOf(item) == StatusBarSlot::Left) {
             sb->addWidget(item.widget, item.spec.stretch);
         }
         else {
@@ -2918,7 +2988,7 @@ void MainWindow::buildStatusBarContextMenu(QMenu& menu)
     // follows the on-bar order.
     for (auto& item : d->statusBarItems) {
         QWidget* widget = item.widget;
-        if (!widget) {
+        if (!widget || shellHidesStatusBarItem(item.spec.id)) {
             continue;
         }
         // Widgets that set their own window title (progress bar, unit chooser)

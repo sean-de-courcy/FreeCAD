@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include <QString>
+
 #include <QPointer>
 #include <QToolBar>
 
@@ -78,9 +80,20 @@ public:
     /// Group captions on the bar (Shell/ContextBarCaptions, default on)
     static bool captionsOn();
 
+    /** Row S4 (ops#1407), the bar's own texts: an entry's name (Onshape's word, sentence case;
+     * the command's menu text when the table has none) and its tooltip: the name, the shortcut
+     * and one short sentence (the first of the command's tooltip). The commands' texts are
+     * unchanged: menus and other bars still show theirs.
+     */
+    static QString entryName(const char* command);
+    static QString entryToolTip(const char* command);
+
     void rebuild();
 
     void OnChange(Base::Subject<const char*>& caller, const char* reason) override;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     explicit ContextBar(MainWindow* mw);

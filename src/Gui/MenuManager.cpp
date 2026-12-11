@@ -88,9 +88,12 @@ MenuItem* MenuItem::findParentOf(const std::string& name)
         }
     }
 
+    // FreeCAD-CH (ops#1407): the parent found below, not the child it was found under: a
+    // manipulator's insert at a command two menus deep (PartDesign_Thickness in Part Design >
+    // Dress-Up Features) went into the wrong menu, where insertItem() failed silently
     for (auto& item : _items) {
-        if (item->findParentOf(name)) {
-            return item;
+        if (MenuItem* parent = item->findParentOf(name)) {
+            return parent;
         }
     }
 

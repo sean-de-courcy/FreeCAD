@@ -2426,3 +2426,163 @@ class TestContextBarAssemblyDrawingGui(unittest.TestCase):
         }
         self.assertIn("ContextBar", shown)
         self.assertNotIn("TechDraw Views", shown)
+
+
+def menuTitles():
+    """The menu bar's visible top-level titles, without the mnemonics."""
+    return [
+        a.text().replace("&", "")
+        for a in Gui.getMainWindow().menuBar().actions()
+        if a.isVisible() and a.menu() is not None
+    ]
+
+
+def menuCommands(menu):
+    """The commands of a menu's entries in order, each once, separators left out."""
+    names = []
+    for action in menu.actions():
+        name = action.data() or action.objectName()
+        if name and name != "Separator" and (not names or names[-1] != name):
+            names.append(name)
+    return names
+
+
+def topMenu(title):
+    for action in Gui.getMainWindow().menuBar().actions():
+        if action.isVisible() and action.menu() is not None and action.text().replace("&", "") == title:
+            return action.menu()
+    return None
+
+
+def allCommands(menu):
+    found = []
+    for action in menu.actions():
+        if action.menu() is not None and action.menu() is not menu:
+            found += allCommands(action.menu())
+        found.append(action.data() or action.objectName())
+    return found
+
+
+FILE_MENU = [
+    "Std_New", "Std_Open", "Std_RecentFiles", "Std_Save", "Std_SaveAs", "Std_SaveCopy",
+    "Std_SaveAll", "Std_Revert", "Std_Import", "Std_Export", "Std_Print", "Std_Quit",
+]  # fmt: skip
+
+
+class TestShellMenusGui(unittest.TestCase):
+    """ops#1407, design row S4: under the context bar the menus are File, Edit, View, one menu
+    named after the context, Tools, Help; File is short; Macro is under Tools and Windows under
+    View; the status bar has the hints at its left and no navigation-style indicator; the bar's
+    entries carry its own names and tooltips. Off, the menus are the workbench's."""
+
+    setUp_ = TestDocumentTabsGui.setUp
+    tearDown_ = TestDocumentTabsGui.tearDown
+    newDocument = TestDocumentTabsGui.newDocument
+    model = TestDocumentTabsGui.model
+    switch = TestDocumentTabsGui.switch
+
+    def setUp(self):
+        self.setUp_()
+        self.group = App.ParamGet(SHELL)
+        self.had = self.group.GetBool("ContextBar") if "ContextBar" in self.group.GetBools() else None
+        self.group.SetBool("ContextBar", True)
+        pump(0.3)
+
+    def tearDown(self):
+        gdoc = Gui.getDocument(self.doc.Name) if self.doc else None
+        if gdoc and gdoc.getInEdit():
+            gdoc.resetEdit()
+        if self.had is None:
+            self.group.RemBool("ContextBar")
+        else:
+            self.group.SetBool("ContextBar", self.had)
+        pump(0.3)
+        self.tearDown_()
+
+    def partStudio(self):
+        self.model()
+        self.switch("*")
+        pump(0.5)
+        self.assertEqual(GuiTabs.context(), "PartStudio")
+
+    def testMenuTitlesPerContext(self):
+        self.partStudio()
+        self.assertEqual(menuTitles(), ["File", "Edit", "View", "Part Studio", "Tools", "Help"])
+        gdoc = Gui.getDocument(self.doc.Name)
+        gdoc.setEdit(self.doc.getObject("Profile"))
+        pump(0.5)
+        self.assertEqual(GuiTabs.context(), "Sketch")
+        self.assertEqual(menuTitles(), ["File", "Edit", "View", "Sketch", "Tools", "Help"])
+        gdoc.resetEdit()
+        pump(0.5)
+        self.switch("Assembly")
+        pump(0.5)
+        self.assertEqual(GuiTabs.context(), "Assembly")
+        self.assertEqual(menuTitles(), ["File", "Edit", "View", "Assembly", "Tools", "Help"])
+        if techDrawTemplateReadable():
+            GuiTabs.create(self.doc, "Drawing")
+            pump(0.5)
+            self.assertEqual(GuiTabs.context(), "Drawing")
+            self.assertEqual(menuTitles(), ["File", "Edit", "View", "Drawing", "Tools", "Help"])
+
+    def testFileMenuInOrder(self):
+        self.partStudio()
+        self.assertEqual(menuCommands(topMenu("File")), FILE_MENU)
+
+    def testTheContextMenuHoldsTheWorkbenchAndManipulatorCommands(self):
+        self.partStudio()
+        commands = allCommands(topMenu("Part Studio"))
+        for name in ("PartDesign_TransformParts", "PartDesign_Pad", "PartDesign_NewSketch", "PartDesign_Body"):
+            self.assertIn(name, commands)
+        self.assertIn("Std_DlgMacroExecute", allCommands(topMenu("Tools")))
+        self.assertIn("Std_TileWindows", allCommands(topMenu("View")))
+
+    def testSwitchedOffTheMenusAreTheWorkbenchs(self):
+        self.partStudio()
+        self.group.SetBool("ContextBar", False)
+        pump(0.5)
+        titles = menuTitles()
+        for title in ("Macro", "Windows", "Part Design"):
+            self.assertIn(title, titles)
+        self.assertNotIn("Part Studio", titles)
+
+    def testStatusBar(self):
+        self.partStudio()
+        mw = Gui.getMainWindow()
+        hints = mw.statusBar().findChild(QtWidgets.QWidget, "hintLabel")
+        quick = mw.statusBar().findChild(QtWidgets.QWidget, "rightSideLabel")
+        self.assertIsNotNone(hints)
+        self.assertIsNotNone(quick)
+        indicator = mw.statusBar().findChild(QtWidgets.QWidget, "NavigationIndicator")
+        if indicator is not None:
+            self.assertTrue(indicator.isHidden())
+        self.assertLess(hints.mapTo(mw, hints.rect().topLeft()).x(), quick.mapTo(mw, quick.rect().topLeft()).x())
+        self.group.SetBool("ContextBar", False)
+        pump(0.5)
+        if indicator is not None:
+            self.assertFalse(indicator.isHidden())
+
+    def testBarNamesAndTooltips(self):
+        self.partStudio()
+        self.assertEqual(GuiTabs.contextBarText("PartDesign_Pad")[0], "Extrude")
+        self.assertEqual(GuiTabs.contextBarText("PartDesign_Thickness")[0], "Shell")
+        self.assertEqual(GuiTabs.contextBarText("PartDesign_PolarPattern")[0], "Circular pattern")
+        name, tip = GuiTabs.contextBarText("PartDesign_Pad")
+        self.assertTrue(tip.startswith("<b>Extrude</b>"), tip)
+        self.assertEqual(tip.count("<br>"), 1, tip)
+        self.assertTrue(tip.endswith("."), tip)
+        # Undo and Redo head every bar, the Sketch's too
+        self.assertEqual(GuiTabs.contextBar()[0][1], ["Std_Undo", "Std_Redo"])
+        # an overflow entry shows the bar's name and runs the command's own action
+        more = [
+            b for b in Gui.getMainWindow().findChildren(QtWidgets.QToolButton, "ContextBarMore")
+            if b.property("caption") == "Modify"
+        ]  # fmt: skip
+        self.assertEqual(len(more), 1)
+        entries = {a.objectName(): a.text().split("\t")[0] for a in more[0].menu().actions()}
+        self.assertEqual(entries.get("PartDesign_Thickness"), "Shell")
+        self.assertIn("Shell", more[0].toolTip())
+        gdoc = Gui.getDocument(self.doc.Name)
+        gdoc.setEdit(self.doc.getObject("Profile"))
+        pump(0.5)
+        self.assertEqual(GuiTabs.contextBar()[0][1], ["Std_Undo", "Std_Redo"])

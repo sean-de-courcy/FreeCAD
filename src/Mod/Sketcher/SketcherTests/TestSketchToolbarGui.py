@@ -275,8 +275,9 @@ class TestSketchToolbarGui(SketcherGuiTestCase):
 
 # -- the context bar (ops#1401, design row S2): the Sketch row, with Shell/ContextBar on -----------
 
-SKETCH_CAPTIONS = ["Draw", "Edit", "", "", "Constrain", "", ""]
+SKETCH_CAPTIONS = ["", "Draw", "Edit", "", "", "Constrain", "", ""]
 SKETCH_FRONT = [
+    "Std_Undo", "Std_Redo",
     "Sketcher_CreateLine", "Sketcher_CompCreateRectangles", "Sketcher_CreateCircle", "Sketcher_CreateArc",
     "Sketcher_CompCreateFillets", "Sketcher_Trimming", "Sketcher_Offset", "Sketcher_Symmetry",
     "Sketcher_CompExternal",
