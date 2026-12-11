@@ -40,6 +40,7 @@
 #include <Mod/PartDesign/App/FeatureMirrored.h>
 
 #include "ui_TaskMirroredParameters.h"
+#include "Utils.h"
 #include "TaskMirroredParameters.h"
 #include "ReferenceSelection.h"
 #include "TaskMultiTransformParameters.h"
@@ -93,13 +94,14 @@ void TaskMirroredParameters::setupParameterUI(QWidget* widget)
     PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
     if (body) {
         try {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
             );
             // FreeCAD-CH (ops#640, rank 52): a new part studio's planes are shown through the same
             // temporary visibility; they are shown again when the dialog closes
             setProperty("studioPlanes", vpOrigin->isTemporaryVisibility());
+            rememberRaised(this, origin);
             vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes);
         }
         catch (const Base::Exception& ex) {
@@ -262,12 +264,8 @@ TaskMirroredParameters::~TaskMirroredParameters()
 {
     // hide the parts coordinate system axis for selection
     try {
-        PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
-        if (body) {
-            App::Origin* origin = body->getOrigin();
-            auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
-                Gui::Application::Instance->getViewProvider(origin)
-            );
+        // the Origin raised, even when the Body is gone (ops#1396 review)
+        if (auto vpOrigin = raisedView(this)) {
             vpOrigin->resetTemporaryVisibility();
             // The studio's planes stay (ops#640, rank 52)
             if (property("studioPlanes").toBool()) {

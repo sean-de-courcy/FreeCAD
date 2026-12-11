@@ -28,6 +28,7 @@ from PySide import QtCore, QtWidgets
 
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestDressUpDeleteKeyGui import pump, taskButton, waitFor
+from PartDesignTests.TestOriginRaiseGui import studioOrigin  # ops#1396
 
 V = App.Vector
 XZ = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 90))
@@ -258,10 +259,13 @@ class TestRevolveFieldsGui(RevolveCase):
             self.skipTest("Std_New made no part studio here")
         body = bodies[0]
 
+        # The studio's Origin, raised in memory for a Body at its origin (ops#1396)
+        origin = studioOrigin(body)
+
         def shown(role):
-            return body.Origin.ViewObject.Visibility and models.originFeature(
-                body, role
-            ).ViewObject.Visibility
+            return origin.ViewObject.isVisible() and any(
+                f.Role == role and f.ViewObject.isVisible() for f in origin.OriginFeatures
+            )
 
         if not shown("XY_Plane"):
             self.skipTest("the studio's planes aren't shown")

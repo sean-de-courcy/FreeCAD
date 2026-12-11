@@ -53,6 +53,7 @@
 #include <Mod/Sketcher/Gui/ViewProviderSketch.h>
 
 #include "EnumFlags.h"
+#include "Utils.h"
 #include "ReferenceField.h"
 #include "TaskSketchPlane.h"
 
@@ -336,7 +337,7 @@ void TaskSketchPlane::showPlanesForPick()
     PartDesign::Body* body = sketch ? PartDesign::Body::findBodyOf(sketch) : nullptr;
     App::Origin* origin = nullptr;
     try {
-        origin = body ? body->getOrigin() : nullptr;
+        origin = body ? raisedOrigin(body) : nullptr;
     }
     catch (const Base::Exception&) {
         return;  // a Body without its Origin: nothing to show

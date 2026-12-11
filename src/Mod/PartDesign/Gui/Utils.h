@@ -39,6 +39,7 @@ namespace App
 {
 class Document;
 class DocumentObject;
+class Origin;
 class Part;
 }  // namespace App
 
@@ -46,6 +47,13 @@ namespace Sketcher
 {
 class SketchObject;
 }
+
+namespace Gui
+{
+class ViewProviderCoordinateSystem;
+}
+
+class QObject;
 
 namespace PartDesignGui
 {
@@ -107,6 +115,24 @@ App::Part* getPartFor(const App::DocumentObject*, bool messageIfNot);
  */
 bool isStudioSelection(const App::DocumentObject* owner, const App::DocumentObject* obj);
 App::Part* getActivePart();
+
+/** FreeCAD-CH (ops#1396, GUI V1): the coordinate system a dialog raises for @p body, one per
+ * studio. Under the Onshape keymap, the studio's Origin when @p body sits at the studio's origin
+ * (the condition of Part::BodyBase::studioOriginFeature, so a pick on it writes the Body's own
+ * plane or axis: stored references don't change); the Body's own otherwise (a moved Body, no
+ * studio, FreeCAD's keymap). Null for a null @p body; throws, as Body::getOrigin(), for a Body
+ * without its Origin.
+ */
+App::Origin* raisedOrigin(const PartDesign::Body* body);
+/// The same for @p origin, a Body's own Origin; @p origin itself when it is no Body's
+App::Origin* raisedOrigin(App::Origin* origin);
+/** FreeCAD-CH (ops#1396 review, finding 2): remember on @p owner (a dialog) the Origin raised
+ * for it, by document and object name, so the reset meets the Origin the raise met even when
+ * the Body is gone, the keymap changed or the Body moved in between. A null @p origin forgets.
+ */
+void rememberRaised(QObject* owner, const App::Origin* origin);
+/// The view provider of the Origin remembered on @p owner; null if none or it is gone
+Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner);
 
 /// Fix sketch support after moving a free sketch into a body
 void fixSketchSupport(Sketcher::SketchObject* sketch);

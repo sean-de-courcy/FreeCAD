@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <set>
 #include <QMessageBox>
+#include <QVariant>
 #include <gp_Pln.hxx>
 #include <Precision.hxx>
 
@@ -45,6 +46,7 @@
 #include <Gui/MainWindow.h>
 #include <Gui/MDIView.h>
 #include <Gui/Selection/Selection.h>
+#include <Gui/ViewProviderCoordinateSystem.h>
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
@@ -472,6 +474,91 @@ App::Part* getActivePart()
     else {
         return nullptr;
     }
+}
+
+App::Origin* raisedOrigin(const PartDesign::Body* body)
+{
+    // A Body without its Origin throws, as getOrigin() does: the callers catch it as before
+    App::Origin* own = body ? body->getOrigin() : nullptr;
+    if (!own || !Gui::ForkKeymap::isOnshape()) {
+        return own;
+    }
+    App::Part* studio = App::Part::getPartOfObject(body, /*recursive=*/false);
+    const Base::Type assembly = Base::Type::fromName("Assembly::AssemblyObject");
+    if (!studio || (!assembly.isBad() && studio->isDerivedFrom(assembly))) {
+        return own;
+    }
+    auto studioOrigin = freecad_cast<App::Origin*>(studio->Origin.getValue());
+    if (!studioOrigin || studioOrigin == own) {
+        return own;
+    }
+    try {
+        // The studio's Top stands for the Body's own exactly when the Body sits at the studio's
+        // origin: then a pick on the raised planes writes the Body's own (ReferenceField,
+        // ReferenceSelection, TaskFeaturePick); a moved Body keeps its own (TaskSketchPlane's
+        // isOwnStudioOrigin case)
+        if (Part::BodyBase::studioOriginFeature(body, studioOrigin->getXY())) {
+            return studioOrigin;
+        }
+    }
+    catch (const Base::Exception&) {
+        // A damaged studio Origin: the Body's own
+    }
+    return own;
+}
+
+App::Origin* raisedOrigin(App::Origin* origin)
+{
+    if (!origin) {
+        return nullptr;
+    }
+    for (auto user : origin->getInList()) {
+        auto body = freecad_cast<PartDesign::Body*>(user);
+        if (body && body->Origin.getValue() == origin) {
+            try {
+                App::Origin* raised = raisedOrigin(body);
+                return raised ? raised : origin;
+            }
+            catch (const Base::Exception&) {
+                return origin;
+            }
+        }
+    }
+    return origin;
+}
+
+void rememberRaised(QObject* owner, const App::Origin* origin)
+{
+    if (!owner) {
+        return;
+    }
+    const bool known = origin && origin->isAttachedToDocument();
+    owner->setProperty(
+        "raisedOriginDoc",
+        known ? QString::fromLatin1(origin->getDocument()->getName()) : QString()
+    );
+    owner->setProperty(
+        "raisedOriginName",
+        known ? QString::fromLatin1(origin->getNameInDocument()) : QString()
+    );
+}
+
+Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner)
+{
+    if (!owner || !Gui::Application::Instance) {
+        return nullptr;
+    }
+    const QString docName = owner->property("raisedOriginDoc").toString();
+    const QString name = owner->property("raisedOriginName").toString();
+    if (docName.isEmpty() || name.isEmpty()) {
+        return nullptr;
+    }
+    App::Document* doc = App::GetApplication().getDocument(docName.toLatin1().constData());
+    App::DocumentObject* origin = doc ? doc->getObject(name.toLatin1().constData()) : nullptr;
+    return origin ? dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+                        Gui::Application::Instance->getViewProvider(origin)
+                    )
+                  : nullptr;
 }
 
 bool isStudioSelection(const App::DocumentObject* owner, const App::DocumentObject* obj)

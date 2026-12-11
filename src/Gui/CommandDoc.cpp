@@ -41,7 +41,9 @@
 #include <App/GeoFeature.h>
 #include <App/GeoFeatureGroupExtension.h>
 #include <App/GroupExtension.h>
+#include <App/Datums.h>
 #include <App/OriginGroupExtension.h>
+#include <App/Part.h>
 #include <Base/Exception.h>
 #include <Base/FileInfo.h>
 #include <Base/Stream.h>
@@ -56,6 +58,7 @@
 #include "DockWindowManager.h"
 #include "DocumentTabBar.h"
 #include "FileDialog.h"
+#include "ForkKeymap.h"
 #include "MainWindow.h"
 #include "Selection.h"
 #include "Dialogs/DlgObjectSelection.h"
@@ -842,10 +845,48 @@ void StdCmdNew::activated(int iMsg)
         auto* body = view ? view->getActiveObject<App::DocumentObject*>(PDBODYKEY) : nullptr;
         auto* group = body ? body->getExtensionByType<App::OriginGroupExtension>(true) : nullptr;
         App::DocumentObject* origin = group ? group->Origin.getValue() : nullptr;
+        // One origin per studio (ops#1396, GUI V1): under the Onshape keymap the new Body sits at
+        // its new studio's origin, so the studio's Origin is raised, the one the dialogs raise for
+        // it (PartDesignGui::raisedOrigin)
+        App::Part* studio = body && ForkKeymap::isOnshape()
+            ? App::Part::getPartOfObject(body, /*recursive=*/false)
+            : nullptr;
+        const Base::Type assembly = Base::Type::fromName("Assembly::AssemblyObject");
+        if (studio && studio->Origin.getValue()
+            && !(!assembly.isBad() && studio->isDerivedFrom(assembly))) {
+            origin = studio->Origin.getValue();
+        }
         auto* vpo = origin ? freecad_cast<ViewProviderCoordinateSystem*>(
                                  Application::Instance->getViewProvider(origin)
                              )
                            : nullptr;
+        if (vpo && ForkKeymap::isOnshape()) {
+            // A creation default, written once (ops#1396 review, finding 3; c910's ruling): the
+            // new studio's Top, Front and Right are saved shown, as fork-2.0.0's raise left them,
+            // so a new document saved before its first sketch reopens with them. Axes and point
+            // stay hidden. Every dialog's raise after this is held in memory
+            try {
+                if (auto* lcs = vpo->getObject<App::LocalCoordinateSystem>()) {
+                    vpo->setVisible(true);
+                    for (App::DocumentObject* obj : lcs->planes()) {
+                        if (auto* vp = Application::Instance->getViewProvider(obj)) {
+                            vp->setVisible(true);
+                        }
+                    }
+                    for (App::DocumentObject* obj : lcs->axes()) {
+                        if (auto* vp = Application::Instance->getViewProvider(obj)) {
+                            vp->setVisible(false);
+                        }
+                    }
+                    if (auto* vp = Application::Instance->getViewProvider(lcs->getOrigin())) {
+                        vp->setVisible(false);
+                    }
+                }
+            }
+            catch (const Base::Exception& ex) {
+                Base::Console().error("%s\n", ex.what());
+            }
+        }
         if (vpo) {
             vpo->setTemporaryVisibility(DatumElement::Planes);
             vpo->setPlaneLabelVisibility(true);

@@ -72,6 +72,7 @@
 #include <Mod/Part/App/Tools.h>
 
 #include "ui_TaskPatternParameters.h"
+#include "Utils.h"
 #include "TaskPatternParameters.h"
 #include "ReferenceSelection.h"
 #include "TaskMultiTransformParameters.h"
@@ -404,35 +405,39 @@ void TaskPatternParameters::updateUI()
 
 void TaskPatternParameters::showOriginAxes(bool show)
 {
-    PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
-    if (body) {
-        try {
-            App::Origin* origin = body->getOrigin();
+    try {
+        // FreeCAD-CH (ops#640, rank 52): a new part studio's planes are shown through the same
+        // temporary visibility; they stay shown with the axes, and after the dialog
+        if (show) {
+            PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
+            if (!body) {
+                return;
+            }
+            App::Origin* origin = raisedOrigin(body);
             auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
             );
-            // FreeCAD-CH (ops#640, rank 52): a new part studio's planes are shown through the same
-            // temporary visibility; they stay shown with the axes, and after the dialog
-            if (show) {
-                const bool studioPlanes = vpOrigin->isTemporaryVisibility();
-                setProperty("studioPlanes", studioPlanes);
-                Gui::DatumElements elements(Gui::DatumElement::Axes);
-                if (studioPlanes) {
-                    elements.setFlag(Gui::DatumElement::Planes);
-                }
-                vpOrigin->setTemporaryVisibility(elements);
+            const bool studioPlanes = vpOrigin->isTemporaryVisibility();
+            setProperty("studioPlanes", studioPlanes);
+            rememberRaised(this, origin);
+            Gui::DatumElements elements(Gui::DatumElement::Axes);
+            if (studioPlanes) {
+                elements.setFlag(Gui::DatumElement::Planes);
             }
-            else {
-                vpOrigin->resetTemporaryVisibility();
-                if (property("studioPlanes").toBool()) {
-                    vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes);
-                    vpOrigin->setPlaneLabelVisibility(true);
-                }
+            vpOrigin->setTemporaryVisibility(elements);
+        }
+        // the Origin raised, even when the Body is gone (ops#1396 review)
+        else if (auto vpOrigin = raisedView(this)) {
+            vpOrigin->resetTemporaryVisibility();
+            if (property("studioPlanes").toBool()) {
+                vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes);
+                vpOrigin->setPlaneLabelVisibility(true);
             }
+            rememberRaised(this, nullptr);
         }
-        catch (const Base::Exception& ex) {
-            Base::Console().error("TaskPatternParameters: Error accessing origin axes: %s\n", ex.what());
-        }
+    }
+    catch (const Base::Exception& ex) {
+        Base::Console().error("TaskPatternParameters: Error accessing origin axes: %s\n", ex.what());
     }
 }
 

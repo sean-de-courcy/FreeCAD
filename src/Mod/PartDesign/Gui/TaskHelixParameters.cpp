@@ -47,6 +47,7 @@
 #include <Mod/Part/App/GizmoHelper.h>
 
 #include "ReferenceSelection.h"
+#include "Utils.h"
 #include "ui_TaskHelixParameters.h"
 #include "TaskHelixParameters.h"
 
@@ -309,7 +310,7 @@ void TaskHelixParameters::showCoordinateAxes()
     // show the parts coordinate system axis for selection
     if (PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject())) {
         try {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             ViewProviderCoordinateSystem* vpOrigin;
             vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
@@ -318,6 +319,7 @@ void TaskHelixParameters::showCoordinateAxes()
             // ops#640 rank 52), as Onshape's default planes do
             const bool studioPlanes = vpOrigin->isTemporaryVisibility();
             setProperty("studioPlanes", studioPlanes);
+            rememberRaised(this, origin);
             vpOrigin->setTemporaryVisibility(
                 studioPlanes ? Gui::DatumElement::Axes | Gui::DatumElement::Planes
                              : Gui::DatumElement::Axes
@@ -692,15 +694,9 @@ void TaskHelixParameters::onOutsideChanged(bool on)
 TaskHelixParameters::~TaskHelixParameters()
 {
     try {
-        // hide the parts coordinate system axis for selection
-        auto obj = getObject();
-        PartDesign::Body* body = obj ? PartDesign::Body::findBodyOf(obj) : nullptr;
-        if (body) {
-            App::Origin* origin = body->getOrigin();
-            ViewProviderCoordinateSystem* vpOrigin {};
-            vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
-                Gui::Application::Instance->getViewProvider(origin)
-            );
+        // hide the parts coordinate system axis for selection: the Origin raised, even when the
+        // Body is gone (ops#1396 review)
+        if (ViewProviderCoordinateSystem* vpOrigin = raisedView(this)) {
             vpOrigin->resetTemporaryVisibility();
             // as SketchWorkflow's showStudioPlanes() (ops#626, rank 52)
             if (property("studioPlanes").toBool()) {

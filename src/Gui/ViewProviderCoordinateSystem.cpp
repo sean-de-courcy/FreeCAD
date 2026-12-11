@@ -37,6 +37,7 @@
 #include "Application.h"
 #include "Command.h"
 #include "Document.h"
+#include "ForkKeymap.h"
 #include "ViewProviderLine.h"
 #include "ViewProviderPlane.h"
 #include "ViewProviderPoint.h"
@@ -108,6 +109,21 @@ void ViewProviderCoordinateSystem::setDisplayMode(const char* ModeName)
     ViewProviderDocumentObject::setDisplayMode(ModeName);
 }
 
+namespace
+{
+// A raise held in memory changes no property: the lists that show an eye (the Features list)
+// hear it as a change of the object's Visibility, which makes them reread isShow() (ops#1396)
+void notifyShown(Gui::ViewProvider* vp)
+{
+    auto vpd = dynamic_cast<Gui::ViewProviderDocumentObject*>(vp);
+    App::DocumentObject* obj = vpd ? vpd->getObject() : nullptr;
+    Gui::Document* doc = vpd ? vpd->getDocument() : nullptr;
+    if (obj && doc) {
+        doc->signalChangedObject(*vpd, obj->Visibility);
+    }
+}
+}  // namespace
+
 void ViewProviderCoordinateSystem::setTemporaryVisibility(DatumElements elements)
 {
     auto* lcs = getObject<App::LocalCoordinateSystem>();
@@ -116,6 +132,45 @@ void ViewProviderCoordinateSystem::setTemporaryVisibility(DatumElements elements
     }
 
     bool saveState = tempVisMap.empty();
+
+    // FreeCAD-CH (ops#1396, GUI V1): under the Onshape keymap a raise is held in memory: the scene
+    // shows or hides, Visibility stays as it is, so a save keeps the user's flags and the list's
+    // eye (which reads isShow()) follows the raise. Kept for a nested call, as the saved state is
+    if (saveState) {
+        inMemory = ForkKeymap::isOnshape();
+    }
+    if (inMemory) {
+        auto raise = [this](Gui::ViewProvider* vp, bool shown) {
+            if (!vp) {
+                return;
+            }
+            tempVisMap.emplace(vp, vp->isVisible());
+            if (shown) {
+                vp->Gui::ViewProvider::show();
+            }
+            else {
+                vp->Gui::ViewProvider::hide();
+            }
+            notifyShown(vp);
+        };
+        try {
+            for (App::DocumentObject* obj : lcs->axes()) {
+                raise(Gui::Application::Instance->getViewProvider(obj),
+                      elements.testFlag(DatumElement::Axes));
+            }
+            for (App::DocumentObject* obj : lcs->planes()) {
+                raise(Gui::Application::Instance->getViewProvider(obj),
+                      elements.testFlag(DatumElement::Planes));
+            }
+            raise(Gui::Application::Instance->getViewProvider(lcs->getOrigin()),
+                  elements.testFlag(DatumElement::Origin));
+        }
+        catch (const Base::Exception& ex) {
+            Base::Console().error("%s\n", ex.what());
+        }
+        raise(this, true);
+        return;
+    }
 
     try {
         // Remember & Set axis visibility
@@ -161,6 +216,24 @@ void ViewProviderCoordinateSystem::setTemporaryVisibility(DatumElements elements
 
 void ViewProviderCoordinateSystem::resetTemporaryVisibility()
 {
+    if (inMemory) {
+        // The scene goes back to the saved flag, Visibility, which an eye click during the raise
+        // may have changed: what the user set stays (ops#1396)
+        for (const auto& pair : tempVisMap) {
+            auto vp = dynamic_cast<Gui::ViewProviderDocumentObject*>(pair.first);
+            const bool shown = vp ? vp->Visibility.getValue() : pair.second;
+            if (shown) {
+                pair.first->Gui::ViewProvider::show();
+            }
+            else {
+                pair.first->Gui::ViewProvider::hide();
+            }
+            notifyShown(pair.first);
+        }
+        tempVisMap.clear();
+        inMemory = false;
+        return;
+    }
     for (std::pair<Gui::ViewProvider*, bool> pair : tempVisMap) {
         pair.first->setVisible(pair.second);
     }

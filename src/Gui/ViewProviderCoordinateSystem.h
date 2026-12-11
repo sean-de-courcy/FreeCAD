@@ -76,7 +76,10 @@ public:
      * Control the visibility of origin and associated objects when needed
      */
     ///@{
-    /// Set temporary visibility of some of origin's objects e.g. while rotating or mirroring
+    /** Set temporary visibility of some of origin's objects e.g. while rotating or mirroring.
+     * FreeCAD-CH (ops#1396): under the Onshape keymap the scene only, no Visibility written; the
+     * reset returns each object's scene to its Visibility
+     */
     void setTemporaryVisibility(DatumElements elements);
     /// Returns true if the origin in temporary visibility mode
     bool isTemporaryVisibility();
@@ -119,6 +122,8 @@ private:
     SoGroup* pcGroupChildren;
 
     std::map<Gui::ViewProvider*, bool> tempVisMap;
+    /// The raise held in memory, not through Visibility (ops#1396)
+    bool inMemory = false;
 };
 
 }  // namespace Gui

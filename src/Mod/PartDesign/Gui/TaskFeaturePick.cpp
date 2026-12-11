@@ -49,6 +49,7 @@
 
 #include <fmt/format.h>
 
+#include <App/Application.h>
 #include <App/Document.h>
 #include <App/ElementNamingUtils.h>
 #include <App/Expression.h>
@@ -88,6 +89,20 @@ void acceptDialogOf(const std::string& docName)
     if (Gui::Document* doc = Gui::Application::Instance->getDocument(docName.c_str())) {
         Gui::Control().accept(doc->getDocument());
     }
+}
+
+// A view pick on the studio's plane or axis, raised in place of a Body's own (ops#1396), stands
+// for the row of the Body's own (Part::BodyBase::studioOriginFeature), so a list pick and a view
+// pick give one support
+bool standsForRow(const App::DocumentObject* picked, const QString& rowName, const std::string& docName)
+{
+    if (!picked || !picked->isDerivedFrom<App::DatumElement>()) {
+        return false;
+    }
+    App::Document* doc = App::GetApplication().getDocument(docName.c_str());
+    App::DocumentObject* row = doc ? doc->getObject(rowName.toLatin1().constData()) : nullptr;
+    return row && row->isDerivedFrom<App::DatumElement>()
+        && Part::BodyBase::studioOriginFeature(row, picked) == row;
 }
 }  // namespace
 
@@ -182,7 +197,9 @@ TaskFeaturePick::TaskFeaturePick(
         // check if we need to set any origin in temporary visibility mode
         auto* datum = dynamic_cast<App::DatumElement*>(*objIt);
         if ((*statusIt == validFeature || *statusIt == basePlane) && datum) {
-            auto* origin = dynamic_cast<App::Origin*>(datum->getLCS());
+            // One origin per studio (ops#1396): the studio's, raised for a Body at its origin; a
+            // view pick on it selects the Body's own row (onSelectionChanged)
+            auto* origin = raisedOrigin(dynamic_cast<App::Origin*>(datum->getLCS()));
             if (origin) {
                 if ((*objIt)->isDerivedFrom<App::Plane>()) {
                     originVisStatus[origin].setFlag(Gui::DatumElement::Planes, true);
@@ -1197,7 +1214,8 @@ void TaskFeaturePick::onSelectionChanged(const Gui::SelectionChanges& msg)
         for (int row = 0; row < ui->listWidget->count(); row++) {
             QListWidgetItem* item = ui->listWidget->item(row);
             QString t = item->data(Qt::UserRole).toString();
-            if (t.compare(QString::fromLatin1(obj.FeatName)) == 0) {
+            if (t.compare(QString::fromLatin1(obj.FeatName)) == 0
+                || standsForRow(obj.pObject, t, documentName)) {
                 item->setSelected(true);
 
                 if (msg.Type == Gui::SelectionChanges::AddSelection) {
