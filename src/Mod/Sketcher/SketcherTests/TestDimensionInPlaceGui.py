@@ -2053,3 +2053,40 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertIsNotNone(box, "Expected the region still drawn")
         self.assertAlmostEqual(box[2], 25.0, places=4, msg=f"region drawn as {box}")
         self.assertAlmostEqual(box[3], 10.0, places=4, msg=f"region drawn as {box}")
+
+    def drawn_region_boxes(self):
+        """The bounding boxes (x0, y0, x1, y1) of every non-empty region shading in the scene: the
+        regions' and the selected regions' (both SoSketchFaces)."""
+        from pivy import coin
+
+        search = coin.SoSearchAction()
+        search.setType(coin.SoType.fromName(coin.SbName("SoSketchFaces")))
+        search.setInterest(coin.SoSearchAction.ALL)
+        search.setSearchingAll(True)
+        search.apply(FreeCADGui.ActiveDocument.ActiveView.getSceneGraph())
+        boxes = []
+        paths = search.getPaths()
+        for i in range(paths.getLength()):
+            action = coin.SoGetBoundingBoxAction(coin.SbViewportRegion())
+            action.apply(paths[i].getTail())
+            box = action.getBoundingBox()
+            if not box.isEmpty():
+                low, high = box.getMin().getValue(), box.getMax().getValue()
+                boxes.append((low[0], low[1], high[0], high[1]))
+        return boxes
+
+    def test_b0_selected_region_follows_the_typed_value(self):
+        """ops#1392 B0 (review finding 4): after the square's bottom is typed 25 in edit, selecting
+        its region shades the region drawn, 25 wide, not the 10 x 10 one of the last recompute."""
+        self.add_square()
+        self.start_edit()
+        self.edit_from_list(10, "25", accept=True)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "InternalFace1")
+        self.flush_gui(200)
+        boxes = self.drawn_region_boxes()
+        self.assertGreaterEqual(len(boxes), 2, f"Expected the region and its selection: {boxes}")
+        for box in boxes:
+            self.assertAlmostEqual(box[2], 25.0, places=4, msg=f"shading drawn as {boxes}")

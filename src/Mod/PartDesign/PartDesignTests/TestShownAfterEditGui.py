@@ -35,11 +35,14 @@ import unittest
 
 import FreeCAD as App
 import FreeCADGui as Gui
+import PartDesign
 
 from PySide import QtWidgets
 
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestDressUpDeleteKeyGui import pump, taskButton, waitFor
+from PartDesignTests.TestStudioFeatureGui import OVER_A, StudioDialog
+from PartDesignTests.TestStudioList import newStudio
 
 
 def drawn(obj):
@@ -156,6 +159,74 @@ class TestShownAfterEditGui(unittest.TestCase):
         part = self.partOf(pad)
         self.assertAlmostEqual(part.Shape.Volume, volume, places=3)
         self.assertEqual(self.state(part), {"part": True, "tip": True, "drawn": True})
+
+
+
+class TestNewStepTipGui(StudioDialog, unittest.TestCase):
+    """Only a new step is shown at the edit's end (ops#1392 B0, review of the fix above): a Tip the
+    user hid (ops#637) stays hidden after an Extrude's Cancel and when the bar moves back onto an
+    older step.
+
+    Designed model: newStudio's parts A, B, C (10 x 10 x 10 each); Extrudes on sketches on A's top
+    (z = 10), 6 x 6, added to A."""
+
+    def setUp(self):
+        self.openStudio(*newStudio("NewStepTipGui"))
+
+    def extrudeInA(self, name, ok=True):
+        """An Extrude 6 x 6 on a new sketch on A's top, closed with OK or Cancel."""
+        owner = self.runCommand("PartDesign_Pad", self.sketchInA(name, OVER_A), active="A")
+        self.close(ok)
+        return owner
+
+    def step(self, owner):
+        return PartDesign.studioStepOf(owner, self.body("A"))
+
+    def hideA(self):
+        """The user hides what part A shows (its Tip's eye, ops#637)."""
+        for member in self.body("A").Group:
+            if member.isDerivedFrom("PartDesign::Feature"):
+                member.ViewObject.Visibility = False
+        pump(0.2)
+
+    def shownInA(self):
+        return [
+            m.Name
+            for m in self.body("A").Group
+            if m.isDerivedFrom("PartDesign::Feature") and m.ViewObject.Visibility
+        ]
+
+    def setBar(self, index):
+        self.doc.openTransaction("bar")
+        PartDesign.studioSetBar(self.list, index)
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        pump(0.3)
+
+    def testCancelKeepsAHiddenTipHidden(self):
+        """Extrude 1 OK (its step A's Tip), the user hides A; Extrude 2 into A, Cancel: A's Tip is
+        step 1 again and A still shows nothing."""
+        first = self.step(self.extrudeInA("Sk1"))
+        self.assertEqual(self.body("A").Tip, first)
+        self.hideA()
+        self.extrudeInA("Sk2", ok=False)
+        self.assertEqual(self.body("A").Tip.Name, first.Name)
+        self.assertEqual(self.shownInA(), [])
+
+    def testBarMovedBackKeepsAHiddenPartHidden(self):
+        """Extrudes 1 and 2 OK, the user hides A; the bar before Extrude 2 makes step 1 A's Tip,
+        and A still shows nothing; the bar at the end again, nothing either."""
+        first = self.step(self.extrudeInA("Sk1"))
+        second_owner = self.extrudeInA("Sk2")
+        second = self.step(second_owner)
+        self.assertEqual(self.body("A").Tip, second)
+        self.hideA()
+        self.setBar(self.entries().index(second_owner.Name))
+        self.assertEqual(self.body("A").Tip.Name, first.Name)
+        self.assertEqual(self.shownInA(), [])
+        self.setBar(-1)
+        self.assertEqual(self.body("A").Tip.Name, second.Name)
+        self.assertEqual(self.shownInA(), [])
 
 
 if __name__ == "__main__":

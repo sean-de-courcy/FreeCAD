@@ -4408,6 +4408,7 @@ void ViewProviderSketch::updateData(const App::Property* prop) {
     if (prop == &getSketchObject()->InternalShape) {
         regionsStale = false;
         regionsPreviewed = false;
+        previewRegions.Nullify();
         const auto& shape = getSketchObject()->InternalShape.getValue();
         setupCoinGeometry(shape,
                 pcSketchFaces,
@@ -4512,6 +4513,13 @@ void ViewProviderSketch::redrawRegionsInEdit()
         }
         setupCoinGeometry(regions.getShape(), pcSketchFaces, Deviation.getValue(), AngularDeflection.getValue());
         regionsPreviewed = true;
+        previewRegions = regions.getShape();
+        // As for a new InternalShape (updateData): the selected regions' shading follows the
+        // regions drawn (b0 review 4), and the next move finds the hovered one (picking
+        // recomputes a touched sketch first, internalFaceAt)
+        updateSelectedRegions();
+        hoveredRegion = 0;
+        hoveredRegionCurves.clear();
     }
     catch (const Standard_Failure&) {
         // The regions stay as they were drawn; the next recompute draws them
@@ -5166,6 +5174,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     regionsStale = false;
     if (regionsPreviewed) {
         regionsPreviewed = false;
+        previewRegions.Nullify();
         setupCoinGeometry(getSketchObject()->InternalShape.getValue(),
                           pcSketchFaces,
                           Deviation.getValue(),
@@ -6487,7 +6496,9 @@ void ViewProviderSketch::updateSelectedRegions()
     if (!isInEditMode() || !editCoinManager) {
         return;
     }
-    const TopoDS_Shape& shape = getSketchObject()->InternalShape.getValue();
+    // In edit after a solve, the regions drawn are redrawRegionsInEdit()'s (ops#1392 B0)
+    const TopoDS_Shape& shape =
+        regionsPreviewed ? previewRegions : getSketchObject()->InternalShape.getValue();
     TopoDS_Compound selected;
     BRep_Builder builder;
     builder.MakeCompound(selected);

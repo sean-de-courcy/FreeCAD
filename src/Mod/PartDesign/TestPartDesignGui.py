@@ -57,7 +57,7 @@ from PartDesignTests.TestTreeItemsGui import TestTreeItemsGui
 from PartDesignTests.TestForkKeymapGui import TestForkKeymapGui
 from PartDesignTests.TestEnterInPickListGui import TestEnterInPickListGui
 from PartDesignTests.TestHiddenPartEditGui import TestHiddenPartEditGui
-from PartDesignTests.TestShownAfterEditGui import TestShownAfterEditGui  # FreeCAD-CH, ops#1392
+from PartDesignTests.TestShownAfterEditGui import TestShownAfterEditGui, TestNewStepTipGui  # FreeCAD-CH, ops#1392
 from PartDesignTests.TestTaskStatusGui import TestTaskStatusGui
 from PartDesignTests.TestProblemNavigationGui import TestProblemNavigationGui
 from PartDesignTests.TestCrossBodyGui import TestCrossBodyGui
