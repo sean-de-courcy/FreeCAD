@@ -72,6 +72,7 @@
 #include <Mod/Part/App/Tools.h>
 
 #include "ui_TaskPatternParameters.h"
+#include "Utils.h"
 #include "TaskPatternParameters.h"
 #include "ReferenceSelection.h"
 #include "TaskMultiTransformParameters.h"
@@ -407,7 +408,7 @@ void TaskPatternParameters::showOriginAxes(bool show)
     PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
     if (body) {
         try {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
             );

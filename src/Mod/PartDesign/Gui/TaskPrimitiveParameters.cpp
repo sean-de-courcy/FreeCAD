@@ -43,6 +43,7 @@
 #include <Mod/PartDesign/App/FeaturePrimitive.h>
 
 #include "TaskPrimitiveParameters.h"
+#include "Utils.h"
 #include "ui_TaskPrimitiveParameters.h"
 
 
@@ -342,7 +343,7 @@ TaskBoxPrimitives::TaskBoxPrimitives(ViewProviderPrimitive* vp, QWidget* parent)
     //show the parts coordinate system axis for selection
     if(PartDesign::Body * body = PartDesign::Body::findBodyOf(getObject())) {
         try {
-            App::Origin *origin = body->getOrigin();
+            App::Origin *origin = raisedOrigin(body);
             Gui::ViewProviderCoordinateSystem* vpOrigin {};
             vpOrigin = static_cast<Gui::ViewProviderCoordinateSystem*>(Gui::Application::Instance->getViewProvider(origin));
             // A new part studio's planes stay shown after the dialog (ops#626, rank 52)
@@ -468,7 +469,7 @@ TaskBoxPrimitives::~TaskBoxPrimitives()
     try {
         auto obj = getObject();
         if (PartDesign::Body* body = obj ? PartDesign::Body::findBodyOf(obj) : nullptr) {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             Gui::ViewProviderCoordinateSystem* vpOrigin;
             vpOrigin = static_cast<Gui::ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)

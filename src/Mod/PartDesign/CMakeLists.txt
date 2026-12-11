@@ -176,6 +176,7 @@ if(BUILD_GUI)
         PartDesignTests/TestExtrudeFieldsGui.py
         PartDesignTests/TestNewSketchDialogGui.py
         PartDesignTests/TestOnshapeStudioGui.py
+        PartDesignTests/TestOriginRaiseGui.py
         PartDesignTests/TestMeasuredVariablesGui.py
         PartDesignTests/TestRollBackBarGui.py
     PartDesignTests/TestFeaturesViewGui.py

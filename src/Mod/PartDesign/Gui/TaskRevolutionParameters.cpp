@@ -60,6 +60,7 @@
 #include <Mod/PartDesign/App/DatumPoint.h>
 
 #include "ui_TaskRevolutionParameters.h"
+#include "Utils.h"
 #include "TaskRevolutionParameters.h"
 #include "ViewProviderGroove.h"
 #include "ViewProviderRevolution.h"
@@ -210,7 +211,7 @@ Gui::ViewProviderCoordinateSystem* TaskRevolutionParameters::getOriginView() con
     // show the parts coordinate system axis for selection
     PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
     if (body) {
-        App::Origin* origin = body->getOrigin();
+        App::Origin* origin = raisedOrigin(body);
         return freecad_cast<ViewProviderCoordinateSystem*>(
             Gui::Application::Instance->getViewProvider(origin)
         );

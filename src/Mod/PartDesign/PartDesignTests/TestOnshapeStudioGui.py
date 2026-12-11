@@ -50,6 +50,7 @@ from PySide6 import QtTest
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
+from PartDesignTests.TestOriginRaiseGui import studioOrigin  # ops#1396
 
 ONSHAPE = "Gui::OnshapeNavigationStyle"  # the pack's and the code's default since ops#640
 
@@ -255,10 +256,12 @@ class TestOnshapeStudioGui(unittest.TestCase):
         return App.getDocument(added[0])
 
     def originVisibility(self, body):
-        """Whether the Origin's planes, axes and point are drawn, by role: each one's own
-        Visibility under the Origin's (a new Body's elements are all on, under a hidden Origin)."""
-        shown = body.Origin.ViewObject.Visibility
-        return {f.Role: shown and f.ViewObject.Visibility for f in body.Origin.OriginFeatures}
+        """Whether the Origin's planes, axes and point are drawn, by role: each one drawn under the
+        Origin drawn (isVisible(): the scene). The studio's Origin, which is the one raised for a
+        Body at its origin, in memory (ops#1396, TestOriginRaiseGui.studioOrigin)."""
+        origin = studioOrigin(body)
+        shown = origin.ViewObject.isVisible()
+        return {f.Role: shown and f.ViewObject.isVisible() for f in origin.OriginFeatures}
 
     def assertStudioPlanes(self, body, shown):
         visibility = self.originVisibility(body)

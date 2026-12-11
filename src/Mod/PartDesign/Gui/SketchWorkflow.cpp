@@ -129,7 +129,7 @@ struct MissingPlanesException
 // planes do (ops#626, rank 52)
 Gui::ViewProviderCoordinateSystem* originViewProvider(PartDesign::Body* body)
 {
-    App::DocumentObject* origin = body ? body->getOrigin() : nullptr;
+    App::DocumentObject* origin = body ? raisedOrigin(body) : nullptr;
     return origin ? dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
                         Gui::Application::Instance->getViewProvider(origin)
                     )
@@ -721,7 +721,7 @@ private:
 
     void setOriginTemporaryVisibility()
     {
-        auto* origin = activeBody->getOrigin();
+        auto* origin = raisedOrigin(activeBody);
         auto* vpo = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
             Gui::Application::Instance->getViewProvider(origin)
         );
@@ -818,7 +818,7 @@ private:
 
     static void resetOriginVisibility(PartDesign::Body* partDesignBody)
     {
-        auto* origin = partDesignBody->getOrigin();
+        auto* origin = raisedOrigin(partDesignBody);
         auto* vpo = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
             Gui::Application::Instance->getViewProvider(origin)
         );

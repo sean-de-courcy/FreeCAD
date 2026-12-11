@@ -40,6 +40,7 @@
 #include <Mod/PartDesign/App/FeatureMirrored.h>
 
 #include "ui_TaskMirroredParameters.h"
+#include "Utils.h"
 #include "TaskMirroredParameters.h"
 #include "ReferenceSelection.h"
 #include "TaskMultiTransformParameters.h"
@@ -93,7 +94,7 @@ void TaskMirroredParameters::setupParameterUI(QWidget* widget)
     PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
     if (body) {
         try {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
             );
@@ -264,7 +265,7 @@ TaskMirroredParameters::~TaskMirroredParameters()
     try {
         PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
         if (body) {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
             );

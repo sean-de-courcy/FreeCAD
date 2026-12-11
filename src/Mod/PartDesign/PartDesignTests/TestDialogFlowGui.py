@@ -37,6 +37,7 @@ from PartDesignTests.TestCrossBodyGui import ResultBoxGuiCase
 from PartDesignTests.TestExpressionFieldsGui import pump, taskButton, waitFor
 from PartDesignTests.TestStudio import pad, sketch, xyPlane
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
+from PartDesignTests.TestOriginRaiseGui import studioOrigin  # ops#1396
 
 ENCLOSURE = 16000
 LID = ENCLOSURE + 22500
@@ -543,10 +544,12 @@ class TestStudioPlanesStayGui(unittest.TestCase):
         pump(0.2)
 
     def planesShown(self, body):
-        shown = body.Origin.ViewObject.Visibility
+        # The studio's Origin, raised in memory for a Body at its origin (ops#1396)
+        origin = studioOrigin(body)
+        shown = origin.ViewObject.isVisible()
         return {
-            f.Role: shown and f.ViewObject.Visibility
-            for f in body.Origin.OriginFeatures
+            f.Role: shown and f.ViewObject.isVisible()
+            for f in origin.OriginFeatures
             if f.Role in ("XY_Plane", "XZ_Plane", "YZ_Plane")
         }
 

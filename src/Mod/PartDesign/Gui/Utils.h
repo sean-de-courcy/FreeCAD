@@ -39,6 +39,7 @@ namespace App
 {
 class Document;
 class DocumentObject;
+class Origin;
 class Part;
 }  // namespace App
 
@@ -107,6 +108,17 @@ App::Part* getPartFor(const App::DocumentObject*, bool messageIfNot);
  */
 bool isStudioSelection(const App::DocumentObject* owner, const App::DocumentObject* obj);
 App::Part* getActivePart();
+
+/** FreeCAD-CH (ops#1396, GUI V1): the coordinate system a dialog raises for @p body, one per
+ * studio. Under the Onshape keymap, the studio's Origin when @p body sits at the studio's origin
+ * (the condition of Part::BodyBase::studioOriginFeature, so a pick on it writes the Body's own
+ * plane or axis: stored references don't change); the Body's own otherwise (a moved Body, no
+ * studio, FreeCAD's keymap). Null for a null @p body; throws, as Body::getOrigin(), for a Body
+ * without its Origin.
+ */
+App::Origin* raisedOrigin(const PartDesign::Body* body);
+/// The same for @p origin, a Body's own Origin; @p origin itself when it is no Body's
+App::Origin* raisedOrigin(App::Origin* origin);
 
 /// Fix sketch support after moving a free sketch into a body
 void fixSketchSupport(Sketcher::SketchObject* sketch);

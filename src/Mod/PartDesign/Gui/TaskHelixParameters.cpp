@@ -47,6 +47,7 @@
 #include <Mod/Part/App/GizmoHelper.h>
 
 #include "ReferenceSelection.h"
+#include "Utils.h"
 #include "ui_TaskHelixParameters.h"
 #include "TaskHelixParameters.h"
 
@@ -309,7 +310,7 @@ void TaskHelixParameters::showCoordinateAxes()
     // show the parts coordinate system axis for selection
     if (PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject())) {
         try {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             ViewProviderCoordinateSystem* vpOrigin;
             vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
@@ -696,7 +697,7 @@ TaskHelixParameters::~TaskHelixParameters()
         auto obj = getObject();
         PartDesign::Body* body = obj ? PartDesign::Body::findBodyOf(obj) : nullptr;
         if (body) {
-            App::Origin* origin = body->getOrigin();
+            App::Origin* origin = raisedOrigin(body);
             ViewProviderCoordinateSystem* vpOrigin {};
             vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
                 Gui::Application::Instance->getViewProvider(origin)
