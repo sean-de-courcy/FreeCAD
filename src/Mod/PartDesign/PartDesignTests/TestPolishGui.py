@@ -944,7 +944,12 @@ class TestCompactDialogGui(PolishCase):
         self.assertGreater(self.scrollRange(), 0, "the boxes scroll")
 
     def testFreeCADKeymapKeepsTheFullHeight(self):
-        """The control: FreeCAD's keymap keeps the panel's full height."""
+        """The control: FreeCAD's keymap keeps the panel's full height. The context bar is off
+        here (ops#1405): this is the dialog's height, not the switch's run-time rebuild."""
+        from PartDesignTests.TestToolbarsGui import set_context_bar
+
+        set_context_bar(self, False)
+        pump()
         App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
         pump()
         panel = self.openDialog(lambda: Gui.ActiveDocument.setEdit(self.pad.Name))

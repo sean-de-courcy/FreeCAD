@@ -16,6 +16,7 @@ import Part
 
 from SketcherTests.GuiTestCase import FreeCADGui, SketcherGuiTestCase
 from SketcherTests.TestSketchMissingExternal import add_lines, edge_between
+from SketcherTests.TestSketchToolbarGui import set_context_bar
 
 App = FreeCAD
 V = App.Vector
@@ -54,6 +55,9 @@ class TestSketchBrokenExternalTreeGui(SketcherGuiTestCase):
         super().setUp()
         if QtWidgets is None:
             self.skipTest("needs PySide")
+        # The flags are read from the model tree, which the context bar's UI doesn't build
+        # (ops#1405; design row S5 keeps it to View > Developer)
+        set_context_bar(self, False)
         self.doc = App.newDocument("TestSketchBrokenExternalTreeGui")
         # the document's item is found by its label: the name is unique among open documents
         self.doc.Label = self.doc.Name
