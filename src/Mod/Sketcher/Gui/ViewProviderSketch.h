@@ -1203,6 +1203,13 @@ private:
     Gui::CoinPtr<SoSketchFaces> pcSketchFaces;
     Gui::CoinPtr<SoToggleSwitch> pcSketchFacesToggle;
     bool regionEmphasis = false;
+    /// FreeCAD-CH (ops#1392 B0): in edit, a solve moved the geometry since the regions were drawn
+    /// (InternalShape is written only by a recompute, which a sketch's edit holds)
+    bool regionsStale = false;
+    /// The regions shown are redrawRegionsInEdit()'s, not InternalShape's (put back on unsetEdit)
+    bool regionsPreviewed = false;
+    /// Draws the regions from the solved geometry while in edit (no property written)
+    void redrawRegionsInEdit();
     /// FreeCAD-CH (selection parity SQ11): the regions selected in edit mode, shaded in the edit
     /// root (unpickable); rebuilt on each selection change
     Gui::CoinPtr<SoSwitch> pcSelectedRegionsRoot;
