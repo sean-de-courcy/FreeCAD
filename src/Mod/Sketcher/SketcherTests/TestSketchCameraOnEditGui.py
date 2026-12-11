@@ -2,7 +2,12 @@
 
 """The camera on sketch edit (ops#145): turning the view to the sketch is a preference,
 Mod/Sketcher/General/OrientViewOnEdit, off by default. Off, opening a sketch doesn't move the
-view at all (no turn, no fit); Sketcher_ViewSketch turns it on demand."""
+view at all (no turn, no fit); Sketcher_ViewSketch turns it on demand.
+
+ops#1397 V4 (Ward, 12-11, question 5: "No, as Onshape"): the default stays off under the fork's
+keymap, so entering a sketch keeps the camera (C2), and View normal to sketch
+(Sketcher_ViewSketchNormal, in the sketch's right-click menus: TestContextMenuGui, TestFeaturesViewGui) turns the view normal
+to a selected sketch, in edit or not (C7)."""
 
 import math
 import re
@@ -15,6 +20,7 @@ V = FreeCAD.Vector
 
 GENERAL_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
 VIEW_PARAMS = "User parameter:BaseApp/Preferences/View"
+KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"  # Keymap: "Onshape" (default) or "FreeCAD"
 
 TOLERANCE = 1e-6
 
@@ -138,7 +144,9 @@ class TestSketchCameraOnEditGui(SketcherGuiTestCase):
         )
 
     def test_c2_default_is_off(self):
-        """The preference's default is off: without the entry, the camera doesn't change."""
+        """The preference's default is off: without the entry, the camera doesn't change. Under
+        the fork's keymap too (ops#1397 V4, Ward 12-11: "No, as Onshape")."""
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
         group = FreeCAD.ParamGet(GENERAL_PARAMS)
         if "OrientViewOnEdit" in group.GetBools():
             self.set_param(GENERAL_PARAMS, "Bool", "OrientViewOnEdit", False)
@@ -282,3 +290,122 @@ class TestSketchCameraOnEditGui(SketcherGuiTestCase):
         camera.position.setValue(position)
         self.flush_gui(100)
         self.assertGreater(self.grid_part_count(), 0, "Expected the grid back")
+
+    # C7: View normal to sketch (ops#1397 V4) -------------------------------------------------------
+
+    def test_c7_view_sketch_turns_to_the_selected_sketch(self):
+        """C7: Sketcher_ViewSketchNormal (View normal to sketch in the sketch's right-click
+        menus) turns the view normal to a selected sketch without opening it, and to the sketch in edit,
+        whose entry kept the camera."""
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
+        self.add_line(V(0, 0, 0), V(10, 0, 0))
+        self.start_from_isometric()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "Edge1")
+        FreeCADGui.runCommand("Sketcher_ViewSketchNormal")
+        self.flush_gui(200)
+        self.assert_same_rotation(
+            self.camera()["orientation"], self.sketch.Placement.Rotation, "Expected the turn"
+        )
+        self.assertIsNone(FreeCADGui.ActiveDocument.getInEdit(), "the command opened the sketch")
+        FreeCADGui.Selection.clearSelection()
+
+        before = self.start_from_isometric()
+        self.set_edit()
+        self.assert_camera_unchanged(before, self.camera())
+        FreeCADGui.runCommand("Sketcher_ViewSketchNormal")
+        self.flush_gui(200)
+        self.assert_same_rotation(
+            self.camera()["orientation"], self.sketch.Placement.Rotation, "Expected the turn in edit"
+        )
+
+    # V3: the sketch's axes subdued under the fork's keymap (ops#1397) ------------------------------
+
+    def node(self, name, kind):
+        from pivy import coin
+
+        search = coin.SoSearchAction()
+        search.setName(coin.SbName(name))
+        search.setInterest(coin.SoSearchAction.FIRST)
+        search.apply(self.view.getSceneGraph())
+        path = search.getPath()
+        self.assertIsNotNone(path, f"Expected the {name} node in edit mode")
+        return coin.cast(path.getTail(), kind)
+
+    def axis_style(self):
+        """The visible axes' line width, and per axis its colour and transparency."""
+        style = {"width": self.node("RootCrossDrawStyle", "SoDrawStyle").lineWidth.getValue()}
+        for axis in ("H", "V"):
+            material = self.node(f"RootCross{axis}Materials", "SoMaterial")
+            style[axis] = (tuple(material.diffuseColor[0].getValue()), material.transparency[0])
+        return style
+
+    def axis_span(self, name, index):
+        ends = sorted(p[index] for p in self.axis_points(name))
+        return ends[0], ends[1]
+
+    def nudge_camera(self):
+        """A camera change, which sizes the axes again."""
+        camera = self.view.getCameraNode()
+        position = list(camera.position.getValue().getValue())
+        position[0] += 1e-3
+        camera.position.setValue(position)
+        self.flush_gui(100)
+
+    def test_v3_axes_subdued_under_the_keymap(self):
+        """V3: under the fork's keymap the axes are 1 px wide (half FreeCAD's 2), a neutral grey
+        at half transparency, and cross a rectangle around the geometry and the origin (a margin
+        of a fifth of the geometry's size at least) instead of the whole view; they follow new
+        geometry; a selected axis is still highlighted. Without the keymap, FreeCAD's axes."""
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
+        self.add_line(V(0, 0, 0), V(10, 0, 0))
+        self.view.setCameraType("Orthographic")
+        self.start_from_isometric()
+        self.set_edit()
+        subdued = self.axis_style()
+        for axis in ("H", "V"):
+            color, transparency = subdued[axis]
+            self.assertTrue(all(abs(c - 0.45) < 1e-3 for c in color), f"{axis} colour {color}")
+            self.assertAlmostEqual(transparency, 0.5, places=3)
+        h_min, h_max = self.axis_span("RootCrossHCoordinate", 0)
+        v_min, v_max = self.axis_span("RootCrossVCoordinate", 1)
+        self.assertLessEqual(h_min, -2.0 + 1e-3)
+        self.assertGreaterEqual(h_max, 12.0 - 1e-3)
+        self.assertLessEqual(v_min, -2.0 + 1e-3)
+        self.assertGreaterEqual(v_max, 2.0 - 1e-3)
+
+        # Zoomed out: FreeCAD's axes span the view, the subdued ones a twelfth of it each side
+        camera = self.view.getCameraNode()
+        camera.height.setValue(camera.height.getValue() * 20)
+        self.flush_gui(100)
+        sub_min, sub_max = self.axis_span("RootCrossHCoordinate", 0)
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
+        self.nudge_camera()
+        full_min, full_max = self.axis_span("RootCrossHCoordinate", 0)
+        self.assertLess(sub_max - sub_min, 0.5 * (full_max - full_min))
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
+        self.nudge_camera()
+
+        # New geometry: the axes follow it
+        self.add_line(V(0, 0, 0), V(400, 0, 0))
+        self.flush_gui(100)
+        h_min, h_max = self.axis_span("RootCrossHCoordinate", 0)
+        self.assertGreaterEqual(h_max, 400.0 + 80.0 - 1e-3)
+
+        # A selected axis is highlighted, as before
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "H_Axis")
+        self.flush_gui(100)
+        color = self.axis_style()["H"][0]
+        self.assertFalse(all(abs(c - 0.45) < 1e-3 for c in color), f"H colour {color} when selected")
+        FreeCADGui.Selection.clearSelection()
+
+        width = subdued["width"]
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(100)
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
+        self.set_edit()
+        plain = self.axis_style()
+        self.assertAlmostEqual(plain["width"], 2 * width, places=3)
+        for axis in ("H", "V"):
+            color, transparency = plain[axis]
+            self.assertFalse(all(abs(c - 0.45) < 1e-3 for c in color), f"{axis} colour {color}")

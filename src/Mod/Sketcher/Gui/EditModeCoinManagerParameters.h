@@ -106,6 +106,19 @@ struct DrawingParameters
     static SbColor GridLineColor;                          // Color used for inactive hint lines
     static SbColor CrossColorH;                            // Color for the Horizontal Axis
     static SbColor CrossColorV;                            // Color for the Vertical Axis
+    // FreeCAD-CH (ops#1397, GUI V3): under the fork's keymap the axes are subdued: a neutral grey,
+    // half transparent, one pixel wide, across a rectangle around the sketch's geometry
+    static SbColor SubduedAxisColor;
+    static constexpr float subduedAxisTransparency = 0.5f;
+    static bool subduedAxes();
+    static const SbColor& axisColorH()
+    {
+        return subduedAxes() ? SubduedAxisColor : CrossColorH;
+    }
+    static const SbColor& axisColorV()
+    {
+        return subduedAxes() ? SubduedAxisColor : CrossColorV;
+    }
     static SbColor InvalidSketchColor;                     // Color for rendering an invalid sketch
     static SbColor FullyConstrainedColor;                  // Color for a fully constrained sketch
     static SbColor FullyConstraintInternalAlignmentColor;  // Color for fully constrained internal
@@ -148,6 +161,15 @@ struct DrawingParameters
     float axisTransparency = 0.3f;
     // transparency of axis when occluded
     float occludedAxisTransparency = 0.9f;
+    // The visible axes' transparency and width (ops#1397, GUI V3: subdued under the fork's keymap)
+    float visibleAxisTransparency() const
+    {
+        return subduedAxes() ? subduedAxisTransparency : axisTransparency;
+    }
+    float axisLineWidth() const
+    {
+        return float((subduedAxes() ? 1 : AxisLineWidth) * pixelScalingFactor);
+    }
     // The visible origin point must explicitly override inherited transparency.
     static constexpr float originTransparency = 0.0f;
 

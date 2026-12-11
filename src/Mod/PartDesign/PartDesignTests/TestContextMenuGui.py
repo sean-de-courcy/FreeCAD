@@ -27,7 +27,7 @@ style selects the hit and keeps it preselected, so no preselection is empty spac
 selected. On a face of a body's feature, Sketch on face (a planar face), Fillet and Chamfer come
 first, where the commands take the pick; on an edge, Fillet and Chamfer; on a vertex, a whole
 object, a sketch's edge or an object outside a body, neither. Then the view entries (View normal
-to on a face or a plane only, Zoom to selection), the visibility entries (Hide, Hide other parts,
+to on a face or a plane only, View normal to sketch in its place on a sketch (ops#1397), Zoom to selection), the visibility entries (Hide, Hide other parts,
 Make transparent, then Edit appearance and Assign material, the Material workbench's), Select
 other, Delete part (Delete for an object in no body), and a More submenu holding the rest of
 FreeCAD's menu (PartDesign's Set Tip and roll-back entries, the link actions, the Standard Views
@@ -139,6 +139,9 @@ def onSelection(normalTo=True, deletePart=True):
 
 ON_FACE = onSelection()
 ON_OTHER = onSelection(normalTo=False)
+# On a sketch's pick, View normal to sketch stands where View normal to stands on a face
+# (ops#1397 V4)
+ON_SKETCH = ["Sketcher_ViewSketchNormal"] + ON_OTHER
 # New sketch and Extrude on a planar face (GB16; Extrude is PartDesign_Pad)
 FIRST_ON_FACE = ("PartDesign_NewSketch", "PartDesign_Pad", "PartDesign_Fillet", "PartDesign_Chamfer")
 FIRST_ON_EDGE = ("PartDesign_Fillet", "PartDesign_Chamfer")
@@ -757,9 +760,29 @@ class TestContextMenuGui(unittest.TestCase):
         a sketch fails); the sketch is the body's, so Delete part applies."""
         self.pick("Edge1", feature=self.sketch)
         actions = self.openMenu()
-        self.assertMenu(actions, ON_OTHER)
+        self.assertMenu(actions, ON_SKETCH)
         for name in FIRST_ON_FACE:
             self.assertNotIn(menuText(name), texts(actions))
+
+    def testViewSketchOnASketchPick(self):
+        """ops#1397 V4 (Ward, 12-11, question 5): the camera stays put on sketch entry, as
+        Onshape's; on a sketch's pick the menu's View normal to sketch, where View normal to
+        stands on a face, turns the view normal to the sketch (the camera's orientation is the sketch's
+        global rotation, its body's turn included) without opening the sketch."""
+        self.body.Placement = App.Placement(App.Vector(0, 0, 0), App.Rotation(App.Vector(1, 0, 0), 30))
+        self.doc.recompute()
+        self.view.viewIsometric()
+        pump(0.1)
+        expected = self.sketch.getGlobalPlacement().Rotation
+        self.pick("Edge1", feature=self.sketch)
+        actions = self.openMenu()
+        self.assertMenu(actions, ON_SKETCH)
+        self.clickEntry(actions, "Sketcher_ViewSketchNormal")
+        actual = self.view.getCameraOrientation()
+        same = all(abs(x - y) < 1e-5 for x, y in zip(actual.Q, expected.Q))
+        opposite = all(abs(x + y) < 1e-5 for x, y in zip(actual.Q, expected.Q))
+        self.assertTrue(same or opposite, "%s, expected %s" % (actual.Q, expected.Q))
+        self.assertIsNone(Gui.ActiveDocument.getInEdit())
 
     def testNoFilletOrSketchOnAPartFeature(self):
         """ctx-5, ctx-4: a face of a Part::Box outside the body gets neither Fillet, Chamfer nor

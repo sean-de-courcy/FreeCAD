@@ -676,9 +676,9 @@ class TestFeaturesViewGui(unittest.TestCase):
         QtCore.QTimer.singleShot(50, close)
         return seen
 
-    def popupAction(self, widget, pos, name):
+    def popupAction(self, widget, pos, name, texts=None):
         """Sends a context-menu request at pos to widget (a list) and triggers the action name;
-        returns the menu's action names."""
+        returns the menu's action names (and puts their texts, by name, in texts if given)."""
         names = []
 
         def answer():
@@ -688,6 +688,8 @@ class TestFeaturesViewGui(unittest.TestCase):
                 return
             for action in menu.actions():
                 names.append(action.objectName())
+                if texts is not None:
+                    texts[action.objectName()] = action.text()
             for action in menu.actions():
                 if action.objectName() == name:
                     action.trigger()
@@ -912,6 +914,57 @@ class TestFeaturesViewGui(unittest.TestCase):
         pump(0.3)
         self.assertIn("featureExportDxf", names)
         self.assertEqual(seen, [("Export DXF", "SkB")])
+
+    def testSketchRowViewSketch(self):
+        """ops#1397 V4 (Ward, 12-11, question 5): the camera stays put on sketch entry, as
+        Onshape's, and a sketch's row offers View normal to sketch: the view turns normal to the
+        sketch (the camera's orientation is the sketch's global rotation, its body's turn included);
+        the sketch is not opened. A feature's row has no such entry, nor a sketch's under the
+        FreeCAD keymap (as the 3D view's menu)."""
+        keymap = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        hadKeymap = "Keymap" in keymap.GetStrings()
+        savedKeymap = keymap.GetString("Keymap")
+        try:
+            keymap.SetString("Keymap", "FreeCAD")
+            names = self.popupAction(self.list, self.rowRect("SkB").center(), "")
+            self.assertIn("featureDependencies", names)
+            self.assertNotIn("featureViewSketch", names)
+        finally:
+            # Set, so the keymap reloads, then removed if it was unset (the default is Onshape)
+            keymap.SetString("Keymap", savedKeymap if hadKeymap else "Onshape")
+            if not hadKeymap:
+                keymap.RemString("Keymap")
+        names = self.popupAction(self.list, self.rowRect("PadA").center(), "")
+        self.assertNotIn("featureViewSketch", names)
+        self.body2.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 30))
+        self.doc.recompute()
+        guiDoc = Gui.getDocument(self.doc.Name)
+        view = guiDoc.ActiveView
+        view.setAnimationEnabled(False)
+        view.viewIsometric()
+        pump(0.1)
+        expected = self.skB.getGlobalPlacement().Rotation
+        self.assertFalse(self.sameRotation(view.getCameraOrientation(), expected))
+        texts = {}
+        names = self.popupAction(
+            self.list, self.rowRect("SkB").center(), "featureViewSketch", texts
+        )
+        pump(0.2)
+        self.assertIn("featureViewSketch", names)
+        self.assertEqual(texts["featureViewSketch"], "View normal to sketch")
+        self.assertTrue(
+            self.sameRotation(view.getCameraOrientation(), expected),
+            "%s, expected %s" % (view.getCameraOrientation().Q, expected.Q),
+        )
+        self.assertIsNone(guiDoc.getInEdit())
+
+    @staticmethod
+    def sameRotation(actual, expected, tolerance=1e-5):
+        """Quaternions up to sign."""
+        a, b = actual.Q, expected.Q
+        return all(abs(x - y) < tolerance for x, y in zip(a, b)) or all(
+            abs(x + y) < tolerance for x, y in zip(a, b)
+        )
 
     def testSketchThatCouldNotSolveIsRed(self):
         """Onshape's list reads a sketch with conflicting constraints red (PL1d), though the sketch

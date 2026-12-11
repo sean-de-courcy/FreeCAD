@@ -3030,6 +3030,24 @@ void FeaturesView::onFeatureMenu(const QPoint& pos)
         }
     });
     dependencies->setObjectName(QStringLiteral("featureDependencies"));
+    // FreeCAD-CH (ops#1397, GUI V4): View normal to sketch on a sketch's row, the view normal to
+    // it and fitted (the camera stays put on sketch entry, as Onshape's: Ward, 12-11, question 5);
+    // under the Onshape keymap only, as the 3D view's entry
+    if (Gui::ForkKeymap::isOnshape() && obj->isDerivedFrom<Sketcher::SketchObject>()
+        && selected.size() <= 1) {
+        auto viewSketch = menu.addAction(tr("View normal to sketch"), [self, name, runByName]() {
+            auto doc = self ? self->document() : nullptr;
+            if (auto target = doc ? doc->getObject(name.c_str()) : nullptr) {
+                self->pushSelection({target});
+                runByName("Sketcher_ViewSketchNormal");
+            }
+        });
+        viewSketch->setObjectName(QStringLiteral("featureViewSketch"));
+        viewSketch->setEnabled(
+            Gui::Application::Instance->commandManager().getCommandByName("Sketcher_ViewSketchNormal")
+            != nullptr
+        );
+    }
     auto fit = menu.addAction(tr("Zoom to selection"), [runByName]() { runByName("Std_ViewFitSelection"); });
     fit->setObjectName(QStringLiteral("featureZoom"));
     // Onshape's sketch row (DX8): Export as DXF/DWG, for one sketch; here the Sketcher's Export
