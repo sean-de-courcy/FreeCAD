@@ -32,6 +32,7 @@
 #include <QAbstractButton>
 #include <QTimer>
 #include <QProcess>
+#include <QPushButton>
 
 #include <App/Document.h>
 #include <Base/Exception.h>

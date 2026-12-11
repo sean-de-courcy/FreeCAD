@@ -2431,6 +2431,18 @@ public:
             "VariableStudio (ops#1399)"
         );
         add_varargs_method(
+            "resetLayout",
+            &Module::pyResetLayout,
+            "resetLayout(cfgFile, packFile) -> the start's layout reset (ops#1399) on the settings "
+            "file cfgFile with the pack packFile: the backup's path when it reset and saved the "
+            "file, else ''"
+        );
+        add_varargs_method(
+            "layoutVersion",
+            &Module::pyLayoutVersion,
+            "layoutVersion() -> the build's layout version (ops#1399)"
+        );
+        add_varargs_method(
             "switchTo",
             &Module::pySwitchTo,
             "switchTo(doc, name) -> (switched, refusal), as a click on the tab"
@@ -2524,6 +2536,39 @@ private:
         return Py::String(
             Shell::name(shell ? shell->context() : Shell::Context::None).toStdString()
         );
+    }
+    Py::Object pyResetLayout(const Py::Tuple& args)
+    {
+        char* cfg = nullptr;
+        char* pack = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "etet", "utf-8", &cfg, "utf-8", &pack)) {
+            throw Py::Exception();
+        }
+        const std::string cfgFile(cfg);
+        const std::string packFile(pack);
+        PyMem_Free(cfg);
+        PyMem_Free(pack);
+        std::string backup;
+        try {
+            auto params = ParameterManager::Create();
+            if (params->LoadDocument(cfgFile.c_str()) != 1) {
+                throw Py::RuntimeError("cannot read " + cfgFile);
+            }
+            if (Shell::resetLayoutIfStale(*params, cfgFile, packFile, &backup)) {
+                params->SaveDocument(cfgFile.c_str());
+            }
+        }
+        catch (const Base::Exception& e) {
+            throw Py::RuntimeError(e.what());
+        }
+        return Py::String(backup);
+    }
+    Py::Object pyLayoutVersion(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        return Py::Long(Shell::layoutVersion);
     }
     Py::Object pyActiveTab(const Py::Tuple& args)
     {

@@ -1943,3 +1943,339 @@ class TestDocumentsPageGui(unittest.TestCase):
         self.closeAll()
         pump(0.3)
         self.assertIsNone(page())
+
+
+# -- the shell (ops#1399, design row S1) -----------------------------------------------------------
+
+SHELL = "User parameter:BaseApp/Preferences/Shell"
+
+
+class TestShellGui(unittest.TestCase):
+    """The shell's context follows the tab and a sketch's edit, never the selection; the context
+    bar switch (Shell/ContextBar) decides whether a workbench builds toolbars."""
+
+    setUp = TestDocumentTabsGui.setUp
+    tearDown = TestDocumentTabsGui.tearDown
+    newDocument = TestDocumentTabsGui.newDocument
+    model = TestDocumentTabsGui.model
+    switch = TestDocumentTabsGui.switch
+    treeItem = TestDocumentTabsGui.treeItem
+
+    def testContextFollowsTheTab(self):
+        self.model()
+        self.switch("*")
+        self.assertEqual(GuiTabs.context(), "PartStudio")
+        self.switch("Assembly")
+        self.assertEqual(GuiTabs.context(), "Assembly")
+        self.switch("Part")
+        self.assertEqual(GuiTabs.context(), "PartStudio")
+
+    def testASketchInEditIsTheSketchContext(self):
+        self.model(assembly=False)
+        self.switch("*")
+        gdoc = Gui.getDocument(self.doc.Name)
+        gdoc.setEdit(self.doc.getObject("Profile"))
+        pump(0.3)
+        self.assertEqual(GuiTabs.context(), "Sketch")
+        gdoc.resetEdit()
+        pump(0.3)
+        self.assertEqual(GuiTabs.context(), "PartStudio")
+
+    def testSelectionInADrawingKeepsTheDrawingContext(self):
+        """Desync unit: in a Drawing tab, selecting a part object (tree, SyncView on) leaves the
+        context, the workbench and the tab strip at the Drawing."""
+        if not techDrawTemplateReadable():
+            self.skipTest("no readable TechDraw template")
+        objects = self.model(assembly=False)
+        group = App.ParamGet("User parameter:BaseApp/Preferences/TreeView")
+        saved = group.GetBool("SyncView", True)
+        group.SetBool("SyncView", True)
+        try:
+            name = GuiTabs.create(self.doc, "Drawing")
+            pump(0.5)
+            self.assertEqual(GuiTabs.context(), "Drawing")
+            for target in (objects["body1"], objects["pad"]):
+                widget, item = self.treeItem(target)
+                widget.clearSelection()
+                widget.setCurrentItem(item)
+                pump(0.5)
+                self.assertIn(target, Gui.Selection.getSelection(), target.Name)
+                self.assertEqual(GuiTabs.context(), "Drawing", target.Name)
+                self.assertEqual(GuiTabs.activeTab(self.doc), name, target.Name)
+                self.assertEqual(Gui.activeWorkbench().name(), "TechDrawWorkbench", target.Name)
+        finally:
+            group.SetBool("SyncView", saved)
+
+    def visibleToolBars(self):
+        return {
+            bar.objectName()
+            for bar in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
+            if bar.isVisible() and bar.objectName()
+        }
+
+    def contextBar(self, on):
+        group = App.ParamGet(SHELL)
+        had = group.GetBool("ContextBar", False)
+        group.SetBool("ContextBar", on)
+        Gui.activateWorkbench("NoneWorkbench")
+        pump(0.1)
+        Gui.activateWorkbench("PartDesignWorkbench")
+        pump(0.3)
+        try:
+            return Gui.getWorkbench("PartDesignWorkbench").listToolbars(), self.visibleToolBars()
+        finally:
+            group.SetBool("ContextBar", had)
+            Gui.activateWorkbench("NoneWorkbench")
+            pump(0.1)
+            Gui.activateWorkbench("PartDesignWorkbench")
+            pump(0.2)
+
+    def testContextBarSwitchOffKeepsTheWorkbenchBars(self):
+        """Shell/ContextBar off (the default until row S2): the workbench builds its toolbars."""
+        listed, visible = self.contextBar(False)
+        self.assertIn("Part Design Modeling Features", listed)
+        self.assertIn("File", listed)
+        self.assertIn("File", visible)
+
+    def testContextBarSwitchOnBuildsNoWorkbenchBars(self):
+        """Shell/ContextBar on under the Onshape keymap: the workbench hands back no toolbars."""
+        listed, visible = self.contextBar(True)
+        self.assertEqual(listed, [])
+        self.assertNotIn("Part Design Modeling Features", visible)
+        self.assertNotIn("File", visible)
+
+
+def _cfgGroup(cfg, path):
+    import xml.etree.ElementTree as ET
+
+    group = ET.parse(cfg).getroot().find("FCParamGroup")
+    for part in path:
+        if group is None:
+            return None
+        group = group.find(f"FCParamGroup[@Name='{part}']")
+    return group
+
+
+def _cfgValue(cfg, path, kind, name):
+    """The value of the entry `name` of type `kind` (FCBool, FCInt, FCText) in the group at
+    `path` (names under Root) of the settings file cfg; None when absent."""
+    group = _cfgGroup(cfg, path)
+    entry = group.find(f"{kind}[@Name='{name}']") if group is not None else None
+    if entry is None:
+        return None
+    return (entry.text or "") if kind == "FCText" else entry.get("Value")
+
+
+def _cfgEntries(cfg, path, kind):
+    group = _cfgGroup(cfg, path)
+    return {} if group is None else {e.get("Name"): e.get("Value") for e in group.findall(kind)}
+
+
+STALE_CFG = """<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<FCParameters>
+  <FCParamGroup Name="Root">
+    <FCParamGroup Name="BaseApp">
+      <FCParamGroup Name="MainWindow">
+        <FCParamGroup Name="Toolbars">
+          <FCBool Name="Sketcher" Value="1"/>
+          <FCBool Name="An old workbench bar" Value="1"/>
+        </FCParamGroup>
+        <FCParamGroup Name="DockWindows">
+          <FCParamGroup Name="OverlayLeft">
+            <FCInt Name="Width" Value="999"/>
+          </FCParamGroup>
+          <FCBool Name="Std_TreeView" Value="1"/>
+        </FCParamGroup>
+      </FCParamGroup>
+      <FCParamGroup Name="Preferences">
+        <FCParamGroup Name="MainWindow">
+          <FCText Name="MainWindowState">AAAA</FCText>
+          <FCText Name="Geometry">10 10 900 700</FCText>
+        </FCParamGroup>
+        <FCParamGroup Name="Mod">
+          <FCParamGroup Name="PartDesign">
+            <FCBool Name="ShowModelTree" Value="1"/>
+          </FCParamGroup>
+        </FCParamGroup>
+        <FCParamGroup Name="Shortcut">
+          <FCText Name="Std_New">Ctrl+Alt+N</FCText>
+        </FCParamGroup>
+        <FCParamGroup Name="Units">
+          <FCInt Name="UserSchema" Value="3"/>
+        </FCParamGroup>
+        <FCParamGroup Name="RecentFiles">
+          <FCText Name="MRU0">C:/somewhere/part.FCStd</FCText>
+        </FCParamGroup>
+        <FCParamGroup Name="Document">
+          <FCText Name="TeamFolder">C:/team</FCText>
+        </FCParamGroup>
+        <FCParamGroup Name="Shell">
+          <FCInt Name="LayoutVersion" Value="0"/>
+        </FCParamGroup>
+      </FCParamGroup>
+    </FCParamGroup>
+  </FCParamGroup>
+</FCParameters>
+"""
+
+UNTOUCHED = [
+    (["BaseApp", "Preferences", "Shortcut"], "FCText", "Std_New", "Ctrl+Alt+N"),
+    (["BaseApp", "Preferences", "Units"], "FCInt", "UserSchema", "3"),
+    (["BaseApp", "Preferences", "RecentFiles"], "FCText", "MRU0", "C:/somewhere/part.FCStd"),
+    (["BaseApp", "Preferences", "Document"], "FCText", "TeamFolder", "C:/team"),
+    (["BaseApp", "Preferences", "MainWindow"], "FCText", "Geometry", "10 10 900 700"),
+]
+
+
+def _withVersion(version, pending=False):
+    extra = '\n          <FCBool Name="LayoutResetPending" Value="1"/>' if pending else ""
+    return STALE_CFG.replace(
+        '<FCInt Name="LayoutVersion" Value="0"/>',
+        f'<FCInt Name="LayoutVersion" Value="{version}"/>{extra}',
+    )
+
+
+class TestShellLayoutGui(unittest.TestCase):
+    """The layout version (ops#1399, design row S1): a stale settings file is backed up, its
+    retired layout keys removed and the pack's layout groups re-applied, once; shortcuts, units,
+    recent files and the team folder are untouched; a test run changes nothing. Each test's
+    folder is left in the run's TEMP."""
+
+    def setUp(self):
+        import tempfile
+
+        self.dir = tempfile.mkdtemp(prefix="shell-layout-")
+        self.pack = os.path.join(
+            App.getResourceDir(), "Gui", "PreferencePacks", "FreeCAD-CH Onshape", "FreeCAD-CH Onshape.cfg"
+        )
+        if not os.path.isfile(self.pack):
+            self.skipTest("no FreeCAD-CH Onshape pack")
+
+    def seed(self, folder, text=STALE_CFG):
+        os.makedirs(folder, exist_ok=True)
+        cfg = os.path.join(folder, "user.cfg")
+        with open(cfg, "w", encoding="utf-8") as f:
+            f.write(text)
+        return cfg
+
+    def backups(self, folder):
+        return sorted(n for n in os.listdir(folder) if n.startswith("user.cfg.layout-backup-"))
+
+    def assertReset(self, cfg):
+        mw = ["BaseApp", "MainWindow"]
+        self.assertEqual(
+            _cfgEntries(cfg, mw + ["Toolbars"], "FCBool"),
+            _cfgEntries(self.pack, mw + ["Toolbars"], "FCBool"),
+        )
+        self.assertEqual(_cfgValue(cfg, mw + ["DockWindows", "OverlayLeft"], "FCInt", "Width"), "320")
+        self.assertIsNone(_cfgValue(cfg, mw + ["DockWindows"], "FCBool", "Std_TreeView"))
+        self.assertEqual(_cfgValue(cfg, mw + ["DockWindows"], "FCBool", "Std_VariablesView"), "1")
+        prefs = ["BaseApp", "Preferences"]
+        self.assertIsNone(_cfgValue(cfg, prefs + ["MainWindow"], "FCText", "MainWindowState"))
+        self.assertIsNone(_cfgValue(cfg, prefs + ["Mod", "PartDesign"], "FCBool", "ShowModelTree"))
+        self.assertEqual(
+            _cfgValue(cfg, prefs + ["Shell"], "FCInt", "LayoutVersion"), str(GuiTabs.layoutVersion())
+        )
+        for path, kind, name, value in UNTOUCHED:
+            self.assertEqual(_cfgValue(cfg, path, kind, name), value, name)
+
+    def testVersion(self):
+        self.assertGreaterEqual(GuiTabs.layoutVersion(), 1)
+
+    def testAStaleProfileIsResetOnceWithABackup(self):
+        cfg = self.seed(self.dir)
+        backup = GuiTabs.resetLayout(cfg, self.pack)
+        self.assertTrue(backup and os.path.isfile(backup), backup)
+        self.assertEqual(self.backups(self.dir), [os.path.basename(backup)])
+        with open(backup, encoding="utf-8") as f:
+            self.assertEqual(f.read(), STALE_CFG)
+        self.assertReset(cfg)
+        # The second start changes nothing
+        with open(cfg, "rb") as f:
+            before = f.read()
+        self.assertEqual(GuiTabs.resetLayout(cfg, self.pack), "")
+        with open(cfg, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(len(self.backups(self.dir)), 1)
+
+    def testAPendingResetRunsAtTheCurrentVersion(self):
+        """View > Reset layout: a pending flag at the build's version resets once."""
+        cfg = self.seed(self.dir, _withVersion(GuiTabs.layoutVersion(), pending=True))
+        self.assertTrue(GuiTabs.resetLayout(cfg, self.pack))
+        self.assertReset(cfg)
+        self.assertIsNone(
+            _cfgValue(cfg, ["BaseApp", "Preferences", "Shell"], "FCBool", "LayoutResetPending")
+        )
+        self.assertEqual(GuiTabs.resetLayout(cfg, self.pack), "")
+
+    def testACurrentProfileIsNotTouched(self):
+        text = _withVersion(GuiTabs.layoutVersion())
+        cfg = self.seed(self.dir, text)
+        self.assertEqual(GuiTabs.resetLayout(cfg, self.pack), "")
+        with open(cfg, encoding="utf-8") as f:
+            self.assertEqual(f.read(), text)
+        self.assertEqual(self.backups(self.dir), [])
+
+    # -- real starts on a seeded settings folder (FreeCAD, off screen) -----------------------------
+
+    def start(self, args, wait):
+        """FreeCAD on a new settings folder seeded with the stale profile; returns the process,
+        the seeded user.cfg and its folder. wait: run it to its end."""
+        import subprocess
+
+        home = os.environ.get("FREECAD_USER_HOME")
+        if not home or not os.path.isabs(home):
+            self.skipTest("needs an absolute FREECAD_USER_HOME to place the child's settings")
+        rel = os.path.relpath(os.path.normpath(App.getUserConfigDir()), os.path.normpath(home))
+        if rel.startswith(".."):
+            self.skipTest("the settings folder is not under FREECAD_USER_HOME")
+        childHome = os.path.join(self.dir, "home")
+        temp = os.path.join(self.dir, "tmp")
+        os.makedirs(temp, exist_ok=True)
+        folder = os.path.normpath(os.path.join(childHome, rel))
+        cfg = self.seed(folder)
+        env = dict(os.environ)
+        env.update(FREECAD_USER_HOME=childHome, TEMP=temp, TMP=temp, QT_QPA_PLATFORM="offscreen")
+        exe = os.path.join(App.getHomePath(), "bin", "FreeCAD.exe" if os.name == "nt" else "FreeCAD")
+        proc = subprocess.Popen(
+            [exe] + args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        if wait:
+            proc.wait(timeout=300)
+        return proc, cfg, folder
+
+    def testATestRunChangesNothing(self):
+        """A -t run on a stale profile neither backs it up nor resets it."""
+        proc, cfg, folder = self.start(
+            ["-t", "TestDocumentTabsGui.TestShellLayoutGui.testVersion"], True
+        )
+        self.assertEqual(self.backups(folder), [])
+        prefs = ["BaseApp", "Preferences"]
+        self.assertEqual(_cfgValue(cfg, prefs + ["Shell"], "FCInt", "LayoutVersion"), "0")
+        self.assertEqual(_cfgValue(cfg, prefs + ["Mod", "PartDesign"], "FCBool", "ShowModelTree"), "1")
+        self.assertEqual(_cfgValue(cfg, prefs + ["MainWindow"], "FCText", "MainWindowState"), "AAAA")
+        for path, kind, name, value in UNTOUCHED:
+            self.assertEqual(_cfgValue(cfg, path, kind, name), value, name)
+
+    def testAStartResetsAStaleProfile(self):
+        """A plain start on a stale profile backs it up and resets it before the main window
+        exists, and saves the reset at once; the child is then stopped (its own handle)."""
+        proc, cfg, folder = self.start([], False)
+        shell = ["BaseApp", "Preferences", "Shell"]
+        try:
+            end = time.time() + 180
+            while time.time() < end and proc.poll() is None:
+                if self.backups(folder):
+                    try:
+                        if _cfgValue(cfg, shell, "FCInt", "LayoutVersion") != "0":
+                            break
+                    except Exception:
+                        pass  # being written
+                time.sleep(0.5)
+            time.sleep(1)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=60)
+        self.assertEqual(len(self.backups(folder)), 1)
+        self.assertReset(cfg)

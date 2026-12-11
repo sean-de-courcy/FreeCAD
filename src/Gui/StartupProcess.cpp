@@ -392,11 +392,14 @@ void StartupProcess::resetLayoutIfStale()
     try {
         const auto pack = Application::Instance->prefPackManager()->getResourcePreferencePacksPath()
             / "FreeCAD-CH Onshape" / "FreeCAD-CH Onshape.cfg";
-        Shell::resetLayoutIfStale(
-            params,
-            params.GetSerializeFileName(),
-            Base::FileInfo::pathToString(pack)
-        );
+        if (Shell::resetLayoutIfStale(
+                params,
+                params.GetSerializeFileName(),
+                Base::FileInfo::pathToString(pack)
+            )) {
+            // Saved at once: a run that ends without its save at exit keeps the reset
+            params.SaveDocument();
+        }
     }
     catch (const std::exception& e) {
         Base::Console().warning("Layout reset: %s\n", e.what());

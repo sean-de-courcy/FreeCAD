@@ -149,6 +149,9 @@ bool Shell::resetLayoutIfStale(
     auto mainWindow = baseApp->GetGroup("MainWindow");
     for (const char* name : {"Toolbars", "DockWindows"}) {  // DockWindows holds the overlays
         if (mainWindow->HasGroup(name)) {
+            // RemoveGrp acts only on a group already handed out: a group read from the file and
+            // not yet asked for is only in the XML
+            mainWindow->GetGroup(name);
             mainWindow->RemoveGrp(name);
         }
     }
