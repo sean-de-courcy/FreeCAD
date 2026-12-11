@@ -27,6 +27,7 @@
 #include "Mod/Sketcher/App/ExternalGeometryFacade.h"
 
 #include <Base/Color.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/ViewParams.h>
 #include <memory>
 
@@ -70,6 +71,12 @@ Base::Color Vcolor = Base::Color(static_cast<uint32_t>(VColorLong));
 }  // namespace
 SbColor DrawingParameters::CrossColorH(Hcolor.r, Hcolor.g, Hcolor.b);
 SbColor DrawingParameters::CrossColorV(Vcolor.r, Vcolor.g, Vcolor.b);
+SbColor DrawingParameters::SubduedAxisColor(0.45f, 0.45f, 0.45f);  // FreeCAD-CH, ops#1397
+
+bool DrawingParameters::subduedAxes()
+{
+    return Gui::ForkKeymap::isOnshape();
+}
 
 // clang-format off
 SbColor DrawingParameters::InvalidSketchColor(1.0f, 0.42f, 0.0f);                           // #FF6D00 -> (255,109,  0)

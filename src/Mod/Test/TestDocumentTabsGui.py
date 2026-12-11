@@ -721,6 +721,36 @@ class TestDocumentTabsGui(unittest.TestCase):
         finally:
             group.SetBool("SyncView", saved)
 
+    def testTreeSelectionInADrawingTabStaysInTheDrawing(self):
+        """ops#1392 B0 bug 3 (walk-through 10): in a Drawing tab, selecting a part in the tree
+        (SyncView), as TechDraw's New View asks, leaves the tab, its page view and TechDraw's
+        toolbar as they are; the part is selected. The tab strip and the workbench agree."""
+        if not techDrawTemplateReadable():
+            self.skipTest("no readable TechDraw template")
+        objects = self.model(assembly=False)
+        group = App.ParamGet("User parameter:BaseApp/Preferences/TreeView")
+        saved = group.GetBool("SyncView", True)
+        group.SetBool("SyncView", True)
+        try:
+            name = GuiTabs.create(self.doc, "Drawing")
+            pump(0.5)
+            self.assertEqual(GuiTabs.activeTab(self.doc), name)
+            self.assertEqual(Gui.activeWorkbench().name(), "TechDrawWorkbench")
+            mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
+            page = mdi.activeSubWindow()
+            self.assertIsNotNone(page)
+            for target in (objects["body1"], objects["body2"], objects["pad"]):
+                widget, item = self.treeItem(target)
+                widget.clearSelection()
+                widget.setCurrentItem(item)
+                pump(0.5)
+                self.assertEqual(GuiTabs.activeTab(self.doc), name, target.Name)
+                self.assertEqual(Gui.activeWorkbench().name(), "TechDrawWorkbench", target.Name)
+                self.assertIs(mdi.activeSubWindow(), page, target.Name)
+                self.assertIn(target, Gui.Selection.getSelection(), target.Name)
+        finally:
+            group.SetBool("SyncView", saved)
+
     def testImplicitStudioLabelIsUnique(self):
         """R6T-7: after Std_New (its App::Part "Part Studio 1"), a solid a macro or an import puts at
         the top level is the implicit "Part Studio 2" in the bar, not a second "Part Studio 1"."""

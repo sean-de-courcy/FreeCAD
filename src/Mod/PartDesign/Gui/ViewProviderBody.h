@@ -31,6 +31,8 @@
 #include <Gui/ViewProviderPart.h>
 #include <Gui/ViewProviderOriginGroupExtension.h>
 #include <QCoreApplication>
+#include <set>
+#include <string>
 #include <fastsignals/signal.h>
 
 class SoGroup;
@@ -183,6 +185,18 @@ private:
     bool undoChangedShown = false;
     fastsignals::scoped_connection m_UndoConn;
     fastsignals::scoped_connection m_RedoConn;
+    /// FreeCAD-CH (ops#1392 B0): the Tip moved to a studio step that is new in the Body, which the
+    /// projection makes hidden (StudioList::project): shown by showNewStepTip() once no recompute
+    /// or edit owns the display, if it is still the Tip. Names, so nothing dangles
+    std::string newStepTip;
+    /// The Body's members at its last Group change, and the steps that joined since outside a
+    /// restore, an undo or a redo: a Tip moved back onto an older step (the bar, a delete) is
+    /// no new step
+    std::set<std::string> knownMembers;
+    std::set<std::string> newSteps;
+    bool membersSeen = false;
+    void noteNewSteps();
+    void showNewStepTip(bool editEnding = false);
 
     void onInEdit(const Gui::ViewProviderDocumentObject& vp);
     void onResetEdit(const Gui::ViewProviderDocumentObject& vp);

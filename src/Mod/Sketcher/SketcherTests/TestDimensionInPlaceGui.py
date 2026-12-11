@@ -1935,3 +1935,158 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.doc.recompute()
         self.assertEqual(self.expressions(), before)
         self.assertAlmostEqual(self.sketch.Constraints[2].Value, INCH_MM / 8, places=9)
+
+    # ops#1392 B0 bug 2: the drawn geometry follows a typed value at once ------------------------
+
+    def drawn_points(self):
+        """The points of the edit mode's curves as drawn (sketch x, y), read from the
+        CurvesCoordinate nodes of the active view's scene."""
+        from pivy import coin
+
+        points = []
+        search = coin.SoSearchAction()
+        search.setType(coin.SoCoordinate3.getClassTypeId())
+        search.setInterest(coin.SoSearchAction.ALL)
+        search.setSearchingAll(True)
+        search.apply(FreeCADGui.ActiveDocument.ActiveView.getSceneGraph())
+        paths = search.getPaths()
+        for i in range(paths.getLength()):
+            node = coin.cast(paths[i].getTail(), "SoCoordinate3")
+            if not node.getName().getString().startswith("CurvesCoordinate"):
+                continue
+            field = node.point
+            for k in range(field.getNum()):
+                x, y, _z = field[k].getValue()
+                points.append((x, y))
+        return points
+
+    def assert_drawn_end(self, x, y, old_x, old_y):
+        """The line's end is drawn at (x, y), its solved place, and no longer at (old_x, old_y),
+        without leaving the sketch or recomputing."""
+        self.flush_gui(200)
+        end = self.sketch.Geometry[0].EndPoint
+        self.assert_point(end, x, y)
+        points = self.drawn_points()
+        self.assertTrue(points, "Expected the line drawn in the edit mode's curves")
+        near = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-4  # noqa: E731
+        self.assertTrue(any(near(p, (x, y)) for p in points), f"({x}, {y}) not drawn: {points}")
+        self.assertFalse(
+            any(near(p, (old_x, old_y)) for p in points), f"still drawn at ({old_x}, {old_y})"
+        )
+
+    def test_b0_typed_new_dimension_redraws_the_line(self):
+        """ops#1392 B0 (walk-through 10): a new Distance typed 25 and Enter moves the line's
+        drawn end from (10, 0) to (25, 0) while the sketch is open."""
+        state = self.place_distance([{"text": "25", "key": QtCore.Qt.Key_Return}])
+        self.wait_answered(state, 1)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
+        self.assert_drawn_end(25, 0, 10, 0)
+
+    def test_b0_typed_value_in_the_dialog_redraws_the_line(self):
+        """ops#1392 B0: a Distance of 25 edited to 30 from the constraint list's dialog moves the
+        line's drawn end from (25, 0) to (30, 0) while the sketch is open."""
+        self.add_line(end=V(25, 0, 0))
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", 0, 25.0))
+        self.doc.recompute()
+        self.start_edit()
+        self.assert_drawn_end(25, 0, 10, 0)
+        self.edit_from_list(2, "30", accept=True)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
+        self.assert_drawn_end(30, 0, 25, 0)
+
+    def add_square(self):
+        """A closed 10 x 10 square from the origin (one region), its left side 10 long (constraint
+        9) and its bottom 10 long (constraint 10): only the bottom's length moves the right side."""
+        sketch = self.sketch
+        corners = [V(0, 0, 0), V(10, 0, 0), V(10, 10, 0), V(0, 10, 0)]
+        for i in range(4):
+            sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+        constraints = [Sketcher.Constraint("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)]
+        constraints += [
+            Sketcher.Constraint("Horizontal", 0),
+            Sketcher.Constraint("Horizontal", 2),
+            Sketcher.Constraint("Vertical", 1),
+            Sketcher.Constraint("Vertical", 3),
+            Sketcher.Constraint("Coincident", 0, 1, -1, 1),
+            Sketcher.Constraint("Distance", 3, 10.0),
+            Sketcher.Constraint("Distance", 0, 10.0),
+        ]
+        sketch.addConstraint(constraints)
+        self.doc.recompute()
+        self.assertEqual(len(self.sketch.InternalShape.Faces), 1)
+
+    def drawn_region_box(self):
+        """The bounding box of the closed regions' shading as drawn (SoSketchFaces), or None."""
+        from pivy import coin
+
+        search = coin.SoSearchAction()
+        search.setType(coin.SoType.fromName(coin.SbName("SoSketchFaces")))
+        search.setInterest(coin.SoSearchAction.FIRST)
+        search.setSearchingAll(True)
+        search.apply(FreeCADGui.ActiveDocument.ActiveView.getSceneGraph())
+        path = search.getPath()
+        if path is None:
+            return None
+        action = coin.SoGetBoundingBoxAction(coin.SbViewportRegion())
+        action.apply(path.getTail())
+        box = action.getBoundingBox()
+        if box.isEmpty():
+            return None
+        low, high = box.getMin().getValue(), box.getMax().getValue()
+        return (low[0], low[1], high[0], high[1])
+
+    def test_b0_typed_value_redraws_the_region(self):
+        """ops#1392 B0 (walk-through 10, "the picture lies while editing"): a closed 10 x 10
+        square's bottom typed 25 in the dialog: the region is drawn 25 wide while the sketch is
+        open, as its lines are."""
+        self.add_square()
+        self.start_edit()
+        box = self.drawn_region_box()
+        self.assertIsNotNone(box, "Expected the square's region drawn in sketch edit")
+        self.assertAlmostEqual(box[2], 10.0, places=4)
+        self.edit_from_list(10, "25", accept=True)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
+        self.assert_point(self.sketch.Geometry[0].EndPoint, 25, 0)
+        self.assertTrue(any(abs(p[0] - 25) < 1e-4 for p in self.drawn_points()))
+        box = self.drawn_region_box()
+        self.assertIsNotNone(box, "Expected the region still drawn")
+        self.assertAlmostEqual(box[2], 25.0, places=4, msg=f"region drawn as {box}")
+        self.assertAlmostEqual(box[3], 10.0, places=4, msg=f"region drawn as {box}")
+
+    def drawn_region_boxes(self):
+        """The bounding boxes (x0, y0, x1, y1) of every non-empty region shading in the scene: the
+        regions' and the selected regions' (both SoSketchFaces)."""
+        from pivy import coin
+
+        search = coin.SoSearchAction()
+        search.setType(coin.SoType.fromName(coin.SbName("SoSketchFaces")))
+        search.setInterest(coin.SoSearchAction.ALL)
+        search.setSearchingAll(True)
+        search.apply(FreeCADGui.ActiveDocument.ActiveView.getSceneGraph())
+        boxes = []
+        paths = search.getPaths()
+        for i in range(paths.getLength()):
+            action = coin.SoGetBoundingBoxAction(coin.SbViewportRegion())
+            action.apply(paths[i].getTail())
+            box = action.getBoundingBox()
+            if not box.isEmpty():
+                low, high = box.getMin().getValue(), box.getMax().getValue()
+                boxes.append((low[0], low[1], high[0], high[1]))
+        return boxes
+
+    def test_b0_selected_region_follows_the_typed_value(self):
+        """ops#1392 B0 (review finding 4): after the square's bottom is typed 25 in edit, selecting
+        its region shades the region drawn, 25 wide, not the 10 x 10 one of the last recompute."""
+        self.add_square()
+        self.start_edit()
+        self.edit_from_list(10, "25", accept=True)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "InternalFace1")
+        self.flush_gui(200)
+        boxes = self.drawn_region_boxes()
+        self.assertGreaterEqual(len(boxes), 2, f"Expected the region and its selection: {boxes}")
+        for box in boxes:
+            self.assertAlmostEqual(box[2], 25.0, places=4, msg=f"shading drawn as {boxes}")

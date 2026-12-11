@@ -2729,6 +2729,20 @@ MDIView* DocumentTabs::viewOfObject(Gui::Document* gdoc, const App::DocumentObje
         return nullptr;
     }
     App::Document* doc = gdoc->getDocument();
+    // FreeCAD-CH (ops#1392 B0 bug 3, walk-through 10): in a Drawing tab the selection is the
+    // drawing's input (TechDraw's New View takes the selected part), so selecting a part in the
+    // tree leaves the drawing's page where it is. It brought up the part's studio view, whose
+    // activation switched the workbench to Part Design (activatedElsewhere), and the next click
+    // on the toolbar hit a Part Design tool. An edit still opens the part's tab (beforeEdit)
+    AppTabs::Tab activeKind {};
+    const std::string currentName = ctl->activeTab(doc);
+    if (!currentName.empty() && AppTabs::findTab(doc, currentName, activeKind)
+        && activeKind.kind == AppTabs::Kind::Drawing) {
+        MDIView* page = ctl->viewOf(doc, currentName);
+        if (page && page == gdoc->getActiveView()) {
+            return page;
+        }
+    }
     const bool solid = obj->isDerivedFrom<App::GeoFeature>()
         || obj->hasExtension(App::LinkBaseExtension::getExtensionClassTypeId())
         || AppTabs::isTabObject(obj);
