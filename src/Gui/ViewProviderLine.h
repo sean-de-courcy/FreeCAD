@@ -29,6 +29,7 @@
 #include "ParamHandler.h"
 
 class SoCoordinate3;
+class SoSwitch;
 class SoTranslation;
 
 namespace Gui
@@ -63,6 +64,8 @@ protected:
     CoinPtr<SoFrameLabel> pLabel;
     CoinPtr<SoCoordinate3> pCoords;
     CoinPtr<SoTranslation> pLabelTranslation;
+    /// The axis drawn or not by the Onshape rule (ops#1398), under the mode switch
+    CoinPtr<SoSwitch> pAxisShown;
 
     ParamHandlers handlers;
 };

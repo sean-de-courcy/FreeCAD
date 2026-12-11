@@ -35,6 +35,7 @@
 
 #include <App/Datums.h>
 #include <App/Document.h>
+#include <App/Origin.h>
 #include <Gui/ViewParams.h>
 #include <Gui/ForkKeymap.h>
 
@@ -165,7 +166,13 @@ void ViewProviderPlane::attach(App::DocumentObject* obj)
 
 bool ViewProviderPlane::onshapeLook() const
 {
-    return ForkKeymap::isOnshape() && !getRole().empty();
+    if (!ForkKeymap::isOnshape() || getRole().empty()) {
+        return false;
+    }
+    // An Origin's default plane, not a coordinate system's
+    auto element = getObject<App::DatumElement>();
+    auto lcs = element ? element->getLCS() : nullptr;
+    return lcs && lcs->isDerivedFrom<App::Origin>();
 }
 
 void ViewProviderPlane::applyLook()

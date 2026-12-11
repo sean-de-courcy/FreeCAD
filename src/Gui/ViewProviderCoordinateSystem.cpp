@@ -113,6 +113,9 @@ void ViewProviderCoordinateSystem::updateData(const App::Property* prop)
             if (auto point = dynamic_cast<ViewProviderPoint*>(vp)) {
                 point->updatePointSize();
             }
+            else if (auto plane = dynamic_cast<ViewProviderPlane*>(vp)) {
+                plane->applyLook();
+            }
             else if (auto line = dynamic_cast<ViewProviderLine*>(vp)) {
                 if (line->Visibility.getValue()) {
                     line->Gui::ViewProvider::show();  // the scene only

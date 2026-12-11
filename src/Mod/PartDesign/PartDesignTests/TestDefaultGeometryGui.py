@@ -86,6 +86,13 @@ def planeLabel(vp):
     return text, shown
 
 
+def axisDrawn(axis):
+    """The axis is drawn: shown (its mode switch, isVisible()) and its own switch on (the Onshape
+    rule hides an Origin's axis outside a raise without touching isVisible(), ops#1398)."""
+    switches = [s for s in nodes(axis.ViewObject.RootNode, coin.SoSwitch) if s.getName() == "AxisShown"]
+    return axis.ViewObject.isVisible() and bool(switches) and switches[0].whichChild.getValue() != coin.SO_SWITCH_NONE
+
+
 class TestDefaultGeometryGui(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -213,18 +220,20 @@ class TestDefaultGeometryGui(unittest.TestCase):
             axis.ViewObject.Visibility = True
         pump()
         self.assertTrue(origin.ViewObject.isVisible())
-        self.assertEqual([a.ViewObject.isVisible() for a in axes], [False] * 3)
+        self.assertEqual([axisDrawn(a) for a in axes], [False] * 3)
+        # Shown all the same (the eye, Std_Isolate): only the drawing is held back
+        self.assertEqual([a.ViewObject.isVisible() for a in axes], [True] * 3)
         Gui.ActiveDocument.setEdit(self.revolve.Name)
         self.assertTrue(waitFor(lambda: Gui.Control.activeDialog()), "no Revolve dialog")
         pump(0.5)
-        self.assertTrue(any(a.ViewObject.isVisible() for a in axes))
+        self.assertTrue(any(axisDrawn(a) for a in axes))
         Gui.ActiveDocument.resetEdit()
         self.assertTrue(waitFor(lambda: not Gui.Control.activeDialog()))
         pump(0.3)
-        self.assertEqual([a.ViewObject.isVisible() for a in axes], [False] * 3)
+        self.assertEqual([axisDrawn(a) for a in axes], [False] * 3)
         self.assertEqual([a.ViewObject.Visibility for a in axes], [True] * 3)
         self.setKeymap("FreeCAD")
-        self.assertEqual([a.ViewObject.isVisible() for a in axes], [True] * 3)
+        self.assertEqual([axisDrawn(a) for a in axes], [True] * 3)
 
     def testBodyOriginAtTheStudiosIsNeverDrawn(self):
         """ops#1347: part A's own Origin, Visibility on (as NS88's 177 Body Origins), is not drawn
@@ -271,7 +280,7 @@ class TestDefaultGeometryGui(unittest.TestCase):
         self.assertTrue(datum.ViewObject.isVisible())
         self.assertTrue(origin.Visibility and all(p.Visibility for p in planes))
         axes = [f for f in origin.OriginFeatures if f.Role.endswith("_Axis")]
-        self.assertEqual([a.ViewObject.isVisible() for a in axes], [False] * 3)
+        self.assertEqual([axisDrawn(a) for a in axes], [False] * 3)
         Gui.runCommand("PartDesign_HideAllPlanes")
         pump()
         self.assertEqual(drawn(), [False] * 3)

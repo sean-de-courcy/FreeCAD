@@ -73,7 +73,13 @@ void ViewProviderLine::attach(App::DocumentObject* obj)
     // indexes used to create the edges
     static const int32_t lines[4] = {0, 1, -1};
 
-    SoSeparator* sep = getDatumRoot();
+    // FreeCAD-CH (ops#1398): the axis under a switch of its own, so the Onshape rule hides the
+    // drawing without the mode switch: isShow() (the eye, Std_Isolate) still reads Visibility
+    pAxisShown = new SoSwitch();
+    pAxisShown->setName("AxisShown");
+    pAxisShown->whichChild = SO_SWITCH_ALL;
+    getDatumRoot()->addChild(pAxisShown);
+    SoGroup* sep = pAxisShown;
 
     pCoords = new SoCoordinate3();
     sep->addChild(pCoords);
@@ -113,17 +119,17 @@ void ViewProviderLine::attach(App::DocumentObject* obj)
 
 void ViewProviderLine::setModeSwitch()
 {
+    bool drawn = true;
     auto element = getObject<App::DatumElement>();
     auto origin = element ? freecad_cast<App::Origin*>(element->getLCS()) : nullptr;
     if (origin && ForkKeymap::isOnshape()) {
         auto vp = dynamic_cast<ViewProviderCoordinateSystem*>(
             Application::Instance->getViewProvider(origin)
         );
-        if (!vp || !vp->isAxesRaised()) {
-            // The scene only: no Visibility written, no extension told
-            getModeSwitch()->whichChild = -1;
-            return;
-        }
+        drawn = vp && vp->isAxesRaised();
+    }
+    if (pAxisShown) {
+        pAxisShown->whichChild = drawn ? SO_SWITCH_ALL : SO_SWITCH_NONE;
     }
     ViewProviderDatum::setModeSwitch();
 }
