@@ -1039,6 +1039,12 @@ void FeatureList::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
+    // A click on the "Default geometry" header folds or unfolds its rows (ops#1398)
+    if (event->button() == Qt::LeftButton && pressed && pressed->type() == GroupType) {
+        event->accept();
+        Q_EMIT groupClicked();
+        return;
+    }
     // A click on a row's eye shows or hides its object, leaving the selection (ops#640 rank 33)
     if (event->button() == Qt::LeftButton && pressed && pressed->data(EyeRole).toInt() != 0
         && eyeRect(visualItemRect(pressed)).contains(pos)) {
@@ -1406,6 +1412,10 @@ FeaturesView::FeaturesView(QWidget* parent)
     connect(filterBox, &QLineEdit::textChanged, this, &FeaturesView::applyErrorFilter);
     connect(features, &FeatureList::eyeClicked, this, [this](QListWidgetItem* item) {
         toggleRowVisibility(objectOf(item));
+    });
+    connect(features, &FeatureList::groupClicked, this, [this]() {
+        setDefaultGeometryFolded(!defaultGeometryFolded());
+        applyErrorFilter();
     });
     // The hover pre-highlights the row's object in the 3D view (ops#640 rank 33)
     for (QAbstractItemView* view : {static_cast<QAbstractItemView*>(features),
@@ -1914,6 +1924,13 @@ void FeaturesView::rebuildFeatures()
             below[index] = list || !(body && PartDesign::Body::isSolidFeature(obj) && !body->holds(obj));
         }
     }
+    // FreeCAD-CH (ops#1398, GUI V2): under the Onshape keymap the default rows sit in one
+    // "Default geometry" group, which folds; its fold state is the user's (user.cfg)
+    const bool grouped = !defaults.empty() && Gui::ForkKeymap::isOnshape();
+    if (grouped) {
+        rows.emplace_back("\x1cgroup");
+        names.emplace_back("\x1cgroup");
+    }
     for (const auto& [obj, label] : defaults) {
         rows.push_back(rowKey(obj, false, "\x1d" + std::to_string(eyeState(obj))));
         names.emplace_back(obj->getNameInDocument());
@@ -2016,10 +2033,12 @@ void FeaturesView::rebuildFeatures()
         item->setIcon(vp ? vp->getIcon() : QIcon());
         item->setToolTip(QStringLiteral("%1 (%2)").arg(label, QString::fromUtf8(obj->Label.getValue())));
     };
-    const int offset = static_cast<int>(defaults.size());
+    const int first = grouped ? 1 : 0;
+    const int offset = first + static_cast<int>(defaults.size());
     if (inPlace) {
-        for (int r = 0; r < offset; ++r) {
-            decorateDefault(features->item(r), defaults[r].first, defaults[r].second);
+        for (int r = first; r < offset; ++r) {
+            const auto& [obj, label] = defaults[static_cast<std::size_t>(r - first)];
+            decorateDefault(features->item(r), obj, label);
         }
         for (std::size_t r = 0; r < order.size(); ++r) {
             if (order[r] >= 0) {
@@ -2032,6 +2051,17 @@ void FeaturesView::rebuildFeatures()
     }
     int scroll = features->verticalScrollBar() ? features->verticalScrollBar()->value() : 0;
     features->clear();
+    if (grouped) {
+        auto group = new QListWidgetItem(features, FeatureList::GroupType);
+        group->setFlags(Qt::ItemIsEnabled);
+        // One of the default geometry rows: none of the history's, never dragged or rolled to
+        group->setData(FeatureList::DefaultRole, true);
+        group->setText(tr("Default geometry"));
+        group->setToolTip(tr("Origin, Top, Front and Right: click to fold or unfold"));
+        QFont font = features->font();
+        font.setBold(true);
+        group->setFont(font);
+    }
     for (const auto& [obj, label] : defaults) {
         decorateDefault(new QListWidgetItem(features), obj, label);
     }
@@ -2059,8 +2089,19 @@ void FeaturesView::applyErrorFilter()
     const bool filtering = only || !filter.trimmed().isEmpty();
     // The error icon shows the failed rows above the bar, the ones it counts (review R6-5)
     bool belowBar = false;
+    // The "Default geometry" group's rows hide while it is folded, unless a filter shows the
+    // matching ones (ops#1398)
+    const bool folded = defaultGeometryFolded();
+    bool grouped = false;
     for (int i = 0; i < features->count(); ++i) {
         auto item = features->item(i);
+        if (item->type() == FeatureList::GroupType) {
+            grouped = true;
+            item->setHidden(filtering);
+            item->setIcon(features->style()->standardIcon(folded ? QStyle::SP_ArrowRight : QStyle::SP_ArrowDown));
+            item->setData(FeatureList::FoldedRole, folded);
+            continue;
+        }
         auto obj = objectOf(item);
         if (!obj) {
             // The bar: only in the whole list
@@ -2068,8 +2109,14 @@ void FeaturesView::applyErrorFilter()
             belowBar = true;
             continue;
         }
-        const App::DocumentObject* status = item->data(FeatureList::DefaultRole).toBool() ? obj : statusObject(obj);
-        item->setHidden((only && (belowBar || !status->isError())) || !matchesFilter(obj, status, filter));
+        const bool isDefault = item->data(FeatureList::DefaultRole).toBool();
+        const App::DocumentObject* status = isDefault ? obj : statusObject(obj);
+        const bool inFoldedGroup = isDefault && grouped && folded && !filtering;
+        // A default row's shown name (Top, Front, Right) matches too (ops#1398)
+        const bool matches = matchesFilter(obj, status, filter)
+            || (isDefault && !filter.trimmed().isEmpty() && !filter.trimmed().startsWith(QLatin1Char(':'))
+                && item->text().contains(filter.trimmed(), Qt::CaseInsensitive));
+        item->setHidden(inFoldedGroup || (only && (belowBar || !status->isError())) || !matches);
     }
 }
 
@@ -2167,7 +2214,7 @@ void FeaturesView::rebuildParts()
 App::DocumentObject* FeaturesView::objectOf(const QListWidgetItem* item) const
 {
     auto doc = document();
-    if (!doc || !item || item->type() == FeatureList::BarType) {
+    if (!doc || !item || item->type() == FeatureList::BarType || item->type() == FeatureList::GroupType) {
         return nullptr;
     }
     return doc->getObject(item->data(Qt::UserRole).toByteArray().constData());
@@ -2305,6 +2352,26 @@ void FeaturesView::toggleRowVisibility(App::DocumentObject* obj)
         vp->show();
     }
     scheduleRebuild();
+}
+
+namespace
+{
+ParameterGrp::handle featuresListParameters()
+{
+    return App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/Mod/PartDesign/FeaturesList"
+    );
+}
+}  // namespace
+
+bool FeaturesView::defaultGeometryFolded()
+{
+    return featuresListParameters()->GetBool("DefaultGeometryFolded", false);
+}
+
+void FeaturesView::setDefaultGeometryFolded(bool folded)
+{
+    featuresListParameters()->SetBool("DefaultGeometryFolded", folded);
 }
 
 App::DocumentObject* FeaturesView::objectOf(const QTreeWidgetItem* item) const
@@ -2885,6 +2952,10 @@ void FeaturesView::setActiveConfiguration(const std::string& input, const std::s
 void FeaturesView::onFeatureMenu(const QPoint& pos)
 {
     auto item = features->itemAt(pos);
+    if (item && item->type() == FeatureList::GroupType) {
+        // The "Default geometry" header: a click folds it; no menu
+        return;
+    }
     App::DocumentObject* obj = objectOf(item);
     QPointer<FeaturesView> self(this);
     bool locked = ViewProviderBody::isEditLocked(document());

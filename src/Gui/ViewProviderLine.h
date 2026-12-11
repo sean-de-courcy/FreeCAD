@@ -29,6 +29,7 @@
 #include "ParamHandler.h"
 
 class SoCoordinate3;
+class SoSwitch;
 class SoTranslation;
 
 namespace Gui
@@ -50,6 +51,12 @@ public:
 
     void attach(App::DocumentObject*) override;
 
+protected:
+    /** FreeCAD-CH (ops#1398, GUI V2): under the Onshape keymap an Origin's axis is drawn only
+     * while a dialog raises its Origin's axes (a field that takes an axis); its Visibility stays
+     */
+    void setModeSwitch() override;
+
 private:
     void updateLineSize();
 
@@ -57,6 +64,8 @@ protected:
     CoinPtr<SoFrameLabel> pLabel;
     CoinPtr<SoCoordinate3> pCoords;
     CoinPtr<SoTranslation> pLabelTranslation;
+    /// The axis drawn or not by the Onshape rule (ops#1398), under the mode switch
+    CoinPtr<SoSwitch> pAxisShown;
 
     ParamHandlers handlers;
 };

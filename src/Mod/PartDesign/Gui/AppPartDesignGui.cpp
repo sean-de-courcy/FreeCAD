@@ -75,6 +75,8 @@
 #include "ViewProviderThickness.h"
 #include "ViewProviderTransformed.h"
 #include "ViewProviderStudioList.h"
+#include "Utils.h"
+#include <Gui/ViewProviderCoordinateSystem.h>
 
 
 // FreeCAD-CH (ops#640 round 8): declared where they are used (no header names them): the edit
@@ -209,6 +211,10 @@ PyMOD_INIT_FUNC(PartDesignGui)
 
     // add resources and reloads the translators
     loadPartDesignResource();
+
+    // FreeCAD-CH (ops#1398, GUI V2; ops#1347): a Body's Origin at its studio's origin is never
+    // drawn under the Onshape keymap, in memory only
+    Gui::ViewProviderCoordinateSystem::setDrawnRule(PartDesignGui::originMayBeDrawn);
 
     // Under the Onshape keymap a PartDesign feature's dialog banner, or its sketch's, says what
     // its rows' tooltips say (round 8; review R8-8: other objects keep their words)

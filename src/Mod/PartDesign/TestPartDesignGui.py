@@ -82,6 +82,7 @@ from PartDesignTests.TestToolbarsGui import TestToolbarsGui  # FreeCAD-CH, ops#6
 from PartDesignTests.TestContextMenuGui import TestContextMenuGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestOnshapeStudioGui import TestOnshapeStudioGui
 from PartDesignTests.TestOriginRaiseGui import TestOriginRaiseGui  # FreeCAD-CH, ops#1396
+from PartDesignTests.TestDefaultGeometryGui import TestDefaultGeometryGui  # FreeCAD-CH, ops#1398
 from PartDesignTests.TestMeasuredVariablesGui import TestMeasuredVariablesGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestMergeScopeGui import TestMergeScopeGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestMergeScopeGui import TestMergeScopeListGui  # FreeCAD-CH, ops#640

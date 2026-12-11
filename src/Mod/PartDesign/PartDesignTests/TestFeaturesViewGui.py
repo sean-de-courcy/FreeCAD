@@ -30,6 +30,9 @@ V = App.Vector
 BAR = QtWidgets.QListWidgetItem.UserType + 1  # FeatureList::BarType
 EYE = QtCore.Qt.UserRole + 2  # FeatureList::EyeRole
 DEFAULT = QtCore.Qt.UserRole + 3  # FeatureList::DefaultRole
+GROUP = QtWidgets.QListWidgetItem.UserType + 2  # FeatureList::GroupType (ops#1398)
+FOLDED = QtCore.Qt.UserRole + 4  # FeatureList::FoldedRole
+FEATURES_LIST = "User parameter:BaseApp/Preferences/Mod/PartDesign/FeaturesList"
 
 
 def pump(seconds=0.1):
@@ -154,7 +157,7 @@ class TestFeaturesViewGui(unittest.TestCase):
         return [
             self.list.item(i).text()
             for i in range(self.list.count())
-            if self.list.item(i).data(DEFAULT)
+            if self.list.item(i).data(DEFAULT) and self.list.item(i).type() != GROUP
         ]
 
     def barItem(self):
@@ -1326,6 +1329,99 @@ class TestFeaturesViewGui(unittest.TestCase):
         # The bar dragged among them is at the top
         self.dragBarAfter("Front")
         self.assertEqual(self.tips(), [None, None])
+
+    def groupItem(self):
+        for i in range(self.list.count()):
+            if self.list.item(i).type() == GROUP:
+                return self.list.item(i)
+        return None
+
+    def clickGroup(self):
+        viewport = self.list.viewport()
+        point = self.list.visualItemRect(self.groupItem()).center()
+        mouse(viewport, QtCore.QEvent.MouseButtonPress, point, QtCore.Qt.LeftButton)
+        mouse(viewport, QtCore.QEvent.MouseButtonRelease, point, QtCore.Qt.NoButton)
+        pump(0.2)
+
+    def testDefaultGeometryGroupFolds(self):
+        """ops#1398 (GUI V2): under the Onshape keymap the four default rows sit under one
+        "Default geometry" header at the top; a click on it folds them (hidden) and unfolds them,
+        the state kept in user.cfg across a rebuild of the list; the filter box still finds a
+        folded row; no row of the history is hidden by the fold."""
+        group = App.ParamGet(FEATURES_LIST)
+        saved = group.GetBool("DefaultGeometryFolded", False)
+        group.SetBool("DefaultGeometryFolded", False)
+        box = self.view().findChild(QtWidgets.QLineEdit, "featuresFilter")
+        try:
+            self.assertTrue(waitFor(lambda: self.groupItem() is not None))
+            self.assertEqual(self.list.row(self.groupItem()), 0)
+            self.assertEqual(self.groupItem().text(), "Default geometry")
+            self.assertEqual(self.defaultRows(), ["Origin", "Top", "Front", "Right"])
+            self.assertFalse(self.item("Top").isHidden())
+            self.clickGroup()
+            self.assertTrue(group.GetBool("DefaultGeometryFolded", False))
+            self.assertTrue(self.groupItem().data(FOLDED))
+            for label in ("Origin", "Top", "Front", "Right"):
+                self.assertTrue(self.item(label).isHidden(), label)
+            self.assertFalse(self.item("SkA").isHidden())
+            self.assertEqual(self.list.selectedItems(), [])
+            # A rebuild (a rename) keeps it folded
+            self.padA.Label = "PadA2"
+            self.assertTrue(waitFor(lambda: "PadA2" in self.rows()))
+            self.assertTrue(self.item("Top").isHidden())
+            # The filter box finds a folded row, by its shown name too
+            box.setText("Top")
+            pump()
+            self.assertFalse(self.item("Top").isHidden())
+            box.setText("")
+            pump()
+            self.assertTrue(self.item("Top").isHidden())
+            self.clickGroup()
+            self.assertFalse(group.GetBool("DefaultGeometryFolded", True))
+            self.assertFalse(self.item("Top").isHidden())
+        finally:
+            box.setText("")
+            group.SetBool("DefaultGeometryFolded", saved)
+            pump()
+
+    def testNoGroupUnderFreeCADKeymap(self):
+        """ops#1398: under FreeCAD's keymap the default rows stay four rows, with no header."""
+        keymap = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        saved = keymap.GetString("Keymap") if "Keymap" in keymap.GetStrings() else None
+        try:
+            keymap.SetString("Keymap", "FreeCAD")
+            self.skA.Label = "SkA2"  # a rebuild
+            self.assertTrue(waitFor(lambda: self.groupItem() is None and "SkA2" in self.rows()))
+            self.assertEqual(self.defaultRows(), ["Origin", "Top", "Front", "Right"])
+        finally:
+            if saved is None:
+                keymap.RemString("Keymap")
+            else:
+                keymap.SetString("Keymap", saved)
+            pump(0.3)
+
+    def testDatumEyesBesideTheGroup(self):
+        """ops#1348 under the grouped list (ops#1398): a datum line's and a datum point's rows have
+        an eye; a click writes the datum's Visibility; folding the default rows leaves them."""
+        line = self.body1.newObject("PartDesign::Line", "DLine2")
+        point = self.body1.newObject("PartDesign::Point", "DPoint2")
+        self.doc.recompute()
+        self.assertTrue(waitFor(lambda: self.groupItem() is not None))
+        for obj in (line, point):
+            self.assertTrue(waitFor(lambda: self.eyeOf(obj.Label) in (1, 2)), obj.Label)
+            before = obj.Visibility
+            self.clickEye(obj.Label)
+            self.assertTrue(waitFor(lambda: obj.Visibility != before), obj.Label)
+            self.assertTrue(waitFor(lambda: self.eyeOf(obj.Label) == (1 if obj.Visibility else 2)))
+        group = App.ParamGet(FEATURES_LIST)
+        saved = group.GetBool("DefaultGeometryFolded", False)
+        try:
+            group.SetBool("DefaultGeometryFolded", False)
+            self.clickGroup()
+            self.assertFalse(self.item(line.Label).isHidden())
+            self.assertFalse(self.item(point.Label).isHidden())
+        finally:
+            group.SetBool("DefaultGeometryFolded", saved)
 
     def testEyeOnSketchRows(self):
         """Rank 33: a sketch row has an eye (a solid's has none); a click on it shows or hides the

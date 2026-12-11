@@ -27,11 +27,15 @@
 #include <Inventor/nodes/SoIndexedLineSet.h>
 #include <Inventor/nodes/SoPickStyle.h>
 #include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoSwitch.h>
 #include <Inventor/nodes/SoTranslation.h>
 
 
 #include <Base/Tools.h>
 #include <App/Datums.h>
+#include <App/Origin.h>
+#include <Gui/Application.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/Utilities.h>
 #include <Gui/ViewParams.h>
 
@@ -69,7 +73,13 @@ void ViewProviderLine::attach(App::DocumentObject* obj)
     // indexes used to create the edges
     static const int32_t lines[4] = {0, 1, -1};
 
-    SoSeparator* sep = getDatumRoot();
+    // FreeCAD-CH (ops#1398): the axis under a switch of its own, so the Onshape rule hides the
+    // drawing without the mode switch: isShow() (the eye, Std_Isolate) still reads Visibility
+    pAxisShown = new SoSwitch();
+    pAxisShown->setName("AxisShown");
+    pAxisShown->whichChild = SO_SWITCH_ALL;
+    getDatumRoot()->addChild(pAxisShown);
+    SoGroup* sep = pAxisShown;
 
     pCoords = new SoCoordinate3();
     sep->addChild(pCoords);
@@ -93,8 +103,35 @@ void ViewProviderLine::attach(App::DocumentObject* obj)
         {"DatumLineSize", "DatumScale"},
         [this](const ParameterGrp::handle&) { updateLineSize(); }
     );
+    // The keymap decides whether an Origin's axis is drawn outside a raise (ops#1398)
+    handlers.addDelayedHandler(
+        ForkKeymap::preferenceGroup(),
+        std::vector<const char*> {"Keymap"},
+        [this](const ParameterGrp::handle&) {
+            if (Visibility.getValue()) {
+                setModeSwitch();
+            }
+        }
+    );
 
     updateLineSize();
+}
+
+void ViewProviderLine::setModeSwitch()
+{
+    bool drawn = true;
+    auto element = getObject<App::DatumElement>();
+    auto origin = element ? freecad_cast<App::Origin*>(element->getLCS()) : nullptr;
+    if (origin && ForkKeymap::isOnshape()) {
+        auto vp = dynamic_cast<ViewProviderCoordinateSystem*>(
+            Application::Instance->getViewProvider(origin)
+        );
+        drawn = vp && vp->isAxesRaised();
+    }
+    if (pAxisShown) {
+        pAxisShown->whichChild = drawn ? SO_SWITCH_ALL : SO_SWITCH_NONE;
+    }
+    ViewProviderDatum::setModeSwitch();
 }
 
 void ViewProviderLine::updateLineSize()

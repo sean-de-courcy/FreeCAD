@@ -656,7 +656,8 @@ names it.
 | `cand/train-fgc-c` | infra | ops#1217 | - | `integration` `e3840f668c` | `fa8091ee98` (fork PR 705), 2026-12-10 | never (train C: 648, 674, 698, 701, 702, mark2) |
 | `fix/i1392-gui-b0` | fix | ops#1392 | - | `integration` `fa8091ee98` | `1cb493f408` (fork PR 708), 2026-12-11 | never (fork GUI, notes/gui-overhaul-design.md) |
 | `feat/i1397-gui-v3v4` | feat | ops#1397 | - | `integration` `fa8091ee98` | `ce10b684dc` (fork PR 709), 2026-12-11 | never (fork GUI, notes/gui-overhaul-design.md) |
-| `feat/i1396-gui-v1` | feat | ops#1396 | - | `integration` `fa8091ee98` | (fork PR 707) | never (fork GUI, notes/gui-overhaul-design.md) |
+| `feat/i1396-gui-v1` | feat | ops#1396 | - | `integration` `fa8091ee98` | `67735b0bae` (fork PR 707), 2026-12-11 | never (fork GUI, notes/gui-overhaul-design.md) |
+| `feat/i1398-gui-v2` | feat | ops#1398 | - | `feat/i1396-gui-v1` `46e936a194` (fork PR 707) | (fork PR 711) | never (fork GUI, notes/gui-overhaul-design.md) |
 
 ## Fork-only commits in carried topics
 

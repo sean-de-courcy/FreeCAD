@@ -24,6 +24,7 @@
 
 #include <Inventor/nodes/SoLightModel.h>
 #include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoSwitch.h>
 #include <QMessageBox>
 #include <QCheckBox>
 
@@ -94,6 +95,34 @@ void ViewProviderCoordinateSystem::attach(App::DocumentObject* pcObject)
 {
     Gui::ViewProviderDocumentObject::attach(pcObject);
     addDisplayMaskMode(pcGroupChildren, "Base");
+    // The drawn rule reads the keymap (ops#1398)
+    handlers.addDelayedHandler(ForkKeymap::preferenceGroup(), std::vector<const char*> {"Keymap"}, [this](ParameterGrp::handle) {
+        refreshDrawn();
+    });
+}
+
+void ViewProviderCoordinateSystem::updateData(const App::Property* prop)
+{
+    ViewProviderGeoFeatureGroup::updateData(prop);
+    // Its elements know their Origin now (App::DatumElement::getLCS()): the Onshape look of an
+    // Origin's axes and point (ops#1398)
+    auto lcs = getObject<App::LocalCoordinateSystem>();
+    if (lcs && prop == &lcs->OriginFeatures) {
+        for (App::DocumentObject* obj : lcs->OriginFeatures.getValues()) {
+            auto vp = Gui::Application::Instance->getViewProvider(obj);
+            if (auto point = dynamic_cast<ViewProviderPoint*>(vp)) {
+                point->updatePointSize();
+            }
+            else if (auto plane = dynamic_cast<ViewProviderPlane*>(vp)) {
+                plane->applyLook();
+            }
+            else if (auto line = dynamic_cast<ViewProviderLine*>(vp)) {
+                if (line->Visibility.getValue()) {
+                    line->Gui::ViewProvider::show();  // the scene only
+                }
+            }
+        }
+    }
 }
 
 std::vector<std::string> ViewProviderCoordinateSystem::getDisplayModes() const
@@ -124,6 +153,48 @@ void notifyShown(Gui::ViewProvider* vp)
 }
 }  // namespace
 
+namespace
+{
+ViewProviderCoordinateSystem::DrawnRule& drawnRule()
+{
+    static ViewProviderCoordinateSystem::DrawnRule rule;
+    return rule;
+}
+}  // namespace
+
+void ViewProviderCoordinateSystem::setDrawnRule(DrawnRule rule)
+{
+    drawnRule() = std::move(rule);
+}
+
+bool ViewProviderCoordinateSystem::mayBeDrawn() const
+{
+    auto lcs = getObject<App::LocalCoordinateSystem>();
+    return !lcs || !drawnRule() || drawnRule()(lcs);
+}
+
+void ViewProviderCoordinateSystem::setModeSwitch()
+{
+    if (!mayBeDrawn()) {
+        // The scene only: no Visibility written, the children's flags untouched (ops#1398)
+        getModeSwitch()->whichChild = -1;
+        return;
+    }
+    ViewProviderGeoFeatureGroup::setModeSwitch();
+}
+
+void ViewProviderCoordinateSystem::refreshDrawn()
+{
+    if (!Visibility.getValue() && !isTemporaryVisibility()) {
+        return;
+    }
+    const bool before = isShow();
+    setModeSwitch();
+    if (before != isShow()) {
+        notifyShown(this);
+    }
+}
+
 void ViewProviderCoordinateSystem::setTemporaryVisibility(DatumElements elements)
 {
     auto* lcs = getObject<App::LocalCoordinateSystem>();
@@ -140,6 +211,8 @@ void ViewProviderCoordinateSystem::setTemporaryVisibility(DatumElements elements
         inMemory = ForkKeymap::isOnshape();
     }
     if (inMemory) {
+        // Before the axes' show(): ViewProviderLine reads it (ops#1398)
+        axesRaised = elements.testFlag(DatumElement::Axes);
         auto raise = [this](Gui::ViewProvider* vp, bool shown) {
             if (!vp) {
                 return;
@@ -218,7 +291,9 @@ void ViewProviderCoordinateSystem::resetTemporaryVisibility()
 {
     if (inMemory) {
         // The scene goes back to the saved flag, Visibility, which an eye click during the raise
-        // may have changed: what the user set stays (ops#1396)
+        // may have changed: what the user set stays (ops#1396). An Origin's axes go back out of
+        // the scene under the Onshape keymap (ops#1398)
+        axesRaised = false;
         for (const auto& pair : tempVisMap) {
             auto vp = dynamic_cast<Gui::ViewProviderDocumentObject*>(pair.first);
             const bool shown = vp ? vp->Visibility.getValue() : pair.second;

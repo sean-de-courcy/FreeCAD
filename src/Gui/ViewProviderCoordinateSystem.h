@@ -28,7 +28,15 @@
 #include <App/PropertyGeo.h>
 
 #include "ViewProviderGeoFeatureGroup.h"
+#include "ParamHandler.h"
 
+#include <functional>
+
+
+namespace App
+{
+class LocalCoordinateSystem;
+}
 
 namespace Gui
 {
@@ -68,6 +76,7 @@ public:
     }
 
     void attach(App::DocumentObject* pcObject) override;
+    void updateData(const App::Property* prop) override;
     std::vector<std::string> getDisplayModes() const override;
     void setDisplayMode(const char* ModeName) override;
     ///@}
@@ -85,12 +94,29 @@ public:
     bool isTemporaryVisibility();
     /// Reset the visibility
     void resetTemporaryVisibility();
+    /// FreeCAD-CH (ops#1398): a raise in memory shows the axes (ViewProviderLine draws an Origin's
+    /// axis under the Onshape keymap only then)
+    bool isAxesRaised() const
+    {
+        return inMemory && axesRaised;
+    }
     ///@}
 
     void setTemporaryScale(double factor);
     void resetTemporarySize();
 
     void setPlaneLabelVisibility(bool val);
+
+    /** FreeCAD-CH (ops#1398, GUI V2): whether a coordinate system may be drawn at all. A module
+     * sets the rule (PartDesign: a Body's Origin that coincides with its studio's is never drawn
+     * under the Onshape keymap, ops#1347); the scene only, Visibility stays as saved
+     */
+    using DrawnRule = std::function<bool(const App::LocalCoordinateSystem*)>;
+    static void setDrawnRule(DrawnRule rule);
+    /// Whether the rule lets this one be drawn (true without a rule)
+    bool mayBeDrawn() const;
+    /// The scene again after the rule's answer may have changed (a Body moved, the keymap)
+    void refreshDrawn();
 
     bool canDragObjects() const override
     {
@@ -113,6 +139,7 @@ public:
 
 protected:
     bool onDelete(const std::vector<std::string>&) override;
+    void setModeSwitch() override;
 
 private:
     using DatumObjectFunc = std::function<void(ViewProviderDatum*)>;
@@ -124,6 +151,8 @@ private:
     std::map<Gui::ViewProvider*, bool> tempVisMap;
     /// The raise held in memory, not through Visibility (ops#1396)
     bool inMemory = false;
+    bool axesRaised = false;
+    ParamHandlers handlers;
 };
 
 }  // namespace Gui
