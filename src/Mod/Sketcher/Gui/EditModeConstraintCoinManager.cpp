@@ -24,8 +24,11 @@
 
 #include <FCConfig.h>
 
+#include <QApplication>
 #include <QPainter>
+#include <QPalette>
 #include <QRegularExpression>
+#include <Precision.hxx>
 #include <Bnd_Box.hxx>
 #include <algorithm>
 #include <array>
@@ -59,6 +62,7 @@
 #include <Base/UnitsApi.h>
 #include <Base/Vector3D.h>
 #include <Gui/BitmapFactory.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/Inventor/SmSwitchboard.h>
 #include <Gui/SoDatumLabel.h>
 #include <Gui/Tools.h>
@@ -81,6 +85,74 @@
 using namespace Gui;
 using namespace SketcherGui;
 using namespace Sketcher;
+
+namespace
+{
+// FreeCAD-CH (ops#1402, GUI V5): under the fork's keymap each constraint icon group is drawn as a
+// chip: the theme's surface colour, a 1 px border, rounded corners, FreeCAD's own pictogram tinted
+// dark, 16 px at any zoom. Hover and selection recolour the border and the pictogram; the chip is
+// the pick rectangle. Drawing only: nothing is written to the document or the preferences.
+bool constraintChips()
+{
+    return Gui::ForkKeymap::isOnshape();
+}
+
+constexpr int chipSizePx = 16;
+constexpr int chipGlyphPx = 12;
+// The coincident chip's offset from its point, in SoZoomTranslation units (about 2 % of the
+// view's height each): clear of the point marker and of a neighbouring chip on the same curve
+constexpr float coincidentChipStep = 3.0F;
+
+QColor toQColor(const SbColor& sbcolor)
+{
+    return {
+        static_cast<int>(sbcolor[0] * 255.0F),
+        static_cast<int>(sbcolor[1] * 255.0F),
+        static_cast<int>(sbcolor[2] * 255.0F)
+    };
+}
+
+QColor chipSurface()
+{
+    return QApplication::palette().color(QPalette::Base);
+}
+
+QColor chipInk()
+{
+    return QApplication::palette().color(QPalette::Text);
+}
+
+QColor chipBorder()
+{
+    // A neutral line between the surface and the ink
+    const QColor surface = chipSurface();
+    const QColor ink = chipInk();
+    auto mix = [](int a, int b) {
+        return (a * 3 + b * 2) / 5;
+    };
+    return {mix(surface.red(), ink.red()), mix(surface.green(), ink.green()), mix(surface.blue(), ink.blue())};
+}
+
+// The direction from a curve's end point into the curve (towards its other end), or zero for a
+// point that is not an end (a centre) or a curve whose ends meet
+Base::Vector3d intoCurve(const GeoListFacade& geolistfacade, int geoId, Sketcher::PointPos posId)
+{
+    if (geoId == GeoEnum::GeoUndef
+        || (posId != Sketcher::PointPos::start && posId != Sketcher::PointPos::end)) {
+        return Base::Vector3d();
+    }
+    const Base::Vector3d here = geolistfacade.getPoint(geoId, posId);
+    const Base::Vector3d other = geolistfacade.getPoint(
+        geoId,
+        posId == Sketcher::PointPos::start ? Sketcher::PointPos::end : Sketcher::PointPos::start
+    );
+    Base::Vector3d dir = other - here;
+    if (dir.Length() < Precision::Confusion()) {
+        return Base::Vector3d();
+    }
+    return dir.Normalize();
+}
+}  // namespace
 
 //**************************** EditModeConstraintCoinManager class ******************************
 
@@ -222,6 +294,10 @@ void EditModeConstraintCoinManager::processConstraints(const GeoListFacade& geol
 
     // reset point if the constraint type has changed
 Restart:
+    // FreeCAD-CH (ops#1402): a keymap switch changes the coincident constraint's nodes
+    if (chipNodes != constraintChips()) {
+        vConstrType.clear();
+    }
     // check if a new constraint arrived
     if (constrlist.size() != vConstrType.size()) {
         rebuildConstraintNodes(geolistfacade);
@@ -1708,7 +1784,30 @@ Restart:
 
                     asciiText->pnts.finishEditing();
                 } break;
-                case Coincident:  // nothing to do for coincident
+                case Coincident: {
+                    // FreeCAD-CH (ops#1402, GUI V5): under the keymap a chip beside the shared
+                    // point, on the side away from the curves that meet there
+                    if (sep->getNumChildren()
+                        <= static_cast<int>(ConstraintNodePosition::FirstConstraintIdIndex)) {
+                        break;  // FreeCAD's keymap: no visual for coincident
+                    }
+                    const Base::Vector3d pos = geolistfacade.getPoint(Constr->First, Constr->FirstPos);
+                    Base::Vector3d away = -(
+                        intoCurve(geolistfacade, Constr->First, Constr->FirstPos)
+                        + intoCurve(geolistfacade, Constr->Second, Constr->SecondPos)
+                    );
+                    if (away.Length() < 1e-6) {
+                        away = Base::Vector3d(1, 1, 0);  // collinear curves, or a centre
+                    }
+                    away.Normalize();
+                    const Base::Vector3d relPos = seekConstraintPosition(away, coincidentChipStep);
+
+                    auto translation = static_cast<SoZoomTranslation*>(
+                        sep->getChild(static_cast<int>(ConstraintNodePosition::FirstTranslationIndex))
+                    );
+                    translation->abPos = SbVec3f(pos.x, pos.y, zConstrH);
+                    translation->translation = SbVec3f(relPos.x, relPos.y, 0);
+                } break;
                 case None:
                 case InternalAlignment:
                 case Pattern:  // FreeCAD-CH (sketch patterns): no symbol yet (the GUI half)
@@ -1981,6 +2080,7 @@ void EditModeConstraintCoinManager::rebuildConstraintNodes(const GeoListFacade& 
     Gui::coinRemoveAllChildren(editModeScenegraphNodes.constrGroup);
 
     vConstrType.clear();
+    chipNodes = constraintChips();
 
     // Get sketch normal
     Base::Vector3d RN(0, 0, 1);
@@ -2098,7 +2198,15 @@ void EditModeConstraintCoinManager::rebuildConstraintNodes(
 
                 vConstrType.push_back(it->Type);
             } break;
-            case Coincident:  // no visual for coincident so far
+            case Coincident:
+                // FreeCAD-CH (ops#1402, GUI V5): under the keymap a chip at the point; under
+                // FreeCAD's, no visual (the point's colour shows the selection)
+                if (chipNodes) {
+                    sep->addChild(mat);
+                    sep->addChild(new SoZoomTranslation());
+                    sep->addChild(new SoImage());
+                    sep->addChild(new SoInfo());
+                }
                 vConstrType.push_back(Coincident);
                 break;
             case Parallel:
@@ -2468,12 +2576,9 @@ EditModeConstraintCoinManager::ConstraintPreselectionResult EditModeConstraintCo
 
     int relativeX = static_cast<int>(cursorScreenPos[0] - iconScreenCenter[0] + iconSize[0] / 2.0f);
     int relativeY = static_cast<int>(iconScreenCenter[1] - cursorScreenPos[1] + iconSize[1] / 2.0f);
-    const QMargins iconHitPadding(
-        drawingParameters.constraintIconHitPaddingPx,
-        drawingParameters.constraintIconHitPaddingPx,
-        drawingParameters.constraintIconHitPaddingPx,
-        drawingParameters.constraintIconHitPaddingPx
-    );
+    // FreeCAD-CH (ops#1402, GUI V5): a chip is its own pick rectangle, with no padding
+    const int padding = chipNodes ? 0 : drawingParameters.constraintIconHitPaddingPx;
+    const QMargins iconHitPadding(padding, padding, padding, padding);
 
     if (combinedConstrBoxes.count(constrIdsStr)) {
         for (const auto& boxInfo : combinedConstrBoxes.at(constrIdsStr)) {
@@ -2967,6 +3072,10 @@ QImage EditModeConstraintCoinManager::renderConstrIcon(
     // Constants to help create constraint icons
     QString joinStr = QStringLiteral(", ");
 
+    if (chipNodes) {
+        return renderConstraintChip(type, iconColor, labels, labelColors, iconRotation, boundingBoxes, vPad, badgeColor);
+    }
+
     QPixmap pxMap;
     std::stringstream constraintName;
     constraintName << type.toLatin1().data()
@@ -3069,6 +3178,101 @@ QImage EditModeConstraintCoinManager::renderConstrIcon(
     return image;
 }
 
+QImage EditModeConstraintCoinManager::renderConstraintChip(
+    const QString& type,
+    const QColor& iconColor,
+    const QStringList& labels,
+    const QList<QColor>& labelColors,
+    double iconRotation,
+    std::vector<QRect>* boundingBoxes,
+    int* vPad,
+    const QColor& badgeColor
+)
+{
+    const double scaling = drawingParameters.pixelScalingFactor;
+    const int chip = std::max(8, static_cast<int>(std::lround(chipSizePx * scaling)));
+    const int glyph = std::max(6, static_cast<int>(std::lround(chipGlyphPx * scaling)));
+    const int border = std::max(1, static_cast<int>(std::lround(scaling)));
+
+    QPixmap pxMap;
+    const std::string cacheName = type.toStdString() + "_chip" + std::to_string(glyph);
+    if (!Gui::BitmapFactory().findPixmapInCache(cacheName.c_str(), pxMap)) {
+        pxMap = Gui::BitmapFactory().pixmapFromSvg(type.toLatin1().data(), QSizeF(glyph, glyph));
+        Gui::BitmapFactory().addPixmapToCache(cacheName.c_str(), pxMap);
+    }
+    QImage pictogram = pxMap.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    pictogram.setDevicePixelRatio(1.0F);
+    if (iconRotation != 0.0) {
+        QTransform rotation;
+        rotation.rotate(iconRotation);
+        pictogram = pictogram.transformed(rotation, Qt::SmoothTransformation);
+        if (pictogram.width() > glyph || pictogram.height() > glyph) {
+            pictogram = pictogram.scaled(glyph, glyph, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+    }
+
+    // Hover and selection recolour the border and the pictogram; an error badge (ops#640, PL1d)
+    // fills the chip with its red and whitens the pictogram
+    const bool highlighted = iconColor == toQColor(DrawingParameters::PreselectColor)
+        || iconColor == toQColor(DrawingParameters::SelectColor);
+    {
+        QPainter tint(&pictogram);
+        tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tint.fillRect(pictogram.rect(), badgeColor.isValid() ? QColor(Qt::white) : iconColor);
+    }
+
+    QFont font = ViewProviderSketchCoinAttorney::getApplicationFont(viewProvider);
+    font.setPixelSize(chip);
+    font.setBold(true);
+    const QFontMetrics qfm(font);
+    const QString joinStr = QStringLiteral(", ");
+    const QString joined = labels.join(joinStr);
+    const bool hasLabel = !labels.join(QString()).isEmpty();
+    const int gap = hasLabel ? border * 2 : 0;
+    const int labelWidth = hasLabel ? qfm.boundingRect(joined).width() + gap : 0;
+    const int pxBelowBase = hasLabel ? qfm.boundingRect(joined).bottom() + 1 : 0;
+    if (vPad) {
+        *vPad = pxBelowBase;
+    }
+
+    QImage image(chip + labelWidth, chip + pxBelowBase, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    if (boundingBoxes) {
+        boundingBoxes->emplace_back(0, 0, chip, chip);
+    }
+
+    QPainter qp(&image);
+    qp.setRenderHint(QPainter::Antialiasing);
+    QPen pen(highlighted ? iconColor : chipBorder());
+    pen.setWidth(border);
+    qp.setPen(pen);
+    qp.setBrush(badgeColor.isValid() ? badgeColor : chipSurface());
+    const double half = border / 2.0;
+    const double radius = chip / 5.0;
+    qp.drawRoundedRect(QRectF(half, half, chip - border, chip - border), radius, radius);
+    qp.drawImage((chip - pictogram.width()) / 2, (chip - pictogram.height()) / 2, pictogram);
+
+    if (hasLabel) {
+        qp.setFont(font);
+        int cursorOffset = chip + gap;
+        auto colorItr = labelColors.begin();
+        for (auto labelItr = labels.begin(); labelItr != labels.end() && colorItr != labelColors.end();
+             ++labelItr, ++colorItr) {
+            const QString labelStr = (labelItr + 1 == labels.end()) ? *labelItr : *labelItr + joinStr;
+            qp.setPen(*colorItr);
+            qp.drawText(cursorOffset, chip, labelStr);
+            if (boundingBoxes) {
+                QRect labelBB = qfm.boundingRect(labelStr);
+                labelBB.moveTo(cursorOffset, chip - qfm.height() + pxBelowBase);
+                boundingBoxes->push_back(labelBB);
+            }
+            cursorOffset += Gui::QtTools::horizontalAdvance(qfm, labelStr);
+        }
+    }
+
+    return image;
+}
+
 void EditModeConstraintCoinManager::drawTypicalConstraintIcon(const constrIconQueueItem& i)
 {
     QColor color = constrColor(i.constraintId);
@@ -3124,6 +3328,8 @@ QString EditModeConstraintCoinManager::iconTypeFromConstraint(Constraint* constr
             return QStringLiteral("Constraint_SnellsLaw");
         case Block:
             return QStringLiteral("Constraint_Block");
+        case Coincident:  // FreeCAD-CH (ops#1402): a chip at the point under the keymap
+            return chipNodes ? QStringLiteral("Constraint_PointOnPoint") : QString();
         default:
             return {};
     }
@@ -3166,6 +3372,9 @@ QColor EditModeConstraintCoinManager::constrColor(int constraintId)
     }
     if (!constraints[constraintId]->isDriving) {
         return toQColor(SketcherGui::DrawingParameters::NonDrivingConstrDimColor);
+    }
+    if (chipNodes) {
+        return chipInk();  // FreeCAD-CH (ops#1402): the chip's dark pictogram
     }
 
     return toQColor(SketcherGui::DrawingParameters::ConstrIcoColor);
