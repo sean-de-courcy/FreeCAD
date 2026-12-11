@@ -46,6 +46,7 @@
 #include <Gui/ActionFunction.h>
 #include <Gui/Application.h>
 #include <Gui/Document.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/MainWindow.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/ViewProviderDocumentObject.h>
@@ -84,6 +85,32 @@ Gui::TaskView::EditStatusText& editStatusText()
 // FreeCAD-CH (ops#640, rank 38): the Enter TaskView::keyPressEvent handles came from the graphics
 // area (GraphicsEnterFilter), wherever the focus is
 bool enterFromGraphics = false;
+
+// FreeCAD-CH (ops#1403, GUI C1): under the Onshape keymap every dialog is one card under one
+// title. The first box with a header keeps it as the card's title and cannot fold; the other
+// boxes lose their headers. A folded box keeps its header, or its contents could not be opened.
+// A dialog that chooses its own title box (PartDesign's feature dialogs) does so in open(), which
+// runs after this. The sketch editor's panel is not flattened (GUI C4)
+void flattenDialog(TaskDialog* dlg, const std::vector<QWidget*>& content)
+{
+    if (!Gui::ForkKeymap::isOnshape() || dlg->inherits("SketcherGui::TaskDlgEditSketch")) {
+        return;
+    }
+    bool titled = false;
+    for (QWidget* wgt : content) {
+        auto box = qobject_cast<TaskBox*>(wgt);
+        if (!box) {
+            continue;
+        }
+        if (!titled && !box->headerText().isEmpty()) {
+            box->setExpandable(false);
+            titled = true;
+        }
+        else if (box->isGroupVisible()) {
+            box->setHeader(false);
+        }
+    }
+}
 
 // FreeCAD-CH (ops#640, rank 38): whether `widget` is in a 3D view (the graphics area)
 bool isInGraphics(const QWidget* widget)
@@ -1059,6 +1086,8 @@ bool TaskView::showDialog(TaskDialog* dlg, App::Document* doc)
     if (!dlg->needsFullSpace()) {
         outInfo.taskPanel->actionPanel->addStretch();
     }
+
+    flattenDialog(dlg, cont);
 
     // set as active Dialog
     outInfo.ActiveDialog = dlg;

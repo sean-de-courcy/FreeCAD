@@ -84,6 +84,15 @@ OverlayTabWidget* OverlayTabWidget::_RightOverlay;
 OverlayTabWidget* OverlayTabWidget::_TopOverlay;
 OverlayTabWidget* OverlayTabWidget::_BottomOverlay;
 
+// FreeCAD-CH (ops#1403, GUI C1): under the Onshape keymap an "Auto task" overlay is hidden, with
+// no edge hint to hover, whenever no dialog is open: the card goes away on OK or Cancel and no
+// empty "Tasks" panel is left behind, transparent or not
+static bool idleTaskOverlay(OverlayTabWidget::AutoMode mode)
+{
+    return mode == OverlayTabWidget::AutoMode::TaskShow && ForkKeymap::isOnshape()
+        && (!Control().taskPanel() || Control().taskPanel()->isEmpty(false));
+}
+
 static inline int widgetMinSize(const QWidget* widget, bool margin = false)
 {
     return widget->fontMetrics().ascent() + widget->fontMetrics().descent() + (margin ? 4 : 0);
@@ -1252,6 +1261,10 @@ bool OverlayTabWidget::checkAutoHide() const
         return !activeDocInEdit && (!Control().taskPanel() || Control().taskPanel()->isEmpty(false));
     }
 
+    if (idleTaskOverlay(autoMode)) {
+        return true;
+    }
+
     if (autoMode == AutoMode::TaskShow) {
         if (isTransparent()) {
             return false;
@@ -1779,7 +1792,7 @@ void OverlayTabWidget::setRect(QRect rect)
             setGeometry(rect.translated(offset));
         }
         proxyWidget->setGeometry(rectHint.translated(offset));
-        if (count()) {
+        if (count() && !idleTaskOverlay(autoMode)) {
             proxyWidget->show();
             proxyWidget->raise();
         }
