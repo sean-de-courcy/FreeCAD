@@ -142,9 +142,9 @@ bool studioPlanesShown(PartDesign::Body* body)
     return vpo && vpo->isTemporaryVisibility();
 }
 
-void showStudioPlanes(PartDesign::Body* body)
+void showStudioPlanes(Gui::ViewProviderCoordinateSystem* vpo)
 {
-    if (auto* vpo = originViewProvider(body)) {
+    if (vpo) {
         vpo->setTemporaryVisibility(Gui::DatumElement::Planes);
         vpo->setPlaneLabelVisibility(true);
     }
@@ -719,7 +719,9 @@ private:
         }
     }
 
-    void setOriginTemporaryVisibility()
+    // The Origin raised, by name: the dialog's callbacks reset that one even when the Body is
+    // gone or raisedOrigin's answer changed in between (ops#1396 review)
+    App::DocumentObjectT setOriginTemporaryVisibility()
     {
         auto* origin = raisedOrigin(activeBody);
         auto* vpo = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
@@ -729,6 +731,7 @@ private:
             vpo->setTemporaryVisibility(Gui::DatumElement::Planes | Gui::DatumElement::Axes);
             vpo->setPlaneLabelVisibility(true);
         }
+        return App::DocumentObjectT(origin);
     }
 
     void createSketchAndShowAttachment()
@@ -736,7 +739,7 @@ private:
         // A new part studio shows its planes (Std_New, ops#605 2f): the dialog's own temporary
         // visibility ends with it, so they are shown again after it (ops#626)
         const bool studioPlanes = studioPlanesShown(activeBody);
-        setOriginTemporaryVisibility();
+        const App::DocumentObjectT originRef = setOriginTemporaryVisibility();
 
         // Capture selection before clearing it to pre-populate the attachment dialog.
         // This mirrors UnifiedDatumCommand: use attacher to find the best fit mode.
@@ -779,16 +782,17 @@ private:
         // is open), so the callbacks look them up by name instead of holding raw pointers.
         auto onAccept = [bodyRef = App::DocumentObjectT(activeBody),
                          sketchRef = App::DocumentObjectT(sketch),
+                         originRef,
                          studioPlanes]() {
+            // The raised Origin goes back first, Body or not: a studio's Origin outlives it
+            resetOriginVisibility(originRef);
+            // The studio's planes stay (ops#626)
+            if (studioPlanes) {
+                showStudioPlanes(originView(originRef));
+            }
             auto* partDesignBody = bodyRef.getObjectAs<PartDesign::Body>();
             if (!partDesignBody) {
                 return;
-            }
-
-            resetOriginVisibility(partDesignBody);
-            // The studio's planes stay (ops#626)
-            if (studioPlanes) {
-                showStudioPlanes(partDesignBody);
             }
 
             Gui::Selection().clearSelection();
@@ -798,12 +802,10 @@ private:
                 markNewSketch(sketchObj);
             }
         };
-        auto onReject = [bodyRef = App::DocumentObjectT(activeBody), studioPlanes]() {
-            if (auto* partDesignBody = bodyRef.getObjectAs<PartDesign::Body>()) {
-                resetOriginVisibility(partDesignBody);
-                if (studioPlanes) {
-                    showStudioPlanes(partDesignBody);
-                }
+        auto onReject = [originRef, studioPlanes]() {
+            resetOriginVisibility(originRef);
+            if (studioPlanes) {
+                showStudioPlanes(originView(originRef));
             }
         };
 
@@ -816,13 +818,18 @@ private:
         vps->showAttachmentEditor(onAccept, onReject);
     }
 
-    static void resetOriginVisibility(PartDesign::Body* partDesignBody)
+    static Gui::ViewProviderCoordinateSystem* originView(const App::DocumentObjectT& originRef)
     {
-        auto* origin = raisedOrigin(partDesignBody);
-        auto* vpo = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
-            Gui::Application::Instance->getViewProvider(origin)
-        );
-        if (vpo) {
+        App::DocumentObject* origin = originRef.getObject();
+        return origin ? dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+                            Gui::Application::Instance->getViewProvider(origin)
+                        )
+                      : nullptr;
+    }
+
+    static void resetOriginVisibility(const App::DocumentObjectT& originRef)
+    {
+        if (auto* vpo = originView(originRef)) {
             vpo->resetTemporaryVisibility();
             vpo->resetTemporarySize();
             vpo->setPlaneLabelVisibility(false);

@@ -41,6 +41,7 @@
 #include <App/GeoFeature.h>
 #include <App/GeoFeatureGroupExtension.h>
 #include <App/GroupExtension.h>
+#include <App/Datums.h>
 #include <App/OriginGroupExtension.h>
 #include <App/Part.h>
 #include <Base/Exception.h>
@@ -859,6 +860,33 @@ void StdCmdNew::activated(int iMsg)
                                  Application::Instance->getViewProvider(origin)
                              )
                            : nullptr;
+        if (vpo && ForkKeymap::isOnshape()) {
+            // A creation default, written once (ops#1396 review, finding 3; c910's ruling): the
+            // new studio's Top, Front and Right are saved shown, as fork-2.0.0's raise left them,
+            // so a new document saved before its first sketch reopens with them. Axes and point
+            // stay hidden. Every dialog's raise after this is held in memory
+            try {
+                if (auto* lcs = vpo->getObject<App::LocalCoordinateSystem>()) {
+                    vpo->setVisible(true);
+                    for (App::DocumentObject* obj : lcs->planes()) {
+                        if (auto* vp = Application::Instance->getViewProvider(obj)) {
+                            vp->setVisible(true);
+                        }
+                    }
+                    for (App::DocumentObject* obj : lcs->axes()) {
+                        if (auto* vp = Application::Instance->getViewProvider(obj)) {
+                            vp->setVisible(false);
+                        }
+                    }
+                    if (auto* vp = Application::Instance->getViewProvider(lcs->getOrigin())) {
+                        vp->setVisible(false);
+                    }
+                }
+            }
+            catch (const Base::Exception& ex) {
+                Base::Console().error("%s\n", ex.what());
+            }
+        }
         if (vpo) {
             vpo->setTemporaryVisibility(DatumElement::Planes);
             vpo->setPlaneLabelVisibility(true);

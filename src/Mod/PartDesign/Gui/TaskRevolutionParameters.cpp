@@ -193,6 +193,7 @@ TaskRevolutionParameters::TaskRevolutionParameters(
     try {
         if (auto vpOrigin = getOriginView()) {
             studioPlanes = vpOrigin->isTemporaryVisibility();
+            rememberRaised(this, vpOrigin->getObject<App::Origin>());
             vpOrigin->setTemporaryVisibility(
                 studioPlanes ? Gui::DatumElement::Axes | Gui::DatumElement::Planes
                              : Gui::DatumElement::Axes
@@ -1189,8 +1190,9 @@ TaskRevolutionParameters::~TaskRevolutionParameters()
 {
     // hide the parts coordinate system axis for selection; a new part studio's planes stay
     // shown, as SketchWorkflow's showStudioPlanes() shows them (ops#626, rank 52)
+    // The Origin raised, even when the Body is gone (ops#1396 review)
     try {
-        if (auto vpOrigin = getOriginView()) {
+        if (auto vpOrigin = raisedView(this)) {
             vpOrigin->resetTemporaryVisibility();
             if (studioPlanes) {
                 vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes);

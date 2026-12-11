@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <set>
 #include <QMessageBox>
+#include <QVariant>
 #include <gp_Pln.hxx>
 #include <Precision.hxx>
 
@@ -45,6 +46,7 @@
 #include <Gui/MainWindow.h>
 #include <Gui/MDIView.h>
 #include <Gui/Selection/Selection.h>
+#include <Gui/ViewProviderCoordinateSystem.h>
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
@@ -523,6 +525,40 @@ App::Origin* raisedOrigin(App::Origin* origin)
         }
     }
     return origin;
+}
+
+void rememberRaised(QObject* owner, const App::Origin* origin)
+{
+    if (!owner) {
+        return;
+    }
+    const bool known = origin && origin->isAttachedToDocument();
+    owner->setProperty(
+        "raisedOriginDoc",
+        known ? QString::fromLatin1(origin->getDocument()->getName()) : QString()
+    );
+    owner->setProperty(
+        "raisedOriginName",
+        known ? QString::fromLatin1(origin->getNameInDocument()) : QString()
+    );
+}
+
+Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner)
+{
+    if (!owner || !Gui::Application::Instance) {
+        return nullptr;
+    }
+    const QString docName = owner->property("raisedOriginDoc").toString();
+    const QString name = owner->property("raisedOriginName").toString();
+    if (docName.isEmpty() || name.isEmpty()) {
+        return nullptr;
+    }
+    App::Document* doc = App::GetApplication().getDocument(docName.toLatin1().constData());
+    App::DocumentObject* origin = doc ? doc->getObject(name.toLatin1().constData()) : nullptr;
+    return origin ? dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+                        Gui::Application::Instance->getViewProvider(origin)
+                    )
+                  : nullptr;
 }
 
 bool isStudioSelection(const App::DocumentObject* owner, const App::DocumentObject* obj)

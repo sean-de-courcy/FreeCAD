@@ -48,6 +48,13 @@ namespace Sketcher
 class SketchObject;
 }
 
+namespace Gui
+{
+class ViewProviderCoordinateSystem;
+}
+
+class QObject;
+
 namespace PartDesignGui
 {
 
@@ -119,6 +126,13 @@ App::Part* getActivePart();
 App::Origin* raisedOrigin(const PartDesign::Body* body);
 /// The same for @p origin, a Body's own Origin; @p origin itself when it is no Body's
 App::Origin* raisedOrigin(App::Origin* origin);
+/** FreeCAD-CH (ops#1396 review, finding 2): remember on @p owner (a dialog) the Origin raised
+ * for it, by document and object name, so the reset meets the Origin the raise met even when
+ * the Body is gone, the keymap changed or the Body moved in between. A null @p origin forgets.
+ */
+void rememberRaised(QObject* owner, const App::Origin* origin);
+/// The view provider of the Origin remembered on @p owner; null if none or it is gone
+Gui::ViewProviderCoordinateSystem* raisedView(const QObject* owner);
 
 /// Fix sketch support after moving a free sketch into a body
 void fixSketchSupport(Sketcher::SketchObject* sketch);

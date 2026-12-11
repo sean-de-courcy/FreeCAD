@@ -101,6 +101,7 @@ void TaskMirroredParameters::setupParameterUI(QWidget* widget)
             // FreeCAD-CH (ops#640, rank 52): a new part studio's planes are shown through the same
             // temporary visibility; they are shown again when the dialog closes
             setProperty("studioPlanes", vpOrigin->isTemporaryVisibility());
+            rememberRaised(this, origin);
             vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes);
         }
         catch (const Base::Exception& ex) {
@@ -263,12 +264,8 @@ TaskMirroredParameters::~TaskMirroredParameters()
 {
     // hide the parts coordinate system axis for selection
     try {
-        PartDesign::Body* body = PartDesign::Body::findBodyOf(getObject());
-        if (body) {
-            App::Origin* origin = raisedOrigin(body);
-            auto vpOrigin = static_cast<ViewProviderCoordinateSystem*>(
-                Gui::Application::Instance->getViewProvider(origin)
-            );
+        // the Origin raised, even when the Body is gone (ops#1396 review)
+        if (auto vpOrigin = raisedView(this)) {
             vpOrigin->resetTemporaryVisibility();
             // The studio's planes stay (ops#640, rank 52)
             if (property("studioPlanes").toBool()) {

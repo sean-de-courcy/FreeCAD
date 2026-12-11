@@ -348,6 +348,7 @@ TaskBoxPrimitives::TaskBoxPrimitives(ViewProviderPrimitive* vp, QWidget* parent)
             vpOrigin = static_cast<Gui::ViewProviderCoordinateSystem*>(Gui::Application::Instance->getViewProvider(origin));
             // A new part studio's planes stay shown after the dialog (ops#626, rank 52)
             setProperty("studioPlanes", vpOrigin->isTemporaryVisibility());
+            rememberRaised(this, origin);
             vpOrigin->setTemporaryVisibility(Gui::DatumElement::Planes | Gui::DatumElement::Axes);
         } catch (const Base::Exception &ex) {
             Base::Console().error ("%s\n", ex.what () );
@@ -467,13 +468,8 @@ TaskBoxPrimitives::~TaskBoxPrimitives()
 
     // hide the parts coordinate system axis for selection
     try {
-        auto obj = getObject();
-        if (PartDesign::Body* body = obj ? PartDesign::Body::findBodyOf(obj) : nullptr) {
-            App::Origin* origin = raisedOrigin(body);
-            Gui::ViewProviderCoordinateSystem* vpOrigin;
-            vpOrigin = static_cast<Gui::ViewProviderCoordinateSystem*>(
-                Gui::Application::Instance->getViewProvider(origin)
-            );
+        // the Origin raised, even when the Body is gone (ops#1396 review)
+        if (Gui::ViewProviderCoordinateSystem* vpOrigin = raisedView(this)) {
             vpOrigin->resetTemporaryVisibility();
             // ...and a new part studio's planes, shown before the dialog, stay (ops#626, rank 52)
             if (property("studioPlanes").toBool()) {

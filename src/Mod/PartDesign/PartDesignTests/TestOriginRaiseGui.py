@@ -177,6 +177,7 @@ class TestOriginRaiseGui(unittest.TestCase):
         App.ParamGet(KEYMAP).RemString("Keymap")  # the fork's keymap, Onshape, is the default
         App.ParamGet(PARTDESIGN).SetBool("NewSketchUseAttachmentDialog", False)
         self.files = []
+        self.docs = []
         self.doc = models.newDocument("OriginRaiseGui")
         self.studio = self.doc.addObject("App::Part", "Studio")
         self.bodies = {}
@@ -208,6 +209,9 @@ class TestOriginRaiseGui(unittest.TestCase):
         Gui.Selection.clearSelection()
         if self.doc.Name in App.listDocuments():
             App.closeDocument(self.doc.Name)
+        for name in self.docs:
+            if name in App.listDocuments():
+                App.closeDocument(name)
         for path in self.files:
             if os.path.exists(path):
                 os.remove(path)
@@ -334,7 +338,8 @@ class TestOriginRaiseGui(unittest.TestCase):
         Gui.ActiveDocument.resetEdit()
         pump(0.5)
         second = self.newSketch(body)
-        self.assertTrue(studioXZ.ViewObject.isVisible(), "the studio's plane isn't drawn")
+        # drawn: the element's switch is on under a hidden Origin too (ops#1396 review, finding 4)
+        self.assertTrue(drawnRoles(self.studio.Origin)["XZ_Plane"], "the studio's plane isn't drawn")
         Gui.Selection.addSelection(
             self.doc.Name, self.studio.Name, self.studio.Origin.Name + "." + studioXZ.Name + "."
         )
@@ -412,6 +417,97 @@ class TestOriginRaiseGui(unittest.TestCase):
         self.assertFalse(self.studio.Origin.ViewObject.Visibility)
         self.assertFalse(self.studio.Origin.Visibility)
         del sketch
+
+    def testTheRaisedOriginIsResetWhenTheRuleChanges(self):
+        """ops#1396 review, finding 2: a dialog resets the Origin it raised, even when the rule
+        that picked it gives another answer at close. B's Revolve, Mirror and Pattern, and New
+        Sketch's attachment dialog, each opened under the Onshape keymap (the studio's Origin
+        drawn), the keymap switched to FreeCAD's while it is open: after it closes the view draws
+        no coordinate system and no Origin's Visibility changed."""
+        beforeOrigins = originVisibilities(self.doc)
+        origin = self.studio.Origin.Name
+        for kind in ("Revolve", "Mirror", "Pattern"):
+            App.ParamGet(KEYMAP).RemString("Keymap")
+            pump()
+            self.edit(self.features["B"][kind])
+            if kind == "Revolve":
+                self.assertEqual(drawnOrigins(self.doc), [origin], kind)
+            App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
+            pump()
+            self.close()
+            self.assertEqual(drawnOrigins(self.doc), [], kind)
+            self.assertEqual(originVisibilities(self.doc), beforeOrigins, kind)
+
+        # New Sketch through the attachment dialog (the preference), cancelled
+        App.ParamGet(KEYMAP).RemString("Keymap")
+        App.ParamGet(PARTDESIGN).SetBool("NewSketchUseAttachmentDialog", True)
+        pump()
+        body = self.bodies["B"]
+        Gui.ActiveDocument.ActiveView.setActiveObject("pdbody", body)
+        Gui.Selection.clearSelection()
+        Gui.runCommand("PartDesign_NewSketch")
+        self.assertTrue(waitFor(lambda: Gui.Control.activeDialog()), "no attachment dialog")
+        pump(0.5)
+        self.assertEqual(drawnOrigins(self.doc), [origin])
+        App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
+        pump()
+        self.assertTrue(self.clickCancel(), "no Cancel button in the task panel")
+        self.assertTrue(waitFor(lambda: not Gui.Control.activeDialog()), "the dialog stays")
+        pump(0.3)
+        self.assertEqual(drawnOrigins(self.doc), [])
+        self.assertEqual(originVisibilities(self.doc), beforeOrigins)
+
+    def clickCancel(self):
+        for box in Gui.getMainWindow().findChildren(QtWidgets.QDialogButtonBox):
+            if not box.isVisible():
+                continue
+            button = box.button(QtWidgets.QDialogButtonBox.Cancel)
+            if button is not None and button.isVisible():
+                button.click()
+                return True
+        return False
+
+    def testNewDocumentSavesItsPlanesShown(self):
+        """ops#1396 review, finding 3 (c910's ruling): Std_New in PartDesign under the Onshape
+        keymap writes the new studio's planes shown once, at creation, as fork-2.0.0 did: a copy
+        saved before the first sketch holds the studio's Origin and its three planes shown, its
+        axes and point hidden, in Document.xml and GuiDocument.xml. A dialog after it changes no
+        Origin's Visibility, and the planes stay drawn after it."""
+        before = set(App.listDocuments())
+        Gui.runCommand("Std_New")
+        pump(0.3)
+        added = [name for name in App.listDocuments() if name not in before]
+        self.assertEqual(len(added), 1, added)
+        self.docs.append(added[0])
+        doc = App.getDocument(added[0])
+        bodies = doc.findObjects("PartDesign::Body")
+        self.assertEqual(len(bodies), 1, [o.Name for o in doc.Objects])
+        origin = studioOrigin(bodies[0])
+        self.assertIsNot(origin, bodies[0].Origin, "no studio")
+        expected = {origin.Name: "true"}
+        for f in origin.OriginFeatures:
+            expected[f.Name] = "true" if f.Role.endswith("_Plane") else "false"
+        for name, flag in expected.items():
+            obj = doc.getObject(name)
+            self.assertEqual((obj.Visibility, obj.ViewObject.Visibility), (flag == "true",) * 2, name)
+        path = os.path.join(tempfile.gettempdir(), "OriginRaiseNew.FCStd")
+        self.files.append(path)
+        doc.saveCopy(path)
+        saved, savedGui = savedVisibilities(path)
+        self.assertEqual({k: saved.get(k) for k in expected}, expected)
+        self.assertEqual({k: savedGui.get(k) for k in expected}, expected)
+
+        beforeOrigins = originVisibilities(doc)
+        Gui.Selection.clearSelection()
+        Gui.runCommand("PartDesign_NewSketch")
+        pump(1.0)
+        self.assertTrue(Gui.ActiveDocument.getInEdit(), "the new sketch isn't in edit")
+        self.assertEqual(originVisibilities(doc), beforeOrigins)
+        Gui.ActiveDocument.resetEdit()
+        pump(0.5)
+        self.assertEqual(originVisibilities(doc), beforeOrigins)
+        roles = drawnRoles(origin)
+        self.assertTrue(roles["XY_Plane"] and roles["XZ_Plane"] and roles["YZ_Plane"], roles)
 
     def testFreeCADKeymapKeepsTheBodysOwn(self):
         """Under FreeCAD's keymap B's Revolve raises B's own Origin, through Visibility as before,
