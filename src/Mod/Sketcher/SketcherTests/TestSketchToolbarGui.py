@@ -124,9 +124,30 @@ def drop_toolbar(name):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
+SHELL = "User parameter:BaseApp/Preferences/Shell"
+
+
+def set_context_bar(case, on):
+    """Shell/ContextBar for one test (default on since ops#1405), put back by a cleanup."""
+    group = FreeCAD.ParamGet(SHELL)
+    had = group.GetBool("ContextBar") if "ContextBar" in group.GetBools() else None
+    group.SetBool("ContextBar", on)
+
+    def restore():
+        if had is None:
+            group.RemBool("ContextBar")
+        else:
+            group.SetBool("ContextBar", had)
+
+    case.addCleanup(restore)
+
+
 class TestSketchToolbarGui(SketcherGuiTestCase):
+    """The workbench toolbars, with the context bar switched off (Shell/ContextBar)."""
+
     def setUp(self):
         super().setUp()
+        set_context_bar(self, False)
         import PartDesignGui  # noqa: F401  the Extrude and Revolve buttons' commands
 
         # leaving a workbench saves its toolbars' visibility: leave first, then forget what was saved
@@ -254,8 +275,6 @@ class TestSketchToolbarGui(SketcherGuiTestCase):
 
 # -- the context bar (ops#1401, design row S2): the Sketch row, with Shell/ContextBar on -----------
 
-SHELL = "User parameter:BaseApp/Preferences/Shell"
-
 SKETCH_CAPTIONS = ["Draw", "Edit", "", "", "Constrain", "", ""]
 SKETCH_FRONT = [
     "Sketcher_CreateLine", "Sketcher_CompCreateRectangles", "Sketcher_CreateCircle", "Sketcher_CreateArc",
@@ -289,8 +308,7 @@ class TestSketchContextBarGui(SketcherGuiTestCase):
         import PartDesignGui  # noqa: F401  the Extrude and Revolve buttons' commands
 
         self.group = FreeCAD.ParamGet(SHELL)
-        self.had = self.group.GetBool("ContextBar", False)
-        self.group.SetBool("ContextBar", True)
+        set_context_bar(self, True)
         self.saved_prefs = []
         for sub, name, value in (
             ("dimensioning", "SeparatedDimensioningTools", True),
@@ -324,7 +342,6 @@ class TestSketchContextBarGui(SketcherGuiTestCase):
             self.flush_gui(100)
             super().tearDown()
         finally:
-            self.group.SetBool("ContextBar", self.had)
             for sub, name in (
                 ("dimensioning", "SeparatedDimensioningTools"),
                 ("dimensioning", "SingleDimensioningTool"),

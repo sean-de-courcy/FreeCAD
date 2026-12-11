@@ -86,7 +86,7 @@ void Shell::setContext(Context context)
 bool Shell::contextBarOn()
 {
     return ForkKeymap::isOnshape()
-        && App::GetApplication().GetParameterGroupByPath(paramPath)->GetBool("ContextBar", false);
+        && App::GetApplication().GetParameterGroupByPath(paramPath)->GetBool("ContextBar", true);
 }
 
 namespace

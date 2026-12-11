@@ -19,7 +19,7 @@ from PySide import QtCore
 
 from SketcherTests.GuiTestCase import FreeCADGui
 from SketcherTests.TestSketchRound3Gui import Round3GuiCase
-from SketcherTests.TestSketchToolbarGui import SEP, commands, drop_toolbar, toolbar
+from SketcherTests.TestSketchToolbarGui import SEP, commands, drop_toolbar, set_context_bar, toolbar
 
 V = FreeCAD.Vector
 TOL = 1e-6
@@ -47,6 +47,7 @@ class TestSketchToolbarFeaturesGui(Round3GuiCase):
         super().setUp()
         if not onshape_keymap():
             self.skipTest("Onshape's keymap is not the active one")
+        set_context_bar(self, False)  # the Sketch workbench toolbar, not the context bar
         # a closed 6 x 4 rectangle inside the box's top
         corners = [V(2, 2, 0), V(8, 2, 0), V(8, 6, 0), V(2, 6, 0)]
         for i in range(4):

@@ -209,8 +209,29 @@ def restore_toolbar_settings(saved):
         group.SetBool(name, value)
 
 
+SHELL = "User parameter:BaseApp/Preferences/Shell"
+
+
+def set_context_bar(case, on):
+    """Shell/ContextBar for one test (default on since ops#1405), put back by a cleanup."""
+    group = App.ParamGet(SHELL)
+    had = group.GetBool("ContextBar") if "ContextBar" in group.GetBools() else None
+    group.SetBool("ContextBar", on)
+
+    def restore():
+        if had is None:
+            group.RemBool("ContextBar")
+        else:
+            group.SetBool("ContextBar", had)
+
+    case.addCleanup(restore)
+
+
 class TestToolbarsGui(unittest.TestCase):
+    """The workbench toolbars, with the context bar switched off (Shell/ContextBar)."""
+
     def setUp(self):
+        set_context_bar(self, False)
         Gui.getMainWindow().show()
         # Workbench toolbars are built on activation: leave (which saves the toolbars' visibility),
         # forget what was saved, and come back to build them anew
@@ -288,8 +309,6 @@ if __name__ == "__main__":
 
 # -- the context bar (ops#1401, design row S2): its table, with Shell/ContextBar on -----------------
 
-SHELL = "User parameter:BaseApp/Preferences/Shell"
-
 PART_STUDIO_CAPTIONS = ["", "Sketch", "Create", "Modify", "Pattern", "Parts", "Construct", ""]
 PART_STUDIO_FRONT = [
     "Std_Undo", "Std_Redo",
@@ -327,15 +346,14 @@ def visible_toolbars():
 
 class TestContextBarGui(unittest.TestCase):
     """Shell/ContextBar on, in a Part Studio tab: the fork's bar holds 1.13's Part Studio row and
-    no workbench toolbar is shown. Off (the default), TestToolbarsGui above holds."""
+    no workbench toolbar is shown. Off, TestToolbarsGui above holds."""
 
     def setUp(self):
         if not Gui.DocumentTabs.isOn():
             self.skipTest("the context bar follows the typed tabs, on under the Onshape keymap")
         Gui.getMainWindow().show()
         self.group = App.ParamGet(SHELL)
-        self.had = self.group.GetBool("ContextBar", False)
-        self.group.SetBool("ContextBar", True)
+        set_context_bar(self, True)
         self.doc = App.newDocument("TestContextBarGui")
         self.body = self.doc.addObject("PartDesign::Body", "Body")
         self.doc.recompute()
@@ -349,7 +367,6 @@ class TestContextBarGui(unittest.TestCase):
     def tearDown(self):
         if Gui.Control.activeDialog():
             Gui.Control.closeDialog()
-        self.group.SetBool("ContextBar", self.had)
         App.closeDocument(self.doc.Name)
         Gui.activateWorkbench("PartWorkbench")
         Gui.activateWorkbench("PartDesignWorkbench")

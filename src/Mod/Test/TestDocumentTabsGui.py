@@ -2015,7 +2015,7 @@ class TestShellGui(unittest.TestCase):
 
     def contextBar(self, on):
         group = App.ParamGet(SHELL)
-        had = group.GetBool("ContextBar", False)
+        had = group.GetBool("ContextBar") if "ContextBar" in group.GetBools() else None
         group.SetBool("ContextBar", on)
         Gui.activateWorkbench("NoneWorkbench")
         pump(0.1)
@@ -2024,14 +2024,17 @@ class TestShellGui(unittest.TestCase):
         try:
             return Gui.getWorkbench("PartDesignWorkbench").listToolbars(), self.visibleToolBars()
         finally:
-            group.SetBool("ContextBar", had)
+            if had is None:
+                group.RemBool("ContextBar")
+            else:
+                group.SetBool("ContextBar", had)
             Gui.activateWorkbench("NoneWorkbench")
             pump(0.1)
             Gui.activateWorkbench("PartDesignWorkbench")
             pump(0.2)
 
     def testContextBarSwitchOffKeepsTheWorkbenchBars(self):
-        """Shell/ContextBar off (the default until row S2): the workbench builds its toolbars."""
+        """Shell/ContextBar off: the workbench builds its toolbars."""
         listed, visible = self.contextBar(False)
         self.assertIn("Part Design Modeling Features", listed)
         self.assertIn("File", listed)
@@ -2338,10 +2341,13 @@ class TestContextBarAssemblyDrawingGui(unittest.TestCase):
     def setUp(self):
         self.setUp_()
         self.group = App.ParamGet(SHELL)
-        self.had = self.group.GetBool("ContextBar", False)
+        self.had = self.group.GetBool("ContextBar") if "ContextBar" in self.group.GetBools() else None
 
     def tearDown(self):
-        self.group.SetBool("ContextBar", self.had)
+        if self.had is None:
+            self.group.RemBool("ContextBar")
+        else:
+            self.group.SetBool("ContextBar", self.had)
         pump(0.2)
         self.tearDown_()
 

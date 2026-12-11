@@ -41,8 +41,8 @@ namespace Gui
  * sketch is in edit, and signals each change. Only the tab controller (DocumentTabBar.cpp) sets it;
  * a selection or a tree click cannot.
  *
- * **Context bar switch.** Under the Onshape keymap and with `Shell/ContextBar` on (default off,
- * until the context bar of row S2 exists), a workbench hands back no toolbars
+ * **Context bar switch.** Under the Onshape keymap and with `Shell/ContextBar` on (default on
+ * since the context bar has every tab kind's rows, ops#1405), a workbench hands back no toolbars
  * (Workbench::activate), so nothing per workbench is built or saved.
  *
  * **Layout version.** A number in user.cfg (`Shell/LayoutVersion`). When the build's is higher, or
