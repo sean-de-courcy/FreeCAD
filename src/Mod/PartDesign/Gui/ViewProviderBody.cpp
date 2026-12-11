@@ -493,6 +493,38 @@ void ViewProviderBody::afterRecompute(const App::Document& /* doc */, const std:
 {
     updateStoppedDisplay();
     refreshOverlays();
+    showNewStepTip();
+}
+
+void ViewProviderBody::showNewStepTip(bool editEnding)
+{
+    // ops#1392 B0 bug 1: after OK on a new Extrude (a studio feature, its solid a step in a new
+    // part) or an Unsuppress, the step was the Tip but hidden, so the part showed nothing until
+    // its eye was clicked twice (show() shows the Tip). As there and as showTipIfNoneShown() at a
+    // dialog's close: a shown Body that shows none of its solid features shows its Tip. Not while
+    // an edit owns the display (its preview): the edit's end (onResetEdit) comes back here
+    if (!newStepTip) {
+        return;
+    }
+    auto body = getObject<PartDesign::Body>();
+    App::Document* doc = body && body->isAttachedToDocument() ? body->getDocument() : nullptr;
+    Gui::Document* gdoc = getDocument();
+    if (!doc || !gdoc || isRestoring() || doc->isPerformingTransaction()
+        || (!editEnding && gdoc->getInEdit())) {
+        return;
+    }
+    newStepTip = false;
+    App::DocumentObject* tip = body->Tip.getValue();
+    if (!tip || !body->hasObject(tip) || !body->Visibility.getValue() || !isShow()
+        || body->isRemoving()) {
+        return;
+    }
+    const bool shown = std::ranges::any_of(body->Group.getValues(), [](App::DocumentObject* obj) {
+        return obj && obj->isDerivedFrom<PartDesign::Feature>() && obj->Visibility.getValue();
+    });
+    if (!shown) {
+        tip->Visibility.setValue(true);
+    }
 }
 
 bool ViewProviderBody::isStopped() const
@@ -781,6 +813,15 @@ void ViewProviderBody::updateData(const App::Property* prop)
     if (prop == &body->Tip) {
         // We changed Tip
         App::DocumentObject* tip = body->Tip.getValue();
+
+        // FreeCAD-CH (ops#1392 B0): a studio feature's new step (an Extrude's OK, an Unsuppress)
+        // is made hidden; the Body shows it once the recompute or the edit is over
+        // (showNewStepTip). Not on restore, nor in an undo or a redo (afterUndoRedo's rule)
+        if (tip && !isRestoring() && !tip->Visibility.getValue()
+            && PartDesign::StudioList::isStep(tip) && body->getDocument()
+            && !body->getDocument()->isPerformingTransaction()) {
+            newStepTip = true;
+        }
 
         auto features = body->Group.getValues();
 
@@ -1170,6 +1211,7 @@ void ViewProviderBody::onResetEdit(const Gui::ViewProviderDocumentObject& vp)
     if (!body) {
         return;
     }
+    showNewStepTip(/*editEnding=*/true);  // ops#1392 B0
     // Rolled back with another Body's edit (ops#640 rank 32): only this Body has an edit roll
     // point without a member of its own in edit
     if (!editedMember && body->getEditRollPoint()) {

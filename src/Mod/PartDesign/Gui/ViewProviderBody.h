@@ -183,6 +183,10 @@ private:
     bool undoChangedShown = false;
     fastsignals::scoped_connection m_UndoConn;
     fastsignals::scoped_connection m_RedoConn;
+    /// FreeCAD-CH (ops#1392 B0): the Tip moved to a studio step, which the projection makes hidden
+    /// (StudioList::project): shown by showNewStepTip() once no recompute or edit owns the display
+    bool newStepTip = false;
+    void showNewStepTip(bool editEnding = false);
 
     void onInEdit(const Gui::ViewProviderDocumentObject& vp);
     void onResetEdit(const Gui::ViewProviderDocumentObject& vp);
