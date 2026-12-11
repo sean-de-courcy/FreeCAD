@@ -2322,3 +2322,101 @@ class TestShellLayoutGui(unittest.TestCase):
         with open(cfg, "rb") as f:
             self.assertEqual(f.read(), before)
         self.assertEqual(self.backups(self.dir), [])
+
+
+class TestContextBarAssemblyDrawingGui(unittest.TestCase):
+    """ops#1405, design row S3: with Shell/ContextBar on, an Assembly tab and a Drawing tab show
+    their 1.13 rows on the context bar; in an Assembly tab Insert and Fastened are on the bar and
+    no watcher panel offers them. Off, the watcher panels are as before."""
+
+    setUp_ = TestDocumentTabsGui.setUp
+    tearDown_ = TestDocumentTabsGui.tearDown
+    newDocument = TestDocumentTabsGui.newDocument
+    model = TestDocumentTabsGui.model
+    switch = TestDocumentTabsGui.switch
+
+    def setUp(self):
+        self.setUp_()
+        self.group = App.ParamGet(SHELL)
+        self.had = self.group.GetBool("ContextBar", False)
+
+    def tearDown(self):
+        self.group.SetBool("ContextBar", self.had)
+        pump(0.2)
+        self.tearDown_()
+
+    def bar(self):
+        return GuiTabs.contextBar()
+
+    def watcherButtons(self):
+        """Visible buttons outside the context bar offering an assembly command: the watchers'
+        task panels."""
+        found = []
+        for button in Gui.getMainWindow().findChildren(QtWidgets.QAbstractButton):
+            if not button.isVisible():
+                continue
+            parent = button.parentWidget()
+            inBar = False
+            while parent is not None:
+                if parent.objectName() == "ContextBar":
+                    inBar = True
+                    break
+                parent = parent.parentWidget()
+            if inBar:
+                continue
+            action = button.defaultAction() if isinstance(button, QtWidgets.QToolButton) else None
+            name = action.objectName() if action else ""
+            if name.startswith("Assembly_CreateJoint") or name == "Assembly_Insert":
+                found.append(name)
+        return found
+
+    def assemblyTab(self, on):
+        self.group.SetBool("ContextBar", on)
+        self.model()
+        self.switch("*")
+        self.switch("Assembly")
+        pump(0.5)
+        self.assertEqual(GuiTabs.context(), "Assembly")
+        self.assertEqual(Gui.activeWorkbench().name(), "AssemblyWorkbench")
+
+    def testAssemblyBar(self):
+        self.assemblyTab(True)
+        bar = self.bar()
+        self.assertEqual([g[0] for g in bar], ["", "", "Mate", "Pattern", "", "Tools", ""])
+        front = [c for g in bar for c in g[1]]
+        self.assertIn("Assembly_Insert", front)
+        self.assertIn("Assembly_CreateJointFixed", front)
+        tools = [g for g in bar if g[0] == "Tools"][0]
+        self.assertIn("Assembly_CreateSimulation", tools[2])
+        self.assertEqual(self.watcherButtons(), [])
+
+    def testAssemblyWatchersWithTheBarOff(self):
+        self.assemblyTab(False)
+        self.assertEqual(self.bar(), [])
+        self.assertIn("Assembly_Insert", self.watcherButtons())
+
+    def testDrawingBar(self):
+        if not techDrawTemplateReadable():
+            self.skipTest("no readable TechDraw template")
+        self.group.SetBool("ContextBar", True)
+        self.model(assembly=False)
+        GuiTabs.create(self.doc, "Drawing")
+        pump(0.5)
+        self.assertEqual(GuiTabs.context(), "Drawing")
+        bar = self.bar()
+        self.assertEqual([g[0] for g in bar], ["", "Insert", "Dimension", "Annotate", ""])
+        self.assertEqual(
+            [c for g in bar for c in g[1]],
+            [
+                "Std_Undo", "Std_Redo", "TechDraw_View", "TechDraw_Dimension", "TechDraw_Balloon",
+                "TechDraw_LeaderLine", "TechDraw_FaceCenterLine", "TechDraw_Hatch",
+                "TechDraw_ExportPagePDF",
+            ],
+        )  # fmt: skip
+        shown = {
+            tb.objectName()
+            for tb in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
+            if tb.isVisible() and tb.objectName()
+        }
+        self.assertIn("ContextBar", shown)
+        self.assertNotIn("TechDraw Views", shown)

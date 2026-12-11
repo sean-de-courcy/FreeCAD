@@ -315,12 +315,19 @@ class AssemblyWorkbench(Workbench):
         watchers = [
             AssemblyCreateWatcher(),
             AssemblyActivateWatcher(),
-            AssemblyInsertWatcher(),
-            # FreeCAD-CH (ops#640, rank 60): no grounding step; Onshape asks for no fixed part
-            AssemblyJointsWatcher(),
-            AssemblyToolsWatcher(),
-            AssemblySimulationWatcher(),
         ]
+        # FreeCAD-CH (ops#1405, design row S3): with the context bar on (Onshape keymap and
+        # Shell/ContextBar), Insert, the mates, Tools and Simulation are on the bar, so their
+        # watcher panels are not registered
+        tabs = getattr(FreeCADGui, "DocumentTabs", None)
+        if not (tabs and tabs.contextBarOn()):
+            watchers += [
+                AssemblyInsertWatcher(),
+                # FreeCAD-CH (ops#640, rank 60): no grounding step; Onshape asks for no fixed part
+                AssemblyJointsWatcher(),
+                AssemblyToolsWatcher(),
+                AssemblySimulationWatcher(),
+            ]
         FreeCADGui.Control.addTaskWatcher(watchers)
 
 

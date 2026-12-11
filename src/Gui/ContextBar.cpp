@@ -130,6 +130,80 @@ const std::vector<Group>& sketch()
     return rows;
 }
 
+// FreeCAD-CH (ops#1405, row S3): "Mate" is the one word for joints on the bar
+const std::vector<Group>& assembly()
+{
+    static const std::vector<Group> rows = {
+        {"", {"Std_Undo", "Std_Redo"}, {}},
+        {"", {"Assembly_Insert"}, {}},
+        {"Mate",
+         {"Assembly_CreateJointFixed",
+          "Assembly_CreateJointRevolute",
+          "Assembly_CreateJointSlider",
+          "Assembly_CreateJointPlanar",
+          "Assembly_CreateJointCylindrical",
+          "Assembly_CreateJointBall",
+          "Assembly_CreateJointParallel"},
+         {"Assembly_CreateJointDistance",
+          "Assembly_CreateJointPerpendicular",
+          "Assembly_CreateJointAngle",
+          "Assembly_CreateJointRackPinion",
+          "Assembly_CreateJointScrew",
+          "Assembly_CreateJointGearBelt",
+          "Assembly_CreateJointRigidGroup",
+          "Assembly_ToggleGrounded"}},
+        {"Pattern", {"Assembly_CreatePatternLinear", "Assembly_CreatePatternCircular"}, {}},
+        {"", {"Assembly_ToggleSnapMode", "Assembly_ToggleShowMatesMode"}, {}},
+        {"Tools",
+         {},
+         {"Assembly_SolveAssembly",
+          "Assembly_CreateView",
+          "Assembly_CreateSnapshot",
+          "Assembly_CreateSimulation",
+          "Assembly_CreateBom",
+          "Assembly_ExportASMT"}},
+        {rightEnd, {"Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle"}, {}},
+    };
+    return rows;
+}
+
+// Short on purpose: the team had no drawings in Onshape (design row S3)
+const std::vector<Group>& drawing()
+{
+    static const std::vector<Group> rows = {
+        {"", {"Std_Undo", "Std_Redo"}, {}},
+        {"Insert",
+         {"TechDraw_View"},
+         {"TechDraw_ProjectionGroup",
+          "TechDraw_SectionView",
+          "TechDraw_ComplexSection",
+          "TechDraw_DetailView",
+          "TechDraw_BrokenView",
+          "TechDraw_ActiveView",
+          "TechDraw_PageDefault"}},
+        {"Dimension",
+         {"TechDraw_Dimension"},
+         {"TechDraw_LengthDimension",
+          "TechDraw_HorizontalDimension",
+          "TechDraw_VerticalDimension",
+          "TechDraw_RadiusDimension",
+          "TechDraw_DiameterDimension",
+          "TechDraw_AngleDimension",
+          "TechDraw_3PtAngleDimension",
+          "TechDraw_AreaDimension"}},
+        {"Annotate",
+         {"TechDraw_Balloon", "TechDraw_LeaderLine", "TechDraw_FaceCenterLine", "TechDraw_Hatch"},
+         {"TechDraw_2LineCenterLine",
+          "TechDraw_2PointCenterLine",
+          "TechDraw_RichTextAnnotation",
+          "TechDraw_WeldSymbol",
+          "TechDraw_SurfaceFinishSymbols",
+          "TechDraw_GeometricHatch"}},
+        {"", {"TechDraw_ExportPagePDF"}, {"TechDraw_ExportPageDXF", "TechDraw_ExportPageSVG", "TechDraw_PrintAll"}},
+    };
+    return rows;
+}
+
 ParameterGrp::handle shellParams()
 {
     return App::GetApplication().GetParameterGroupByPath(Shell::paramPath);
@@ -145,8 +219,11 @@ const std::vector<ContextBar::Group>& ContextBar::table(Shell::Context context)
             return partStudio();
         case Shell::Context::Sketch:
             return sketch();
+        case Shell::Context::Assembly:
+            return assembly();
+        case Shell::Context::Drawing:
+            return drawing();
         default:
-            // Assembly and Drawing: row S3
             return none;
     }
 }
