@@ -218,13 +218,17 @@ class TestSketchConstraintChipsGui(SketcherGuiTestCase):
         name = f"Constraint{horizontal + 1}"
         self.enter()
 
-        found = self.hits(self.viewport_point(V(15, 0, 0)), name, 40)
+        # The viewport points are device pixels: on a Retina display (macOS, a ratio of 2) the
+        # 16 px chip covers 32 of them (ops#673)
+        ratio = self.device_pixel_ratio(self.view.graphicsView().viewport())
+        side = int(round(CHIP * ratio))
+        found = self.hits(self.viewport_point(V(15, 0, 0)), name, int(round(40 * ratio)))
         self.assertTrue(found, "Expected the horizontal constraint's chip near the line's middle")
         xs = [p[0] for p in found]
         ys = [p[1] for p in found]
-        self.assertLessEqual(max(xs) - min(xs) + 1, CHIP + 1, "Hover area wider than the chip")
-        self.assertLessEqual(max(ys) - min(ys) + 1, CHIP + 1, "Hover area taller than the chip")
-        self.assertGreaterEqual(len(found), (CHIP - 4) ** 2, "Hover area smaller than the chip")
+        self.assertLessEqual(max(xs) - min(xs) + 1, side + 1, "Hover area wider than the chip")
+        self.assertLessEqual(max(ys) - min(ys) + 1, side + 1, "Hover area taller than the chip")
+        self.assertGreaterEqual(len(found), (side - 4) ** 2, "Hover area smaller than the chip")
 
         center = (sum(xs) // len(xs), sum(ys) // len(ys))
         viewport = self.view.graphicsView().viewport()
