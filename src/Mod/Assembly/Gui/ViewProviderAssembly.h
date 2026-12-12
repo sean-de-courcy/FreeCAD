@@ -42,6 +42,7 @@ class SoFieldSensor;
 namespace Gui
 {
 class SoTransformDragger;
+class ViewProviderCoordinateSystem;
 class View3DInventorViewer;
 }  // namespace Gui
 
@@ -336,6 +337,10 @@ private:
     QPointer<QLineEdit> triadBox;
     // A body drag that starts while the triad is shown hides it; it comes back moved with the part
     bool triadShownBeforeMove = false;
+    /// FreeCAD-CH (ops#1404): the assembly origin's point raised in memory during the edit
+    bool originPointShown = false;
+    void showOriginPointOnly(bool on);
+    Gui::ViewProviderCoordinateSystem* originView() const;
     App::DocumentObject* triadAnchor = nullptr;
     Base::Placement triadAnchorPlc;
 

@@ -71,6 +71,8 @@
 #include <Gui/BitmapFactory.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
+#include <Gui/ForkKeymap.h>
+#include <Gui/ViewProviderCoordinateSystem.h>
 #include <Gui/TaskView/TaskView.h>
 #include <Gui/Workbench.h>
 #include <Gui/WorkbenchManager.h>
@@ -398,6 +400,7 @@ bool ViewProviderAssembly::setEdit(int mode)
 
         setDragger();
         attachSelection();
+        showOriginPointOnly(true);
 
         updateTaskPanel(true);
 
@@ -463,6 +466,7 @@ void ViewProviderAssembly::unsetEdit(int mode)
 
         unsetDragger();
         detachSelection();
+        showOriginPointOnly(false);
 
         // Before the early return below: a document being closed has no active view (ops#651)
         disconnectEditSignals();
@@ -489,6 +493,40 @@ void ViewProviderAssembly::unsetEdit(int mode)
         return;
     }
     ViewProviderPart::unsetEdit(mode);
+}
+
+Gui::ViewProviderCoordinateSystem* ViewProviderAssembly::originView() const
+{
+    auto* assembly = getObject<AssemblyObject>();
+    App::DocumentObject* origin = assembly ? assembly->Origin.getValue() : nullptr;
+    return origin ? dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+                        Gui::Application::Instance->getViewProvider(origin)
+                    )
+                  : nullptr;
+}
+
+void ViewProviderAssembly::showOriginPointOnly(bool on)
+{
+    // FreeCAD-CH (ops#1404, GUI V1 (d)): under the Onshape keymap the Assembly tab draws the
+    // assembly origin's point and nothing else of it, as Onshape's; V1's raise in memory, so
+    // Visibility stays as saved (R3). A second setEdit (a tab switch) keeps the one raise
+    if (on == originPointShown) {
+        return;
+    }
+    if (on && !Gui::ForkKeymap::isOnshape()) {
+        return;
+    }
+    originPointShown = on;
+    auto* vp = originView();
+    if (!vp) {
+        return;
+    }
+    if (on) {
+        vp->setTemporaryVisibility(Gui::DatumElement::Origin);
+    }
+    else {
+        vp->resetTemporaryVisibility();
+    }
 }
 
 void ViewProviderAssembly::disconnectEditSignals()
@@ -1990,7 +2028,12 @@ void ViewProviderAssembly::onSelectionChanged(const Gui::SelectionChanges& msg)
             bool element = !names.empty() && !names.back().empty();
             bool point = msg.hasPickedPoint || (element && (msg.x != 0 || msg.y != 0 || msg.z != 0));
             Base::Vector3d picked(msg.x, msg.y, msg.z);
-            initMoveDragger(point ? &picked : nullptr);
+            // FreeCAD-CH (ops#1404, GUI V1 (d)): under the Onshape keymap the triad shows on a
+            // click (a pick with its point, GC-T1), never by itself: not for a selection without
+            // a point (Insert's, the tree's, a script's). One already shown takes the new instance
+            if (point || getDraggerVisibility() || !Gui::ForkKeymap::isOnshape()) {
+                initMoveDragger(point ? &picked : nullptr);
+            }
         }
     }
     if (msg.Type == Gui::SelectionChanges::ClrSelection
