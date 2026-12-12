@@ -5345,7 +5345,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         """T21 / T36: "Select reference..." shows the axis row, armed; the x = -1 line picked is
         its entry (exact) and the axis; the V axis chosen again hides the row."""
         feature = self.revolution(groove)
-        self.edit(feature, count=0)
+        self.edit(feature, count=1)  # the Profile row (ops#1403)
         combo = self.axisCombo()
         self.assertFalse(any("?" in combo.itemText(i) for i in range(combo.count())))
         field = findField("fieldReferenceAxis")
@@ -5555,7 +5555,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         turn each way: 2 x 4 pi of the ring (Pappus: 2 pi x 2 x 4 / 4 each), added to the core
         (2 pi) or taken from the cylinder (50 pi)."""
         feature = self.revolution(groove, core=not groove)
-        self.edit(feature, count=0)
+        self.edit(feature, count=1)  # the Profile row (ops#1403)
         sides = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "sidesMode")
         self.choose(sides, 1)
         first = findField("fieldUpToFace")
@@ -5709,7 +5709,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         and the sketch hidden again; OK closes the dialog (B15's throw)."""
         self.helixPreview()
         sketch, helix = self.coil()
-        self.edit(helix, count=0)
+        self.edit(helix, count=1)  # the Profile row (ops#1403)
         sketch.ViewObject.Visibility = False
         pump(0.1)
         field = findField("fieldReferenceAxis")
@@ -5732,7 +5732,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         """B15: the axis row armed, the References panel takes the selection (its gate goes):
         the row disarms and OK still closes."""
         sketch, helix = self.coil()
-        self.edit(helix, count=0)
+        self.edit(helix, count=1)  # the Profile row (ops#1403)
         field = findField("fieldReferenceAxis")
         self.selectReference("axis")
         self.assertTrue(waitFor(lambda: armed(field)))
@@ -5773,7 +5773,7 @@ class TestReferenceFieldGui(unittest.TestCase):
             return abs((azimuth - 60 + 90) % 180 - 90)
 
         self.assertNotAlmostEqual(fromPlane(), 45, places=1)
-        self.edit(feature, count=0)
+        self.edit(feature, count=1)  # the Profile row (ops#1403)
         start = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "startMode")
         self.choose(start, 2)
         startField = findField("fieldStartReference")
@@ -5810,7 +5810,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         """Review (5): Delete in the axis row (armed by "Select reference...", showing the axis
         there is) doesn't clear the axis: refused with a message."""
         feature = self.revolution()
-        self.edit(feature, count=0)
+        self.edit(feature, count=1)  # the Profile row (ops#1403)
         field = findField("fieldReferenceAxis")
         self.selectReference("axis")
         self.assertTrue(waitFor(lambda: armed(field)), "the axis row isn't armed")
@@ -5827,7 +5827,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         """Review (6): the x = -1 line picked in the row, then the row's own undo (Ctrl+Z, the row
         disarmed): the axis is the V axis again and the box shows it, the row hidden."""
         feature = self.revolution()
-        self.edit(feature, count=0)
+        self.edit(feature, count=1)  # the Profile row (ops#1403)
         combo = self.axisCombo()
         field = findField("fieldReferenceAxis")
         self.selectReference("axis")
@@ -5851,7 +5851,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         """Review (7): the profile hidden, the axis row armed shows it; the dialog closed
         (Control.closeDialog) while the row is armed: the profile is hidden again."""
         sketch, helix = self.coil()
-        self.edit(helix, count=0)
+        self.edit(helix, count=1)  # the Profile row (ops#1403)
         sketch.ViewObject.Visibility = False
         pump(0.1)
         field = findField("fieldReferenceAxis")

@@ -863,6 +863,11 @@ class ApplyDockWidget: public ParamHandler
 public:
     bool onChange(const ParamKey*) override
     {
+        // FreeCAD-CH (ops#1403): the first-start pack sets these before the main window exists,
+        // which builds its docks from them; an OverlayManager made now would have no parent
+        if (!getMainWindow()) {
+            return false;
+        }
         OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadPause);
         return true;
     }

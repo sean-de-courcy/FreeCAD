@@ -3185,6 +3185,8 @@ void TaskDlgFeatureParameters::flattenForOnshape()
             continue;
         }
         if (wgt == titleBox.data()) {
+            // TaskView::showDialog gave the first titled box the title (ops#1403); this one wins
+            box->setHeader(true);
             box->setExpandable(false);
         }
         else {
