@@ -24,6 +24,7 @@
 
 
 #include <QAction>
+#include <QLayout>
 #include <QListWidget>
 #include <QMessageBox>
 
@@ -41,6 +42,7 @@
 #include <Mod/Part/App/GizmoHelper.h>
 
 #include "ui_TaskFilletParameters.h"
+#include "CardForm.h"
 #include "ReferenceField.h"
 #include "TaskFilletParameters.h"
 
@@ -63,6 +65,13 @@ TaskFilletParameters::TaskFilletParameters(ViewProviderDressUp* DressUpView, QWi
     createBaseField(ui->baseFieldPlaceholder);
     bool useAllEdges = pcFillet->UseAllEdges.getValue();
     ui->checkBoxUseAllEdges->setChecked(useAllEdges);
+    // More (GUI C2, ops#1408): Use all edges, which Onshape's dialog doesn't have; open when on
+    auto more = new CardMore(proxy);
+    more->add(ui->checkBoxUseAllEdges);
+    if (QLayout* layout = proxy->layout()) {
+        layout->addWidget(more);
+    }
+    more->setOpen(useAllEdges);
     baseField->setEnabled(!useAllEdges);
     ui->checkBoxTangentPropagation->setChecked(pcFillet->TangentPropagation.getValue());
     double r = pcFillet->Radius.getValue();

@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 #include <QAction>
+#include <QLayout>
 #include <QFontMetrics>
 #include <QListWidget>
 #include <QMessageBox>
@@ -48,6 +49,7 @@
 #include <Base/Converter.h>
 
 #include "ui_TaskChamferParameters.h"
+#include "CardForm.h"
 #include "ReferenceField.h"
 #include "TaskChamferParameters.h"
 
@@ -73,6 +75,13 @@ TaskChamferParameters::TaskChamferParameters(ViewProviderDressUp* DressUpView, Q
 
     bool useAllEdges = pcChamfer->UseAllEdges.getValue();
     ui->checkBoxUseAllEdges->setChecked(useAllEdges);
+    // More (GUI C2, ops#1408): Use all edges, which Onshape's dialog doesn't have; open when on
+    auto more = new CardMore(proxy);
+    more->add(ui->checkBoxUseAllEdges);
+    if (QLayout* layout = proxy->layout()) {
+        layout->addWidget(more);
+    }
+    more->setOpen(useAllEdges);
     baseField->setEnabled(!useAllEdges);
     ui->checkBoxTangentPropagation->setChecked(pcChamfer->TangentPropagation.getValue());
     // A new chamfer's edges field takes the focus when the dialog opens (Q2), and keeps it

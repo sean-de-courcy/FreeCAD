@@ -147,6 +147,8 @@ SET(PartDesignGuiTaskDlgs_SRCS
     TaskFeatureParameters.h
     ReferenceActions.cpp
     ReferenceActions.h
+    CardForm.cpp
+    CardForm.h
     ReferenceField.cpp
     ReferenceField.h
     RollbackView.cpp

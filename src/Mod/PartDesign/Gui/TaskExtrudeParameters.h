@@ -66,6 +66,7 @@ class ProfileBased;
 namespace PartDesignGui
 {
 
+class CardGate;
 class ReferenceField;
 
 class TaskExtrudeParameters: public TaskSketchBasedParameters
@@ -274,6 +275,9 @@ private:
     QCheckBox* secondEnd = nullptr;
     QCheckBox* startingOffset = nullptr;
     QCheckBox* draft = nullptr;
+    // GUI C2 (ops#1408): the Direction gate over the direction box
+    CardGate* directionGate = nullptr;
+    bool directionIsNormal() const;
 
     /// The reference fields, in place of the `.ui` placeholders (ops#150).
     void createFields();

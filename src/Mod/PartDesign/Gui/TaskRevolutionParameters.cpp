@@ -29,6 +29,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QListView>
 #include <QPointer>
 #include <QSignalBlocker>
@@ -46,6 +47,7 @@
 #include <Base/Rotation.h>
 #include <Base/Tools.h>
 #include <Gui/Application.h>
+#include <Gui/BitmapFactory.h>
 #include <Gui/CommandT.h>
 #include <Gui/MainWindow.h>
 #include <Gui/Selection/Selection.h>
@@ -62,6 +64,7 @@
 #include "ui_TaskRevolutionParameters.h"
 #include "Utils.h"
 #include "TaskRevolutionParameters.h"
+#include "CardForm.h"
 #include "ViewProviderGroove.h"
 #include "ViewProviderRevolution.h"
 #include "ReferenceSelection.h"
@@ -534,14 +537,43 @@ void TaskRevolutionParameters::createOnshapeFields()
     fullRevolve = new QCheckBox(tr("Full revolve"), proxy);
     fullRevolve->setObjectName(QStringLiteral("checkBoxFullRevolve"));
     grid->addWidget(fullRevolve, 6, 0, 1, 2);
+    // GUI C2 (ops#1408): the end type with a flip icon, the Flip box beside it, its words a
+    // tooltip (it shows and hides with the end type)
     ui->verticalLayout->removeWidget(ui->checkBoxReversed);
-    grid->addWidget(ui->checkBoxReversed, firstSide2Row, 0, 1, 2);
+    {
+        int index = grid->indexOf(ui->changeMode);
+        if (index >= 0) {
+            grid->getItemPosition(index, &row, &column, &rowSpan, &columnSpan);
+            grid->removeWidget(ui->changeMode);
+            auto endRow = new QHBoxLayout();
+            endRow->setContentsMargins(0, 0, 0, 0);
+            endRow->addWidget(ui->changeMode, 1);
+            endRow->addWidget(ui->checkBoxReversed);
+            grid->addLayout(endRow, row, column, rowSpan, columnSpan);
+        }
+        else {
+            grid->addWidget(ui->checkBoxReversed, firstSide2Row, 0, 1, 2);
+        }
+        ui->checkBoxReversed->setToolTip(ui->checkBoxReversed->text());
+        ui->checkBoxReversed->setText(QString());
+        ui->checkBoxReversed->setIcon(Gui::BitmapFactory().iconFromTheme("PartDesign_Flip_Direction"));
+    }
     symmetric = new QCheckBox(tr("Symmetric"), proxy);
     symmetric->setObjectName(QStringLiteral("checkBoxSymmetric"));
     grid->addWidget(symmetric, firstSide2Row + 1, 0, 1, 2);
     secondEnd = new QCheckBox(tr("Second end position"), proxy);
     secondEnd->setObjectName(QStringLiteral("checkBoxSecondEnd"));
     grid->addWidget(secondEnd, firstSide2Row + 2, 0, 1, 2);
+
+    // More (GUI C2): the start and Recompute on change, which Onshape's dialog doesn't have; open
+    // when the start isn't the profile's plane
+    auto more = new CardMore(proxy);
+    more->addRow(ui->labelStart, ui->startMode);
+    more->add(ui->checkBoxUpdateView);
+    ui->verticalLayout->addWidget(more);
+    if (auto revolved = getObject<PartDesign::Revolved>()) {
+        more->setOpen(revolved->StartType.getValue() != static_cast<long>(StartMode::ProfilePlane));
+    }
 
     connect(fullRevolve, &QCheckBox::toggled, this, [this](bool on) {
         onFullRevolveToggled(on);

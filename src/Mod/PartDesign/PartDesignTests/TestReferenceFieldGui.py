@@ -144,6 +144,14 @@ def fields():
     return sorted(found, key=lambda w: w.mapTo(Gui.getMainWindow(), QtCore.QPoint(0, 0)).y())
 
 
+def openMore():
+    """The dialog's More fold opened (GUI C2, ops#1408), as a user does."""
+    toggle = Gui.getMainWindow().findChild(QtWidgets.QToolButton, "cardMoreToggle")
+    if toggle is not None and not toggle.isChecked():
+        toggle.click()
+        settle()
+
+
 def entries(field):
     return field.findChild(QtWidgets.QListWidget, "entries")
 
@@ -5653,6 +5661,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         core = self.doc.getObject("Cylinder")
         self.edit(feature, count=1)
         shown = self.visibilities(feature, core, self.ringSketch)
+        openMore()  # the start sits in More (ops#1408)
         start = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "startMode")
         self.choose(start, 2)
         startField = findField("fieldStartReference")
@@ -5774,6 +5783,7 @@ class TestReferenceFieldGui(unittest.TestCase):
 
         self.assertNotAlmostEqual(fromPlane(), 45, places=1)
         self.edit(feature, count=1)  # the Profile row (ops#1403)
+        openMore()  # the start sits in More (ops#1408)
         start = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "startMode")
         self.choose(start, 2)
         startField = findField("fieldStartReference")

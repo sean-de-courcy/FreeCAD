@@ -107,6 +107,7 @@ from PartDesignTests.TestDialogFlowGui import TestAnotherToolGui  # FreeCAD-CH, 
 from PartDesignTests.TestDialogFlowGui import TestStudioPlanesStayGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestTaskCardGui import TestTaskCardGui  # FreeCAD-CH, ops#1403 GUI C1
 from PartDesignTests.TestTaskCardGui import TestTaskCardOverlayGui  # FreeCAD-CH, ops#1403 GUI C1
+from PartDesignTests.TestCardFormGui import TestCardFormGui  # FreeCAD-CH, ops#1408 GUI C2
 from PartDesignTests.TestRevolveFieldsGui import TestRevolveFieldsGui  # FreeCAD-CH, ops#640 ranks 20, 21, 52
 from PartDesignTests.TestRevolveFieldsGui import TestOperationRowGui  # FreeCAD-CH, ops#640 rank 20
 from PartDesignTests.TestLoftFilletOptionsGui import TestLoftConditionsGui  # FreeCAD-CH, ops#655

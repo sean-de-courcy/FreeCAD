@@ -47,6 +47,7 @@
 #include <Base/Tools.h>
 #include <Base/UnitsApi.h>
 #include <Gui/Application.h>
+#include <Gui/BitmapFactory.h>
 #include <Gui/Command.h>
 #include <Gui/Tools.h>
 #include <Gui/Inventor/Draggers/Gizmo.h>
@@ -66,6 +67,7 @@
 
 #include "ui_TaskPadPocketParameters.h"
 #include "TaskExtrudeParameters.h"
+#include "CardForm.h"
 #include "TaskTransformedParameters.h"
 #include "ReferenceField.h"
 #include "ReferenceSelection.h"
@@ -734,6 +736,56 @@ void TaskExtrudeParameters::createOnshapeFields()
     // Recompute on change: always (Onshape has no such box)
     ui->checkBoxUpdateView->hide();
 
+    // GUI C2 (ops#1408): the end type with a flip icon, the Opposite direction box beside it,
+    // its words a tooltip
+    {
+        int index = grid->indexOf(ui->changeMode);
+        if (index >= 0) {
+            grid->getItemPosition(index, &row, &column, &rowSpan, &columnSpan);
+            grid->removeWidget(ui->changeMode);
+            if (QLayout* layout = proxy->layout()) {
+                layout->removeWidget(ui->checkBoxReversed);
+            }
+            auto endRow = new QHBoxLayout();
+            endRow->setContentsMargins(0, 0, 0, 0);
+            endRow->addWidget(ui->changeMode, 1);
+            endRow->addWidget(ui->checkBoxReversed);
+            grid->addLayout(endRow, row, column, rowSpan, columnSpan);
+            ui->checkBoxReversed->setText(QString());
+            ui->checkBoxReversed->setIcon(Gui::BitmapFactory().iconFromTheme("PartDesign_Flip_Direction"));
+            ui->checkBoxReversed->setToolTip(tr("Opposite direction"));
+            ui->line->hide();
+        }
+    }
+    // Direction: gated, the direction box shows while ticked; ticked on open when the
+    // direction isn't the profile's normal. The user's untick puts back the direction there was
+    // at the tick (the normal when it opened ticked)
+    auto directionBox = new QCheckBox(tr("Direction"), proxy);
+    directionBox->setObjectName(QStringLiteral("checkBoxDirection"));
+    if (QBoxLayout* layout = ui->verticalLayout) {
+        int index = layout->indexOf(ui->groupBox);
+        layout->insertWidget(index < 0 ? layout->count() : index, directionBox);
+    }
+    directionGate = new CardGate(directionBox, {ui->groupBox}, this);
+    directionGate->setTicked(!directionIsNormal());
+    directionGate->setSnapshot(
+        [this]() { return QVariant(ui->directionCB->currentIndex()); },
+        [this](const QVariant& value) {
+            int index = value.isValid() ? value.toInt() : static_cast<int>(DirectionModes::Normal);
+            if (index == DirectionModes::Select || index < 0 || index >= ui->directionCB->count()) {
+                index = DirectionModes::Normal;
+            }
+            if (axisField && axisField->isArmed()) {
+                axisField->setArmed(false);
+            }
+            // nothing written when the direction is the one there was
+            if (index != ui->directionCB->currentIndex()) {
+                ui->directionCB->setCurrentIndex(index);
+                onDirectionCBChanged(index);
+            }
+        }
+    );
+
     draft->setChecked(
         std::abs(extrude->TaperAngle.getValue()) > Precision::Angular()
         || std::abs(extrude->TaperAngle2.getValue()) > Precision::Angular()
@@ -773,6 +825,21 @@ void TaskExtrudeParameters::createOnshapeFields()
         updateUI(Side::First);
         setGizmoPositions();
     });
+}
+
+bool TaskExtrudeParameters::directionIsNormal() const
+{
+    auto extrude = getObject<PartDesign::FeatureExtrude>();
+    if (!extrude || extrude->UseCustomVector.getValue()) {
+        return !extrude;
+    }
+    App::DocumentObject* axis = extrude->ReferenceAxis.getValue();
+    if (!axis) {
+        return true;
+    }
+    const std::vector<std::string>& subs = extrude->ReferenceAxis.getSubValues();
+    const std::string sub = subs.empty() ? std::string() : subs.front();
+    return axis == extrude->Profile.getValue() && (sub.empty() || sub == "N_Axis");
 }
 
 void TaskExtrudeParameters::setSides(SidesMode mode)
@@ -1742,7 +1809,11 @@ void TaskExtrudeParameters::applyParameters()
         App::DocumentObject* axis = nullptr;
         std::vector<std::string> axisSubs;
         getReferenceAxis(axis, axisSubs);
-        if (!extrude || !unchanged(extrude->ReferenceAxis, axis, axisSubs)) {
+        // the normal kept as the normal: an empty axis stays empty (GUI C2, ops#1408: the form
+        // writes nothing the user didn't touch)
+        const bool normalKept = extrude && ui->directionCB->currentIndex() == DirectionModes::Normal
+            && !getCustom() && directionIsNormal();
+        if (!normalKept && (!extrude || !unchanged(extrude->ReferenceAxis, axis, axisSubs))) {
             FCMD_OBJ_CMD(obj, "ReferenceAxis = " << getReferenceAxis());
         }
     }
