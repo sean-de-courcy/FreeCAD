@@ -37,6 +37,7 @@
 #include "Control.h"
 #include "DockWindowManager.h"
 #include "ForkKeymap.h"
+#include "Shell.h"
 #include "MainWindow.h"
 #include "MenuManager.h"
 #include "PythonWorkbenchPy.h"
@@ -453,11 +454,24 @@ void Workbench::activated()
 void Workbench::deactivated()
 {}
 
-bool Workbench::activate()
+ToolBarItem* Workbench::toolBarsToBuild() const
 {
+    // FreeCAD-CH (ops#1399, design row S1): under the Onshape keymap with the shell's context bar
+    // switched on (Shell/ContextBar), a workbench hands back no toolbars, its custom and
+    // manipulated ones included: nothing per workbench is built, so nothing per workbench is
+    // saved at exit. The workbench still loads its module and gives the context menus
+    if (Shell::contextBarOn()) {
+        return new ToolBarItem;
+    }
     ToolBarItem* tb = setupToolBars();
     setupCustomToolbars(tb, "Toolbar");
     WorkbenchManipulator::changeToolBars(tb);
+    return tb;
+}
+
+bool Workbench::activate()
+{
+    ToolBarItem* tb = toolBarsToBuild();
     ToolBarManager::getInstance()->setup(tb);
     delete tb;
 
@@ -513,9 +527,7 @@ void Workbench::removeTaskWatcher()
 
 std::list<std::string> Workbench::listToolbars() const
 {
-    std::unique_ptr<ToolBarItem> tb(setupToolBars());
-    setupCustomToolbars(tb.get(), "Toolbar");
-    WorkbenchManipulator::changeToolBars(tb.get());
+    std::unique_ptr<ToolBarItem> tb(toolBarsToBuild());
 
     std::list<std::string> bars;
     QList<ToolBarItem*> items = tb->getItems();
@@ -527,9 +539,7 @@ std::list<std::string> Workbench::listToolbars() const
 
 std::list<std::pair<std::string, std::list<std::string>>> Workbench::getToolbarItems() const
 {
-    std::unique_ptr<ToolBarItem> tb(setupToolBars());
-    setupCustomToolbars(tb.get(), "Toolbar");
-    WorkbenchManipulator::changeToolBars(tb.get());
+    std::unique_ptr<ToolBarItem> tb(toolBarsToBuild());
 
     std::list<std::pair<std::string, std::list<std::string>>> itemsList;
     QList<ToolBarItem*> items = tb->getItems();
@@ -866,7 +876,8 @@ MenuItem* StdWorkbench::setupMenuBar() const
           << "Separator"
           << "Std_Workbench"
           << "Std_ToolBarMenu"
-          << "Std_DockViewMenu";
+          << "Std_DockViewMenu"
+          << "Std_ResetLayout";
     if (DockWindowManager::instance()->isOverlayActivated()) {
         *view << "Std_DockOverlay";
     }

@@ -43,6 +43,11 @@ public:
     static void setupApplication();
     /// The fork's first-start pack on a new settings folder, before the main window exists
     static void applyFirstStartPack();
+    /// The layout reset of an existing settings folder, when the build's layout version is higher
+    /// or View > Reset layout asked for it (ops#1399), before the main window exists
+    static void resetLayoutIfStale();
+    /// Whether this run starts tests (-t) or a script or macro from the command line
+    static bool runsTestsOrScript();
     /// Once per settings folder: the Onshape pack's colours over folders made before them (ops#796)
     static void reapplyPackColours();
     // One-time fixes to settings left by earlier fork builds (ops#882), keyed by

@@ -2886,6 +2886,7 @@ void Application::runApplication()
 
     Application app(true);
     StartupProcess::applyFirstStartPack();
+    StartupProcess::resetLayoutIfStale();
     StartupProcess::reapplyPackColours();
     if (StartupProcess::migrateForkSettings(App::GetApplication().GetUserParameter())) {
         Base::Console().log("Settings: reset toolbars left by an earlier FreeCAD-CH build (ops#882)\n");

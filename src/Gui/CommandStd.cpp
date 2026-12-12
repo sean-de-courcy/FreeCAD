@@ -32,6 +32,7 @@
 #include <QAbstractButton>
 #include <QTimer>
 #include <QProcess>
+#include <QPushButton>
 
 #include <App/Document.h>
 #include <Base/Exception.h>
@@ -51,6 +52,7 @@
 #include "MainWindow.h"
 #include "OnlineDocumentation.h"
 #include "Selection.h"
+#include "Shell.h"
 #include "WhatsThis.h"
 #include "Workbench.h"
 #include "WorkbenchManager.h"
@@ -388,6 +390,54 @@ void StdCmdWhatsThis::activated(int iMsg)
 {
     Q_UNUSED(iMsg);
     QWhatsThis::enterWhatsThisMode();
+}
+
+//===========================================================================
+// Std_ResetLayout (FreeCAD-CH, ops#1399)
+//===========================================================================
+DEF_STD_CMD(StdCmdResetLayout)
+
+StdCmdResetLayout::StdCmdResetLayout()
+    : Command("Std_ResetLayout")
+{
+    sGroup = "View";
+    sMenuText = QT_TR_NOOP("Reset layout");
+    sToolTipText = QT_TR_NOOP("Puts the bars and panels back as this build lays them out, at the next start");
+    sWhatsThis = "Std_ResetLayout";
+    sStatusTip = sToolTipText;
+    eType = 0;
+}
+
+void StdCmdResetLayout::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    // The reset runs at the next start, before the main window exists: run now, the window's save
+    // at exit would write the current layout back (MainWindow::saveWindowSettings)
+    Shell::requestLayoutReset();
+    // Saved now: a restarted process may read user.cfg before this one saves at exit
+    App::GetApplication().GetUserParameter().SaveDocument();
+
+    QMessageBox box(Gui::getMainWindow());
+    box.setObjectName(QStringLiteral("ResetLayoutBox"));
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(QObject::tr("Reset layout"));
+    box.setText(QObject::tr("The bars and panels are reset at the next start."));
+    box.setInformativeText(
+        QObject::tr("Your settings file is backed up first. Shortcuts, units, recent files and the "
+                    "team folder stay as they are.")
+    );
+    auto now = box.addButton(QObject::tr("Restart now"), QMessageBox::AcceptRole);
+    box.addButton(QObject::tr("Restart later"), QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() == now) {
+        QTimer::singleShot(1000, []() {
+            QStringList args = QApplication::arguments();
+            args.pop_front();
+            if (getMainWindow()->close()) {
+                QProcess::startDetached(QApplication::applicationFilePath(), args);
+            }
+        });
+    }
 }
 
 //===========================================================================
@@ -1123,6 +1173,7 @@ void CreateStdCommands()
     rcCmdMgr.addCommand(new StdCmdRecentMacros());
     rcCmdMgr.addCommand(new StdCmdWhatsThis());
     rcCmdMgr.addCommand(new StdCmdRestartInSafeMode());
+    rcCmdMgr.addCommand(new StdCmdResetLayout());
     rcCmdMgr.addCommand(new StdCmdPythonHelp());
     rcCmdMgr.addCommand(new StdCmdOnlineHelp());
     rcCmdMgr.addCommand(new StdCmdOnlineHelpWebsite());
