@@ -41,7 +41,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 import Part
 
-from PySide import QtGui, QtWidgets
+from PySide import QtCore, QtGui, QtWidgets
 
 Tabs = App.DocumentTabs
 GuiTabs = Gui.DocumentTabs
@@ -1895,7 +1895,8 @@ class TestDocumentsPageGui(unittest.TestCase):
     def testThePageShowsNewOpenAndTheRecentDocuments(self):
         view = self.showPage()
         self.assertEqual(view.windowTitle(), "Documents")
-        row = view.findChild(QtWidgets.QWidget, "CreateNewRow")
+        # GUI D1 (ops#1410): the rail's Create and "Browse this computer..."
+        row = view.findChild(QtWidgets.QWidget, "DocumentsRail")
         buttons = [b for b in row.findChildren(QtWidgets.QPushButton) if b.isVisibleTo(view)]
         self.assertEqual(
             sorted(b.objectName() for b in buttons), ["DocumentsPageNew", "DocumentsPageOpen"]
@@ -1906,7 +1907,8 @@ class TestDocumentsPageGui(unittest.TestCase):
         )
         labels = [l.text() for l in view.findChildren(QtWidgets.QLabel) if l.isVisibleTo(view)]
         self.assertFalse(any("Examples" in t for t in labels), labels)
-        self.assertTrue(any("Recent" in t for t in labels) or not labels, labels)
+        scopes = view.findChild(QtWidgets.QListWidget, "DocumentsScopes")
+        self.assertEqual([scopes.item(i).text() for i in range(1, 3)], ["Recently opened", "Open now"])
 
     def testNewDocumentTakesThePagesPlace(self):
         view = self.showPage()
@@ -1943,3 +1945,134 @@ class TestDocumentsPageGui(unittest.TestCase):
         self.closeAll()
         pump(0.3)
         self.assertIsNone(page())
+
+
+# FreeCAD-CH, ops#1410 (GUI D1): the Documents page browses the team folder. A temporary team
+# folder of designed files: three documents in two folders, a conflict copy, a text file, a
+# backup and a .stversions folder; a fake presence marker from another computer.
+DOCUMENT_PARAMS = "User parameter:BaseApp/Preferences/Document"
+CONFLICT = "A.sync-conflict-20261211-120000-ABCDEFG.FCStd"
+
+
+def snapshot(root):
+    """Every file under root with its time and size."""
+    result = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            info = os.stat(path)
+            result[os.path.relpath(path, root)] = (info.st_mtime_ns, info.st_size)
+    return result
+
+
+class TestDocumentsBrowserGui(unittest.TestCase):
+    def setUp(self):
+        if not Gui.DocumentTabs.isOn():
+            self.skipTest("the Documents page is the Onshape keymap's")
+        if "Start_Start" not in Gui.listCommands():
+            import StartGui  # noqa: F401
+        import shutil
+        import tempfile
+
+        TestDocumentsPageGui.closeAll(self)
+        TestDocumentsPageGui.closePage(self)
+        self.params = App.ParamGet(DOCUMENT_PARAMS)
+        self.savedTeam = self.params.GetString("TeamFolder", "")
+        self.temp = tempfile.TemporaryDirectory(prefix="d1team")
+        self.addCleanup(self.temp.cleanup)
+        self.root = self.temp.name
+        sub = os.path.join(self.root, "Sub")
+        os.makedirs(sub)
+        for path in (
+            os.path.join(self.root, "A.FCStd"),
+            os.path.join(sub, "B.FCStd"),
+            os.path.join(sub, "C.FCStd"),
+        ):
+            doc = App.newDocument("D1Designed")
+            doc.addObject("App::FeaturePython", "Marker")
+            doc.saveAs(path)
+            App.closeDocument(doc.Name)
+        shutil.copyfile(os.path.join(self.root, "A.FCStd"), os.path.join(self.root, CONFLICT))
+        shutil.copyfile(os.path.join(self.root, "A.FCStd"), os.path.join(self.root, "A.FCStd1"))
+        with open(os.path.join(self.root, "notes.txt"), "w") as out:
+            out.write("designed\n")
+        os.makedirs(os.path.join(self.root, ".stversions"))
+        with open(os.path.join(self.root, ".stversions", "old.FCStd"), "w") as out:
+            out.write("old\n")
+        markers = os.path.join(self.root, ".fcch", "open")
+        os.makedirs(markers)
+        with open(os.path.join(markers, "ward.json"), "w") as out:
+            out.write(
+                '{"file": "Sub/B.FCStd", "user": "Ward", "host": "WARD-MAC", "pid": 1, "time": %d}'
+                % int(time.time())
+            )
+        self.params.SetString("TeamFolder", self.root)
+        pump(0.3)
+
+    def tearDown(self):
+        TestDocumentsPageGui.closeAll(self)
+        TestDocumentsPageGui.closePage(self)
+        if self.savedTeam:
+            self.params.SetString("TeamFolder", self.savedTeam)
+        else:
+            self.params.RemString("TeamFolder")
+
+    def rows(self, view, visibleOnly=True):
+        rowList = view.findChild(QtWidgets.QTreeWidget, "DocumentsList")
+        items = [rowList.topLevelItem(i) for i in range(rowList.topLevelItemCount())]
+        return [i for i in items if not (visibleOnly and i.isHidden())]
+
+    def names(self, view):
+        return [i.text(0) for i in self.rows(view)]
+
+    def row(self, view, name):
+        return next(i for i in self.rows(view, False) if i.text(0) == name)
+
+    def click(self, view, name):
+        rowList = view.findChild(QtWidgets.QTreeWidget, "DocumentsList")
+        rowList.itemClicked.emit(self.row(view, name), 0)
+        pump(0.3)
+
+    def testTheTeamFolderIsBrowsedWithoutChangingAFile(self):
+        before = snapshot(self.root)
+        view = TestDocumentsPageGui.showPage(self)
+        pump(0.5)
+        # Folders first, then files by name; dot folders, the marker folder and backups not listed
+        self.assertEqual(self.names(view), ["Sub", "A.FCStd", CONFLICT, "notes.txt"])
+        self.assertTrue(self.row(view, CONFLICT).data(0, QtCore.Qt.UserRole + 3))
+        self.assertFalse(self.row(view, "A.FCStd").data(0, QtCore.Qt.UserRole + 3))
+        self.assertTrue(self.row(view, "A.FCStd").text(1), "Expected the Modified time")
+
+        self.click(view, "Sub")
+        self.assertEqual(self.names(view), ["B.FCStd", "C.FCStd"])
+        self.assertEqual(self.row(view, "B.FCStd").text(2), "Ward on WARD-MAC")
+        self.assertEqual(self.row(view, "C.FCStd").text(2), "")
+        crumbs = view.findChild(QtWidgets.QWidget, "DocumentsBreadcrumb").findChildren(
+            QtWidgets.QToolButton, "DocumentsCrumb"
+        )
+        self.assertEqual([c.text() for c in crumbs], [os.path.basename(self.root), "Sub"])
+
+        view.findChild(QtWidgets.QLineEdit, "DocumentsFilter").setText("c.f")
+        pump(0.2)
+        self.assertEqual(self.names(view), ["C.FCStd"])
+        view.findChild(QtWidgets.QLineEdit, "DocumentsFilter").setText("")
+        pump(0.2)
+
+        crumbs[0].click()
+        pump(0.3)
+        self.assertEqual(self.names(view)[0], "Sub")
+
+        view.findChild(QtWidgets.QListWidget, "DocumentsScopes").setCurrentRow(2)
+        pump(0.3)
+        self.assertEqual(self.names(view), ["B.FCStd"])
+
+        pump(1.0)  # the thumbnails read in the background
+        self.assertEqual(snapshot(self.root), before, "The page changed a file")
+
+    def testAClickOpensTheDocumentInThePagesPlace(self):
+        view = TestDocumentsPageGui.showPage(self)
+        pump(0.5)
+        self.click(view, "A.FCStd")
+        pump(0.5)
+        self.assertEqual(len(App.listDocuments()), 1)
+        self.assertIsNone(page(), "Expected the page gone once a document is open")

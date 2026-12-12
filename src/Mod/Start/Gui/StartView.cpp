@@ -38,6 +38,7 @@
 #include <QShowEvent>
 
 #include "StartView.h"
+#include "DocumentsPage.h"
 #include "FileCardDelegate.h"
 #include "FileCardView.h"
 #include "FirstStartWidget.h"
@@ -199,6 +200,16 @@ StartView::StartView(QWidget* parent)
     // Set startup widget according to the first start parameter
     auto firstStart = !_onshape && hGrp->GetBool("FirstStart2024", true);
     _contents->setCurrentWidget(firstStart ? firstStartScrollArea : documentsWidget);
+    if (_onshape) {
+        // FreeCAD-CH (ops#1410, GUI D1): the Documents page over the team folder takes the place
+        // of New, Open and the recent cards
+        _documentsPage = gsl::owner<DocumentsPage*>(new DocumentsPage());
+        _contents->addWidget(_documentsPage);
+        _contents->setCurrentWidget(_documentsPage);
+        connect(_documentsPage, &DocumentsPage::createRequested, this, &StartView::newEmptyFile);
+        connect(_documentsPage, &DocumentsPage::browseRequested, this, &StartView::openExistingFile);
+        connect(_documentsPage, &DocumentsPage::openRequested, this, &StartView::openDocument);
+    }
     if (customFolderListWidget) {
         configureCustomFolderListWidget(customFolderListWidget);
     }
@@ -480,6 +491,20 @@ void StartView::fileCardSelected(const QModelIndex& index)
     }
     catch (Base::PyException& e) {
         Base::Console().error(e.getMessage().c_str());
+    }
+    catch (Base::Exception& e) {
+        Base::Console().error(e.getMessage().c_str());
+    }
+    catch (...) {
+        Base::Console().error("An unknown error occurred");
+    }
+}
+
+void StartView::openDocument(const QString& path)
+{
+    try {
+        Gui::ModuleIO::verifyAndOpenFile(path);
+        closeIfOnshape();
     }
     catch (Base::Exception& e) {
         Base::Console().error(e.getMessage().c_str());

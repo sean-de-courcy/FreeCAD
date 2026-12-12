@@ -338,6 +338,37 @@ std::vector<Marker> others(const std::string& documentPath)
     return result;
 }
 
+std::vector<Marker> fresh()
+{
+    std::vector<Marker> result;
+    const std::string team = TeamFolder::folder();
+    if (team.empty()) {
+        return result;
+    }
+    const fs::path folder = Base::FileInfo::stringToPath(team) / ".fcch" / "open";
+    const long long current = now();
+    std::vector<fs::path> names;
+    std::error_code error;
+    for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        if (it->path().extension() == ".json") {
+            names.push_back(it->path());
+        }
+    }
+    for (const auto& name : names) {
+        Marker marker;
+        if (fs::is_regular_file(name, error) && readMarker(name, marker)
+            && std::llabs(current - marker.time) < freshSeconds) {
+            result.push_back(marker);
+        }
+    }
+    return result;
+}
+
+long long processId()
+{
+    return ownPid();
+}
+
 std::string describe(const std::vector<Marker>& markers)
 {
     if (markers.empty()) {

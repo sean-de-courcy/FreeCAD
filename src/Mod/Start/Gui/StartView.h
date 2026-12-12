@@ -97,6 +97,8 @@ protected:
     void postStart(PostStartBehavior behavior);
 
     void fileCardSelected(const QModelIndex& index);
+    /// FreeCAD-CH (ops#1410): opens a row of the Documents page
+    void openDocument(const QString& path);
     void showOnStartupChanged(bool checked);
     void openFirstStartClicked();
     void firstStartWidgetDismissed();
@@ -126,6 +128,8 @@ private:
     QCheckBox* _showOnStartupCheckBox;
     // FreeCAD-CH: the Onshape keymap's Documents page (New, Open, recent documents), ops#640 P11
     bool _onshape = false;
+    // FreeCAD-CH (ops#1410, GUI D1): the Documents page over the team folder, under the keymap
+    class DocumentsPage* _documentsPage = nullptr;
     fastsignals::scoped_connection _newdoc;
     fastsignals::scoped_connection _saveddoc;
 

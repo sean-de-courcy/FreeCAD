@@ -47,6 +47,12 @@ AppExport std::string markerFolder(const std::string& documentPath);
 /// be open). Removes, on the way, this computer's markers whose process is gone.
 AppExport std::vector<Marker> others(const std::string& documentPath);
 
+/// FreeCAD-CH (ops#1410, GUI D1): every fresh marker in the team folder, this process's own
+/// included, for the Documents page's "Open now" and "Open by". Reads only: unlike `others`, it
+/// removes nothing.
+AppExport std::vector<Marker> fresh();
+/// This process's id, as written in the markers.
+AppExport long long processId();
 /// "Ward has this document open on WARD-MAC" (one sentence for one or more markers).
 AppExport std::string describe(const std::vector<Marker>& markers);
 

@@ -47,6 +47,8 @@ SET(StartGui_SRCS
         DlgStartPreferencesImp.cpp
         DlgStartPreferencesImp.h
         AppStartGui.cpp
+        DocumentsPage.cpp
+        DocumentsPage.h
         FileCardDelegate.cpp
         FileCardDelegate.h
         FileCardView.cpp
