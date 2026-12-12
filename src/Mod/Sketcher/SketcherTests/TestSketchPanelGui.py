@@ -33,6 +33,21 @@ def widgets():
     return QtWidgets
 
 
+def class_name(widget):
+    """The widget's C++ class name, or None when its C++ object is gone (a wrapper PySide kept)."""
+    try:
+        return widget.metaObject().className()
+    except RuntimeError:
+        return None
+
+
+def shown(widget):
+    try:
+        return widget.isVisible()
+    except RuntimeError:
+        return False
+
+
 class TestSketchPanelGui(SketcherGuiTestCase):
     def setUp(self):
         super().setUp()
@@ -104,25 +119,24 @@ class TestSketchPanelGui(SketcherGuiTestCase):
     # The panel ----------------------------------------------------------------------------------
 
     def visible(self, cls, name):
-        found = [
-            w for w in FreeCADGui.getMainWindow().findChildren(cls, name) if w.isVisible()
-        ]
+        found = [w for w in FreeCADGui.getMainWindow().findChildren(cls, name) if shown(w)]
         return found[-1] if found else None
 
     def task_view(self):
         """The task view holding the sketch dialog (the visible "Show constraints" box's)."""
         QtWidgets = widgets()
+        self.wait_until(lambda: self.visible(QtWidgets.QCheckBox, "showConstraints"), 2000)
         box = self.visible(QtWidgets.QCheckBox, "showConstraints")
         self.assertIsNotNone(box, "Expected the sketch dialog's checkboxes")
         widget = box
-        while widget is not None and widget.metaObject().className() != "Gui::TaskView::TaskView":
+        while widget is not None and class_name(widget) != "Gui::TaskView::TaskView":
             widget = widget.parentWidget()
         self.assertIsNotNone(widget, "Expected the sketch dialog in a task view")
         return widget
 
     def inside(self, widget, ancestor_class):
         while widget is not None:
-            if widget.metaObject().className() == ancestor_class:
+            if class_name(widget) == ancestor_class:
                 return True
             widget = widget.parentWidget()
         return False
@@ -144,17 +158,16 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         found = []
         for kind in kinds:
             for widget in view.findChildren(kind):
-                if not widget.isVisible() or widget.width() <= 1 or widget.height() <= 1:
+                if not shown(widget) or widget.width() <= 1 or widget.height() <= 1:
                     continue
                 if self.inside(widget, "Gui::TaskView::TaskEditControl"):
                     continue
-                if any(widget is other or other.isAncestorOf(widget) for other, _ in found):
+                if any(widget is other or other.isAncestorOf(widget) for other, _, _ in found):
                     continue
                 centre = widget.mapTo(view, widget.rect().center()).y()
                 text = getattr(widget, "text", lambda: "")()
-                found.append((widget, centre))
-                found[-1] = (widget, centre, f"{widget.metaObject().className()}:{text}")
-        found = [(w, c, d) for w, c, d in sorted(found, key=lambda f: f[1])]
+                found.append((widget, centre, f"{class_name(widget)}:{text}"))
+        found.sort(key=lambda f: f[1])
         rows = []
         for _, centre, desc in found:
             if rows and centre - rows[-1][0] <= ROW_TOLERANCE:
@@ -167,8 +180,9 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         """The visible box headers' titles in the sketch dialog."""
         QtWidgets = widgets()
         titles = []
-        for frame in self.task_view().findChildren(QtWidgets.QFrame):
-            if frame.metaObject().className() == "QSint::TaskHeader" and frame.isVisible():
+        # From the main window: the task view's own findChildren hands back stale wrappers here
+        for frame in FreeCADGui.getMainWindow().findChildren(QtWidgets.QFrame):
+            if class_name(frame) == "QSint::TaskHeader" and shown(frame):
                 button = frame.findChild(QtWidgets.QToolButton)
                 titles.append(button.text() if button is not None else "")
         return titles
@@ -202,9 +216,9 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         self.assertEqual(self.headers(), [self.sketch.Label], "Expected one title: the sketch's name")
         QtWidgets = widgets()
         for name in ("listWidgetConstraints", "listWidgetElements"):
-            shown = self.visible(QtWidgets.QListWidget, name)
+            listing = self.visible(QtWidgets.QListWidget, name)
             self.assertTrue(
-                shown is None or not self.inside(shown, "Gui::TaskView::TaskView"),
+                listing is None or not self.inside(listing, "Gui::TaskView::TaskView"),
                 f"Expected {name} out of the panel",
             )
         for name in ("disableImprinting", "showConstraints", "showExpressions", "showErrors"):
