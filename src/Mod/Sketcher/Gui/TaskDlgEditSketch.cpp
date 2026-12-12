@@ -178,11 +178,16 @@ TaskDlgEditSketch::~TaskDlgEditSketch()
 {
     // FreeCAD-CH (ops#1411, GUI C4): a floating panel gives its box back before it goes, so the
     // box is deleted once, with the Content below
+    // (a panel the main window already deleted took its box with it)
+    std::vector<QWidget*> gone;
     for (auto& [box, panel] : floatingPanels) {
-        if (box) {
+        if (panel) {
             box->setParent(nullptr);
+            delete panel.data();
         }
-        delete panel.data();
+        else {
+            gone.push_back(box);
+        }
     }
     floatingPanels.clear();
 
@@ -191,6 +196,9 @@ TaskDlgEditSketch::~TaskDlgEditSketch()
     for (QWidget* box : {static_cast<QWidget*>(SolverAdvanced),
                          static_cast<QWidget*>(Constraints),
                          static_cast<QWidget*>(Elements)}) {
+        if (std::ranges::find(gone, box) != gone.end()) {
+            continue;
+        }
         if (const auto it = std::ranges::find(Content, box); it == Content.end()) {
             Content.push_back(box);
         }
@@ -237,14 +245,26 @@ void TaskDlgEditSketch::arrangeOnshapePanel(bool solverAdvanced)
         );
     }
 
+    // Each list is made at once in its own floating panel, hidden until "..." opens it: a tool
+    // window owned by the main window, so the list is found and kept up to date as in the panel
     auto* lists = new QMenu(Messages);
     auto addList = [this, lists](Gui::TaskView::TaskBox* box, const QString& text, const char* name) {
-        QAction* action = lists->addAction(box->windowIcon(), text);
+        auto* panel = new QWidget(Gui::getMainWindow(), Qt::Tool);
+        panel->setObjectName(QStringLiteral("sketchFloatingPanel"));
+        panel->setWindowTitle(text);
+        auto* layout = new QVBoxLayout(panel);
+        layout->setContentsMargins(0, 0, 0, 0);
+        box->setHeader(false);
+        layout->addWidget(box);
+        panel->resize(340, 420);
+        floatingPanels[box] = panel;
+
+        QAction* action = lists->addAction(text);
         action->setObjectName(QString::fromLatin1(name));
         QPointer<Gui::TaskView::TaskBox> target(box);
-        connect(action, &QAction::triggered, this, [this, target, text]() {
+        connect(action, &QAction::triggered, this, [this, target]() {
             if (target) {
-                showFloating(target, text);
+                showFloating(target);
             }
         });
     };
@@ -256,20 +276,13 @@ void TaskDlgEditSketch::arrangeOnshapePanel(bool solverAdvanced)
     Messages->useMoreMenu(lists);
 }
 
-void TaskDlgEditSketch::showFloating(Gui::TaskView::TaskBox* box, const QString& title)
+void TaskDlgEditSketch::showFloating(Gui::TaskView::TaskBox* box)
 {
-    QPointer<QWidget>& panel = floatingPanels[box];
+    QWidget* panel = floatingPanels[box].data();
     if (!panel) {
-        // A tool window over the main window: it floats above the view and closes with the sketch
-        panel = new QWidget(Gui::getMainWindow(), Qt::Tool);
-        panel->setObjectName(QStringLiteral("sketchFloatingPanel"));
-        panel->setWindowTitle(title);
-        auto* layout = new QVBoxLayout(panel);
-        layout->setContentsMargins(0, 0, 0, 0);
-        box->setHeader(false);
-        layout->addWidget(box);
-        box->show();
-        panel->resize(340, 420);
+        return;
+    }
+    if (!panel->isVisible()) {
         // Beside the sketch panel, at its top
         panel->move(Messages->isVisible()
                         ? Messages->mapToGlobal(QPoint(Messages->width() + 8, 0))
