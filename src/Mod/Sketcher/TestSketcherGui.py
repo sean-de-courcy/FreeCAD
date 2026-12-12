@@ -10,6 +10,7 @@ from SketcherTests.TestSketchBrokenExternalTreeGui import TestSketchBrokenExtern
 from SketcherTests.TestSketchEditCameraGui import TestSketchEditCameraGui
 from SketcherTests.TestDimensionInPlaceGui import TestDimensionInPlaceGui
 from SketcherTests.TestSketchCameraOnEditGui import TestSketchCameraOnEditGui
+from SketcherTests.TestSketchPanelGui import TestSketchPanelGui
 from SketcherTests.TestAutoConstraintsGui import TestAutoConstraintsGui
 from SketcherTests.TestSketchCopyElementsGui import TestSketchCopyElementsGui
 from SketcherTests.TestSketchCopyElementsGui import TestMergeExternalPairingGui
@@ -81,6 +82,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchEditCameraGui
     and TestDimensionInPlaceGui
     and TestSketchCameraOnEditGui
+    and TestSketchPanelGui
     and TestAutoConstraintsGui
     and TestSketchCopyElementsGui
     and TestMergeExternalPairingGui

@@ -27,6 +27,10 @@
 #include <fastsignals/signal.h>
 
 #include <App/DocumentObserver.h>
+#include <map>
+
+#include <QPointer>
+
 #include <Gui/TaskView/TaskDialog.h>
 
 #include "TaskSketcherConstraints.h"
@@ -129,6 +133,11 @@ protected:
 private:
     void slotToolChanged(const std::string& toolname);
     void saveDialogState() const;
+    /// FreeCAD-CH (ops#1411, GUI C4): Onshape's sketch panel (one title, no other headers, the
+    /// lists behind the status line's "..." menu)
+    void arrangeOnshapePanel(bool solverAdvanced);
+    /// Opens `box` (a list) in its floating panel, made on first use
+    void showFloating(Gui::TaskView::TaskBox* box, const QString& title);
 
 protected:
     ViewProviderSketch* sketchView;
@@ -140,6 +149,9 @@ protected:
 
 private:
     Connection connectionToolSettings;
+    Connection connectionLabel;
+    bool onshapePanel {false};
+    std::map<Gui::TaskView::TaskBox*, QPointer<QWidget>> floatingPanels;
     bool isEscapeAction {false};
     bool newSketch {false};
     bool toolsBlocked {false};

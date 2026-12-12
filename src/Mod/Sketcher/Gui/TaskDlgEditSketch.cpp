@@ -26,10 +26,17 @@
 #include <algorithm>
 #include <vector>
 
+#include <QMenu>
+#include <QVBoxLayout>
+
 #include <App/Document.h>
+#include <App/DocumentObserver.h>
 #include <Base/Exception.h>
+#include <Gui/BitmapFactory.h>
 #include <Gui/Command.h>
 #include <Gui/Control.h>
+#include <Gui/ForkKeymap.h>
+#include <Gui/MainWindow.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "TaskDlgEditSketch.h"
@@ -129,24 +136,33 @@ TaskDlgEditSketch::TaskDlgEditSketch(ViewProviderSketch* sketchView)
     Content.push_back(Messages);
     Content.push_back(ToolSettings);
 
-    if (hGrp->GetBool("ShowSolverAdvancedWidget", false)) {
-        Content.push_back(SolverAdvanced);
-    }
+    // FreeCAD-CH (ops#1411, GUI C4): Onshape's sketch panel holds the plane, the status line and
+    // the four checkboxes; the lists and the advanced solver open from the "..." menu
+    onshapePanel = Gui::ForkKeymap::isOnshape();
+    const bool solverAdvanced = hGrp->GetBool("ShowSolverAdvancedWidget", false);
+    if (!onshapePanel) {
+        if (solverAdvanced) {
+            Content.push_back(SolverAdvanced);
+        }
 
-    Content.push_back(Constraints);
-    Content.push_back(Elements);
+        Content.push_back(Constraints);
+        Content.push_back(Elements);
 
-    if (!hGrp->GetBool("ExpandedMessagesWidget", true)) {
-        Messages->hideGroupBox();
+        if (!hGrp->GetBool("ExpandedMessagesWidget", true)) {
+            Messages->hideGroupBox();
+        }
+        if (!hGrp->GetBool("ExpandedSolverAdvancedWidget", false)) {
+            SolverAdvanced->hideGroupBox();
+        }
+        if (!hGrp->GetBool("ExpandedConstraintsWidget", true)) {
+            Constraints->hideGroupBox();
+        }
+        if (!hGrp->GetBool("ExpandedElementsWidget", true)) {
+            Elements->hideGroupBox();
+        }
     }
-    if (!hGrp->GetBool("ExpandedSolverAdvancedWidget", false)) {
-        SolverAdvanced->hideGroupBox();
-    }
-    if (!hGrp->GetBool("ExpandedConstraintsWidget", true)) {
-        Constraints->hideGroupBox();
-    }
-    if (!hGrp->GetBool("ExpandedElementsWidget", true)) {
-        Elements->hideGroupBox();
+    else {
+        arrangeOnshapePanel(solverAdvanced);
     }
 
     connectionToolSettings = sketchView->registerToolChanged(
@@ -160,13 +176,108 @@ TaskDlgEditSketch::TaskDlgEditSketch(ViewProviderSketch* sketchView)
 
 TaskDlgEditSketch::~TaskDlgEditSketch()
 {
+    // FreeCAD-CH (ops#1411, GUI C4): a floating panel gives its box back before it goes, so the
+    // box is deleted once, with the Content below
+    for (auto& [box, panel] : floatingPanels) {
+        if (box) {
+            box->setParent(nullptr);
+        }
+        delete panel.data();
+    }
+    floatingPanels.clear();
+
     // to make sure to delete the advanced solver panel
     // it must be part to the 'Content' array
-    if (const auto it = std::ranges::find(Content, SolverAdvanced); it == Content.end()) {
-        Content.push_back(SolverAdvanced);
+    for (QWidget* box : {static_cast<QWidget*>(SolverAdvanced),
+                         static_cast<QWidget*>(Constraints),
+                         static_cast<QWidget*>(Elements)}) {
+        if (const auto it = std::ranges::find(Content, box); it == Content.end()) {
+            Content.push_back(box);
+        }
     }
 
     connectionToolSettings.disconnect();
+    connectionLabel.disconnect();
+}
+
+void TaskDlgEditSketch::arrangeOnshapePanel(bool solverAdvanced)
+{
+    // The first box's header is the card's title: the sketch's name, unfoldable (the Sketch plane
+    // box when PartDesign gave one, else the status box). The others lose their headers; the
+    // tool's options are one row, shown while a tool with options runs (slotToolChanged)
+    Gui::TaskView::TaskBox* title = nullptr;
+    for (QWidget* wgt : Content) {
+        auto box = qobject_cast<Gui::TaskView::TaskBox*>(wgt);
+        if (!box) {
+            continue;
+        }
+        if (!title) {
+            title = box;
+            box->setHeader(true);
+            box->setExpandable(false);
+        }
+        else {
+            box->setHeader(false);
+        }
+    }
+    auto sketch = sketchView->getSketchObject();
+    if (title && sketch) {
+        title->setHeaderText(QString::fromUtf8(sketch->Label.getValue()));
+        title->setHeaderIcon(Gui::BitmapFactory().pixmap("Sketcher_Sketch"));
+        Messages->setTitleBox(title);
+        QPointer<Gui::TaskView::TaskBox> titleBox(title);
+        const App::DocumentObjectT sketchT(sketch);
+        connectionLabel = sketch->getDocument()->signalChangedObject.connect(
+            [titleBox, sketchT](const App::DocumentObject& obj, const App::Property& prop) {
+                auto edited = sketchT.getObject();
+                if (titleBox && &obj == edited && &prop == &edited->Label) {
+                    titleBox->setHeaderText(QString::fromUtf8(edited->Label.getValue()));
+                }
+            }
+        );
+    }
+
+    auto* lists = new QMenu(Messages);
+    auto addList = [this, lists](Gui::TaskView::TaskBox* box, const QString& text, const char* name) {
+        QAction* action = lists->addAction(box->windowIcon(), text);
+        action->setObjectName(QString::fromLatin1(name));
+        QPointer<Gui::TaskView::TaskBox> target(box);
+        connect(action, &QAction::triggered, this, [this, target, text]() {
+            if (target) {
+                showFloating(target, text);
+            }
+        });
+    };
+    addList(Constraints, tr("Constraints"), "sketchConstraintsAction");
+    addList(Elements, tr("Elements"), "sketchElementsAction");
+    if (solverAdvanced) {
+        addList(SolverAdvanced, tr("Advanced solver"), "sketchSolverAction");
+    }
+    Messages->useMoreMenu(lists);
+}
+
+void TaskDlgEditSketch::showFloating(Gui::TaskView::TaskBox* box, const QString& title)
+{
+    QPointer<QWidget>& panel = floatingPanels[box];
+    if (!panel) {
+        // A tool window over the main window: it floats above the view and closes with the sketch
+        panel = new QWidget(Gui::getMainWindow(), Qt::Tool);
+        panel->setObjectName(QStringLiteral("sketchFloatingPanel"));
+        panel->setWindowTitle(title);
+        auto* layout = new QVBoxLayout(panel);
+        layout->setContentsMargins(0, 0, 0, 0);
+        box->setHeader(false);
+        layout->addWidget(box);
+        box->show();
+        panel->resize(340, 420);
+        // Beside the sketch panel, at its top
+        panel->move(Messages->isVisible()
+                        ? Messages->mapToGlobal(QPoint(Messages->width() + 8, 0))
+                        : Gui::getMainWindow()->mapToGlobal(QPoint(0, 0)));
+    }
+    panel->show();
+    panel->raise();
+    panel->activateWindow();
 }
 
 void TaskDlgEditSketch::slotToolChanged(const std::string& toolname)
@@ -231,6 +342,10 @@ bool TaskDlgEditSketch::accept()
 
 void TaskDlgEditSketch::saveDialogState() const
 {
+    // FreeCAD-CH (ops#1411, GUI C4): Onshape's panel folds nothing, so it has no fold to keep
+    if (onshapePanel) {
+        return;
+    }
     ParameterGrp::handle hGrp = App::GetApplication().GetParameterGroupByPath(
         "User parameter:BaseApp/Preferences/Mod/Sketcher"
     );
