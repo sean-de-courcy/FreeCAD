@@ -24,7 +24,11 @@
 
 #pragma once
 
+#include <QPointer>
+
 #include <Gui/TaskView/TaskSolverMessages.h>
+
+class QMenu;
 
 namespace SketcherGui
 {
@@ -38,6 +42,17 @@ class TaskSketcherMessages: public Gui::TaskSolverMessages
 public:
     explicit TaskSketcherMessages(ViewProviderSketch* sketchView);
     ~TaskSketcherMessages() override;
+
+    /** FreeCAD-CH (ops#1411, GUI C4): the box whose header is the dialog's title (the first box
+     * under the Onshape keymap); it reads red while the sketch could not be solved. This box by
+     * default.
+     */
+    void setTitleBox(QWidget* box);
+    /** FreeCAD-CH (ops#1411, GUI C4): the status row's update button and settings drop-down give
+     * way to one "..." button, whose menu is `lists` (the dialog's lists) followed by Update and
+     * the settings menu. The box takes `lists`.
+     */
+    void useMoreMenu(QMenu* lists);
 
 private:
     void createSettingsButtonActions() override;
@@ -53,6 +68,8 @@ protected:
 
 private:
     Connection connectionTitle;
+    QPointer<QWidget> titleBox;
+    QString lastState;
 };
 
 }  // namespace SketcherGui

@@ -11,6 +11,7 @@ from SketcherTests.TestSketchEditCameraGui import TestSketchEditCameraGui
 from SketcherTests.TestDimensionInPlaceGui import TestDimensionInPlaceGui
 from SketcherTests.TestSketchCameraOnEditGui import TestSketchCameraOnEditGui
 from SketcherTests.TestSketchConstraintChipsGui import TestSketchConstraintChipsGui  # FreeCAD-CH, ops#1402
+from SketcherTests.TestSketchPanelGui import TestSketchPanelGui
 from SketcherTests.TestAutoConstraintsGui import TestAutoConstraintsGui
 from SketcherTests.TestSketchCopyElementsGui import TestSketchCopyElementsGui
 from SketcherTests.TestSketchCopyElementsGui import TestMergeExternalPairingGui
@@ -83,6 +84,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestDimensionInPlaceGui
     and TestSketchCameraOnEditGui
     and TestSketchConstraintChipsGui
+    and TestSketchPanelGui
     and TestAutoConstraintsGui
     and TestSketchCopyElementsGui
     and TestMergeExternalPairingGui

@@ -61,6 +61,7 @@ if(BUILD_GUI)
           SketcherTests/TestDimensionInPlaceGui.py
           SketcherTests/TestSketchCameraOnEditGui.py
           SketcherTests/TestSketchConstraintChipsGui.py
+          SketcherTests/TestSketchPanelGui.py
           SketcherTests/TestAutoConstraintsGui.py
           SketcherTests/TestSketchCopyElementsGui.py
           SketcherTests/TestSketchCommandsGui.py

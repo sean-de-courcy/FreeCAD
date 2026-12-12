@@ -26,6 +26,7 @@
 #include <QMenu>
 #include <QCheckBox>
 #include <QFrame>
+#include <QLayout>
 #include <QToolButton>
 
 #include <Gui/Application.h>
@@ -104,12 +105,24 @@ TaskSketcherMessages::TaskSketcherMessages(ViewProviderSketch* sketchView)
         ViewProviderSketch::setShowErrorsPreference(checked);
     });
 
-    //NOLINTBEGIN
-    connectionSetUp = sketchView->signalSetUp.connect(std::bind(
-        &SketcherGui::TaskSketcherMessages::slotSetUp, this, sp::_1, sp::_2, sp::_3, sp::_4));
-    //NOLINTEND
+    // FreeCAD-CH (ops#1411, GUI C4): under the Onshape keymap the status is Onshape's one line,
+    // "4 degrees of freedom" (still the link selecting what is free) or "Fully defined"
+    connectionSetUp = sketchView->signalSetUp.connect(
+        [this](const QString& state, const QString& msg, const QString& link, const QString& linkText) {
+            if (Gui::ForkKeymap::isOnshape() && state == QStringLiteral("under_constrained")) {
+                const int dofs = this->sketchView->getSketchObject()->getLastDoF();
+                slotSetUp(state, QString(), link, tr("%n degrees of freedom", "", dofs));
+            }
+            else if (Gui::ForkKeymap::isOnshape() && state == QStringLiteral("fully_constrained")) {
+                slotSetUp(state, tr("Fully defined"), link, linkText);
+            }
+            else {
+                slotSetUp(state, msg, link, linkText);
+            }
+        });
     connectionTitle = sketchView->signalSetUp.connect(
         [this](const QString& state, const QString&, const QString&, const QString&) {
+            lastState = state;
             updateTitleColour(state);
         });
 }
@@ -125,7 +138,8 @@ void TaskSketcherMessages::updateTitleColour(const QString& state)
     // The box's title is the header's one tool button (QSint's TaskHeader holds the title and
     // the fold arrow, a label)
     QToolButton* title = nullptr;
-    for (auto* frame : findChildren<QFrame*>()) {
+    QWidget* box = titleBox ? titleBox.data() : this;
+    for (auto* frame : box->findChildren<QFrame*>()) {
         if (QLatin1String(frame->metaObject()->className()) == QLatin1String("QSint::TaskHeader")) {
             title = frame->findChild<QToolButton*>();
             break;
@@ -142,6 +156,47 @@ void TaskSketcherMessages::updateTitleColour(const QString& state)
     title->setStyleSheet(Gui::ForkKeymap::isOnshape() && failed
                              ? QStringLiteral("color: #AA252D;")
                              : QString());
+}
+
+void TaskSketcherMessages::setTitleBox(QWidget* box)
+{
+    titleBox = box;
+    updateTitleColour(lastState);
+}
+
+void TaskSketcherMessages::useMoreMenu(QMenu* lists)
+{
+    QToolButton* settings = getSettingsButton();
+    auto* update = findChild<QToolButton*>(QStringLiteral("manualUpdate"));
+    QLayout* row = settings->parentWidget()->layout();
+    if (!row) {
+        return;
+    }
+    lists->setParent(this, lists->windowFlags());
+    lists->addSeparator();
+    QAction* updateAction = lists->addAction(
+        Gui::BitmapFactory().iconFromTheme("view-refresh"), tr("Update"));
+    updateAction->setObjectName(QStringLiteral("sketchUpdateAction"));
+    updateAction->setToolTip(update ? update->toolTip() : QString());
+    connect(updateAction, &QAction::triggered, this, []() { Gui::Command::updateActive(); });
+    if (QMenu* menu = settings->menu()) {
+        menu->setTitle(tr("Settings"));
+        menu->setIcon(settings->icon());
+        lists->addMenu(menu);
+    }
+    if (update) {
+        update->hide();
+    }
+    settings->hide();
+
+    auto* more = new QToolButton(settings->parentWidget());
+    more->setObjectName(QStringLiteral("sketchMoreButton"));
+    more->setText(QStringLiteral("..."));
+    more->setToolTip(tr("Constraints, elements, update and settings"));
+    more->setAutoRaise(true);
+    more->setPopupMode(QToolButton::InstantPopup);
+    more->setMenu(lists);
+    row->addWidget(more);
 }
 
 void TaskSketcherMessages::updateToolTip(const QString& link)
