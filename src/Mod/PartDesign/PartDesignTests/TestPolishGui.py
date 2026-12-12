@@ -392,10 +392,12 @@ class TestSketchDialogTitleGui(SketchCase):
     back; the FreeCAD keymap keeps it (ops#640)."""
 
     def title(self):
+        # The sketch's name under the Onshape keymap (GUI C4, ops#1411); "Sketch Edit" otherwise
+        titles = ("Sketch Edit", self.sketch.Label)
         for frame in Gui.getMainWindow().findChildren(QtWidgets.QFrame):
             if frame.metaObject().className() == "QSint::TaskHeader" and frame.isVisible():
                 button = frame.findChild(QtWidgets.QToolButton)
-                if button is not None and button.text() == "Sketch Edit":
+                if button is not None and button.text() in titles:
                     return button
         self.fail("Expected the sketch dialog's title")
 

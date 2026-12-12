@@ -136,8 +136,8 @@ private:
     /// FreeCAD-CH (ops#1411, GUI C4): Onshape's sketch panel (one title, no other headers, the
     /// lists behind the status line's "..." menu)
     void arrangeOnshapePanel(bool solverAdvanced);
-    /// Opens `box` (a list) in its floating panel, made on first use
-    void showFloating(Gui::TaskView::TaskBox* box, const QString& title);
+    /// Shows `box` (a list) in its floating panel
+    void showFloating(Gui::TaskView::TaskBox* box);
 
 protected:
     ViewProviderSketch* sketchView;
