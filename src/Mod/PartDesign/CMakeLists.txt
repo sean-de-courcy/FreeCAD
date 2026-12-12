@@ -206,6 +206,7 @@ if(BUILD_GUI)
         PartDesignTests/TestSketchPlaneGui.py
         PartDesignTests/TestBooleanDialogGui.py
         PartDesignTests/TestDialogFlowGui.py
+        PartDesignTests/TestTaskCardGui.py
         PartDesignTests/TestRevolveFieldsGui.py
         PartDesignTests/TestPolishGui.py
         PartDesignTests/TestLoftFilletOptionsGui.py
