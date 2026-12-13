@@ -578,31 +578,41 @@ class TestSketchDimensionLookGui(SketcherGuiTestCase):
             (bool(label.upright.getValue()), label.lineWidth.getValue(), label.size.getValue())
             for label in found
         ]
+        self.view_dpr = self.dpr()
         FreeCADGui.ActiveDocument.resetEdit()
         self.flush_gui(100)
         return look
 
-    def points(self, pixels):
-        """SoDatumLabel's size for a text `pixels` high (EditModeCoinManager's conversion)."""
-        screen = QtGui.QGuiApplication.primaryScreen()
-        return round(pixels * screen.devicePixelRatio() * 72.0 / int(screen.logicalDotsPerInchX()))
+    def dpr(self):
+        """The 3D view's device pixel ratio, as the Sketcher scales its sizes."""
+        return self.device_pixel_ratio(
+            FreeCADGui.ActiveDocument.ActiveView.graphicsView().viewport()
+        )
+
+    def points(self, pixels, dpr):
+        """SoDatumLabel's size for a text `pixels` high (EditModeCoinManager's conversion, its
+        std::lround rounding half away from zero)."""
+        dpi = int(QtGui.QGuiApplication.primaryScreen().logicalDotsPerInchX())
+        return math.floor(pixels * dpr * 72.0 / dpi + 0.5)
 
     def test_a_dimension_is_upright_thin_at_the_text_size_under_the_fork_keymap(self):
         look = self.labels("Onshape")
+        dpr = self.view_dpr
         text = int(QtGui.QFontMetricsF(QtGui.QGuiApplication.font()).height())
-        self.assertNotEqual(self.points(text), self.points(31), "the sizes must differ to tell")
+        self.assertNotEqual(self.points(text, dpr), self.points(31, dpr), "sizes must differ")
         for upright, width, size in look:
             self.assertTrue(upright)
-            self.assertAlmostEqual(width, 1.0, places=6)
-            self.assertEqual(size, self.points(text))
+            self.assertAlmostEqual(width, 1.0 * dpr, places=5)
+            self.assertEqual(size, self.points(text, dpr))
         self.assertEqual([(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints], self.before)
 
     def test_the_freecad_keymap_keeps_its_dimensions(self):
         look = self.labels("FreeCAD")
+        dpr = self.view_dpr
         for upright, width, size in look:
             self.assertFalse(upright)
-            self.assertAlmostEqual(width, 2.0, places=6)
-            self.assertEqual(size, self.points(31))
+            self.assertAlmostEqual(width, 2.0 * dpr, places=5)
+            self.assertEqual(size, self.points(31, dpr))
         self.assertEqual([(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints], self.before)
 
 

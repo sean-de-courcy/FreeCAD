@@ -1053,6 +1053,16 @@ void SoDatumLabel::generateAnglePrimitives(SoAction* action, const SbVec3f& p0)
     SbVec3f img3 = SbVec3f(this->imgWidth / 2, -this->imgHeight / 2, ZARROW_TEXT_OFFSET);
     SbVec3f img4 = SbVec3f(this->imgWidth / 2, this->imgHeight / 2, ZARROW_TEXT_OFFSET);
 
+    // FreeCAD-CH (ops#1422): the rectangle turns with the text (0 unless it is upright)
+    if (geom.angle != 0.F) {
+        const float s = sin(geom.angle);
+        const float c = cos(geom.angle);
+        for (SbVec3f* img : {&img1, &img2, &img3, &img4}) {
+            const SbVec3f v = *img;
+            *img = SbVec3f(v[0] * c - v[1] * s, v[0] * s + v[1] * c, ZARROW_TEXT_OFFSET);
+        }
+    }
+
     img1 += geom.textOffset;
     img2 += geom.textOffset;
     img3 += geom.textOffset;
@@ -2227,12 +2237,13 @@ SoDatumLabel::ArcLengthGeometry SoDatumLabel::calculateArcLengthGeometry(const S
         geom.arcRadius = geom.radius;
     }
 
-    geom.textOffset = getArcTextCenter(
-        geom.arcCenter,
-        geom.startangle,
-        geom.endangle,
-        geom.arcRadius + this->imgHeight
-    );
+    // FreeCAD-CH (ops#1422): an upright text keeps the same clearance from the arc as a text
+    // along the chord, its extent along the radius at the text instead of its half height
+    const float textRadius = upright.getValue()
+        ? geom.arcRadius + this->imgHeight / 2
+            + textHalfAlong(0.5F * (geom.startangle + geom.endangle))
+        : geom.arcRadius + this->imgHeight;
+    geom.textOffset = getArcTextCenter(geom.arcCenter, geom.startangle, geom.endangle, textRadius);
 
     // normals for the arrowheads at arc start and end
     geom.dirStart = SbVec3f(sin(geom.startangle), -cos(geom.startangle), 0);

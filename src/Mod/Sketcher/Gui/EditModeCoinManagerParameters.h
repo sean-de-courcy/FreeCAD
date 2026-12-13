@@ -114,9 +114,9 @@ struct DrawingParameters
     // FreeCAD-CH (ops#1422, GUI V6): under the fork's keymap a dimension's number is upright on
     // the screen at the application's text size (the chips'), its lines one pixel wide
     static bool onshapeDimensions();
-    static float dimensionLineWidth(float preferred, float pixelScalingFactor)
+    static float dimensionLineWidth(double preferred, double pixelScalingFactor)
     {
-        return (onshapeDimensions() ? 1.0f : preferred) * pixelScalingFactor;
+        return float((onshapeDimensions() ? 1.0 : preferred) * pixelScalingFactor);
     }
     static const SbColor& axisColorH()
     {
