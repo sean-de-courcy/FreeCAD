@@ -344,7 +344,9 @@ class TestOnshapeStudioGui(unittest.TestCase):
         """The sketch editor's OK is a check that Enter doesn't click: Enter on a list of its
         panel, and the keypad's Enter in a field of the panel (as in a tool's parameter field,
         whose widget filters only Return), leave the sketch in edit. The tool's own fields are
-        hidden off screen, so the field is a line edit put into the panel."""
+        hidden off screen, so the field is a line edit put into the panel. Onshape's sketch panel
+        (C4, ops#1411) keeps its lists behind the status line's "...": the Elements list is
+        opened from there, in its floating panel (ops#1421)."""
         doc = models.newDocument("OnshapeSketchEnter")
         self.docs.append(doc.Name)
         body = models.body(doc)
@@ -360,6 +362,12 @@ class TestOnshapeStudioGui(unittest.TestCase):
         ok = taskButton(QtWidgets.QDialogButtonBox.Ok)
         self.assertIsNotNone(ok)
         self.assertFalse(ok.icon().isNull())
+        more = visibleChild("sketchMoreButton")
+        if more is not None:  # Onshape's panel: the lists open from "..." (C4)
+            actions = [a for a in more.menu().actions() if a.objectName() == "sketchElementsAction"]
+            self.assertTrue(actions, "no Elements in the sketch panel's ... menu")
+            actions[0].trigger()
+            pump(0.3)
         lists = [
             w
             for w in Gui.getMainWindow().findChildren(QtWidgets.QListWidget)
@@ -377,7 +385,10 @@ class TestOnshapeStudioGui(unittest.TestCase):
         pump(0.3)
         self.assertTrue(Gui.ActiveDocument.getInEdit(), "Enter closed the sketch")
 
-        field = QtWidgets.QLineEdit(lists[0].parentWidget())
+        # The panel's field: beside its "Show constraints" box (the lists may float outside it)
+        checkbox = visibleChild("showConstraints")
+        self.assertIsNotNone(checkbox, "no Show constraints box in the sketch panel")
+        field = QtWidgets.QLineEdit(checkbox.parentWidget())
         field.show()
         pump(0.2)
         self.assertTrue(field.isVisible() and taskViewHolds(field))
