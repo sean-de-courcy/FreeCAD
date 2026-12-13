@@ -2119,19 +2119,21 @@ static bool prepareStudioOwner(Gui::Command* cmd, const std::string& which, doub
     // accepts. Of a part's solid an Extrude's or a Revolve's profile is its planar faces (Onshape
     // refuses a curved face and takes an edge click as no profile, onshape-facts "Field
     // filters"); its other elements are left out, and with none left the field waits for its pick.
-    // A shape with no solid (a binder, a wire) keeps its edges: the field takes them (review
-    // x7-r1 T2)
+    // An Extrude's profile on a shape with no solid (a binder, a wire) keeps its edges too: the
+    // Extrude's field takes them, a Revolve's doesn't (review x7-r1 T2, F1, F2)
     // The other selected objects were dropped without a word: they are named too (one object's
     // elements make the profile; the owner's dialog takes no preselected axis yet)
     QStringList x7LeftOut;
     if (Gui::ForkKeymap::isOnshape()) {
         auto shaped = freecad_cast<Part::Feature*>(profile);
-        if (shaped && !hole && !profile->isDerivedFrom<Part::Part2DObject>()
-            && shaped->Shape.getShape().countSubShapes(TopAbs_SOLID) > 0) {
+        if (shaped && !hole && !profile->isDerivedFrom<Part::Part2DObject>()) {
+            const bool edgesToo = !revolved
+                && shaped->Shape.getShape().countSubShapes(TopAbs_SOLID) == 0;
             const QString label = QString::fromUtf8(profile->Label.getValue());
             const bool hadSubs = !subs.empty();
             std::erase_if(subs, [&](const std::string& sub) {
-                const bool keep = sub.rfind("Face", 0) == 0 && !isCurvedFace(profile, sub);
+                const bool keep = (sub.rfind("Face", 0) == 0 && !isCurvedFace(profile, sub))
+                    || (edgesToo && sub.rfind("Edge", 0) == 0);
                 if (!keep) {
                     x7LeftOut << QStringLiteral("'%1' %2").arg(label, QString::fromStdString(sub));
                 }
