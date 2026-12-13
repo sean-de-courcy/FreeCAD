@@ -2226,29 +2226,40 @@ class TestReferenceFieldGui(unittest.TestCase):
         self.assertNotEqual(pad.ReferenceAxis[1] if pad.ReferenceAxis else [], [vertical])
         self.assertVolume(pad, 1012)
 
-    def testDirectionFieldStaysArmedAsThePopupGivesTheFocusBack(self):
-        """The macOS order (ops#1403): the direction box's list fades out after its choice, so
-        the focus comes back to the Length box after "Select reference" armed the hidden field.
-        That focus is no new input: the field stays armed. Here the choice is made while the
-        list is still open, and the list is closed after it."""
-        box, pad = self.padOnBox(toFace=False)
-        self.edit(pad, count=1)
-        length = Gui.getMainWindow().findChild(QtWidgets.QWidget, "lengthEdit")
-        combo = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "directionCB")
-        field = findField("fieldReferenceAxis")
-        self.assertTrue(focus(length), "the Length box doesn't take the focus")
+    def chooseAsOnTheMac(self, combo, index):
+        """An entry of a combo box chosen in the macOS order (ops#1403): a combo box takes no
+        focus by a click there, and its list fades out after the choice is made, so the focus
+        the list holds goes back to the panel after the choice. Here the choice is made while the
+        list is open, and the list is closed after it."""
         combo.showPopup()
         view = combo.view()
         self.assertTrue(waitFor(view.isVisible), "the popup isn't shown")
         view.setFocus(QtCore.Qt.PopupFocusReason)
         pump(0.05)
-        combo.setCurrentIndex(1)
-        combo.activated.emit(1)
-        self.assertTrue(waitFor(lambda: armed(field)), "the direction field isn't armed")
+        combo.setCurrentIndex(index)
+        combo.activated.emit(index)
+        pump(0.05)
         combo.hidePopup()
         self.assertTrue(waitFor(lambda: not view.isVisible()), "the popup didn't close")
         pump(0.2)
+
+    def testDirectionFieldStaysArmedAsThePopupGivesTheFocusBack(self):
+        """The direction box's "Select reference" chosen in the macOS order: the focus its list
+        gives back to the Length box is no new input, and the hidden field stays armed for the
+        pick. Another box's list giving the focus back (the end type chosen) disarms it."""
+        box, pad = self.padOnBox(toFace=False)
+        self.edit(pad, count=1)
+        length = Gui.getMainWindow().findChild(QtWidgets.QWidget, "lengthEdit")
+        combo = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "directionCB")
+        endType = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "changeMode")
+        field = findField("fieldReferenceAxis")
+        self.assertTrue(focus(length), "the Length box doesn't take the focus")
+        self.chooseAsOnTheMac(combo, 1)
         self.assertTrue(armed(field), "the focus given back by the popup disarmed the field")
+        self.chooseAsOnTheMac(endType, endType.currentIndex())
+        self.assertTrue(waitFor(lambda: not armed(field)), "the end type's list left it armed")
+        self.chooseAsOnTheMac(combo, 1)
+        self.assertTrue(armed(field), "the direction field isn't armed again")
         [vertical] = VERTICAL.one(box.Shape)
         self.pick(box, vertical)
         self.assertLink(pad.ReferenceAxis, box, [vertical])
