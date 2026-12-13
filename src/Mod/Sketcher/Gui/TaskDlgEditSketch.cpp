@@ -190,13 +190,22 @@ TaskDlgEditSketch::~TaskDlgEditSketch()
         }
     }
     floatingPanels.clear();
+    // a box that went with its panel is forgotten, so no member points at it
+    auto forget = [&gone](auto*& member) {
+        if (std::ranges::find(gone, static_cast<QWidget*>(member)) != gone.end()) {
+            member = nullptr;
+        }
+    };
+    forget(Constraints);
+    forget(Elements);
+    forget(SolverAdvanced);
 
     // to make sure to delete the advanced solver panel
     // it must be part to the 'Content' array
     for (QWidget* box : {static_cast<QWidget*>(SolverAdvanced),
                          static_cast<QWidget*>(Constraints),
                          static_cast<QWidget*>(Elements)}) {
-        if (std::ranges::find(gone, box) != gone.end()) {
+        if (!box) {
             continue;
         }
         if (const auto it = std::ranges::find(Content, box); it == Content.end()) {
