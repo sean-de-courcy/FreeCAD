@@ -128,6 +128,11 @@ if(BUILD_TUX)
     add_subdirectory(Tux)
 endif(BUILD_TUX)
 
+# FreeCAD-CH (ops#1419): the shell
+if(BUILD_GUI)
+    add_subdirectory(CHShell)
+endif(BUILD_GUI)
+
 if(BUILD_WEB)
     add_subdirectory(Web)
 endif(BUILD_WEB)
