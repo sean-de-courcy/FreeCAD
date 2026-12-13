@@ -530,6 +530,33 @@ class TestStudioDressUpsGui(ResultBoxGuiCase):
         self.watching = False
         self.assertEqual(self.modals, [])
 
+    def testFilletOnAStudioPickedWholeTakesAnotherStudiosEdge(self):
+        """Two studios: Body A picked whole, then an edge of B. A whole stands for nothing in a
+        Fillet (P6) and no longer fixes the owner (ops#1420 review n1): the Fillet goes in B on
+        B's edge, not empty on A; A is named as left out, with no modal. OK at r = 2: B rounded,
+        A untouched."""
+        a, b, padA, padB = self.twoParts(apart=True)
+        edgeB = self.twoEdges(padA, padB)[1]
+        self.runWith("PartDesign_Fillet", a, [(a, ""), edgeB])
+        pump(0.2)
+        [fillet] = self.made("PartDesign::Fillet")
+        self.assertTrue(b.hasObject(fillet))
+        self.assertIs(fillet.Base[0], padB)
+        self.assertEqual(list(fillet.Base[1]), [edgeB[1]])
+        bar = Gui.getMainWindow().statusBar()
+        status = " ".join(label.text() for label in bar.findChildren(QtWidgets.QLabel))
+        self.assertIn("left out of the selection: " + a.Label, status)
+        self.setField("filletRadius", 2)
+        self.close(ok=True)
+        self.watching = False
+        self.assertEqual(self.modals, [])
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertAlmostEqual(fillet.Shape.Volume, filletedBoxVolume(2), places=4)
+        self.assertEqual(b.Tip, fillet)
+        self.assertEqual(a.Tip, padA)
+        self.assertAlmostEqual(padA.Shape.Volume, 1000, places=6)
+
     def testFilletAcrossTwoStudiosIsRefusedUnderTheFreeCADKeymap(self):
         """The same picks under the FreeCAD keymap: refused with a message, as before X7; no
         fillet is made."""

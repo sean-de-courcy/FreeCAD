@@ -3042,6 +3042,17 @@ bool dressupGetSelected(
             );
             return false;
         }
+        if (hygiene && allEdgesIfWhole
+            && (it.getSubNames().empty() || freecad_cast<PartDesign::Body*>(it.getObject()))) {
+            // X7 (ops#1420 review n1): a part picked whole is left out before it can fix the
+            // owner, so an edge of another studio picked after it still makes the Fillet; with
+            // nothing else picked the dialog opens empty on it (P6)
+            if (wholePart && !*wholePart) {
+                *wholePart = base;
+            }
+            leave(it.getObject(), {});
+            continue;
+        }
         if (!firstOwner) {
             firstOwner = owner;
         }
@@ -3057,9 +3068,6 @@ bool dressupGetSelected(
             // empty on it; Draft and Thickness as before
             if (allEdgesIfWhole && wholePart && !*wholePart) {
                 *wholePart = base;
-            }
-            if (hygiene && allEdgesIfWhole) {
-                leave(it.getObject(), {});
             }
             continue;
         }
