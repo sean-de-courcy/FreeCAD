@@ -117,7 +117,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         """The top edge at y 40, from (0, 40, 10) to (40, 40, 10)."""
         return edgeAt(self.base, App.Vector(0, 40, 10), App.Vector(40, 40, 10))
 
-    def run(self, command, *picks):
+    def openWith(self, command, *picks):
         """The command on picks; the new feature of that command's type, its dialog open."""
         before = {o.Name for o in self.doc.Objects}
         # an earlier test's note may still show (10 s): cleared, so only this command's counts
@@ -138,7 +138,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         vertex = vertexAt(self.base, App.Vector(0, 0, 0))
         self.assertIsNotNone(edge)
         self.assertIsNotNone(vertex)
-        before = self.run(
+        before = self.openWith(
             "PartDesign_Fillet", (self.base, edge), (self.base, vertex), (self.xyPlane(), "")
         )
         self.assertEqual(self.modals, [])
@@ -161,7 +161,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         that edge, as its field's vertex click does (selection parity P6b)."""
         edge = self.topBackEdge()
         vertex = vertexAt(self.base, App.Vector(40, 40, 10))
-        before = self.run("PartDesign_Fillet", (self.base, vertex, App.Vector(38, 40, 10)))
+        before = self.openWith("PartDesign_Fillet", (self.base, vertex, App.Vector(38, 40, 10)))
         self.assertEqual(self.modals, [])
         [fillet] = self.made("PartDesign::Fillet", before)
         self.assertEqual(list(fillet.Base[1]), [edge])
@@ -171,7 +171,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
     def testFilletWithNothingItTakesOpensEmpty(self):
         """Only the XY plane: the Fillet opens empty, waiting for its first pick, with no modal;
         the plane is named. Cancel: the Enclosure unchanged."""
-        before = self.run("PartDesign_Fillet", (self.xyPlane(), ""))
+        before = self.openWith("PartDesign_Fillet", (self.xyPlane(), ""))
         self.assertEqual(self.modals, [])
         [fillet] = self.made("PartDesign::Fillet", before)
         self.assertEqual(list(fillet.Base[1]) if fillet.Base else [], [])
@@ -184,7 +184,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         (it refused both before), and the status bar names the edge. Cancel: unchanged."""
         top = faceAt(self.base, 10)
         edge = self.topBackEdge()
-        before = self.run("PartDesign_Pad", (self.base, top), (self.base, edge))
+        before = self.openWith("PartDesign_Pad", (self.base, top), (self.base, edge))
         self.assertEqual(self.modals, [])
         [extrude] = self.made("PartDesign::Pad", before)
         self.assertIs(extrude.Profile[0], self.base)
@@ -199,7 +199,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         takes the top face alone; the edge is named. Cancel: unchanged."""
         top = faceAt(self.base, 10)
         edge = self.topBackEdge()
-        before = self.run("PartDesign_Pad", (self.base, top), (self.base, edge))
+        before = self.openWith("PartDesign_Pad", (self.base, top), (self.base, edge))
         self.assertEqual(self.modals, [])
         [pad] = self.made("PartDesign::Pad", before)
         self.assertIs(pad.getParentGeoFeatureGroup(), self.body)
@@ -219,7 +219,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         wire.Shape = Part.makePolygon(corners)
         self.doc.recompute()
         edges = ["Edge%d" % i for i in range(1, 5)]
-        before = self.run("PartDesign_Pad", *[(wire, e) for e in edges])
+        before = self.openWith("PartDesign_Pad", *[(wire, e) for e in edges])
         self.assertEqual(self.modals, [])
         [extrude] = self.made("PartDesign::Pad", before)
         self.assertIs(extrude.Profile[0], wire)
