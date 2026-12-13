@@ -423,6 +423,13 @@ class FeaturesView(QtWidgets.QWidget):
         folders = self._folders()
         if 0 < number <= len(folders):
             folders[number - 1]["closed"] = not folders[number - 1]["closed"]
+            if folders[number - 1]["closed"]:
+                # rows that go out of sight are no longer picked
+                members = set(folders[number - 1].get("members") or [])
+                for i in range(self.list.count()):
+                    item = self.list.item(i)
+                    if item.isSelected() and item.data(NAME) in members:
+                        item.setSelected(False)
             self._save_folders(folders)
 
     def add_to_folder(self, names):
@@ -640,7 +647,7 @@ class FeaturesView(QtWidgets.QWidget):
 
     # -- selection ------------------------------------------------------------------------
     def selected_names(self):
-        return [i.data(NAME) for i in self.list.selectedItems() if i.data(NAME)]
+        return [i.data(NAME) for i in self.list.selectedItems() if i.data(NAME) and not i.isHidden()]
 
     def selected_objects(self, kinds=("feature",)):
         doc = self.doc()
@@ -649,7 +656,7 @@ class FeaturesView(QtWidgets.QWidget):
             return out
         for i in range(self.list.count()):
             item = self.list.item(i)
-            if item.isSelected() and item.data(KIND) in kinds:
+            if item.isSelected() and not item.isHidden() and item.data(KIND) in kinds:
                 obj = doc.getObject(item.data(NAME))
                 if obj is not None:
                     out.append(obj)
@@ -783,7 +790,11 @@ class FeaturesView(QtWidgets.QWidget):
         doc, api = self.doc(), rows_api()
         if doc is None or api is None or row < 0:
             return
-        dragged = [i for i in range(self.list.count()) if self.list.item(i).isSelected() and self.list.kind(i) == "feature"]
+        dragged = [
+            i
+            for i in range(self.list.count())
+            if self.list.item(i).isSelected() and not self.list.item(i).isHidden() and self.list.kind(i) == "feature"
+        ]
         if not dragged:
             return
         rows = [doc.getObject(self.list.item(i).data(NAME)) for i in dragged]
@@ -943,6 +954,7 @@ class FeaturesView(QtWidgets.QWidget):
             a = menu.addAction(util.tr("Roll to end"))
             a.triggered.connect(util.guarded(lambda _c=False: self.roll_to(None, True)))
             menu.exec(self.list.viewport().mapToGlobal(pos))
+            menu.deleteLater()
             return
         if kind == "group":
             return
@@ -954,6 +966,7 @@ class FeaturesView(QtWidgets.QWidget):
             rename = menu.addAction(util.tr("Rename folder..."))
             unpack = menu.addAction(util.tr("Unpack folder"))
             chosen = menu.exec(self.list.viewport().mapToGlobal(pos))
+            menu.deleteLater()
             folders = self._folders()
             if not 0 < number <= len(folders):
                 return
@@ -1020,6 +1033,7 @@ class FeaturesView(QtWidgets.QWidget):
             add(util.tr("Delete"), "delete")
         suppressed = bool(item.data(SUPPRESSED))
         chosen = menu.exec(self.list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
         key = actions.get(chosen)
         obj = doc.getObject(name)
         if key is None or obj is None:
@@ -1153,6 +1167,13 @@ def edit_object(obj):
             util.status(util.tr("Finish the open dialog first"))
             return
         vp = obj.ViewObject
+        # picked through its parents first: an edit takes its place in the view from the
+        # selection's path, and without one a sketch of a moved part is drawn at the origin
+        try:
+            Gui.Selection.clearSelection()
+            select_object(obj)
+        except Exception:
+            pass
         if vp is None or not vp.doubleClicked():
             Gui.ActiveDocument.setEdit(obj)
     except Exception as err:

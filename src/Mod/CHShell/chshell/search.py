@@ -61,6 +61,10 @@ class CommandSearch(QtCore.QObject):
         self.edit.setClearButtonEnabled(True)
         self.edit.installEventFilter(self)
         self.edit.textEdited.connect(self._update)
+        self._blur = QtCore.QTimer(self)  # closes the list a moment after the box loses focus
+        self._blur.setSingleShot(True)
+        self._blur.setInterval(150)
+        self._blur.timeout.connect(self.close)
         self.popup = QtWidgets.QFrame(util.main_window(), QtCore.Qt.ToolTip | QtCore.Qt.FramelessWindowHint)
         self.popup.setObjectName("ShellPalette")
         self.popup.setAttribute(QtCore.Qt.WA_ShowWithoutActivating, True)
@@ -104,6 +108,7 @@ class CommandSearch(QtCore.QObject):
 
     @util.guarded
     def open(self, shortcuts=False):
+        self._blur.stop()
         self._shortcuts_only = bool(shortcuts)
         self.edit.setFocus(QtCore.Qt.ShortcutFocusReason)
         self.edit.selectAll()
@@ -205,7 +210,9 @@ class CommandSearch(QtCore.QObject):
                     self._return_focus()
                     return True
             elif t == QtCore.QEvent.FocusOut:
-                QtCore.QTimer.singleShot(150, self.close)
+                if event.reason() != QtCore.Qt.PopupFocusReason:  # its own right-click menu
+                    self._blur.start()
             elif t == QtCore.QEvent.FocusIn:
+                self._blur.stop()
                 QtCore.QTimer.singleShot(0, lambda: self._update(self.edit.text()))
         return super().eventFilter(obj, event)

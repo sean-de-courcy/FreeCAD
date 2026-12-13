@@ -320,7 +320,8 @@ class DocumentsPage(QtWidgets.QWidget):
                 combo = QtGui.QKeySequence(event.keyCombination()).toString()
             except Exception:
                 combo = "Ctrl+N"  # unknown: let it through
-            if combo not in _PAGE_KEYS:
+            alt_only = event.modifiers() == QtCore.Qt.AltModifier  # the menu bar's mnemonics
+            if combo not in _PAGE_KEYS and not alt_only:
                 event.accept()
                 return True
         return super().event(event)
@@ -490,7 +491,10 @@ class DocumentsPage(QtWidgets.QWidget):
         self.list.verticalScrollBar().setValue(scroll)
         self.empty.setText(note)
         self.empty.setVisible(bool(note))
-        self.list.setVisible(bool(rows) or not note)
+        show_list = bool(rows) or not note
+        if not show_list and self.list.hasFocus():
+            self.setFocus()  # or Qt hands the focus to the tool search, which opens
+        self.list.setVisible(show_list)
         self._apply_filter()
         if self._pending:
             self.thumb_timer.start()
@@ -611,6 +615,7 @@ class DocumentsPage(QtWidgets.QWidget):
         a_show = menu.addAction(util.tr("Show in folder"))
         a_copy = menu.addAction(util.tr("Copy path"))
         chosen = menu.exec(self.list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
         if chosen is a_open:
             if is_dir:
                 self.open_folder(path)

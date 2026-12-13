@@ -1193,8 +1193,9 @@ void Controller::leave(Gui::Document* gdoc)
 {
     // Leaving a tab ends its edit (an active assembly), for good: an assembly asks for its edit
     // back after the next one (setEditRestore), which would bring its tab up when a sketch of
-    // another tab closes
-    if (gdoc->getInEdit()) {
+    // another tab closes. Asked of the document, not of the active view: a tab's view brought up
+    // otherwise than by the bar is active already, and it is not the one editing
+    if (gdoc->getEditViewProvider()) {
         gdoc->setEditRestore(false);
         gdoc->resetEdit();
     }

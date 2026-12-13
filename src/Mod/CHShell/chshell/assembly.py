@@ -307,6 +307,7 @@ class AssemblyView(QtWidgets.QWidget):
         menu.addSeparator()
         add(util.tr("Delete"), "delete")
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        menu.deleteLater()
         key = actions.get(chosen)
         objs = [doc.getObject(n) for n in names]
         objs = [o for o in objs if o is not None]

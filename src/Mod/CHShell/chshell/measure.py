@@ -33,6 +33,8 @@ def angle(v):
     return _q(v, App.Units.Angle)
 
 
+LIMIT = 40  # elements looked at per selection change
+
 def picked():
     """[(label, shape)] of the selection: one entry per picked face, edge or vertex, or the
     whole object's shape when the object itself is picked."""
@@ -47,6 +49,8 @@ def picked():
         if not subs:
             subs = [""]
         for sub in subs:
+            if len(out) >= LIMIT:  # a select-all: the panel shows the first few only
+                return out
             try:
                 shape = obj.getSubObject(sub)
             except Exception:
@@ -281,5 +285,7 @@ class MeasurePanel(QtWidgets.QWidget):
         text = item.text(1)
         menu = QtWidgets.QMenu(self)
         copy = menu.addAction(util.tr("Copy value"))
-        if menu.exec(self.tree.viewport().mapToGlobal(pos)) is copy:
+        chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+        if chosen is copy:
             QtWidgets.QApplication.clipboard().setText(text)

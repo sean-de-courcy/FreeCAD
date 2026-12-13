@@ -186,6 +186,7 @@ class DocumentStrip(QtWidgets.QWidget):
         a_close = menu.addAction(util.tr("Close"))
         file_name = doc.FileName if doc is not None else ""
         chosen = menu.exec(self.bar.mapToGlobal(pos))
+        menu.deleteLater()
         if chosen is a_save:
             activate_document(name)
             util.run_command("Std_Save")
@@ -320,6 +321,8 @@ class TabStrip(QtWidgets.QWidget):
             util.status(refusal, 6000)
         self.ctx.poke.now()
         self.refresh()
+        # the tab bar selects the clicked tab after this click: a refused switch goes back
+        QtCore.QTimer.singleShot(0, self.refresh)
 
     @util.guarded
     def _moved(self, _from_index, _to_index):
@@ -397,6 +400,7 @@ class TabStrip(QtWidgets.QWidget):
         menu.addSeparator()
         a_delete = menu.addAction(util.tr("Delete"))
         chosen = menu.exec(self.bar.mapToGlobal(pos))
+        menu.deleteLater()
         if chosen is None:
             return
         if chosen is a_rename:
@@ -480,6 +484,7 @@ class TabStrip(QtWidgets.QWidget):
         search.textChanged.connect(narrow)
         QtCore.QTimer.singleShot(0, search.setFocus)
         chosen = menu.exec(self.manager.mapToGlobal(QtCore.QPoint(0, -menu.sizeHint().height())))
+        menu.deleteLater()
         name = chosen.data() if chosen is not None and chosen is not wa else None
         if name:
             self.switch_to(doc, name)

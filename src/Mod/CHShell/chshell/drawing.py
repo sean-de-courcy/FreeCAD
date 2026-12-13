@@ -70,6 +70,7 @@ def insert_view(shell, anchor=None):
     if anchor is not None and util.alive(anchor):
         pos = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
     chosen = menu.exec(pos)
+    menu.deleteLater()
     name = chosen.data() if chosen is not None else None
     if name:
         insert_view_of(shell, name)
@@ -303,6 +304,7 @@ class DrawingView(QtWidgets.QWidget):
             menu.addSeparator()
             add(util.tr("Delete"), "delete")
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        menu.deleteLater()
         key = actions.get(chosen)
         objs = [doc.getObject(n) for n in names]
         objs = [o for o in objs if o is not None]

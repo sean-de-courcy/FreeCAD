@@ -5,10 +5,10 @@ The dialogs are FreeCAD's own forms, which lay every option out at once. The car
 few lines a feature usually needs; the rows named in FOLDS are hidden until the user opens
 "More", and the choice is remembered per dialog in the user's settings.
 
-A form shows and hides its own rows as its modes change. The fold never fights that: it
-records what the form last asked for per row (ShowToParent / HideToParent are sent on every
-explicit show or hide) and a folded row that the form shows is hidden again a moment later.
-Opening the fold shows exactly the rows the form wants shown."""
+A form shows and hides its own rows as its modes change. The fold never touches that: a folded
+row keeps the visibility its form gave it and is squeezed to no height instead (and taken out of
+the Tab order), so every show and hide of the form still lands, and opening the fold shows
+exactly what the form wants shown."""
 
 from PySide6 import QtCore, QtWidgets
 
@@ -85,7 +85,6 @@ def tidy(panel):
     return title
 
 
-_WATCHED = (QtCore.QEvent.ShowToParent, QtCore.QEvent.HideToParent)
 
 
 class Fold(QtCore.QObject):
@@ -97,8 +96,7 @@ class Fold(QtCore.QObject):
         self.panel = None
         self.key = ""
         self.rows = []
-        self.wanted = {}  # row name -> what the form last asked for
-        self._ours = False
+        self._squeezed = {}  # row -> (minimum height, maximum height, [(widget, focus policy)])
         self.button = QtWidgets.QToolButton(card.body)
         self.button.setObjectName("ShellCardMore")
         self.button.setProperty("class", "ShellFlat")
@@ -107,7 +105,6 @@ class Fold(QtCore.QObject):
         self.button.clicked.connect(util.guarded(lambda _c=False: self.toggle()))
         self.button.hide()
         card.body_layout.addWidget(self.button)
-        self.again = util.Later(self.apply, self, 0)
 
     def folded(self):
         return bool(self.key) and not util.prefs("CardMore").GetBool(self.key, False)
@@ -117,11 +114,34 @@ class Fold(QtCore.QObject):
         return self.button.sizeHint().height() if not self.button.isHidden() else 0
 
     def detach(self):
-        for row in self.rows:
-            if util.alive(row):
-                row.removeEventFilter(self)
-        self.panel, self.key, self.rows, self.wanted = None, "", [], {}
+        for row in list(self._squeezed):
+            self._release(row)
+        self._squeezed = {}
+        self.panel, self.key, self.rows = None, "", []
         self.button.hide()
+
+    def _squeeze(self, row):
+        if row in self._squeezed or not util.alive(row):
+            return
+        focus = []
+        for w in [row] + row.findChildren(QtWidgets.QWidget):
+            if w.focusPolicy() != QtCore.Qt.NoFocus:
+                focus.append((w, w.focusPolicy()))
+                w.setFocusPolicy(QtCore.Qt.NoFocus)
+        self._squeezed[row] = (row.minimumHeight(), row.maximumHeight(), focus)
+        row.setMinimumHeight(0)
+        row.setMaximumHeight(0)
+
+    def _release(self, row):
+        state = self._squeezed.pop(row, None)
+        if state is None or not util.alive(row):
+            return
+        low, high, focus = state
+        row.setMaximumHeight(high)
+        row.setMinimumHeight(low)
+        for w, policy in focus:
+            if util.alive(w):
+                w.setFocusPolicy(policy)
 
     def attach(self, panel):
         """Take the dialog page now shown (None: no dialog)."""
@@ -148,37 +168,20 @@ class Fold(QtCore.QObject):
             if not rows:
                 continue
             self.panel, self.key, self.rows = panel, key, rows
-            for row in rows:
-                self.wanted[row.objectName()] = not row.isHidden()
-                row.installEventFilter(self)
             self.button.show()
             self.apply()
             return
 
-    def eventFilter(self, obj, event):
-        if not self._ours and event.type() in _WATCHED:
-            shown = event.type() == QtCore.QEvent.ShowToParent
-            try:
-                self.wanted[obj.objectName()] = shown
-            except Exception:
-                return False
-            if shown and self.folded():
-                self.again()
-        return False
-
     @util.guarded
     def apply(self):
         folded = self.folded()
-        self._ours = True
-        try:
-            for row in self.rows:
-                if not util.alive(row):
-                    continue
-                show = self.wanted.get(row.objectName(), True) and not folded
-                if row.isHidden() == show:
-                    row.setVisible(show)
-        finally:
-            self._ours = False
+        for row in self.rows:
+            if not util.alive(row):
+                continue
+            if folded:
+                self._squeeze(row)
+            else:
+                self._release(row)
         self.button.setText(("▸ " + util.tr("More")) if folded else ("▾ " + util.tr("Less")))
         self.button.setToolTip(
             util.tr("Show the options used less often") if folded else util.tr("Fold the options used less often")
@@ -191,3 +194,4 @@ class Fold(QtCore.QObject):
         p.SetBool(self.key, not p.GetBool(self.key, False))
         self.apply()
         self.card.fit()
+        QtCore.QTimer.singleShot(0, util.guarded(self.card.fit))  # once the layout has the new heights
