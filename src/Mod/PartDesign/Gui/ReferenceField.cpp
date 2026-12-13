@@ -3662,9 +3662,15 @@ void ReferenceFieldGroup::fieldArming(ReferenceField* field)
     }
 }
 
-void ReferenceFieldGroup::onFocusChanged(QWidget* /*old*/, QWidget* now)
+void ReferenceFieldGroup::onFocusChanged(QWidget* old, QWidget* now)
 {
     if (!now) {
+        return;
+    }
+    // The focus given back as a popup closes (a combo box's list, a menu) is no new input. On
+    // macOS a combo box's list fades out after its choice is made, so the focus comes back to the
+    // panel after the choice armed a field (the direction box's "Select reference", ops#1403)
+    if (old && old->window() != now->window() && old->window()->windowType() == Qt::Popup) {
         return;
     }
     for (ReferenceField* field : fields()) {

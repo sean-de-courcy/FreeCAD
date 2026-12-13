@@ -2225,6 +2225,34 @@ class TestReferenceFieldGui(unittest.TestCase):
         self.pick(box, vertical)
         self.assertNotEqual(pad.ReferenceAxis[1] if pad.ReferenceAxis else [], [vertical])
         self.assertVolume(pad, 1012)
+
+    def testDirectionFieldStaysArmedAsThePopupGivesTheFocusBack(self):
+        """The macOS order (ops#1403): the direction box's list fades out after its choice, so
+        the focus comes back to the Length box after "Select reference" armed the hidden field.
+        That focus is no new input: the field stays armed. Here the choice is made while the
+        list is still open, and the list is closed after it."""
+        box, pad = self.padOnBox(toFace=False)
+        self.edit(pad, count=1)
+        length = Gui.getMainWindow().findChild(QtWidgets.QWidget, "lengthEdit")
+        combo = Gui.getMainWindow().findChild(QtWidgets.QComboBox, "directionCB")
+        field = findField("fieldReferenceAxis")
+        self.assertTrue(focus(length), "the Length box doesn't take the focus")
+        combo.showPopup()
+        view = combo.view()
+        self.assertTrue(waitFor(view.isVisible), "the popup isn't shown")
+        view.setFocus(QtCore.Qt.PopupFocusReason)
+        pump(0.05)
+        combo.setCurrentIndex(1)
+        combo.activated.emit(1)
+        self.assertTrue(waitFor(lambda: armed(field)), "the direction field isn't armed")
+        combo.hidePopup()
+        self.assertTrue(waitFor(lambda: not view.isVisible()), "the popup didn't close")
+        pump(0.2)
+        self.assertTrue(armed(field), "the focus given back by the popup disarmed the field")
+        [vertical] = VERTICAL.one(box.Shape)
+        self.pick(box, vertical)
+        self.assertLink(pad.ReferenceAxis, box, [vertical])
+
     # -- W3: the Pad's profile and its regions (T14-T16) ----------------------------------------
 
     def regionsPad(self, allowMultiFace=True, makeInternals=True):
