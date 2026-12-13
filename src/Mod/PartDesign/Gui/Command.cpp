@@ -1400,6 +1400,11 @@ void prepareProfileBased(
             return;
         }
     }
+    // FreeCAD-CH (ops#1420, GUI X7): under the Onshape keymap an extrude takes the planar faces of
+    // the first object's solid and leaves out its other elements, which made it refuse the whole
+    // selection before (the field takes what it accepts, onshape-facts "Field filters")
+    std::vector<std::string> x7Subs;
+    QStringList x7Dropped;
     if (!selection.empty()) {
         QString refused;
         const bool extrude = which == "Pad" || which == "Pocket";
@@ -1433,6 +1438,20 @@ void prepareProfileBased(
             if (!obj->isDerivedFrom<Part::Feature>()) {
                 refused = QObject::tr("'%1' can't be a profile").arg(label);
                 break;
+            }
+            if (extrude && Gui::ForkKeymap::isOnshape() && !obj->isDerivedFrom<Part::Part2DObject>()) {
+                for (const auto& element : subs) {
+                    if (element.rfind("Face", 0) == 0 && !isCurvedFace(obj, element)) {
+                        x7Subs.push_back(element);
+                    }
+                    else {
+                        x7Dropped << QStringLiteral("'%1' %2").arg(label, QString::fromStdString(element));
+                    }
+                }
+                if (!x7Subs.empty()) {
+                    continue;  // the faces are the profile, the rest is left out
+                }
+                x7Dropped.clear();  // no face: refused below, as before
             }
             // of a solid an extrude takes planar faces only (rank 5; hands-on B-2: an edge
             // selected is left out, Onshape's Extrude opening with its field empty)
@@ -1512,7 +1531,18 @@ void prepareProfileBased(
             App::DocumentObject* profile = selection.front().getObject();
             const QString profileLabel =
                 profile ? QString::fromUtf8(profile->Label.getValue()) : QString();
-            base_worker(profile, selection.front().getSubNames());
+            base_worker(profile, x7Subs.empty() ? selection.front().getSubNames() : x7Subs);
+            // X7: the first object's elements the extrude doesn't take, with the other objects
+            // (an extrude, not a pipe: no spine note)
+            if (!x7Dropped.isEmpty() && profile) {
+                x7Dropped.append(dropped);
+                Gui::getMainWindow()->showMessage(
+                    QObject::tr("Left out of the selection: %1.")
+                        .arg(x7Dropped.join(QStringLiteral(", "))),
+                    10000
+                );
+                return;
+            }
             // only when base_worker made a feature: it makes none on another object, such as an
             // origin plane (PR 255 review L2)
             if (!dropped.isEmpty() && profile && profile->isDerivedFrom<Part::Feature>()) {
@@ -2085,6 +2115,40 @@ static bool prepareStudioOwner(Gui::Command* cmd, const std::string& which, doub
         profile = nullptr;
         subs.clear();
     }
+    // FreeCAD-CH (ops#1420, GUI X7): under the Onshape keymap the Profile field takes only what it
+    // accepts. Of a part's solid an Extrude's or a Revolve's profile is its planar faces (Onshape
+    // refuses a curved face and takes an edge click as no profile, onshape-facts "Field
+    // filters"); its other elements are left out, and with none left the field waits for its pick.
+    // The other selected objects were dropped without a word: they are named too (one object's
+    // elements make the profile; the owner's dialog takes no preselected axis yet)
+    QStringList x7LeftOut;
+    if (Gui::ForkKeymap::isOnshape()) {
+        if (profile && !hole && !profile->isDerivedFrom<Part::Part2DObject>()) {
+            const QString label = QString::fromUtf8(profile->Label.getValue());
+            const bool hadSubs = !subs.empty();
+            std::erase_if(subs, [&](const std::string& sub) {
+                const bool keep = sub.rfind("Face", 0) == 0 && !isCurvedFace(profile, sub);
+                if (!keep) {
+                    x7LeftOut << QStringLiteral("'%1' %2").arg(label, QString::fromStdString(sub));
+                }
+                return !keep;
+            });
+            if (hadSubs && subs.empty()) {
+                profile = nullptr;
+            }
+        }
+        const std::vector<Gui::SelectionObject> selection = cmd->getSelection().getSelectionEx();
+        for (std::size_t index = 1; index < selection.size(); ++index) {
+            if (const App::DocumentObject* obj = selection[index].getObject()) {
+                x7LeftOut << QStringLiteral("'%1'").arg(QString::fromUtf8(obj->Label.getValue()));
+            }
+        }
+        if (!x7LeftOut.isEmpty()) {
+            const QString note
+                = QObject::tr("Left out of the selection: %1.").arg(x7LeftOut.join(QStringLiteral(", ")));
+            leftOut = leftOut.isEmpty() ? note : leftOut + QLatin1Char(' ') + note;
+        }
+    }
     const std::string name = cmd->getUniqueObjectName(which.c_str());
     cmd->openCommand(std::string("Make ") + which);
     try {
@@ -2180,7 +2244,12 @@ static bool prepareStudioOwner(Gui::Command* cmd, const std::string& which, doub
             throw Base::RuntimeError("The studio feature's dialog didn't open");
         }
         cmd->doCommand(cmd->Gui, "Gui.Selection.clearSelection()");
-        if (!leftOut.isEmpty()) {
+        if (!leftOut.isEmpty() && profile && !x7LeftOut.isEmpty()) {
+            // X7: the field took a profile; what it left out goes to the status bar, not the
+            // field's red status
+            Gui::getMainWindow()->showMessage(leftOut, 10000);
+        }
+        else if (!leftOut.isEmpty()) {
             noteLeftOut("Profile", leftOut);
         }
     }
@@ -2856,13 +2925,24 @@ struct DressUpPick
  * all its edges (Fillet, Chamfer). Picks of two studios are refused, as before. With nothing
  * selected \a noSelection is set and \a picks is empty, with no question for an active Body
  * (ops#640 rank 14): the dialog's first pick decides the part (toolFirstBody()).
+ *
+ * FreeCAD-CH (ops#1420, GUI X7): under the Onshape keymap, with \a leftOut given, a pick the
+ * dialog's field doesn't take is left out of the selection and named in \a leftOut, never a
+ * modal that refuses the whole selection, as Onshape's field filters what it doesn't take
+ * (onshape-facts "Field filters"): an object that isn't a part (an origin plane, a datum, a
+ * sketch), another studio's part, an earlier feature of a part already picked, an empty shape.
+ * Fillet's and Chamfer's vertex takes its adjacent edge nearest the pick, as their field's click
+ * does (P6b); a vertex selected without a pick point is left out, and so is a part picked whole
+ * (which already stood for nothing, P6). With every pick left out the dialog opens empty, as with
+ * nothing selected.
  */
 bool dressupGetSelected(
     Gui::Command* cmd,
     const std::string& which,
     std::vector<DressUpPick>& picks,
     bool& noSelection,
-    Part::Feature** wholePart = nullptr
+    Part::Feature** wholePart = nullptr,
+    std::vector<std::string>* leftOut = nullptr
 )
 {
     std::vector<Gui::SelectionObject> selection = cmd->getSelection().getSelectionEx();
@@ -2873,6 +2953,17 @@ bool dressupGetSelected(
     }
 
     const bool allEdgesIfWhole = which == "Fillet" || which == "Chamfer";
+    const bool hygiene = leftOut && Gui::ForkKeymap::isOnshape();
+    // X7: names a pick left out, `Label` whole or `Label.Edge3`
+    auto leave = [leftOut](const App::DocumentObject* obj, const std::vector<std::string>& subs) {
+        const std::string label = obj->Label.getValue();
+        if (subs.empty()) {
+            leftOut->push_back(label);
+        }
+        for (const auto& sub : subs) {
+            leftOut->push_back(label + "." + sub);
+        }
+    };
     PartDesign::Body* firstOwner = nullptr;
     for (auto& it : selection) {
         App::DocumentObject* obj = it.getObject();
@@ -2888,6 +2979,12 @@ bool dressupGetSelected(
             owner = PartDesign::Body::findBodyOf(obj);
         }
         auto base = freecad_cast<Part::Feature*>(obj);
+        if (hygiene
+            && (!owner || !base || base->isDerivedFrom<Part::Part2DObject>()
+                || base->isDerivedFrom<Part::Datum>())) {
+            leave(it.getObject(), it.getSubNames());
+            continue;
+        }
         if (!owner || !base) {
             QMessageBox::warning(
                 Gui::getMainWindow(),
@@ -2896,10 +2993,12 @@ bool dressupGetSelected(
             );
             return false;
         }
-        if (!firstOwner) {
-            firstOwner = owner;
-        }
-        else if (owner != firstOwner && !PartDesignGui::isStudioSelection(firstOwner, base)) {
+        if (firstOwner && owner != firstOwner
+            && !PartDesignGui::isStudioSelection(firstOwner, base)) {
+            if (hygiene) {
+                leave(it.getObject(), it.getSubNames());
+                continue;
+            }
             QMessageBox::warning(
                 Gui::getMainWindow(),
                 QObject::tr("Wrong selection"),
@@ -2910,6 +3009,10 @@ bool dressupGetSelected(
 
         const Part::TopoShape& shape = base->Shape.getShape();
         if (shape.getShape().IsNull()) {
+            if (hygiene) {
+                leave(it.getObject(), it.getSubNames());
+                continue;
+            }
             QMessageBox::warning(
                 Gui::getMainWindow(),
                 QObject::tr("Wrong selection"),
@@ -2922,12 +3025,19 @@ bool dressupGetSelected(
             return PartDesign::Body::findBodyOf(pick.base) == owner;
         });
         if (group != picks.end() && group->base != base) {
+            if (hygiene) {
+                leave(it.getObject(), it.getSubNames());
+                continue;
+            }
             QMessageBox::warning(
                 Gui::getMainWindow(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge, face, or body from a single body.")
             );
             return false;
+        }
+        if (!firstOwner) {
+            firstOwner = owner;
         }
         if (group == picks.end()) {
             picks.push_back(DressUpPick {base, {}, false});
@@ -2942,10 +3052,25 @@ bool dressupGetSelected(
             if (allEdgesIfWhole && wholePart && !*wholePart) {
                 *wholePart = base;
             }
+            if (hygiene && allEdgesIfWhole) {
+                leave(it.getObject(), {});
+            }
             continue;
         }
         if (!group->useAllEdges) {
-            for (const auto& sub : subs) {
+            const std::vector<Base::Vector3d> points = it.getPickedPoints();
+            for (std::size_t index = 0; index < subs.size(); ++index) {
+                std::string sub = subs[index];
+                if (hygiene && allEdgesIfWhole && sub.rfind("Vertex", 0) == 0) {
+                    // X7: the adjacent edge nearest the pick, as the field's vertex click (P6b)
+                    sub = it.hasPickedPoint(index) && index < points.size()
+                        ? PartDesignGui::nearestEdgeAt(base, sub, points[index])
+                        : std::string();
+                    if (sub.empty()) {
+                        leave(it.getObject(), {subs[index]});
+                        continue;
+                    }
+                }
                 if (std::ranges::find(group->subs, sub) == group->subs.end()) {
                     group->subs.push_back(sub);
                 }
@@ -2960,6 +3085,12 @@ bool dressupGetSelected(
             noSelection = true;
             return true;
         }
+    }
+    if (picks.empty() && hygiene) {
+        // X7: every pick left out; the dialog opens as with nothing selected
+        Gui::Selection().clearSelection();
+        noSelection = true;
+        return true;
     }
     if (picks.empty()) {
         return false;
@@ -3234,7 +3365,9 @@ static void makeDressUps(
     std::vector<DressUpPick> picks;
     bool noSelection = false;
     Part::Feature* wholePart = nullptr;
-    if (!dressupGetSelected(cmd, which, picks, noSelection, &wholePart)) {
+    // X7 (ops#1420): what the field doesn't take is left out into `dropped`, under the Onshape
+    // keymap
+    if (!dressupGetSelected(cmd, which, picks, noSelection, &wholePart, &dropped)) {
         return;
     }
     if ((which == "Fillet" || which == "Chamfer") && makeStudioDressUp(cmd, which, picks)) {
@@ -3278,6 +3411,13 @@ void makeChamferOrFillet(Gui::Command* cmd, const std::string& which)
 {
     std::vector<std::string> dropped;
     makeDressUps(cmd, which, nullptr, dropped);
+    // X7 (ops#1420): after the panel opens, which would replace the message
+    reportDroppedPicks(
+        which == "Fillet" ? QT_TRANSLATE_NOOP("QObject", "Fillet")
+                          : QT_TRANSLATE_NOOP("QObject", "Chamfer"),
+        QObject::tr("edges and faces of parts"),
+        dropped
+    );
 }
 
 //===========================================================================

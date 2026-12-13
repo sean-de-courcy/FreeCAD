@@ -167,6 +167,7 @@ from PartDesignTests.TestSelectionParityGui import (  # FreeCAD-CH, selection pa
     TestBoxSelectionGui,
     TestProfileFieldStaysArmedGui,
 )
+from PartDesignTests.TestSelectionHygieneGui import TestSelectionHygieneGui  # FreeCAD-CH, ops#1420 (GUI X7)
 from PartDesignTests.TestViewToolsGui import (  # FreeCAD-CH, ops#640 view tools
     TestCameraMenuGui,
     TestDisplayStylesGui,

@@ -202,6 +202,7 @@ if(BUILD_GUI)
         PartDesignTests/TestPickFirstGui.py
         PartDesignTests/TestEscCancelsGui.py
         PartDesignTests/TestSelectionParityGui.py
+        PartDesignTests/TestSelectionHygieneGui.py
         PartDesignTests/TestViewToolsGui.py
         PartDesignTests/TestSketchPlaneGui.py
         PartDesignTests/TestBooleanDialogGui.py
