@@ -111,6 +111,13 @@ struct DrawingParameters
     static SbColor SubduedAxisColor;
     static constexpr float subduedAxisTransparency = 0.5f;
     static bool subduedAxes();
+    // FreeCAD-CH (ops#1422, GUI V6): under the fork's keymap a dimension's number is upright on
+    // the screen at the application's text size (the chips'), its lines one pixel wide
+    static bool onshapeDimensions();
+    static float dimensionLineWidth(float preferred, float pixelScalingFactor)
+    {
+        return (onshapeDimensions() ? 1.0f : preferred) * pixelScalingFactor;
+    }
     static const SbColor& axisColorH()
     {
         return subduedAxes() ? SubduedAxisColor : CrossColorH;

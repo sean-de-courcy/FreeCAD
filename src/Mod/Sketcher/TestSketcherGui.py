@@ -36,6 +36,7 @@ from SketcherTests.TestSketchOnshapeGui import (  # FreeCAD-CH, ops#640
     TestSketchDeleteGui,
     TestSketchShiftInferenceGui,
     TestSketchColoursGui,
+    TestSketchDimensionLookGui,  # FreeCAD-CH, ops#1422
     TestSketchClosestMatchGui,
 )
 from SketcherTests.TestSketchHelpersGui import TestSketchHelpersGui  # FreeCAD-CH, ops#634
@@ -105,6 +106,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchDeleteGui
     and TestSketchShiftInferenceGui
     and TestSketchColoursGui
+    and TestSketchDimensionLookGui
     and TestSketchClosestMatchGui
     and TestSketchHelpersGui
     and TestSketchToggleDrivingGui
