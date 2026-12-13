@@ -511,8 +511,18 @@ void noteCommand(const char* name)
     if (!name || !shellInstalled) {
         return;
     }
-    // Modelling tools only: not the view, file, edit and shell commands
-    if (std::strncmp(name, "Std_", 4) == 0 || std::strncmp(name, "CHShell_", 8) == 0) {
+    // Modelling tools only: not the view, file, edit and shell commands, nor the ones the
+    // shell runs itself on entering a sketch
+    static const std::set<std::string> skipped = {
+        "Sketcher_ViewSketchNormal",
+        "Sketcher_ViewSection",
+        "Sketcher_LeaveSketch",
+        "PartDesign_TogglePlanes",
+        "PartDesign_HideAllPlanes",
+        "PartDesign_ShowAllPlanes",
+    };
+    if (std::strncmp(name, "Std_", 4) == 0 || std::strncmp(name, "CHShell_", 8) == 0
+        || skipped.contains(name)) {
         return;
     }
     lastTool = name;
@@ -523,6 +533,24 @@ void noteCommand(const char* name)
         QString text = QString::fromUtf8(tool->getMenuText() ? tool->getMenuText() : name);
         text.remove(QLatin1Char('&'));
         repeat->getAction()->setText(QApplication::translate("CHShell", "Repeat %1").arg(text));
+    }
+}
+
+void showPanel(const char* name)
+{
+    if (!shellInstalled || !name) {
+        return;
+    }
+    try {
+        Base::PyGILStateLocker lock;
+        Py::Module package(PyImport_ImportModule("chshell"), true);
+        Py::Callable open(package.getAttr("open_panel"));
+        Py::TupleN args {Py::String(name)};
+        open.apply(args);
+    }
+    catch (Py::Exception&) {
+        Base::PyException e;
+        e.reportException();
     }
 }
 

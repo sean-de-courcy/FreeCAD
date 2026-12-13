@@ -10,7 +10,7 @@ from . import context as C
 RIGHT = ">"
 SEP = "-"
 
-VIEW_GROUP = (RIGHT, ["Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle"], ["Std_ViewSectionCut", "Std_OrthographicCamera", "Std_PerspectiveCamera"])
+VIEW_GROUP = (RIGHT, ["Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle"], ["Part_SectionCut", "Std_OrthographicCamera", "Std_PerspectiveCamera"])
 HISTORY = ("", ["Std_Undo", "Std_Redo"], [])
 
 # context -> [(caption, front commands, more commands)]
@@ -244,7 +244,7 @@ NAMES = {
     "Std_ViewFitAll": "Zoom to fit",
     "Std_ViewGroup": "Named views",
     "Std_DrawStyle": "Render mode",
-    "Std_ViewSectionCut": "Section view",
+    "Part_SectionCut": "Section view",
     "Sketcher_ViewSketchNormal": "View normal to sketch",
     "Sketcher_CreateLine": "Line",
     "Sketcher_CompCreateRectangles": "Rectangle",
@@ -347,7 +347,6 @@ FILE_MENU = [
     "Std_Print",
     "Std_PrintPdf",
     SEP,
-    "Std_RecoveryInfo",
     "Std_ProjectInfo",
     SEP,
     "CHShell_CloseDocument",
@@ -390,15 +389,16 @@ VIEW_MENU = [
     "Std_DrawStyle",
     "Std_OrthographicCamera",
     "Std_PerspectiveCamera",
-    "Std_ViewSectionCut",
+    "Part_SectionCut",
     SEP,
     "PartDesign_TogglePlanes",
     "Std_ToggleVisibility",
-    "Std_ShowAllParts",
+    "Std_ShowParts",
     "Std_Isolate",
     SEP,
     "CHShell_MeasurePanel",
     "CHShell_VariablesPanel",
+    "CHShell_TabManager",
     SEP,
     "Std_ViewFullscreen",
     ("Developer", ["@panels"]),
@@ -414,7 +414,7 @@ TOOLS_MENU = [
     "Std_SetMaterial",
     "Std_SetAppearance",
     SEP,
-    ("Macro", ["Std_DlgMacroRecord", "Std_DlgMacroExecute", "Std_DlgMacroExecuteDirect", "Std_MacroStopRecord"]),
+    ("Macro", ["Std_DlgMacroRecord", "Std_DlgMacroExecute", "Std_DlgMacroExecuteDirect"]),
     "Std_AddonMgr",
     "Std_DlgCustomize",
     "Std_DlgPreferences",

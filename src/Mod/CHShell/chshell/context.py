@@ -69,6 +69,12 @@ class _AppObserver:
     def slotDeletedDocument(self, _doc):
         self.ctx.poke()
 
+    def slotCreatedObject(self, obj):
+        try:
+            self.ctx.created.emit(obj.Document.Name)
+        except Exception:
+            pass
+
     def slotActivateDocument(self, _doc):
         self.ctx.poke()
 
@@ -103,6 +109,7 @@ class Context(QtCore.QObject):
     stateChanged = QtCore.Signal()  # strips must repaint
     dirty = QtCore.Signal(str)  # document name: its lists must be rebuilt
     saved = QtCore.Signal(str)
+    created = QtCore.Signal(str)  # document name: an object was added to it
 
     def __init__(self, parent=None):
         super().__init__(parent)

@@ -36,6 +36,7 @@
 #include <Gui/Application.h>
 #include <Gui/Command.h>
 #include <Gui/ForkKeymap.h>
+#include <Gui/ChShell.h>
 #include <Gui/MainWindow.h>
 #include <Gui/Utilities.h>
 #include <Gui/WidgetFactory.h>
@@ -91,6 +92,10 @@ bool isScriptRun()
 
 bool documentsPageWanted()
 {
+    // FreeCAD-CH (ops#1419): the shell has its own Documents page
+    if (Gui::ChShell::installed()) {
+        return false;
+    }
     if (!Gui::ForkKeymap::isOnshape() || !App::GetApplication().getDocuments().empty()) {
         return false;
     }

@@ -115,6 +115,16 @@ class PartsView(QtWidgets.QWidget):
         finally:
             self._syncing = False
 
+    def export_all(self):
+        """File > Export parts: the dialog for every part of the studio shown."""
+        doc = self.doc()
+        api = features.rows_api()
+        if doc is None or api is None:
+            return
+        rows = api.partRows(doc, features.studio_arg(doc, self.studio_name))
+        names = [o.Name for o in self.selected_objects()] or [r["name"] for r in rows]
+        export_parts(doc, names)
+
     def selected_objects(self):
         doc = self.doc()
         out = []
@@ -268,13 +278,17 @@ class PartsView(QtWidgets.QWidget):
         elif key == "drawing":
             self._select_and_run(objs[:1], "TechDraw_CreateDrawing")
         elif key == "export":
-            try:
-                from PartDesign import ExportPartsGui
-
-                ExportPartsGui.showDialog(doc, names)
-            except Exception as err:
-                util.status(str(err), 6000)
+            export_parts(doc, names)
         elif key == "delete":
             self._select_and_run(objs, "Std_Delete")
         self._keys = None
         self.rebuild()
+
+
+def export_parts(doc, names):
+    try:
+        from PartDesign import ExportPartsGui
+
+        ExportPartsGui.showDialog(doc.Name, list(names))
+    except Exception as err:
+        util.status(str(err), 6000)

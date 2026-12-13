@@ -79,6 +79,7 @@
 #include "BitmapFactory.h"
 #include "Command.h"
 #include "DockWindowManager.h"
+#include "ChShell.h"
 #include "ForkKeymap.h"
 #include "Document.h"
 #include "ExpressionCompleter.h"
@@ -940,7 +941,12 @@ protected:
             return;
         }
         // through the dock's view action, which also brings it out of an overlay panel
-        DockWindowManager::instance()->activate(view);
+        if (ChShell::installed()) {
+            ChShell::showPanel("variables");  // FreeCAD-CH (ops#1419): the rail's panel
+        }
+        else {
+            DockWindowManager::instance()->activate(view);
+        }
         if (auto action = view->findChild<QAction*>(QStringLiteral("addVariable"))) {
             action->trigger();
         }

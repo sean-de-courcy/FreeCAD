@@ -81,6 +81,7 @@
 #include "PreferencePages/DlgSettingsCacheDirectory.h"
 #include "DocumentPy.h"
 #include "DocumentTabBar.h"
+#include "ChShell.h"
 #include "DocumentPresenceGui.h"
 #include "DocumentRecovery.h"
 #include "EditableDatumLabelPy.h"
@@ -644,6 +645,11 @@ Application::Application(bool GUIenabled)
         PyObject* tabsModule = DocumentTabs::pythonModule();
         Py_INCREF(tabsModule);
         PyModule_AddObject(module, "DocumentTabs", tabsModule);
+
+        // FreeCAD-CH (ops#1419): what the shell package needs, FreeCADGui.Shell
+        PyObject* shellModule = ChShell::pythonModule();
+        Py_INCREF(shellModule);
+        PyModule_AddObject(module, "Shell", shellModule);
 
         ExpressionBindingPy::init_type();
         Base::Interpreter().addType(ExpressionBindingPy::type_object(),

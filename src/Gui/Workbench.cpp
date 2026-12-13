@@ -30,6 +30,7 @@
 
 #include "Workbench.h"
 #include "WorkbenchManipulator.h"
+#include "ChShell.h"
 #include "WorkbenchPy.h"
 #include "Action.h"
 #include "Application.h"
@@ -358,6 +359,19 @@ void Workbench::createContextMenu(const char* recipient, MenuItem* item) const
 {
     setupContextMenu(recipient, item);
     WorkbenchManipulator::changeContextMenu(recipient, item);
+    // FreeCAD-CH (ops#1419): "Repeat <last tool>" first in the view's menu
+    if (ChShell::installed() && recipient && strcmp(recipient, "View") == 0 && item
+        && Application::Instance->commandManager().getCommandByName("CHShell_Repeat")) {
+        const auto items = item->getItems();
+        auto repeat = new MenuItem;
+        repeat->setCommand("CHShell_Repeat");
+        if (items.isEmpty()) {
+            item->appendItem(repeat);
+        }
+        else {
+            item->insertItem(items.front(), repeat);
+        }
+    }
 }
 
 void Workbench::setupContextMenu(const char* recipient, MenuItem* item) const
@@ -458,24 +472,37 @@ bool Workbench::activate()
     ToolBarItem* tb = setupToolBars();
     setupCustomToolbars(tb, "Toolbar");
     WorkbenchManipulator::changeToolBars(tb);
-    ToolBarManager::getInstance()->setup(tb);
-    delete tb;
+    // FreeCAD-CH (ops#1419): with the shell up the window's layout is the shell's. A workbench
+    // builds no toolbars, docks or menus; its commands are attached to a holder widget, which
+    // makes their actions and keeps their keys live
+    const bool shell = ChShell::installed();
+    if (!shell) {
+        ToolBarManager::getInstance()->setup(tb);
+    }
 
     // ToolBarItem* cb = setupCommandBars();
     // setupCustomToolbars(cb, "Toolboxbar");
     // ToolBoxManager::getInstance()->setup( cb );
     // delete cb;
 
-    DockWindowItems* dw = setupDockWindows();
-    WorkbenchManipulator::changeDockWindows(dw);
-    DockWindowManager::instance()->setup(dw);
-    delete dw;
+    if (!shell) {
+        DockWindowItems* dw = setupDockWindows();
+        WorkbenchManipulator::changeDockWindows(dw);
+        DockWindowManager::instance()->setup(dw);
+        delete dw;
+    }
 
     MenuItem* mb = setupMenuBar();
     addPermanentMenuItems(mb);
     WorkbenchManipulator::changeMenuBar(mb);
-    MenuManager::getInstance()->setup(mb);
+    if (shell) {
+        ChShell::attachCommands(mb, tb);
+    }
+    else {
+        MenuManager::getInstance()->setup(mb);
+    }
     delete mb;
+    delete tb;
 
     setupCustomShortcuts();
 

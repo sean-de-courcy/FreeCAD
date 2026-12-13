@@ -55,6 +55,8 @@
 #include "BitmapFactory.h"
 #include "Document.h"
 #include "DockWindowManager.h"
+#include "Control.h"
+#include "TaskView/TaskView.h"
 #include "SoFCDB.h"
 #include "SoFullPathHelper.h"
 #include "View3DInventor.h"
@@ -332,8 +334,8 @@ void ViewProvider::eventCallback(void* ud, SoEventCallback* node)
                                 }
                             }
 
-                            DockWindowManager* pDockMgr = DockWindowManager::instance();
-                            if (QWidget* widget = pDockMgr->getDockWindow("Tasks")) {
+                            // FreeCAD-CH (ops#1419): not through its dock, it has none
+                            if (QWidget* widget = Control().taskPanel()) {
                                 auto* ev
                                     = new QKeyEvent(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
                                 qApp->postEvent(widget, ev);

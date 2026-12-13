@@ -70,6 +70,7 @@
 #include <Gui/DockWindowManager.h>
 #include <Gui/DocumentTabBar.h>
 #include <Gui/ForkKeymap.h>
+#include <Gui/ChShell.h>
 #include <Gui/MainWindow.h>
 #include <Gui/MDIView.h>
 #include <Gui/ViewProviderDocumentObject.h>
@@ -1540,6 +1541,10 @@ bool FeaturesView::prefersModelTree()
 
 void FeaturesView::placeLists()
 {
+    // FreeCAD-CH (ops#1419): the shell package draws the lists (FeaturesViewRows.inl)
+    if (Gui::ChShell::installed()) {
+        return;
+    }
     QSplitter* splitter = modelSplitter();
     if (registered || !splitter) {
         return;
@@ -3867,5 +3872,7 @@ void FeaturesView::onAssemblyMenu(const QPoint& pos)
     remove->setObjectName(QStringLiteral("assemblyDelete"));
     menu.exec(assemblyList->viewport()->mapToGlobal(pos));
 }
+
+#include "FeaturesViewRows.inl"
 
 #include "moc_FeaturesView.cpp"

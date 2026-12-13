@@ -51,6 +51,7 @@
 #include "StartupProcess.h"
 #include "PreferencePackManager.h"
 #include "Application.h"
+#include "ChShell.h"
 #include "AutoSaver.h"
 #include "Dialogs/DlgCheckableMessageBox.h"
 #include "FileDialog.h"
@@ -718,6 +719,10 @@ void StartupPostProcess::activateWorkbench()
     // 1. it shows a white window for a few seconds which doesn't look nice
     // 2. the layout of the toolbars is completely broken
     guiApp.activateWorkbench(start.c_str());
+
+    // FreeCAD-CH (ops#1419): the shell takes the window over, after the first activation made
+    // the docks and the actions and before the window shows
+    ChShell::install();
 
     // show the main window
     if (!Application::hiddenMainWindow()) {

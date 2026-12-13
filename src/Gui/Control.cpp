@@ -34,6 +34,7 @@
 #include <Gui/Document.h>
 
 #include "Control.h"
+#include "ChShell.h"
 #include "BitmapFactory.h"
 #include "Tree.h"
 #include "TaskView/TaskView.h"
@@ -54,6 +55,10 @@ ControlSingleton::~ControlSingleton() = default;
 
 Gui::TaskView::TaskView* ControlSingleton::taskPanel() const
 {
+    // FreeCAD-CH (ops#1419): the dialog card takes the task view out of its dock
+    if (auto view = ChShell::taskView()) {
+        return view;
+    }
     auto taskView = qobject_cast<Gui::TaskView::TaskView*>(
         Gui::DockWindowManager::instance()->getDockWindow("Tasks")
     );
@@ -122,6 +127,10 @@ void ControlSingleton::aboutToHideDialog(QDockWidget* widget)
 
 void ControlSingleton::showTaskView()
 {
+    // FreeCAD-CH (ops#1419): the dialog card shows itself when a dialog opens, and only then
+    if (ChShell::installed()) {
+        return;
+    }
     Gui::TaskView::TaskView* taskView = taskPanel();
     if (taskView) {
         showDockWidget(taskView);

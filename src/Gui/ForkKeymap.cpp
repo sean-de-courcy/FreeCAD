@@ -52,7 +52,7 @@ struct SubAction
 // starting with an Onshape key (it would make that key wait ShortcutTimeout for the chord).
 const Entry table[] = {
     // General and Part Studio
-    {"Std_Measure", "["},
+    {"Std_Measure", ""},  // FreeCAD-CH (ops#1419): "[" is CHShell_MeasurePanel's
     {"PartDesign_NewSketch", "Shift+S"},
     {"PartDesign_Pad", "Shift+E"},
     {"PartDesign_Revolution", "Shift+W"},

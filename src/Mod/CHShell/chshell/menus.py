@@ -130,8 +130,10 @@ class Menus(QtCore.QObject):
         if what == "recent":
             self._command(menu, "Std_RecentFiles", False)
         elif what == "export_parts":
-            if self.ctx.name in (C.PART_STUDIO, C.SKETCH) and util.command_exists("PartDesign_ExportParts"):
-                self._command(menu, "PartDesign_ExportParts", False)
+            if self.ctx.name in (C.PART_STUDIO, C.SKETCH):
+                act = menu.addAction(util.tr("Export parts..."))
+                act.setData("CHShell_ExportParts")
+                act.triggered.connect(util.guarded(lambda _c=False: self.shell.left.parts.export_all()))
         elif what == "panels":
             for dock in util.main_window().findChildren(QtWidgets.QDockWidget):
                 if dock.windowTitle():

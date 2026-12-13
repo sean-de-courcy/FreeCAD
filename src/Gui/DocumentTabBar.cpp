@@ -70,6 +70,7 @@
 #include <Base/Tools.h>
 
 #include "DocumentTabBar.h"
+#include "ChShell.h"
 #include "VariableStudioView.h"
 #include "Action.h"
 #include "ActiveObjectList.h"
@@ -334,7 +335,14 @@ Controller::Controller(MainWindow* mw)
     });
 
     // The document strip on top, its own toolbar row (like browser tabs)
-    strip = new QToolBar(mw);
+    // FreeCAD-CH (ops#1419): the shell package draws the document strip and the tab strip. The
+    // two bars here stay as the engine's model (their tab data is read all over this file), on a
+    // holder that is never shown
+    auto barHolder = new QWidget(mw);
+    barHolder->setObjectName(QStringLiteral("FreeCADCH_BarHolder"));
+    barHolder->resize(0, 0);
+    barHolder->hide();
+    strip = new QToolBar(barHolder);
     strip->setObjectName(QStringLiteral("FreeCADCH_DocumentStrip"));
     strip->setWindowTitle(QApplication::translate("DocumentTabs", "Documents"));
     strip->setMovable(false);
@@ -414,13 +422,11 @@ Controller::Controller(MainWindow* mw)
     rowLayout->addWidget(newDocumentButton, 0, Qt::AlignVCenter);
     rowLayout->addStretch(1);
     strip->addWidget(row);
-    mw->addToolBar(Qt::TopToolBarArea, strip);
-    placeStrip();
     connect(documents, &QTabBar::tabBarClicked, this, &Controller::onDocumentClicked);
     connect(documents, &QTabBar::tabCloseRequested, this, &Controller::onDocumentClose);
 
     // The typed tabs along the bottom: [Tab manager] [+] then the tabs
-    bar = new QToolBar(mw);
+    bar = new QToolBar(barHolder);
     bar->setObjectName(QStringLiteral("FreeCADCH_TypedTabs"));
     bar->setWindowTitle(QApplication::translate("DocumentTabs", "Tabs"));
     bar->setMovable(false);
@@ -466,7 +472,6 @@ Controller::Controller(MainWindow* mw)
     typed->setContextMenuPolicy(Qt::CustomContextMenu);
     typed->setMovable(true);  // a drag reorders the tabs, saved, no undo step [guess]
     bar->addWidget(typed);
-    mw->addToolBar(Qt::BottomToolBarArea, bar);
     sizeButtons();
     connect(typed, &QTabBar::tabMoved, this, [this](int, int) { saveBarOrder(); });
     connect(typed, &QTabBar::tabBarClicked, this, &Controller::onTabClicked);
@@ -670,6 +675,10 @@ void Controller::applyKeymap()
 
 void Controller::placeStrip()
 {
+    // FreeCAD-CH (ops#1419): the strip is the shell's; this one is never in the window
+    if (strip) {
+        return;
+    }
     // The strip alone on a full-width row above every toolbar (Onshape's document tabs), whatever
     // toolbars a workbench adds later or an old window layout restored: it goes before the first
     // toolbar of the top area, with a break after it. Toolbars added later land on the last row.
@@ -2042,7 +2051,9 @@ bool Controller::openManager()
 bool Controller::eventFilter(QObject* watched, QEvent* event)
 {
     const auto type = event->type();
-    if ((type == QEvent::ShortcutOverride || type == QEvent::KeyPress) && isOn()) {
+    // FreeCAD-CH (ops#1419): Alt+T is the shell's tab manager command with the shell up
+    if ((type == QEvent::ShortcutOverride || type == QEvent::KeyPress) && isOn()
+        && !ChShell::installed()) {
         auto key = static_cast<QKeyEvent*>(event);
         const auto modifiers = key->modifiers() & ~Qt::KeypadModifier;
         // RT-6: not while a modal or a menu is open, nor with no document shown

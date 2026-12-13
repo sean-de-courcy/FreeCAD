@@ -119,16 +119,96 @@ void loadPartDesignResource()
 
 namespace PartDesignGui
 {
+// FreeCAD-CH (ops#1419): FeaturesViewRows.inl, the lists' rules for the shell package
+Py::Object shellFeatureRows(const Py::Tuple& args);
+Py::Object shellPartRows(const Py::Tuple& args);
+Py::Object shellRollStudio(const Py::Tuple& args);
+Py::Object shellMoveRows(const Py::Tuple& args);
+Py::Object shellDeleteRows(const Py::Tuple& args);
+Py::Object shellSuppressRows(const Py::Tuple& args);
+Py::Object shellSketchOf(const Py::Tuple& args);
+Py::Object shellToggleRowVisibility(const Py::Tuple& args);
+
 class Module: public Py::ExtensionModule<Module>
 {
 public:
     Module()
         : Py::ExtensionModule<Module>("PartDesignGui")
     {
+        add_varargs_method(
+            "featureRows",
+            &Module::featureRows,
+            "featureRows(doc, studio=None, hinted=False, hint=None) -> {rows, bar, defaults, listed, configurations}:\n"
+            "the Features list of a part studio (None: the top level)"
+        );
+        add_varargs_method(
+            "partRows",
+            &Module::partRows,
+            "partRows(doc, studio=None) -> the Parts list of a part studio"
+        );
+        add_varargs_method(
+            "rollStudio",
+            &Module::rollStudio,
+            "rollStudio(doc, studio, member, toEnd=False): the bar after member (None: the top),\n"
+            "one undo step"
+        );
+        add_varargs_method(
+            "moveRows",
+            &Module::moveRows,
+            "moveRows(doc, studio, rows, after, hinted=False, bar=None): a drag of rows, one undo step"
+        );
+        add_varargs_method(
+            "deleteRows",
+            &Module::deleteRows,
+            "deleteRows(doc, rows) -> False when no row is a studio feature (Std_Delete does it)"
+        );
+        add_varargs_method(
+            "suppressRows",
+            &Module::suppressRows,
+            "suppressRows(doc, rows, on=True) -> False when no row is a studio feature"
+        );
+        add_varargs_method("sketchOf", &Module::sketchOf, "sketchOf(feature) -> its sketch, or None");
+        add_varargs_method(
+            "toggleRowVisibility",
+            &Module::toggleRowVisibility,
+            "toggleRowVisibility(obj): a row's eye (a default plane shows with its Origin)"
+        );
         initialize("This module is the PartDesignGui module.");  // register with Python
     }
 
 private:
+    Py::Object featureRows(const Py::Tuple& args)
+    {
+        return shellFeatureRows(args);
+    }
+    Py::Object partRows(const Py::Tuple& args)
+    {
+        return shellPartRows(args);
+    }
+    Py::Object rollStudio(const Py::Tuple& args)
+    {
+        return shellRollStudio(args);
+    }
+    Py::Object moveRows(const Py::Tuple& args)
+    {
+        return shellMoveRows(args);
+    }
+    Py::Object deleteRows(const Py::Tuple& args)
+    {
+        return shellDeleteRows(args);
+    }
+    Py::Object suppressRows(const Py::Tuple& args)
+    {
+        return shellSuppressRows(args);
+    }
+    Py::Object sketchOf(const Py::Tuple& args)
+    {
+        return shellSketchOf(args);
+    }
+    Py::Object toggleRowVisibility(const Py::Tuple& args)
+    {
+        return shellToggleRowVisibility(args);
+    }
 };
 
 PyObject* initModule()

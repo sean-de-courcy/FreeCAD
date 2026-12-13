@@ -11,10 +11,10 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import util
+from . import forms, util
 
 MARGIN = 10
-GRIP = 14
+GRIP = 26
 MIN_WIDTH = 260
 MAX_WIDTH = 520
 
@@ -42,15 +42,31 @@ class _Grip(QtWidgets.QWidget):
         self.setCursor(QtCore.Qt.SizeAllCursor)
         self.setToolTip(util.tr("Drag to move. Double-click to put it back."))
         self._press = None
+        self.text = ""
+        self.error = False
+
+    def set_title(self, text, error):
+        if (text, error) != (self.text, self.error):
+            self.text, self.error = text, error
+            self.update()
 
     def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         from . import style
 
+        colors = style.colors()
         painter.setPen(QtCore.Qt.NoPen)
-        painter.setBrush(QtGui.QColor(style.colors()["line"]))
+        painter.setBrush(QtGui.QColor(colors["line"]))
         cx = self.width() // 2
-        painter.drawRoundedRect(QtCore.QRect(cx - 18, 5, 36, 4), 2, 2)
+        painter.drawRoundedRect(QtCore.QRect(cx - 18, 3, 36, 3), 1, 1)
+        if self.text:
+            font = QtGui.QFont(self.font())
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QtGui.QColor(colors["error"] if self.error else colors["text"]))
+            rect = self.rect().adjusted(10, 5, -8, 0)
+            text = painter.fontMetrics().elidedText(self.text, QtCore.Qt.ElideRight, rect.width())
+            painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
         painter.end()
 
     def mousePressEvent(self, event):
@@ -127,6 +143,7 @@ class Card(QtWidgets.QFrame):
         # cache: fine for a form, and it keeps the card readable over a busy model
         self.setGraphicsEffect(shadow)
         self.tv = None
+        self.fold = forms.Fold(self)
         self.hide()
         self.update_later = util.Later(self.sync, self, 0)
         self._adopt()
@@ -149,7 +166,7 @@ class Card(QtWidgets.QFrame):
             return True
         self.tv = tv
         tv.setParent(self.body)
-        self.body_layout.addWidget(tv)
+        self.body_layout.insertWidget(0, tv, 1)
         tv.setMinimumWidth(0)
         tv.show()
         try:
@@ -178,6 +195,9 @@ class Card(QtWidgets.QFrame):
             self.hide()
             return
         show = self.has_dialog() and self.shell.workspace_shown()
+        self.fold.attach(self.tv.currentWidget() if show else None)
+        if show:
+            self._tidy()
         if show and not self.isVisible():
             self.place()
             self.show()
@@ -235,13 +255,32 @@ class Card(QtWidgets.QFrame):
             total += child.sizeHint().height() + 4
         return total
 
+    def _tidy(self):
+        """The title on the card's top edge, lists as tall as what they hold."""
+        panel = self.tv.currentWidget() if self.tv is not None and util.alive(self.tv) else None
+        if panel is None:
+            return
+        title = forms.tidy(panel)
+        error = False
+        obj = util.in_edit()
+        if obj is not None:
+            try:
+                error = "Invalid" in obj.State or "Error" in obj.State
+                own = obj.isDerivedFrom("Sketcher::SketchObject") or obj.isDerivedFrom("PartDesign::Feature")
+                if own or not title:
+                    title = obj.Label
+            except Exception:
+                pass
+        self.grip.set_title(title, error)
+
     @util.guarded
     def fit(self):
         if not self.isVisible():
             return
+        self._tidy()
         area = self._area()
         width = min(self._width, max(MIN_WIDTH, area.width() - 2 * MARGIN))
-        height = self._content_height() + GRIP + 10
+        height = self._content_height() + GRIP + 10 + self.fold.extra()
         height = max(90, min(height, area.height() - 2 * MARGIN))
         if self.width() != width or self.height() != height:
             self.resize(width, height)

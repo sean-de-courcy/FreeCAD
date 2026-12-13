@@ -222,10 +222,15 @@ def activate_document(name):
 
 def close_document(name):
     try:
-        Gui.Shell.closeDocument(name)
-    except Exception:
+        close = Gui.Shell.closeDocument
+    except AttributeError:  # a build without the C++ layer
         activate_document(name)
-        util.run_command("Std_CloseAllWindows")
+        util.run_command("Std_CloseActiveWindow")
+        return
+    try:
+        close(name)
+    except Exception as err:
+        util.status(str(err), 6000)
 
 
 def show_in_folder(path):
@@ -322,6 +327,7 @@ class TabStrip(QtWidgets.QWidget):
         order = [self.bar.tabData(i) for i in range(self.bar.count())]
         try:
             App.DocumentTabs.setOrder(doc, order)
+            Gui.getDocument(doc.Name).Modified = True  # the order is saved with the file
         except Exception as err:
             util.status(str(err))
         self.ctx.poke()
@@ -433,7 +439,7 @@ class TabStrip(QtWidgets.QWidget):
             box.setIcon(QtWidgets.QMessageBox.Warning)
             box.setWindowTitle(util.tr("Delete tab"))
             box.setText(message or util.tr("Other tabs use this one."))
-            box.setInformativeText("\n".join(str(u) for u in users))
+            box.setInformativeText("\n".join(getattr(u, "Label", str(u)) for u in users))
             box.setStandardButtons(QtWidgets.QMessageBox.Cancel)
             force = box.addButton(util.tr("Delete anyway"), QtWidgets.QMessageBox.DestructiveRole)
             box.exec()

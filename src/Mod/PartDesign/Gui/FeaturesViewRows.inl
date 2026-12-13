@@ -69,7 +69,9 @@ Py::Object shellFeatureRows(const Py::Tuple& args)
 {
     PyObject* pyDoc = nullptr;
     PyObject* pyStudio = Py_None;
-    if (!PyArg_ParseTuple(args.ptr(), "O|O", &pyDoc, &pyStudio)) {
+    int barHinted = 0;
+    const char* barHint = nullptr;  // None or "": the top
+    if (!PyArg_ParseTuple(args.ptr(), "O|Opz", &pyDoc, &pyStudio, &barHinted, &barHint)) {
         throw Py::Exception();
     }
     App::Document* doc = rowsDocumentArg(pyDoc);
@@ -87,12 +89,14 @@ Py::Object shellFeatureRows(const Py::Tuple& args)
         folded.push_back(isFoldedMerge(obj) || isFoldedDerived(obj));
     }
     if (!list) {
-        App::DocumentObject* after = PartDesign::studioBarAfter(sequence, false, nullptr);
+        // The row the bar was last moved after (the caller remembers it: "" is the top) wins
+        // over the derived one where both are possible; no row after: the bar is at the top
+        const bool named = barHint && *barHint;
+        App::DocumentObject* hint = named ? doc->getObject(barHint) : nullptr;
+        bool hinted = barHinted && (!named || hint);
+        App::DocumentObject* after = PartDesign::studioBarAfter(sequence, hinted, hint);
         if (after) {
             barRow = static_cast<std::size_t>(std::ranges::find(sequence, after) - sequence.begin()) + 1;
-        }
-        else {
-            barRow = sequence.size();
         }
     }
     Py::List rows;

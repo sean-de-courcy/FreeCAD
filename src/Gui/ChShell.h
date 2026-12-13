@@ -50,6 +50,9 @@ GuiExport TaskView::TaskView* taskView();
 /// A command ran (Command::_invoke): remembered for "Repeat <tool>" when it is a modelling tool.
 GuiExport void noteCommand(const char* name);
 
+/// Opens one of the shell's side panels ("variables", "measure").
+GuiExport void showPanel(const char* name);
+
 /// The Python module, `FreeCADGui.Shell`.
 GuiExport PyObject* pythonModule();
 

@@ -7,6 +7,9 @@ What has a row, where the bar is and what a row's status says come from the C++ 
 suppressing and deleting are `PartDesignGui` calls, each one undo step. This file is the
 drawing, the mouse, the menu and the selection."""
 
+import json
+import sys
+
 import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -21,6 +24,9 @@ STATUS = QtCore.Qt.UserRole + 4  # "", "error", "warning"
 SUPPRESSED = QtCore.Qt.UserRole + 5
 EDITED = QtCore.Qt.UserRole + 6
 MARK = QtCore.Qt.UserRole + 7  # "parent"/"child" while dependencies are shown
+FOLDER = QtCore.Qt.UserRole + 8  # 1-based folder number of a folder row and of its members
+CLOSED = QtCore.Qt.UserRole + 9  # the row's folder is closed
+INDENT = 14
 
 BAR_HEIGHT = 9
 ROW_HEIGHT = 24
@@ -94,8 +100,9 @@ class Delegate(QtWidgets.QStyledItemDelegate):
         if held:
             opt.icon = QtGui.QIcon(opt.icon.pixmap(16, 16, QtGui.QIcon.Disabled))
         eye = index.data(EYE) or 0
-        if eye:
-            opt.rect = option.rect.adjusted(0, 0, -EYE_WIDTH, 0)
+        indent = INDENT if kind == "feature" and index.data(FOLDER) else 0
+        if eye or indent:
+            opt.rect = option.rect.adjusted(indent, 0, -EYE_WIDTH if eye else 0, 0)
         widget_style = view.style() if view else QtWidgets.QApplication.style()
         widget_style.drawControl(QtWidgets.QStyle.CE_ItemViewItem, opt, painter, view)
         hovered = bool(option.state & QtWidgets.QStyle.State_MouseOver)
@@ -134,6 +141,7 @@ class FeatureList(QtWidgets.QListWidget):
     rowsDropped = QtCore.Signal(int)  # the row the selection was dropped before
     eyeClicked = QtCore.Signal(str)
     groupClicked = QtCore.Signal()
+    folderClicked = QtCore.Signal(int)
     barStepped = QtCore.Signal(int)
 
     def __init__(self, parent=None):
@@ -171,7 +179,13 @@ class FeatureList(QtWidgets.QListWidget):
             return self.count() if pos.y() > 0 else 0
         row = self.row(item)
         rect = self.visualItemRect(item)
-        return row + (1 if pos.y() > rect.center().y() else 0)
+        if pos.y() <= rect.center().y():
+            return row
+        row += 1
+        # below a closed folder means below its hidden members
+        while row < self.count() and self.item(row).isHidden():
+            row += 1
+        return row
 
     def _first_feature_row(self):
         for i in range(self.count()):
@@ -190,6 +204,9 @@ class FeatureList(QtWidgets.QListWidget):
                 rect = self.visualItemRect(item)
                 if kind == "group":
                     self.groupClicked.emit()
+                    return
+                if kind == "folder":
+                    self.folderClicked.emit(int(item.data(FOLDER) or 0))
                     return
                 if kind == "bar":
                     self._drag = "bar-armed"
@@ -283,6 +300,11 @@ class FeaturesView(QtWidgets.QWidget):
         self._syncing = False
         self._covers = {}
         self._marks = {}
+        self._folder_cache = None
+        # the row the bar was last moved after ("" the top; None: derive it). A studio without
+        # a list can show the bar at more than one row among sketches and datums
+        self._bar_hint = None
+        shell.ctx.created.connect(self._object_created)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -320,6 +342,7 @@ class FeaturesView(QtWidgets.QWidget):
         self.list.barStepped.connect(self._bar_stepped)
         self.list.eyeClicked.connect(self._eye)
         self.list.groupClicked.connect(self._toggle_group)
+        self.list.folderClicked.connect(self._toggle_folder)
         self.list.itemDoubleClicked.connect(self._double_clicked)
         self.list.itemSelectionChanged.connect(self._push_selection)
         self.list.itemChanged.connect(self._renamed)
@@ -334,7 +357,14 @@ class FeaturesView(QtWidgets.QWidget):
             self.doc_name, self.studio_name = doc_name, studio_name
             self._keys = None
             self._marks = {}
+            self._folder_cache = None
+            self._bar_hint = None
         self.rebuild()
+
+    def _object_created(self, doc_name):
+        # a new member goes in at the bar: the bar follows it, not the row it was dragged after
+        if doc_name == self.doc_name:
+            self._bar_hint = None
 
     def doc(self):
         return util.doc_of(self.doc_name)
@@ -345,6 +375,78 @@ class FeaturesView(QtWidgets.QWidget):
 
     def _folded(self):
         return util.prefs("FeatureList").GetBool("DefaultGeometryFolded", False)
+
+    # -- folders: a way to look at the list, kept in the user's settings, never in the file ----
+    def _folder_key(self):
+        doc = self.doc()
+        if doc is None:
+            return ""
+        uid = ""
+        try:
+            uid = str(doc.Uid)
+        except Exception:
+            uid = ""
+        return "%s.%s" % (uid or doc.Name, self.studio_name or "_")
+
+    def _folders(self):
+        """[{"name", "members": [object names], "closed"}] of this studio."""
+        if self._folder_cache is None:
+            got = []
+            key = self._folder_key()
+            if key:
+                try:
+                    got = json.loads(util.prefs("FeatureFolders").GetString(key, "") or "[]")
+                except Exception:
+                    got = []
+            self._folder_cache = [
+                {"name": str(f.get("name", "")), "members": [str(m) for m in f.get("members", [])], "closed": bool(f.get("closed"))}
+                for f in got
+                if isinstance(f, dict)
+            ]
+        return self._folder_cache
+
+    def _save_folders(self, folders):
+        folders = [f for f in folders if f["members"]]
+        self._folder_cache = folders
+        key = self._folder_key()
+        if key:
+            p = util.prefs("FeatureFolders")
+            if folders:
+                p.SetString(key, json.dumps(folders))
+            else:
+                p.RemString(key)
+        self._keys = None
+        self.rebuild()
+
+    @util.guarded
+    def _toggle_folder(self, number):
+        folders = self._folders()
+        if 0 < number <= len(folders):
+            folders[number - 1]["closed"] = not folders[number - 1]["closed"]
+            self._save_folders(folders)
+
+    def add_to_folder(self, names):
+        """Put the named rows into a new folder (asked for by name)."""
+        names = [n for n in names if n]
+        if not names:
+            return
+        folders = self._folders()
+        text, ok = QtWidgets.QInputDialog.getText(
+            self, util.tr("Folder"), util.tr("Folder name"), text=util.tr("Folder %d") % (len(folders) + 1)
+        )
+        text = text.strip()
+        if not ok or not text:
+            return
+        for f in folders:
+            f["members"] = [m for m in f["members"] if m not in names]
+        folders.append({"name": text, "members": names, "closed": False})
+        self._save_folders(folders)
+
+    def remove_from_folder(self, names):
+        folders = self._folders()
+        for f in folders:
+            f["members"] = [m for m in f["members"] if m not in names]
+        self._save_folders(folders)
 
     def _rebuild(self):
         if not self.isVisible():
@@ -358,7 +460,10 @@ class FeaturesView(QtWidgets.QWidget):
         data = None
         if api is not None and doc is not None:
             try:
-                data = api.featureRows(doc, self.studio())
+                if self._bar_hint is None:
+                    data = api.featureRows(doc, self.studio())
+                else:
+                    data = api.featureRows(doc, self.studio(), True, self._bar_hint)
             except Exception as err:
                 App.Console.PrintWarning("chshell: featureRows: %s\n" % err)
         if data is None:
@@ -378,11 +483,39 @@ class FeaturesView(QtWidgets.QWidget):
                     e = dict(d)
                     e["kind"] = "default"
                     entries.append(e)
+        folders = self._folders()
+        row_names = {r["name"] for r in rows}
+        folder_of = {}
+        for number, f in enumerate(folders, 1):
+            for m in f["members"]:
+                if m in row_names and m not in folder_of:
+                    folder_of[m] = number
+        started = set()
         for i, r in enumerate(rows):
             if i == bar:
                 entries.append({"kind": "bar", "name": ""})
+            number = folder_of.get(r["name"], 0)
+            closed = bool(number and folders[number - 1]["closed"])
+            if number and number not in started:
+                started.add(number)
+                members = [x for j, x in enumerate(rows) if folder_of.get(x["name"]) == number]
+                failing = closed and any(
+                    x.get("status") == "error" and not x.get("held") and not x.get("suppressed") for x in members
+                )
+                entries.append(
+                    {
+                        "kind": "folder",
+                        "name": "",
+                        "folder": number,
+                        "closed": closed,
+                        "label": "%s (%d)" % (folders[number - 1]["name"], len(members)),
+                        "status": "error" if failing else "",
+                    }
+                )
             e = dict(r)
             e["kind"] = "feature"
+            e["folder"] = number
+            e["closed"] = closed
             entries.append(e)
         if rows and bar >= len(rows):
             entries.append({"kind": "bar", "name": ""})
@@ -444,6 +577,15 @@ class FeaturesView(QtWidgets.QWidget):
             item.setText(("▸ " if e.get("folded") else "▾ ") + e["label"])
             item.setFlags(QtCore.Qt.ItemIsEnabled)
             return
+        if kind == "folder":
+            item.setText(("▸ " if e.get("closed") else "▾ ") + e["label"])
+            item.setFlags(QtCore.Qt.ItemIsEnabled)
+            item.setData(FOLDER, int(e["folder"]))
+            item.setData(CLOSED, bool(e.get("closed")))
+            item.setData(STATUS, e.get("status", ""))
+            item.setIcon(util.icon("folder"))
+            item.setToolTip(util.tr("A folder of this list: click to open or close it"))
+            return
         item.setText(e.get("label", e.get("name", "")))
         item.setData(EYE, int(e.get("eye", 0)))
         item.setData(HELD, bool(e.get("held", False)))
@@ -451,6 +593,8 @@ class FeaturesView(QtWidgets.QWidget):
         item.setData(SUPPRESSED, bool(e.get("suppressed", False)))
         item.setData(EDITED, bool(e.get("edit", False)))
         item.setData(MARK, self._marks.get(e.get("name")))
+        item.setData(FOLDER, int(e.get("folder", 0)))
+        item.setData(CLOSED, bool(e.get("closed", False)))
         item.setToolTip(e.get("tip", ""))
         flags = QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable
         if kind == "feature":
@@ -475,7 +619,7 @@ class FeaturesView(QtWidgets.QWidget):
                 past_bar = True
                 item.setHidden(False)
                 continue
-            if kind == "group":
+            if kind in ("group", "folder"):
                 item.setHidden(bool(text) or only_errors)
                 continue
             status = item.data(STATUS) or ""
@@ -491,7 +635,7 @@ class FeaturesView(QtWidgets.QWidget):
                     type_name = obj.TypeId.lower()
                 hide = text not in label and text not in type_name
             else:
-                hide = False
+                hide = bool(item.data(CLOSED))
             item.setHidden(hide)
 
     # -- selection ------------------------------------------------------------------------
@@ -595,27 +739,44 @@ class FeaturesView(QtWidgets.QWidget):
         last_feature = max((i for i in range(self.list.count()) if self.list.kind(i) == "feature"), default=-1)
         to_end = row > last_feature
         member = None if to_end else self._member_above(row)
-        self._run(lambda: api.rollStudio(doc, self.studio(), member, to_end))
+        self._roll(doc, api, member, to_end)
         self.list.bar_active = True
+
+    def _roll(self, doc, api, member, to_end):
+        hint = None if to_end else (member.Name if member is not None else "")
+
+        def run():
+            api.rollStudio(doc, self.studio(), member, to_end)
+            self._bar_hint = hint
+
+        self._run(run)
 
     @util.guarded
     def _bar_stepped(self, step):
         bar = self.list.bar_row()
         if bar < 0:
             return
-        rows = [i for i in range(self.list.count()) if self.list.kind(i) == "feature" and not self.list.item(i).isHidden()]
-        above = [i for i in rows if i < bar]
-        below = [i for i in rows if i > bar]
+        every = [i for i in range(self.list.count()) if self.list.kind(i) == "feature"]
+        hidden = lambda i: self.list.item(i).isHidden()
+        above = [i for i in every if i < bar]
+        below = [i for i in every if i > bar]
         if step < 0 and above:
-            self._bar_dropped(above[-1])
+            # one row up; a closed folder's hidden rows go as one
+            k = len(above) - 1
+            while k > 0 and hidden(above[k]) and hidden(above[k - 1]):
+                k -= 1
+            self._bar_dropped(above[k])
         elif step > 0 and below:
-            self._bar_dropped(below[0] + 1 if below[0] + 1 != bar else below[0] + 2)
+            k = 0
+            while k + 1 < len(below) and hidden(below[k]) and hidden(below[k + 1]):
+                k += 1
+            self._bar_dropped(below[k + 1] if k + 1 < len(below) else self.list.count())
 
     def roll_to(self, obj, to_end=False):
         doc, api = self.doc(), rows_api()
         if doc is None or api is None:
             return
-        self._run(lambda: api.rollStudio(doc, self.studio(), obj, to_end))
+        self._roll(doc, api, None if to_end else obj, to_end)
 
     @util.guarded
     def _rows_dropped(self, row):
@@ -655,7 +816,15 @@ class FeaturesView(QtWidgets.QWidget):
 
         after = row_before(drop_at)
         bar = row_before(bar_at) if bar_at >= 0 else None
-        self._run(lambda: api.moveRows(doc, self.studio(), rows, after, bar_at >= 0, bar))
+        # rolled back, the bar stays where the list showed it as dropped
+        rolled_back = bar_at >= 0 and any(x is not None for x in listed[bar_at + 1 :])
+        hint = (bar.Name if bar is not None else "") if rolled_back else self._bar_hint
+
+        def run():
+            api.moveRows(doc, self.studio(), rows, after, bar_at >= 0, bar)
+            self._bar_hint = hint
+
+        self._run(run)
 
     @util.guarded
     def _eye(self, name):
@@ -741,9 +910,19 @@ class FeaturesView(QtWidgets.QWidget):
         self._run(run)
 
     def eventFilter(self, obj, event):
+        if obj is self.list and event.type() == QtCore.QEvent.ShortcutOverride:
+            # the row's Delete, F2 and Shift+N are the list's, not a command's window shortcut
+            key = event.key()
+            mine = key in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_F2) or (
+                key == QtCore.Qt.Key_Backspace and sys.platform == "darwin"
+            ) or (key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier)
+            if mine and self.list.state() != QtWidgets.QAbstractItemView.EditingState and self.selected_names():
+                event.accept()
+                return True
         if obj is self.list and event.type() == QtCore.QEvent.KeyPress:
             key = event.key()
-            if key == QtCore.Qt.Key_Delete and self.list.state() != QtWidgets.QAbstractItemView.EditingState:
+            delete = key == QtCore.Qt.Key_Delete or (key == QtCore.Qt.Key_Backspace and sys.platform == "darwin")
+            if delete and self.list.state() != QtWidgets.QAbstractItemView.EditingState:
                 self.delete_selected()
                 return True
             if key == QtCore.Qt.Key_F2 or (key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier):
@@ -766,6 +945,28 @@ class FeaturesView(QtWidgets.QWidget):
             menu.exec(self.list.viewport().mapToGlobal(pos))
             return
         if kind == "group":
+            return
+        if kind == "folder":
+            number = int(item.data(FOLDER) or 0)
+            folders = self._folders()
+            if not 0 < number <= len(folders):
+                return
+            rename = menu.addAction(util.tr("Rename folder..."))
+            unpack = menu.addAction(util.tr("Unpack folder"))
+            chosen = menu.exec(self.list.viewport().mapToGlobal(pos))
+            folders = self._folders()
+            if not 0 < number <= len(folders):
+                return
+            if chosen is rename:
+                text, ok = QtWidgets.QInputDialog.getText(
+                    self, util.tr("Folder"), util.tr("Folder name"), text=folders[number - 1]["name"]
+                )
+                if ok and text.strip():
+                    folders[number - 1]["name"] = text.strip()
+                    self._save_folders(folders)
+            elif chosen is unpack:
+                del folders[number - 1]
+                self._save_folders(folders)
             return
         if not item.isSelected():
             self.list.clearSelection()
@@ -811,6 +1012,9 @@ class FeaturesView(QtWidgets.QWidget):
                 add(util.tr("View normal to sketch"), "normal")
                 add(util.tr("Export DXF..."), "dxf", util.command_exists("Sketcher_ExportDxf"))
             add(util.tr("Show dependencies"), "deps")
+            add(util.tr("Add to folder..."), "folder_add")
+            if item.data(FOLDER):
+                add(util.tr("Remove from folder"), "folder_remove")
             add(util.tr("Zoom to selection"), "zoom")
             menu.addSeparator()
             add(util.tr("Delete"), "delete")
@@ -844,6 +1048,10 @@ class FeaturesView(QtWidgets.QWidget):
             util.run_command("Sketcher_ExportDxf")
         elif key == "deps":
             self.show_dependencies(obj)
+        elif key == "folder_add":
+            self.add_to_folder([o.Name for o in self.selected_objects()] or [name])
+        elif key == "folder_remove":
+            self.remove_from_folder([o.Name for o in self.selected_objects()] or [name])
         elif key == "zoom":
             self._push_selection()
             util.run_command("Std_ViewFitSelection")
@@ -919,7 +1127,7 @@ class FeaturesView(QtWidgets.QWidget):
         try:
             from PartDesign import ConfigurationsGui
 
-            ConfigurationsGui.openFor(self.doc(), self.studio_name)
+            ConfigurationsGui.openFor(self.doc_name, self.studio_name)
         except Exception as err:
             util.status(str(err))
 

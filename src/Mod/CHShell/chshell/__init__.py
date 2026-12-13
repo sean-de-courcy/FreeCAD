@@ -41,3 +41,9 @@ def install():
 
 def get():
     return _shell
+
+
+def open_panel(name):
+    """Opens a side panel of the rail ("variables", "measure"). Called from C++."""
+    if _shell is not None and _shell.rail is not None:
+        _shell.rail.open(name)

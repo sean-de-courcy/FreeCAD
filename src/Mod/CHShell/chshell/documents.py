@@ -8,6 +8,7 @@ links)."""
 
 import datetime
 import os
+import time
 import zipfile
 
 import FreeCAD as App
@@ -15,6 +16,27 @@ import FreeCADGui as Gui
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import strips, util
+
+_PAGE_KEYS = ("Ctrl+N", "Ctrl+O", "Ctrl+Q", "Alt+C", "Ctrl+Shift+O", "Ctrl+,", "F1", "F11")
+_MOUSE = (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.MouseButtonDblClick)
+
+
+class _SwallowClicks(QtCore.QObject):
+    """Eats the mouse buttons for one double-click interval, then removes itself."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        app = QtWidgets.QApplication.instance()
+        app.installEventFilter(self)
+        QtCore.QTimer.singleShot(app.doubleClickInterval(), self._done)
+
+    def _done(self):
+        if util.alive(self):
+            QtWidgets.QApplication.instance().removeEventFilter(self)
+            self.deleteLater()
+
+    def eventFilter(self, _obj, event):
+        return event.type() in _MOUSE
 
 PATH = QtCore.Qt.UserRole
 IS_DIR = QtCore.Qt.UserRole + 1
@@ -207,6 +229,7 @@ class DocumentsPage(QtWidgets.QWidget):
         m.setSpacing(0)
         self.title = QtWidgets.QLabel(main)
         self.title.setObjectName("DocumentsTitle")
+        self.title.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
         m.addWidget(self.title)
         top = QtWidgets.QHBoxLayout()
         top.setContentsMargins(14, 0, 16, 6)
@@ -244,16 +267,17 @@ class DocumentsPage(QtWidgets.QWidget):
         self.list.setColumnWidth(1, 170)
         self.list.setColumnWidth(2, 200)
         self.list.itemClicked.connect(self._clicked)
-        self.list.itemActivated.connect(self._clicked)
+        self.list.itemActivated.connect(self._activated)
+        self._opened_at = 0.0
         self.list.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._menu)
         m.addWidget(self.list, 1)
         self.empty = QtWidgets.QLabel(main)
         self.empty.setProperty("class", "ShellMuted")
-        self.empty.setAlignment(QtCore.Qt.AlignCenter)
-        self.empty.setContentsMargins(20, 30, 20, 30)
+        self.empty.setAlignment(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop)
+        self.empty.setContentsMargins(20, 60, 20, 30)
         self.empty.hide()
-        m.addWidget(self.empty)
+        m.addWidget(self.empty, 1)
         row.addWidget(main, 1)
 
         self.timer = QtCore.QTimer(self)
@@ -279,6 +303,27 @@ class DocumentsPage(QtWidgets.QWidget):
         self._key = None
         self.refresh()
         self.timer.start()
+        # The workspace is still there under this page. Nothing typed here may act on it:
+        # the page takes the keyboard, and nothing stays selected in the hidden document
+        try:
+            Gui.Selection.clearSelection()
+        except Exception:
+            pass
+        if not self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.parentWidget()):
+            self.list.setFocus()
+
+    def event(self, event):
+        if event.type() == QtCore.QEvent.ShortcutOverride and self.active:
+            # keys pressed on this page are the page's; the commands that make sense here
+            # (new, open, search, quit, the page itself) keep their keys
+            try:
+                combo = QtGui.QKeySequence(event.keyCombination()).toString()
+            except Exception:
+                combo = "Ctrl+N"  # unknown: let it through
+            if combo not in _PAGE_KEYS:
+                event.accept()
+                return True
+        return super().event(event)
 
     def left(self):
         self.active = False
@@ -511,13 +556,23 @@ class DocumentsPage(QtWidgets.QWidget):
         self.set_scope("team")
 
     @util.guarded
+    def _activated(self, item, _column=0):
+        # Enter on a row; a double click already opened with its first click
+        if time.monotonic() - self._opened_at > 1.0:
+            self._clicked(item)
+
+    @util.guarded
     def _clicked(self, item, _column=0):
         path = item.data(0, PATH)
         if not path:
             return
+        self._opened_at = time.monotonic()
         if item.data(0, IS_DIR):
             QtCore.QTimer.singleShot(0, lambda p=path: self.open_folder(p))
             return
+        # One click opens. A double click's second click must not land on the workspace that
+        # is shown next (a feature row under the cursor would open its dialog)
+        _SwallowClicks(self)
         QtCore.QTimer.singleShot(0, lambda p=path: self.open_file(p))
 
     @util.guarded

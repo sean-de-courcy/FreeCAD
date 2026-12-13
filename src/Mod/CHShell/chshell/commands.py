@@ -119,6 +119,16 @@ class Repeat(_Command):
     text = "Repeat last tool"
     tip = "Runs the last tool again"
 
+    def GetResources(self):
+        # read when the action is made, which is the first right-click in a view
+        res = super().GetResources()
+        try:
+            info = Gui.Command.get(self.last()).getInfo()
+            res["MenuText"] = "Repeat %s" % info["menuText"].replace("&", "")
+        except Exception:
+            pass
+        return res
+
     @staticmethod
     def last():
         try:

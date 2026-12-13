@@ -75,7 +75,7 @@ class ContextBar(QtWidgets.QToolBar):
         if not util.command_exists(cmd):
             self._missing = True
             return
-        before = set(map(id, self.actions()))
+        before = self.actions()  # kept alive: the test below is by identity
         try:
             Gui.Shell.addCommandTo(cmd, self)
         except Exception:
@@ -85,7 +85,7 @@ class ContextBar(QtWidgets.QToolBar):
                 return
             self.addAction(act)
         for act in self.actions():
-            if id(act) in before:
+            if any(act is old for old in before):
                 continue
             button = self.widgetForAction(act)
             if button is not None:

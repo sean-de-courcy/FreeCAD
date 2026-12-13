@@ -96,6 +96,7 @@
 #include "ComboView.h"
 #include "Command.h"
 #include "DockWindowManager.h"
+#include "ChShell.h"
 #include "DownloadManager.h"
 #include "FileDialog.h"
 #include "DocumentTabBar.h"  // FreeCAD-CH (ops#640, rank 59)
@@ -419,6 +420,9 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
 
     d->restoreStateTimer.setSingleShot(true);
     connect(&d->restoreStateTimer, &QTimer::timeout, [this]() {
+        if (ChShell::installed()) {
+            return;  // FreeCAD-CH (ops#1419): no saved layout to bring back
+        }
         d->restoreWindowState(QByteArray::fromBase64(d->hGrp->GetASCII("MainWindowState").c_str()));
         ToolBarManager::getInstance()->restoreState();
         OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadResume);
@@ -755,6 +759,7 @@ bool MainWindow::setupTaskView()
         taskView->setObjectName(QStringLiteral("Tasks"));
         taskView->setWindowTitle(QDockWidget::tr("Tasks"));
         taskView->setMinimumWidth(210);
+        ChShell::setTaskView(taskView);  // FreeCAD-CH (ops#1419)
 
         DockWindowManager* pDockMgr = DockWindowManager::instance();
         pDockMgr->registerDockWindow("Std_TaskView", taskView);
@@ -2240,7 +2245,11 @@ void MainWindow::loadWindowSettings()
 
     Base::StateLocker guard(d->_restoring);
 
-    d->restoreWindowState(windowState);
+    // FreeCAD-CH (ops#1419): the shell owns the layout; a saved dock and toolbar state would
+    // bring the old one back
+    if (!ChShell::installed()) {
+        d->restoreWindowState(windowState);
+    }
     std::clog << "Main window restored" << std::endl;
 
     max ? showMaximized() : show();
@@ -2263,10 +2272,14 @@ void MainWindow::loadWindowSettings()
 
     setAttribute(Qt::WA_AlwaysShowToolTips);
 
-    ToolBarManager::getInstance()->restoreState();
-    std::clog << "Toolbars restored" << std::endl;
+    // FreeCAD-CH (ops#1419): the shell has no stock toolbars to show again, and the overlays
+    // would adopt the emptied "Tasks" dock and lay it over the window's corner
+    if (!ChShell::installed()) {
+        ToolBarManager::getInstance()->restoreState();
+        std::clog << "Toolbars restored" << std::endl;
 
-    OverlayManager::instance()->restore();
+        OverlayManager::instance()->restore();
+    }
 }
 
 bool MainWindow::isRestoringWindowState() const
