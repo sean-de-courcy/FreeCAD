@@ -204,7 +204,9 @@ def activate_document(name):
     if doc is None:
         return
     try:
-        App.setActiveDocument(name)
+        # The tab is read before anything is activated, and the document becomes the active
+        # one by its view coming up: App.setActiveDocument first would bring up the
+        # document's newest view, and the tab engine would take that for a tab change
         tab = C.active_tab(doc)
         view = Gui.DocumentTabs.viewOf(doc, tab) if tab else None
         if view is not None:
@@ -213,6 +215,8 @@ def activate_document(name):
             tabs = C.tabs_of(doc)
             if tabs:
                 Gui.DocumentTabs.switchTo(doc, tab or tabs[0][0])
+            else:
+                App.setActiveDocument(name)
     except Exception:
         try:
             Gui.DocumentTabs.reconcile(doc)

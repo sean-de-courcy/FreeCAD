@@ -56,7 +56,10 @@ def insert_view(shell, anchor=None):
     for label, obj, group in found:
         if group != title:
             title = group
-            menu.addSection(group)
+            if menu.actions():
+                menu.addSeparator()
+            head = menu.addAction(group)  # a caption: the style draws no text for a section
+            head.setEnabled(False)
         act = menu.addAction(label)
         try:
             act.setIcon(obj.ViewObject.Icon)

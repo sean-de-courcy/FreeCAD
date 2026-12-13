@@ -1191,8 +1191,11 @@ void Controller::activatedElsewhere(
 
 void Controller::leave(Gui::Document* gdoc)
 {
-    // Leaving a tab ends its edit (an active assembly)
+    // Leaving a tab ends its edit (an active assembly), for good: an assembly asks for its edit
+    // back after the next one (setEditRestore), which would bring its tab up when a sketch of
+    // another tab closes
     if (gdoc->getInEdit()) {
+        gdoc->setEditRestore(false);
         gdoc->resetEdit();
     }
 }

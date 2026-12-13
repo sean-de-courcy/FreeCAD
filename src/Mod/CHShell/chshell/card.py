@@ -279,7 +279,14 @@ class Card(QtWidgets.QFrame):
             return
         self._tidy()
         area = self._area()
-        width = min(self._width, max(MIN_WIDTH, area.width() - 2 * MARGIN))
+        width = self._width
+        try:
+            # a dialog wider than the card (a row that cannot shrink) must not be cut off
+            need = self.tv.minimumSizeHint().width() + 18
+            width = max(width, min(need, MAX_WIDTH))
+        except Exception:
+            pass
+        width = min(width, max(MIN_WIDTH, area.width() - 2 * MARGIN))
         height = self._content_height() + GRIP + 10 + self.fold.extra()
         height = max(90, min(height, area.height() - 2 * MARGIN))
         if self.width() != width or self.height() != height:

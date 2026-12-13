@@ -51,7 +51,11 @@ def picked():
                 shape = obj.getSubObject(sub)
             except Exception:
                 shape = None
-            if shape is None or not hasattr(shape, "ShapeType") or shape.isNull():
+            try:
+                if shape is None or shape.isNull():
+                    continue
+                shape.ShapeType
+            except Exception:
                 continue
             leaf = sub.split(".")[-1] if sub else ""
             owner = obj

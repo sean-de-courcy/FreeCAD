@@ -112,6 +112,8 @@ class CommandSearch(QtCore.QObject):
     def close(self):
         self.popup.hide()
         self._shortcuts_only = False
+        if self.edit.text():
+            self.edit.clear()
 
     @util.guarded
     def _update(self, text):

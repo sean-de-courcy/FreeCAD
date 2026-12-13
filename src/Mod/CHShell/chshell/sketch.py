@@ -80,8 +80,41 @@ class SketchFlow(QtCore.QObject):
                 if Gui.Command.get("Sketcher_ViewSketchNormal").isActive():
                     Gui.runCommand("Sketcher_ViewSketchNormal", 0)
                     self._turned = True
+                    # and the whole sketch in view (the camera comes back on leaving)
+                    QtCore.QTimer.singleShot(900, self._fit)  # after the turn's animation
             except Exception:
                 pass
+
+    @util.guarded
+    def _fit(self):
+        if self._saved is None or not self._turned or util.in_edit() is None:
+            return
+        Gui.SendMsgToActiveView("ViewFit")
+        # the dialog card covers the view's left: the sketch goes beside it
+        try:
+            view = self._saved[0]
+            card = self.shell.card
+            area = card.parentWidget()
+            if not card.isVisible() or area.width() < 200:
+                return
+            covered = card.geometry().right() + 10
+            free = 1.0 - covered / float(area.width())
+            if free < 0.35 or covered <= 0:
+                return
+            cam = view.getCameraNode()
+            if not hasattr(cam, "height"):
+                return  # a perspective camera: the fit alone
+            from pivy import coin
+
+            height = cam.height.getValue() / free
+            cam.height.setValue(height)
+            width = height * max(1.0, area.width() / float(max(1, area.height())))
+            right = cam.orientation.getValue().multVec(coin.SbVec3f(1, 0, 0))
+            shift = -width * (covered / float(area.width())) / 2.0
+            pos = cam.position.getValue()
+            cam.position.setValue(pos[0] + right[0] * shift, pos[1] + right[1] * shift, pos[2] + right[2] * shift)
+        except Exception:
+            pass
 
     @util.guarded
     def left(self, vp):
