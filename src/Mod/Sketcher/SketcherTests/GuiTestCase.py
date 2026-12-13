@@ -77,6 +77,19 @@ class SketcherGuiTestCase(unittest.TestCase):
             main_window.resize(main_window.width(), main_window.height() + delta)
             self.flush_gui(50)
 
+    def set_camera(self, view, camera, timeout_ms=100):
+        """Sets the view's camera (an Inventor camera text) once no view animation can move it
+        (ops#1413). viewTop() from a view that isn't top-down starts a camera animation
+        (View/AnimationDuration, 500 ms by default), and a start_edit's viewTop(), fitAll() and
+        100 ms flush can end inside it. Each frame of a running animation turns and moves the
+        camera from wherever it is (FixedTimeAnimation::update), so a camera set before the
+        animation's end drifts off. stopAnimating() ends it at once, without its end signal
+        (NavigationAnimator::stop); the flush runs anything already queued."""
+        view.stopAnimating()
+        self.flush_gui()
+        view.setCamera(camera)
+        self.flush_gui(timeout_ms)
+
     def pump(self, timeout_ms=50):
         if not QT_MODULE_AVAILABLE:
             return

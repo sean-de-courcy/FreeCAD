@@ -75,8 +75,7 @@ class MidpointCase(ModelPicksGuiCase):
         from SketcherTests.TestSketchRound3Gui import TOP_VIEW_CAMERA
 
         self.start_edit()
-        self.view.setCamera(TOP_VIEW_CAMERA)
-        self.flush_gui(100)
+        self.set_camera(self.view, TOP_VIEW_CAMERA)
         self.corrected_points = True
 
     def assertMarkerAt(self, point):
