@@ -37,7 +37,9 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
-from PartDesignTests.TestCrossBodyGui import ResultBoxGuiCase
+import Part
+
+from PartDesignTests.TestCrossBodyGui import ResultBoxGuiCase, siblingEraPath
 from PartDesignTests.TestExpressionFieldsGui import pump, waitFor
 from PartDesignTests.TestStudio import edgeAt, faceAt
 
@@ -103,7 +105,10 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         return [o for o in self.doc.Objects if o.TypeId == typeId and o.Name not in before]
 
     def status(self):
-        return Gui.getMainWindow().statusBar().currentMessage()
+        """The status bar's text: MainWindow::showMessage writes to a label in it."""
+        bar = Gui.getMainWindow().statusBar()
+        labels = [label.text() for label in bar.findChildren(QtWidgets.QLabel)]
+        return " ".join([bar.currentMessage()] + labels)
 
     def xyPlane(self):
         return self.body.Origin.OriginFeatures[3]
@@ -115,6 +120,10 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
     def run(self, command, *picks):
         """The command on picks; the new feature of that command's type, its dialog open."""
         before = {o.Name for o in self.doc.Objects}
+        # an earlier test's note may still show (10 s): cleared, so only this command's counts
+        for label in Gui.getMainWindow().statusBar().findChildren(QtWidgets.QLabel):
+            if "eft out of the selection" in label.text():
+                label.setText("")
         self.select(*picks)
         Gui.runCommand(command)
         self.waitForPanel()
@@ -183,6 +192,40 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         self.assertIn(edge, self.status())
         self.close(ok=False)
         self.assertAlmostEqual(self.body.Shape.Volume, ENCLOSURE, places=3)
+
+    @siblingEraPath
+    def testInBodyExtrudeKeepsTheFaceAndLeavesOutAnEdge(self):
+        """The same on the in-Body path (no studio list on first use): the Pad in the Enclosure
+        takes the top face alone; the edge is named. Cancel: unchanged."""
+        top = faceAt(self.base, 10)
+        edge = self.topBackEdge()
+        before = self.run("PartDesign_Pad", (self.base, top), (self.base, edge))
+        self.assertEqual(self.modals, [])
+        [pad] = self.made("PartDesign::Pad", before)
+        self.assertIs(pad.getParentGeoFeatureGroup(), self.body)
+        self.assertIs(pad.Profile[0], self.base)
+        self.assertEqual(list(pad.Profile[1]), [top])
+        self.assertIn(edge, self.status())
+        self.close(ok=False)
+        self.assertAlmostEqual(self.body.Shape.Volume, ENCLOSURE, places=3)
+
+    def testExtrudeKeepsTheEdgesOfAWire(self):
+        """A closed square wire 10 x 10 at x 100..110 outside every part, its four edges
+        selected: no solid, so its edges are the profile the field takes (review x7-r1 T2), none
+        left out."""
+        wire = self.doc.addObject("Part::Feature", "Wire")
+        corners = [App.Vector(100, 0, 0), App.Vector(110, 0, 0), App.Vector(110, 10, 0),
+                   App.Vector(100, 10, 0), App.Vector(100, 0, 0)]
+        wire.Shape = Part.makePolygon(corners)
+        self.doc.recompute()
+        edges = ["Edge%d" % i for i in range(1, 5)]
+        before = self.run("PartDesign_Pad", *[(wire, e) for e in edges])
+        self.assertEqual(self.modals, [])
+        [extrude] = self.made("PartDesign::Pad", before)
+        self.assertIs(extrude.Profile[0], wire)
+        self.assertEqual(sorted(extrude.Profile[1]), edges)
+        self.assertNotIn("Left out of the selection", self.status())
+        self.close(ok=False)
 
     def testFreeCADKeymapKeepsTheRefusal(self):
         """Under the FreeCAD keymap an edge and the XY plane are refused whole, as before: the
