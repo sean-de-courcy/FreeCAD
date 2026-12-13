@@ -375,6 +375,7 @@ public:
                 else {
                     sketchgui->purgeHandler();  // no code after this line, Handler get deleted in
                                                 // ViewProvider
+                    return true;
                 }
             }
             catch (const Base::Exception&) {
@@ -389,6 +390,7 @@ public:
         else {  // exit extension tool if user clicked on empty space
             BaseGeoId = -1;
             sketchgui->purgeHandler();  // no code after this line, Handler get deleted in ViewProvider
+            return true;
         }
 
         updateHint();
