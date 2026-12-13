@@ -346,7 +346,8 @@ class TestOnshapeStudioGui(unittest.TestCase):
         whose widget filters only Return), leave the sketch in edit. The tool's own fields are
         hidden off screen, so the field is a line edit put into the panel. Onshape's sketch panel
         (C4, ops#1411) keeps its lists behind the status line's "...": the Elements list is
-        opened from there, in its floating panel (ops#1421)."""
+        opened from there, in its floating panel, and a list put into the panel stands for the
+        task view's own Enter path on a list (ops#1421)."""
         doc = models.newDocument("OnshapeSketchEnter")
         self.docs.append(doc.Name)
         body = models.body(doc)
@@ -368,11 +369,18 @@ class TestOnshapeStudioGui(unittest.TestCase):
             self.assertTrue(actions, "no Elements in the sketch panel's ... menu")
             actions[0].trigger()
             pump(0.3)
-        lists = [
-            w
-            for w in Gui.getMainWindow().findChildren(QtWidgets.QListWidget)
-            if w.isVisible() and w.count() > 0
-        ]
+            elements = visibleChild("listWidgetElements")
+            self.assertIsNotNone(elements, "... > Elements showed no element list")
+            self.assertFalse(taskViewHolds(elements), "the element list is in the panel")
+            self.assertTrue(bool(elements.window().windowFlags() & QtCore.Qt.Tool))
+            self.assertEqual(elements.count(), 4)
+            lists = [elements]
+        else:
+            lists = [
+                w
+                for w in Gui.getMainWindow().findChildren(QtWidgets.QListWidget)
+                if w.isVisible() and w.count() > 0
+            ]
         self.assertTrue(lists, "no list with items in the sketch editor")
         lists[0].setCurrentRow(0)
         lists[0].setFocus(QtCore.Qt.OtherFocusReason)
@@ -385,21 +393,41 @@ class TestOnshapeStudioGui(unittest.TestCase):
         pump(0.3)
         self.assertTrue(Gui.ActiveDocument.getInEdit(), "Enter closed the sketch")
 
-        # The panel's field: beside its "Show constraints" box (the lists may float outside it)
+        # Back in the panel (a floating list took the activation): a list and a field put beside
+        # its "Show constraints" box, so Enter on them goes the task view's way
+        Gui.getMainWindow().activateWindow()
+        pump(0.2)
         checkbox = visibleChild("showConstraints")
         self.assertIsNotNone(checkbox, "no Show constraints box in the sketch panel")
+        inPanel = QtWidgets.QListWidget(checkbox.parentWidget())
+        inPanel.addItem("item")
+        inPanel.show()
+        pump(0.2)
+        self.assertTrue(inPanel.isVisible() and taskViewHolds(inPanel))
+        inPanel.setCurrentRow(0)
+        inPanel.setFocus(QtCore.Qt.OtherFocusReason)
+        pump(0.2)
+        self.assertIs(QtWidgets.QApplication.focusWidget(), inPanel)
+        QtTest.QTest.keyClick(inPanel, QtCore.Qt.Key_Enter)
+        pump(0.5)
+        self.assertTrue(Gui.ActiveDocument.getInEdit(), "Enter on a panel list closed the sketch")
+        inPanel.deleteLater()
+
         field = QtWidgets.QLineEdit(checkbox.parentWidget())
         field.show()
         pump(0.2)
         self.assertTrue(field.isVisible() and taskViewHolds(field))
         field.setFocus(QtCore.Qt.OtherFocusReason)
         pump(0.2)
+        self.assertIs(QtWidgets.QApplication.focusWidget(), field)
         QtTest.QTest.keyClick(field, QtCore.Qt.Key_Enter, QtCore.Qt.KeypadModifier)
         pump(0.5)
         self.assertTrue(Gui.ActiveDocument.getInEdit(), "keypad Enter in a field closed the sketch")
         field.deleteLater()
         Gui.ActiveDocument.resetEdit()
         pump(0.5)
+        Gui.getMainWindow().activateWindow()  # the floating panel went with the dialog
+        pump(0.2)
 
     def testEnterInARenamedOkPanelDoesNothing(self):
         """A panel whose OK the dialog renamed ("Delete", as Mesh's) keeps the words, gets no
