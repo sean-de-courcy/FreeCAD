@@ -510,9 +510,42 @@ class TestStudioDressUpsGui(ResultBoxGuiCase):
             self.assertTrue(chamfer.isValid(), chamfer.getStatusString())
             self.assertAlmostEqual(chamfer.Shape.Volume, 980, places=4)
 
-    def testFilletAcrossTwoStudiosIsRefused(self):
-        """A and B each in its own App::Part (two studios): the pick is refused with a message,
-        as Onshape needs a Derived feature; no fillet is made."""
+    def testFilletAcrossTwoStudiosTakesTheFirstStudio(self):
+        """A and B each in its own App::Part (two studios), an edge of each: the Fillet opens in
+        A on A's edge alone, with no modal, and the status bar names B's edge as left out of the
+        selection (ops#1420, GUI X7: Onshape's Fillet field filters what it doesn't take; an edge
+        of another studio would need a Derived feature)."""
+        a, b, padA, padB = self.twoParts(apart=True)
+        edgeA, edgeB = self.twoEdges(padA, padB)
+        self.runWith("PartDesign_Fillet", a, [edgeA, edgeB])
+        pump(0.2)
+        [fillet] = self.made("PartDesign::Fillet")
+        self.assertTrue(a.hasObject(fillet))
+        self.assertEqual(list(fillet.Base[1]), [edgeA[1]])
+        bar = Gui.getMainWindow().statusBar()
+        status = " ".join(label.text() for label in bar.findChildren(QtWidgets.QLabel))
+        self.assertIn("left out of the selection", status)
+        self.assertIn(padB.Label + "." + edgeB[1], status)
+        self.close(ok=False)
+        self.watching = False
+        self.assertEqual(self.modals, [])
+
+    def testFilletAcrossTwoStudiosIsRefusedUnderTheFreeCADKeymap(self):
+        """The same picks under the FreeCAD keymap: refused with a message, as before X7; no
+        fillet is made."""
+        group = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        had = group.GetString("Keymap") if "Keymap" in group.GetStrings() else None
+        group.SetString("Keymap", "FreeCAD")
+
+        def restore():
+            if had is None:
+                group.RemString("Keymap")
+            else:
+                group.SetString("Keymap", had)
+            pump(0.1)
+
+        self.addCleanup(restore)
+        pump(0.1)
         a, b, padA, padB = self.twoParts(apart=True)
         self.runWith("PartDesign_Fillet", a, self.twoEdges(padA, padB), panel=False)
         self.watching = False

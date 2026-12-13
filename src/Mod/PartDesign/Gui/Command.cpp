@@ -3421,7 +3421,7 @@ void makeChamferOrFillet(Gui::Command* cmd, const std::string& which)
     reportDroppedPicks(
         which == "Fillet" ? QT_TRANSLATE_NOOP("QObject", "Fillet")
                           : QT_TRANSLATE_NOOP("QObject", "Chamfer"),
-        QObject::tr("edges and faces of parts"),
+        QObject::tr("edges and faces of parts in one part studio"),
         dropped
     );
 }
