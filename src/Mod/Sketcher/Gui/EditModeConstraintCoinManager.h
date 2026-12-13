@@ -239,6 +239,10 @@ private:
     // helper data structures for the constraint rendering
     std::vector<Sketcher::ConstraintType> vConstrType;
 
+    /// FreeCAD-CH (ops#1402, GUI V5): whether the nodes were built for constraint chips (the
+    /// fork's keymap): a coincident constraint then has an icon node, drawn at its point
+    bool chipNodes = false;
+
     // For each of the combined constraint icons drawn, also create a vector
     // of bounding boxes and associated constraint IDs, to go from the icon's
     // pixel coordinates to the relevant constraint IDs.
@@ -309,6 +313,19 @@ private:
         //! FreeCAD-CH (ops#640): if valid, the icon is drawn white on a badge of this colour
         //! (Onshape's Show errors, PL1d)
         const QColor& badgeColor = QColor()
+    );
+
+    /// FreeCAD-CH (ops#1402, GUI V5): renderConstrIcon under the fork's keymap: the pictogram on a
+    /// chip; the first bounding box is the chip
+    QImage renderConstraintChip(
+        const QString& type,
+        const QColor& iconColor,
+        const QStringList& labels,
+        const QList<QColor>& labelColors,
+        double iconRotation,
+        std::vector<QRect>* boundingBoxes,
+        int* vPad,
+        const QColor& badgeColor
     );
 
     /// FreeCAD-CH (ops#640): whether the constraint's glyph is drawn as an error badge: Show
