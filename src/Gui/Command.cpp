@@ -525,14 +525,15 @@ bool Command::acceptOpenDialog(App::Document* locked) const
         // FreeCAD-CH (ops#640, review check-r3 (3)): a field showing an unresolved #name has
         // disabled the dialog's OK (TaskView.cpp, hands-on F10), so the next tool doesn't accept
         // it either: the command is refused with its message, the dialog stays as it is
-        for (const QWidget* content : dialog->getDialogContent()) {
-            if (!content) {
-                continue;
-            }
-            const QList<QWidget*> fields = content->findChildren<QWidget*>();
-            if (std::ranges::any_of(fields, [](const QWidget* field) {
-                    return field->property("unresolvedVariable").toBool();
-                })) {
+        const auto unresolvedIn = [](const QWidget* box) {
+            const QList<QWidget*> fields = box->findChildren<QWidget*>();
+            return std::ranges::any_of(fields, [](const QWidget* field) {
+                return field->property("unresolvedVariable").toBool();
+            });
+        };
+        // (ops#1419: with the card's form, which holds the fields the card laid out)
+        for (const QWidget* content : ChShell::dialogWidgets(dialog->getDialogContent())) {
+            if (unresolvedIn(content)) {
                 return false;
             }
         }

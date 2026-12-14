@@ -73,6 +73,7 @@ SET(AssemblyTests_SRCS
     AssemblyTests/TestSnapModeGui.py
     AssemblyTests/TestFastenedPickOrderGui.py
     AssemblyTests/TestJointDialogWrappersGui.py
+    AssemblyTests/TestCardFormAssemblyGui.py
     AssemblyTests/TestSimulationExport.py
     AssemblyTests/TestVariantLinks.py
     AssemblyTests/TestOnshapeAssemblies.py

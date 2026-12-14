@@ -99,6 +99,14 @@ class TestVariablesGui(unittest.TestCase):
 
     def propertyRowText(self, obj, prop):
         """The value column's text of obj.<prop> in the property view's Data tab."""
+        # In the shell the property view is a developer panel (View > Developer), hidden until
+        # asked for, and a hidden property view lists nothing: shown for the test
+        from chshell import util
+
+        dock, shown = util.developer_panel("Property view")
+        self.assertIsNotNone(dock, "the Property view panel")
+        if shown:
+            self.addCleanup(dock.hide)
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(obj.Document.Name, obj.Name)
         found = waitFor(lambda: self._propertyIndex(prop))

@@ -194,6 +194,29 @@ class FormCase(unittest.TestCase):
             form.toggle_more()
             fc.pump()
 
+    def atRest(self):
+        """The fold's preference off (tearDown puts it back): the dialog opens folded unless an
+        option under More is in use."""
+        prefs = util.prefs("CardMore")
+        if self.more is None:
+            self.more = prefs.GetBool(self.KEY, False)
+        prefs.SetBool(self.KEY, False)
+
+    def mainRows(self):
+        """The rows the folded card shows, top to bottom, without the result strips."""
+        strips = {s.combo.objectName() for s in fc.form()._strips}
+        return [r for r in fc.rows() if r[0] and r[0] not in strips]
+
+    def opensFolded(self, what):
+        """Opens the feature with the fold's preference off. Returns whether More is open."""
+        self.atRest()
+        form = fc.edit(self.made)
+        self.assertIsNotNone(form, "the dialog has no form")
+        state = (form.more_open(), form.more_in_use())
+        self.assertEqual(state[0], state[1], what)
+        fc.cancel()
+        return state[0]
+
     def arm(self, name):
         field = fc.widget(name)
         self.assertTrue(shown(name), "the field '%s' does not show" % name)
@@ -271,6 +294,31 @@ class TestCardFormSweepGui(FormCase):
     COMMAND = "PartDesign_AdditivePipe"
     KIND = "Pipe"
     CONTROLS = ["None", "Keep orientation", "Advanced", "Lock faces", "Lock direction"]
+    LABELS = {"comboBoxProfileControl": "Profile control", "opacitySlider": "Preview"}
+    ORDER = [
+        ("fieldProfile",),
+        ("fieldSpine", "checkBoxOppositeDirection"),
+        ("fieldSpineMore",),
+        ("checkBoxExtendToFullPath",),
+        ("comboBoxProfileControl",),
+        ("checkBoxTwist",),
+        ("checkBoxScale",),
+        ("opacitySlider",),
+    ]
+    THIN = [
+        ("fieldProfile",),
+        ("checkBoxMidplane",),
+        ("quantitySpinBoxThickness", "checkBoxFlipWall"),
+        ("quantitySpinBoxThickness2",),
+        ("fieldSpine", "checkBoxOppositeDirection"),
+        ("fieldSpineMore",),
+        ("checkBoxExtendToFullPath",),
+        ("comboBoxProfileControl",),
+        ("checkBoxTwist",),
+        ("checkBoxScale",),
+        ("checkBoxTrimEnds",),
+        ("opacitySlider",),
+    ]
     MODES = ["Standard", "Fixed", "Frenet", "Auxiliary", "Binormal"]
 
     def model(self):
@@ -659,6 +707,49 @@ class TestCardFormSweepGui(FormCase):
         self.assertEqual(len(forms._live), 0)
         self.assertFalse(fc.card().isVisible())
 
+    # -- the order, and the fold ------------------------------------------------------------------
+    def testTheRowsReadTopToBottom(self):
+        """Folded: the profile, the path with its arrow, the path's other edges, Extend, the
+        profile control, the two gates, then More and the preview's opacity; thin adds the wall's
+        rows between the profile and the path, and Trim ends after Scale"""
+        self.build()
+        self.atRest()
+        form = self.open(unfold=False)
+        self.assertFalse(form.more_open())
+        self.assertEqual(self.mainRows(), self.ORDER)
+        self.assertEqual(fc.labels(), self.LABELS)  # what each row reads on its left
+        fc.put("strip_comboBoxBodyType", "Thin")
+        self.assertEqual(self.mainRows(), self.THIN)
+        labels = fc.labels()
+        self.assertEqual(labels.get("quantitySpinBoxThickness"), "Thickness")
+        self.assertEqual(labels.get("quantitySpinBoxThickness2"), "Second thickness")
+        fc.cancel()
+
+    def testAnOptionInUseUnderMoreOpensIt(self):
+        """A sweep as the command makes it opens folded (its transition is the property's own
+        "Right corner"); a transition changed, an orientation mode set by hand (the profile
+        control reads "Advanced") or sections to sweep through: More opens with the dialog"""
+        self.build()
+        self.assertEqual(self.made.Transition, "Right corner")
+        self.assertFalse(self.opensFolded("a new sweep"))
+        self.made.Transition = "Transformed"
+        self.doc.recompute()
+        self.assertTrue(self.opensFolded("transition"))
+        pipe = self.again()
+        pipe.Mode = "Frenet"
+        self.doc.recompute()
+        self.assertEqual(pipe.ProfileControl, "Advanced")
+        self.assertTrue(self.opensFolded("orientation mode"))
+        pipe = self.again()
+        pipe.ProfileControl = "Keep orientation"
+        self.doc.recompute()
+        self.assertFalse(self.opensFolded("a profile control that decides the mode"))
+        pipe = self.again()
+        pipe.Transformation = "Multisection"
+        pipe.Sections = [self.section]
+        self.doc.recompute()
+        self.assertTrue(self.opensFolded("sections"))
+
     # -- the creation dialog ---------------------------------------------------------------------
     def testTheFormAttachesToANewSweep(self):
         """The profile selected, then Sweep: the creation dialog has the form, whole, with the
@@ -682,6 +773,15 @@ class TestCardFormLoftGui(FormCase):
     KEY = "PartDesignGui__TaskLoftParameters"
     COMMAND = "PartDesign_AdditiveLoft"
     KIND = "Loft"
+    LABELS = {"comboStartCondition": "Start condition", "comboEndCondition": "End condition", "opacitySlider": "Preview"}
+    ORDER = [
+        ("fieldProfile",),
+        ("fieldSections",),
+        ("comboStartCondition",),
+        ("comboEndCondition",),
+        ("checkBoxClosed",),
+        ("opacitySlider",),
+    ]
 
     def model(self):
         if self.cutting:
@@ -873,6 +973,38 @@ class TestCardFormLoftGui(FormCase):
         self.assertFalse(fc.card().isVisible())
 
     # -- the creation dialog ---------------------------------------------------------------------
+    def testTheRowsReadTopToBottom(self):
+        """Folded: the profile, the sections, the two conditions, Closed, then More and the
+        preview's opacity; a condition set shows its magnitude under it"""
+        self.build()
+        self.atRest()
+        form = self.open(unfold=False)
+        self.assertFalse(form.more_open())
+        self.assertEqual(self.mainRows(), self.ORDER)
+        self.assertEqual(fc.labels(), self.LABELS)  # what each row reads on its left
+        fc.put("comboStartCondition", 1)
+        rows = self.mainRows()
+        self.assertEqual(rows[rows.index(("comboStartCondition",)) + 1], ("spinStartMagnitude",))
+        self.assertEqual(fc.labels().get("spinStartMagnitude"), "Magnitude")
+        fc.cancel()
+
+    def testAnOptionInUseUnderMoreOpensIt(self):
+        """A plain loft opens folded; a ruled one, or one with a connection between two of its
+        vertices (the quarter turn, 5000), opens with More open"""
+        loft = self.build()
+        self.assertFalse(self.opensFolded("a new loft"))
+        loft.Ruled = True
+        self.doc.recompute()
+        self.assertTrue(self.opensFolded("ruled"))
+        loft = self.again()
+        loft.Connections = [
+            (self.bottom, (vertex(self.bottom, 10, 10, 0),)),
+            (self.top, (vertex(self.top, -5, 5, 30),)),
+        ]
+        self.doc.recompute()
+        self.volume(5000)
+        self.assertTrue(self.opensFolded("a connection"))
+
     def testTheFormAttachesToANewLoft(self):
         """The first profile selected, then Loft: the creation dialog has the form, whole, with
         the sections' list waiting for its pick; the top square picked and OK: 7000"""
@@ -895,6 +1027,24 @@ class TestCardFormHelixGui(FormCase):
     KEY = "PartDesignGui__TaskHelixParameters"
     COMMAND = "PartDesign_AdditiveHelix"
     KIND = "Helix"
+    LABELS = {
+        "axis": "Axis",
+        "inputMode": "Mode",
+        "pitch": "Pitch",
+        "height": "Height",
+        "coneAngle": "Cone angle",
+        "opacitySlider": "Preview",
+    }
+    ORDER = [
+        ("fieldProfile",),
+        ("axis", "checkBoxReversed"),
+        ("inputMode",),
+        ("pitch",),
+        ("height",),
+        ("coneAngle",),
+        ("checkBoxLeftHanded",),
+        ("opacitySlider",),
+    ]
     TURN = 40 * math.pi  # one turn about the sketch's vertical axis
     MODES = ["pitch-height-angle", "pitch-turns-angle", "height-turns-angle", "height-turns-growth"]
     # the three values each mode shows, of pitch, height, turns, coneAngle, growth
@@ -1097,6 +1247,18 @@ class TestCardFormHelixGui(FormCase):
         self.assertFalse(fc.card().isVisible())
 
     # -- the creation dialog ---------------------------------------------------------------------
+    def testTheRowsReadTopToBottom(self):
+        """Folded: the profile, the axis with its arrow, the mode, the mode's three values,
+        Left handed, then More and the preview's opacity (the message line shows only with a
+        message)"""
+        self.build()
+        self.atRest()
+        form = self.open(unfold=False)
+        self.assertFalse(form.more_open())
+        self.assertEqual(self.mainRows(), self.ORDER)
+        self.assertEqual(fc.labels(), self.LABELS)  # what each row reads on its left
+        fc.cancel()
+
     def testTheFormAttachesToANewHelix(self):
         """The ring selected, then Helix: the creation dialog has the form, whole, on the
         sketch's vertical axis with a pitch and a height the dialog proposes; pitch 5 and height

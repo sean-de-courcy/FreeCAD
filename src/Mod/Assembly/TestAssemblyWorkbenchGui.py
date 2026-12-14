@@ -28,6 +28,20 @@ from AssemblyTests.TestJointDialogWrappersGui import TestJointDialogWrappersGui 
 
 True if TestJointDialogWrappersGui else False
 
+from AssemblyTests.TestCardFormAssemblyGui import (  # ops#1419: the dialogs' forms in the card
+    TestCardFormBomGui,
+    TestCardFormExplodedViewGui,
+    TestCardFormInsertGui,
+    TestCardFormInstancePatternGui,
+    TestCardFormMateGui,
+    TestCardFormNewPartGui,
+    TestCardFormSimulationGui,
+)
+
+True if TestCardFormMateGui and TestCardFormInsertGui and TestCardFormNewPartGui else False
+True if TestCardFormInstancePatternGui and TestCardFormExplodedViewGui else False
+True if TestCardFormBomGui and TestCardFormSimulationGui else False
+
 from AssemblyTests.TestUndoRegenerateGui import TestUndoRegenerateGui  # ops#800
 
 True if TestUndoRegenerateGui else False

@@ -219,6 +219,7 @@ class DatumTests:
         Onshape's Plane order (entities, type, offset). No More: nothing is folded away."""
         form = self.open(self.datum(), ATTACHER)
         self.assertEqual(fc.rows(), ATTACH_ROWS)
+        self.assertEqual(fc.labels(), {"listOfModes": "Attachment Mode"})
         self.assertEqual(fc.problems(), [])
         self.assertFalse(form.more_button is not None and form.more_button.isVisible(), "a More with nothing under it")
         self.assertEqual(fc.widget("lineRef1").text(), "Base:" + self.reference())
@@ -409,6 +410,29 @@ class TestCardFormDatumPlaneGui(DatumTests, Case):
     def assertOffset(self, plane):
         self.assertAlmostEqual(self.height(plane), 15.0, places=6)
         self.assertAlmostEqual(axis(plane, V(0, 0, 1)).z, 1.0, places=6)
+
+    def testPartsOwnAttachmentDialogHasTheForm(self):
+        """Part's Attachment dialog on a box outside any part (a Python dialog with the same
+        controls, in a form widget of another name): the same rows under the same caption,
+        nothing lost, the offset greyed while the box is not attached; Cancel leaves the box"""
+        loose = self.doc.addObject("Part::Box", "Loose")
+        self.doc.recompute()
+        before = fc.snapshot(loose)
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(self.doc.Name, loose.Name)
+        self.command("Part_EditAttachment")
+        form = fc.form()
+        self.assertIsNotNone(form, "Part's Attachment dialog has no form")
+        self.assertEqual(form.key, "PartDesignGui::TaskDatumParameters")
+        self.assertEqual(fc.rows(), ATTACH_ROWS)
+        self.assertEqual(fc.labels(), {"listOfModes": "Attachment Mode"})
+        self.assertEqual(fc.problems(), [])
+        self.assertEqual((form.unplaced, form.missing, form.faults), ([], [], []))
+        self.assertTrue(fc.widget("buttonRef1").isEnabled())
+        self.assertFalse(fc.widget("groupBox_AttachmentOffset").isEnabled())
+        fc.cancel()
+        self.assertIsNone(fc.panel())
+        self.assertEqual(fc.differences(before, fc.snapshot(loose)), [])
 
     def testTheOffsetAndTheFlipMoveThePlane(self):
         """5 along the normal: z = 15. Flipped: the normal is -Z and the 5 goes down, z = 5.
@@ -715,6 +739,7 @@ class TestCardFormBooleanGui(Case):
         boolean = self.inside("Cut")
         self.open(boolean, BOOLEAN)
         self.assertEqual(fc.rows(), BODY_SUBTRACT_ROWS)
+        self.assertEqual(fc.labels(), {"buttonBodyAdd": "Tools", "targetsField": "Targets", "opacitySlider": "Preview"})
         self.assertEqual(fc.problems(), [])
         self.assertEqual(self.down(), ["buttonSubtract"])
         self.assertEqual(self.tools(), ["B"])
@@ -926,6 +951,47 @@ KINDS = {
         "cut": 1104.0,
     },
 }
+# What the dialog's own page reads beside each field (TaskPrimitiveParameters.ui): a row keeps
+# the label its field had. The second bound of a pair stands under the first, with no label.
+LABELS = {
+    "Box": {"boxLength": "Length", "boxWidth": "Width", "boxHeight": "Height"},
+    "Cylinder": {
+        "cylinderRadius": "Radius",
+        "cylinderHeight": "Height",
+        "cylinderXSkew": "Angle in first direction",
+        "cylinderYSkew": "Angle in second direction",
+        "cylinderAngle": "Rotation angle",
+    },
+    "Sphere": {"sphereRadius": "Radius", "sphereAngle3": "U parameter", "sphereAngle1": "V parameters"},
+    "Cone": {"coneRadius1": "Radius 1", "coneRadius2": "Radius 2", "coneHeight": "Height", "coneAngle": "Angle"},
+    "Ellipsoid": {
+        "ellipsoidRadius1": "Radius 1",
+        "ellipsoidRadius2": "Radius 2",
+        "ellipsoidRadius3": "Radius 3",
+        "ellipsoidAngle3": "U parameter",
+        "ellipsoidAngle1": "V parameter",
+    },
+    "Torus": {
+        "torusRadius1": "Radius 1",
+        "torusRadius2": "Radius 2",
+        "torusAngle3": "U parameter",
+        "torusAngle1": "V parameter",
+    },
+    "Prism": {
+        "prismPolygon": "Polygon",
+        "prismCircumradius": "Circumradius",
+        "prismHeight": "Height",
+        "prismXSkew": "Angle in first direction",
+        "prismYSkew": "Angle in second direction",
+    },
+    "Wedge": {
+        "wedgeXmin": "X min/max",
+        "wedgeYmin": "Y min/max",
+        "wedgeZmin": "Z min/max",
+        "wedgeX2min": "X2 min/max",
+        "wedgeZ2min": "Z2 min/max",
+    },
+}
 RESULT_ROWS = [("resultCombo",), ("",)]  # the result strip, then what is left of the result box
 # the one preview option the dialog shows, above the preview slider: "Final", offered while the
 # feature has later features to show the end of
@@ -986,6 +1052,41 @@ class TestCardFormPrimitiveGui(Case):
             self.assertFalse(fc.shown("resultCombo"), "the result box shows beside its strip")
             fc.cancel()
             self.assertIsNone(fc.panel())
+
+    def testEveryRowReadsItsOwnLabel(self):
+        """Each kind, unfolded: every size and option reads the label the dialog's own page
+        gives it (a second bound stands under the first, without one), and the list of modes
+        keeps its caption, Attachment Mode"""
+        for kind in KINDS:
+            form = self.open(self.primitive(kind), PRIMITIVE)
+            if KINDS[kind]["more"]:
+                self.fold(form, True)
+            labels = fc.labels()
+            own = {name: text for name, text in labels.items() if name.startswith(kind.lower())}
+            self.assertEqual(own, LABELS[kind], kind)
+            self.assertEqual(labels.get("listOfModes"), "Attachment Mode", kind)
+            if KINDS[kind]["more"]:
+                self.fold(form, False)
+            fc.cancel()
+
+    def testEveryOptionInUseOpensMore(self):
+        """Each kind, each of its options set alone before the dialog opens (a half turn, a
+        lean, a bound moved): More is open by itself, though the fold was left closed, and the
+        option's field shows the value"""
+        form = self.open(self.primitive("Cylinder"), PRIMITIVE)
+        self.fold(form, False)
+        fc.cancel()
+        for kind, table in KINDS.items():
+            for field, prop, value in table["options"]:
+                feature = self.primitive(kind)
+                feature.Label = kind + prop
+                setattr(feature, prop, value)
+                self.doc.recompute()
+                form = self.open(feature, PRIMITIVE)
+                self.assertTrue(form.more_open(), "%s: More is folded over %s" % (kind, prop))
+                self.assertTrue(fc.shown(field), field)
+                self.assertAlmostEqual(fc.get(field), value, msg=field)
+                fc.cancel()
 
     def testASubtractivePrimitiveHasTheSameForm(self):
         """A subtractive cylinder: the cylinder's rows, the same form. With Part1 the only part

@@ -56,7 +56,9 @@ spec(
         row("PartDesignGui__TaskPipeScaling/label_2", "comboBoxScaling"),
         block("fieldSections"),
         *PREVIEW,
-        unless={"comboBoxTransition": 0, "comboBoxScaling": 0},
+        # the options at rest: the property's own transition ("Right corner"), an orientation
+        # the profile control decides (every entry but "Advanced") and no transformation
+        unless={"comboBoxTransition": 1, "comboBoxProfileControl": (0, 1, 3, 4), "comboBoxScaling": 0},
     ),
     block("showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("opacityLabel", "opacitySlider"),
@@ -82,7 +84,7 @@ spec(
         block("checkBoxRuled"),
         block("checkBoxUpdateView"),
         *PREVIEW,
-        unless={"checkBoxRuled": False},
+        unless={"checkBoxRuled": False, "listConnections": 0},  # (a list's value is its count)
     ),
     block("showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("opacityLabel", "opacitySlider"),

@@ -143,6 +143,7 @@ class TestCardFormExtrudeGui(unittest.TestCase):
         self.assertEqual(self.boss.StartType, "Reference")
         self.assertAlmostEqual(self.body.Shape.Volume, 8500, places=3)
 
+    LABELS = {"changeMode": "End type", "lengthEdit": "Depth", "opacitySlider": "Preview"}
     ORDER = [
         ("resultCombo",),
         ("fieldProfile",),
@@ -161,6 +162,7 @@ class TestCardFormExtrudeGui(unittest.TestCase):
         self.open()
         rows = [r for r in fc.rows() if "ResultBox" not in r[0] and r[0] != ""]
         self.assertEqual(rows, self.ORDER)
+        self.assertEqual(fc.labels(), self.LABELS)  # what each row reads on its left
         self.assertFalse(fc.form().more_open())
         fc.put("checkBoxSecondEnd", True)
         rows = [r for r in fc.rows() if "ResultBox" not in r[0] and r[0] != ""]

@@ -38,5 +38,6 @@ spec(
     ),
     block("showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("opacityLabel", "opacitySlider"),
-    drop("line", "line1", "line2", "side1Label", "side2Label"),
+    # (the dialog's "Type" label: the row says "End type")
+    drop("line", "line1", "line2", "side1Label", "side2Label", "textLabelMode"),
 )

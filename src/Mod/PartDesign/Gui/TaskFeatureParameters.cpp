@@ -62,6 +62,7 @@
 #include <App/PropertyStandard.h>
 #include <Base/Tools.h>
 #include <Gui/Application.h>
+#include <Gui/ChShell.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
 #include <Gui/Document.h>
@@ -738,8 +739,9 @@ void DialogHistory::record(const App::DocumentObject& obj, const App::Property& 
     QWidget* focus = QApplication::focusWidget();
     bool inDialog = false;
     if (focus && dialog) {
-        for (QWidget* box : dialog->getDialogContent()) {
-            if (box && box->isAncestorOf(focus)) {
+        // (ops#1419: with the card's form, which holds the fields the card laid out)
+        for (QWidget* box : Gui::ChShell::dialogWidgets(dialog->getDialogContent())) {
+            if (box->isAncestorOf(focus)) {
                 inDialog = true;
             }
         }

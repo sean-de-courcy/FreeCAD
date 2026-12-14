@@ -778,11 +778,23 @@ class TestCardFormSketchValidationGui(CardFormCase):
         delete constraints or are for old files) under "More", in this order when unfolded"""
         self.open()
         self.assertEqual(rows(), self.ORDER)
+        # each Find and Fix beside what it looks for, the tolerance beside its own word
+        self.assertEqual(
+            fc.labels(),
+            {
+                "findButton": "Missing coincidences",
+                "comboBoxTolerance": "Tolerance",
+                "findConstraint": "Invalid constraints",
+                "findDegenerated": "Degenerate geometry",
+            },
+        )
         self.assertEqual(fc.problems(), [])
         self.assertFalse(fc.shown("delConstrExtr"))
         self.assertRaises(AssertionError, fc.put, "delConstrExtr", True)  # not on the card: refused
         self.unfold()
         self.assertEqual(rows(), self.ORDER + self.MORE)
+        self.assertEqual(fc.labels().get("findReversed"), "Reversed external geometry")
+        self.assertEqual(fc.labels().get("orientLockEnable"), "Orientation locking")
         self.assertEqual(fc.problems(), [])
         self.assertEqual(cut("findButton", "fixButton", "comboBoxTolerance", "highlightButton", "delConstrExtr"), [])
         self.assertEqual(fc.card().grip.text, "Sketch Validation")

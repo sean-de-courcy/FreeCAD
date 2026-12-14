@@ -28,6 +28,45 @@ def mac_keys():
     return App.ParamGet("User parameter:BaseApp/Preferences/General").GetBool("KeymapMacKeys", False)
 
 
+def developer_panel(name, show=True):
+    """A developer panel (View > Developer), by the name of its widget ("Property view",
+    "Tree view", "Report view", ...): its dock, shown when it was hidden. Returns the dock and
+    whether this call showed it (so a test can hide it again), or (None, False)."""
+    dock = Gui.getMainWindow().findChild(QtWidgets.QWidget, name)
+    while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
+        dock = dock.parentWidget()
+    if dock is None:
+        return None, False
+    if show and not dock.isVisible():
+        dock.show()
+        return dock, True
+    return dock, False
+
+
+def descendants(root, kind=QtWidgets.QWidget, name=None, direct=False):
+    """The widgets under `root` of a kind (and of a name): findChildren, in one place.
+
+    PySide makes every wrapper findChildren returns a child of the wrapper it was called on,
+    so `root` must be a wrapper that is held for as long as the results are used (a wrapper
+    dropped while it has such children invalidates them, though their widgets live: a walk
+    through children() did exactly that to the dialog's column). The other side of it, a
+    dialog widget's wrapper that left its own dialog's wrapper tree and stayed valid after the
+    widget had gone, is closed in Gui/PythonWrapper.cpp (WrapperManager invalidates at once)."""
+    if root is None or not alive(root):
+        return []
+    options = QtCore.Qt.FindDirectChildrenOnly if direct else QtCore.Qt.FindChildrenRecursively
+    if name is None:
+        return root.findChildren(kind, options=options)
+    return root.findChildren(kind, name, options)
+
+
+def descendant(root, kind=QtWidgets.QWidget, name=None):
+    """The first widget under `root` of a kind and a name, or None (see descendants)."""
+    if root is None or not alive(root):
+        return None
+    return root.findChild(kind, name) if name is not None else root.findChild(kind)
+
+
 def alive(obj):
     """Whether a PySide wrapper still has its C++ object."""
     if obj is None:

@@ -145,6 +145,15 @@ def fields():
     return sorted(found, key=lambda w: w.mapTo(Gui.getMainWindow(), QtCore.QPoint(0, 0)).y())
 
 
+def unfold():
+    """The card's "More" opened (chshell/forms.py folds the rows seldom used): these tests look at
+    every field a dialog shows. Does nothing for a dialog the card lays out no form for."""
+    from chshell import formcheck
+
+    if waitFor(lambda: Gui.Control.activeDialog()) and formcheck.wait_for(lambda: formcheck.form() is not None, 1.0):
+        formcheck.unfold()
+
+
 def entries(field):
     return field.findChild(QtWidgets.QListWidget, "entries")
 
@@ -314,7 +323,12 @@ class TestReferenceFieldGui(unittest.TestCase):
 
     def edit(self, feature, count=1):
         Gui.getDocument(self.doc.Name).setEdit(feature.Name)
-        self.assertTrue(waitFor(lambda: len(fields()) == count), "the dialog's reference fields")
+        # the count as the dialog opens; then the card's More unfolded, for the fields under it
+        # (a count the folded card does not reach is waited for again, unfolded)
+        reached = waitFor(lambda: len(fields()) == count, 1.5)
+        unfold()
+        if not reached:
+            self.assertTrue(waitFor(lambda: len(fields()) == count), "the dialog's reference fields")
         self.assertTrue(Gui.Control.activeDialog())
         settle()
         return fields()
@@ -2756,9 +2770,13 @@ class TestReferenceFieldGui(unittest.TestCase):
 
     def panelSpinBox(self, field):
         """A spin box of the panel that holds the field."""
+        # (the card's form holds the field and the spin boxes, beside the dialog's own widget)
         panel = field
-        while not panel.metaObject().className().startswith("PartDesignGui::Task"):
+        while panel is not None and not (
+            panel.metaObject().className().startswith("PartDesignGui::Task") or panel.objectName() == "CardForm"
+        ):
             panel = panel.parentWidget()
+        self.assertIsNotNone(panel, "the field is in no panel")
         spins = [s for s in panel.findChildren(QtWidgets.QAbstractSpinBox) if s.isVisible()]
         self.assertTrue(spins, "no spin box in the panel")
         return spins[0]

@@ -3685,6 +3685,21 @@ void ReferenceFieldGroup::onFocusChanged(QWidget* /*old*/, QWidget* now)
             return;
         }
     }
+    // FreeCAD-CH (ops#1419, card forms): an input the card laid out sits in the form ("CardForm"),
+    // beside the panels in the dialog's column, no longer inside one of them
+    for (const QWidget* widget = now; widget && !widget->isWindow(); widget = widget->parentWidget()) {
+        if (widget->objectName() != QLatin1String("CardForm")) {
+            continue;
+        }
+        const QWidget* column = widget->parentWidget();
+        for (const auto& panel : panels) {
+            if (panel && column && column->isAncestorOf(panel)) {
+                disarm();
+                return;
+            }
+        }
+        return;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

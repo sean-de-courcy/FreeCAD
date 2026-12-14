@@ -48,6 +48,7 @@
 #include <App/Part.h>
 #include <Base/Tools.h>
 #include <Gui/Application.h>
+#include <Gui/ChShell.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
@@ -1135,10 +1136,8 @@ static void noteLeftOut(const char* property, const QString& note)
         return;
     }
     if (Gui::TaskView::TaskDialog* dlg = Gui::Control().activeDialog()) {
-        for (QWidget* widget : dlg->getDialogContent()) {
-            if (!widget) {
-                continue;
-            }
+        // (ops#1419: with the card's form, which holds the fields the card laid out)
+        for (QWidget* widget : Gui::ChShell::dialogWidgets(dlg->getDialogContent())) {
             for (auto field : widget->findChildren<PartDesignGui::ReferenceField*>()) {
                 if (field->propertyName() == property) {
                     field->setNote(note);

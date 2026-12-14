@@ -586,6 +586,25 @@ void noteCommand(const char* name)
     }
 }
 
+std::vector<QWidget*> dialogWidgets(const std::vector<QWidget*>& content)
+{
+    std::vector<QWidget*> widgets;
+    QWidget* form = nullptr;
+    for (QWidget* box : content) {
+        if (!box) {
+            continue;
+        }
+        widgets.push_back(box);
+        if (QWidget* column = form ? nullptr : box->parentWidget()) {
+            form = column->findChild<QWidget*>(QStringLiteral("CardForm"), Qt::FindDirectChildrenOnly);
+        }
+    }
+    if (form) {
+        widgets.push_back(form);
+    }
+    return widgets;
+}
+
 void showPanel(const char* name)
 {
     if (!shellInstalled || !name) {

@@ -292,9 +292,11 @@ void TaskDlgEditSketch::showFloating(Gui::TaskView::TaskBox* box)
         return;
     }
     if (!panel->isVisible()) {
-        // Beside the sketch panel, at its top
+        // Beside the sketch panel, at its top. (ops#1419: measured on the column the status box
+        // sits in, since the card's form folds the box itself away and keeps the column)
+        const QWidget* column = Messages->parentWidget() ? Messages->parentWidget() : Messages;
         panel->move(Messages->isVisible()
-                        ? Messages->mapToGlobal(QPoint(Messages->width() + 8, 0))
+                        ? column->mapToGlobal(QPoint(column->width() + 8, 0))
                         : Gui::getMainWindow()->mapToGlobal(QPoint(0, 0)));
     }
     panel->show();

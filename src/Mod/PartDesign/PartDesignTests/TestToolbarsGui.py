@@ -265,7 +265,10 @@ class TestToolbarsGui(unittest.TestCase):
         others = [
             t.objectName()
             for t in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
-            if t.objectName() != bar.objectName() and t.isVisible()
+            if t.objectName() != bar.objectName()
+            and t.isVisible()
+            # (Draft and BIM, once another test loaded them, put small widgets in the status bar)
+            and not isinstance(t.parentWidget(), QtWidgets.QStatusBar)
         ]
         self.assertEqual(others, [], "a tool bar beside the shell's")
 

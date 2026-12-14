@@ -249,6 +249,30 @@ class TestCardFormsGui(unittest.TestCase):
         fc.put("stray", True)
         self.assertTrue(self.panel.stray.isChecked())
 
+    def testALabelFoldedAwayIsSaid(self):
+        """A label with a text that the dialog shows and no row places goes with its folded box
+        without a trace on screen: the form names it and the check reports it. Dropped by name
+        it is the spec's choice and nothing is said."""
+        rows = (
+            forms.choice("modeLabel", "mode"),
+            forms.row("depthLabel", "depth", "flip:flipped"),
+            forms.gate("=Draft", forms.row("=Turn", "angle"), field="angle", off=0.0, name="draft"),
+            forms.gate("useB", forms.block("bValue")),
+            forms.more(forms.block("rare"), forms.block("stray")),
+        )
+        forms.SPECS[KEY] = rows
+        form = self.show()
+        self.assertEqual(form.unplaced, [])
+        self.assertEqual(form.folded_labels, ["angleLabel (Angle)"])
+        self.assertEqual(len(fc.problems()), 1)
+        self.assertIn("angleLabel", fc.problems()[0])
+        Gui.Control.closeDialog()
+        fc.pump()
+        forms.SPECS[KEY] = rows + (forms.drop("angleLabel"),)
+        form = self.show()
+        self.assertEqual(form.folded_labels, [])
+        self.assertEqual(fc.problems(), [])
+
     def testAControlAddedLaterSurfacesOnce(self):
         """A control, or a note, the dialog adds to its box after opening shows under More,
         with one warning"""

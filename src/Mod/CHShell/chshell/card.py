@@ -103,7 +103,7 @@ class _Grip(QtWidgets.QWidget):
 
     def set_box(self, box):
         """Show the buttons of the dialog's button box here; the box itself takes no room."""
-        if box is not None and not util.alive(box):
+        if box is not None and not (util.alive(box) and box.inherits("QDialogButtonBox")):
             box = None
         current = [b.source for b in self.buttons]
         wanted = list(box.buttons()) if box is not None else []
@@ -139,6 +139,8 @@ class _Grip(QtWidgets.QWidget):
     def set_title(self, text, error):
         if (text, error) != (self.text, self.error):
             self.text, self.error = text, error
+            # as the dialogs' own title buttons say it (their tests and the style sheets read it)
+            self.setProperty("featureInError", bool(error))
             self.update()
 
     def paintEvent(self, _event):
@@ -335,7 +337,7 @@ class Card(QtWidgets.QFrame):
             return 200
         total = 0
         scroll = None
-        for area in panel.findChildren(QtWidgets.QScrollArea):
+        for area in util.descendants(panel, QtWidgets.QScrollArea):
             if area.widget() is not None:
                 scroll = area
                 break
@@ -349,7 +351,7 @@ class Card(QtWidgets.QFrame):
             want = max(lay.minimumSize().height(), min(want, lay.sizeHint().height()))
         total = want + 8
         # what the panel shows above the scroll area: the buttons, a banner
-        for child in panel.findChildren(QtWidgets.QWidget, options=QtCore.Qt.FindDirectChildrenOnly):
+        for child in util.descendants(panel, QtWidgets.QWidget, direct=True):
             if child is scroll or not child.isVisibleTo(panel):
                 continue
             total += child.sizeHint().height() + 4
@@ -362,7 +364,12 @@ class Card(QtWidgets.QFrame):
             return
         title = forms.tidy(panel)
         box = None
-        for candidate in panel.findChildren(QtWidgets.QDialogButtonBox):
+        for candidate in util.descendants(panel, QtWidgets.QDialogButtonBox):
+            # by its C++ class: a wrapper kept for a deleted button box can come back standing
+            # for the widget that took its address (seen with the Assembly dialogs; its
+            # buttons() then crashes)
+            if not candidate.inherits("QDialogButtonBox"):
+                continue
             if candidate.parentWidget() is not None and candidate.parentWidget().parentWidget() is panel:
                 box = candidate
                 break
@@ -394,6 +401,23 @@ class Card(QtWidgets.QFrame):
         try:
             # a dialog wider than the card (a row that cannot shrink) must not be cut off
             need = self.tv.minimumSizeHint().width() + 18
+            # the page scrolls inside the task view, which therefore does not report what the
+            # page needs: the page's own least width, plus what the card has around the page (a
+            # scroll bar that shows, the margins)
+            panel = self.tv.currentWidget()
+            for scroll in util.descendants(panel, QtWidgets.QScrollArea) if panel is not None else ():
+                inner = scroll.widget()
+                if inner is None or inner.layout() is None:
+                    continue
+                around = self.width() - scroll.viewport().width()
+                if 0 <= around < 80:
+                    need = max(need, inner.layout().minimumSize().width() + around)
+                break
+            # a dialog's card only grows (a scroll bar that comes and goes must not make the
+            # card breathe); the next dialog starts from the user's width again
+            if getattr(self, "_grown_for", None) is not panel:
+                self._grown_for, self._grown = panel, 0
+            need = self._grown = max(self._grown, need)
             width = max(width, min(need, MAX_WIDTH))
         except Exception:
             pass

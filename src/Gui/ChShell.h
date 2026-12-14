@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include <FCGlobal.h>
 
 struct _object;
@@ -53,6 +55,13 @@ GuiExport void noteCommand(const char* name);
 
 /// Opens one of the shell's side panels ("variables", "measure").
 GuiExport void showPanel(const char* name);
+
+/// A dialog's boxes (TaskDialog::getDialogContent()) and, after them, the card's form of the
+/// dialog when it has one (chshell/forms.py: the widget "CardForm", beside the boxes in their
+/// column). The form holds the fields the card laid out, which are no longer inside the boxes:
+/// code that looks for a field of the open dialog, or asks whether a widget is one of its
+/// inputs, goes through these.
+GuiExport std::vector<QWidget*> dialogWidgets(const std::vector<QWidget*>& content);
 
 /// The Python module, `FreeCADGui.Shell`.
 GuiExport PyObject* pythonModule();

@@ -12,7 +12,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtWidgets
 
-from . import forms
+from . import forms, util
 
 # not part of "nothing changed": what a recompute writes, and values that print differently
 # each time they are read (a material)
@@ -69,9 +69,9 @@ def widget(name):
     """The open dialog's widget of that object name (also one the form made: `strip_<combo>`,
     `flip_<check box>`, `gate_<name>`)."""
     page = panel()
-    found = page.findChild(QtWidgets.QWidget, name) if page is not None else None
+    found = util.descendant(page, QtWidgets.QWidget, name) if page is not None else None
     if found is None and name.startswith("card"):
-        found = card().grip.findChild(QtWidgets.QWidget, name)  # a header button: cardOk, cardCancel
+        found = util.descendant(card().grip, QtWidgets.QWidget, name)  # a header button: cardOk, cardCancel
     return found
 
 
@@ -131,7 +131,7 @@ def reveal(w):
     page = panel()
     if page is None or w is None or not w.isVisible():
         return
-    for area in page.findChildren(QtWidgets.QScrollArea):
+    for area in util.descendants(page, QtWidgets.QScrollArea):
         if area.widget() is not None and area.widget().isAncestorOf(w):
             area.ensureWidgetVisible(w, 0, 4)
             QtWidgets.QApplication.processEvents()
@@ -167,6 +167,23 @@ def rows():
     return [tuple(w.objectName() for w in r.fields) for r in f.rows if r.isVisible()]
 
 
+def labels(names=False):
+    """What the user reads beside each field: {the row's first field: its label's text}, for the
+    rows the form shows now that have a label of the row's own (a pick field carries its own
+    inside it, a check box its text). With `names`, the label's object name instead of its text
+    (two rows whose labels read the same: which label sits in which row)."""
+    f = form()
+    if f is None:
+        return {}
+    out = {}
+    for r in f.rows:
+        if r.isVisible() and r.fields and r.label is not None and not r.label.isHidden():
+            text = r.label.text().replace("&", "").strip()
+            if text:  # (a field that continues the line above it has an empty label)
+                out[r.fields[0].objectName()] = r.label.objectName() if names else text
+    return out
+
+
 def press(which):
     """Click the card's own button: "Ok", "Cancel", "Close", "Apply"."""
     for b in card().grip.buttons:
@@ -199,6 +216,8 @@ def problems():
         out.append("the spec names widgets the dialog does not have: " + ", ".join(f.missing))
     if f.unplaced:
         out.append("controls of the dialog no row places: " + ", ".join(f.unplaced))
+    if f.folded_labels:
+        out.append("labels the dialog shows and the form folds away: " + ", ".join(f.folded_labels))
     out.extend(f.faults)
     for mirror in f._flips + f._strips:
         source = mirror.check if hasattr(mirror, "check") else mirror.combo
@@ -208,7 +227,7 @@ def problems():
     if page.visibleRegion().isEmpty():
         return out
     folded = list(f._squeezed)
-    for w in page.findChildren(QtWidgets.QWidget):
+    for w in util.descendants(page, QtWidgets.QWidget):
         if not isinstance(w, forms.INPUTS) or not w.objectName() or w.objectName().startswith("qt_"):
             continue
         if any(s is w or s.isAncestorOf(w) for s in folded):

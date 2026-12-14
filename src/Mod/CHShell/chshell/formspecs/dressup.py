@@ -63,9 +63,10 @@ spec(
 
 spec(
     "PartDesignGui__TaskDraftParameters",
-    # Onshape's order: the neutral plane, the faces to draft, the angle with its arrow
-    block("fieldNeutralPlane"),
+    # the dialog's own order (what its users and its tests know): the faces to draft, the
+    # neutral plane, the angle with its arrow
     block("fieldBase"),
+    block("fieldNeutralPlane"),
     row("PartDesignGui__TaskDraftParameters/label", "draftAngle", "flip:checkReverse"),
     more(
         # optional: without it the faces are pulled along the neutral plane's normal

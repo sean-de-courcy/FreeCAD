@@ -670,7 +670,7 @@ class TestCardFormDraftGui(DressUpForm, unittest.TestCase):
             self.addCleanup(lambda: util.prefs("CardMore").SetBool(self.KEY, True))
         self.assertEqual(
             fc.rows(),
-            [("fieldNeutralPlane",), ("fieldBase",), ("draftAngle", "checkReverse"), ("opacitySlider",)],
+            [("fieldBase",), ("fieldNeutralPlane",), ("draftAngle", "checkReverse"), ("opacitySlider",)],
         )
         for name in ("fieldNeutralPlane", "fieldBase", "draftAngle", "flip_checkReverse", "CardFormMore"):
             self.assertTrue(fc.shown(name), name)
@@ -749,7 +749,7 @@ class TestCardFormDraftGui(DressUpForm, unittest.TestCase):
         neutral plane, which a pick gives it"""
         draft, before = self.create(self.front)
         self.assertEqual(self.listed("fieldBase"), [self.front])
-        self.assertEqual(fc.rows()[:2], [("fieldNeutralPlane",), ("fieldBase",)])
+        self.assertEqual(fc.rows()[:2], [("fieldBase",), ("fieldNeutralPlane",)])
         self.assertEqual(self.listed("fieldNeutralPlane"), [])
         self.arm("fieldNeutralPlane")
         self.pick(self.base, self.bottom)

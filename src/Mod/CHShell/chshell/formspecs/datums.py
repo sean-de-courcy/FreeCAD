@@ -83,8 +83,7 @@ spec(
 
 # The fold of a primitive's page. It is written in the attachment's spec below, because the fold
 # and the preview slider end the page and the attachment box is the last box with a spec on it;
-# every name is optional (`?`): a datum's dialog and Part's own attachment dialog have none of
-# these, and then no "More" shows.
+# every name is optional (`?`): a datum's dialog has none of these, and then no "More" shows.
 PRIMITIVE_OPTIONS = (
     row("?labelCylinderXSkew", "?cylinderXSkew"),
     row("?labelCylinderYSkew", "?cylinderYSkew"),
@@ -124,17 +123,24 @@ PRIMITIVE_AT_REST = {
 }
 
 # ----------------------------------------------------------- the attachment box (Part's own)
+def attachment(box):
+    """The rows of an attachment box whose form widget is named `box`."""
+    return (
+        # what the attachment came to ("Attached with mode Plane face", or why it failed, in red)
+        block("message"),
+        row("", "buttonRef1", "lineRef1"),
+        row("", "buttonRef2", "lineRef2"),
+        row("", "buttonRef3", "lineRef3"),
+        row("", "buttonRef4", "lineRef4"),
+        block("listOfModes", label=box + "/label"),
+        block("groupBox_AttachmentOffset"),
+        block("checkBoxFlip"),
+    )
+
+
 spec(
     "PartGui__TaskAttacher",
-    # what the attachment came to ("Attached with mode Plane face", or why it failed, in red)
-    block("message"),
-    row("", "buttonRef1", "lineRef1"),
-    row("", "buttonRef2", "lineRef2"),
-    row("", "buttonRef3", "lineRef3"),
-    row("", "buttonRef4", "lineRef4"),
-    block("listOfModes", label="PartGui__TaskAttacher/label"),
-    block("groupBox_AttachmentOffset"),
-    block("checkBoxFlip"),
+    *attachment("PartGui__TaskAttacher"),
     more(
         *PRIMITIVE_OPTIONS,
         block("?showTransparentPreviewCheckBox"),
@@ -142,6 +148,13 @@ spec(
     ),
     block("?showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("?opacityLabel", "?opacitySlider"),
+)
+
+# Part's Attachment dialog (Part_EditAttachment, on an object outside any part) is a Python
+# dialog with the same controls under the same names, in a form widget of another name
+spec(
+    "PartDesignGui::TaskDatumParameters",
+    *attachment("PartDesignGui::TaskDatumParameters"),
 )
 
 # ---------------------------------------------------------------------------------- Boolean

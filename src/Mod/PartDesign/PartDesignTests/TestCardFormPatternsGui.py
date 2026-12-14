@@ -28,7 +28,7 @@ import unittest
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from chshell import formcheck as fc
 from chshell import forms
@@ -677,6 +677,10 @@ class TestCardFormMultiTransformGui(Case):
         self.assertFalse(fc.shown("buttonOK"))
         self.editStep(0)
         self.assertTrue(fc.shown("buttonOK"))
+        names = [r[0] for r in fc.rows()]
+        self.assertEqual(
+            names[names.index("subFeatureWidget") + 1], "buttonOK", "the step's OK is not under the step's panel"
+        )
         self.assertTrue(seen(under("subFeatureWidget", "spinOccurrences")))
         self.assertEqual(fc.problems(), [])
         self.stepOk()
@@ -897,6 +901,10 @@ class TestCardFormStudioMirrorGui(Case):
             self.assertTrue(fc.shown("studioMirrorPlaneButton"))
             self.assertTrue(fc.shown("studioMirrorSourceButton"))
             self.assertEqual(fc.problems(), [], combo.itemText(index))
+        # top to bottom: the result, the part to mirror with its button, the plane's button
+        top = lambda name: fc.widget(name).mapToGlobal(QtCore.QPoint(0, 0)).y()
+        order = ["strip_resultCombo", "studioMirrorSourceList", "studioMirrorPlaneButton"]
+        self.assertEqual(sorted(order, key=top), order)
         # New and Add both unite (New with a part of its own)
         self.assertEqual(operations[0], "Union")
         self.assertEqual(operations[2], "Subtraction")

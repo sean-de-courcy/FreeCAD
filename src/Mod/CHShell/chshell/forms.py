@@ -33,6 +33,8 @@ page; `Class/name` looks under the widget named `Class`; a leading `?` marks a w
 some variants of the dialog have.
 """
 
+import os
+
 import FreeCAD as App
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -52,6 +54,8 @@ FITTED_LISTS = (
     "studioToolList",
     "listWidgetBodies",
     "listWidgetReferences",
+    "featureList",  # the mate dialog's connectors
+    "patternSeedsList",  # an instance pattern's instances
 )
 LABEL_SHARE = 40  # the label column's share of the row width, in percent
 ROW_SPACING = 4
@@ -137,7 +141,7 @@ class gate(Item):
 class more(Item):
     """The rows folded under "More".
 
-    `unless`: {field name: its value when the option is not in use}. A fold that hides an option
+    `unless`: {field name: its value when the option is not in use, or a tuple of such values}. A fold that hides an option
     in use would hide what the feature does: while one of these fields, shown by its dialog,
     holds another value, the fold opens with the dialog, and folded by hand it is marked."""
 
@@ -167,6 +171,9 @@ class keep(Item):
         self.names = names
 
 
+FOLDED_SEEN = {}  # form key: the labels its forms folded away (for the audit of the specs)
+
+
 def spec(key, *items):
     SPECS[key] = list(items)
 
@@ -190,7 +197,7 @@ def value_of(widget):
         return value
     if isinstance(widget, QtWidgets.QLineEdit):
         return widget.text()
-    picks = widget if isinstance(widget, QtWidgets.QListWidget) else widget.findChild(QtWidgets.QListWidget, "entries")
+    picks = widget if isinstance(widget, QtWidgets.QListWidget) else util.descendant(widget, QtWidgets.QListWidget, "entries")
     if picks is not None:
         return picks.count()  # a pick field: how many it holds
     return None
@@ -357,6 +364,7 @@ class _Row(QtWidgets.QWidget):
         super().__init__(parent)
         self.form = form
         self.fields = []  # the widgets whose visibility decides the row's
+        self.label = None  # the label on the row's left (a block's caption above it), if any
         self.cells = []  # (holder, field): a field beside others shows as its dialog shows it
         self.gated = True  # False while a gate above it is unticked
         self.lay = QtWidgets.QHBoxLayout(self)
@@ -373,6 +381,14 @@ class _Row(QtWidgets.QWidget):
             want = self.form.shown(field)
             if cell.isHidden() == want:
                 cell.setVisible(want)
+            able = self.form.able(field)
+            if cell.isEnabled() != able:
+                cell.setEnabled(able)
+        if not self.cells and self.fields:
+            # a block, a gate's check box: the row is as live as the container its widget left
+            able = all(self.form.able(w) for w in self.fields)
+            if self.isEnabled() != able:
+                self.setEnabled(able)
         shows = any(self.form.shown(w) for w in self.fields)
         if self.property("cardFormRow") != shows:
             self.setProperty("cardFormRow", shows)
@@ -443,6 +459,8 @@ class _Watcher(QtCore.QObject):
         t = event.type()
         if t == QtCore.QEvent.ShowToParent or t == QtCore.QEvent.HideToParent:
             self.form.changed()
+        elif t == QtCore.QEvent.EnabledChange and obj in self.form._holders:
+            self.form.changed()  # a container the dialog greys: the rows that came from it follow
         elif t == QtCore.QEvent.LayoutRequest and obj in self.form._rest_boxes:
             self.form.fit_rest()
         return False
@@ -461,9 +479,11 @@ class Form:
         self._strips = []
         self._flips = []
         self._labels = set()  # the labels the folded boxes showed when the form was made
+        self.folded_labels = []  # their names: shown by the dialog, placed nowhere, not dropped
         self.more_group = None
         self.more_button = None
         self._unless = {}  # "More": field name -> its value when the option is not in use
+        self._holders = set()  # the containers moved widgets came from (and theirs)
         self._in_use = False
         self._chains = {}  # field -> the containers it sat in, innermost first
         self._origin = {}  # moved widget -> the parent it came from
@@ -495,6 +515,9 @@ class Form:
         outer.addWidget(self.top)
         self.watcher = _Watcher(self)
         self._busy = True  # one refresh at the end, not one per moved widget
+        # a pick field the dialog armed when it opened is armed after the move too (a widget
+        # that changes its parent is hidden for a moment, and a hidden field disarms)
+        armed = [w for w in util.descendants(panel, QtWidgets.QWidget) if w.property("armed") is True]
         try:
             self._build(self.items, self.top)
             self._finish()
@@ -513,11 +536,14 @@ class Form:
                 self.more_group.open = True
             self._more_text()
         self.refresh()
+        for w in armed[:1]:
+            if util.alive(w) and w.property("armed") is False and w.isVisible():
+                w.setProperty("armed", True)
 
     # -- finding things ------------------------------------------------------------------
     def _column(self):
         """The column of boxes of the dialog page (the scroll area's widget)."""
-        for area in self.panel.findChildren(QtWidgets.QScrollArea):
+        for area in util.descendants(self.panel, QtWidgets.QScrollArea):
             inner = area.widget()
             if inner is not None and inner.layout() is not None:
                 return inner
@@ -529,16 +555,16 @@ class Form:
         scope = self.panel
         if "/" in name:
             head, name = name.split("/", 1)
-            scope = self.panel.findChild(QtWidgets.QWidget, head)
+            scope = util.descendant(self.panel, QtWidgets.QWidget, head)
             if scope is None:
                 return None
-        found = scope.findChildren(QtWidgets.QWidget, name)
+        found = util.descendants(scope, QtWidgets.QWidget, name)
         if not found:
             # a widget without a name is written as its class, the way uic names one
             # (SketcherGui__TaskSketcherTool)
             found = [
                 w
-                for w in scope.findChildren(QtWidgets.QWidget)
+                for w in util.descendants(scope, QtWidgets.QWidget)
                 if not w.objectName() and w.metaObject().className().replace("::", "__") == name
             ]
         if not found:
@@ -568,6 +594,15 @@ class Form:
                 return False
         return True
 
+    def able(self, widget):
+        """Would the dialog's own layout have this widget live? A dialog greys a group of fields
+        through their container (a follower's own fields, an offset group while not attached):
+        a field taken out of it is as live as the container is."""
+        chain = self._chains.get(widget)
+        if chain and util.alive(chain[0]):
+            return chain[0].isEnabled()
+        return True
+
     def _watch(self, widget):
         chain = []
         a = widget.parentWidget()
@@ -575,6 +610,7 @@ class Form:
             chain.append(a)
             a = a.parentWidget()
         self._chains[widget] = chain
+        self._holders.update(chain)
         for w in [widget] + chain:
             w.installEventFilter(self.watcher)
 
@@ -767,6 +803,7 @@ class Form:
         label.setWordWrap(True)  # a long label takes a second line, it is never cut
         label.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         row.lay.addWidget(label, LABEL_SHARE)
+        row.label = label
         return label
 
     def _missing(self, name):
@@ -879,7 +916,7 @@ class Form:
                 holder = combo.parentWidget()
                 others = [
                     c
-                    for c in holder.findChildren(QtWidgets.QWidget, options=QtCore.Qt.FindDirectChildrenOnly)
+                    for c in util.descendants(holder, QtWidgets.QWidget, direct=True)
                     if c is not combo and not isinstance(c, QtWidgets.QLabel)
                 ]
                 gone = combo if others or holder is self._box_of(combo) else holder
@@ -1002,7 +1039,10 @@ class Form:
         """Is an option under "More" set to something else than its `unless` value?"""
         for name, quiet in self._unless.items():
             w = self.find(name)
-            if w is not None and self.shown(w) and not _same(value_of(w), quiet):
+            if w is None or not self.shown(w):
+                continue
+            rest = quiet if isinstance(quiet, (tuple, list, set, frozenset)) else (quiet,)
+            if not any(_same(value_of(w), q) for q in rest):
                 return True
         return False
 
@@ -1032,7 +1072,7 @@ class Form:
         if w in self._squeezed or not util.alive(w):
             return
         focus = []
-        for c in [w] + w.findChildren(QtWidgets.QWidget):
+        for c in [w] + util.descendants(w, QtWidgets.QWidget):
             if c.focusPolicy() != QtCore.Qt.NoFocus:
                 focus.append((c, c.focusPolicy()))
                 c.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1048,7 +1088,7 @@ class Form:
         """The labels with a text that a folded box shows: a note or a warning a dialog shows
         later must not stay folded away."""
         out = []
-        for w in box.findChildren(QtWidgets.QLabel):
+        for w in util.descendants(box, QtWidgets.QLabel):
             if w in self._placed or w.isHidden() or not w.text().strip():
                 continue
             if any(d is w or d.isAncestorOf(w) for d in self._dropped):
@@ -1067,7 +1107,7 @@ class Form:
     def _left_in(self, box):
         """The controls of a box that no row placed and the dialog shows."""
         out = []
-        for w in box.findChildren(QtWidgets.QWidget):
+        for w in util.descendants(box, QtWidgets.QWidget):
             if not isinstance(w, INPUTS) or w in self._placed or w.isHidden():
                 continue
             if any(d is w or d.isAncestorOf(w) for d in self._dropped):
@@ -1094,7 +1134,7 @@ class Form:
             return
         boxes = [
             b
-            for b in column.findChildren(QtWidgets.QWidget, options=QtCore.Qt.FindDirectChildrenOnly)
+            for b in util.descendants(column, QtWidgets.QWidget, direct=True)
             if b is not self.host
         ]
         column.layout().insertWidget(0, self.host)
@@ -1111,13 +1151,13 @@ class Form:
             self._placed.add(box)
             # the box's frame and header go: its content sits in the form's column like any row
             # (a box asks for 65 pixels at least, whatever it holds)
-            frames = box.findChildren(QtWidgets.QFrame, options=QtCore.Qt.FindDirectChildrenOnly)
+            frames = util.descendants(box, QtWidgets.QFrame, direct=True)
             low, high = box.minimumHeight(), box.maximumHeight()
             box.setMinimumHeight(0)
             self._undo.append((box, lambda b=box, h=low, m=high: (b.setMinimumHeight(h), b.setMaximumHeight(m))))
             box.installEventFilter(self.watcher)
             for frame in frames:
-                titled = frame.findChildren(QtWidgets.QToolButton, options=QtCore.Qt.FindDirectChildrenOnly)
+                titled = util.descendants(frame, QtWidgets.QToolButton, direct=True)
                 if titled and not frame.isHidden():
                     frame.hide()
                     self._undo.append((frame, frame.show))
@@ -1128,23 +1168,37 @@ class Form:
             # the dialog's own form widget inside the box: its margins would push the content
             # in from the column's edges (and past the card's right edge)
             for frame in frames:
-                for inner in frame.findChildren(QtWidgets.QWidget, options=QtCore.Qt.FindDirectChildrenOnly):
+                for inner in util.descendants(frame, QtWidgets.QWidget, direct=True):
                     lay = inner.layout()
                     if lay is not None and not isinstance(inner, QtWidgets.QAbstractButton):
                         m = lay.contentsMargins()
                         lay.setContentsMargins(0, 0, 0, 0)
                         self._undo.append((inner, lambda l=lay, m=m: l.setContentsMargins(m)))
         left = []
+        touched = set(self._placed) | set(self._dropped) | {p for p in self._origin.values() if util.alive(p)}
         for box in boxes:
             if box in self._kept:
+                continue
+            if not any(w is box or box.isAncestorOf(w) for w in touched if util.alive(w)):
+                # a box the table took nothing from is not the form's to fold: it stays below
+                # as its dialog made it (the References box of a feature with lost references)
+                self._kept.add(box)
                 continue
             rest = self._left_in(box)
             if rest:
                 left.append((box, rest))
             else:
                 self._squeeze(box)
+        away = []
         for box in boxes:
-            self._labels.update(self._notes_in(box))
+            notes = self._notes_in(box)
+            self._labels.update(notes)
+            if box in self._squeezed:
+                away += notes
+        # a label with a text that its dialog shows and the form folds away with its box: the
+        # spec places it (a row's label, a block) or drops it by name, or it is reported
+        self.folded_labels = sorted({"%s (%s)" % (_name(w), w.text().strip()[:40]) for w in away})
+        FOLDED_SEEN.setdefault(self.key, set()).update(self.folded_labels)
         if left:
             names = sorted({_name(w) for _b, rest in left for w in rest})
             self.unplaced = names
@@ -1164,7 +1218,7 @@ class Form:
             if w.focusPolicy() & QtCore.Qt.TabFocus:
                 stops.append(w)
             else:  # a block: the controls inside it, in their own order
-                inner = [c for c in w.findChildren(QtWidgets.QWidget) if c.focusPolicy() & QtCore.Qt.TabFocus]
+                inner = [c for c in util.descendants(w, QtWidgets.QWidget) if c.focusPolicy() & QtCore.Qt.TabFocus]
                 stops.extend(c for c in inner if isinstance(c, INPUTS) and not c.objectName().startswith("qt_"))
         for w in stops:
             if w.window() is not self.panel.window():
@@ -1178,7 +1232,9 @@ class Form:
 
 
 _fit = None
-enabled = True  # False: dialogs show as they come (a test compares the two)
+# False: dialogs show as they come (a test compares the two; CHSHELL_FORMS=0 starts that way, to
+# tell a dialog's own trouble from the form's)
+enabled = os.environ.get("CHSHELL_FORMS", "1") != "0"
 _live = []  # the forms of dialog pages still in the task view
 
 
@@ -1232,13 +1288,13 @@ def attach(panel):
         return known
     if panel.property("cardFormNone"):
         return None  # looked at before: no spec, or a spec that failed
-    if any(util.alive(h) for h in panel.findChildren(QtWidgets.QWidget, "CardForm")):
+    if any(util.alive(h) for h in util.descendants(panel, QtWidgets.QWidget, "CardForm")):
         return None  # a form lost track of (its wrappers went): never a second one on top
     _load_specs()
     # a page can hold several dialogs' boxes (a primitive and its attachment): their specs
     # make one form, in the order of the boxes
     found = []
-    for w in panel.findChildren(QtWidgets.QWidget):
+    for w in util.descendants(panel, QtWidgets.QWidget):
         key = w.objectName()
         if key in SPECS and key not in [k for k, _w in found]:
             found.append((key, w))
@@ -1290,13 +1346,13 @@ def _headers(panel):
     """The header frames of the dialog's boxes that show a title, top to bottom."""
     out = []
     direct = QtCore.Qt.FindDirectChildrenOnly
-    for area in panel.findChildren(QtWidgets.QScrollArea):
+    for area in util.descendants(panel, QtWidgets.QScrollArea):
         column = area.widget()
         if column is None:
             continue
-        for box in column.findChildren(QtWidgets.QWidget, options=direct):
-            for frame in box.findChildren(QtWidgets.QFrame, options=direct):
-                buttons = frame.findChildren(QtWidgets.QToolButton, options=direct)
+        for box in util.descendants(column, QtWidgets.QWidget, direct=True):
+            for frame in util.descendants(box, QtWidgets.QFrame, direct=True):
+                buttons = util.descendants(frame, QtWidgets.QToolButton, direct=True)
                 if buttons and buttons[0].text():
                     out.append((box.y(), frame, buttons[0].text()))
         break
@@ -1313,7 +1369,7 @@ def tidy(panel):
         if not frame.isHidden():
             frame.hide()
         break
-    lists = [lw for name in FITTED_LISTS for lw in panel.findChildren(QtWidgets.QListWidget, name)]
+    lists = [lw for name in FITTED_LISTS for lw in util.descendants(panel, QtWidgets.QListWidget, name)]
     for lw in lists:
         rows = max(1, min(lw.count(), 6))
         row = lw.sizeHintForRow(0) if lw.count() else lw.fontMetrics().height() + 6

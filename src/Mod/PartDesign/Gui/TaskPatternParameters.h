@@ -28,6 +28,8 @@
 #include "ViewProviderTransformed.h"
 #include <Mod/PartDesign/App/FeatureLinearPattern.h>
 
+#include <QCheckBox>
+#include <QLineEdit>
 #include <QPointer>
 #include <vector>
 
@@ -132,6 +134,10 @@ private:
     QTimer* updateViewTimer = nullptr;
 
     QLabel* parallelBanner = nullptr;
+    // FreeCAD-CH (ops#1419): kept, not looked up by name: the card's form moves them out of
+    // this widget (chshell/formspecs/patterns.py), where findChild no longer reaches them
+    QPointer<QCheckBox> skipCheck;
+    QPointer<QLineEdit> skipEdit;
     QPointer<Gui::View3DInventorViewer> dotViewer;
     SoSeparator* skipDots = nullptr;
     std::vector<SkipDot> dots;
