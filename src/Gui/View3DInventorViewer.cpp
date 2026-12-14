@@ -4532,11 +4532,11 @@ bool View3DInventorViewer::getSceneBoundBox(SbBox3f& box) const
 namespace
 {
 /* FreeCAD-CH (ops#640, rank 85, hands-on D-4): Onshape's Zoom to fit. The fitted extent fills
- * about 95 % of the graphics area's limiting dimension (a margin of 2.5 % on each side), and the
- * graphics area is what the overlay panels docked left or right (the Tasks panel) leave of the
- * 3D view. Coin's own fit frames the box's bounding sphere, which fills a view seen square-on to
- * a cube only 58 %, and lays the model under the panels. Orthographic cameras under the fork's
- * keymap only; a perspective camera keeps Coin's fit. */
+ * about 95 % of the 3D view's limiting dimension (a margin of 2.5 % on each side). Coin's own fit
+ * frames the box's bounding sphere, which fills a view seen square-on to a cube only 58 %.
+ * Orthographic cameras under the fork's keymap only; a perspective camera keeps Coin's fit. (The
+ * overlay panels the fit once kept clear of went with the old GUI, ops#1419: the dialog card floats
+ * over the view.) */
 constexpr float onshapeFitFill = 0.95F;
 
 /** Onshape's fit of \a box for the orthographic camera \a cam, with the view's \a aspect (width
@@ -4545,7 +4545,6 @@ constexpr float onshapeFitFill = 0.95F;
  * (its eight corners) in the view and make it fill onshapeFitFill of the view's limiting
  * dimension. False where Coin's fit applies: another keymap or camera, or an empty box. */
 bool onshapeFit(
-    const QWidget* view,
     const SoCamera* cam,
     const SbBox3f& box,
     float aspect,
@@ -4634,7 +4633,7 @@ void View3DInventorViewer::animatedViewAll(const SbBox3f& box, int steps, int ms
         // FreeCAD-CH (ops#640, rank 85): animate toward Onshape's fit, which viewBoundBox sets
         SbVec3f shift;
         float target {};
-        if (onshapeFit(getGLWidget(), cam, box, aspectRatio, shift, target)) {
+        if (onshapeFit(cam, box, aspectRatio, shift, target)) {
             diff = target - height;
             pos += shift;
         }
@@ -5122,7 +5121,7 @@ void View3DInventorViewer::viewBoundBox(const SbBox3f& box)
 
     SbVec3f shift;
     float height {};
-    if (onshapeFit(getGLWidget(), cam, box, aspectratio, shift, height)) {
+    if (onshapeFit(cam, box, aspectratio, shift, height)) {
         cam->position = cam->position.getValue() + shift;
         static_cast<SoOrthographicCamera*>(cam)->height = height;  // NOLINT
     }
