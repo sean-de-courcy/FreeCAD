@@ -711,6 +711,7 @@ public:
                 else {
                     sketchgui->purgeHandler();  // no code after this line, Handler get deleted in
                                                 // ViewProvider
+                    return true;
                 }
             }
             else {
