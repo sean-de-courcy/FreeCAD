@@ -20,22 +20,22 @@
 # *                                                                         *
 # ***************************************************************************
 
-"""The PartDesign toolbar in Onshape's order, and Onshape's words (FreeCAD-CH, ops#605 brief C).
+"""The Part Studio's tools in Onshape's order, and Onshape's words (FreeCAD-CH, ops#605 brief C;
+the shell's bar since ops#1419).
 
-PartDesign has one "Features" toolbar in Onshape's order (notes/onshape-gui-plan.md 2.0, as
-corrected by section 7). Groove and the subtractive Pipe and Loft are off it (ops#796): Remove is in
-the dialogs of Revolve, Pipe and Loft.
-Pocket is off it (ops#640, rank 22: Onshape's one Extrude removes too), and Onshape's Variable tool
-(Std_AddVariable, rank 15) is on it. The four stock toolbars are still there, hidden until
-the user shows them from the toolbar menu. Pad, Pocket, Thickness, Mirrored, LinearPattern and
-PolarPattern read "Extrude", "Extrude (remove)", "Shell", "Mirror", "Linear pattern" and "Circular
-pattern" in menus and tooltips; the command names, the object types and the saved files keep
-FreeCAD's names.
+A Part Studio has one bar of tools, the shell's context bar (chshell/toolbar.py), in captioned
+groups: the tools used most in front, the rest of a group under its "more" button. Groove and the
+subtractive Pipe and Loft are off it (ops#796): Remove is in the dialogs of Revolve, Pipe and
+Loft. Pocket is off it (ops#640, rank 22: Onshape's one Extrude removes too), and Onshape's
+Variable tool (Std_AddVariable, rank 15) is on it. The workbench builds no toolbars of its own any
+more. Pad, Pocket, Thickness, Mirrored, LinearPattern and PolarPattern read "Extrude", "Extrude
+(remove)", "Shell", "Mirror", "Linear pattern" and "Circular pattern" in menus and tooltips; the
+command names, the object types and the saved files keep FreeCAD's names.
 
-The oracles are written out here, independently of the C++ lists, and read from the toolbars the
-ToolBarManager built in the main window after the toolbar settings were cleared, as on a fresh
-settings folder."""
+The oracles are written out here, independently of the shell's tables, and read from the bar the
+shell built in the main window for a new document's Part Studio."""
 
+import time
 import unittest
 
 import FreeCAD as App
@@ -43,92 +43,71 @@ import FreeCADGui as Gui
 
 from PySide import QtGui, QtWidgets
 
-TOOLBARS = "User parameter:BaseApp/MainWindow/Toolbars"
+RIGHT = ">"  # the group at the bar's right end (chshell.tools.RIGHT)
 
-SEP = "|"
-
-# Onshape's order, section 2.0 as corrected by section 7
+# The Part Studio's bar: (caption, the tools in front, the tools under the group's "more" button)
 FEATURES = [
-    "PartDesign_NewSketch",
-    "PartDesign_Pad",
-    "PartDesign_Revolution",
-    "PartDesign_AdditivePipe",
-    "PartDesign_AdditiveLoft",
-    SEP,
-    "PartDesign_Fillet",
-    "PartDesign_Chamfer",
-    "PartDesign_Draft",
-    "PartDesign_Thicken",  # lane solid-ops: Thicken, Scale, Offset surface before Shell
-    "PartDesign_ScalePart",
-    "PartDesign_OffsetSurface",
-    "PartDesign_Thickness",
-    "PartDesign_Hole",
-    SEP,
-    "PartDesign_Mirrored",
-    "PartDesign_LinearPattern",
-    "PartDesign_PolarPattern",
-    "PartDesign_CurvePattern",
-    "PartDesign_MultiTransform",
-    SEP,
-    "PartDesign_Boolean",
-    "PartDesign_Split",
-    "PartDesign_MergeParts",
-    "PartDesign_Derived",  # Onshape's Derived (ops#640 round 6)
-    SEP,
-    "PartDesign_CompDatums",
-    "PartDesign_AdditiveHelix",
-    "PartDesign_SubShapeBinder",
-    "PartDesign_Body",
-    "PartDesign_CompPrimitiveAdditive",
-    "Std_AddVariable",  # Onshape's Variable tool (ops#640, rank 15)
-    "Sketcher_ValidateSketch",
-    "PartDesign_ToggleModelTree",  # brings the model tree back (ops#602, decision 279)
+    ("", ["Std_Undo", "Std_Redo"], []),
+    ("", ["PartDesign_NewSketch"], []),
+    (
+        "Create",
+        [
+            "PartDesign_Pad",
+            "PartDesign_Revolution",
+            "PartDesign_AdditivePipe",
+            "PartDesign_AdditiveLoft",
+        ],
+        # lane solid-ops: Thicken; the primitives' drop-down
+        ["PartDesign_AdditiveHelix", "PartDesign_Thicken", "PartDesign_CompPrimitiveAdditive"],
+    ),
+    (
+        "Modify",
+        ["PartDesign_Fillet", "PartDesign_Chamfer", "PartDesign_Hole"],
+        [
+            "PartDesign_Thickness",
+            "PartDesign_Draft",
+            "PartDesign_ScalePart",  # lane solid-ops: Scale, Offset surface
+            "PartDesign_OffsetSurface",
+            "PartDesign_TransformParts",
+        ],
+    ),
+    (
+        "Pattern",
+        ["PartDesign_PolarPattern", "PartDesign_Mirrored"],
+        [
+            "PartDesign_LinearPattern",
+            "PartDesign_CurvePattern",
+            "PartDesign_FaceLinearPattern",
+            "PartDesign_FacePolarPattern",
+            "PartDesign_FaceMirrored",
+            "PartDesign_MultiTransform",
+        ],
+    ),
+    # Onshape's Derived (ops#640 round 6)
+    (
+        "Parts",
+        ["PartDesign_Boolean"],
+        ["PartDesign_Split", "PartDesign_MergeParts", "PartDesign_Derived"],
+    ),
+    (
+        "Construct",
+        ["PartDesign_Plane", "Std_AddVariable"],  # Onshape's Variable tool (ops#640, rank 15)
+        ["PartDesign_Line", "PartDesign_Point", "PartDesign_CoordinateSystem"],
+    ),
+    (
+        RIGHT,
+        ["Std_ViewFitAll", "Std_ViewGroup", "Std_DrawStyle"],
+        ["Part_SectionCut", "Std_OrthographicCamera", "Std_PerspectiveCamera"],
+    ),
 ]
 
-# The four stock toolbars, kept but hidden by default
-STOCK = {
-    "Part Design Helper Features": [
-        "PartDesign_Body",
-        "PartDesign_ToggleModelTree",
-        "PartDesign_CompSketches",
-        "Sketcher_ValidateSketch",
-        "Part_CheckGeometry",
-        "PartDesign_SubShapeBinder",
-        "PartDesign_Clone",
-    ],
-    "Part Design Modeling Features": [
-        "PartDesign_Pad",
-        "PartDesign_Revolution",
-        "PartDesign_AdditiveLoft",
-        "PartDesign_AdditivePipe",
-        "PartDesign_AdditiveHelix",
-        "PartDesign_CompPrimitiveAdditive",
-        SEP,
-        "PartDesign_Pocket",
-        "PartDesign_Hole",
-        "PartDesign_Groove",
-        "PartDesign_SubtractiveLoft",
-        "PartDesign_SubtractivePipe",
-        "PartDesign_SubtractiveHelix",
-        "PartDesign_CompPrimitiveSubtractive",
-        SEP,
-        "PartDesign_Boolean",
-    ],
-    "Part Design Dress-Up Features": [
-        "PartDesign_Fillet",
-        "PartDesign_Chamfer",
-        "PartDesign_Draft",
-        "PartDesign_Thickness",
-        "PartDesign_Defeaturing",
-    ],
-    "Part Design Transformation Features": [
-        "PartDesign_Mirrored",
-        "PartDesign_LinearPattern",
-        "PartDesign_PolarPattern",
-        "PartDesign_CurvePattern",
-        "PartDesign_MultiTransform",
-    ],
-}
+# Off the bar: Remove is in the additive tools' dialogs (ops#796, ops#640 rank 22)
+OFF_THE_BAR = [
+    "PartDesign_Pocket",
+    "PartDesign_Groove",
+    "PartDesign_SubtractivePipe",
+    "PartDesign_SubtractiveLoft",
+]
 
 # What a user reads in the menus: the menu text, as Onshape words it
 TEXTS = {
@@ -179,78 +158,116 @@ COMMAND_TEXTS = {
 }
 
 
-def toolbar(name):
-    found = [
-        t for t in Gui.getMainWindow().findChildren(QtWidgets.QToolBar) if t.objectName() == name
-    ]
-    return found[0] if found else None
+def pump(seconds=0.1):
+    end = time.monotonic() + seconds
+    while True:
+        QtWidgets.QApplication.processEvents()
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.01)
 
 
-def commands(tb):
-    """The command names of a toolbar's actions in order, SEP for a separator."""
-    return [SEP if a.isSeparator() else a.objectName() for a in tb.actions()]
+def waitFor(condition, timeout=5.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if condition():
+            return True
+        pump(0.05)
+    return bool(condition())
 
 
-def clear_toolbar_settings():
-    """Forget the saved visibility of every toolbar this test reads, as on a fresh settings folder;
-    returns what to put back."""
-    group = App.ParamGet(TOOLBARS)
-    saved = {name: group.GetBool(name) for name in group.GetBools()}
-    for name in saved:
-        group.RemBool(name)
-    return saved
+def shell():
+    import chshell
+
+    return chshell.get()
 
 
-def restore_toolbar_settings(saved):
-    group = App.ParamGet(TOOLBARS)
-    for name in group.GetBools():
-        group.RemBool(name)
-    for name, value in saved.items():
-        group.SetBool(name, value)
+def shown(bar):
+    """What the bar shows, written as FEATURES is: a separator (or the spacer before the group
+    at the right end) starts a group, a label is its caption, a button without a command and
+    with a menu is its "more" button (each entry of the menu names its command in its data), and
+    every other button is a command's: its action is named after the command, or else (Undo and
+    Redo name theirs otherwise) the button names it in its property shellCommand."""
+    names = set(Gui.listCommands())
+    rows = []
+
+    def group(caption=""):
+        rows.append((caption, [], []))
+
+    for action in bar.actions():
+        widget = bar.widgetForAction(action)
+        command = action.objectName()
+        if command not in names:
+            command = widget.property("shellCommand") if widget is not None else None
+        if action.isSeparator():
+            group()
+        elif command:
+            if not rows:
+                group()
+            rows[-1][1].append(command)
+        elif isinstance(widget, QtWidgets.QLabel):
+            if not rows or rows[-1][1] or rows[-1][2]:
+                group()
+            rows[-1] = (widget.text(), rows[-1][1], rows[-1][2])
+        elif isinstance(widget, QtWidgets.QToolButton) and widget.menu() is not None:
+            rows[-1][2].extend(entry.data() for entry in widget.menu().actions())
+        else:
+            group(RIGHT)  # the spacer
+    return rows
 
 
 class TestToolbarsGui(unittest.TestCase):
     def setUp(self):
         Gui.getMainWindow().show()
-        # Workbench toolbars are built on activation: leave (which saves the toolbars' visibility),
-        # forget what was saved, and come back to build them anew
-        Gui.activateWorkbench("PartWorkbench")
-        self.saved = clear_toolbar_settings()
         Gui.activateWorkbench("PartDesignWorkbench")
+        self.doc = App.newDocument("ToolbarsGui")
         QtGui.QApplication.processEvents()
 
     def tearDown(self):
-        restore_toolbar_settings(self.saved)
+        App.closeDocument(self.doc.Name)
+        pump()
+
+    def bar(self):
+        """The shell's bar, built for the new document's Part Studio (the shell rebuilds it a
+        turn of the event loop after the context changed)."""
+        import chshell.context
+
+        self.assertIsNotNone(shell(), "the shell")
+        self.assertTrue(
+            waitFor(
+                lambda: shell().ctx.name == chshell.context.PART_STUDIO
+                and shell().ctx.doc == self.doc.Name
+            ),
+            "the new document is no Part Studio",
+        )
+        bar = shell().bar
+        waitFor(lambda: shown(bar) == FEATURES, 3.0)
+        return bar
 
     def test_features_toolbar_is_onshapes_order(self):
-        tb = toolbar("Features")
-        self.assertIsNotNone(tb, "Expected a PartDesign toolbar named Features")
-        self.assertEqual(commands(tb), FEATURES)
+        import chshell.context
+        import chshell.tools
+
+        self.assertEqual(chshell.tools.RIGHT, RIGHT)
+        self.assertEqual(chshell.tools.BAR[chshell.context.PART_STUDIO], FEATURES)
+        bar = self.bar()
+        self.assertEqual(bar.objectName(), "ShellContextBar")
+        self.assertEqual(shown(bar), FEATURES)
+        on = [c for _, front, more in FEATURES for c in front + more]
+        self.assertEqual([c for c in OFF_THE_BAR if c in on], [])
 
     def test_features_toolbar_is_shown_on_a_fresh_settings_folder(self):
-        tb = toolbar("Features")
-        self.assertIsNotNone(tb)
-        self.assertFalse(tb.isHidden(), "Expected the Features toolbar to be shown")
-
-    def test_stock_toolbars_are_hidden_but_can_be_shown(self):
-        for name, expected in STOCK.items():
-            with self.subTest(name):
-                tb = toolbar(name)
-                self.assertIsNotNone(tb, f"Expected the stock toolbar {name}")
-                self.assertEqual(commands(tb), expected)
-                self.assertTrue(tb.isHidden(), f"Expected {name} hidden by default")
-                self.assertTrue(
-                    tb.toggleViewAction().isVisible(),
-                    f"Expected {name} to be listed in the toolbar menu",
-                )
-
-    def test_a_stock_toolbar_the_user_showed_stays_shown(self):
-        # leaving a workbench saves the toolbars' visibility: set the user's choice after that
-        Gui.activateWorkbench("PartWorkbench")
-        App.ParamGet(TOOLBARS).SetBool("Part Design Dress-Up Features", True)
-        Gui.activateWorkbench("PartDesignWorkbench")
-        QtGui.QApplication.processEvents()
-        self.assertFalse(toolbar("Part Design Dress-Up Features").isHidden())
+        """The bar has no saved visibility to lose: it shows whenever a Part Studio does. It is the
+        window's only tool bar: the workbenches build none."""
+        bar = self.bar()
+        self.assertFalse(bar.isHidden(), "Expected the Part Studio's bar to be shown")
+        self.assertTrue(bar.isVisible())
+        others = [
+            t.objectName()
+            for t in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
+            if t.objectName() != bar.objectName() and t.isVisible()
+        ]
+        self.assertEqual(others, [], "a tool bar beside the shell's")
 
     def test_menu_texts_are_onshapes_words(self):
         actions = {}

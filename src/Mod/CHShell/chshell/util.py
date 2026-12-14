@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Small helpers shared by the shell's pieces (FreeCAD-CH one-shot GUI, ops#1419)."""
 
+import sys
 import traceback
 
 import FreeCAD as App
@@ -17,6 +18,14 @@ PREFS = "User parameter:BaseApp/Preferences/Shell"
 
 def prefs(sub=""):
     return App.ParamGet(PREFS + ("/" + sub if sub else ""))
+
+
+def mac_keys():
+    """The Mac's keys: on a Mac, or where the keymap simulates one (General/KeymapMacKeys,
+    as ForkKeymap's isMac())."""
+    if sys.platform == "darwin":
+        return True
+    return App.ParamGet("User parameter:BaseApp/Preferences/General").GetBool("KeymapMacKeys", False)
 
 
 def alive(obj):

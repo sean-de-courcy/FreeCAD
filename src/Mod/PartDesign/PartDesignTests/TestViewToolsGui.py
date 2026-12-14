@@ -40,6 +40,8 @@ import FreeCADGui as Gui
 
 from PySide import QtCore, QtWidgets
 
+from PartDesignTests.TestExpressionFieldsGui import viewWindows
+
 
 def pump(seconds=0.3):
     app = QtWidgets.QApplication.instance()
@@ -107,11 +109,7 @@ class ViewToolsCase(unittest.TestCase):
         self.doc.recompute()
         Gui.ActiveDocument = Gui.getDocument(self.doc.Name)
         mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
-        windows = [
-            w
-            for w in mdi.subWindowList()
-            if w.widget().metaObject().className() == "Gui::View3DInventor"
-        ]
+        windows = viewWindows(self.doc)  # other documents can be open, each with its views
         self.assertTrue(windows, "the document's 3D view")
         mdi.setActiveSubWindow(windows[-1])
         self.viewWindows = windows  # held: PySide drops a view's wrapper with its sub-window's
@@ -231,12 +229,6 @@ class TestSectionViewGui(ViewToolsCase):
         self.assertEqual(info["Object"], "Box")
         self.assertAlmostEqual(info["PickedPoint"].x, 20.0, places=3)
         self.assertAlmostEqual(info["PickedPoint"].y, 15.0, places=3)
-
-    def testSectionViewIsInTheViewMenu(self):
-        entries = menuActions("View")
-        self.assertIsNotNone(entries, "the View menu")
-        self.assertIn("Std_SectionView", entries)
-        self.assertIn("Std_ToggleClipPlane", entries)  # the clipping dialog stays
 
 
 class TestNamedViewsGui(ViewToolsCase):
@@ -397,15 +389,15 @@ class TestNamedViewsGui(ViewToolsCase):
         self.assertCamera(self.view, top)
 
     def namedViewsMenu(self):
-        menu = subMenu(menuBarMenu("View"), "Named views")
+        """Std_NamedViews' drop-down, as a menu that holds the command shows it (the navigation
+        cube's menu does; the shell's View menu lists the standard views under that title)."""
+        self.holder = QtWidgets.QMenu(Gui.getMainWindow())
+        self.addCleanup(self.holder.deleteLater)
+        self.assertTrue(Gui.Shell.addCommandTo("Std_NamedViews", self.holder))
+        menu = subMenu(self.holder, "Named views")
         if menu is None:
-            self.fail("the Named views menu in the View menu")
+            self.fail("the Named views menu of Std_NamedViews")
         return menu
-
-    def testMenusAreInTheViewMenu(self):
-        entries = menuActions("View")
-        self.assertIn("Std_SaveNamedView", entries)
-        self.namedViewsMenu()
 
     def testMenuListsTheDocumentsViewsEachTimeItOpens(self):
         menu = self.namedViewsMenu()
@@ -473,9 +465,13 @@ class TestDisplayStylesGui(ViewToolsCase):
         super().tearDown()
 
     def displayMenu(self):
-        menu = subMenu(menuBarMenu("View"), "Display")
+        """Std_DisplayStyle's drop-down, as a menu that holds the command shows it."""
+        self.holder = QtWidgets.QMenu(Gui.getMainWindow())
+        self.addCleanup(self.holder.deleteLater)
+        self.assertTrue(Gui.Shell.addCommandTo("Std_DisplayStyle", self.holder))
+        menu = subMenu(self.holder, "Display")
         if menu is None:
-            self.fail("the Display menu in the View menu")
+            self.fail("the Display menu of Std_DisplayStyle")
         return menu
 
     def testDisplayMenuListsTheFourStyles(self):
@@ -494,10 +490,9 @@ class TestDisplayStylesGui(ViewToolsCase):
             ],
         )
 
-    def testTangentEdgesIsInTheViewMenu(self):
-        entries = menuActions("View")
-        self.assertIn("Std_TangentEdges", entries)
-        # the draw styles stay: a drop-down submenu without an object name, found by its title
+    def testDrawStylesAreInTheViewMenu(self):
+        """The shell's View menu keeps FreeCAD's draw styles: a drop-down submenu without an object
+        name, found by its title."""
         self.assertIsNotNone(subMenu(menuBarMenu("View"), "Draw Style"))
 
     def testShadedWithEdgesIsTheDefault(self):
@@ -615,8 +610,8 @@ GUI_VIEW = "User parameter:BaseApp/Preferences/View"
 
 class TestCameraMenuGui(ViewToolsCase):
     """A new view is orthographic, as Onshape's (its "Perspective view" is a toggle that starts off),
-    through FreeCAD's own preference View/Orthographic; the camera entries and the zoom to a window
-    make a Camera group of the View menu (ops#640, view tools 4)."""
+    through FreeCAD's own preference View/Orthographic; the two camera types are entries of the
+    shell's View menu, and the zoom to a window keeps Onshape's name (ops#640, view tools 4)."""
 
     docName = "CameraMenuGui"
 
@@ -649,12 +644,6 @@ class TestCameraMenuGui(ViewToolsCase):
         pump()
         return guiDoc.ActiveView.getCameraType()
 
-    def cameraMenu(self):
-        menu = subMenu(menuBarMenu("View"), "Camera")
-        if menu is None:
-            self.fail("the Camera menu in the View menu")
-        return menu
-
     def testNewViewIsOrthographicWithoutAPreference(self):
         App.ParamGet(GUI_VIEW).RemBool("Orthographic")
         self.assertEqual(self.newViewCameraType("CameraDefault"), "Orthographic")
@@ -666,14 +655,12 @@ class TestCameraMenuGui(ViewToolsCase):
         params.SetBool("Orthographic", True)
         self.assertEqual(self.newViewCameraType("CameraOrtho"), "Orthographic")
 
-    def testCameraMenuHasTheCameraEntriesAndTheZoomToWindow(self):
-        names = [a.objectName() for a in self.cameraMenu().actions() if not a.isSeparator()]
-        self.assertEqual(names, ["Std_OrthographicCamera", "Std_PerspectiveCamera", "Std_ViewBoxZoom"])
-
-    def testCameraEntriesLeaveTheViewMenuTopLevel(self):
+    def testCameraEntriesAreInTheViewMenu(self):
+        """The shell's View menu lists the two camera types (chshell.tools.VIEW_MENU)."""
         entries = menuActions("View")
-        self.assertNotIn("Std_OrthographicCamera", entries)
-        self.assertNotIn("Std_PerspectiveCamera", entries)
+        self.assertIsNotNone(entries, "the View menu")
+        self.assertIn("Std_OrthographicCamera", entries)
+        self.assertIn("Std_PerspectiveCamera", entries)
 
     def testZoomToWindowIsNamedAsOnshapeNamesIt(self):
         action = Gui.Command.get("Std_ViewBoxZoom").getAction()[0]

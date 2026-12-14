@@ -115,6 +115,47 @@ def waitFor(condition, timeout=5.0):
     return bool(condition())
 
 
+def viewWindows(doc):
+    """The sub-windows of the document's own 3D views, in the MDI area's order. Several documents
+    can be open under the shell (each keeps its views), so the views are asked of the document,
+    not of the window. Hold the result while a view of it is used: PySide drops a view's wrapper
+    with its sub-window's."""
+    own = set()
+    for view in Gui.getDocument(doc.Name).mdiViewsOfType("Gui::View3DInventor"):
+        widget = view.graphicsView()
+        while widget is not None and widget.metaObject().className() != "Gui::View3DInventor":
+            widget = widget.parentWidget()
+        if widget is not None:
+            own.add(shiboken6.getCppPointer(widget)[0])
+    mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
+    return [
+        subWindow
+        for subWindow in mdi.subWindowList()
+        if subWindow.widget() is not None
+        and shiboken6.getCppPointer(subWindow.widget())[0] in own
+    ]
+
+
+def unfoldCard(case):
+    """Opens the "More" of the shell's card for the dialog now shown: the card folds the rows of
+    a dialog that are seldom used (chshell/forms.py) until the user opens it. The choice is the
+    user's, kept per dialog (Shell/CardMore): `case` forgets it at its end. Does nothing for a
+    dialog that folds nothing."""
+    import chshell
+
+    card = chshell.get().card
+    more = App.ParamGet("User parameter:BaseApp/Preferences/Shell/CardMore")
+    form = getattr(card, "form", None)  # a dialog laid out by its spec
+    if form is not None and getattr(form, "more_group", None) is not None and not form.more_open():
+        case.addCleanup(more.RemBool, form.key)
+        form.toggle_more()
+    fold = getattr(card, "fold", None)
+    if fold is not None and fold.key and fold.folded():
+        case.addCleanup(more.RemBool, fold.key)
+        fold.toggle()
+    pump(0.2)
+
+
 def rectangleSketch(body, name, x0, y0, x1, y1, z=0.0):
     sketch = body.newObject("Sketcher::SketchObject", name)
     sketch.AttachmentSupport = (body.Origin.OriginFeatures[3], [""])  # XY_Plane
@@ -344,11 +385,7 @@ class TestExpressionFieldsGui(unittest.TestCase):
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(self.pad)
         mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
-        views = [
-            subWindow
-            for subWindow in mdi.subWindowList()
-            if subWindow.widget().metaObject().className() == "Gui::View3DInventor"
-        ]
+        views = viewWindows(self.doc)
         self.assertEqual(len(views), 1, "the document's 3D view")
         mdi.setActiveSubWindow(views[0])  # Std_Edit acts on the active 3D view
         pump(0.1)
@@ -369,13 +406,8 @@ class TestExpressionFieldsGui(unittest.TestCase):
     # and the view took the key's release as an Esc of its own.
 
     def view3d(self):
-        mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
         # held: PySide drops a view's wrapper with its sub-window's
-        self.viewWindows = [
-            subWindow
-            for subWindow in mdi.subWindowList()
-            if subWindow.widget().metaObject().className() == "Gui::View3DInventor"
-        ]
+        self.viewWindows = viewWindows(self.doc)
         self.assertEqual(len(self.viewWindows), 1, "the document's 3D view")
         return self.viewWindows[0].widget()
 

@@ -129,13 +129,37 @@ class LeftPanel(QtWidgets.QWidget):
             pass
         return names
 
+    def _part_names(self):
+        """The parts the selection highlights in the Parts list: a face, an edge or a vertex
+        highlights its part; a whole feature does not, a whole part does."""
+        doc = self.ctx.document()
+        names = set()
+        if doc is None:
+            return names
+        try:
+            for sel in Gui.Selection.getSelectionEx(doc.Name, 0):
+                subs = [s for s in (sel.SubElementNames or []) if s]
+                if not subs:
+                    names.add(sel.Object.Name)
+                for sub in subs:
+                    path = sub.split(".")
+                    if path[-1]:  # an element: every object on the way to it
+                        names.add(sel.Object.Name)
+                        names.update(p for p in path[:-1] if p)
+                    else:  # a whole object: itself only
+                        inner = [p for p in path if p]
+                        names.add(inner[-1] if inner else sel.Object.Name)
+        except Exception:
+            pass
+        return names
+
     def _sync_selection(self):
         if not self.isVisible():
             return
         current = self.stack.currentWidget()
         if current is self.studio_page:
             self.features.sync_selection()
-            self.parts.sync_selection(self._selected_names())
+            self.parts.sync_selection(self._part_names())
         elif current is self.assembly:
             self.assembly.sync_selection(self._selected_names())
         elif current is self.drawing:

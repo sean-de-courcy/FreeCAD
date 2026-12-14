@@ -22,10 +22,10 @@
 """Onshape's typed tabs in the GUI (FreeCAD-CH, ops#640 rank 59, Gui/DocumentTabBar.cpp).
 
 notes/onshape-tabs-design.md section 6, GUI tests, slice 1. Under the Onshape keymap each Part
-Studio and Assembly tab is its own 3D view showing only the tab's objects; a bar along the bottom
-lists the tabs, with "+" and Rename/Delete; a strip on top lists the documents; the toolbar follows
-the tab; an undo or redo of a step made in another tab switches to that tab first. The Modes toolbar
-(rank 58) is gone.
+Studio and Assembly tab is its own 3D view showing only the tab's objects; the shell's strip along
+the bottom lists the tabs, with "+" and Rename/Delete; its strip on top lists the documents
+(chshell/strips.py, ops#1419); the tools follow the tab; an undo or redo of a step made in another
+tab switches to that tab first.
 
 Designed model: Part Studio 1 (the top level) a Body with a 10 x 10 sketch padded 10 (a 10 mm box at
 the origin, 1000 mm^3); Part Studio 2 (an App::Part) a Body with a cylinder r 5, h 20 on the origin,
@@ -41,7 +41,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 import Part
 
-from PySide import QtGui, QtWidgets
+from PySide import QtWidgets
 
 Tabs = App.DocumentTabs
 GuiTabs = Gui.DocumentTabs
@@ -80,6 +80,14 @@ def undo():
 def redo():
     Gui.runCommand("Std_Redo")
     pump(0.2)
+
+
+def strips():
+    """The shell's document strip (on top) and tab strip (along the bottom), chshell/strips.py."""
+    import chshell
+
+    shell = chshell.get()
+    return shell.doc_strip, shell.tab_strip
 
 
 def statusMessage():
@@ -332,48 +340,42 @@ class TestDocumentTabsGui(unittest.TestCase):
     # -- the bar: "+", Rename, Delete ----------------------------------------------------------------
 
     def barTexts(self):
-        bar = Gui.getMainWindow().findChild(QtWidgets.QTabBar, "FreeCADCH_TypedTabBar")
-        self.assertIsNotNone(bar)
+        bar = strips()[1].bar
         return [bar.tabText(i) for i in range(bar.count())]
 
+    def barNames(self):
+        bar = strips()[1].bar
+        return [bar.tabData(i) for i in range(bar.count())]
+
     def testTheBarsAndTheMdiTabs(self):
-        """The bottom bar lists the active document's tabs by name; the strip on top lists the
-        documents; the MDI area's own tab bar takes no room; the Modes toolbar is gone."""
+        """The bottom strip lists the active document's tabs by name; the strip on top lists the
+        documents; the MDI area's own tab bar takes no room."""
         self.model()
         pump(0.2)
         self.assertEqual(self.barTexts(), ["Part Studio 1", "Part Studio 2", "Assembly"])
+        self.assertEqual(self.barNames(), ["*", "Part", "Assembly"])
         mw = Gui.getMainWindow()
-        strip = mw.findChild(QtWidgets.QTabBar, "FreeCADCH_DocumentTabBar")
-        self.assertIsNotNone(strip)
-        self.assertIn(self.doc.Label, [strip.tabText(i) for i in range(strip.count())])
-        self.assertTrue(mw.findChild(QtWidgets.QToolBar, "FreeCADCH_TypedTabs").isVisible())
+        documents, tabs = strips()
+        self.assertTrue(tabs.isVisible())
+        self.assertTrue(documents.isVisible())
+        names = [documents.bar.tabData(i) for i in range(documents.bar.count())]
+        self.assertIn(self.doc.Name, names)
+        text = documents.bar.tabText(names.index(self.doc.Name))
+        self.assertTrue(text.startswith(self.doc.Label), text)
+        self.assertEqual(documents.bar.currentIndex(), names.index(self.doc.Name))
         mdi = mw.findChild(QtWidgets.QMdiArea)
         mdiTabs = mdi.findChild(QtWidgets.QTabBar, "mdiAreaTabBar")
         self.assertFalse(mdiTabs.isVisible())
         self.assertEqual(mdiTabs.sizeHint().height(), 0)  # QMdiArea sizes its viewport by it
-        self.assertIsNone(mw.findChild(QtWidgets.QToolBar, "FreeCADCH_Modes"))
 
     def testNewDocumentPlusAfterTheLastDocument(self):
-        """ops#796: the strip on top has a "+" right after the last document tab, tooltip "New or
-        open document", with a menu: New document (Std_New: one new document), Open... (Std_Open;
-        its file dialog isn't opened here), then the recent files; with one tab or many."""
-        mw = Gui.getMainWindow()
-        strip = mw.findChild(QtWidgets.QTabBar, "FreeCADCH_DocumentTabBar")
-        plus = mw.findChild(QtWidgets.QToolButton, "FreeCADCH_NewDocument")
-        self.assertIsNotNone(plus)
+        """ops#796: the strip on top has a "+" right after the last document tab, tooltip "New
+        document": a click is Std_New (one new document, made active and listed); with one tab
+        or many."""
+        documents, _tabs = strips()
+        strip, plus = documents.bar, documents.plus
         self.assertEqual(plus.text(), "+")
-        self.assertEqual(plus.toolTip(), "New or open document")
-        menu = plus.menu()
-        self.assertIsNotNone(menu)
-        texts = [a.text() for a in menu.actions() if not a.isSeparator()]
-        self.assertEqual(texts[:2], ["New document", "Open..."])
-        menu.aboutToShow.emit()  # the recent files are listed as the menu opens, nothing else
-        texts = [a.text() for a in menu.actions() if not a.isSeparator() and a.isVisible()]
-        self.assertNotIn("Clear Recent Files", texts)
-        new = menu.findChild(QtGui.QAction, "FreeCADCH_NewDocumentAction")
-        openAction = menu.findChild(QtGui.QAction, "FreeCADCH_OpenDocumentAction")
-        self.assertEqual(new.property("command"), "Std_New")
-        self.assertEqual(openAction.property("command"), "Std_Open")
+        self.assertEqual(plus.toolTip(), "New document")
         for extra in range(2):
             pump(0.2)
             self.assertTrue(plus.isVisible())
@@ -383,13 +385,13 @@ class TestDocumentTabsGui(unittest.TestCase):
             self.assertGreaterEqual(plus.geometry().left(), right)  # after the last tab
             self.assertLess(plus.geometry().left() - right, 3 * plus.width())  # and beside it
             before = set(App.listDocuments())
-            new.trigger()
+            plus.click()
             pump(0.3)
             added = [n for n in App.listDocuments() if n not in before]
             self.assertEqual(len(added), 1)
             self.docs.extend(added)
             self.assertEqual(App.ActiveDocument.Name, added[0])
-            self.assertIn(App.ActiveDocument.Label, [strip.tabText(i) for i in range(strip.count())])
+            self.assertIn(added[0], [strip.tabData(i) for i in range(strip.count())])
 
     def testCreatePartStudioAndUndo(self):
         """"+" > Create Part Studio: an App::Part "Part Studio 3" right of the active tab, made
@@ -635,20 +637,18 @@ class TestDocumentTabsGui(unittest.TestCase):
 
     def testKeymapSwitchShowsEverything(self):
         """R6T-4: switching to FreeCAD's keymap at runtime (Preferences > General) shows every
-        object in every view, with no bars; switching back filters the views by tab again."""
+        object in every view; switching back filters the views by tab again."""
         self.model()
         view2 = self.switch("Part")
         group = App.ParamGet("User parameter:BaseApp/Preferences/General")
         saved = group.GetString("Keymap") if "Keymap" in group.GetStrings() else None
         everything = {"Body", "Pad", "Part", "Body001", "Cylinder", "Assembly"}
-        mw = Gui.getMainWindow()
         try:
             group.SetString("Keymap", "FreeCAD")
             pump(0.5)
             self.assertFalse(GuiTabs.isOn())
             self.assertTrue(everything <= shown(view2), shown(view2))
             self.assertEqual(GuiTabs.tabOfView(view2), "")
-            self.assertFalse(mw.findChild(QtWidgets.QToolBar, "FreeCADCH_TypedTabs").isVisible())
         finally:
             if saved is None:
                 group.RemString("Keymap")
@@ -661,7 +661,6 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.assertTrue(tab, "the view has no tab again")
         self.assertEqual(GuiTabs.activeTab(self.doc), tab)
         self.assertFalse(everything <= shown(view), shown(view))
-        self.assertTrue(mw.findChild(QtWidgets.QToolBar, "FreeCADCH_TypedTabs").isVisible())
 
     def testTreeItemInAGroupedStudioSwitchesToItsTab(self):
         """Review F7-1: Part Studio 2 kept in a plain group (Std_Group, an older file's habit): a
@@ -1112,13 +1111,12 @@ class TestDocumentTabsGui(unittest.TestCase):
         return [n for n in names if self.doc.getObject(n) == page][0]
 
     def tabMenu(self, tabName):
-        """The tab menu of a tab, opened on its bar and read: {action's object name or text:
-        (text, enabled)}, then closed."""
+        """The tab menu of a tab, opened on the strip's bar and read: {action's text: enabled},
+        then closed."""
         from PySide import QtCore
 
-        bar = Gui.getMainWindow().findChild(QtWidgets.QTabBar, "FreeCADCH_TypedTabBar")
-        self.assertIsNotNone(bar)
-        index = [bar.tabData(i) for i in range(bar.count())].index(tabName)
+        bar = strips()[1].bar
+        index = self.barNames().index(tabName)
         found = {}
 
         def read():
@@ -1126,7 +1124,8 @@ class TestDocumentTabsGui(unittest.TestCase):
             if menu is None:
                 return
             for action in menu.actions():
-                found[action.objectName() or action.text()] = (action.text(), action.isEnabled())
+                if not action.isSeparator():
+                    found[action.text()] = action.isEnabled()
             menu.close()
 
         QtCore.QTimer.singleShot(400, read)
@@ -1149,11 +1148,11 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
 
         menu = self.tabMenu(name)
-        self.assertTrue(menu["FreeCADCH_ExportTab"][1], menu)
-        self.assertTrue(menu["FreeCADCH_ExportAllDrawings"][1], menu)
+        self.assertTrue(menu["Export..."], menu)
+        self.assertTrue(menu["Export all drawings..."], menu)
         partMenu = self.tabMenu("Part")
-        self.assertTrue(partMenu["FreeCADCH_ExportTab"][1], partMenu)
-        self.assertNotIn("FreeCADCH_ExportAllDrawings", partMenu)
+        self.assertTrue(partMenu["Export..."], partMenu)
+        self.assertNotIn("Export all drawings...", partMenu)
 
         # the page's window closed first: the export does not need it
         page = self.doc.getObject(name)
@@ -1342,7 +1341,8 @@ class TestDocumentTabsGui(unittest.TestCase):
         pump(0.2)
         undoCount = self.doc.UndoCount
         Gui.ActiveDocument.Modified = False
-        GuiTabs.moveTab(0, 2)
+        self.assertEqual(self.barNames(), ["*", "Part", "Assembly"])
+        strips()[1].bar.moveTab(0, 2)  # as the drag does: the bar tells the strip (tabMoved)
         pump(0.3)
         self.assertEqual(self.barTexts(), ["Part Studio 2", "Assembly", "Part Studio 1"])
         self.assertEqual([n for n, _k, _l in Tabs.tabs(self.doc)], ["Part", "Assembly", "*"])
@@ -1350,19 +1350,55 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.assertEqual(self.doc.UndoCount, undoCount)
         self.assertTrue(Gui.ActiveDocument.Modified)
 
-    def manager(self):
-        for widget in QtWidgets.QApplication.topLevelWidgets():
-            if widget.objectName() == "FreeCADCH_TabManagerDialog" and widget.isVisible():
-                return widget
-        return None
+    def allTabs(self, opener, search="", choose=None):
+        """The strip's list of all tabs (a menu with a search box), opened by opener() and driven
+        while it is open: `search` typed, the rows then listed read, the row reading `choose`
+        taken with Enter (None: Esc). Returns the rows' texts, or None if no list opened."""
+        from PySide6.QtTest import QTest
+        from PySide import QtCore
 
-    def visibleRows(self, tabList):
-        rows = range(tabList.count())
-        return [tabList.item(r).text() for r in rows if not tabList.isRowHidden(r)]
+        seen = {}
+
+        def drive():
+            seen["driven"] = True
+            menu = QtWidgets.QApplication.activePopupWidget()
+            if menu is None:
+                return
+            try:
+                box = menu.findChild(QtWidgets.QLineEdit)
+                seen["search"] = box is not None
+                if box is not None and search:
+                    box.setText(search)
+                rows = [a for a in menu.actions() if a.isCheckable() and a.isVisible()]
+                seen["rows"] = [a.text() for a in rows]
+                seen["checked"] = [a.text() for a in rows if a.isChecked()]
+                picked = [a for a in rows if a.text() == choose]
+                if picked:
+                    menu.setActiveAction(picked[0])
+                    QTest.keyClick(menu, QtCore.Qt.Key_Return)
+            finally:
+                if menu.isVisible():
+                    menu.close()
+
+        def close():  # had drive() failed to run, no menu is left open
+            menu = QtWidgets.QApplication.activePopupWidget()
+            if menu is not None and "driven" not in seen:
+                menu.close()
+
+        QtCore.QTimer.singleShot(400, drive)
+        QtCore.QTimer.singleShot(1500, close)
+        opener()
+        end = time.time() + 2.0
+        while "driven" not in seen and time.time() < end:
+            pump(0.05)
+        pump(0.3)
+        self.rowsChecked = seen.get("checked")
+        self.assertTrue(seen.get("search", True), "the list of all tabs has no search box")
+        return seen.get("rows")
 
     def testTabManager(self):
-        """Alt+T opens the Tab manager: the tabs, a search, a type filter; a row moved reorders
-        the tabs (saved, no undo step); Enter on a row opens its tab and closes the manager."""
+        """Alt+T opens the list of all tabs: the tabs, the active one ticked, and a search that
+        narrows them; Enter on a row opens its tab and closes the list; Esc leaves the tab."""
         from PySide6.QtTest import QTest
         from PySide import QtCore
 
@@ -1373,75 +1409,56 @@ class TestDocumentTabsGui(unittest.TestCase):
         GuiTabs.reconcile(self.doc)
         self.switch("*")
         mw = Gui.getMainWindow()
-        QTest.keyClick(mw, QtCore.Qt.Key_T, QtCore.Qt.AltModifier)
-        pump(0.3)
-        dialog = self.manager()
-        self.assertIsNotNone(dialog, "Alt+T opened no Tab manager")
-        search = dialog.findChild(QtWidgets.QLineEdit, "FreeCADCH_TabSearch")
-        typeFilter = dialog.findChild(QtWidgets.QComboBox, "FreeCADCH_TabFilter")
-        tabList = dialog.findChild(QtWidgets.QListWidget, "FreeCADCH_TabList")
-        self.assertEqual(
-            self.visibleRows(tabList),
-            ["Part Studio 1", "Part Studio 2", "Assembly", "Variable Studio 1"],
-        )
-        search.setText("studio 2")
-        pump(0.1)
-        self.assertEqual(self.visibleRows(tabList), ["Part Studio 2"])
-        search.clear()
-        typeFilter.setCurrentIndex(typeFilter.findText("Assemblies"))
-        pump(0.1)
-        self.assertEqual(self.visibleRows(tabList), ["Assembly"])
-        typeFilter.setCurrentIndex(typeFilter.findText("Variable Studios"))
-        pump(0.1)
-        self.assertEqual(self.visibleRows(tabList), ["Variable Studio 1"])
-        typeFilter.setCurrentIndex(0)
-        pump(0.1)
 
-        undoCount = self.doc.UndoCount
-        item = tabList.takeItem(0)
-        tabList.insertItem(2, item)
-        pump(0.3)
-        self.assertEqual(
-            [n for n, _k, _l in Tabs.tabs(self.doc)], ["Part", "Assembly", "*", "VarSet"]
-        )
-        self.assertEqual(
-            self.barTexts(), ["Part Studio 2", "Assembly", "Part Studio 1", "Variable Studio 1"]
-        )
-        self.assertEqual(self.doc.UndoCount, undoCount)
+        self.assertEqual(Gui.Command.get("CHShell_TabManager").getShortcut(), "Alt+T")
 
-        dialog = self.manager()
-        tabList = dialog.findChild(QtWidgets.QListWidget, "FreeCADCH_TabList")
-        rows = [tabList.item(r).text() for r in range(tabList.count())]
-        tabList.setCurrentRow(rows.index("Part Studio 2"))
-        tabList.setFocus()
-        QTest.keyClick(tabList, QtCore.Qt.Key_Return)
+        def altT():
+            # from the 3D view, where the user's keys go
+            Gui.ActiveDocument.ActiveView.graphicsView().setFocus()
+            pump(0.1)
+            QTest.keyClick(mw, QtCore.Qt.Key_T, QtCore.Qt.AltModifier)
+
+        rows = self.allTabs(altT)
+        self.assertIsNotNone(rows, "Alt+T opened no list of the tabs")
+        self.assertEqual(rows, ["Part Studio 1", "Part Studio 2", "Assembly", "Variable Studio 1"])
+        self.assertEqual(self.rowsChecked, ["Part Studio 1"])
+        self.assertEqual(GuiTabs.activeTab(self.doc), "*")
+        self.assertIsNone(QtWidgets.QApplication.activePopupWidget())
+
+        # Opened again by the key's command, CHShell_TabManager: a second Alt+T in a row opens
+        # the Tools menu instead (the key is also the mnemonic of the menu bar's "&Tools", and
+        # Qt gives an ambiguous key to each owner in turn)
+        def command():
+            Gui.runCommand("CHShell_TabManager")
+
+        self.assertEqual(self.allTabs(command, search="studio 2"), ["Part Studio 2"])
+        self.assertEqual(GuiTabs.activeTab(self.doc), "*")
+
+        rows = self.allTabs(command, search="studio 2", choose="Part Studio 2")
+        self.assertEqual(rows, ["Part Studio 2"])
         pump(0.3)
         self.assertEqual(GuiTabs.activeTab(self.doc), "Part")
-        self.assertIsNone(self.manager())
+        self.assertIsNone(QtWidgets.QApplication.activePopupWidget())
 
     def testTabManagerButton(self):
-        """The bar's leftmost button opens the Tab manager; Enter in its search box opens the
-        first match."""
+        """The strip's leftmost button opens the list of all tabs; a row found by the search and
+        taken opens its tab."""
         self.model()
         self.switch("*")
-        button = Gui.getMainWindow().findChild(QtWidgets.QToolButton, "FreeCADCH_TabManager")
+        button = strips()[1].manager
+        self.assertTrue(button.isVisible())
         self.assertTrue(button.isEnabled())
-        button.click()
-        pump(0.3)
-        dialog = self.manager()
-        self.assertIsNotNone(dialog)
-        search = dialog.findChild(QtWidgets.QLineEdit, "FreeCADCH_TabSearch")
-        search.setText("assem")
-        search.returnPressed.emit()
+        rows = self.allTabs(button.click, search="assem", choose="Assembly")
+        self.assertEqual(rows, ["Assembly"])
         pump(0.5)
         self.assertEqual(GuiTabs.activeTab(self.doc), "Assembly")
-        self.assertIsNone(self.manager())
+        self.assertIsNone(QtWidgets.QApplication.activePopupWidget())
 
     # -- tabs 3: a tab's kind fixes its tools; the strip and "+" (ops#640) ------------------------------
 
     def workbenchAction(self, name):
-        """The checkable QAction of the workbench selector's group (what the toolbar's combo box
-        and View > Workbench trigger), by workbench name."""
+        """The checkable QAction of Std_Workbench's group (what a workbench's shortcut or a
+        menu of the workbenches triggers), by workbench name."""
         from PySide import QtGui
 
         for action in QtWidgets.QApplication.instance().findChildren(QtGui.QAction):
@@ -1450,63 +1467,14 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.fail("no workbench action " + name)
 
     def userActivates(self, name):
-        """A click on the workbench in the selector or the menu: the action is triggered, which
-        runs Std_Workbench."""
+        """The user's choice of a workbench: its action is triggered, which runs
+        Std_Workbench."""
         self.workbenchAction(name).trigger()
         pump(0.3)
 
-    def viewMenu(self):
-        mw = Gui.getMainWindow()
-        for action in mw.menuBar().actions():
-            if action.text().replace("&", "") == "View":
-                return action.menu()
-        self.fail("no View menu")
-
-    def workbenchSubmenuVisible(self):
-        return any(
-            a.menu() is not None and a.text().replace("&", "") == "Workbench" and a.isVisible()
-            for a in self.viewMenu().actions()
-        )
-
-    def workbenchToolbarVisible(self):
-        bar = Gui.getMainWindow().findChild(QtWidgets.QToolBar, "Workbench")
-        return bar is not None and bar.isVisible()
-
-    def testTheWorkbenchSelectorIsNotOffered(self):
-        """Under the Onshape keymap the "Workbench" toolbar and the View > Workbench submenu are
-        gone, on every workbench; under FreeCAD's keymap they are there."""
-        self.model()
-        for name, tab in (("PartDesignWorkbench", "*"), ("AssemblyWorkbench", "Assembly")):
-            self.switch(tab)
-            self.assertEqual(Gui.activeWorkbench().name(), name)
-            self.assertFalse(self.workbenchToolbarVisible(), name)
-            self.assertFalse(self.workbenchSubmenuVisible(), name)
-        group = App.ParamGet("User parameter:BaseApp/Preferences/General")
-        saved = group.GetString("Keymap") if "Keymap" in group.GetStrings() else None
-        try:
-            group.SetString("Keymap", "FreeCAD")
-            pump(0.5)
-            self.assertFalse(GuiTabs.isOn())
-            self.assertTrue(self.workbenchSubmenuVisible())
-            self.assertTrue(self.workbenchToolbarVisible())
-            # FreeCAD's keymap switches freely, by the selector too
-            self.userActivates("PartDesignWorkbench")
-            self.assertEqual(Gui.activeWorkbench().name(), "PartDesignWorkbench")
-            self.userActivates("AssemblyWorkbench")
-            self.assertEqual(Gui.activeWorkbench().name(), "AssemblyWorkbench")
-        finally:
-            if saved is None:
-                group.RemString("Keymap")
-            else:
-                group.SetString("Keymap", saved)
-            pump(0.5)
-        self.assertTrue(GuiTabs.isOn())
-        self.assertFalse(self.workbenchSubmenuVisible())
-        self.assertFalse(self.workbenchToolbarVisible())
-
     def testAWorkbenchThatDoesNotFitTheTabIsTurnedBack(self):
-        """A Part Studio tab takes Part Design (and the Sketcher); Assembly from the selector or
-        the menu is turned back, with the reason in the status bar. An assembly tab takes
+        """A Part Studio tab takes Part Design (and the Sketcher); Assembly chosen by the user
+        (Std_Workbench) is turned back, with the reason in the status bar. An assembly tab takes
         Assembly only. A script's activateWorkbench stays usable."""
         self.model()
         self.switch("*")
@@ -1532,7 +1500,7 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.assertEqual(Gui.activeWorkbench().name(), "AssemblyWorkbench")
         self.assertIn("This tab is an Assembly: use + for a Part Studio", statusMessage())
         self.assertEqual(GuiTabs.activeTab(self.doc), "Assembly")
-        # a script is not the selector
+        # a script is not the user's choice
         Gui.activateWorkbench("PartDesignWorkbench")
         pump(0.2)
         self.assertEqual(Gui.activeWorkbench().name(), "PartDesignWorkbench")
@@ -1567,7 +1535,7 @@ class TestDocumentTabsGui(unittest.TestCase):
 
     def testASketchOpensAndLeavesInAStudioTab(self):
         """Editing a sketch enters the Sketcher and leaving it comes back to Part Design, in a
-        Part Studio tab; the selector's refusal doesn't block it or loop."""
+        Part Studio tab; Std_Workbench's refusal doesn't block it or loop."""
         objects = self.model(assembly=False)
         self.switch("*")
         sketch = self.doc.getObject("Profile")
@@ -1594,20 +1562,18 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.assertEqual(Gui.activeWorkbench().name(), "PartDesignWorkbench")
 
     def stripGeometry(self):
-        """The document strip's row: its top, left, width and height in the main window, and the
-        top-area toolbars that share its row or lie above it."""
+        """The document strip's row: its left, top, width and height in the main window, and the
+        visible tool bars that share its row or lie above it."""
         from PySide import QtCore
 
         mw = Gui.getMainWindow()
-        strip = mw.findChild(QtWidgets.QToolBar, "FreeCADCH_DocumentStrip")
-        self.assertIsNotNone(strip)
+        strip = strips()[0]
         self.assertTrue(strip.isVisible())
-        self.assertEqual(mw.toolBarArea(strip), QtCore.Qt.TopToolBarArea)
         origin = strip.mapTo(mw, QtCore.QPoint(0, 0))
         geometry = (origin.x(), origin.y(), strip.width(), strip.height())
         beside = []
         for bar in mw.findChildren(QtWidgets.QToolBar):
-            if bar is strip or not bar.isVisible() or mw.toolBarArea(bar) != QtCore.Qt.TopToolBarArea:
+            if not bar.isVisible():
                 continue
             top = bar.mapTo(mw, QtCore.QPoint(0, 0)).y()
             if top < origin.y() + strip.height():
@@ -1615,15 +1581,20 @@ class TestDocumentTabsGui(unittest.TestCase):
         return geometry, beside
 
     def testTheStripHasItsOwnRowAboveTheTools(self):
-        """The document strip is alone on a full-width row above every toolbar, and it neither
+        """The document strip is alone on a full-width row above the context bar, and it neither
         moves nor changes width when the tab or the workbench changes or a sketch is edited."""
         self.model()
         mw = Gui.getMainWindow()
         self.switch("*")
         pump(0.3)
         before, beside = self.stripGeometry()
-        self.assertEqual(beside, [], "toolbars on or above the strip's row")
+        self.assertEqual(beside, [], "tool bars on or above the strip's row")
         self.assertGreaterEqual(before[2], mw.width() * 0.9, before)  # a full-width row
+        import chshell
+
+        tools = chshell.get().bar
+        self.assertTrue(tools.isVisible(), "no context bar in a Part Studio")
+        self.assertGreaterEqual(tools.mapTo(mw, tools.rect().topLeft()).y(), before[1] + before[3])
         self.switch("Assembly")
         pump(0.3)
         self.assertEqual(self.stripGeometry(), (before, []))
@@ -1638,43 +1609,18 @@ class TestDocumentTabsGui(unittest.TestCase):
         Gui.ActiveDocument.resetEdit()
         pump(0.5)
         self.assertEqual(self.stripGeometry(), (before, []))
-        # a toolbar a workbench makes later lands below the strip, not on its row
+        # another workbench's tools land below the strip too, not on its row
         Gui.activateWorkbench("TechDrawWorkbench")
         pump(0.5)
         self.assertEqual(self.stripGeometry(), (before, []))
         Gui.activateWorkbench("PartDesignWorkbench")
         pump(0.3)
 
-    def testTheNewTabButtonIsAsEasyToSeeAsATab(self):
-        """"+" and the Tab manager button are at least a tab high, "+" shows its glyph and says
-        what it inserts."""
-        self.model()
-        self.switch("*")
-        pump(0.3)
-        mw = Gui.getMainWindow()
-        typed = mw.findChild(QtWidgets.QTabBar, "FreeCADCH_TypedTabBar")
-        plus = mw.findChild(QtWidgets.QToolButton, "FreeCADCH_NewTab")
-        manager = mw.findChild(QtWidgets.QToolButton, "FreeCADCH_TabManager")
-        self.assertGreater(typed.count(), 0)
-        tabHeight = typed.tabRect(0).height()
-        self.assertGreater(tabHeight, 0)
-        for button in (plus, manager):
-            self.assertTrue(button.isVisible(), button.objectName())
-            self.assertGreaterEqual(button.height(), tabHeight, button.objectName())
-            self.assertGreaterEqual(button.width(), tabHeight, button.objectName())
-        self.assertEqual(plus.text(), "+")
-        self.assertEqual(
-            plus.toolTip(), "Insert a Part Studio, Assembly, Drawing or Variable Studio"
-        )
-        # the glyph is big enough to see: its font is larger than the toolbar's own
-        self.assertGreater(plus.font().pointSizeF(), mw.font().pointSizeF())
-
-
     # -- J1T: a studio's Top, Front and Right are sketch planes (ops#640 round 8) ---------------------
 
     def selectAsTheFeaturesList(self, doc, obj):
         """A Features list row's selection: from the top-level object down
-        (FeaturesView::pushSelection), as the tree selects."""
+        (chshell/features.py, select_object), as the tree selects."""
         Gui.Selection.clearSelection()
         parents = obj.Parents
         if parents:
@@ -1842,104 +1788,3 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.selectAsTheFeaturesList(doc, top)
         self.assertOnPlane(sketch, top)
         self.assertAlmostEqual(sketch.getGlobalPlacement().Base.z, 0, 9)
-
-
-# FreeCAD-CH, ops#640 P11: under the Onshape keymap the Start view is Onshape's Documents page:
-# New, Open and the recent documents, shown whenever no document is open, and gone once one is.
-START = "User parameter:BaseApp/Preferences/Mod/Start"
-
-
-
-def page():
-    """The Start view while it is shown, else None."""
-    view = Gui.getMainWindow().findChild(QtWidgets.QWidget, "StartView")
-    return view if view is not None and view.isVisible() else None
-
-
-class TestDocumentsPageGui(unittest.TestCase):
-    def setUp(self):
-        if not Gui.DocumentTabs.isOn():
-            self.skipTest("the Documents page is the Onshape keymap's")
-        if "Start_Start" not in Gui.listCommands():
-            import StartGui  # noqa: F401
-        self.docs = []
-        self.closeAll()
-        self.closePage()
-
-    def tearDown(self):
-        App.ParamGet(START).RemBool("DocumentsPageInScripts")
-        self.closeAll()
-        self.closePage()
-
-    def closeAll(self):
-        for name in list(App.listDocuments()):
-            App.closeDocument(name)
-        pump(0.2)
-
-    def closePage(self):
-        view = page()
-        if view is not None:
-            sub = view.parentWidget()
-            while sub is not None and not isinstance(sub, QtWidgets.QMdiSubWindow):
-                sub = sub.parentWidget()
-            (sub or view).close()
-            pump(0.2)
-
-    def showPage(self):
-        Gui.runCommand("Start_Start")
-        pump(0.5)
-        view = page()
-        self.assertIsNotNone(view, "Expected the Documents page")
-        return view
-
-    def testThePageShowsNewOpenAndTheRecentDocuments(self):
-        view = self.showPage()
-        self.assertEqual(view.windowTitle(), "Documents")
-        row = view.findChild(QtWidgets.QWidget, "CreateNewRow")
-        buttons = [b for b in row.findChildren(QtWidgets.QPushButton) if b.isVisibleTo(view)]
-        self.assertEqual(
-            sorted(b.objectName() for b in buttons), ["DocumentsPageNew", "DocumentsPageOpen"]
-        )
-        # No first-start page, examples or footer ("Do not show again", "First Start Setup")
-        self.assertEqual(
-            [c for c in view.findChildren(QtWidgets.QCheckBox) if c.isVisibleTo(view)], []
-        )
-        labels = [l.text() for l in view.findChildren(QtWidgets.QLabel) if l.isVisibleTo(view)]
-        self.assertFalse(any("Examples" in t for t in labels), labels)
-        self.assertTrue(any("Recent" in t for t in labels) or not labels, labels)
-
-    def testNewDocumentTakesThePagesPlace(self):
-        view = self.showPage()
-        view.findChild(QtWidgets.QPushButton, "DocumentsPageNew").click()
-        pump(0.5)
-        self.assertEqual(len(App.listDocuments()), 1)
-        self.assertIsNone(page(), "Expected the page gone once a document is open")
-
-    def testCtrlNTakesThePagesPlace(self):
-        self.showPage()
-        Gui.runCommand("Std_New")
-        pump(0.5)
-        self.assertEqual(len(App.listDocuments()), 1)
-        self.assertIsNone(page(), "Expected the page gone once a document is open")
-
-    def testClosingTheLastDocumentShowsThePage(self):
-        App.ParamGet(START).SetBool("DocumentsPageInScripts", True)
-        first = App.newDocument("DocumentsPageA")
-        second = App.newDocument("DocumentsPageB")
-        pump(0.3)
-        App.closeDocument(first.Name)
-        pump(0.5)
-        self.assertIsNone(page(), "Expected no page while a document is open")
-        App.closeDocument(second.Name)
-        pump(0.5)
-        view = page()
-        self.assertIsNotNone(view, "Expected the Documents page once the last document closed")
-        self.assertEqual(view.windowTitle(), "Documents")
-
-    def testNoPageInAScriptRun(self):
-        """The GUI test runs (a script on the command line) close documents all the time."""
-        App.newDocument("DocumentsPageC")
-        pump(0.3)
-        self.closeAll()
-        pump(0.3)
-        self.assertIsNone(page())

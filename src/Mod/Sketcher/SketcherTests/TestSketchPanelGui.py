@@ -2,9 +2,10 @@
 
 """The sketch panel (ops#1411, GUI row C4).
 
-Under the fork's keymap the sketch dialog is Onshape's panel: a title (the sketch's name), the
-Sketch plane field, one status line ("4 degrees of freedom" or "Fully defined") and the four
-checkboxes. The tool's options are one headerless row, shown only while a tool with options runs.
+Under the fork's keymap the sketch dialog is Onshape's panel: a title (the sketch's name, shown on
+the top edge of the shell's dialog card, chshell/card.py, ops#1419), the Sketch plane field, one
+status line ("4 degrees of freedom" or "Fully defined") and the four checkboxes. The tool's
+options are one headerless row, shown only while a tool with options runs.
 The Constraints and Elements lists, the update button and the settings drop-down are behind a
 "..." button on the status line; a list opens in a floating panel. Esc with no tool running keeps
 the sketch open. FreeCAD's keymap keeps FreeCAD's dialog.
@@ -176,8 +177,18 @@ class TestSketchPanelGui(SketcherGuiTestCase):
                 rows.append((centre, [desc]))
         return [descs for _, descs in rows]
 
+    def title(self):
+        """The dialog's title: the shell's card shows it on its top edge, in place of the first
+        box's header."""
+        import chshell
+
+        card = chshell.get().card
+        self.assertTrue(card.isVisible(), "Expected the dialog card shown")
+        return card.grip.text
+
     def headers(self):
-        """The visible box headers' titles in the sketch dialog."""
+        """The visible box headers' titles in the sketch dialog (the card hides the first box's
+        and shows its text as the title)."""
         QtWidgets = widgets()
         titles = []
         # From the main window: the task view's own findChildren hands back stale wrappers here
@@ -213,7 +224,11 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         self.enter()
         rows = self.rows()
         self.assertLessEqual(len(rows), 7, f"Expected at most 7 rows, got {rows}")
-        self.assertEqual(self.headers(), [self.sketch.Label], "Expected one title: the sketch's name")
+        self.assertTrue(
+            self.wait_until(lambda: self.title() == self.sketch.Label, 1500),
+            f"Expected one title: the sketch's name, got {self.title()!r}",
+        )
+        self.assertEqual(self.headers(), [], "Expected no other box header")
         QtWidgets = widgets()
         for name in ("listWidgetConstraints", "listWidgetElements"):
             listing = self.visible(QtWidgets.QListWidget, name)
@@ -230,7 +245,9 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         self.enter()
         self.sketch.Label = "Floor outline"
         self.flush_gui(50)
-        self.assertEqual(self.headers(), ["Floor outline"])
+        self.wait_until(lambda: self.title() == "Floor outline", 1500)
+        self.assertEqual(self.title(), "Floor outline")
+        self.assertEqual(self.headers(), [])
 
     def test_c_status_line(self):
         """4 degrees of freedom, then Fully defined once the corner, width and height are set."""
@@ -278,7 +295,8 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         FreeCADGui.runCommand("Sketcher_CreateRectangle")
         self.flush_gui(150)
         try:
-            self.assertEqual(self.headers(), [self.sketch.Label], "Expected the tool row headerless")
+            self.assertEqual(self.headers(), [], "Expected the tool row headerless")
+            self.assertEqual(self.title(), self.sketch.Label)
             self.assertGreater(len(self.rows()), before, "Expected the tool's options shown")
         finally:
             self.key_click(self.view.graphicsView().viewport(), QtCore.Qt.Key_Escape)
@@ -312,4 +330,8 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         if listing is not None:  # the list may be folded by the user's preference
             self.assertTrue(self.inside(listing, "Gui::TaskView::TaskView"))
         self.assertIsNone(self.visible(QtWidgets.QToolButton, "sketchMoreButton"))
-        self.assertIn("Sketch Edit", self.headers())
+        # FreeCAD's boxes with their headers: the lists' (the card shows the first box's, "Sketch
+        # Edit", as its title: the sketch's name)
+        self.wait_until(lambda: "Sketch Edit" not in self.headers(), 1500)
+        self.assertEqual(self.headers(), ["Constraints", "Elements"])
+        self.assertEqual(self.title(), self.sketch.Label)

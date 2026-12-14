@@ -45,7 +45,7 @@ class Menus(QtCore.QObject):
         title = tools.context_title(self.ctx.name)
         if title:
             self._context_menu(title)
-        self._menu(util.tr("&Tools"), tools.TOOLS_MENU)
+        self._menu(util.tr("T&ools"), tools.TOOLS_MENU)
         self._menu(util.tr("&Help"), tools.HELP_MENU)
 
     def _new_menu(self, title, parent=None):

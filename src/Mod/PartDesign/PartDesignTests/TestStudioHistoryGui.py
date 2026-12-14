@@ -17,7 +17,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 import Part
 import PartDesign
-from PySide import QtCore, QtWidgets
+from PySide import QtCore
 
 from PartDesignTests import TestFeaturesViewGui as fv
 from PartDesignTests.TestStudio import pad, sketch, xyPlane
@@ -41,7 +41,6 @@ def partBox(part):
 
 class TestStudioHistoryGui(unittest.TestCase):
     # The Features list's drivers (TestFeaturesViewGui's)
-    showTree = fv.TestFeaturesViewGui.showTree
     view = fv.TestFeaturesViewGui.view
     rows = fv.TestFeaturesViewGui.rows
     rowRect = fv.TestFeaturesViewGui.rowRect
@@ -54,15 +53,9 @@ class TestStudioHistoryGui(unittest.TestCase):
         self.doc = App.newDocument("StudioHistoryGui")
         self.doc.UndoMode = 1
         Gui.Selection.clearSelection()
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(fv.waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.list = self.view().findChild(QtWidgets.QListWidget, "featureList")
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.list = fv.featureList()
         for p, x in PARTS:
             body = self.doc.addObject("PartDesign::Body", p)
             pad(body, p + "Pad", sketch(body, p + "Sk", xyPlane(body), (x, 0, x + 10, 10)), 10)
@@ -78,7 +71,6 @@ class TestStudioHistoryGui(unittest.TestCase):
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(self.savedTree)
         fv.pump()
 
     def owner(self, name, rect, depth, op, scope):
@@ -110,11 +102,11 @@ class TestStudioHistoryGui(unittest.TestCase):
         return out
 
     def italic(self, label):
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            if item.type() != fv.BAR and item.text() == label:
-                return item.font().italic()
-        raise AssertionError(f"no row {label}")
+        """Whether the row is held, below the bar (drawn grey and italic)."""
+        item = fv.rowItem(label, self.list)
+        if item is None:
+            raise AssertionError(f"no row {label}")
+        return bool(item.data(fv.HELD))
 
     def assertVolume(self, part, expected):
         self.assertAlmostEqual(self.doc.getObject(part).Shape.Volume, expected, places=4, msg=part)
@@ -171,7 +163,7 @@ class TestStudioHistoryGui(unittest.TestCase):
         """Delete on F1's row: F1 and its two steps go, nothing asked, in one undo step; undo brings
         the row and the steps back."""
         undo = self.doc.UndoCount
-        self.assertEqual(self.menuAction("F1", "featureDelete"), [True])
+        self.assertEqual(self.menuAction("F1", "Delete"), [True])
         self.doc.recompute()
         for name in ("F1", "F1_at_A", "F1_at_B"):
             self.assertIsNone(self.doc.getObject(name), name)
@@ -216,7 +208,7 @@ class TestStudioHistoryGui(unittest.TestCase):
     def testSuppressARowSuppressesItsSteps(self):
         """Suppress on F1's row: both its steps pass their part through, in one undo step."""
         undo = self.doc.UndoCount
-        self.assertEqual(self.menuAction("F1", "featureToggleSuppress"), [True])
+        self.assertEqual(self.menuAction("F1", "Suppress"), [True])
         self.doc.recompute()
         self.assertTrue(self.f1.Suppressed)
         self.assertTrue(self.doc.getObject("F1_at_A").Suppressed)

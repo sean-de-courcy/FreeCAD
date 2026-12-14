@@ -44,7 +44,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 from PySide6 import QtTest
 
-from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes
+from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes, viewWindows
 
 EDGES = ["Edge1", "Edge2", "Edge3"]
 
@@ -245,14 +245,9 @@ class TestDressUpDeleteKeyGui(unittest.TestCase):
 
     def views3d(self):
         """The document's 3D views' sub-windows, oldest first. (activeSubWindow() can be None
-        off screen, and the current one can be another window, e.g. the Start page.)"""
-        mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
+        off screen, and the current one can be another document's view.)"""
         # held: PySide drops a view's wrapper with its sub-window's
-        self.viewWindows = [
-            subWindow
-            for subWindow in mdi.subWindowList()
-            if subWindow.widget().metaObject().className() == "Gui::View3DInventor"
-        ]
+        self.viewWindows = viewWindows(self.doc)
         return self.viewWindows
 
     def view3d(self, index=0):

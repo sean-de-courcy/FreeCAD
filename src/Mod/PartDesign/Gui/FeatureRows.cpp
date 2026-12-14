@@ -46,6 +46,7 @@
 #include <Mod/PartDesign/App/FeatureDeletePart.h>
 #include <Mod/PartDesign/App/ShapeBinder.h>
 #include <Mod/PartDesign/App/Studio.h>
+#include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/PartDesign/App/StudioList.h>
 
 #include "FeatureRows.h"
@@ -946,9 +947,17 @@ Py::String rowsText(const QString& text)
     return Py::String(text.toUtf8().constData(), "utf-8");
 }
 
+/// A sketch solved around conflicting constraints is a warning to the document, but Onshape's
+/// list reads it red, as a failed feature (PL1d: "Sketch could not be solved.")
+bool sketchCouldNotSolve(const App::DocumentObject* obj)
+{
+    const auto* sketch = dynamic_cast<const Sketcher::SketchObject*>(obj);
+    return sketch && sketch->getLastSolvedAroundConflict();
+}
+
 const char* rowsStatus(const App::DocumentObject* obj)
 {
-    return obj->isError() ? "error" : obj->isWarning() ? "warning" : "";
+    return obj->isError() || sketchCouldNotSolve(obj) ? "error" : obj->isWarning() ? "warning" : "";
 }
 
 }  // namespace

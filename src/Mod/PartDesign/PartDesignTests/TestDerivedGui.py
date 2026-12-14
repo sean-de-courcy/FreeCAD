@@ -24,15 +24,11 @@ import FreeCADGui as Gui
 import PartDesign
 from PySide import QtCore, QtWidgets
 
+from PartDesignTests import TestFeaturesViewGui as fv
 from PartDesignTests.TestDerived import boxBody
 from PartDesignTests.TestExpressionFieldsGui import pump, taskButton, typeDesignedLength, waitFor
 from PartDesignTests.TestStudioSequence import sketch
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
-
-PARAM = "User parameter:BaseApp/Preferences/Mod/PartDesign"
-BAR = QtWidgets.QListWidgetItem.UserType + 1  # FeatureList::BarType
-DEFAULT = QtCore.Qt.UserRole + 3  # FeatureList::DefaultRole
-RED = "#d03030"  # FeaturesView's error rows
 
 
 class TestDerivedGui(unittest.TestCase):
@@ -40,16 +36,11 @@ class TestDerivedGui(unittest.TestCase):
         self.doc = App.newDocument("DerivedGui")
         self.doc.UndoMode = 1
         Gui.Selection.clearSelection()
-        self.param = App.ParamGet(PARAM)
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.features = self.view().findChild(QtWidgets.QListWidget, "featureList")
-        self.parts = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
+        # The shell's lists (TestFeaturesViewGui's way to them) follow the active document and tab
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.features = fv.featureList()
+        self.parts = fv.partsList()
         self.box, self.boxFeature = boxBody(self.doc, "Box", 10)
         self.bar, self.barFeature = boxBody(self.doc, "Bar", 30, x=20)
         self.studio2 = self.doc.addObject("App::Part", "Studio2")
@@ -74,15 +65,10 @@ class TestDerivedGui(unittest.TestCase):
             pump()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        self.showTree(self.savedTree)
         pump()
 
-    def showTree(self, tree):
-        if self.param.GetBool("ShowModelTree", False) != tree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-
     def view(self):
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
+        return fv.features()
 
     def visible(self, cls, name):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
@@ -120,20 +106,13 @@ class TestDerivedGui(unittest.TestCase):
 
     def featureRows(self):
         """The Features list's rows, the bar as "|", without the default geometry rows."""
-        out = []
-        for i in range(self.features.count()):
-            item = self.features.item(i)
-            if item.data(DEFAULT):
-                continue
-            out.append("|" if item.type() == BAR else item.text())
-        return out
+        return fv.rowLabels(self.features)
 
     def featureItem(self, label):
-        for i in range(self.features.count()):
-            item = self.features.item(i)
-            if item.type() != BAR and item.text() == label:
-                return item
-        raise AssertionError(f"no row {label}: {self.featureRows()}")
+        item = fv.rowItem(label, self.features)
+        if item is None:
+            raise AssertionError(f"no row {label}: {self.featureRows()}")
+        return item
 
     def partRows(self):
         return [self.parts.topLevelItem(i).text(0) for i in range(self.parts.topLevelItemCount())]
@@ -237,8 +216,8 @@ class TestDerivedGui(unittest.TestCase):
         self.doc.recompute()
 
         def red():
-            brush = self.featureItem("Derived 1").foreground()
-            return brush.style() != QtCore.Qt.NoBrush and brush.color().name() == RED
+            # the row's status "error": drawn red (chshell/features.py)
+            return self.featureItem("Derived 1").data(fv.STATUS) == "error"
 
         self.assertTrue(waitFor(red), "the row isn't red")
         self.assertIn("Missing source part: Box (Part Studio 1)", self.featureItem("Derived 1").toolTip())

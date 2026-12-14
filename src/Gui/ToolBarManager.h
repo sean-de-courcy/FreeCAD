@@ -26,6 +26,7 @@
 #include <string>
 
 #include <QList>
+#include <QToolBar>
 
 #include <FCGlobal.h>
 
@@ -40,6 +41,22 @@ namespace Gui
  * their actions and their keys from it (ChShell::attachCommands). The visibility policy is kept
  * because workbenches outside the fork's own GUI pass it.
  */
+class GuiExport ToolBarItem;
+
+/**
+ * A plain tool bar a workbench makes for itself by name ("Gui::ToolBar" in the widget factory:
+ * Draft's tray and BIM's). Nothing of the old window's tool bar areas comes with it.
+ */
+class GuiExport ToolBar: public QToolBar
+{
+    Q_OBJECT
+
+public:
+    explicit ToolBar(QWidget* parent = nullptr)
+        : QToolBar(parent)
+    {}
+};
+
 class GuiExport ToolBarItem
 {
 public:

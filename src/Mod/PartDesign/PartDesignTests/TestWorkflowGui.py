@@ -28,11 +28,11 @@ from PySide6 import QtTest
 
 from PartDesignTests.TestDressUpDeleteKeyGui import focus
 from PartDesignTests.TestExpressionFieldsGui import taskButton
-from PartDesignTests.TestFeaturesViewGui import BAR, DEFAULT, mouse, pump, waitFor
+from PartDesignTests import TestFeaturesViewGui as fv
+from PartDesignTests.TestFeaturesViewGui import mouse, pump, waitFor
 from PartDesignTests.TestStudioSequence import faceAt, sketch
 
 KEYMAP = "User parameter:BaseApp/Preferences/General"
-PARAM = "User parameter:BaseApp/Preferences/Mod/PartDesign"
 
 
 class TestWorkflowGui(unittest.TestCase):
@@ -55,17 +55,11 @@ class TestWorkflowGui(unittest.TestCase):
         self.doc = App.newDocument("WorkflowGui")
         self.doc.UndoMode = 1
         Gui.Selection.clearSelection()
-        self.param = App.ParamGet(PARAM)
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        if self.param.GetBool("ShowModelTree", False):
-            Gui.runCommand("PartDesign_ToggleModelTree")
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.list = self.view().findChild(QtWidgets.QListWidget, "featureList")
-        self.parts = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
+        # The shell's lists (TestFeaturesViewGui's way to them) follow the active document
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.list = fv.featureList()
+        self.parts = fv.partsList()
         doc = self.doc
         self.body1 = doc.addObject("PartDesign::Body", "Body1")
         self.skA = sketch(self.body1, "SkA", (0, 0, 20, 10))
@@ -89,8 +83,6 @@ class TestWorkflowGui(unittest.TestCase):
             pump()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        if self.param.GetBool("ShowModelTree", False) != self.savedTree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
         pump()
 
     # ------------------------------------------------------------------------------- helpers
@@ -120,7 +112,7 @@ class TestWorkflowGui(unittest.TestCase):
         return body3
 
     def view(self):
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
+        return fv.features()
 
     def visible(self, cls, name):
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
@@ -131,40 +123,21 @@ class TestWorkflowGui(unittest.TestCase):
         return [self.parts.topLevelItem(i).text(0) for i in range(self.parts.topLevelItemCount())]
 
     def rows(self):
-        out = []
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            if item.data(DEFAULT):
-                continue
-            out.append("|" if item.type() == BAR else item.text())
-        return out
+        return fv.rowLabels(self.list)
 
     def rowRect(self, label):
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            if item.type() != BAR and item.text() == label:
-                return self.list.visualItemRect(item)
-        raise AssertionError(f"no row {label}: {self.rows()}")
+        item = fv.rowItem(label, self.list)
+        if item is None:
+            raise AssertionError(f"no row {label}: {self.rows()}")
+        return self.list.visualItemRect(item)
 
-    def menuAction(self, label, name):
-        """Opens the row's context menu and triggers its action name."""
-        triggered = []
-
-        def answer():
-            menu = QtWidgets.QApplication.activePopupWidget()
-            if menu is None:
-                QtCore.QTimer.singleShot(50, answer)
-                return
-            for action in menu.actions():
-                if action.objectName() == name:
-                    triggered.append(action.isEnabled())
-                    action.trigger()
-            menu.close()
-
-        QtCore.QTimer.singleShot(50, answer)
-        self.list.customContextMenuRequested.emit(self.rowRect(label).center())
-        pump(0.3)
-        return triggered
+    def menuAction(self, label, text):
+        """Opens the row's context menu and chooses its entry text; the entry's enabled state,
+        in a list (empty: no such entry)."""
+        enabled = {}
+        fv.popup(self.list, self.rowRect(label).center(), text, enabled)
+        pump(0.1)
+        return [enabled[text]] if text in enabled else []
 
     def message(self):
         bar = Gui.getMainWindow().statusBar()
@@ -310,13 +283,13 @@ class TestWorkflowGui(unittest.TestCase):
         row = self.doc.getObject(self.deleters(body3)[0])
         self.assertTrue(waitFor(lambda: row.Label in self.rows()), self.rows())
         undo = self.doc.UndoCount
-        self.assertEqual(self.menuAction(row.Label, "featureEdit"), [True])
+        self.assertEqual(self.menuAction(row.Label, "Edit..."), [True])
         self.waitDialog()
         self.assertEqual(self.entities(), [body3.Label])
         # OK unchanged: no step
         self.close(ok=True)
         self.assertEqual(self.doc.UndoCount, undo)
-        self.assertEqual(self.menuAction(row.Label, "featureEdit"), [True])
+        self.assertEqual(self.menuAction(row.Label, "Edit..."), [True])
         self.waitDialog()
         self.visible(QtWidgets.QListWidget, "deletePartEntities").findChild(
             QtWidgets.QToolButton, "removeEntity"
@@ -356,7 +329,7 @@ class TestWorkflowGui(unittest.TestCase):
         undo = self.doc.UndoCount
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(self.doc.Name, "PadC")
-        self.assertEqual(self.menuAction("PadC", "featureDelete"), [True])
+        self.assertEqual(self.menuAction("PadC", "Delete"), [True])
         self.doc.recompute()
         self.assertIsNone(self.doc.getObject("PadC"))
         self.assertIsNone(self.doc.getObject(name))
@@ -447,11 +420,10 @@ class TestWorkflowGui(unittest.TestCase):
         return None
 
     def titleInError(self):
-        return [
-            b.property("featureInError")
-            for b in Gui.getMainWindow().findChildren(QtWidgets.QToolButton)
-            if b.isVisible() and b.property("featureInError") is not None
-        ]
+        """Whether the dialog card's title is the error's red (chshell/card.py), in a list;
+        empty without a card."""
+        card = fv.shell().card
+        return [bool(card.grip.error)] if card.isVisible() else []
 
     def edgesAt(self, feature, z):
         return [
@@ -471,14 +443,14 @@ class TestWorkflowGui(unittest.TestCase):
         self.assertTrue(waitFor(lambda: "Fillet" in self.rows()), self.rows())
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(self.doc.Name, "PadA")
-        self.assertEqual(self.menuAction("PadA", "featureDelete"), [True])
+        self.assertEqual(self.menuAction("PadA", "Delete"), [True])
         self.doc.recompute()
         self.assertIsNone(self.doc.getObject("PadA"))
         self.assertFalse(fillet.isValid())
-        self.assertEqual(self.menuAction("Fillet", "featureEdit"), [True])
+        self.assertEqual(self.menuAction("Fillet", "Edit..."), [True])
         self.waitDialog("entries")
         self.assertEqual(self.modals, [])
-        self.assertIn(True, self.titleInError())
+        self.assertTrue(waitFor(lambda: True in self.titleInError()), self.titleInError())
         field = self.field()
         self.assertIsNotNone(field)
         self.assertIn("gone", " ".join(l.text() for l in field.findChildren(QtWidgets.QLabel)))
@@ -497,14 +469,14 @@ class TestWorkflowGui(unittest.TestCase):
         self.assertTrue(waitFor(lambda: "Thickness" in self.rows()), self.rows())
         Gui.Selection.clearSelection()
         Gui.Selection.addSelection(self.doc.Name, "PadA")
-        self.assertEqual(self.menuAction("PadA", "featureDelete"), [True])
+        self.assertEqual(self.menuAction("PadA", "Delete"), [True])
         self.doc.recompute()
         self.assertIsNone(self.doc.getObject("PadA"))
         self.assertFalse(thickness.isValid())
-        self.assertEqual(self.menuAction("Thickness", "featureEdit"), [True])
+        self.assertEqual(self.menuAction("Thickness", "Edit..."), [True])
         self.waitDialog("entries")
         self.assertEqual(self.modals, [])
-        self.assertIn(True, self.titleInError())
+        self.assertTrue(waitFor(lambda: True in self.titleInError()), self.titleInError())
         self.close(ok=True)
         self.assertIsNotNone(self.doc.getObject("Thickness"))
 
@@ -524,10 +496,10 @@ class TestWorkflowGui(unittest.TestCase):
         self.doc.removeObject("Boss")
         self.doc.recompute()
         self.assertTrue(all(s.startswith("?") for s in fillet.Base[1]), fillet.Base)
-        self.assertEqual(self.menuAction("Fillet", "featureEdit"), [True])
+        self.assertEqual(self.menuAction("Fillet", "Edit..."), [True])
         self.waitDialog("entries")
         self.assertEqual(self.modals, [])
-        self.assertIn(True, self.titleInError())
+        self.assertTrue(waitFor(lambda: True in self.titleInError()), self.titleInError())
         field = self.field()
         self.assertEqual(field.property("state"), "broken")
         action = Gui.getMainWindow().findChild(QtGui.QAction, "clearMissingReferences")

@@ -2,18 +2,6 @@
 
 import FreeCAD
 
-if FreeCAD.GuiUp:
-    # FreeCAD-CH (ops#602): PartDesign shows the Features list in the Model panel in place of the
-    # tree. The GUI tests drive the tree, so they run with it; TestFeaturesViewGui switches to the
-    # list and back (PartDesign_ToggleModelTree flips the preference and applies it)
-    import FreeCADGui
-    import PartDesignGui  # noqa: F401 (the command)
-
-    if not FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign").GetBool(
-        "ShowModelTree", False
-    ):
-        FreeCADGui.runCommand("PartDesign_ToggleModelTree")
-
 from . import TestBoolean
 from . import TestBaseFeature
 from . import TestChamfer

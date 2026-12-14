@@ -53,17 +53,15 @@ pointer's motion over the view (hover), so there the position is what decides. O
 (QT_QPA_PLATFORM=offscreen) a popup opens as on screen; where the platform opens none at all the
 tests skip.
 
-Two things the harness has to respect: Qt's Enter event to a widget outside the 3D view (the menu
-as it opens, the widget under the pointer as it closes) makes OverlayManager drop the preselection,
-so a pick is set only after the previous menu is closed; and the pointer is moved
-(QCursor.setPos, which the offscreen platform turns into a mouse move) only where a user's pointer
-would be: at the right click before the menu opens, at the entry before it is clicked.
+Two things the harness has to respect: a pick is set only after the previous menu is closed, as
+a real hover comes after the menu; and the pointer is moved (QCursor.setPos, which the offscreen
+platform turns into a mouse move) only where a user's pointer would be: over the view from the
+start (setUp), at the right click before the menu opens, at the entry before it is clicked.
 
-Off screen in a fresh user home, the first right click of the session with the pointer over the
-view makes two context menus: the pointer lies over a transparent overlay region in the first
-layout, and OverlayManager's mouse-through re-sends the synthetic click to the view while the
-original is delivered too (a real click goes to the overlay only). openMenu takes the active one;
-closePopups closes the rest."""
+The 3D view's menu starts with the shell's "Repeat <tool>" (CHShell_Repeat, ops#1419), which
+Gui::Workbench::createContextMenu puts first whatever is under the cursor: texts() leaves it out,
+and the lists here are of what follows it. openMenu takes the active menu; closePopups closes any
+other."""
 
 import time
 import unittest
@@ -80,6 +78,7 @@ ONSHAPE = "Gui::OnshapeNavigationStyle"
 TINKERCAD = "Gui::TinkerCADNavigationStyle"
 KEYMAP = "User parameter:BaseApp/Preferences/General"  # the preference Keymap (ForkKeymap)
 PDBODY = "pdbody"  # the active body's key (PDBODYKEY)
+REPEAT = "CHShell_Repeat"  # the shell's first entry of the 3D view's menu
 
 
 def pump(seconds=0.1):
@@ -109,8 +108,13 @@ def menuText(name):
 
 
 def texts(actions):
-    """The texts of a menu's actions in order, separators left out."""
-    return [a.text().replace("&", "") for a in actions if not a.isSeparator()]
+    """The texts of a menu's actions in order, separators left out, and the shell's "Repeat
+    <tool>" (CHShell_Repeat, "Repeat last tool" before a tool ran), which leads every menu of the
+    3D view: the entries these tests order come after it."""
+    actions = [a for a in actions if not a.isSeparator()]
+    if actions and (actions[0].objectName() == REPEAT or actions[0].text().startswith("Repeat ")):
+        del actions[0]
+    return [a.text().replace("&", "") for a in actions]
 
 
 def submenu(actions, title):
@@ -218,6 +222,14 @@ class TestContextMenuGui(unittest.TestCase):
         self.view.setNavigationType(ONSHAPE)
         self.view.fitAll()
         self.menu = None
+        # the pointer over the view, where the right clicks are. Off screen it starts in the
+        # window's corner, which is the place of the model tree (a developer panel, hidden): the
+        # tree scrolls to a new selection, takes the item then under the pointer as hovered and
+        # sets the preselection to it, as TreeWidget::onItemEntered does on screen
+        self.cursor = QtGui.QCursor.pos()
+        viewport = self.view.graphicsView().viewport()
+        QtGui.QCursor.setPos(viewport.mapToGlobal(viewport.rect().center()))
+        pump(0.1)
         Gui.Selection.clearSelection()
         Gui.Selection.clearPreselection()
         pump(0.2)
@@ -226,6 +238,7 @@ class TestContextMenuGui(unittest.TestCase):
         self.closePopups()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
+        QtGui.QCursor.setPos(self.cursor)
         pump()
 
     # --- the model
@@ -328,9 +341,7 @@ class TestContextMenuGui(unittest.TestCase):
         """Sets the pick as a right click finds it: on the feature's path through its body,
         (Body, 'Pad.Face6'), the preselection of the first sub and the selection of every sub;
         a feature in no body (a Part::Box) is its own path. An open menu is closed first, as
-        a real hover comes after the menu: Qt's Enter event to the widget under the pointer as
-        the menu closes makes OverlayManager drop the preselection (OverlayManager.cpp,
-        eventFilter, QEvent::Enter)."""
+        a real hover comes after the menu."""
         self.closePopups()
         feature = feature or self.pad
         group = feature.getParentGeoFeatureGroup()
@@ -419,8 +430,7 @@ class TestContextMenuGui(unittest.TestCase):
     def openMenu(self, style=ONSHAPE, at=None):
         """Right-clicks the 3D view at the widget point (the middle by default) with the
         navigation style; returns the context menu's actions (the menu is self.menu). The menu
-        is built from the preselection at the click; the preselection itself is gone once the
-        menu is up (Qt's Enter event to the menu, OverlayManager drops it), as on screen."""
+        is built from the preselection at the click."""
         self.closePopups()
         self.view.setNavigationType(style)
         pump(0.1)

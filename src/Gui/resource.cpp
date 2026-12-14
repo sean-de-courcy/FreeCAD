@@ -100,6 +100,7 @@ WidgetFactorySupplier::WidgetFactorySupplier()
     //
     //
     new WidgetProducer<Gui::InputField>;
+    new WidgetProducer<Gui::ToolBar>;  // Draft's and BIM's trays ask the factory for one
     new WidgetProducer<Gui::PrefSpinBox>;
     new WidgetProducer<Gui::PrefDoubleSpinBox>;
     new WidgetProducer<Gui::PrefLineEdit>;

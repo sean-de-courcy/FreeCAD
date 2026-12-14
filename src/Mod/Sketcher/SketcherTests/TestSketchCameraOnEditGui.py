@@ -7,7 +7,12 @@ view at all (no turn, no fit); Sketcher_ViewSketch turns it on demand.
 ops#1397 V4 (Ward, 12-11, question 5: "No, as Onshape"): the default stays off under the fork's
 keymap, so entering a sketch keeps the camera (C2), and View normal to sketch
 (Sketcher_ViewSketchNormal, in the sketch's right-click menus: TestContextMenuGui, TestFeaturesViewGui) turns the view normal
-to a selected sketch, in edit or not (C7)."""
+to a selected sketch, in edit or not (C7).
+
+ops#1419: the shell has its own camera on sketch edit (chshell/sketch.py: it faces and fits the
+sketch, and gives the camera back on leaving; Shell/SketchFaceCamera, on by default). These tests
+are about Sketcher's own rules, so they run with the shell's off, as SketcherGuiTestCase.setUp
+leaves it."""
 
 import math
 import re

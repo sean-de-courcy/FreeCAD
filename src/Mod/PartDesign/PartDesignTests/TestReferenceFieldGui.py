@@ -85,6 +85,7 @@ from PySide6 import QtTest
 from PartDesignTests.Scenarios import models
 from PartDesignTests.Scenarios.harness import X, Z, edge, face, vertex
 from PartDesignTests.TestDressUpDeleteKeyGui import focus, pump, reportText, taskButton, waitFor
+from PartDesignTests.TestExpressionFieldsGui import viewWindows
 
 STATE_ROLE = QtCore.Qt.UserRole + 1
 SUB_ROLE = QtCore.Qt.UserRole + 2
@@ -175,18 +176,15 @@ def selected(doc):
 _viewParents = []
 
 
-def views3D():
-    """The 3D views. Their MDI area's and subwindows' wrappers are kept until the next call: a
-    temporary one took its children's wrappers with it when it went, and the view's wrapper
-    then answered "Internal C++ object (QMainWindow) already deleted"."""
+def views3D(doc):
+    """The document's 3D views (other documents can be open, each with its own). Their MDI
+    area's and subwindows' wrappers are kept until the next call: a temporary one took its
+    children's wrappers with it when it went, and the view's wrapper then answered "Internal C++
+    object (QMainWindow) already deleted"."""
     mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
-    subWindows = mdi.subWindowList()
+    subWindows = viewWindows(doc)
     _viewParents[:] = [mdi] + list(subWindows)
-    return [
-        w.widget()
-        for w in subWindows
-        if w.widget().metaObject().className() == "Gui::View3DInventor"
-    ]
+    return [w.widget() for w in subWindows]
 
 
 def sendRepeats(kinds):
@@ -621,7 +619,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         box, fillet = self.newFillet()
         [field] = fields()
         self.arm(field, byFocus=True)
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.assertTrue(focus(view))
         self.assertTrue(armed(field), "the 3D view's focus disarmed the field")
         key(QtCore.Qt.Key_Escape)
@@ -657,7 +655,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         stays armed and the edit stays."""
         box, fillet = self.newFillet()
         [field] = fields()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.escInTheViewFirst(field, view)
         menu = QtWidgets.QMenu(Gui.getMainWindow())
         menu.addAction("Entry")
@@ -681,7 +679,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         press: the armed field stays armed and the edit stays."""
         box, fillet = self.newFillet()
         [field] = fields()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.escInTheViewFirst(field, view)
         radius = Gui.getMainWindow().findChild(QtWidgets.QWidget, "filletRadius")
         self.assertTrue(focus(radius), "the radius doesn't take the focus")
@@ -727,7 +725,7 @@ class TestReferenceFieldGui(unittest.TestCase):
     def assertEscHeldAfterAPopupKeepsTheFieldArmed(self, repeats):
         box, fillet = self.newFillet()
         [field] = fields()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.escInTheViewFirst(field, view)
         self.popupEscIntoTheView(view, repeats)
         self.assertTrue(Gui.Control.activeDialog(), "the held Esc's repeats closed the dialog")
@@ -751,7 +749,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         which cancels it (ops#640 rank 25): the new fillet goes, the box stays."""
         box, fillet = self.newFillet()
         [field] = fields()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.arm(field, byFocus=False)
         self.assertTrue(focus(view))
         window = Gui.getMainWindow().windowHandle()
@@ -776,7 +774,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         view: that release doesn't count there, as the press it follows went to the popup."""
         box, fillet = self.newFillet()
         [field] = fields()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.arm(field, byFocus=False)
         self.assertTrue(focus(view))
         window = Gui.getMainWindow().windowHandle()
@@ -800,12 +798,12 @@ class TestReferenceFieldGui(unittest.TestCase):
         there, as the press it follows went to the other view."""
         # the second view first: Std_ViewCreate during the edit ends it
         Gui.runCommand("Std_ViewCreate")
-        self.assertTrue(waitFor(lambda: len(views3D()) == 2), "Std_ViewCreate made no view")
+        self.assertTrue(waitFor(lambda: len(views3D(self.doc)) == 2), "Std_ViewCreate made no view")
         box, fillet = self.newFillet()
         [field] = fields()
         inEdit = Gui.getDocument(self.doc.Name).ActiveView.graphicsView()
-        [view] = [v for v in views3D() if v.isAncestorOf(inEdit)]
-        [other] = [v for v in views3D() if not v.isAncestorOf(inEdit)]
+        [view] = [v for v in views3D(self.doc) if v.isAncestorOf(inEdit)]
+        [other] = [v for v in views3D(self.doc) if not v.isAncestorOf(inEdit)]
         self.arm(field, byFocus=False)
         self.assertTrue(focus(view))
         window = Gui.getMainWindow().windowHandle()
@@ -1679,7 +1677,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         box, draft = self.draft()
         [faces, plane, line] = self.edit(draft, count=3)
         self.arm(plane, byFocus=True)
-        self.assertTrue(focus(views3D()[0]), "the 3D view doesn't take the focus")
+        self.assertTrue(focus(views3D(self.doc)[0]), "the 3D view doesn't take the focus")
         pump(0.2)
         self.assertTrue(armed(plane), "the 3D view's focus disarmed the field")
         self.pick(box, self.top)
@@ -1812,7 +1810,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         box, pad = self.padOnBox()
         [profile, field] = self.edit(pad, count=2)
         self.arm(field, byFocus=False)
-        self.assertTrue(focus(views3D()[0]))
+        self.assertTrue(focus(views3D(self.doc)[0]))
         pump(0.2)
         self.assertTrue(armed(field), "the 3D view's focus disarmed the field")
         self.pick(self.high, "")
@@ -4533,7 +4531,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         pattern = self.pattern("PartDesign::LinearPattern", [first])
         [field] = self.edit(pattern)
         self.arm(field, byFocus=False)
-        self.assertTrue(focus(views3D()[0]), "the 3D view doesn't take the focus")
+        self.assertTrue(focus(views3D(self.doc)[0]), "the 3D view doesn't take the focus")
         pump(0.2)
         self.assertTrue(armed(field), "the 3D view's focus disarmed the field")
         self.pick(second, "")
@@ -7425,7 +7423,7 @@ class TestReferenceFieldGui(unittest.TestCase):
         and the pad shows as before the edit."""
 
         def escInTheView():
-            self.assertTrue(focus(views3D()[0]), "the 3D view doesn't take the focus")
+            self.assertTrue(focus(views3D(self.doc)[0]), "the 3D view doesn't take the focus")
             key(QtCore.Qt.Key_Escape)
 
         self.shadingRestoredWhenTheEditEnds(escInTheView, editEnds=True, transaction="Edit Pad")

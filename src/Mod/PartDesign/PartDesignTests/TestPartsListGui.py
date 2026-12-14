@@ -27,24 +27,17 @@ PARAM = "User parameter:BaseApp/Preferences/Mod/PartDesign"
 
 
 class TestPartsListGui(unittest.TestCase):
-    showTree = fv.TestFeaturesViewGui.showTree
-    view = fv.TestFeaturesViewGui.view
-
     def setUp(self):
         self.doc = App.newDocument("PartsListGui")
         self.doc.UndoMode = 1
         Gui.Selection.clearSelection()
         self.param = App.ParamGet(PARAM)
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         self.savedKeep = self.param.GetBool("BooleanKeepTools", False)
         self.param.SetBool("BooleanKeepTools", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.parts = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
+        # The shell's Parts list (chshell/parts.py) follows the active document
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.parts = fv.partsList()
         for name, x, label in PARTS:
             body = self.doc.addObject("PartDesign::Body", name)
             body.Label = label
@@ -68,7 +61,6 @@ class TestPartsListGui(unittest.TestCase):
             pump()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        self.showTree(self.savedTree)
         self.param.SetBool("BooleanKeepTools", self.savedKeep)
         pump()
 
@@ -79,14 +71,13 @@ class TestPartsListGui(unittest.TestCase):
     def rows(self):
         """The Parts list as (shown name, object name)."""
         return [
-            (self.parts.topLevelItem(i).text(0),
-             bytes(self.parts.topLevelItem(i).data(0, QtCore.Qt.UserRole)).decode())
+            (self.parts.topLevelItem(i).text(0), self.parts.topLevelItem(i).data(0, fv.PART_NAME))
             for i in range(self.parts.topLevelItemCount())
         ]
 
     def assertRows(self, rows):
         self.assertTrue(waitFor(lambda: self.rows() == rows), self.rows())
-        self.assertEqual(self.parts.headerItem().text(0), f"Parts ({len(rows)})")
+        self.assertEqual(fv.parts().title.text(), f"Parts ({len(rows)})")
 
     def boolean(self, keep=False):
         """Subtract target A, tool B, made through the Python API."""

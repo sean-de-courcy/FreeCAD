@@ -21,6 +21,7 @@ from PySide import QtCore, QtWidgets
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestLoftFilletOptionsGui import PanelCase, widget, square
 from PartDesignTests.TestDressUpDeleteKeyGui import pump
+from PartDesignTests.TestExpressionFieldsGui import unfoldCard
 
 V = App.Vector
 H = 30.0
@@ -33,6 +34,11 @@ def turnedSquare(side):
 
 
 class TestLoftConnectionsGui(PanelCase):
+    def edit(self, feature):
+        """The loft's dialog with the card's "More" open: the Connections group is under it."""
+        super().edit(feature)
+        unfoldCard(self)
+
     def loft(self):
         self.document("LoftConnectionsGui")
         self.profile = models.sketch(self.doc, "Bottom", square(20), self.body)
