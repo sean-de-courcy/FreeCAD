@@ -312,4 +312,6 @@ class TestSketchPanelGui(SketcherGuiTestCase):
         if listing is not None:  # the list may be folded by the user's preference
             self.assertTrue(self.inside(listing, "Gui::TaskView::TaskView"))
         self.assertIsNone(self.visible(QtWidgets.QToolButton, "sketchMoreButton"))
+        # In a fresh home the Tasks panel is an overlay (ops#1403 C1); under this keymap it shows on a later refresh.
+        self.wait_until(lambda: "Sketch Edit" in self.headers(), 2000)
         self.assertIn("Sketch Edit", self.headers())
