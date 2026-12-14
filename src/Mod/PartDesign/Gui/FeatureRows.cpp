@@ -155,8 +155,6 @@ QString plainStatusText(const App::DocumentObject* obj, const QString& message)
 namespace
 {
 
-constexpr const char* paramPath = "User parameter:BaseApp/Preferences/Mod/PartDesign";
-
 /// Why the studio's bar doesn't move during an edit (as ViewProviderBody::rollBar())
 constexpr const char* editLockedMessage = QT_TRANSLATE_NOOP(
     "Exception",
