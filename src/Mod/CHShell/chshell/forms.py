@@ -41,7 +41,18 @@ from . import util
 SPECS = {}
 # lists as tall as what they hold (up to six rows): a pick field's, a studio fillet's picks, the
 # parts a result merges with
-FITTED_LISTS = ("entries", "studioPicks", "partsList", "studioScopeList", "studioMirrorSourceList", "mergeList")
+FITTED_LISTS = (
+    "entries",
+    "studioPicks",
+    "partsList",
+    "studioScopeList",
+    "studioMirrorSourceList",
+    "mergeList",
+    "studioTargetList",
+    "studioToolList",
+    "listWidgetBodies",
+    "listWidgetReferences",
+)
 LABEL_SHARE = 40  # the label column's share of the row width, in percent
 ROW_SPACING = 4
 INDENT = 14
@@ -523,6 +534,14 @@ class Form:
                 return None
         found = scope.findChildren(QtWidgets.QWidget, name)
         if not found:
+            # a widget without a name is written as its class, the way uic names one
+            # (SketcherGui__TaskSketcherTool)
+            found = [
+                w
+                for w in scope.findChildren(QtWidgets.QWidget)
+                if not w.objectName() and w.metaObject().className().replace("::", "__") == name
+            ]
+        if not found:
             return None
         # a spec's own dialog first, then the first on the page
         for w in found:
@@ -975,6 +994,7 @@ class Form:
         group.groups.append(inner)
         self.more_group, self.more_button = inner, button
         inner.open = util.prefs("CardMore").GetBool(self.key, False)
+        inner.setVisible(inner.open)  # (a layout shows what is added to it, a turn later)
         self._build(item.items, inner)
         self._more_text()
 
@@ -1019,6 +1039,10 @@ class Form:
         self._squeezed[w] = (w.minimumHeight(), w.maximumHeight(), focus)
         w.setMinimumHeight(0)
         w.setMaximumHeight(0)
+        wide = w.minimumWidth()
+        if wide:  # nothing of it shows: it must not hold the column wider than the card
+            w.setMinimumWidth(0)
+            self._undo.append((w, lambda c=w, n=wide: c.setMinimumWidth(n)))
 
     def _notes_in(self, box):
         """The labels with a text that a folded box shows: a note or a warning a dialog shows
@@ -1029,9 +1053,10 @@ class Form:
                 continue
             if any(d is w or d.isAncestorOf(w) for d in self._dropped):
                 continue
-            a, hidden = w.parentWidget(), False
+            a, hidden = w.parentWidget(), w.isWindow()
             while a is not None and a is not box:
-                if a.isHidden() or isinstance(a, INPUTS):
+                # (a window of its own, a menu or a question box, is not in the box)
+                if a.isHidden() or isinstance(a, INPUTS) or a.isWindow():
                     hidden = True
                     break
                 a = a.parentWidget()
@@ -1053,9 +1078,9 @@ class Form:
                 continue  # a spin box's line edit, a scroll area's bars
             if w.metaObject().className().startswith("QSint::") or w.objectName().startswith("FreeCAD-CH rename"):
                 continue  # the box's own header: its title and the rename controls
-            a, internal = w.parentWidget(), False
+            a, internal = w.parentWidget(), w.isWindow()
             while a is not None and a is not box:
-                if isinstance(a, INPUTS) or a.isHidden():
+                if isinstance(a, INPUTS) or a.isHidden() or a.isWindow():
                     internal = True
                     break
                 a = a.parentWidget()
@@ -1100,6 +1125,15 @@ class Form:
                 if holder.layout() is not None:
                     holder.layout().setContentsMargins(0, 0, 0, 0)
                     holder.layout().setSpacing(min(max(holder.layout().spacing(), 0), ROW_SPACING))
+            # the dialog's own form widget inside the box: its margins would push the content
+            # in from the column's edges (and past the card's right edge)
+            for frame in frames:
+                for inner in frame.findChildren(QtWidgets.QWidget, options=QtCore.Qt.FindDirectChildrenOnly):
+                    lay = inner.layout()
+                    if lay is not None and not isinstance(inner, QtWidgets.QAbstractButton):
+                        m = lay.contentsMargins()
+                        lay.setContentsMargins(0, 0, 0, 0)
+                        self._undo.append((inner, lambda l=lay, m=m: l.setContentsMargins(m)))
         left = []
         for box in boxes:
             if box in self._kept:
@@ -1212,7 +1246,16 @@ def attach(panel):
         panel.setProperty("cardFormNone", True)
         return None
     keys = "+".join(k for k, _w in found)
-    items = [item for k, _w in found for item in SPECS[k]]
+    # each spec's rows in the order of the boxes; then what the specs fold under "More", then
+    # the rows they put after it (the preview): one fold and one tail for the page
+    heads, folds, tails = [], [], []
+    for k, _w in found:
+        items = SPECS[k]
+        at = next((i for i, item in enumerate(items) if item.kind == "more"), len(items))
+        heads += items[:at]
+        folds += [item for item in items[at:] if item.kind == "more"]
+        tails += [item for item in items[at:] if item.kind != "more"]
+    items = heads + folds + tails
     try:
         form = Form(panel, keys, [w for _k, w in found], items)
     except Exception:

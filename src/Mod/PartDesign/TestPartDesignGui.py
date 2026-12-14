@@ -115,6 +115,13 @@ from PartDesignTests.TestCardFormPatternsGui import TestCardFormCurvePatternGui
 from PartDesignTests.TestCardFormPatternsGui import TestCardFormMultiTransformGui
 from PartDesignTests.TestCardFormPatternsGui import TestCardFormFacePatternGui
 from PartDesignTests.TestCardFormPatternsGui import TestCardFormStudioMirrorGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormDatumPlaneGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormDatumLineGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormDatumPointGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormDatumCSGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormBooleanGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormPrimitiveGui
+from PartDesignTests.TestCardFormDatumsGui import TestCardFormShapeBinderGui
 from PartDesignTests.TestEscCancelsGui import TestEscCancelsGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSketchPlaneGui import TestSketchPlaneGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanDialogGui import TestBooleanDialogGui  # FreeCAD-CH, ops#640
