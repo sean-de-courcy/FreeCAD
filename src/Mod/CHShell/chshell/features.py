@@ -14,7 +14,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from . import style, util
+from . import configurations, style, util
 
 NAME = QtCore.Qt.UserRole  # object name; "" for the bar and the group header
 KIND = QtCore.Qt.UserRole + 1  # "default", "feature", "bar", "group"
@@ -300,6 +300,8 @@ class FeaturesView(QtWidgets.QWidget):
         self._syncing = False
         self._covers = {}
         self._marks = {}
+        self._marking = False
+        self._filtering = False
         self._folder_cache = None
         # the row the bar was last moved after ("" the top; None: derive it). A studio without
         # a list can show the bar at more than one row among sketches and datums
@@ -321,19 +323,15 @@ class FeaturesView(QtWidgets.QWidget):
         self.errors.setVisible(False)
         self.errors.toggled.connect(lambda _on: self.apply_filter())
         head.addWidget(self.errors)
-        self.config = QtWidgets.QToolButton(self)
-        self.config.setProperty("class", "ShellFlat")
-        self.config.setText(util.tr("Configurations"))
-        self.config.setToolTip(util.tr("The studio's configurations"))
-        self.config.clicked.connect(self._configurations)
-        self.config.setVisible(False)
-        head.addWidget(self.config)
         lay.addLayout(head)
+        # Onshape's bar above the Feature list: the active configuration, one control per input
+        self.config_bar = configurations.ConfigBar(self)
+        lay.addWidget(self.config_bar)
         self.filter = QtWidgets.QLineEdit(self)
         self.filter.setProperty("class", "ShellFilter")
         self.filter.setPlaceholderText(util.tr("Filter by name or type"))
         self.filter.setClearButtonEnabled(True)
-        self.filter.textChanged.connect(lambda _t: self.apply_filter())
+        self.filter.textChanged.connect(util.guarded(lambda _t: self._filter_changed()))
         lay.addWidget(self.filter)
         self.list = FeatureList(self)
         lay.addWidget(self.list, 1)
@@ -473,6 +471,7 @@ class FeaturesView(QtWidgets.QWidget):
                     data = api.featureRows(doc, self.studio(), True, self._bar_hint)
             except Exception as err:
                 App.Console.PrintWarning("chshell: featureRows: %s\n" % err)
+        self.config_bar.set_studio(self.doc_name, self.studio_name)
         if data is None:
             self.list.clear()
             self._keys = None
@@ -485,7 +484,8 @@ class FeaturesView(QtWidgets.QWidget):
         entries = []
         if defaults:
             entries.append({"kind": "group", "name": "", "label": util.tr("Default geometry"), "folded": folded})
-            if not folded:
+            # folded rows are not made, unless a filter looks for them
+            if not folded or self.filter.text().strip():
                 for d in defaults:
                     e = dict(d)
                     e["kind"] = "default"
@@ -533,10 +533,6 @@ class FeaturesView(QtWidgets.QWidget):
         self.errors.setToolTip(util.tr("%d feature(s) in error: click to show only them") % errors)
         if errors == 0 and self.errors.isChecked():
             self.errors.setChecked(False)
-        try:
-            self.config.setVisible(bool(data.get("configurations", False)))
-        except Exception:
-            pass
         self._covers = {}
         for r in rows:
             for covered in r.get("covers", []):
@@ -613,6 +609,16 @@ class FeaturesView(QtWidgets.QWidget):
         except Exception:
             item.setIcon(QtGui.QIcon())
 
+    def _filter_changed(self):
+        filtering = bool(self.filter.text().strip())
+        if filtering != self._filtering and self._folded():
+            # the folded group's rows come and go with the filter
+            self._filtering = filtering
+            self._keys = None
+            self._rebuild()
+        self._filtering = filtering
+        self.apply_filter()
+
     def apply_filter(self):
         text = self.filter.text().strip().lower()
         only_errors = self.errors.isChecked() or text == ":errors"
@@ -666,6 +672,8 @@ class FeaturesView(QtWidgets.QWidget):
     def _push_selection(self):
         if self._syncing:
             return
+        if self._marks and not self._marking:
+            QtCore.QTimer.singleShot(0, self._clear_marks)
         doc = self.doc()
         if doc is None:
             return
@@ -925,14 +933,14 @@ class FeaturesView(QtWidgets.QWidget):
             # the row's Delete, F2 and Shift+N are the list's, not a command's window shortcut
             key = event.key()
             mine = key in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_F2) or (
-                key == QtCore.Qt.Key_Backspace and sys.platform == "darwin"
+                key == QtCore.Qt.Key_Backspace and util.mac_keys()
             ) or (key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier)
             if mine and self.list.state() != QtWidgets.QAbstractItemView.EditingState and self.selected_names():
                 event.accept()
                 return True
         if obj is self.list and event.type() == QtCore.QEvent.KeyPress:
             key = event.key()
-            delete = key == QtCore.Qt.Key_Delete or (key == QtCore.Qt.Key_Backspace and sys.platform == "darwin")
+            delete = key == QtCore.Qt.Key_Delete or (key == QtCore.Qt.Key_Backspace and util.mac_keys())
             if delete and self.list.state() != QtWidgets.QAbstractItemView.EditingState:
                 self.delete_selected()
                 return True
@@ -1021,6 +1029,8 @@ class FeaturesView(QtWidgets.QWidget):
             if item.data(EYE):
                 add(util.tr("Hide") if item.data(EYE) == 1 else util.tr("Show"), "eye")
             add(util.tr("Unsuppress") if item.data(SUPPRESSED) else util.tr("Suppress"), "suppress")
+            for label, action, input_id in configurations.menu_items(obj):
+                add(label, ("config", action, input_id))
             if obj.isDerivedFrom("Sketcher::SketchObject"):
                 add(util.tr("View normal to sketch"), "normal")
                 add(util.tr("Export DXF..."), "dxf", util.command_exists("Sketcher_ExportDxf"))
@@ -1037,6 +1047,9 @@ class FeaturesView(QtWidgets.QWidget):
         key = actions.get(chosen)
         obj = doc.getObject(name)
         if key is None or obj is None:
+            return
+        if isinstance(key, tuple):
+            configurations.run_menu_item(obj, key[1], key[2])
             return
         if key == "edit":
             edit_object(obj)
@@ -1123,6 +1136,8 @@ class FeaturesView(QtWidgets.QWidget):
             if any(self._covers.get(n) == mine for n in linked(o)):
                 marks[row] = "child"
         self._marks = marks
+        self._marking = True  # the rebuild that draws the marks restores the selection
+        QtCore.QTimer.singleShot(200, lambda: setattr(self, "_marking", False))
         parents = sum(1 for v in marks.values() if v == "parent")
         children = len(marks) - parents
         util.status(util.tr("%s: uses %d (yellow), used by %d (green). Click a row to clear.") % (obj.Label, parents, children), 8000)
@@ -1135,15 +1150,6 @@ class FeaturesView(QtWidgets.QWidget):
             self._marks = {}
             self._keys = None
             self.rebuild()
-
-    @util.guarded
-    def _configurations(self):
-        try:
-            from PartDesign import ConfigurationsGui
-
-            ConfigurationsGui.openFor(self.doc_name, self.studio_name)
-        except Exception as err:
-            util.status(str(err))
 
 
 def select_object(obj):

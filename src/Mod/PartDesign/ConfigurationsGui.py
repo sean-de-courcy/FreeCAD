@@ -24,7 +24,7 @@ import PartDesign
 from PySide import QtCore, QtGui, QtWidgets
 
 PANEL = "Configurations"
-DOCK = "ConfigurationsDock"
+RAIL = "configurations"  # the panel's name in the shell's rail (chshell.rail)
 ROW_ID = QtCore.Qt.UserRole
 NEW_LIST_NAME = "Configuration"
 
@@ -130,10 +130,14 @@ class ConfigurationsPanel(QtWidgets.QWidget):
         self._pending = False
 
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 8)
+        # two rows: the panel is as narrow as the rail's side panel
+        top = QtWidgets.QHBoxLayout()
         head = QtWidgets.QHBoxLayout()
+        head.setSpacing(2)
         self.title = QtWidgets.QLabel()
         self.title.setObjectName("configStudio")
-        head.addWidget(self.title, 1)
+        top.addWidget(self.title, 1)
         self.addButton = QtWidgets.QToolButton()
         self.addButton.setObjectName("configAddInput")
         self.addButton.setText(_tr("Add input"))
@@ -143,7 +147,7 @@ class ConfigurationsPanel(QtWidgets.QWidget):
         menu.addAction(_tr("Checkbox"), self.promptAddCheckbox).setObjectName("configAddCheckbox")
         menu.addAction(_tr("Variable"), self.promptAddVariable).setObjectName("configAddVariable")
         self.addButton.setMenu(menu)
-        head.addWidget(self.addButton)
+        top.addWidget(self.addButton)
         self.renameButton = QtWidgets.QToolButton()
         self.renameButton.setObjectName("configRenameInput")
         self.renameButton.setText(_tr("Rename"))
@@ -162,6 +166,8 @@ class ConfigurationsPanel(QtWidgets.QWidget):
             b.clicked.connect(lambda checked=False, st=step: self.moveInput(self.currentInput(), st))
             head.addWidget(b)
             self.moveInputButtons.append(b)
+        head.addStretch(1)
+        layout.addLayout(top)
         layout.addLayout(head)
         # Onshape's "Configure Part Studio": the first input, a List "Configuration" with one row
         # "Default" (CP2-1); fields offer no configure item before it
@@ -665,49 +671,44 @@ class _Observer:
 
 
 # ------------------------------------------------------------------------- opening the panel
+def _rail():
+    """The shell's rail, which hosts the panel (None before the shell is up)"""
+    try:
+        import chshell
+
+        shell = chshell.get()
+        return shell.rail if shell is not None else None
+    except Exception:
+        return None
+
+
 def panel():
-    """The open panel, or None"""
-    mw = FreeCADGui.getMainWindow()
-    return mw.findChild(QtWidgets.QWidget, PANEL) if mw is not None else None
+    """The panel if the rail has made it (open or not), or None"""
+    rail = _rail()
+    page = rail.page(RAIL) if rail is not None else None
+    return page.panel if page is not None else None
 
 
 def showPanel(studio, inputId=None):
-    mw = FreeCADGui.getMainWindow()
-    dock = mw.findChild(QtWidgets.QDockWidget, DOCK)
-    if dock is None:
-        dock = QtWidgets.QDockWidget(_tr("Configurations"), mw)
-        dock.setObjectName(DOCK)
-        dock.setWidget(ConfigurationsPanel(dock))
-        mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
-    p = dock.widget()
-    p.setStudio(studio)
-    if inputId:
-        w = p.findChild(QtWidgets.QWidget, "configTab_" + inputId)
-        if w is not None:
-            p.tabs.setCurrentWidget(w)
-    dock.show()
-    dock.raise_()
-    return p
-
-
-def follow(docName, studioName):
-    """The Features list's studio changed: an open panel shows the new one"""
-    p = panel()
-    if p is None or not p.isVisible():
-        return
-    doc = FreeCAD.listDocuments().get(docName)
-    studio = studioOf(doc, studioName)
-    if studio is not p.studio:
-        p.setStudio(studio)
+    """Opens the rail's Configurations panel on studio (on inputId's tab when given)"""
+    rail = _rail()
+    if rail is None:
+        return None
+    rail.open(RAIL)
+    page = rail.page(RAIL)
+    if page is None:
+        return None
+    page.show_studio(studio, inputId)
+    return page.panel
 
 
 def closePanel():
-    mw = FreeCADGui.getMainWindow()
-    dock = mw.findChild(QtWidgets.QDockWidget, DOCK) if mw is not None else None
-    if dock is not None:
-        dock.widget().detach()
-        mw.removeDockWidget(dock)
-        dock.deleteLater()
+    rail = _rail()
+    if rail is not None and rail.current == RAIL:
+        rail.close()
+    p = panel()
+    if p is not None:
+        p.detach()
 
 
 # ------------------------------------------------------------------------ Configure a field
@@ -864,7 +865,7 @@ def variableProblem(inp, texts):
 
 
 def openFor(docName, studioName):
-    """The Features list's Configurations button: the panel of its studio"""
+    """The panel of a [document, studio name] pair's studio"""
     doc = FreeCAD.listDocuments().get(docName)
     studio = studioOf(doc, studioName)
     return showPanel(studio if studio is not None else doc)

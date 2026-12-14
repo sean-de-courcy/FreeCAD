@@ -57,6 +57,13 @@ class Rail(QtWidgets.QWidget):
         lay.setSpacing(4)
         self._add("variables", "x=", util.tr("Variables"), util.tr("The document's variables"), self._make_variables)
         self._add("measure", "↦", util.tr("Measure"), util.tr("Measure the selection ([)"), self._make_measure)
+        self._add(
+            "configurations",
+            "▤",
+            util.tr("Configurations"),
+            util.tr("The part studio's configurations: its inputs and the values they configure"),
+            self._make_configurations,
+        )
         lay.addStretch(1)
         self.ctx.changed.connect(self._context_changed)
 
@@ -84,6 +91,16 @@ class Rail(QtWidgets.QWidget):
         from . import measure
 
         return measure.MeasurePanel(self.shell, self.panel.stack)
+
+    def _make_configurations(self):
+        from . import configurations
+
+        return configurations.ConfigurationsPage(self.shell, self.panel.stack)
+
+    def page(self, name):
+        """The panel of `name` if it was made and is alive, else None."""
+        page = self.pages.get(name)
+        return page if page is not None and util.alive(page) else None
 
     def toggle(self, name):
         if self.current == name and self.panel.isVisible():
@@ -134,3 +151,8 @@ class Rail(QtWidgets.QWidget):
     @util.guarded
     def _context_changed(self, name):
         self.setVisible(name != C.DOCUMENTS)
+        # configurations are a Part Studio's
+        studio = name in (C.PART_STUDIO, C.SKETCH)
+        self.buttons["configurations"].setVisible(studio)
+        if not studio and self.current == "configurations" and self.panel.isVisible():
+            self.close()
