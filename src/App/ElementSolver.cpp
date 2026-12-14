@@ -7794,6 +7794,59 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             return found;
         };
+        // FreeCAD-CH (ops#1428, fix B): a tier-3 guess that lands on a strict part of a saved
+        // circle edge, while another edge on that circle shares a face with it, would take one
+        // piece of what the reference held. The pieces are listed and the entry breaks, as it
+        // does where each piece had its own reference (a refine fused a whole circle, a later
+        // edit leaves an arc of it in pieces: BoreChamferKeyway). Empty: no such pieces
+        auto circlePiecesOf = [&](int pick) {
+            std::vector<int> found;
+            if (saved->type != 'E' || saved->kind != "Circle" || !input.facesOf) {
+                return found;
+            }
+            auto onTheOldCircle = [&](int k) {
+                return hitWithinOldEdge(
+                    *saved,
+                    fingerprintOf(pool.elements[k]),
+                    input.diagonal,
+                    input.tolerances,
+                    input.continuationDistance
+                );
+            };
+            if (!onTheOldCircle(pick)) {
+                return found;
+            }
+            std::set<std::string> faces;
+            for (auto& face : input.facesOf(pool.elements[pick].index)) {
+                faces.insert(std::move(face));
+            }
+            for (std::size_t k = 0; k < pool.elements.size(); ++k) {
+                if (static_cast<int>(k) == pick || !onTheOldCircle(static_cast<int>(k))) {
+                    continue;
+                }
+                const auto others = input.facesOf(pool.elements[k].index);
+                if (std::any_of(others.begin(), others.end(), [&](const std::string& face) {
+                        return faces.count(face) > 0;
+                    })) {
+                    found.push_back(static_cast<int>(k));
+                }
+            }
+            if (!found.empty()) {
+                found.insert(found.begin(), pick);
+            }
+            return found;
+        };
+        auto breakOnCirclePieces = [&](const std::vector<int>& circlePieces) {
+            state.decided = true;
+            std::string listed;
+            for (int k : circlePieces) {
+                listed += (listed.empty() ? "" : ", ") + pool.elements[k].index;
+            }
+            state.outcome.evidence = "a guess would take one piece of the saved circle: " + listed
+                + " lie on it, sharing a face";
+            listCandidates(state, circlePieces, "piece");
+            listDropped(state);
+        };
 
         // Pieces. Under One they break the entry at once. Under Expand they resolve together.
         // Under Equivalent they resolve as one candidate if every piece gives the consumer the
@@ -8076,6 +8129,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 else if (wide.index >= 0) {
                     // G1: tier 3's wider rule among the structural survivors tier 2 keeps
                     const int pick = agree[wide.index];
+                    if (const auto circlePieces = circlePiecesOf(pick); !circlePieces.empty()) {
+                        breakOnCirclePieces(circlePieces);
+                        continue;
+                    }
                     state.geometryTier = 3;
                     state.guessKind = "nearest";
                     state.guessRole = "structural";
@@ -8349,6 +8406,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     }
                     const int pick = agree[wide.index];
                     if (twinBreaks(pick, agree, "geometric") || placeBreaks(pick, agree, "geometric")) {
+                        continue;
+                    }
+                    if (const auto circlePieces = circlePiecesOf(pick); !circlePieces.empty()) {
+                        breakOnCirclePieces(circlePieces);
                         continue;
                     }
                     state.geometric = true;
