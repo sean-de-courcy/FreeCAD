@@ -9656,7 +9656,6 @@ class MixedCoverageTest(unittest.TestCase):
             body.makeFillet(2.0, floor)
 
 
-
 class NotchEndFilletTest(unittest.TestCase):
     """ops#962, designed (notes fillet-notch-end-962): a stepped block (floor z 4, wall y 15, a rim
     behind it up to z 10) with a U-shaped channel (a half circle of radius RC under two flat sides)
@@ -12353,7 +12352,6 @@ def tipPockets(x1=15.0, bottom=-10.0):
     return block.cut(tools).removeSplitter()
 
 
-
 def tipLayout(corners, x0=5.0, x1=15.0, clip=None):
     """RB153's block (x 0..20, y -10..10, z -10..0) less a pocket per corner (yc, zc, R, side[, end]):
     a cylinder R about (yc, zc) along x from x0 to end (default x1), and a box beyond it toward side
@@ -13568,6 +13566,59 @@ def rm_ring_h6b():
 
 # Check 4's bound per mm of radius (FilletFallback.cpp, corner2PartTolerance)
 RM_PART_TOLERANCE = 2e-5
+# ... and for a ring built in sectors (corner2PartToleranceFloor + corner2PartSectorTolerance x r)
+RM_SECTOR_FLOOR = 2e-4
+RM_SECTOR_TOLERANCE = 4e-5
+
+
+def rm_twisted_points(phi, pll=False):
+    """The eave and ring corners of rm_ring_twisted()"""
+    turn = (lambda k: phi if k % 3 == 2 else 0.0) if pll else (lambda k: phi)
+    eave = [
+        V(
+            40.0 * math.cos(math.radians(30 * k + turn(k))),
+            40.0 * math.sin(math.radians(30 * k + turn(k))),
+            0.0,
+        )
+        for k in range(12)
+    ]
+    return eave, rm_ngon(10.0, 5.0)
+
+
+def rm_ring_twisted(phi, pll=False):
+    """9.28 (ops#1431; fg24's designed model of #22's corner ends): h6's peg, ring vertices at radius
+    10 and z 5, the eave a 12-gon of circumradius 40 at z 0 turned phi degrees about z. An eave edge
+    is then not parallel to its ring edge, and every roof sector is the bilinear patch between the two:
+    a loft that fans out along its ring edge and, extended, lies flat against the peg's wall at a
+    station past the edge's end (1.78 r past it at phi 10 and r 4.15 x the edge, 1.12 r at phi 15,
+    0.79 r at phi 20). pll: only every third eave corner is turned, so sectors 0, 3, 6 and 9 stay
+    planes: plane, loft, loft around the ring, as #22"""
+    eave, ring = rm_twisted_points(phi, pll)
+    bot = [V(p.x, p.y, -20.0) for p in eave]
+    faces = [
+        Part.Face(Part.makePolygon(bot + [bot[0]])),
+        Part.Face(Part.makePolygon(ring + [ring[0]])),
+    ]
+    for k in range(12):
+        j = (k + 1) % 12
+        faces.append(Part.Face(Part.makePolygon([bot[k], bot[j], eave[j], eave[k], bot[k]])))
+        if pll and k % 3 == 0:
+            faces.append(Part.Face(Part.makePolygon([eave[k], eave[j], ring[j], ring[k], eave[k]])))
+        else:
+            faces.append(Part.Face(rm_bilinear(eave[k], eave[j], ring[k], ring[j])))
+    shell = Part.Shell(faces)
+    shell.sewShape()
+    slab = Part.Solid(shell)
+    if slab.Volume < 0:
+        slab.reverse()
+    base = slab.fuse(rm_prism(rm_ngon(10.0, -5.0), 45.0)).removeSplitter()
+    assert base.isValid() and len(base.Solids) == 1 and len(base.Faces) == 38, "F %d" % len(
+        base.Faces
+    )
+    picks = rm_ring_picks(base)
+    assert len(picks) == 12, "%d picks" % len(picks)
+    return base, picks
+
 
 # Test 18's volumes: section 4's construction, which corner2PartRing() leaves these rings to (h6's
 # vertices are all Corner2Mitre4's, D's are three-edge); measured on fix/i1136-corner2part, 12-02
@@ -14060,13 +14111,15 @@ class RingMitreTest(unittest.TestCase):
         self.skipTest("today's outcome not measured and no Onshape row (O15): asserted once it is")
 
     # ---- Corner2Part (ops#1136 section 9, 9.6; continuing 4.6's numbering) ----
-    def assertPartRing(self, base, result, picks, r, cylinders, splines, split=False):
+    def assertPartRing(self, base, result, picks, r, cylinders, splines, split=False, bound=None):
         """9.6's assertions for a ring with lofts: one solid, valid, tolerance under check 4's bound, one new face
         per picked edge, every base face kept; every crease point on both its faces; returns the new
         faces and the creases"""
         self.assertTrue(result.isValid())
         self.assertEqual(len(result.Solids), 1)
-        self.assertLessEqual(result.getTolerance(1), RM_PART_TOLERANCE * max(1.0, r))
+        if bound is None:
+            bound = RM_PART_TOLERANCE * max(1.0, r)
+        self.assertLessEqual(result.getTolerance(1), bound)
         self.assertEqual(len(result.Faces), len(base.Faces) + len(picks))
         count = lambda shape, kind: sum(1 for f in shape.Faces if f.Surface.TypeId == kind)
         self.assertEqual(count(result, "Part::GeomCylinder"), cylinders)
@@ -14102,7 +14155,7 @@ class RingMitreTest(unittest.TestCase):
             for u in (a, (2 * a + b) / 3, (a + 2 * b) / 3, b):
                 p = Part.Vertex(e.valueAt(u))
                 for g in result.ancestorsOfType(e, Part.Face):
-                    self.assertLess(g.distToShape(p)[0], RM_PART_TOLERANCE * max(1.0, r))
+                    self.assertLess(g.distToShape(p)[0], bound)
         return new, creases
 
     def testLeaningPegFaceRound(self):
@@ -14342,6 +14395,141 @@ class RingMitreTest(unittest.TestCase):
     def testUpToNextThroughLoftRounds(self):
         """16. Up to next through test 15's rounds (the #24 pattern), expected by RB268's rule"""
         self.skipTest("deferred with test 6 (ops#1136 4.6, 6; 9.6, 16): needs a sketched Pocket and its quadrature")
+
+    def assertFanningRing(self, phi, pll, r, cylinders, splines):
+        """A ring of rm_ring_twisted() built in sectors (9.28): assertPartRing's assertions under the
+        sectors' bound; every loft's round a rolling ball's surface, its centre r from the peg's wall
+        and r from the loft's own patch, extended on the side where it does not fold"""
+        base, picks = rm_ring_twisted(phi, pll)
+        eave, ring = rm_twisted_points(phi, pll)
+        result = base.makeFillet(r, picks)
+        self.assertEqual(len(result.Faces), 50)
+        new, creases = self.assertPartRing(
+            base,
+            result,
+            picks,
+            r,
+            cylinders,
+            splines,
+            bound=RM_SECTOR_FLOOR + RM_SECTOR_TOLERANCE * r,
+        )
+        lofts = []
+        for k in range(12):
+            if pll and k % 3 == 0:
+                continue
+            j = (k + 1) % 12
+            p = lambda u, v: (
+                eave[k] * ((1 - u) * (1 - v))
+                + eave[j] * (u * (1 - v))
+                + ring[k] * ((1 - u) * v)
+                + ring[j] * (u * v)
+            )
+            # (along the ring edge 4 edges past each end: short of the stations where the patch lies
+            # flat against the wall, 5.7 edges past at phi 15)
+            lofts.append(Part.Face(rm_bilinear(p(-4, -1), p(5, -1), p(-4, 1.2), p(5, 1.2))))
+        # The peg's walls: the vertical planes near the axis (the eave's walls are 38 from it)
+        walls = [
+            g.Surface
+            for g in base.Faces
+            if g.Surface.TypeId == "Part::GeomPlane"
+            and abs(g.Surface.Axis.z) < 1e-9
+            and abs(g.Surface.Axis.dot(g.Surface.Position)) < 12
+        ]
+        self.assertEqual(len(walls), 12)
+        measured = 0
+        for f in new:
+            if f.Surface.TypeId != "Part::GeomBSplineSurface":
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            ball = (
+                lambda a, b: f.valueAt(u0 + a * (u1 - u0), v0 + b * (v1 - v0))
+                + f.normalAt(u0 + a * (u1 - u0), v0 + b * (v1 - v0)) * r
+            )
+            mid = ball(0.5, 0.5)
+            own = min(lofts, key=lambda g: abs(g.distToShape(Part.Vertex(mid))[0] - r))
+            wall_plane = min(walls, key=lambda s: abs(abs(s.Axis.dot(mid - s.Position)) - r))
+            for a, b in ((0.25, 0.25), (0.5, 0.5), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)):
+                centre = ball(a, b)
+                self.assertLess(
+                    abs(own.distToShape(Part.Vertex(centre))[0] - r), 1e-7 * max(1.0, r)
+                )
+                self.assertLess(
+                    abs(abs(wall_plane.Axis.dot(centre - wall_plane.Position)) - r),
+                    1e-7 * max(1.0, r),
+                )
+            measured += 1
+        self.assertEqual(measured, splines)
+        # The lofts' faces are back on patches of their own size: each on the loft's own map over the
+        # rectangle that holds the loft's own, [0, 1] x [0, 1], and the face's (a loft gains a strip
+        # past its end), not on the construction's grown patch, which covers the whole ring's box
+        bilinear = 0
+        for f in result.Faces:
+            s = f.Surface
+            if s.TypeId != "Part::GeomBSplineSurface" or (s.UDegree, s.VDegree) != (1, 1):
+                continue
+            bilinear += 1
+            u0, u1, v0, v1 = f.ParameterRange
+            hull = (min(0.0, u0), max(1.0, u1), min(0.0, v0), max(1.0, v1))
+            self.assertLess(
+                max(abs(a - b) for a, b in zip(s.bounds(), hull)), 1e-6, f"{s.bounds()} for {hull}"
+            )
+            self.assertLess(hull[1] - hull[0], 1.5)
+            self.assertLess(hull[3] - hull[2], 1.5)
+        self.assertEqual(bilinear, 8 if pll else 12)
+        # (the rounds' surfaces span their slabs: the result's box by its poles is 1.4 to 1.5 times the
+        # base's; with a grown patch left under a face it is several times that)
+        self.assertLess(result.BoundBox.DiagonalLength, 2.0 * base.BoundBox.DiagonalLength)
+        return base, result, new, creases
+
+    def testFanningLoftRingInSectors(self):
+        """18. The twisted ring (9.28, ops#1431) at phi 10 and 15, r 4.15 x the ring edge (#22's ratio):
+        every loft fans out, and 9.4's rounds cannot run on 1.7 r past their ends (the wedge folds at
+        the flat station). Built in sectors: one valid solid, F38 -> F50, 12 B-spline rounds, each a
+        rolling ball's surface, 12 creases each on both of its rounds, every loft one face. The ring
+        maps onto itself by a turn of 30 degrees, so the 12 rounds have one area and the 12 creases
+        one length. dV is this construction's own (no Onshape row); a build of the same sectors from
+        Part's Booleans on OCCT's uncorrected blends gave 5805.588 and 5914.563, off by those blends'
+        distance from a rolling ball"""
+        r = 4.15 * 2 * 10.0 * math.sin(math.pi / 12)
+        for phi, volume in ((10.0, 5808.369743), (15.0, 5920.572132)):
+            with self.subTest(phi=phi):
+                base, result, new, creases = self.assertFanningRing(
+                    phi, False, r, cylinders=0, splines=12
+                )
+                areas = [f.Area for f in new]
+                self.assertLess(max(areas) - min(areas), 1e-4 * max(areas))
+                lengths = [e.Length for e in creases]
+                self.assertEqual(len(lengths), 12)
+                self.assertLess(max(lengths) - min(lengths), 1e-3 * max(lengths))
+                dv = result.cut(base).Volume - base.cut(result).Volume
+                self.assertLessEqual(abs(dv - volume), 1e-5 * volume)
+
+    def testFanningPlaneLoftLoftRing(self):
+        """18a. #22's kind on designed numbers: plane, loft, loft around the ring (every third eave
+        corner turned 15 degrees), so that a plane's round (a cylinder) meets a fanning loft's round at
+        a plane|loft hip. Built in sectors: F38 -> F50, 4 cylinders and 8 rolling-ball rounds. The
+        ring maps onto itself by a turn of 90 degrees: the 4 cylinders have one area. dV is this
+        construction's own (no Onshape row)"""
+        r = 4.15 * 2 * 10.0 * math.sin(math.pi / 12)
+        base, result, new, creases = self.assertFanningRing(15.0, True, r, cylinders=4, splines=8)
+        areas = [f.Area for f in new if f.Surface.TypeId == "Part::GeomCylinder"]
+        self.assertEqual(len(areas), 4)
+        self.assertLess(max(areas) - min(areas), 1e-4 * max(areas))
+        dv = result.cut(base).Volume - base.cut(result).Volume
+        self.assertLessEqual(abs(dv - 5731.229027), 1e-5 * 5731.229027)
+
+    def testFanningLoftRingPastItsFlatStation(self):
+        """18b. The twisted ring at phi 20: a round's own sector reaches the station where its loft lies
+        flat against the wall (0.79 r past the edge's end; the sector needs 0.78 r and a guard). No
+        wedge exists there for OCCT's fillet to round, so Corner2Part refuses and today's outcome
+        stands: never the sectors' 50 faces"""
+        r = 4.15 * 2 * 10.0 * math.sin(math.pi / 12)
+        base, picks = rm_ring_twisted(20.0)
+        try:
+            result = base.makeFillet(r, picks)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return
+        self.assertNotEqual(len(result.Faces), 50)
 
     def testCorner2PartRefusalsKeepTodaysResult(self):
         """17. What 9.5 refuses keeps today's result: h0 leaning at r 20 (the leaning round's face is
