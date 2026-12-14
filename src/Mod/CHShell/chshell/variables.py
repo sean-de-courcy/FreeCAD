@@ -11,17 +11,7 @@ from . import util
 
 
 def variables_widget():
-    try:
-        w = Gui.Shell.variablesView()
-        if w is not None:
-            return w
-    except Exception:
-        pass
-    mw = util.main_window()
-    for w in mw.findChildren(QtWidgets.QWidget, "Variables"):
-        if not isinstance(w, QtWidgets.QDockWidget):
-            return w
-    return None
+    return Gui.Shell.variablesView()
 
 
 class VariablesPanel(QtWidgets.QWidget):

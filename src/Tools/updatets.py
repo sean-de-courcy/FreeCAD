@@ -137,11 +137,6 @@ directories = [
         "tsdir": "Gui/Resources/translations",
     },
     {
-        "tsname": "StartPage",
-        "workingdir": "./src/Mod/Start/",
-        "tsdir": "Gui/Resources/translations",
-    },
-    {
         "tsname": "Surface",
         "workingdir": "./src/Mod/Surface/",
         "tsdir": "Gui/Resources/translations",

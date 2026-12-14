@@ -56,7 +56,6 @@
 #include "Widgets.h"
 #include "Workbench.h"
 #include "WorkbenchManager.h"
-#include "WorkbenchSelector.h"
 #include "ShortcutManager.h"
 #include "Tools.h"
 
@@ -677,23 +676,8 @@ QAction* WorkbenchGroup::getOrCreateAction(const QString& wbName)
 
 void WorkbenchGroup::addTo(QWidget* widget)
 {
-    if (widget->inherits("QToolBar")) {
-        ParameterGrp::handle hGrp;
-        hGrp = App::GetApplication().GetParameterGroupByPath(
-            "User parameter:BaseApp/Preferences/Workbenches"
-        );
-
-        QWidget* workbenchSelectorWidget;
-        if (hGrp->GetInt("WorkbenchSelectorType", 0) == 0) {
-            workbenchSelectorWidget = new WorkbenchComboBox(this, widget);
-        }
-        else {
-            workbenchSelectorWidget = new WorkbenchTabWidget(this, widget);
-        }
-
-        static_cast<QToolBar*>(widget)->addWidget(workbenchSelectorWidget);
-    }
-    else if (widget->inherits("QMenu")) {
+    // FreeCAD-CH (ops#1419): no selector widget; a tab's kind fixes its tools
+    if (widget->inherits("QMenu")) {
         auto menu = qobject_cast<QMenu*>(widget);
         menu = menu->addMenu(action()->text());
         menu->addActions(getEnabledWbActions());
@@ -1441,52 +1425,6 @@ void RedoAction::setVisible(bool check)
 {
     Action::setVisible(check);
     _toolAction->setVisible(check);
-}
-
-// --------------------------------------------------------------------
-
-DockWidgetAction::DockWidgetAction(Command* pcCmd, QObject* parent)
-    : Action(pcCmd, parent)
-    , _menu(nullptr)
-{}
-
-DockWidgetAction::~DockWidgetAction()
-{
-    delete _menu;
-}
-
-void DockWidgetAction::addTo(QWidget* widget)
-{
-    if (!_menu) {
-        _menu = new QMenu();
-        action()->setMenu(_menu);
-        getMainWindow()->setDockWindowMenu(_menu);
-    }
-
-    widget->addAction(action());
-}
-
-// --------------------------------------------------------------------
-
-ToolBarAction::ToolBarAction(Command* pcCmd, QObject* parent)
-    : Action(pcCmd, parent)
-    , _menu(nullptr)
-{}
-
-ToolBarAction::~ToolBarAction()
-{
-    delete _menu;
-}
-
-void ToolBarAction::addTo(QWidget* widget)
-{
-    if (!_menu) {
-        _menu = new QMenu();
-        action()->setMenu(_menu);
-        getMainWindow()->setToolBarMenu(_menu);
-    }
-
-    widget->addAction(action());
 }
 
 // --------------------------------------------------------------------

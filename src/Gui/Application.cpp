@@ -162,7 +162,6 @@
 #include "QtWidgets.h"
 
 #include <FreeCADStyle.h>
-#include <OverlayManager.h>
 #include <ParamHandler.h>
 #include <Base/ServiceProvider.h>
 
@@ -498,7 +497,6 @@ void Application::initStyleParameterManager()
             bool tiledBG = hGrp->GetBool("TiledBackground", false);
 
             setStyleSheet(QString::fromStdString(sheet), tiledBG);
-            OverlayManager::instance()->refresh(nullptr, true);
         }
     );
 
@@ -2893,9 +2891,6 @@ void Application::runApplication()
     Application app(true);
     StartupProcess::applyFirstStartPack();
     StartupProcess::reapplyPackColours();
-    if (StartupProcess::migrateForkSettings(App::GetApplication().GetUserParameter())) {
-        Base::Console().log("Settings: reset toolbars left by an earlier FreeCAD-CH build (ops#882)\n");
-    }
     MainWindow mw;
     mw.setProperty("QuitOnClosed", true);
 
@@ -3121,7 +3116,6 @@ void Application::reloadStyleSheet()
     d->styleParameterManager->reload();
 
     setStyleSheet(qssFile, tiledBackground);
-    OverlayManager::instance()->refresh(nullptr, true);
 }
 
 QString Application::replaceVariablesInQss(const QString& qssText)

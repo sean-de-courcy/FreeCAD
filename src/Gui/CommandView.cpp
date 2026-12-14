@@ -83,9 +83,6 @@
 #include "Macro.h"
 #include "MainWindow.h"
 #include "Navigation/NavigationStyle.h"
-#include "OverlayParams.h"
-#include "OverlayManager.h"
-#include "OverlayWidgets.h"
 #include "SceneInspector.h"
 #include "Selection.h"
 #include "Selection/BoxSelection.h"
@@ -3815,286 +3812,6 @@ Action* StdCmdSelBoundingBox::createAction()
 }
 
 //===========================================================================
-// Std_DockOverlayAll
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayAll)
-
-StdCmdDockOverlayAll::StdCmdDockOverlayAll()
-    : Command("Std_DockOverlayAll")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("Toggle Overl&ay for All Panels");
-    sToolTipText = QT_TR_NOOP("Toggles overlay mode for all docked panels");
-    sWhatsThis = "Std_DockOverlayAll";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdDockOverlayAll::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleAll);
-}
-
-//===========================================================================
-// Std_DockOverlayTransparentAll
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayTransparentAll)
-
-StdCmdDockOverlayTransparentAll::StdCmdDockOverlayTransparentAll()
-    : Command("Std_DockOverlayTransparentAll")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("Toggle Tra&nsparent Panels");
-    sToolTipText = QT_TR_NOOP(
-        "Toggles transparent mode for all docked overlay panels.\n"
-        "This makes the docked panels stay transparent at all times."
-    );
-    sWhatsThis = "Std_DockOverlayTransparentAll";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdDockOverlayTransparentAll::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleTransparentAll);
-}
-
-//===========================================================================
-// Std_DockOverlayToggle
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggle)
-
-StdCmdDockOverlayToggle::StdCmdDockOverlayToggle()
-    : Command("Std_DockOverlayToggle")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("Toggle &Overlay");
-    sToolTipText = QT_TR_NOOP("Toggles overlay mode for the docked window under the cursor");
-    sWhatsThis = "Std_DockOverlayToggle";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggle::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleActive);
-}
-
-//===========================================================================
-// Std_DockOverlayToggleTransparent
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggleTransparent)
-
-StdCmdDockOverlayToggleTransparent::StdCmdDockOverlayToggleTransparent()
-    : Command("Std_DockOverlayToggleTransparent")
-{
-    sGroup = "Standard-View";
-    sMenuText = QT_TR_NOOP("Toggle Tran&sparent Mode");
-    sToolTipText = QT_TR_NOOP(
-        "Toggles transparent mode for the docked panel under cursor.\n"
-        "This makes the docked panel stay transparent at all times."
-    );
-    sWhatsThis = "Std_DockOverlayToggleTransparent";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggleTransparent::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleTransparent);
-}
-
-//===========================================================================
-// Std_DockOverlayToggleLeft
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggleLeft)
-
-StdCmdDockOverlayToggleLeft::StdCmdDockOverlayToggleLeft()
-    : Command("Std_DockOverlayToggleLeft")
-{
-    sGroup = "Standard-View";
-    sMenuText = QT_TR_NOOP("Toggle &Left");
-    sToolTipText = QT_TR_NOOP("Toggles the visibility of the left overlay panel");
-    sWhatsThis = "Std_DockOverlayToggleLeft";
-    sStatusTip = sToolTipText;
-    sAccel = "Ctrl+Left";
-    sPixmap = "Std_DockOverlayToggleLeft";
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggleLeft::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleLeft);
-}
-
-//===========================================================================
-// Std_DockOverlayToggleRight
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggleRight)
-
-StdCmdDockOverlayToggleRight::StdCmdDockOverlayToggleRight()
-    : Command("Std_DockOverlayToggleRight")
-{
-    sGroup = "Standard-View";
-    sMenuText = QT_TR_NOOP("Toggle &Right");
-    sToolTipText = QT_TR_NOOP("Toggles the visibility of the right overlay panel");
-    sWhatsThis = "Std_DockOverlayToggleRight";
-    sStatusTip = sToolTipText;
-    sAccel = "Ctrl+Right";
-    sPixmap = "Std_DockOverlayToggleRight";
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggleRight::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleRight);
-}
-
-//===========================================================================
-// Std_DockOverlayToggleTop
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggleTop)
-
-StdCmdDockOverlayToggleTop::StdCmdDockOverlayToggleTop()
-    : Command("Std_DockOverlayToggleTop")
-{
-    sGroup = "Standard-View";
-    sMenuText = QT_TR_NOOP("Toggle &Top");
-    sToolTipText = QT_TR_NOOP("Toggles the visibility of the top overlay panel");
-    sWhatsThis = "Std_DockOverlayToggleTop";
-    sStatusTip = sToolTipText;
-    sAccel = "Ctrl+Up";
-    sPixmap = "Std_DockOverlayToggleTop";
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggleTop::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleTop);
-}
-
-//===========================================================================
-// Std_DockOverlayToggleBottom
-//===========================================================================
-
-DEF_STD_CMD(StdCmdDockOverlayToggleBottom)
-
-StdCmdDockOverlayToggleBottom::StdCmdDockOverlayToggleBottom()
-    : Command("Std_DockOverlayToggleBottom")
-{
-    sGroup = "Standard-View";
-    sMenuText = QT_TR_NOOP("Toggle &Bottom");
-    sToolTipText = QT_TR_NOOP("Toggles the visibility of the bottom overlay panel");
-    sWhatsThis = "Std_DockOverlayToggleBottom";
-    sStatusTip = sToolTipText;
-    sAccel = "Ctrl+Down";
-    sPixmap = "Std_DockOverlayToggleBottom";
-    eType = 0;
-}
-
-void StdCmdDockOverlayToggleBottom::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-    OverlayManager::instance()->setOverlayMode(OverlayManager::OverlayMode::ToggleBottom);
-}
-
-//===========================================================================
-// Std_DockOverlayMouseTransparent
-//===========================================================================
-
-DEF_STD_CMD_AC(StdCmdDockOverlayMouseTransparent)
-
-StdCmdDockOverlayMouseTransparent::StdCmdDockOverlayMouseTransparent()
-    : Command("Std_DockOverlayMouseTransparent")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("Bypass &Mouse Events in Overlay Panels");
-    sToolTipText = QT_TR_NOOP("Bypasses all mouse events in docked overlay panels");
-    sWhatsThis = "Std_DockOverlayMouseTransparent";
-    sStatusTip = sToolTipText;
-    sAccel = "T, T";
-    eType = NoTransaction;
-}
-
-void StdCmdDockOverlayMouseTransparent::activated(int iMsg)
-{
-    (void)iMsg;
-    bool checked = !OverlayManager::instance()->isMouseTransparent();
-    OverlayManager::instance()->setMouseTransparent(checked);
-    if (_pcAction) {
-        _pcAction->setBlockedChecked(checked);
-    }
-}
-
-Action* StdCmdDockOverlayMouseTransparent::createAction()
-{
-    Action* pcAction = Command::createAction();
-    pcAction->setCheckable(true);
-    pcAction->setIcon(QIcon());
-    _pcAction = pcAction;
-    isActive();
-    return pcAction;
-}
-
-bool StdCmdDockOverlayMouseTransparent::isActive()
-{
-    bool checked = OverlayManager::instance()->isMouseTransparent();
-    if (_pcAction && _pcAction->isChecked() != checked) {
-        _pcAction->setBlockedChecked(checked);
-    }
-    return true;
-}
-
-// ============================================================================
-
-class StdCmdDockOverlay: public GroupCommand
-{
-public:
-    StdCmdDockOverlay()
-        : GroupCommand("Std_DockOverlay")
-    {
-        sGroup = "View";
-        sMenuText = QT_TR_NOOP("Overlay Docked Panel");
-        sToolTipText = QT_TR_NOOP("Sets the docked panel in overlay mode");
-        sWhatsThis = "Std_DockOverlay";
-        sStatusTip = sToolTipText;
-        eType = 0;
-        bCanLog = false;
-
-        addCommand(new StdCmdDockOverlayAll());
-        addCommand(new StdCmdDockOverlayTransparentAll());
-        addCommand();
-        addCommand(new StdCmdDockOverlayToggle());
-        addCommand(new StdCmdDockOverlayToggleTransparent());
-        addCommand();
-        addCommand(new StdCmdDockOverlayMouseTransparent());
-        addCommand();
-        addCommand(new StdCmdDockOverlayToggleLeft());
-        addCommand(new StdCmdDockOverlayToggleRight());
-        addCommand(new StdCmdDockOverlayToggleTop());
-        addCommand(new StdCmdDockOverlayToggleBottom());
-    };
-    virtual const char* className() const
-    {
-        return "StdCmdDockOverlay";
-    }
-};
-
-//===========================================================================
 // Std_ToggleBottomPanels
 //===========================================================================
 
@@ -4707,9 +4424,8 @@ void StdCmdSelectOther::activated(int iMsg)
     // From the 3D view's context menu, the list opens at the right click and lists what lay under
     // it: the navigation style keeps the position while the menu lives (ops#640). From the key,
     // it opens at the cursor, which has to be over the 3D view itself: not over another window in
-    // front of it (a floating panel), nor over an overlay panel where it keeps the mouse. Where an
-    // overlay panel lets a click through to the view (a transparent spot, as OverlayManager
-    // decides it), it counts as the view. From the Tools menu, the cursor is where the menu closed.
+    // front of it (a floating panel) or over it (the dialog card). From the Tools menu, the
+    // cursor is where the menu closed.
     const qreal devicePixelRatio = widget->devicePixelRatioF();
     const std::optional<SbVec2s>& rightClick = viewer->navigationStyle()->getRightClickPosition();
     QPoint cursor = QCursor::pos();
@@ -4729,10 +4445,6 @@ void StdCmdSelectOther::activated(int iMsg)
                  under = under->parentWidget()) {
                 if (under == widget) {
                     return true;
-                }
-                if (auto* overlay = qobject_cast<OverlayTabWidget*>(under)) {
-                    return OverlayParams::getDockOverlayAutoMouseThrough()
-                        && overlay->testAlpha(cursor, 1) == 0;
                 }
             }
             return false;
@@ -4878,7 +4590,6 @@ void CreateViewStdCommands()
     rcCmdMgr.addCommand(new StdCmdAxisCross());
     rcCmdMgr.addCommand(new StdCmdSelBoundingBox());
     rcCmdMgr.addCommand(new StdCmdTreeViewActions());
-    rcCmdMgr.addCommand(new StdCmdDockOverlay());
     rcCmdMgr.addCommand(new StdCmdToggleBottomPanels());
 
     auto hGrp = App::GetApplication().GetParameterGroupByPath(

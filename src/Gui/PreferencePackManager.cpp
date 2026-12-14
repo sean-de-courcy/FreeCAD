@@ -37,7 +37,6 @@
 #include "Base/Console.h"
 #include "DockWindowManager.h"
 #include "MainWindow.h"
-#include "ToolBarManager.h"
 
 #include <Application.h>
 #include <App/Application.h>
@@ -73,15 +72,12 @@ PreferencePack::PreferencePack(const fs::path& path, const App::Metadata& metada
 
     auto qssPaths = QDir::searchPaths(QStringLiteral("qss"));
     auto cssPaths = QDir::searchPaths(QStringLiteral("css"));
-    auto overlayPaths = QDir::searchPaths(QStringLiteral("overlay"));
 
     qssPaths.append(QString::fromStdString(Base::FileInfo::pathToString(_path)));
     cssPaths.append(QString::fromStdString(Base::FileInfo::pathToString(_path)));
-    overlayPaths.append(QString::fromStdString(Base::FileInfo::pathToString(_path) + "/overlay"));
 
     QDir::setSearchPaths(QStringLiteral("qss"), qssPaths);
     QDir::setSearchPaths(QStringLiteral("css"), cssPaths);
-    QDir::setSearchPaths(QStringLiteral("overlay"), overlayPaths);
 }
 
 std::string PreferencePack::name() const
@@ -377,19 +373,6 @@ bool PreferencePackManager::apply(const std::string& preferencePackName) const
         preferencePack != _preferencePacks.end()) {
         BackupCurrentConfig();
         bool wasApplied = preferencePack->second.apply();
-        // Without a main window (the first-start pack, ops#605) the window reads the state itself
-        if (wasApplied && getMainWindow()) {
-            // If the visibility state of the dock windows was changed we have to manually reload
-            // their state
-            Gui::DockWindowManager* pDockMgr = Gui::DockWindowManager::instance();
-            pDockMgr->loadState();
-
-            // Same goes for toolbars:
-            Gui::ToolBarManager* pToolbarMgr = Gui::ToolBarManager::getInstance();
-            pToolbarMgr->restoreState();
-
-            // TODO: Are there other things that have to be manually triggered?
-        }
         return wasApplied;
     }
     else {
@@ -502,14 +485,6 @@ static void copyTemplateParameters(
 )
 {
     auto userParameterHandle = App::GetApplication().GetParameterGroupByPath(path.c_str());
-
-    // Ensure that the DockWindowManager has saved its current state:
-    Gui::DockWindowManager* pDockMgr = Gui::DockWindowManager::instance();
-    pDockMgr->saveState();
-
-    // Do the same for ToolBars
-    Gui::ToolBarManager* pToolbarMgr = Gui::ToolBarManager::getInstance();
-    pToolbarMgr->saveState();
 
     auto boolMap = templateGroup->GetBoolMap();
     for (const auto& kv : boolMap) {

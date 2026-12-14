@@ -115,17 +115,12 @@ private:
     std::stack<status> StatusStack;
 
     std::map<App::Document*, Gui::TaskView::TaskDialog*> ActiveDialogs;
-    int oldTabIndex;
 
 private:
     /// Construction
     ControlSingleton();
     /// Destruction
     ~ControlSingleton() override;
-    void showDockWidget(QWidget*);
-    QTabBar* findTabBar(QDockWidget*) const;
-    void aboutToShowDialog(QDockWidget* widget);
-    void aboutToHideDialog(QDockWidget* widget);
 
     // Returns attachTo if not nullptr, otherwise return the active document
     static App::Document* docOrDefault(App::Document* attachedTo);

@@ -20,23 +20,13 @@
  *                                                                         *
  ***************************************************************************/
 
-#include <array>
 #include <QAction>
-#include <QApplication>
 #include <QDockWidget>
 #include <QMap>
-#include <QMouseEvent>
 #include <QPointer>
-#include <QTimer>
-
-#include <boost/algorithm/string/predicate.hpp>
-
-#include <App/Application.h>
-#include <Base/Tools.h>
 
 #include "DockWindowManager.h"
 #include "MainWindow.h"
-#include "OverlayManager.h"
 
 
 using namespace Gui;
@@ -92,76 +82,10 @@ const QList<DockWindowItem>& DockWindowItems::dockWidgets() const
 namespace Gui
 {
 
-class DockWidgetEventFilter: public QObject
-{
-public:
-    bool eventFilter(QObject* o, QEvent* e)
-    {
-        if (!o->isWidgetType() || e->type() != QEvent::MouseMove) {
-            return false;
-        }
-        auto widget = qobject_cast<QDockWidget*>(o);
-        if (!widget || !widget->isFloating()) {
-            if (overridden) {
-                overridden = false;
-                QApplication::restoreOverrideCursor();
-            }
-            return false;
-        }
-        if (static_cast<QMouseEvent*>(e)->buttons() != Qt::NoButton) {
-            return false;
-        }
-        auto pos = QCursor::pos();
-        QPoint topLeft = widget->mapToGlobal(QPoint(cursorMargin, cursorMargin));
-        int h = widget->frameGeometry().height();
-        int w = widget->frameGeometry().width();
-        QPoint bottomRight = widget->mapToGlobal(QPoint(w - cursorMargin, h - cursorMargin));
-        bool left = QRect(topLeft - QPoint(cursorMargin, cursorMargin), QSize(cursorMargin, h))
-                        .contains(pos);
-        bool right = QRect(bottomRight.x(), topLeft.y(), cursorMargin, h).contains(pos);
-        bool bottom = QRect(topLeft.x() - cursorMargin, bottomRight.y(), w, cursorMargin).contains(pos);
-        auto cursor = Qt::ArrowCursor;
-        if (left && bottom) {
-            cursor = Qt::SizeBDiagCursor;
-        }
-        else if (right && bottom) {
-            cursor = Qt::SizeFDiagCursor;
-        }
-        else if (bottom) {
-            cursor = Qt::SizeVerCursor;
-        }
-        else if (left || right) {
-            cursor = Qt::SizeHorCursor;
-        }
-        else if (overridden) {
-            overridden = false;
-            QApplication::restoreOverrideCursor();
-            return false;
-        }
-        if (overridden) {
-            QApplication::changeOverrideCursor(cursor);
-        }
-        else {
-            overridden = true;
-            QApplication::setOverrideCursor(cursor);
-        }
-        return false;
-    }
-
-    bool overridden = false;
-    int cursorMargin = 5;
-};
-
 struct DockWindowManagerP
 {
     QList<QDockWidget*> _dockedWindows;
     QMap<QString, QPointer<QWidget>> _dockWindows;
-    DockWindowItems _dockWindowItems;
-    ParameterGrp::handle _hPref;
-    fastsignals::advanced_scoped_connection _connParam;
-    QTimer _timer;
-    DockWidgetEventFilter _dockWidgetEventFilter;
-    QPointer<OverlayManager> overlayManager;
 };
 }  // namespace Gui
 
@@ -184,65 +108,12 @@ void DockWindowManager::destruct()
 DockWindowManager::DockWindowManager()
 {
     d = new DockWindowManagerP;
-    d->_hPref = App::GetApplication().GetUserParameter().GetGroup("BaseApp/MainWindow/DockWindows");
-
-    auto grp = App::GetApplication().GetUserParameter().GetGroup("BaseApp/Preferences/DockWindows");
-    if (grp->GetBool("ActivateOverlay", true)) {
-        setupOverlayManagement();
-    }
 }
 
 DockWindowManager::~DockWindowManager()
 {
     d->_dockedWindows.clear();
     delete d;
-}
-
-bool DockWindowManager::isOverlayActivated() const
-{
-    return (d->overlayManager != nullptr);
-}
-
-void DockWindowManager::setupOverlayManagement()
-{
-    d->overlayManager = OverlayManager::instance();
-
-    qApp->installEventFilter(&d->_dockWidgetEventFilter);
-
-    d->_dockWidgetEventFilter.cursorMargin = d->_hPref->GetInt("CursorMargin", 5);
-    d->_connParam = d->_hPref->Manager()->signalParamChanged.connect(
-        [this](ParameterGrp* Param, ParameterGrp::ParamType Type, const char* name, const char*) {
-            if (Param == d->_hPref) {
-                switch (Type) {
-                    case ParameterGrp::ParamType::FCBool:
-                        // For batch process UI setting changes, e.g. loading new preferences
-                        d->_timer.start(100);
-                        break;
-                    case ParameterGrp::ParamType::FCInt:
-                        if (name && boost::equals(name, "CursorMargin")) {
-                            d->_dockWidgetEventFilter.cursorMargin
-                                = d->_hPref->GetInt("CursorMargin", 5);
-                        }
-                        break;
-                    default:
-                        break;
-                }
-            }
-        },
-        fastsignals::advanced_tag()
-    );
-
-    d->_timer.setSingleShot(true);
-
-    connect(&d->_timer, &QTimer::timeout, [this]() {
-        for (auto w : this->getDockWindows()) {
-            if (auto dw = qobject_cast<QDockWidget*>(w)) {
-                QSignalBlocker blocker(dw);
-                QByteArray dockName = dw->toggleViewAction()->data().toByteArray();
-                dw->setVisible(d->_hPref->GetBool(dockName, dw->isVisible()));
-            }
-        }
-    });
 }
 
 /**
@@ -262,13 +133,8 @@ QDockWidget* DockWindowManager::addDockWindow(const char* name, QWidget* widget,
     MainWindow* mw = getMainWindow();
     dw = new QDockWidget(mw);
 
-    if (d->overlayManager) {
-        d->overlayManager->setupTitleBar(dw);
-    }
-
-    // Note: By default all dock widgets are hidden but the user can show them manually in the view
-    // menu. First, hide immediately the dock widget to avoid flickering, after setting up the dock
-    // widgets MainWindow::loadLayoutSettings() is called to restore the layout.
+    // FreeCAD-CH (ops#1419): a dock starts hidden. The developer panels are shown from
+    // View > Developer, the others by the command that owns them (activate())
     dw->hide();
     switch (pos) {
         case Qt::LeftDockWidgetArea:
@@ -295,22 +161,6 @@ QDockWidget* DockWindowManager::addDockWindow(const char* name, QWidget* widget,
     );
 
     d->_dockedWindows.push_back(dw);
-
-    if (d->overlayManager) {
-        d->overlayManager->initDockWidget(dw);
-    }
-
-    connect(dw->toggleViewAction(), &QAction::triggered, [this, dw]() {
-        Base::ConnectionBlocker block(d->_connParam);
-        QByteArray dockName = dw->toggleViewAction()->data().toByteArray();
-        d->_hPref->SetBool(dockName.constData(), dw->isVisible());
-    });
-
-    auto cb = []() {
-        getMainWindow()->saveWindowSettings(true);
-    };
-    connect(dw, &QDockWidget::topLevelChanged, cb);
-    connect(dw, &QDockWidget::dockLocationChanged, cb);
     return dw;
 }
 
@@ -371,10 +221,6 @@ QWidget* DockWindowManager::removeDockWindow(const char* name)
             QDockWidget* dw = *it;
             d->_dockedWindows.erase(it);
 
-            if (d->overlayManager) {
-                d->overlayManager->unsetupDockWidget(dw);
-            }
-
             getMainWindow()->removeDockWidget(dw);
             // avoid to destruct the embedded widget
             widget = dw->widget();
@@ -404,9 +250,6 @@ void DockWindowManager::removeDockWindow(QWidget* widget)
         if ((*it)->widget() == widget) {
             QDockWidget* dw = *it;
             d->_dockedWindows.erase(it);
-            if (d->overlayManager) {
-                d->overlayManager->unsetupDockWidget(dw);
-            }
             getMainWindow()->removeDockWidget(dw);
             // avoid to destruct the embedded widget
             widget->setParent(nullptr);
@@ -467,19 +310,8 @@ void DockWindowManager::retranslate()
  * sure that the name is unique. If a widget with this name is already registered nothing is done
  * but false is returned, otherwise it is appended and true is returned.
  *
- * As default the following widgets are already registered:
- * \li Std_TreeView
- * \li Std_PropertyView
- * \li Std_ReportView
- * \li Std_ToolBox
- * \li Std_ComboView
- * \li Std_SelectionView
- *
  * To avoid name clashes the caller should use names of the form \a module_widgettype, i. e. if a
  * analyse dialog for the mesh module is added the name must then be Mesh_AnalyzeDialog.
- *
- * To make use of dock windows when a workbench gets loaded the method setupDockWindows() must
- * reimplemented in a subclass of Gui::Workbench.
  */
 bool DockWindowManager::registerDockWindow(const char* name, QWidget* widget)
 {
@@ -509,137 +341,6 @@ QWidget* DockWindowManager::findRegisteredDockWindow(const char* name)
     if (it != d->_dockWindows.end()) {
         return it.value();
     }
-    return nullptr;
-}
-
-/** Sets up the dock windows of the activated workbench. */
-void DockWindowManager::setup(DockWindowItems* items)
-{
-    // save state of current dock windows
-    saveState();
-    d->_dockWindowItems = *items;
-
-    QList<QDockWidget*> docked = d->_dockedWindows;
-    const QList<DockWindowItem>& dws = items->dockWidgets();
-    for (const auto& it : dws) {
-        QDockWidget* dw = findDockWidget(docked, it.name);
-        QByteArray dockName = it.name.toLatin1();
-        bool visible = d->_hPref->GetBool(dockName.constData(), it.visibility);
-
-        if (!dw) {
-            QMap<QString, QPointer<QWidget>>::Iterator jt = d->_dockWindows.find(it.name);
-            if (jt != d->_dockWindows.end()) {
-                dw = addDockWindow(jt.value()->objectName().toUtf8(), jt.value(), it.pos);
-                jt.value()->show();
-                dw->toggleViewAction()->setData(it.name);
-                dw->setVisible(visible);
-            }
-        }
-        else {
-            dw->setVisible(visible);
-            dw->toggleViewAction()->setVisible(true);
-            int index = docked.indexOf(dw);
-            docked.removeAt(index);
-        }
-
-        if (d->overlayManager && dw && visible && !dw->titleBarWidget()) {
-            d->overlayManager->setupDockWidget(dw);
-        }
-    }
-
-    tabifyDockWidgets(items);
-}
-
-void DockWindowManager::tabifyDockWidgets(DockWindowItems* items)
-{
-    // Tabify dock widgets only once to avoid to override the current layout
-    // in case it was modified by the user. The user shouldn't be forced to
-    // restore a possibly changed layout after switching to another workbench.
-    static bool tabify = false;
-    if (tabify) {
-        return;
-    }
-
-    std::array<QList<QDockWidget*>, 4> areas;
-    const QList<DockWindowItem>& dws = items->dockWidgets();
-    QList<QDockWidget*> docked = d->_dockedWindows;
-    for (const auto& it : dws) {
-        QDockWidget* dw = findDockWidget(docked, it.name);
-        if (it.tabbed && dw) {
-            Qt::DockWidgetArea pos = getMainWindow()->dockWidgetArea(dw);
-            switch (pos) {
-                case Qt::LeftDockWidgetArea:
-                    areas[0] << dw;
-                    break;
-                case Qt::RightDockWidgetArea:
-                    areas[1] << dw;
-                    break;
-                case Qt::TopDockWidgetArea:
-                    areas[2] << dw;
-                    break;
-                case Qt::BottomDockWidgetArea:
-                    areas[3] << dw;
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
-
-    // tabify dock widgets for which "tabbed" is true and which have the same position
-    for (auto& area : areas) {
-        for (auto it : area) {
-            if (it != area.front()) {
-                getMainWindow()->tabifyDockWidget(area.front(), it);
-                tabify = true;
-            }
-        }
-
-        // activate the first of the tabbed dock widgets
-        if (area.size() > 1) {
-            area.front()->raise();
-        }
-    }
-}
-
-void DockWindowManager::saveState()
-{
-    const QList<DockWindowItem>& dockItems = d->_dockWindowItems.dockWidgets();
-    for (QList<DockWindowItem>::ConstIterator it = dockItems.begin(); it != dockItems.end(); ++it) {
-        QDockWidget* dw = findDockWidget(d->_dockedWindows, it->name);
-        if (dw) {
-            QByteArray dockName = dw->toggleViewAction()->data().toByteArray();
-            d->_hPref->SetBool(dockName.constData(), dw->isVisible());
-        }
-    }
-}
-
-void DockWindowManager::loadState()
-{
-    ParameterGrp::handle hPref = App::GetApplication()
-                                     .GetUserParameter()
-                                     .GetGroup("BaseApp")
-                                     ->GetGroup("MainWindow")
-                                     ->GetGroup("DockWindows");
-    const QList<DockWindowItem>& dockItems = d->_dockWindowItems.dockWidgets();
-    for (QList<DockWindowItem>::ConstIterator it = dockItems.begin(); it != dockItems.end(); ++it) {
-        QDockWidget* dw = findDockWidget(d->_dockedWindows, it->name);
-        if (dw) {
-            QByteArray dockName = it->name.toUtf8();
-            bool visible = hPref->GetBool(dockName.constData(), it->visibility);
-            dw->setVisible(visible);
-        }
-    }
-}
-
-QDockWidget* DockWindowManager::findDockWidget(const QList<QDockWidget*>& dw, const QString& name) const
-{
-    for (QList<QDockWidget*>::ConstIterator it = dw.begin(); it != dw.end(); ++it) {
-        if ((*it)->toggleViewAction()->data().toString() == name) {
-            return *it;
-        }
-    }
-
     return nullptr;
 }
 

@@ -46,10 +46,6 @@ class Document;
 class MDIView;
 class ControlSingleton;
 class ViewProviderDocumentObject;
-namespace DockWnd
-{
-class ComboView;
-}
 namespace TaskView
 {
 
@@ -161,7 +157,6 @@ public:
         Gui::SelectionSingleton::MessageType Reason
     ) override;
 
-    friend class Gui::DockWnd::ComboView;
     friend class Gui::ControlSingleton;
 
     /// sets the task watcher and shows it

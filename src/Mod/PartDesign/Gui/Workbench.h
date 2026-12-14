@@ -56,10 +56,6 @@ public:
 
     /// Add custom entries to the context menu
     void setupContextMenu(const char* recipient, Gui::MenuItem*) const override;
-
-protected:
-    Gui::MenuItem* setupMenuBar() const override;
-    Gui::ToolBarItem* setupToolBars() const override;
 };
 
 }  // namespace PartDesignGui

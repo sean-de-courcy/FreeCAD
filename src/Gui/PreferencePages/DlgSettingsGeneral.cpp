@@ -47,7 +47,6 @@
 #include <Gui/Dialogs/DlgRevertToBackupConfigImp.h>
 #include <Gui/ForkKeymap.h>
 #include <Gui/MainWindow.h>
-#include <Gui/OverlayManager.h>
 #include <Gui/ParamHandler.h>
 #include <Gui/PreferencePackManager.h>
 #include <Gui/View3DInventor.h>
@@ -249,10 +248,6 @@ void DlgSettingsGeneral::saveSettings()
     ui->RecentFiles->onSave();
     ui->EnableCursorBlinking->onSave();
     ui->SplashScreen->onSave();
-    ui->ActivateOverlay->onSave();
-    if (property("ActivateOverlay").toBool() != ui->ActivateOverlay->isChecked()) {
-        requireRestart();
-    }
     ui->FineGrainedRecompute->onSave();
     ui->ComboBoxWheelEventFilter->onSave();
     // FreeCAD-CH (ops#194): the keymap; ShortcutManager applies a change at once
@@ -275,7 +270,6 @@ void DlgSettingsGeneral::saveSettings()
     int blinkTime {hGrp->GetBool("EnableCursorBlinking", true) ? -1 : 0};
     qApp->setCursorFlashTime(blinkTime);
 
-    saveDockWindowVisibility();
 
     hGrp = App::GetApplication().GetParameterGroupByPath(
         "User parameter:BaseApp/Preferences/MainWindow"
@@ -311,8 +305,6 @@ void DlgSettingsGeneral::loadSettings()
     ui->RecentFiles->onRestore();
     ui->EnableCursorBlinking->onRestore();
     ui->SplashScreen->onRestore();
-    ui->ActivateOverlay->onRestore();
-    setProperty("ActivateOverlay", ui->ActivateOverlay->isChecked());
     ui->FineGrainedRecompute->onRestore();
     ui->ComboBoxWheelEventFilter->onRestore();
     auto keymap = ForkKeymap::preferenceGroup()->GetASCII("Keymap", "Onshape");
@@ -362,7 +354,6 @@ void DlgSettingsGeneral::loadSettings()
     addIconSizes(getCurrentIconSize());
 
     // TreeMode combobox setup.
-    loadDockWindowVisibility();
 
     hGrp = App::GetApplication().GetParameterGroupByPath(
         "User parameter:BaseApp/Preferences/MainWindow"
@@ -393,16 +384,6 @@ void DlgSettingsGeneral::resetSettingsToDefaults()
     // reset "TiledBackground" parameter
     hGrp->RemoveBool("TiledBackground");
 
-
-    hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/DockWindows"
-    );
-    // reset "ComboView" parameters
-    hGrp->GetGroup("ComboView")->RemoveBool("Enabled");
-    // reset "TreeView" parameters
-    hGrp->GetGroup("TreeView")->RemoveBool("Enabled");
-    // reset "PropertyView" parameters
-    hGrp->GetGroup("PropertyView")->RemoveBool("Enabled");
 
     hGrp = WindowParameter::getDefaultParameter()->GetGroup("General");
     // reset "Language" parameter
@@ -567,65 +548,6 @@ void DlgSettingsGeneral::changeEvent(QEvent* event)
     else {
         QWidget::changeEvent(event);
     }
-}
-
-void DlgSettingsGeneral::saveDockWindowVisibility()
-{
-    auto hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/DockWindows"
-    );
-    bool treeView = hGrp->GetGroup("TreeView")->GetBool("Enabled", false);
-    bool propertyView = hGrp->GetGroup("PropertyView")->GetBool("Enabled", false);
-    bool comboView = hGrp->GetGroup("ComboView")->GetBool("Enabled", true);
-
-    int index = -1;
-    if (propertyView || treeView) {
-        index = 1;
-    }
-    else if (comboView) {
-        index = 0;
-    }
-
-    if (index != ui->treeMode->currentIndex()) {
-        requireRestart();
-    }
-
-    switch (ui->treeMode->currentIndex()) {
-        case 0:
-            comboView = true;
-            treeView = propertyView = false;
-            break;
-        case 1:
-            treeView = propertyView = true;
-            comboView = false;
-            break;
-    }
-
-    hGrp->GetGroup("ComboView")->SetBool("Enabled", comboView);
-    hGrp->GetGroup("TreeView")->SetBool("Enabled", treeView);
-    hGrp->GetGroup("PropertyView")->SetBool("Enabled", propertyView);
-}
-
-void DlgSettingsGeneral::loadDockWindowVisibility()
-{
-    ui->treeMode->clear();
-    ui->treeMode->addItem(tr("Combined"));
-    ui->treeMode->addItem(tr("Independent"));
-
-    auto hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/DockWindows"
-    );
-    bool propertyView = hGrp->GetGroup("PropertyView")->GetBool("Enabled", false);
-    bool treeView = hGrp->GetGroup("TreeView")->GetBool("Enabled", false);
-    bool comboView = hGrp->GetGroup("ComboView")->GetBool("Enabled", true);
-    int index = -1;
-    if (propertyView || treeView) {
-        index = 1;
-    }
-    else if (comboView) {
-        index = 0;
-    }
-    ui->treeMode->setCurrentIndex(index);
 }
 
 void DlgSettingsGeneral::recreatePreferencePackMenu()
@@ -858,36 +780,6 @@ void DlgSettingsGeneral::onLinkActivated(const QString& link)
 namespace
 {
 
-class ApplyDockWidget: public ParamHandler
-{
-public:
-    bool onChange(const ParamKey*) override
-    {
-        OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadPause);
-        return true;
-    }
-
-    void onTimer() override
-    {
-        getMainWindow()->initDockWindows(true);
-        OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadResume);
-    }
-};
-
 }  // anonymous namespace
-
-void DlgSettingsGeneral::attachObserver()
-{
-    static ParamHandlers handlers;
-
-    auto hDockWindows = App::GetApplication().GetUserParameter().GetGroup(
-        "BaseApp/Preferences/DockWindows"
-    );
-    auto applyDockWidget = std::shared_ptr<ParamHandler>(new ApplyDockWidget);
-    handlers.addHandler(ParamKey(hDockWindows->GetGroup("ComboView"), "Enabled"), applyDockWidget);
-    handlers.addHandler(ParamKey(hDockWindows->GetGroup("TreeView"), "Enabled"), applyDockWidget);
-    handlers.addHandler(ParamKey(hDockWindows->GetGroup("PropertyView"), "Enabled"), applyDockWidget);
-    handlers.addHandler(ParamKey(hDockWindows->GetGroup("DAGView"), "Enabled"), applyDockWidget);
-}
 
 #include "moc_DlgSettingsGeneral.cpp"

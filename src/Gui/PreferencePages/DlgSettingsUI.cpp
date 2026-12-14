@@ -63,7 +63,6 @@ void DlgSettingsUI::saveSettings()
     ui->ThemeAccentColor2->onSave();
     ui->ThemeAccentColor3->onSave();
     ui->StyleSheets->onSave();
-    ui->OverlayStyleSheets->onSave();
 
     // Tree View
     ui->fontSizeSpinBox->onSave();
@@ -76,16 +75,7 @@ void DlgSettingsUI::saveSettings()
     ui->hideHeaderCheckBox->onSave();
     ui->showSamePlaceWarningsCheckBox->onSave();
 
-    // Overlay
-    ui->hideTabBarCheckBox->onSave();
-    ui->hintShowTabBarCheckBox->onSave();
-    ui->hidePropertyViewScrollBarCheckBox->onSave();
-    ui->overlayAutoHideCheckBox->onSave();
-    ui->mouseClickPassThroughCheckBox->onSave();
-    ui->mouseWheelPassThroughCheckBox->onSave();
 
-    // TaskWatcher
-    ui->showTaskWatcherCheckBox->onSave();
 }
 
 void DlgSettingsUI::loadSettings()
@@ -106,16 +96,7 @@ void DlgSettingsUI::loadSettings()
     ui->hideHeaderCheckBox->onRestore();
     ui->showSamePlaceWarningsCheckBox->onRestore();
 
-    // Overlay
-    ui->hideTabBarCheckBox->onRestore();
-    ui->hintShowTabBarCheckBox->onRestore();
-    ui->hidePropertyViewScrollBarCheckBox->onRestore();
-    ui->overlayAutoHideCheckBox->onRestore();
-    ui->mouseClickPassThroughCheckBox->onRestore();
-    ui->mouseWheelPassThroughCheckBox->onRestore();
 
-    // TaskWatcher
-    ui->showTaskWatcherCheckBox->onRestore();
 
     loadStyleSheet();
 }
@@ -125,7 +106,6 @@ void DlgSettingsUI::loadStyleSheet()
     static std::string translatedString;  // Make sure the memory doesn't disappear on us
     translatedString = tr("No style sheet").toStdString();
     populateStylesheets("StyleSheet", "qss", ui->StyleSheets, translatedString.c_str());
-    populateStylesheets("OverlayActiveStyleSheet", "overlay", ui->OverlayStyleSheets, "Auto");
 }
 
 void DlgSettingsUI::populateStylesheets(

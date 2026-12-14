@@ -133,16 +133,6 @@ class Shell(QtCore.QObject):
         self.tab_strip = strips.TabStrip(self.ctx, self.root)
         outer.addWidget(self.tab_strip)
 
-        # the main window's own widgets: out with the old layout
-        direct = QtCore.Qt.FindDirectChildrenOnly
-        for tb in mw.findChildren(QtWidgets.QToolBar, options=direct):
-            if hasattr(Gui, "Shell"):
-                mw.removeToolBar(tb)
-            tb.hide()
-            tb.toggleViewAction().setVisible(False)
-        for dock in mw.findChildren(QtWidgets.QDockWidget, options=direct):
-            dock.hide()
-
         # the MDI area moves from the main window into the view area
         taken = mw.takeCentralWidget()
         if taken is not None:
@@ -249,6 +239,10 @@ class Shell(QtCore.QObject):
     # -- reactions ---------------------------------------------------------------------
     @util.guarded
     def _context_changed(self, name):
+        from . import tools
+
+        # the context's commands get their actions, and with them their shortcuts
+        Gui.Shell.setContextCommands(tools.context_commands(name))
         documents = name == C.DOCUMENTS
         if documents and self.documents is not None:
             self.documents.show()
@@ -302,9 +296,6 @@ class Shell(QtCore.QObject):
         if self.ctx.doc and self.ctx.name != C.DOCUMENTS:
             strips.close_document(self.ctx.doc)
             self.ctx.poke()
-
-    def dock_of(self, name):
-        return self.mw.findChild(QtWidgets.QDockWidget, name)
 
     def _quit(self):
         self.ctx.shutdown()

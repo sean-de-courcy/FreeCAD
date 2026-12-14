@@ -24,7 +24,6 @@
 #include <QPushButton>
 
 #include <App/DocumentObject.h>
-#include <Gui/ComboView.h>
 #include <Gui/DockWindowManager.h>
 #include <Gui/Selection/Selection.h>
 #include <Gui/propertyeditor/PropertyEditor.h>
@@ -114,12 +113,13 @@ bool ViewProviderAnnotation::setEdit(int ModNum)
     // does not change. In case this modus operandi gets used more
     // often, this should be delegated to a utility function that takes a property
     // path and opens the "deepest" editor of that property
-    auto comboView = qobject_cast<Gui::DockWnd::ComboView*>(
-        Gui::DockWindowManager::instance()->getDockWindow("Model"));
-    if (!comboView) {
+    // FreeCAD-CH (ops#1419): the property view is a developer panel now
+    QWidget* propertyView = Gui::DockWindowManager::instance()->getDockWindow("Property view");
+    if (!propertyView) {
         return false;
     }
-    auto dataPropView = comboView->findChild<Gui::PropertyEditor::PropertyEditor*>(
+    Gui::DockWindowManager::instance()->activate(propertyView);
+    auto dataPropView = propertyView->findChild<Gui::PropertyEditor::PropertyEditor*>(
         QStringLiteral("propertyEditorData"));
     if (!dataPropView) {
         return false;

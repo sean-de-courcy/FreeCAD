@@ -20,16 +20,7 @@ MAX_WIDTH = 520
 
 
 def task_view():
-    try:
-        tv = Gui.Shell.taskView()
-        if tv is not None:
-            return tv
-    except Exception:
-        pass
-    mw = util.main_window()
-    for w in mw.findChildren(QtWidgets.QStackedWidget, "Tasks"):
-        return w
-    return None
+    return Gui.Shell.taskView()
 
 
 class _Grip(QtWidgets.QWidget):
@@ -157,8 +148,6 @@ class Card(QtWidgets.QFrame):
 
     # -- the task view ------------------------------------------------------------------
     def _adopt(self):
-        if not hasattr(Gui, "Shell"):
-            return False  # without the C++ layer the task view must stay in its dock
         tv = task_view()
         if tv is None or not util.alive(tv):
             return False

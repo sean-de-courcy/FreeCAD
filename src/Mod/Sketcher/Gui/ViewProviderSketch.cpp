@@ -118,7 +118,6 @@
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 #include "ViewProviderSketchGeometryExtension.h"
-#include "Workbench.h"
 
 #include <BRep_Builder.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -4992,8 +4991,6 @@ void ViewProviderSketch::setupActiveAndInEdit()
     }
     attachSelection();
 
-    Workbench::enterEditMode();
-
     // Give focus to the MDI so that keyboard events are caught after starting edit.
     // Else pressing ESC right after starting edit will not be caught to exit edit mode.
     ensureFocus();
@@ -5005,8 +5002,6 @@ void ViewProviderSketch::unsetupActiveAndInEdit()
         listener.reset();
     }
     detachSelection();
-
-    Workbench::leaveEditMode();
 }
 void ViewProviderSketch::setActive(bool active)
 {

@@ -63,8 +63,8 @@ SET(PartDesignGuiViewProvider_SRCS
     ViewProviderBody.cpp
     ViewProviderStudioList.cpp
     ViewProviderStudioList.h
-    FeaturesView.cpp
-    FeaturesView.h
+    FeatureRows.cpp
+    FeatureRows.h
     ViewProviderBody.h
     ViewProviderSketchBased.cpp
     ViewProviderSketchBased.h

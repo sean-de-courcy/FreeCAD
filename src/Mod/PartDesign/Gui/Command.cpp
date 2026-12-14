@@ -79,7 +79,7 @@
 #include <Mod/PartDesign/App/StudioList.h>
 
 #include "DlgActiveBody.h"
-#include "FeaturesView.h"
+#include "FeatureRows.h"
 #include "ReferenceField.h"
 #include "ReferenceSelection.h"
 #include "SketchWorkflow.h"
@@ -5249,7 +5249,7 @@ App::DocumentObject* pickCreator()
         return nullptr;
     }
     const std::string element = Data::oldElementName(selection.front().SubName);
-    return PartDesignGui::FeaturesView::creatorOf(selection.front().pObject, element.c_str());
+    return PartDesignGui::FeatureRows::creatorOf(selection.front().pObject, element.c_str());
 }
 
 /// Whether one face is selected (cheap: the history is read only when a command runs)
@@ -5309,7 +5309,7 @@ CmdPartDesignEditPickSketch::CmdPartDesignEditPickSketch()
 
 void CmdPartDesignEditPickSketch::activated(int /*iMsg*/)
 {
-    editObject(PartDesignGui::FeaturesView::sketchOf(pickCreator()));
+    editObject(PartDesignGui::FeatureRows::sketchOf(pickCreator()));
 }
 
 bool CmdPartDesignEditPickSketch::isActive()

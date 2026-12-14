@@ -138,7 +138,6 @@
 #include "MainWindow.h"
 #include "Multisample.h"
 #include "NaviCube.h"
-#include "OverlayWidgets.h"
 #include "ForkKeymap.h"
 #include "Navigation/NavigationStyle.h"
 #include "Navigation/GestureNavigationStyle.h"
@@ -2116,12 +2115,8 @@ void View3DInventorViewer::updateFPSLabel()
     // size must be current before we use width()/height() for positioning
     fpsCounter->adjustSize();
 
-    // position, bottom left, accounting for left-side overlay widgets
-    ParameterGrp::handle hGrpOverlayL = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/MainWindow/DockWindows/OverlayLeft"
-    );
-    int xOffset = hGrpOverlayL->GetASCII("Widgets", "").empty() ? 10 : fpsCounter->width() + 20;
-    fpsCounter->move(xOffset, height() - fpsCounter->height() - 5);
+    // position, bottom left
+    fpsCounter->move(10, height() - fpsCounter->height() - 5);
 }
 
 
@@ -4544,47 +4539,10 @@ namespace
  * keymap only; a perspective camera keeps Coin's fit. */
 constexpr float onshapeFitFill = 0.95F;
 
-/** The horizontal span of \a view, as fractions of its width, that no visible overlay panel
- * docked left or right covers: [0, 1] where there is none, or where they would leave less than a
- * third of the view. */
-void freeFitSpan(const QWidget* view, float& spanLeft, float& spanRight)
-{
-    spanLeft = 0.0F;
-    spanRight = 1.0F;
-    MainWindow* mainWindow = getMainWindow();
-    if (!view || !mainWindow || view->width() <= 0) {
-        return;
-    }
-    const QRect viewRect(view->mapToGlobal(QPoint(0, 0)), view->size());
-    int x0 = viewRect.left();
-    int x1 = viewRect.left() + viewRect.width();
-    const auto panels = mainWindow->findChildren<OverlayTabWidget*>();
-    for (auto panel : panels) {
-        if (!panel->isVisible() || panel->count() == 0) {
-            continue;
-        }
-        const QRect panelRect(panel->mapToGlobal(QPoint(0, 0)), panel->size());
-        if (!panelRect.intersects(viewRect)) {
-            continue;
-        }
-        if (panel->getDockArea() == Qt::LeftDockWidgetArea) {
-            x0 = std::max(x0, panelRect.left() + panelRect.width());
-        }
-        else if (panel->getDockArea() == Qt::RightDockWidgetArea) {
-            x1 = std::min(x1, panelRect.left());
-        }
-    }
-    if (3 * (x1 - x0) < viewRect.width()) {
-        return;
-    }
-    spanLeft = float(x0 - viewRect.left()) / float(viewRect.width());
-    spanRight = float(x1 - viewRect.left()) / float(viewRect.width());
-}
-
 /** Onshape's fit of \a box for the orthographic camera \a cam, with the view's \a aspect (width
  * over height) under ADJUST_CAMERA: the camera's \a height, and the \a shift from the box's
  * centre line to the camera's (in the camera's plane), that centre the box's projected extent
- * (its eight corners) in the free span and make it fill onshapeFitFill of the span's limiting
+ * (its eight corners) in the view and make it fill onshapeFitFill of the view's limiting
  * dimension. False where Coin's fit applies: another keymap or camera, or an empty box. */
 bool onshapeFit(
     const QWidget* view,
@@ -4625,19 +4583,13 @@ bool onshapeFit(
         minY = std::min(minY, y);
         maxY = std::max(maxY, y);
     }
-    float spanLeft {};
-    float spanRight {};
-    freeFitSpan(view, spanLeft, spanRight);
-    const float span = spanRight - spanLeft;
     // ADJUST_CAMERA: the view shows height * k high and height * k * aspect wide
     const float k = aspect >= 1.0F ? 1.0F : 1.0F / aspect;
-    height = std::max((maxX - minX) / (aspect * span), maxY - minY) / (k * onshapeFitFill);
+    height = std::max((maxX - minX) / aspect, maxY - minY) / (k * onshapeFitFill);
     if (!(height > 0.0F)) {
         return false;
     }
-    // the free span's centre lies this far right of the view's centre
-    const float spanCenter = ((spanLeft + spanRight) / 2.0F - 0.5F) * height * k * aspect;
-    shift = right * ((minX + maxX) / 2.0F - spanCenter) + up * ((minY + maxY) / 2.0F);
+    shift = right * ((minX + maxX) / 2.0F) + up * ((minY + maxY) / 2.0F);
     return true;
 }
 }  // namespace

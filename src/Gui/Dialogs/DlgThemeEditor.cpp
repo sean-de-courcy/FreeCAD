@@ -24,7 +24,6 @@
 #include "ForkKeymap.h"
 #include "Tools.h"
 #include "Application.h"
-#include "OverlayManager.h"
 #include "DlgThemeEditor.h"
 #include "ui_DlgThemeEditor.h"
 #include "BitmapFactory.h"

@@ -2490,10 +2490,6 @@ void StdCmdProperties::activated(int iMsg)
         dw->activate(propertyView);
         return;
     }
-    if (auto comboView = dw->getDockWindow("Model")) {
-        dw->activate(comboView);
-        return;
-    }
 }
 
 bool StdCmdProperties::isActive()

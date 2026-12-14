@@ -102,10 +102,6 @@ if(BUILD_SPREADSHEET)
   add_subdirectory(Spreadsheet)
 endif(BUILD_SPREADSHEET)
 
-if(BUILD_START)
-    add_subdirectory(Start)
-endif(BUILD_START)
-
 if(BUILD_SURFACE)
   add_subdirectory(Surface)
 endif(BUILD_SURFACE)

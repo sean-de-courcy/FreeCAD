@@ -24,14 +24,12 @@ class TaskView;
  *
  * The shell is everything around the 3D view: the strips, the context bar, the menus, the lists,
  * the dialog card, the Documents page. It is built in Python from the main window's parts; this
- * file gives it the few things Python can't reach, as the module `FreeCADGui.Shell`, and holds the
- * switch that stops workbenches from building toolbars, docks and menus once the shell is up.
+ * file gives it the few things Python can't reach, as the module `FreeCADGui.Shell`.
  */
 namespace ChShell
 {
 
-/// `import chshell; chshell.install()`, once, before the main window shows. A failure is reported
-/// and leaves the stock window.
+/// `import chshell; chshell.install()`, once, before the main window shows.
 GuiExport void install();
 
 /// Whether the shell owns the window's layout (set by the package once it is built).
@@ -39,13 +37,16 @@ GuiExport bool installed();
 
 /// The commands of a workbench's menu and toolbar trees get their actions and are attached to a
 /// holder widget, so their shortcuts work with no menu or toolbar showing them. Replaces what was
-/// attached for the previous workbench.
+/// attached for the previous workbench; the shell adds its context's (Shell.setContextCommands).
 GuiExport void attachCommands(const MenuItem* menus, const ToolBarItem* toolBars);
 
-/// The one task view. It is taken out of its dock by the dialog card, so nothing may look it up
-/// through the dock.
+/// The one task view, which the dialog card hosts.
 GuiExport void setTaskView(TaskView::TaskView* view);
 GuiExport TaskView::TaskView* taskView();
+
+/// The one variables view, which the rail hosts.
+GuiExport void setVariablesView(QWidget* view);
+GuiExport QWidget* variablesView();
 
 /// A command ran (Command::_invoke): remembered for "Repeat <tool>" when it is a modelling tool.
 GuiExport void noteCommand(const char* name);

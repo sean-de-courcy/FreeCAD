@@ -366,47 +366,6 @@ private:
 
 // --------------------------------------------------------------------
 
-/**
- * Special action to show all dockable views -- except of toolbars -- in an own popup menu.
- * @author Werner Mayer
- */
-class GuiExport DockWidgetAction: public Action
-{
-    Q_OBJECT
-
-public:
-    explicit DockWidgetAction(Command* pcCmd, QObject* parent = nullptr);
-    ~DockWidgetAction() override;
-    void addTo(QWidget* widget) override;
-
-private:
-    QMenu* _menu;
-
-    Q_DISABLE_COPY(DockWidgetAction)
-};
-
-// --------------------------------------------------------------------
-
-/**
- * Special action to show all toolbars in an own popup menu.
- * @author Werner Mayer
- */
-class GuiExport ToolBarAction: public Action
-{
-    Q_OBJECT
-
-public:
-    explicit ToolBarAction(Command* pcCmd, QObject* parent = nullptr);
-    ~ToolBarAction() override;
-    void addTo(QWidget* widget) override;
-
-private:
-    QMenu* _menu;
-
-    Q_DISABLE_COPY(ToolBarAction)
-};
-
-// --------------------------------------------------------------------
 
 /**
  * @author Werner Mayer

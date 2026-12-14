@@ -58,10 +58,59 @@ QPointer<TaskView::TaskView>& taskViewPointer()
     return pointer;
 }
 
+QPointer<QWidget>& variablesViewPointer()
+{
+    static QPointer<QWidget> pointer;
+    return pointer;
+}
+
 QPointer<QWidget>& holder()
 {
     static QPointer<QWidget> widget;
     return widget;
+}
+
+/// The commands the holder carries: the active workbench's and the shell's for its context
+std::vector<std::string>& workbenchCommands()
+{
+    static std::vector<std::string> names;
+    return names;
+}
+
+std::vector<std::string>& contextCommands()
+{
+    static std::vector<std::string> names;
+    return names;
+}
+
+void fillHolder()
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw) {
+        return;
+    }
+    auto& widget = holder();
+    if (!widget) {
+        // zero size and out of the way, but shown: a hidden widget's shortcuts are dead
+        widget = new QWidget(mw);
+        widget->setObjectName(QStringLiteral("_fc_ch_shell_actions_"));
+        widget->resize(0, 0);
+        widget->move(QPoint(-100, -100));
+        widget->show();
+    }
+    const auto old = widget->actions();
+    for (QAction* action : old) {
+        widget->removeAction(action);
+    }
+    auto& manager = Application::Instance->commandManager();
+    std::set<std::string> done;
+    for (const auto* names : {&workbenchCommands(), &contextCommands()}) {
+        for (const auto& name : *names) {
+            if (done.insert(name).second && manager.getCommandByName(name.c_str())) {
+                manager.addTo(name.c_str(), widget);
+            }
+        }
+    }
 }
 
 void collect(const MenuItem* item, std::vector<std::string>& names)
@@ -247,6 +296,12 @@ public:
             &Module::pyReattach,
             "reattach(): the active workbench's commands attached again (after setInstalled)"
         );
+        add_varargs_method(
+            "setContextCommands",
+            &Module::pySetContextCommands,
+            "setContextCommands(names): the commands of the shell's context, attached to the\n"
+            "window beside the active workbench's so that their shortcuts work"
+        );
         add_varargs_method("taskView", &Module::pyTaskView, "taskView() -> the task view widget");
         add_varargs_method(
             "variablesView",
@@ -330,6 +385,23 @@ private:
         return Py::None();
     }
 
+    Py::Object pySetContextCommands(const Py::Tuple& args)
+    {
+        PyObject* list = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O", &list)) {
+            throw Py::Exception();
+        }
+        std::vector<std::string> names;
+        for (const auto& item : Py::Sequence(list)) {
+            names.push_back(Py::String(item).as_std_string("utf-8"));
+        }
+        if (names != contextCommands()) {
+            contextCommands() = std::move(names);
+            fillHolder();
+        }
+        return Py::None();
+    }
+
     Py::Object pyTaskView(const Py::Tuple& args)
     {
         if (!PyArg_ParseTuple(args.ptr(), "")) {
@@ -343,16 +415,7 @@ private:
         if (!PyArg_ParseTuple(args.ptr(), "")) {
             throw Py::Exception();
         }
-        QWidget* found = nullptr;
-        if (auto mw = getMainWindow()) {
-            for (QWidget* widget : mw->findChildren<QWidget*>(QStringLiteral("Variables"))) {
-                if (widget->inherits("Gui::DockWnd::VariablesView")) {
-                    found = widget;
-                    break;
-                }
-            }
-        }
-        return widgetResult(found);
+        return widgetResult(variablesView());
     }
 
     Py::Object pyTaskHeight(const Py::Tuple& args)
@@ -367,7 +430,6 @@ private:
             return Py::Long(0);
         }
         // The panel's own height hint with the scroll area's part replaced by its boxes' height
-        // (the rule of OverlayTabWidget::fitTaskHeight)
         int width = panel->scrollArea->viewport()->width();
         int boxesHeight = width > 0 && boxes->hasHeightForWidth() ? boxes->heightForWidth(width)
                                                                   : boxes->sizeHint().height();
@@ -453,10 +515,10 @@ void install()
     }
     catch (const Base::Exception& e) {
         e.reportException();
-        Base::Console().error("The shell could not be installed; the stock window is shown\n");
+        Base::Console().error("The shell could not be installed\n");
     }
     catch (...) {
-        Base::Console().error("The shell could not be installed; the stock window is shown\n");
+        Base::Console().error("The shell could not be installed\n");
     }
 }
 
@@ -467,38 +529,26 @@ bool installed()
 
 void attachCommands(const MenuItem* menus, const ToolBarItem* toolBars)
 {
-    MainWindow* mw = getMainWindow();
-    if (!mw) {
-        return;
-    }
-    auto& widget = holder();
-    if (!widget) {
-        // As ToolBarManager's action widget: zero size and out of the way, but shown
-        widget = new QWidget(mw);
-        widget->setObjectName(QStringLiteral("_fc_ch_shell_actions_"));
-        widget->resize(0, 0);
-        widget->move(QPoint(-100, -100));
-        widget->show();
-    }
-    const auto old = widget->actions();
-    for (QAction* action : old) {
-        widget->removeAction(action);
-    }
     std::vector<std::string> names;
     collect(menus, names);
     collect(toolBars, names);
-    auto& manager = Application::Instance->commandManager();
-    std::set<std::string> done;
-    for (const auto& name : names) {
-        if (done.insert(name).second && manager.getCommandByName(name.c_str())) {
-            manager.addTo(name.c_str(), widget);
-        }
-    }
+    workbenchCommands() = std::move(names);
+    fillHolder();
 }
 
 void setTaskView(TaskView::TaskView* view)
 {
     taskViewPointer() = view;
+}
+
+void setVariablesView(QWidget* view)
+{
+    variablesViewPointer() = view;
+}
+
+QWidget* variablesView()
+{
+    return variablesViewPointer().data();
 }
 
 TaskView::TaskView* taskView()

@@ -40,7 +40,7 @@
 #include <QString>
 
 #include "Workbench.h"
-#include "FeaturesView.h"
+#include "FeatureRows.h"
 #include "ViewProviderBase.h"
 #include "ViewProviderBody.h"
 #include "ViewProviderBoolean.h"
@@ -80,7 +80,7 @@
 
 
 // FreeCAD-CH (ops#640 round 8): declared where they are used (no header names them): the edit
-// status banner's words (TaskView.cpp), and the plain status words (FeaturesView.cpp)
+// status banner's words (TaskView.cpp), and the plain status words (FeatureRows.cpp)
 namespace App
 {
 class DocumentObject;
@@ -89,13 +89,6 @@ namespace Gui::TaskView
 {
 GuiExport void setEditStatusText(
     std::function<QString(const App::DocumentObject*, const QString&)> text
-);
-}
-namespace Gui
-{
-// FreeCAD-CH (ops#640 polish P8): Onshape's double click in the 3D view (NavigationStyle.cpp)
-GuiExport void setDoubleClickElement(
-    std::function<void(const std::string&, const std::string&, const std::string&)> handler
 );
 }
 namespace PartDesignGui
@@ -119,7 +112,7 @@ void loadPartDesignResource()
 
 namespace PartDesignGui
 {
-// FreeCAD-CH (ops#1419): FeaturesViewRows.inl, the lists' rules for the shell package
+// FreeCAD-CH (ops#1419): FeatureRows.cpp, the lists' rules for the shell package
 Py::Object shellFeatureRows(const Py::Tuple& args);
 Py::Object shellPartRows(const Py::Tuple& args);
 Py::Object shellRollStudio(const Py::Tuple& args);
@@ -305,11 +298,6 @@ PyMOD_INIT_FUNC(PartDesignGui)
         return ours && Gui::ForkKeymap::isOnshape() ? PartDesignGui::plainStatusText(obj, text)
                                                     : text;
     });
-    // FreeCAD-CH (ops#640 polish P8): under the Onshape keymap a double click on an element
-    // tints the feature that made it, and its sketch, in the list and the view
-    Gui::setDoubleClickElement(&PartDesignGui::FeaturesView::showCreatorOf);
-    // FreeCAD-CH (ops#640 round 10): an Assembly tab's list in the Model panel
-    PartDesignGui::FeaturesView::followTabs();
 
     PyMOD_Return(mod);
 }

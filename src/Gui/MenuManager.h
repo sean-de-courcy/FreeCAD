@@ -68,20 +68,18 @@ private:
 };
 
 /**
- * The MenuManager class is responsible for the creation of menus and context menus and appending
- * them to the main window.
- * @see ToolBoxManager
- * @see ToolBarManager
+ * The MenuManager class fills a context menu from a MenuItem tree.
+ *
+ * FreeCAD-CH (ops#1419): the menu bar is the shell package's (chshell/menus.py); the half of this
+ * class that built it from a workbench's setupMenuBar() is gone. A workbench's menu tree is now
+ * its list of commands (ChShell::attachCommands).
  * @author Werner Mayer
  */
 class GuiExport MenuManager
 {
 public:
-    /** Sets up the menus of a given workbench. */
-    void setup(MenuItem*) const;
     /// sets up a context menu out of item
     void setupContextMenu(MenuItem* item, QMenu& menu) const;
-    void retranslate() const;
 
     /// The one and only instance.
     static MenuManager* getInstance();
@@ -93,8 +91,6 @@ protected:
 
 private:
     void setup(MenuItem*, QMenu*) const;
-    void retranslate(QMenu*) const;
-    QAction* findAction(const QList<QAction*>&, const QString&) const;
     QList<QAction*> findActions(const QList<QAction*>&, const QString&) const;
 
 private:

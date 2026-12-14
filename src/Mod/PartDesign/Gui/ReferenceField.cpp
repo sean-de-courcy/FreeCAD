@@ -109,7 +109,7 @@
 
 using namespace PartDesignGui;
 
-// FreeCAD-CH (ops#640 round 8): the plain status words (FeaturesView.cpp; no header names it)
+// FreeCAD-CH (ops#640 round 8): the plain status words (FeatureRows.cpp; no header names it)
 namespace PartDesignGui
 {
 QString plainStatusText(const App::DocumentObject* obj, const QString& message);
@@ -146,7 +146,7 @@ bool isVertex(const char* sub)
 
 // Onshape's names for a studio's default geometry in a field (ops#640 gaps3 row 24): Top, Front and
 // Right for an Origin's XY, XZ and YZ planes, Origin for its point, as the Features list shows them
-// (FeaturesView.cpp, defaultGeometry). The Labels stay FreeCAD's; one the user renamed shows as named.
+// (FeatureRows.cpp, defaultGeometry). The Labels stay FreeCAD's; one the user renamed shows as named.
 QString entryLabel(const App::DocumentObject* obj)
 {
     const QString label = QString::fromUtf8(obj->Label.getValue());

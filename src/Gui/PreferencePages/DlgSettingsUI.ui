@@ -98,16 +98,6 @@
           </property>
          </widget>
         </item>
-        <item row="4" column="0">
-         <widget class="QLabel" name="label_2">
-          <property name="text">
-           <string>Overlay style sheet</string>
-          </property>
-          <property name="buddy">
-           <cstring>OverlayStyleSheets</cstring>
-          </property>
-         </widget>
-        </item>
         <item row="1" column="1">
          <widget class="Gui::PrefColorButton" name="ThemeAccentColor2">
           <property name="sizePolicy">
@@ -167,19 +157,6 @@
           </property>
           <property name="prefEntry" stdset="0">
            <cstring>StyleSheet</cstring>
-          </property>
-          <property name="prefPath" stdset="0">
-           <cstring>MainWindow</cstring>
-          </property>
-          <property name="prefType" stdset="0">
-           <cstring></cstring>
-          </property>
-         </widget>
-        </item>
-        <item row="4" column="1">
-         <widget class="Gui::PrefComboBox" name="OverlayStyleSheets">
-          <property name="prefEntry" stdset="0">
-           <cstring>OverlayActiveStyleSheet</cstring>
           </property>
           <property name="prefPath" stdset="0">
            <cstring>MainWindow</cstring>
@@ -409,148 +386,6 @@
     </widget>
    </item>
    <item>
-    <widget class="QGroupBox" name="groupBox_3">
-     <property name="title">
-      <string>Overlay</string>
-     </property>
-     <layout class="QGridLayout" name="gridLayout_2">
-      <item row="2" column="0">
-       <widget class="Gui::PrefCheckBox" name="hideTabBarCheckBox">
-        <property name="toolTip">
-         <string>Hide tab bar in dock overlay</string>
-        </property>
-        <property name="text">
-         <string>Hide tab bar</string>
-        </property>
-        <property name="checked">
-         <bool>true</bool>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayHideTabBar</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="0">
-       <widget class="Gui::PrefCheckBox" name="hintShowTabBarCheckBox">
-        <property name="toolTip">
-         <string>Show tab bar on mouse over when auto hide</string>
-        </property>
-        <property name="text">
-         <string>Hint show tab bar</string>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayHintTabBar</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0">
-       <widget class="Gui::PrefCheckBox" name="hidePropertyViewScrollBarCheckBox">
-        <property name="toolTip">
-         <string>Hide property view scroll bar in dock overlay</string>
-        </property>
-        <property name="text">
-         <string>Hide property view scroll bar</string>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayHidePropertyViewScrollBar</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="5" column="0">
-       <widget class="Gui::PrefCheckBox" name="overlayAutoHideCheckBox">
-        <property name="toolTip">
-         <string>Automatically hide overlaid dock panels when in non 3D view (e.g. TechDraw or Spreadsheet)</string>
-        </property>
-        <property name="text">
-         <string>Automatically hide in non-3D view</string>
-        </property>
-        <property name="checked">
-         <bool>true</bool>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayAutoView</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="6" column="0">
-       <widget class="Gui::PrefCheckBox" name="mouseClickPassThroughCheckBox">
-        <property name="toolTip">
-         <string>Auto mouse click through transparent part of dock overlay.</string>
-        </property>
-        <property name="text">
-         <string>Automatically pass through of the mouse cursor</string>
-        </property>
-        <property name="checked">
-         <bool>true</bool>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayAutoMouseThrough</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="0">
-       <widget class="Gui::PrefCheckBox" name="mouseWheelPassThroughCheckBox">
-        <property name="toolTip">
-         <string>Automatically passes mouse wheel events through the transparent areas of an overlay panel</string>
-        </property>
-        <property name="text">
-         <string>Automatically pass through of the mouse wheel</string>
-        </property>
-        <property name="checked">
-         <bool>true</bool>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>DockOverlayWheelPassThrough</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>View</cstring>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QGroupBox" name="groupBox_4">
-     <property name="title">
-      <string>Suggested Actions</string>
-     </property>
-     <layout class="QGridLayout" name="gridLayout_3">
-      <item row="0" column="0">
-       <widget class="Gui::PrefCheckBox" name="showTaskWatcherCheckBox">
-        <property name="text">
-         <string>Suggest actions in the task view based on the selection</string>
-        </property>
-        <property name="checked">
-         <bool>true</bool>
-        </property>
-        <property name="prefEntry" stdset="0">
-         <cstring>ShowTaskWatcher</cstring>
-        </property>
-        <property name="prefPath" stdset="0">
-         <cstring>General</cstring>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
     <spacer name="spacer_3">
      <property name="sizeHint" stdset="0">
       <size>
@@ -594,7 +429,6 @@
   <tabstop>ThemeAccentColor2</tabstop>
   <tabstop>ThemeAccentColor3</tabstop>
   <tabstop>StyleSheets</tabstop>
-  <tabstop>OverlayStyleSheets</tabstop>
   <tabstop>fontSizeSpinBox</tabstop>
   <tabstop>iconSizeSpinBox</tabstop>
   <tabstop>resizableColumnsCheckBox</tabstop>

@@ -22,11 +22,8 @@ def install():
         _shell = shell.Shell()
         import FreeCADGui as Gui
 
-        # from here on workbenches build no toolbars, docks or menus; their commands are
-        # attached to a holder so the keys work
-        if hasattr(Gui, "Shell"):
-            Gui.Shell.setInstalled(True)
-            Gui.Shell.reattach()
+        Gui.Shell.setInstalled(True)
+        Gui.Shell.reattach()
     except Exception:
         App.Console.PrintError("chshell: the shell failed to start:\n" + traceback.format_exc() + "\n")
         return None
