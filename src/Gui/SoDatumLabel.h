@@ -270,6 +270,8 @@ private:
     /// FreeCAD-CH (ops#1422): the text angle, in the label's plane, that reads level on the
     /// screen; set by each render (prepareRenderScene) and used while `upright` is set
     float uprightAngle {0.0F};
+    /// FreeCAD-CH (ops#1422): sets uprightAngle from the state's view and model matrix (upright only)
+    void updateUprightAngle(SoState* state);
     /// Half the text's extent along a line at `lineAngle` (in the label's plane): the half width
     /// for a text along the line, the box's extent for an upright one
     float textHalfAlong(float lineAngle) const;

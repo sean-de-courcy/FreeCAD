@@ -461,6 +461,26 @@ public:
     }
 
 private:
+    // FreeCAD-CH (ops#1422): an upright text's box, turned as it is drawn, so its whole area
+    // is inside the bounding box (Coin culls picks against it); sized as the boxes below
+    // size the image (scale * image height, about twice the drawn text)
+    void addUprightText(std::vector<SbVec3f>& corners, const SbVec3f& center, float angle) const
+    {
+        SbVec2s imgsize;
+        int nc {};
+        if (!label->upright.getValue() || !label->image.getValue(imgsize, nc) || imgsize[1] <= 0) {
+            return;
+        }
+        const float halfH = scale * float(imgsize[1]) / 2.0F;
+        const float halfW = halfH * float(imgsize[0]) / float(imgsize[1]);
+        const float s = std::sin(angle);
+        const float c = std::cos(angle);
+        for (const float x : {-halfW, halfW}) {
+            for (const float y : {-halfH, halfH}) {
+                corners.push_back(center + SbVec3f(x * c - y * s, x * s + y * c, 0.0F));
+            }
+        }
+    }
     void getBBox(const std::vector<SbVec3f>& corners, SbBox3f& box, SbVec3f& center) const
     {
         constexpr float floatMax = std::numeric_limits<float>::max();
@@ -539,6 +559,8 @@ private:
         corners.push_back(geom.ar3);
         corners.push_back(geom.ar4);
 
+        addUprightText(corners, geom.textOffset, geom.angle);
+
         return corners;
     }
 
@@ -591,6 +613,8 @@ private:
 
         includeArcHelper(geom.startAngle, geom.startRange);
         includeArcHelper(geom.endAngle, geom.endRange);
+
+        addUprightText(corners, geom.textOffset, geom.angle);
 
         return corners;
     }
@@ -652,6 +676,8 @@ private:
         // include arrow tips (base + direction * length)
         corners.push_back(geom.startArrowBase + geom.dirStart * geom.arrowLength);
         corners.push_back(geom.endArrowBase + geom.dirEnd * geom.arrowLength);
+
+        addUprightText(corners, geom.textOffset, geom.angle);
 
         return corners;
     }
@@ -760,6 +786,8 @@ private:
         corners.push_back(startArrowTip);
         corners.push_back(endArrowTip);
 
+        addUprightText(corners, geom.textOffset, geom.angle);
+
         return corners;
     }
 
@@ -773,9 +801,14 @@ void SoDatumLabel::computeBBox(SoAction* action, SbBox3f& box, SbVec3f& center)
 {
     SoState* state = action->getState();
     float scale = getScaleFactor(state);
+    // FreeCAD-CH (ops#1422): the box holds the text at this view's upright angle, not the last
+    // render's; picks keep the angle drawn (a bbox action without a camera has another one)
+    const float renderedAngle = uprightAngle;
+    updateUprightAngle(state);
 
     Gui::DatumLabelBox datumBox(scale, this);
     datumBox.computeBBox(box, center);
+    uprightAngle = renderedAngle;
 }
 
 SbVec3f SoDatumLabel::getLabelTextCenter()
@@ -1654,13 +1687,7 @@ bool SoDatumLabel::prepareRenderScene(SoState* state)
     if (hasText) {
         getDimension(scale, srcw, srch);
     }
-    if (upright.getValue()) {
-        // FreeCAD-CH (ops#1422): the angle in the label's plane that the screen shows level;
-        // ensureCoinText turns it half a turn where that reads the right way up
-        const SbViewVolume& vv = SoViewVolumeElement::get(state);
-        const bool flip = norm.getValue().dot(vv.zVector()) > std::numeric_limits<float>::epsilon();
-        uprightAngle = -getSketchRotationAngle(state, vv, flip);
-    }
+    updateUprightAngle(state);
 
     if (this->datumtype.getValue() == SYMMETRIC) {
         this->imgHeight = scale * 25.0F;
@@ -1795,6 +1822,18 @@ void SoDatumLabel::setPoints(SbVec3f p1, SbVec3f p2)
 float SoDatumLabel::textAngleFor(float lineAngle) const
 {
     return upright.getValue() ? uprightAngle : lineAngle;
+}
+
+void SoDatumLabel::updateUprightAngle(SoState* state)
+{
+    if (!upright.getValue()) {
+        return;
+    }
+    // FreeCAD-CH (ops#1422): the angle in the label's plane that the screen shows level;
+    // ensureCoinText turns it half a turn where that reads the right way up
+    const SbViewVolume& vv = SoViewVolumeElement::get(state);
+    const bool flip = norm.getValue().dot(vv.zVector()) > std::numeric_limits<float>::epsilon();
+    uprightAngle = -getSketchRotationAngle(state, vv, flip);
 }
 
 float SoDatumLabel::textHalfAlong(float lineAngle) const

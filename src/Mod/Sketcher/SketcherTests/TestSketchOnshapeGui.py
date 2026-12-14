@@ -616,6 +616,103 @@ class TestSketchDimensionLookGui(SketcherGuiTestCase):
         self.assertEqual([(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints], self.before)
 
 
+class TestSketchUprightPickGui(SketcherGuiTestCase):
+    """The whole upright number of a dimension is pickable (ops#1422, V6 review F1). A vertical
+    distance's number is upright under the fork's keymap, so its width runs across the line. Coin
+    culls a pick against each constraint's bounding box, and that box used to hold the text along
+    the line only. On the side away from the line that box reached only a quarter of the label
+    image's height (about half the drawn text's) past its centre, so most of that half of the
+    upright number could not be picked.
+    Designed geometry: a vertical 123.45 mm line with its Distance, its number 30 mm to the +x
+    side. A row of picks through the number must reach as far on both sides of its centre, and a
+    click on the side away from the line selects the dimension. The view must have drawn the
+    label: off screen it never renders, so the test skips there."""
+
+    def setUp(self):
+        super().setUp()
+        self.keymap = FreeCAD.ParamGet(KEYMAP)
+        had = "Keymap" in self.keymap.GetStrings()
+        saved = self.keymap.GetString("Keymap")
+        self.addCleanup(
+            lambda: self.keymap.SetString("Keymap", saved)
+            if had
+            else self.keymap.RemString("Keymap")
+        )
+        self.keymap.SetString("Keymap", "Onshape")
+        self.doc = FreeCAD.newDocument("TestSketchUprightPickGui")
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.length = 123.45
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, self.length, 0)), False)
+        self.dimension = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, self.length))
+        # the label's normal is (-dir.y, dir.x) = (-1, 0): a negative distance puts it at +x
+        self.sketch.setLabelDistance(self.dimension, -30.0)
+        self.sketch.setLabelPosition(self.dimension, 0.0)
+        self.doc.recompute()
+
+    def tearDown(self):
+        try:
+            FreeCADGui.Selection.clearPreselection()
+            FreeCADGui.Selection.clearSelection()
+            if FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.getInEdit():
+                FreeCADGui.ActiveDocument.resetEdit()
+                self.flush_gui(100)
+        finally:
+            super().tearDown()
+
+    def picks_dimension(self, point):
+        import SketcherGui
+
+        info = SketcherGui.getActiveSketchPreselection(point)
+        names = (info or {}).get("SubElementNames") or []
+        return "Constraint%d" % (self.dimension + 1) in names
+
+    def test_the_whole_upright_number_of_a_vertical_distance_is_picked(self):
+        FreeCADGui.getMainWindow().show()
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(150)
+        view = FreeCADGui.ActiveDocument.ActiveView
+        self.fix_view_height(view)
+        view.viewTop()
+        view.fitAll()
+        self.flush_gui(300)
+        viewport = view.graphicsView().viewport()
+        viewport.repaint()
+        self.flush_gui(200)
+
+        # The number's centre: the line's midpoint plus LabelDistance along the line's normal
+        # (SoDatumLabel's calculateDistanceGeometry: normal = (-dir.y, dir.x) = (-1, 0))
+        centre = [int(v) for v in view.getPointOnViewport(V(30.0, self.length / 2, 0))]
+        if not self.picks_dimension(tuple(centre)):
+            if QtGui.QGuiApplication.platformName() == "offscreen":
+                self.skipTest("off screen the view never draws the label's text")
+            self.fail("the number's centre %s does not pick the dimension" % (centre,))
+
+        # Walk out from the centre along the screen row until the picks stop, both ways
+        reach = {}
+        for sign in (-1, 1):
+            offset = 0
+            while offset < 200 and self.picks_dimension((centre[0] + sign * (offset + 1), centre[1])):
+                offset += 1
+            reach[sign] = offset
+        self.assertGreater(min(reach.values()), 0, reach)
+        self.assertGreaterEqual(
+            min(reach.values()),
+            0.8 * max(reach.values()),
+            "the number is picked further on one side than the other: %s" % (reach,),
+        )
+
+        # A click on the number's side away from the line (+x on the screen) selects the dimension
+        away = (centre[0] + int(0.75 * reach[1]), centre[1])
+        FreeCADGui.Selection.clearSelection()
+        self.click(viewport, self.viewport_to_qpoint(view, viewport, away))
+        picked = [
+            sub
+            for sel in FreeCADGui.Selection.getSelectionEx(self.doc.Name)
+            for sub in sel.SubElementNames
+        ]
+        self.assertIn("Constraint%d" % (self.dimension + 1), picked)
+
+
 class TestSketchClosestMatchGui(SketcherGuiTestCase):
     """A missing sketch reference offers its closest match from inside the sketch (ops#644, the
     user's report 13), as Onshape's repair does: the sketch's status line says so, and its link
