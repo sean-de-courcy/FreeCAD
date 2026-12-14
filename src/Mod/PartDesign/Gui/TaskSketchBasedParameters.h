@@ -105,8 +105,19 @@ protected:
     /// ops#150 W6, B18).
     void showProfileWhileArmed(ReferenceField* field);
 
+public:
+    /// The profile a field still waiting for its pick showed (showProfileWhileArmed) hides, for
+    /// OK's commit: shown across it, its visibility counted as a change, and an OK that changed
+    /// nothing left an empty "Edit ..." undo step (ops#1419, the bug check's X3).
+    void hideArmedProfile();
+    /// What hideArmedProfile() hid shows again: OK was refused and the dialog stays.
+    void showArmedProfileAgain();
+
 private:
     Gui::ViewProvider* previouslyVisibleViewProvider {nullptr};
+    /// What each field of showProfileWhileArmed() shows now, and what OK hid of it
+    std::vector<std::shared_ptr<App::DocumentObjectT>> armedShown;
+    std::vector<std::pair<std::shared_ptr<App::DocumentObjectT>, App::DocumentObjectT>> armedHidden;
 };
 
 class TaskDlgSketchBasedParameters: public PartDesignGui::TaskDlgFeatureParameters

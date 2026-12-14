@@ -28,6 +28,7 @@
 #include <App/PropertyStandard.h>
 #include <App/SuppressibleExtension.h>
 #include <Base/Exception.h>
+#include <Base/Tools.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
 #include <Gui/Document.h>
@@ -1246,6 +1247,10 @@ void clearCreatorTint()
         if (auto shown = freecad_cast<PartGui::ViewProviderPartExt*>(
                 Gui::Application::Instance->getViewProvider(shape)
             )) {
+            // The tint is not the document's: giving the colours back touches the appearance
+            // properties, which must not mark a saved document modified (gcb N1)
+            Base::ObjectStatusLocker<Gui::ViewStatus, Gui::ViewProvider>
+                quiet(Gui::ViewStatus::TouchDocument, shown, false);
             shown->unsetHighlightedFaces();
         }
     }

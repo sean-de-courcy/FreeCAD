@@ -196,6 +196,7 @@ void TaskSketchBasedParameters::showProfileWhileArmed(ReferenceField* field)
 {
     // The lambda holds what it needs: the panel may be gone when the field disarms
     auto shown = std::make_shared<App::DocumentObjectT>();
+    armedShown.push_back(shown);
     App::DocumentObjectT feature(getObject());
     // A required field whose property is still empty: the dialog waits for its pick (a new
     // Revolve's axis, ops#643)
@@ -261,6 +262,34 @@ void TaskSketchBasedParameters::showProfileWhileArmed(ReferenceField* field)
             }
         }
     });
+}
+
+void TaskSketchBasedParameters::hideArmedProfile()
+{
+    for (const auto& shown : armedShown) {
+        App::DocumentObject* profile = shown->getObject();
+        Gui::ViewProvider* vp = profile ? Gui::Application::Instance->getViewProvider(profile)
+                                        : nullptr;
+        if (vp) {
+            vp->hide();
+            armedHidden.emplace_back(shown, App::DocumentObjectT(profile));
+            *shown = App::DocumentObjectT();
+        }
+    }
+}
+
+void TaskSketchBasedParameters::showArmedProfileAgain()
+{
+    for (const auto& [shown, hidden] : armedHidden) {
+        App::DocumentObject* profile = hidden.getObject();
+        Gui::ViewProvider* vp = profile ? Gui::Application::Instance->getViewProvider(profile)
+                                        : nullptr;
+        if (vp && !vp->isShow()) {
+            vp->show();
+            *shown = hidden;
+        }
+    }
+    armedHidden.clear();
 }
 
 void TaskSketchBasedParameters::startReferenceSelection(App::DocumentObject*, App::DocumentObject* base)
@@ -482,9 +511,35 @@ bool TaskDlgSketchBasedParameters::accept()
         throw Base::TypeError("Bad object processed in the sketch based dialog.");
     }
 
+    // What a field still waiting for its pick showed of the profile (a Revolve without its axis)
+    // hides before the commit, not after it: see hideArmedProfile()
+    std::vector<TaskSketchBasedParameters*> panels;
+    for (QWidget* widget : Content) {
+        if (auto* panel = qobject_cast<TaskSketchBasedParameters*>(widget)) {
+            panel->hideArmedProfile();
+            panels.push_back(panel);
+        }
+    }
+    const auto showAgain = [&panels]() {
+        for (TaskSketchBasedParameters* panel : panels) {
+            panel->showArmedProfileAgain();
+        }
+    };
+    bool accepted = false;
+    try {
+        accepted = TaskDlgFeatureParameters::accept();
+    }
+    catch (...) {
+        showAgain();
+        throw;
+    }
+    if (!accepted) {
+        showAgain();
+    }
+
     // The profile hides once the feature is committed, in error too (F7, ops#640); it stays
     // shown while the dialog stays (a required selection missing, or an exception)
-    if (TaskDlgFeatureParameters::accept()) {
+    if (accepted) {
         // (one that is hidden already is not written: the write alone left an empty
         // "Edit ..." undo step behind an OK that changed nothing; the bug check's X3)
         App::DocumentObject* sketch = feature->Profile.getValue();

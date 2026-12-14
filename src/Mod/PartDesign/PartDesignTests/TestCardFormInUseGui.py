@@ -60,7 +60,10 @@ commands leave them, the profiles are hidden and an Extrude's direction is its s
   15 (80 above the base); 3 along the sketch's horizontal axis 10 apart, 2 along its vertical
   axis 8 apart: 8000 + 6 x 80.
 - PolarPattern: a 40 x 40 base padded 10 (16000) and a 4 x 4 boss at x 12..16, y -2..2 padded 15;
-  4 around the sketch's normal axis in a full turn, the third one skipped: 16000 + 3 x 80."""
+  4 around the sketch's normal axis in a full turn, the third one skipped: 16000 + 3 x 80.
+- Loft: a 20 x 20 square on the XY plane and a 10 x 10 square 12 above it, ruled: a square
+  frustum, 12 / 3 (400 + 100 + 200) = 2800. Its dialog shows the profile and the section while
+  it is open (the bug check's X3, the rest of it)."""
 
 import math
 import unittest
@@ -88,6 +91,7 @@ DRAFT = "PartDesignGui__TaskDraftParameters"
 THICKNESS = "PartDesignGui__TaskThicknessParameters"
 HOLE = "TaskHoleParameters"
 PATTERN = "parametersWidgetPlaceholder"
+LOFT = "PartDesignGui__TaskLoftParameters"
 
 # the features, in the order of their Bodies, each with its form
 MODEL = (
@@ -106,6 +110,7 @@ MODEL = (
     ("HoleCounterbore", HOLE),
     ("LinearPattern", PATTERN),
     ("PolarPattern", PATTERN),
+    ("Loft", LOFT),
 )
 FORM = dict(MODEL)
 
@@ -189,6 +194,11 @@ OWNS = {
         "parametersWidgetPlaceholder2/groupBox": {"Occurrences2", "Spacings2"},
         "parametersWidgetPlaceholder2/enableCheckbox": {"Occurrences2", "Spacings2"},
         "parametersWidgetPlaceholder2/checkCentered2": {"Centered2"},
+    },
+    LOFT: {
+        "checkBoxClosed": {"Closed"},
+        "checkBoxRuled": {"Ruled"},
+        **MERGE,
     },
 }
 for _own in OWNS.values():
@@ -451,6 +461,17 @@ class Model:
         f.Occurrences = 4
         f.SkippedInstances = [2]
         self.volumes[name] = 16000.0 + 3 * 80
+        return f
+
+    # -- Loft
+    def Loft(self, body, name, x0):
+        bottom = sketch(body, name + "Sk", XY, x0, (-10, -10, 10, 10))
+        top = sketch(body, name + "TopSk", XY, x0, (-5, -5, 5, 5), z=12)
+        f = body.newObject("PartDesign::AdditiveLoft", name)
+        f.Profile = bottom
+        f.Sections = [top]
+        f.Ruled = True
+        self.volumes[name] = frustum(12, 20, 10)
         return f
 
 
@@ -799,6 +820,27 @@ class TestCardFormInUseGui(unittest.TestCase):
         diff = changes(*played)
         if diff:
             self.fail('%s: "More" clicked twice and accepted, changed:\n%s' % (name, told(diff)))
+
+    def testOkUntouchedOnARevolveWaitingForItsAxis(self):
+        """A Revolve without its axis, as its command leaves one whose axis was never picked: the
+        empty axis field arms and shows the profile. OK without a touch hides the profile again
+        and leaves no undo step (the bug check's X3, the rest of it)"""
+        name = "RevolveSymmetric"
+        feature = self.build(name)
+        feature.ReferenceAxis = None
+        self.doc.recompute()
+        self.assertFalse(feature.isValid(), "a Revolve without an axis is valid")
+        profile = self.doc.getObject(name + "Sk")
+        self.assertFalse(profile.Visibility)
+        fc.pump(0.3)
+        self.doc.UndoMode = 1
+        steps = list(self.doc.UndoNames)
+        self.open(name)
+        self.assertTrue(profile.ViewObject.Visibility, "the waiting axis field does not show the profile")
+        self.accept(name)
+        self.assertFalse(profile.ViewObject.Visibility, "OK left the profile shown")
+        self.assertFalse(profile.Visibility)
+        self.assertEqual(list(self.doc.UndoNames), steps, "OK without a touch left an undo step")
 
     def testTheModel(self):
         """Every feature is valid and has the volume its design gives"""

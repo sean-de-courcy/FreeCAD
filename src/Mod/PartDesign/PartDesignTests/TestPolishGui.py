@@ -799,6 +799,19 @@ class TestDoubleClickCreatorGui(PolishCase):
         PartDesignGui.clearCreator()
         self.assertEqual(colours(), before)
 
+    def testTheTintLeavesTheDocumentUnmodified(self):
+        """The tint going on and coming off is the view's business: a document with nothing to
+        save stays so, and closing it asks nothing (ops#1419, gcb N1)."""
+        gui = Gui.getDocument(self.doc.Name)
+        gui.Modified = False
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        self.assertFalse(gui.Modified, "the tint marks the document modified")
+        Gui.Selection.addSelection(self.doc.Name, self.body.Name, "Pad001.Face1")
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+        self.assertFalse(gui.Modified, "taking the tint off marks the document modified")
+
     def preselectedElementAt(self, at):
         self.hover(at)
         return self.preselectedElement()
