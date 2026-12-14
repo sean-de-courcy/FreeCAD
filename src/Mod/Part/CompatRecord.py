@@ -106,16 +106,22 @@ _FILLET_EDGES = "Part::PropertyFilletEdges"
 # ---------------------------------------------------------------------------------------------
 
 
-def record(doc, names=True):
-    """The record of `doc` as it is now: a dict that `json.dump` writes."""
+def record(doc, names=True, shapes=None, only=None):
+    """The record of `doc` as it is now: a dict that `json.dump` writes.
+
+    With `shapes` (a dict), each object's shape is not measured: it is put in `shapes` by object
+    name and its entry's "shape" is None, for the caller to fill (`shapeEntry`), as the difference
+    check at an open does for the shapes that changed (CompatCheck, ops#1449). `only`: the names of
+    the objects to record, all by default."""
     masker = _Masker(doc)
     objects = {}
     for obj in doc.Objects:
-        objects[obj.Name] = _object(obj, doc, masker, names)
+        if only is None or obj.Name in only:
+            objects[obj.Name] = _object(obj, doc, masker, names, shapes)
     return {"format": FORMAT, "objects": objects}
 
 
-def _object(obj, doc, masker, names):
+def _object(obj, doc, masker, names, shapes=None):
     entry = {
         "type": obj.TypeId,
         "id": obj.ID,
@@ -158,7 +164,11 @@ def _object(obj, doc, masker, names):
         entry["refs"] = refs
     shape = _shapeOf(obj)
     if shape is not None:
-        entry["shape"] = _shapeEntry(shape)
+        if shapes is not None:
+            shapes[obj.Name] = shape
+            entry["shape"] = None
+        else:
+            entry["shape"] = _shapeEntry(shape)
         if names and not shape.isNull() and not _infinite(shape):
             entry["names"] = _names(shape, masker)
     guesses = _guesses(obj)
@@ -538,7 +548,55 @@ def _plane(shape):
     return {"normal": _vector(normal), "offset": float(normal.dot(faces[0].Surface.Position))}
 
 
-def _shapeEntry(shape):
+def shapeEntry(shape, explain=True):
+    """A shape's entry in a record (`_shapeEntry`); without `explain`, without its `boxExact`
+    (`boxExactOf` adds it)."""
+    return _shapeEntry(shape, explain)
+
+
+def boxExactOf(shape, entry):
+    """Adds `boxExact` to `entry`, the entry of `shape` made without it (`shapeEntry(shape,
+    False)`): the entry `_shapeEntry` makes."""
+    if isinstance(entry, dict) and isinstance(entry.get("box"), list):
+        bounded, _unboundedCount = _bounded(shape)
+        if bounded is not None:
+            entry.update(_boxExplanation(bounded, entry["box"]))
+    return entry
+
+
+# A digest of a shape's BRep text, with a zero's sign left out ("-0" reads as "0"): two shapes
+# with one digest have the same topology, in the same order, and the same geometry to the 15
+# digits the text holds. The difference check at an open measures only the shapes whose digest a
+# recompute changed (ops#1449): a recompute of unchanged code writes the saved text again, but
+# for the sign of some zero components of a direction.
+_SIGNED_ZERO = re.compile(r"(?<![0-9.eE+-])-0(?![0-9.eE])")
+
+
+def shapeDigest(shape):
+    """The digest of `shape` (`_SIGNED_ZERO`), or None for a null shape or one that can't be
+    written."""
+    import hashlib
+
+    if shape is None or shape.isNull():
+        return None
+    try:
+        text = shape.exportBrepToString()
+    except Exception:
+        return None
+    return hashlib.sha1(_SIGNED_ZERO.sub("0", text).encode()).hexdigest()
+
+
+def shapeDigests(shapes):
+    """[`shapeDigest(s)` for s in shapes], written in parallel by `Part.shapeDigests` where the
+    build has it."""
+    import Part
+
+    if hasattr(Part, "shapeDigests"):
+        return Part.shapeDigests(list(shapes))
+    return [shapeDigest(s) for s in shapes]
+
+
+def _shapeEntry(shape, explain=True):
     """The shape's type, volume, area, exact bounding box, element counts and centre. An unbounded
     shape by its type, counts and, for a plane, the plane (a binder of a datum plane: its placement
     is another object's). A shape holding unbounded parts beside bounded ones (a compound of a
@@ -566,7 +624,8 @@ def _shapeEntry(shape):
     }
     if unbounded:
         entry["unbounded"] = unbounded
-    entry.update(_boxExplanation(bounded, entry["box"]))
+    if explain:
+        entry.update(_boxExplanation(bounded, entry["box"]))
     return entry
 
 

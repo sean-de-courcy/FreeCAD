@@ -38,6 +38,7 @@ import zipfile
 import FreeCAD as App
 
 import CompatCheck
+import CompatRecord
 
 FORK_RELEASE = re.compile(r'(<Document\b[^>]*\bForkRelease=")(\d+)(")')
 
@@ -615,17 +616,13 @@ class CompatCheckTest(unittest.TestCase):
         again, log = self._open(path)
         self.assertNotEqual(CompatCheck.reports[again.Name]["verdict"], "legacy")
 
-    def testRolledBackBodyIsNotSame(self):
-        """Features after a Body's roll-back bar aren't recomputed at the open, so their saved
-        results can't be compared: they are listed as not compared and the file isn't cached
-        "same", whatever a later release would compute for them (review pr323e-r1 R1-1). The
-        model: a Body with a box 10 x 6 x 4 and a cylinder r 1 h 2 cut at (5, 3, 2), saved with
-        its Tip on the box; the stand-in change widens the cut to r 1.5."""
+    def _rolledBack(self):
+        """A Body with a box 10 x 6 x 4 and a cylinder r 1 h 2 cut at (5, 3, 2), saved with its
+        Tip on the box, an older release. Returns the path."""
         try:
             import PartDesign  # noqa: F401
         except ImportError:
             self.skipTest("PartDesign is not available")
-        # Arrange
         doc = App.newDocument("CompatCheckRolledBack")
         body = doc.addObject("PartDesign::Body", "Body")
         box = body.newObject("PartDesign::AdditiveBox", "Box")
@@ -637,10 +634,20 @@ class CompatCheckTest(unittest.TestCase):
         self.assertAlmostEqual(body.Shape.Volume, 240 - 2 * math.pi, places=6)
         body.Tip = box
         doc.recompute()
+        self.assertFalse([o.Name for o in doc.Objects if "Touched" in o.State])
         path = os.path.join(self.dir, "CompatCheckRolledBack.FCStd")
         doc.saveAs(path)
         App.closeDocument(doc.Name)
         _setRelease(path, App.getForkRelease() - 1)
+        return path
+
+    def testRolledBackBodyIsNotSame(self):
+        """Features after a Body's roll-back bar aren't recomputed at the open, so their saved
+        results can't be compared: they are listed as not compared and the file isn't cached
+        "same", whatever a later release would compute for them (review pr323e-r1 R1-1), but
+        "same in part", with them (ops#1449). The stand-in change widens the cut to r 1.5."""
+        # Arrange
+        path = self._rolledBack()
         CompatCheck.beforeRecompute = lambda d: setattr(d.getObject("Hole"), "Radius", 1.5)
 
         # Act
@@ -650,7 +657,91 @@ class CompatCheckTest(unittest.TestCase):
         report = CompatCheck.reports[doc.Name]
         self.assertIn("Hole", report.get("notCompared", {}))
         self.assertIn("objects not compared", log)
-        self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)), "not cached")
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["verdict"], CompatCheck.SAME_IN_PART, "not cached same")
+        self.assertIn("Hole", entry["partial"])
+        self.assertNotIn("Box", entry["partial"])
+        self.assertIn("Touched", doc.getObject("Hole").State, "the stand-in edit is kept")
+
+    def testRolledBackBodyIsCheckedOnce(self):
+        """A rolled-back Body's file is checked at its first open only: the bar holds the same
+        features at the next open, so there is nothing to compare and no recompute (ops#1449).
+        The held features are not left touched by the check, as a plain open leaves them."""
+        # Arrange
+        path = self._rolledBack()
+        calls = []
+        CompatCheck.beforeRecompute = lambda d: calls.append(d.Name)
+
+        # Act
+        doc, log = self._open(path)
+        held = {o.Name for o in doc.Objects if "Touched" in o.State}
+        App.closeDocument(doc.Name)
+        again, log2 = self._open(path)
+
+        # Assert
+        self.assertRegex(log, r"Checked 'CompatCheckRolledBack' .*: same")
+        self.assertEqual(held, set(), "nothing left touched")
+        self.assertEqual(len(calls), 1, "checked at the first open only")
+        self.assertNotIn("Checked", log2)
+        self.assertFalse([o.Name for o in again.Objects if "Touched" in o.State])
+
+    def testMissingLinkTargetIsComparedWhenBack(self):
+        """A link whose target file is missing is not compared, for a reason that comes from
+        another file: the file is "same in part" with it. The next open, the target still
+        missing, checks nothing and recomputes nothing; the open after it, the target back,
+        checks only the link, and the file is then cached "same" (ops#1449). The model: a file
+        holding a box 10 x 6 x 4, and a file with an App::Link to it beside a box of its own."""
+        # Arrange
+        target = App.newDocument("CompatCheckTarget")
+        tbox = target.addObject("Part::Box", "Box")
+        tbox.Length, tbox.Width, tbox.Height = 10, 6, 4
+        target.recompute()
+        targetPath = os.path.join(self.dir, "CompatCheckTarget.FCStd")
+        target.saveAs(targetPath)
+        doc = App.newDocument("CompatCheckLinker")
+        doc.addObject("Part::Box", "Own")
+        path = os.path.join(self.dir, "CompatCheckLinker.FCStd")
+        doc.saveAs(path)
+        link = doc.addObject("App::Link", "Link")
+        link.LinkedObject = tbox
+        doc.recompute()
+        doc.save()
+        App.closeDocument(doc.Name)
+        App.closeDocument(target.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        away = targetPath + ".away"
+        os.replace(targetPath, away)
+        calls = []
+        CompatCheck.beforeRecompute = lambda d: calls.append(d.Name)
+
+        def closeAll():
+            for name in list(App.listDocuments()):
+                if name.startswith("CompatCheck"):
+                    App.closeDocument(name)
+
+        # Act
+        first, _log = self._open(path)
+        firstReport = dict(CompatCheck.reports[first.Name])
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        closeAll()
+        _second, log2 = self._open(path)
+        closeAll()
+        os.replace(away, targetPath)
+        third, log3 = self._open(path)
+
+        # Assert
+        self.assertIn("Link", firstReport.get("notCompared", {}))
+        self.assertEqual(entry["verdict"], CompatCheck.SAME_IN_PART)
+        self.assertIn("Link", entry["partial"])
+        self.assertNotIn("Own", entry["partial"])
+        self.assertNotIn("Checked", log2)
+        self.assertEqual(calls, ["CompatCheckLinker", "CompatCheckLinker"], "not at the second open")
+        self.assertRegex(log3, r"Checked 'CompatCheckLinker' .*: same")
+        self.assertEqual(CompatCheck.reports[third.Name].get("notCompared", {}), {})
+        self.assertEqual(
+            CompatCheck._cacheEntry(CompatCheck.fileKey(path))["verdict"], "same", "cached same now"
+        )
 
     def testFailingFeatureIsDiffer(self):
         """A feature that fails at the recompute stays touched; it ran, so it is compared: valid
@@ -805,6 +896,138 @@ class CompatCheckTest(unittest.TestCase):
 
         # Assert
         self.assertIn("Fil", CompatCheck.reports[doc.Name].get("notCompared", {}))
+
+    def testOnlyChangedShapesAreMeasured(self):
+        """The check measures only the shapes whose BRep digest the recompute changed (ops#1449):
+        none for the unchanged model; for the stand-in change (the tool moved), the tool, the cut
+        and the fillet, and the box not."""
+        # Arrange
+        path = self._saved()
+        pathChanged = self._saved("CompatCheckChanged")
+        measured = {}
+        original = CompatCheck._measure
+
+        def spy(*args):
+            names = original(*args)
+            measured.setdefault("names", []).append(set(names))
+            return names
+
+        self.addCleanup(setattr, CompatCheck, "_measure", original)
+        CompatCheck._measure = spy
+
+        # Act
+        doc, _ = self._open(path)
+        same = CompatCheck.reports[doc.Name]
+        def moveTool(d):
+            d.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            d.getObject("Tool").Height = 3
+
+        CompatCheck.beforeRecompute = moveTool
+        changed, _ = self._open(pathChanged)
+
+        # Assert
+        self.assertEqual(same["verdict"], "same")
+        # a Part::Fillet's text may differ after a recompute: it is measured, and still the same
+        self.assertTrue(measured["names"][0] <= {"Fillet"}, measured["names"][0])
+        self.assertEqual(CompatCheck.reports[changed.Name]["verdict"], "differ")
+        self.assertTrue({"Tool", "Cut", "Fillet"} <= measured["names"][1], measured["names"][1])
+        self.assertNotIn("Box", measured["names"][1])
+
+    def testDigestIsTheShapesText(self):
+        """Part.shapeDigests is CompatRecord.shapeDigest: the same for a shape and its copy, and
+        a '-0' read as '0'; another for a moved shape; None for a null shape."""
+        # Arrange
+        import Part
+
+        box = Part.makeBox(10, 6, 4)
+        moved = box.copy()
+        moved.translate(App.Vector(0, 0, 1e-6))
+        text = box.exportBrepToString()
+
+        # Act
+        digests = Part.shapeDigests([box, box.copy(), moved, Part.Shape()])
+
+        # Assert
+        self.assertEqual(digests[0], CompatRecord.shapeDigest(box))
+        self.assertEqual(digests[0], digests[1])
+        self.assertNotEqual(digests[0], digests[2])
+        self.assertIsNone(digests[3])
+        self.assertEqual(CompatRecord._SIGNED_ZERO.sub("0", "1 -0 -0.5 1e-05 -0\n-0 2"), "1 0 -0.5 1e-05 0\n0 2")
+        self.assertTrue(text)
+
+    def testCheckTimeIsBounded(self):
+        """The check's own time at the open (its hooks) stays well under the recompute it adds
+        (ops#1449: it was about 2.5 times it). The model: a Body of a 100 x 100 x 5 plate and 40
+        pads r 2 h 3 on it, so that every feature's shape is the whole solid so far."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        import time
+
+        import Part
+        import Sketcher  # noqa: F401
+
+        # Arrange
+        doc = App.newDocument("CompatCheckTimed")
+        body = doc.addObject("PartDesign::Body", "Body")
+        plane = [f for f in body.Origin.OriginFeatures if f.Role == "XY_Plane"][0]
+
+        def sketch(z):
+            sk = body.newObject("Sketcher::SketchObject", "Sketch")
+            sk.AttachmentSupport = [(plane, "")]
+            sk.MapMode = "FlatFace"
+            sk.AttachmentOffset = App.Placement(App.Vector(0, 0, z), App.Rotation())
+            return sk
+
+        plate = sketch(0)
+        corners = [App.Vector(0, 0, 0), App.Vector(100, 0, 0), App.Vector(100, 100, 0), App.Vector(0, 100, 0)]
+        for i in range(4):
+            plate.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]))
+        pad = body.newObject("PartDesign::Pad", "Plate")
+        pad.Profile, pad.Length = plate, 5
+        for k in range(40):
+            sk = sketch(5)
+            sk.addGeometry(Part.Circle(App.Vector(6 + 12 * (k % 8), 6 + 12 * (k // 8), 0), App.Vector(0, 0, 1), 2))
+            p = body.newObject("PartDesign::Pad", "Pad")
+            p.Profile, p.Length = sk, 3
+        doc.recompute()
+        self.assertAlmostEqual(body.Shape.Volume, 50000 + 40 * 12 * math.pi, places=4)
+        path = os.path.join(self.dir, "CompatCheckTimed.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        spent = []
+        originals = {n: getattr(CompatCheck, n) for n in ("snapshot", "restored", "finish")}
+
+        def timed(f):
+            def g(*args):
+                t = time.perf_counter()
+                try:
+                    return f(*args)
+                finally:
+                    spent.append(time.perf_counter() - t)
+
+            return g
+
+        for name, f in originals.items():
+            self.addCleanup(setattr, CompatCheck, name, f)
+            setattr(CompatCheck, name, timed(f))
+
+        # Act
+        doc, log = self._open(path)
+        hooks = sum(spent)
+        for name, f in originals.items():
+            setattr(CompatCheck, name, f)
+        for obj in doc.Objects:
+            obj.touch()
+        t = time.perf_counter()
+        doc.recompute()
+        recompute = time.perf_counter() - t
+
+        # Assert
+        self.assertRegex(log, r"Checked 'CompatCheckTimed' .*: same")
+        self.assertLess(hooks, 0.75 * recompute + 0.5, f"hooks {hooks:.2f} s, recompute {recompute:.2f} s")
 
     def testCheckDocument(self):
         """checkDocument on a document opened with the check off: the snapshot equals the

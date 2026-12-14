@@ -22,8 +22,13 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <sstream>
 #include <thread>
+
+#include <QCryptographicHash>
 
 #include <BRep_Builder.hxx>
 #include <Message_ProgressIndicator.hxx>
@@ -881,6 +886,16 @@ public:
             "joinSubname",
             &Module::joinSubname,
             "joinSubname(sub,mapped,subElement) -> subname\n"
+        );
+        add_varargs_method(
+            "shapeDigests",
+            &Module::shapeDigests,
+            "shapeDigests(shapes) -> list of str or None\n"
+            "FreeCAD-CH ops#1449: per shape, the SHA-1 (hex) of its BRep text as\n"
+            "Shape.exportBrepToString() writes it, each '-0' token read as '0'; None for a null\n"
+            "shape or one that can't be written. The shapes are written in parallel. The\n"
+            "upgrade check at an open (CompatCheck) measures only the shapes whose digest a\n"
+            "recompute changed (CompatRecord.shapeDigest is the same digest in Python)."
         );
         add_varargs_method(
             "__cylinderWrapCounts__",
@@ -3192,6 +3207,102 @@ private:
             list.append(Py::String());
         }
         return list;
+    }
+
+    // FreeCAD-CH (ops#1449): the digest of one shape's BRep text, with a zero's sign left out: a
+    // '-' that starts a "-0" token (not preceded by a digit, '.', 'e', '+' or '-', and followed
+    // by none of a digit, '.' or 'e') is dropped, as CompatRecord._SIGNED_ZERO does
+    static std::string brepDigest(const TopoDS_Shape& shape)
+    {
+        if (shape.IsNull()) {
+            return {};
+        }
+        std::ostringstream str;
+        TopoShape(shape).exportBrep(str);
+        const std::string text = str.str();
+        const auto numeric = [](char c, bool signs) {
+            return (c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E'
+                || (signs && (c == '+' || c == '-'));
+        };
+        std::string normal;
+        normal.reserve(text.size());
+        const size_t n = text.size();
+        for (size_t i = 0; i < n; ++i) {
+            const char c = text[i];
+            if (c == '-' && i + 1 < n && text[i + 1] == '0'
+                && (i + 2 >= n || !numeric(text[i + 2], false))
+                && (i == 0 || !numeric(text[i - 1], true))) {
+                continue;
+            }
+            normal.push_back(c);
+        }
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+#if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
+        hash.addData(normal.data(), static_cast<int>(normal.size()));
+#else
+        hash.addData(QByteArrayView(normal.data(), static_cast<qsizetype>(normal.size())));
+#endif
+        return hash.result().toHex().toStdString();
+    }
+
+    Py::Object shapeDigests(const Py::Tuple& args)
+    {
+        PyObject* seq = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O", &seq)) {
+            throw Py::Exception();
+        }
+        Py::Sequence items(seq);
+        std::vector<TopoDS_Shape> shapes;
+        shapes.reserve(items.size());
+        for (Py::Sequence::size_type i = 0; i < items.size(); ++i) {
+            Py::Object item(items[i]);
+            if (!PyObject_TypeCheck(item.ptr(), &TopoShapePy::Type)) {
+                throw Py::TypeError("shapeDigests: a list of shapes expected");
+            }
+            shapes.push_back(static_cast<TopoShapePy*>(item.ptr())->getTopoShapePtr()->getShape());
+        }
+        std::vector<std::string> digests(shapes.size());
+        std::vector<char> failed(shapes.size(), 0);
+        Py_BEGIN_ALLOW_THREADS;
+        std::atomic<size_t> next {0};
+        const auto work = [&]() {
+            for (size_t i = next++; i < shapes.size(); i = next++) {
+                try {
+                    digests[i] = brepDigest(shapes[i]);
+                }
+                catch (...) {
+                    failed[i] = 1;
+                }
+            }
+        };
+        const size_t count = std::min<size_t>(
+            shapes.size(),
+            std::max<size_t>(1, std::min<unsigned>(8, std::thread::hardware_concurrency()))
+        );
+        std::vector<std::thread> threads;
+        for (size_t t = 1; t < count; ++t) {
+            try {
+                threads.emplace_back(work);
+            }
+            catch (...) {
+                break;  // no more threads: the ones running, and this one, do the rest
+            }
+        }
+        work();
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        Py_END_ALLOW_THREADS;
+        Py::List out;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            if (failed[i] || digests[i].empty()) {
+                out.append(Py::None());
+            }
+            else {
+                out.append(Py::String(digests[i]));
+            }
+        }
+        return out;
     }
 
     Py::Object cylinderWrapCountsPy(const Py::Tuple& args)

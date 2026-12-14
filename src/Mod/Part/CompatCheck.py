@@ -66,6 +66,7 @@ RELEASE_TAGS = {
     13: "fork-1.0.1 to fork-1.0.3",
     14: "fork-1.0.4 to fork-1.0.10",
     15: "fork-2.0.0",
+    16: "fork-2.1.0 to fork-2.2.0",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -87,6 +88,12 @@ beforeRecompute = None
 # The reasons for leaving an object out that the file itself holds: a "same" with only these is
 # cached
 OWN_REASONS = ("saved touched", "frozen")
+
+# The cache's verdict for a file found the same but for some objects it couldn't compare, which
+# the entry's "partial" lists (ops#1449): its next open checks only those, and not even them when
+# they are all left out again (an expression run at the restore, a link stamp still there, a
+# roll-back bar still holding them). Not "same", which vouches for every object
+SAME_IN_PART = "same in part"
 
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
@@ -224,6 +231,96 @@ def _record(doc):
     return _reduced(CompatRecord.record(doc, names=False))
 
 
+# The open's records (ops#1449): measuring every shape twice cost several times the recompute
+# itself, each feature's shape being its Body's whole solid so far. The hooks' records hold the
+# shapes instead, with each one's digest (`CompatRecord.shapeDigest`); a shape whose digest the
+# recompute keeps is the same, both entries then holding only the digest, and only the others are
+# measured, as `_record` measures them. The comparison reads a shape's `boxExact` only from the
+# recompute's entry and only where a box side moved beyond the tolerance (`_Comparison.box`), so
+# it is computed only then.
+
+
+def _recordHeld(doc, only=None):
+    """`_record(doc)` without its shapes measured: (record, {object name: shape}), each recorded
+    object with a shape holding "shape": None until `_measure` fills it. `only`: the objects to
+    record."""
+    shapes = {}
+    rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only))
+    return rec, shapes
+
+
+def _digests(shapes):
+    """{object name: digest} of `shapes`; a shape shared by several objects (a Body's and its
+    Tip's) is written once."""
+    first = {}  # object name -> the index of its shape in `distinct`
+    distinct = []
+    seen = {}  # hashCode -> [index in distinct]
+    for name, shape in shapes.items():
+        try:
+            key = shape.hashCode()
+            for index in seen.get(key, ()):
+                if distinct[index].isEqual(shape):
+                    first[name] = index
+                    break
+            else:
+                first[name] = len(distinct)
+                seen.setdefault(key, []).append(len(distinct))
+                distinct.append(shape)
+        except Exception:
+            first[name] = None
+    try:
+        digests = CompatRecord.shapeDigests(distinct)
+    except Exception:
+        digests = [None] * len(distinct)
+    return {name: (digests[i] if i is not None else None) for name, i in first.items()}
+
+
+def _boxMoved(before, after):
+    """Whether a side of two box lists differs beyond the check's tolerance (`_Comparison.box`'s
+    first test)."""
+    if not (isinstance(before, list) and isinstance(after, list)) or len(before) != len(after):
+        return False
+    rel, tol = CompatRecord.CROSS_PLATFORM_TOLERANCE
+    for e, a in zip(before, after):
+        if isinstance(e, bool) or isinstance(a, bool):
+            continue
+        if not isinstance(e, (int, float)) or not isinstance(a, (int, float)):
+            continue
+        if abs(float(e) - float(a)) > max(tol, rel * max(abs(e), abs(a))):
+            return True
+    return False
+
+
+def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
+    """Fills the "shape" entries `_recordHeld` left None: the digest alone, on both sides, where the
+    recompute kept it; otherwise each side measured as `_record` does (the recompute's `boxExact`
+    only where a box side moved). Returns the names measured."""
+    measured = []
+    bobjs, aobjs = before.get("objects", {}), after.get("objects", {})
+    afterDigests = _digests({n: s for n, s in afterShapes.items() if beforeDigests.get(n)})
+    for name in sorted(set(beforeShapes) | set(afterShapes)):
+        be, ae = bobjs.get(name), aobjs.get(name)
+        digest = beforeDigests.get(name)
+        if be is not None and ae is not None and digest is not None and afterDigests.get(name) == digest:
+            be["shape"] = {"digest": digest}
+            ae["shape"] = {"digest": digest}
+            continue
+        measured.append(name)
+        if be is not None and name in beforeShapes:
+            shape = beforeShapes[name]
+            if digest is not None and CompatRecord.shapeDigest(shape) != digest:
+                # held since the snapshot, and changed in place since (no case known)
+                App.Console.PrintLog(f"{_PREFIX}{name}: its saved shape changed in place\n")
+            be["shape"] = CompatRecord.shapeEntry(shape, False)
+        if ae is not None and name in afterShapes:
+            ae["shape"] = CompatRecord.shapeEntry(afterShapes[name], False)
+            eb = (be or {}).get("shape") or {}
+            ab = ae["shape"] or {}
+            if isinstance(eb, dict) and isinstance(ab, dict) and _boxMoved(eb.get("box"), ab.get("box")):
+                CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
+    return measured
+
+
 # ---------------------------------------------------------------------------------------------
 # The cache (one file per user, notes/beta-compatibility.md 2.6 "The per-user cache")
 # ---------------------------------------------------------------------------------------------
@@ -258,7 +355,7 @@ def _cacheEntry(key):
     return entry
 
 
-def _storeCache(key, verdict, copy=None):
+def _storeCache(key, verdict, copy=None, partial=None):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -270,6 +367,8 @@ def _storeCache(key, verdict, copy=None):
     )
     if copy:
         entry["copy"] = copy
+    if partial is not None:
+        entry["partial"] = sorted(partial)
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -335,12 +434,19 @@ def snapshot(doc):
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
         cached = _cacheEntry(key)
+        only = None
         if cached is not None:
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
                 return SKIP
-        state["before"] = _record(doc)
+            if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
+                # "same" but for these objects, not compared then: only they are checked now, and
+                # not even they if restored() finds them all left out again (ops#1449)
+                only = set(cached["partial"])
+                state["partial"] = only
+        state["before"], state["beforeShapes"] = _recordHeld(doc, only=only)
+        state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
         _state.pop(getattr(doc, "Name", None), None)
@@ -414,8 +520,17 @@ def restored(checked, migrated):
             # "same" is cached only when every exclusion is the file's own: one that comes from
             # another file, or that the next open may not repeat, leaves the file checked again
             state["cacheable"] = all(why in OWN_REASONS for why in reasons.values())
+            # What a roll-back bar holds, which the recompute leaves unrun (ops#1449), and what
+            # was touched before the pass touches everything (a plain open leaves it so)
+            state["barHeld"], state["barClosure"] = heldByBar(doc)
+            partial = state.get("partial")
+            if partial is not None and partial <= set(notCompared) | state["barClosure"]:
+                # Every object the last check couldn't compare is left out again, and the rest
+                # were compared then: nothing to check, and no recompute for the check
+                continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
+            state["touchedBefore"] = {o.Name for o in doc.Objects if "Touched" in o.State}
             still.append(name)
         except Exception as e:
             _state.pop(name, None)
@@ -529,7 +644,12 @@ def explanations(types, release):
 def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
-    after = _record(doc)
+    after, afterShapes = _recordHeld(doc, only=state.get("partial"))
+    state["measured"] = _measure(
+        before, state.get("beforeShapes", {}), state.get("beforeDigests", {}), after, afterShapes
+    )
+    # how many shapes the recompute changed (measured): the tests read it
+    _report(doc.Name, measured=len(state["measured"]))
     halted = stopped(doc)
     if halted:
         _report(doc.Name, verdict="not checked")
@@ -545,6 +665,8 @@ def _finishOne(doc, state):
         notCompared.update(held)
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
+    if not found:
+        _purgeHeld(doc, state)
     old = releaseName(state["release"])
     new = buildName()
     for objName, why in sorted(notCompared.items()):
@@ -560,6 +682,15 @@ def _finishOne(doc, state):
         _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
         if state.get("cacheable", True):
             _storeCache(state["key"], "same")
+        else:
+            # Not "same" for every object: the ones neither this check nor the last (a check of
+            # the objects in "partial") compared are checked at the next open (ops#1449)
+            partial = state.get("partial")
+            uncovered = {n for n in notCompared if partial is None or n in partial}
+            if uncovered:
+                _storeCache(state["key"], SAME_IN_PART, partial=uncovered)
+            else:
+                _storeCache(state["key"], "same")
         _resetModified(doc)
         return
     if state.get("cached") == "differ":
@@ -840,6 +971,48 @@ def stillTouched(doc, already=(), invalidBefore=()):
             if objName in unrun or "Touched" in dependant.State:
                 held.setdefault(dependant.Name, f"depends on {obj.Label} ({held[objName]})")
     return held
+
+
+def heldByBar(doc):
+    """(held, closure): the names of `doc`'s objects a Body's roll-back bar holds
+    (`PartDesign.Body.holds`: a solid feature after the bar, the rolled-back Body itself), which a
+    recompute leaves unrun, and those with what depends on them in `doc`. The file decides them:
+    an unchanged file holds them again at every open."""
+    held = set()
+    for body in doc.Objects:
+        try:
+            if not body.isDerivedFrom("PartDesign::Body") or not hasattr(body, "holds"):
+                continue
+            for obj in [body] + list(body.Group):
+                if body.holds(obj):
+                    held.add(obj.Name)
+        except Exception:
+            continue
+    closure = set(held)
+    for name in held:
+        obj = doc.getObject(name)
+        for dependant in obj.InListRecursive if obj is not None else ():
+            if dependant.Document is doc:
+                closure.add(dependant.Name)
+    return held, closure
+
+
+def _purgeHeld(doc, state):
+    """Clears the Touched flag the check's touch-all left on what a roll-back bar held: not run, as
+    at a plain open, which leaves them as saved (ops#1449). Only objects that were not touched
+    before the pass, and only when the check found no difference (a difference may change what
+    they read)."""
+    before = state.get("touchedBefore")
+    if before is None:
+        return
+    for name in sorted(state.get("barHeld", ())):
+        obj = doc.getObject(name)
+        if obj is None or name in before or "Touched" not in obj.State or "Invalid" in obj.State:
+            continue
+        try:
+            obj.purgeTouched()
+        except Exception as e:
+            App.Console.PrintLog(f"{_PREFIX}{name}: left touched ({e})\n")
 
 
 def notComparedOf(doc):
