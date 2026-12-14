@@ -7798,7 +7798,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // circle edge, while another edge on that circle shares a face with it, would take one
         // piece of what the reference held. The pieces are listed and the entry breaks, as it
         // does where each piece had its own reference (a refine fused a whole circle, a later
-        // edit leaves an arc of it in pieces: BoreChamferKeyway). Empty: no such pieces
+        // edit leaves an arc of it in pieces: BoreChamferKeyway). Empty: no such pieces. Unlike
+        // the continuation rule, a sibling of another maker counts: whoever made it, the old
+        // element's place holds two edges now, and a guess of one would be partial at best.
         auto circlePiecesOf = [&](int pick) {
             std::vector<int> found;
             if (saved->type != 'E' || saved->kind != "Circle" || !input.facesOf) {
