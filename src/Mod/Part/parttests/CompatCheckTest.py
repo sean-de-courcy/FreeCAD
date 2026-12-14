@@ -1169,6 +1169,39 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(CompatRecord._SIGNED_ZERO.sub("0", "1 -0 -0.5 1e-05 -0\n-0 2"), "1 0 -0.5 1e-05 0\n0 2")
         self.assertTrue(text)
 
+    def testShapeEntriesAreThePropertiesValues(self):
+        """CompatRecord.shapeEntries (Part.shapeMeasures, in parallel) gives exactly the entries
+        the shapes' Python properties give (_shapeEntry), for each kind of centre: a filleted
+        box (adaptive volume), a sphere and a B-spline face (free-form), a shell, an edge, a
+        wire, a degenerate edge, a vertex, a compound of a solid and a datum plane's face
+        (unbounded beside bounded), the plane alone (unbounded), and the same box twice."""
+        # Arrange
+        import Part
+
+        box = Part.makeBox(10, 6, 4)
+        filleted = box.makeFillet(1.0, box.Edges[:4])
+        sphere = Part.makeSphere(3, App.Vector(1, 2, 3))
+        spline = Part.BSplineSurface()
+        spline.interpolate([[App.Vector(i, j, (i * j) % 3) for j in range(4)] for i in range(4)])
+        face = spline.toShape()
+        shell = Part.Shell(box.Faces[:3])
+        edge = Part.makeCircle(2, App.Vector(0, 0, 1))
+        wire = Part.Wire(box.Faces[0].Edges)
+        point = Part.Vertex(App.Vector(1, 2, 3))
+        degenerate = Part.Edge(Part.LineSegment(App.Vector(1, 1, 1), App.Vector(1, 1, 1 + 1e-12)))
+        plane = Part.Plane().toShape()
+        mixed = Part.Compound([box, plane])
+        shapes = [filleted, sphere, face, shell, edge, wire, point, degenerate, mixed, plane, box, box]
+        self.assertTrue(hasattr(Part, "shapeMeasures"), "this build measures in C++")
+
+        # Act
+        entries = CompatRecord.shapeEntries(shapes)
+
+        # Assert
+        for shape, entry in zip(shapes, entries):
+            self.assertEqual(entry, CompatRecord._shapeEntry(shape, False), shape.ShapeType)
+        self.assertEqual(entries[-1], entries[-2])
+
     def testCheckTimeIsBounded(self):
         """The check's own time at the open (its hooks) stays well under the recompute it adds
         (ops#1449: it was about 2.5 times it). The model: a Body of a 100 x 100 x 5 plate and 40

@@ -38,6 +38,7 @@ loaded older document, their dependants and frozen objects are listed as not com
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
+import copy
 import datetime
 import hashlib
 import json
@@ -298,7 +299,6 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
     only where a box side moved). Returns (the names measured, the names whose saved shape changed
     in place since the snapshot: not compared, since what was read is gone)."""
     measured = []
-    changed = []
     bobjs, aobjs = before.get("objects", {}), after.get("objects", {})
     afterDigests = _digests({n: s for n, s in afterShapes.items() if beforeDigests.get(n)})
     for name in sorted(set(beforeShapes) | set(afterShapes)):
@@ -309,20 +309,59 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
             ae["shape"] = {"digest": digest}
             continue
         measured.append(name)
+    # A saved shape held since the snapshot and changed in place since (no case known): the shape
+    # as read can't be measured any more (skeptic, ops#1449)
+    again = _digests(
+        {
+            n: beforeShapes[n]
+            for n in measured
+            if bobjs.get(n) is not None and n in beforeShapes and beforeDigests.get(n) is not None
+        }
+    )
+    changed = [n for n in measured if n in again and again[n] != beforeDigests[n]]
+    # Every shape to measure, each distinct one once (a Body's and its Tip's), in one batch
+    jobs = []  # (the entry to fill, the shape)
+    for name in measured:
+        be, ae = bobjs.get(name), aobjs.get(name)
         if be is not None and name in beforeShapes:
-            shape = beforeShapes[name]
-            if digest is not None and CompatRecord.shapeDigest(shape) != digest:
-                # held since the snapshot, and changed in place since (no case known): the
-                # shape as read can't be measured any more (skeptic, ops#1449)
-                changed.append(name)
-            be["shape"] = CompatRecord.shapeEntry(shape, False)
+            jobs.append((be, beforeShapes[name]))
         if ae is not None and name in afterShapes:
-            ae["shape"] = CompatRecord.shapeEntry(afterShapes[name], False)
+            jobs.append((ae, afterShapes[name]))
+    for (entry, _shape), shapeEntry in zip(jobs, _shapeEntries([s for _e, s in jobs])):
+        entry["shape"] = shapeEntry
+    for name in measured:
+        be, ae = bobjs.get(name), aobjs.get(name)
+        if ae is not None and name in afterShapes:
             eb = (be or {}).get("shape") or {}
             ab = ae["shape"] or {}
             if isinstance(eb, dict) and isinstance(ab, dict) and _boxMoved(eb.get("box"), ab.get("box")):
                 CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
     return measured, changed
+
+
+def _shapeEntries(shapes):
+    """`CompatRecord.shapeEntries(shapes)`, a shape that is in the list several times measured
+    once (each entry its own dict)."""
+    distinct = []
+    index = []
+    seen = {}  # hashCode -> [index in distinct]
+    for shape in shapes:
+        try:
+            key = shape.hashCode()
+        except Exception:  # measured on its own
+            index.append(len(distinct))
+            distinct.append(shape)
+            continue
+        for i in seen.get(key, ()):
+            if distinct[i].isEqual(shape):
+                index.append(i)
+                break
+        else:
+            index.append(len(distinct))
+            seen.setdefault(key, []).append(len(distinct))
+            distinct.append(shape)
+    entries = CompatRecord.shapeEntries(distinct)
+    return [copy.deepcopy(entries[i]) for i in index]
 
 
 # ---------------------------------------------------------------------------------------------
