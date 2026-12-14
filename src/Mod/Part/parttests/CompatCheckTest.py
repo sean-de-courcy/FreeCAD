@@ -230,6 +230,9 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(calls, [], "not recomputed")
         self.assertAlmostEqual(doc.getObject("Cut").Shape.Volume, volumes["before"], places=6)
         self.assertEqual(CompatCheck.reports[doc.Name]["objects"].keys(), {"Cut", "Fillet", "Tool"})
+        self.assertEqual(
+            [o.Name for o in doc.Objects if "Touched" not in o.State], [], "left touched"
+        )
         self.assertFalse(os.path.exists(os.path.join(folder, "CompatCheckModel.2.FCStd")))
 
     def testSavedTouchedIsNotCompared(self):
@@ -791,6 +794,8 @@ class CompatCheckTest(unittest.TestCase):
         closeAll()
         source, _log2 = self._open(pathA)
         sourceVerdict = CompatCheck.reports[source.Name]["verdict"]
+        stat = os.stat(pathA)
+        os.utime(pathA, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))  # a sync client
         dependant = App.openDocument(pathB)
         dependantReport = dict(CompatCheck.reports[dependant.Name])
         entry = CompatCheck._cacheEntry(CompatCheck.fileKey(pathB))
@@ -814,6 +819,86 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(entry["partial"], ["Binder"])
         self.assertEqual(thirdReport.get("verdict"), "differ")
         self.assertIn("Binder", thirdReport.get("objects", {}))
+
+    def testWarnedBeforeSavedInPlaceStaysExcluded(self):
+        """A file warned before is shown as saved and left touched, so a save in place keeps its
+        objects touched: the dependant's binder is not compared against the old results, at
+        that open or at an open of both later, and the dependant is never cached "same"; a
+        recompute of the source and a save give the binder's difference (review prucf-r1
+        R2-1). The model is testWarnedBeforeDependantIsNotCachedSame's."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        a = App.newDocument("CompatCheckSource")
+        box = a.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        tool = a.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 2
+        tool.Placement.Base = App.Vector(5, 3, 2)
+        cut = a.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        a.recompute()
+        pathA = os.path.join(self.dir, "CompatCheckSource.FCStd")
+        a.saveAs(pathA)
+        b = App.newDocument("CompatCheckDependant")
+        pathB = os.path.join(self.dir, "CompatCheckDependant.FCStd")
+        b.saveAs(pathB)
+        binder = b.addObject("PartDesign::SubShapeBinder", "Binder")
+        binder.Support = [(cut, ("",))]
+        b.recompute()
+        b.save()
+        App.closeDocument(b.Name)
+        App.closeDocument(a.Name)
+        _setRelease(pathA, App.getForkRelease() - 1)
+        _setRelease(pathB, App.getForkRelease() - 1)
+
+        def moveTool(d):
+            if d.Name.startswith("CompatCheckSource"):
+                d.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+                d.getObject("Tool").Height = 3
+
+        def closeAll():
+            for name in list(App.listDocuments()):
+                if name.startswith("CompatCheck"):
+                    App.closeDocument(name)
+
+        # Act
+        CompatCheck.beforeRecompute = moveTool
+        first, _log = self._open(pathA)
+        closeAll()
+        source, _log2 = self._open(pathA)
+        source.save()  # in place, as shown
+        dependant = App.openDocument(pathB)
+        second = dict(CompatCheck.reports[dependant.Name])
+        closeAll()
+        CompatCheck.reports.clear()
+        sourceAgain = App.openDocument(pathA)
+        touched = sorted(o.Name for o in sourceAgain.Objects if "Touched" in o.State)
+        dependant = App.openDocument(pathB)
+        third = dict(CompatCheck.reports.get(dependant.Name, {}))
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(pathB))
+        moveTool(sourceAgain)  # the stand-in for what this build computes, then the recompute
+        sourceAgain.recompute()
+        newCut = sourceAgain.getObject("Cut").Shape.Volume
+        sourceAgain.save()
+        closeAll()
+        CompatCheck.reports.clear()
+        App.openDocument(pathA)
+        dependant = App.openDocument(pathB)
+        fourth = dict(CompatCheck.reports.get(dependant.Name, {}))
+
+        # Assert
+        self.assertEqual(touched, ["Box", "Cut", "Tool"], "saved touched")
+        self.assertEqual(second.get("verdict"), "same")
+        self.assertIn("Binder", second.get("notCompared", {}))
+        # The binder left out again: nothing to compare, the file not recomputed ("same in part")
+        self.assertEqual(third.get("verdict"), "not checked")
+        self.assertEqual(entry["verdict"], CompatCheck.SAME_IN_PART, "never cached same")
+        self.assertAlmostEqual(newCut, 240 - 3 * math.pi, places=6)
+        self.assertEqual(fourth.get("verdict"), "differ")
+        self.assertIn("Binder", fourth.get("objects", {}))
 
     def testMissingLinkTargetIsComparedWhenBack(self):
         """A link whose target file is missing is not compared, for a reason that comes from

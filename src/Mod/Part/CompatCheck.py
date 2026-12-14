@@ -98,13 +98,6 @@ SAME_IN_PART = "same in part"
 
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
-# The files this session shows with the results an older build saved, not recomputed: a file
-# cached "differ" (warned before), a legacy copy, a file reopened as saved. Canonical path ->
-# (size, mtime) when it was opened. Another file's objects that depend on one are not compared,
-# so they never get a "same" from the old results (review prucf-r1 R1-1); a file saved since
-# (its size or mtime changed) no longer counts
-_shownSaved = {}
-
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "differ", "differ, warned before", "legacy", "not checked"), "lines" (what the report
 # view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
@@ -433,7 +426,6 @@ def snapshot(doc):
                 "path": _canonical(path),
             }
             _say(f"'{doc.Label}' is {message}", doc.Name)
-            _noteShownSaved(path)
             # A legacy folder's file is one whatever version is there; "reopened as saved"
             # describes the version read
             _flag(doc, "LegacyCopy", message, bound=not asSaved)
@@ -459,7 +451,6 @@ def snapshot(doc):
                 # recomputed (ops#1449); the naming migration at the open still runs
                 objects = cached.get("objects")
                 _warnedBefore(doc, state, objects if isinstance(objects, list) else [])
-                _noteShownSaved(path)
                 return SKIP
             if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
                 # "same" but for these objects, not compared then: only they are checked now, and
@@ -494,7 +485,10 @@ def restored(checked, migrated):
         found = {}
         if other.Partial and App.getForkRelease(other) < build:
             found = {o.Name: f"'{other.Label}' was loaded partially" for o in other.Objects}
-        elif other.Name not in recomputed and _isShownSaved(other):
+        elif other.Name not in recomputed and _showsSaved(other):
+            # Its objects hold an older build's results, not recomputed: what depends on them is
+            # never "same" from them (review prucf-r1 R1-1). A file warned before at an earlier
+            # open is left touched (finish()), which the touched rule below covers
             found = {
                 o.Name: f"'{other.Label}' shows the results an older build saved" for o in other.Objects
             }
@@ -581,9 +575,18 @@ def finish(checked, migrated):
             if state and state.get("cached") == "same" and name in App.listDocuments():
                 _resetModified(App.getDocument(name))
         for name, state in list(_state.items()):
-            if "recopy" in state and name in App.listDocuments():
+            if not state.get("warned") or name not in App.listDocuments():
+                continue
+            doc = App.getDocument(name)
+            # Shown as saved, not recomputed (ops#1449): every object is left touched, as the
+            # check's touch-all would, so a save keeps it touched (and so the dependants of the
+            # saved file leave it out) and a recompute brings this build's results (review
+            # prucf-r1 R2-1). After the recompute at the open, which a naming migration of it
+            # keeps to what it touched
+            _touchAll(doc)
+            if "recopy" in state:
                 try:
-                    _recopy(App.getDocument(name), state)
+                    _recopy(doc, state)
                 except Exception as e:
                     _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
     finally:
@@ -681,11 +684,13 @@ def _warnedBefore(doc, state, objects):
     open, as the first copy was)."""
     old = releaseName(state["release"])
     new = buildName()
+    state["warned"] = True
     _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
-        f"recomputed; the file as it was: {state.get('copy') or 'none'})",
+        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved and left "
+        f"touched: a recompute gives {new}'s results; the file as it was: "
+        f"{state.get('copy') or 'none'})",
         doc.Name,
     )
     copy = state.get("copy")
@@ -693,6 +698,15 @@ def _warnedBefore(doc, state, objects):
         state["recopy"] = list(objects)
     else:
         _report(doc.Name, copy=copy)
+
+
+def _touchAll(doc):
+    for obj in doc.Objects:
+        if "Freeze" not in obj.State:
+            try:
+                obj.touch()
+            except Exception as e:
+                App.Console.PrintLog(f"{_PREFIX}{obj.Name}: not touched ({e})\n")
 
 
 def _recopy(doc, state):
@@ -737,7 +751,11 @@ def _finishOne(doc, state):
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
     if not found:
-        _purgeHeld(doc, state, set(state.get("notCompared", {})) | set(changedInPlace))
+        _purgeHeld(
+            doc,
+            state,
+            set(state.get("notCompared", {})) | set(changedInPlace) | set(state["measured"]),
+        )
     old = releaseName(state["release"])
     new = buildName()
     for objName, why in sorted(notCompared.items()):
@@ -1052,8 +1070,9 @@ def _purgeHeld(doc, state, uncompared=()):
     before the pass, and only when the check found no difference (a difference may change what
     they read). Not an object whose saved result may be stale against what the recompute just
     computed (review prucf-r1 R1-2): one that is itself in `uncompared` (left out of the
-    comparison before the recompute, or changed in place) or depends on one, or that depends on
-    another document this open recomputed. Rolling the bar forward must run those."""
+    comparison before the recompute, changed in place, or a shape the recompute changed at all,
+    within the tolerance or not) or depends on one, or that depends on another document this
+    open recomputed. Rolling the bar forward must run those."""
     before = state.get("touchedBefore")
     if before is None:
         return
@@ -1075,36 +1094,16 @@ def _purgeHeld(doc, state, uncompared=()):
             App.Console.PrintLog(f"{_PREFIX}{name}: left touched ({e})\n")
 
 
-def _statOf(path):
+def _showsSaved(doc):
+    """Whether `doc`, open now, shows the results an older build saved and this open doesn't
+    recompute: a legacy copy or a file reopened as saved (its LegacyCopy flag, which holds while
+    the document has that file), or a file warned before in this open (touched at finish())."""
+    if _state.get(doc.Name, {}).get("warned"):
+        return True
     try:
-        st = os.stat(path)
-        return (st.st_size, st.st_mtime_ns)
-    except OSError:
-        return None
-
-
-def _noteShownSaved(path):
-    """Records that this session shows the file at `path` with the results an older build saved."""
-    try:
-        _shownSaved[_canonical(path)] = _statOf(path)
-    except Exception:
-        pass
-
-
-def _isShownSaved(doc):
-    """Whether `doc` shows the results an older build saved (see `_shownSaved`): opened so by this
-    session and not saved since."""
-    path = getattr(doc, "FileName", "")
-    if not path or not _shownSaved:
+        return bool(App.getCompatFlag(doc, "LegacyCopy"))
+    except Exception:  # a build without the flags
         return False
-    key = _canonical(path)
-    if key not in _shownSaved:
-        return False
-    if _shownSaved[key] != _statOf(path):
-        # saved since (by this build): its results are this build's
-        del _shownSaved[key]
-        return False
-    return True
 
 
 def notComparedOf(doc):
