@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Entering and leaving a sketch (design 1.7): the view turns to face the sketch plane when a
-sketch opens, and gets its camera back when the sketch closes, so a visit to a sketch does not
-change the camera a later save writes.
+"""Entering and leaving a sketch (design 1.7). By default the camera stays where it is, as in
+Onshape (ops#1397 V4, Ward 12-11: "No, as Onshape"): View normal to sketch (N, the sketch bar, a
+sketch row's menu) turns the view on demand.
 
-Off with `BaseApp/Preferences/Shell/SketchFaceCamera` = false."""
+An option, `BaseApp/Preferences/Shell/SketchFaceCamera` = true: the view turns to face the
+sketch plane when a sketch opens, fits the sketch beside the card, and gets its camera back
+when the sketch closes."""
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -66,7 +68,7 @@ class SketchFlow(QtCore.QObject):
 
     @util.guarded
     def entered(self, vp):
-        if not _is_sketch(vp) or not util.prefs().GetBool("SketchFaceCamera", True):
+        if not _is_sketch(vp) or not util.prefs().GetBool("SketchFaceCamera", False):
             return
         view = _view_of(vp)
         if view is None:

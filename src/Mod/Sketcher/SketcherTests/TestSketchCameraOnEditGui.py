@@ -9,10 +9,11 @@ keymap, so entering a sketch keeps the camera (C2), and View normal to sketch
 (Sketcher_ViewSketchNormal, in the sketch's right-click menus: TestContextMenuGui, TestFeaturesViewGui) turns the view normal
 to a selected sketch, in edit or not (C7).
 
-ops#1419: the shell has its own camera on sketch edit (chshell/sketch.py: it faces and fits the
-sketch, and gives the camera back on leaving; Shell/SketchFaceCamera, on by default). These tests
-are about Sketcher's own rules, so they run with the shell's off, as SketcherGuiTestCase.setUp
-leaves it."""
+ops#1419: the shell has its own camera on sketch edit as an option (chshell/sketch.py: it faces
+and fits the sketch, and gives the camera back on leaving; Shell/SketchFaceCamera). It is off by
+default, for the same answer of Ward's (test_c2_the_shell_keeps_the_camera_by_default,
+test_the_shell_option_turns_the_view_and_gives_it_back). The other tests are about Sketcher's own
+rules and run with the shell's off, as SketcherGuiTestCase.setUp leaves it."""
 
 import math
 import re
@@ -24,6 +25,7 @@ from SketcherTests.GuiTestCase import FreeCADGui, SketcherGuiTestCase
 V = FreeCAD.Vector
 
 GENERAL_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
+SHELL_PARAMS = "User parameter:BaseApp/Preferences/Shell"
 VIEW_PARAMS = "User parameter:BaseApp/Preferences/View"
 KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"  # Keymap: "Onshape" (default) or "FreeCAD"
 
@@ -160,6 +162,39 @@ class TestSketchCameraOnEditGui(SketcherGuiTestCase):
         before = self.start_from_isometric()
 
         self.set_edit()
+        self.assert_camera_unchanged(before, self.camera())
+
+    def test_c2_the_shell_keeps_the_camera_by_default(self):
+        """Without the shell's SketchFaceCamera entry, entering a sketch leaves the camera where
+        it is, also a second after (the option's fit comes 0.9 s after its turn), and so does
+        leaving it."""
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
+        self.set_param(SHELL_PARAMS, "Bool", "SketchFaceCamera", False)
+        FreeCAD.ParamGet(SHELL_PARAMS).RemBool("SketchFaceCamera")
+        self.add_line(V(0, 0, 0), V(10, 0, 0))
+        before = self.start_from_isometric()
+
+        self.set_edit()
+        self.flush_gui(1200)
+        self.assert_camera_unchanged(before, self.camera())
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(300)
+        self.assert_camera_unchanged(before, self.camera())
+
+    def test_the_shell_option_turns_the_view_and_gives_it_back(self):
+        """With Shell/SketchFaceCamera on, the view turns to the sketch as it opens, and leaving
+        the sketch gives the camera back."""
+        self.set_param(SHELL_PARAMS, "Bool", "SketchFaceCamera", True)
+        self.add_line(V(0, 0, 0), V(10, 0, 0))
+        before = self.start_from_isometric()
+
+        self.set_edit()
+        self.flush_gui(1300)
+        self.assert_same_rotation(
+            self.camera()["orientation"], self.sketch.Placement.Rotation, "Expected the turn"
+        )
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(400)
         self.assert_camera_unchanged(before, self.camera())
 
     def test_c3_force_ortho_and_restore_still_work(self):

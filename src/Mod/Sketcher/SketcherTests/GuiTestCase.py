@@ -39,20 +39,24 @@ class SketcherGuiTestCase(unittest.TestCase):
         super().setUp()
         if not gui_available():
             self.skipTest("GUI not available")
-        # The shell turns and fits the camera to a sketch as it opens (chshell.sketch). The pixel
-        # tests place their own camera, so they run with that off; TestSketchCameraOnEditGui and
-        # the shell's own tests turn it on
+        # The shell can turn and fit the camera to a sketch as it opens (chshell.sketch, an
+        # option that is off by default). The pixel tests place their own camera, so they run
+        # with it off whatever the settings say; TestSketchCameraOnEditGui turns it on
         shell = FreeCAD.ParamGet(self.SHELL)
-        self._saved_face_camera = shell.GetBool("SketchFaceCamera", True)
+        self._saved_face_camera = (
+            shell.GetBool("SketchFaceCamera") if "SketchFaceCamera" in shell.GetBools() else None
+        )
         shell.SetBool("SketchFaceCamera", False)
 
     def tearDown(self):
         try:
             self.cleanup_gui_document(getattr(self, "doc", None))
         finally:
-            saved_camera = getattr(self, "_saved_face_camera", None)
-            if saved_camera is not None:
-                FreeCAD.ParamGet(self.SHELL).SetBool("SketchFaceCamera", saved_camera)
+            if hasattr(self, "_saved_face_camera"):
+                if self._saved_face_camera is None:
+                    FreeCAD.ParamGet(self.SHELL).RemBool("SketchFaceCamera")
+                else:
+                    FreeCAD.ParamGet(self.SHELL).SetBool("SketchFaceCamera", self._saved_face_camera)
             saved = getattr(self, "_saved_main_window_size", None)
             if saved is not None:
                 FreeCADGui.getMainWindow().resize(saved)
