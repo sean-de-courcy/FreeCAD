@@ -406,7 +406,7 @@ PartExport SliverMerge mergeTolerantSlivers(
     const std::function<bool(const TopoDS_Shape&)>& check = {}
 );
 
-/** Whether a Boolean whose caller asks for it merges its tolerant slivers: off by default. The
+/** Whether a Boolean whose caller asks for it merges its tolerant slivers: on by default (ops#1082). The
  * parameter "User parameter:BaseApp/Preferences/Mod/Part/Boolean", "MergeTolerantSlivers", unless
  * the environment says otherwise: FREECAD_CH_MERGE_SLIVERS "1" or "on", "0" or "off". Read at each
  * Boolean. */

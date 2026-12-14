@@ -6007,7 +6007,7 @@ bool mergeTolerantSliversEnabled()
     }
     return App::GetApplication()
         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
-        ->GetBool("MergeTolerantSlivers", false);
+        ->GetBool("MergeTolerantSlivers", true);
 }
 
 namespace
