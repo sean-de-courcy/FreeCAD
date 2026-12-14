@@ -958,6 +958,8 @@ class TestFeaturesViewGui(unittest.TestCase):
         # the box sits on the pad's face
         self.assertTrue(waitFor(lambda: marks()["PadA"] == "parent"), marks())
         self.assertFalse(marks()["SkA"])
+        pump(0.5)  # the marks stay: nothing the menu or the rebuild leaves behind clears them
+        self.assertEqual(marks()["PadA"], "parent")
         # Pocket1: its profile is a parent, the pad it is merged with isn't
         self.popupAction(self.list, self.rowRect("Pocket1").center(), "Show dependencies")
         self.assertTrue(waitFor(lambda: marks()["SkB"] == "parent"), marks())

@@ -1136,13 +1136,15 @@ class FeaturesView(QtWidgets.QWidget):
             if any(self._covers.get(n) == mine for n in linked(o)):
                 marks[row] = "child"
         self._marks = marks
-        self._marking = True  # the rebuild that draws the marks restores the selection
-        QtCore.QTimer.singleShot(200, lambda: setattr(self, "_marking", False))
         parents = sum(1 for v in marks.values() if v == "parent")
         children = len(marks) - parents
         util.status(util.tr("%s: uses %d (yellow), used by %d (green). Click a row to clear.") % (obj.Label, parents, children), 8000)
         self._keys = None
-        self.rebuild()
+        self._marking = True  # the rebuild that draws the marks restores the selection
+        try:
+            self.rebuild()
+        finally:
+            self._marking = False
         QtCore.QTimer.singleShot(8000, self._clear_marks)
 
     def _clear_marks(self):
