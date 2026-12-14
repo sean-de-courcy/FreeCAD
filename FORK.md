@@ -664,7 +664,8 @@ names it.
 | `feat/i1411-gui-c4` | feat | ops#1411 | - | `integration` `b4de7608f3` | `eeef52e297` (fork PR 718), 2026-12-13 | never (fork GUI, notes/gui-overhaul-design.md) |
 | `infra/forkrelease-17` | infra | ops#1400 | - | `integration` `bb17bce25f` | `25ee0af33d` (fork PR 716), 2026-12-14 | never (fork stamp) |
 | `fix/i1409-getaxis-null` | fix | ops#1409 | - | `integration` `eeef52e297` | `7e69fc5f20` (fork PR 717), 2026-12-14 | never (fork fix) |
-| `fix/i1418-extend-uaf` | fix | ops#1418 | - | `integration` `eeef52e297` | (fork PR 720) | never (fork GUI fix) |
+| `fix/i1418-extend-uaf` | fix | ops#1418 | - | `integration` `eeef52e297` | `bf0630223d` (fork PR 720), 2026-12-14 | never (fork GUI fix) |
+| `fix/i1425-fillet-purge` | fix | ops#1425 | - | `integration` `eeef52e297` | (fork PR 721) | never (fork GUI fix) |
 
 ## Fork-only commits in carried topics
 

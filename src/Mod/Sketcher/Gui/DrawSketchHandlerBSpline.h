@@ -610,9 +610,11 @@ private:
 
         if (state() == SelectMode::SeekSecond) {
             if (geoIds.size() > 1) {
-                // create B-spline from existing poles/knots
+                // create B-spline from existing poles/knots. FreeCAD-CH (ops#1425): setState()
+                // finishes it itself (onModeChanged()), and with continuous creation off that
+                // deletes this handler: the finish() that followed ran on the deleted handler
+                // (in continuous mode it did nothing, the state being reset)
                 setState(SelectMode::End);
-                finish();
             }
             else {
                 // We don't want to finish() as that'll create auto-constraints

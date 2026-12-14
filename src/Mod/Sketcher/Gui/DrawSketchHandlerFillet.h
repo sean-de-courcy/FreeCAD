@@ -918,6 +918,11 @@ private:
                 }
                 else if (vtId != -1) {
                     setState(SelectMode::End);
+                    // FreeCAD-CH (ops#1425): End makes the corner, and with continuous creation
+                    // off the handler is deleted in it (DrawSketchControllableHandler's
+                    // onModeChanged hides that); in continuous mode the reset already updated
+                    // the hint. Nothing may touch this handler after it.
+                    return;
                 }
                 else {
                     // add the edge to the selection
@@ -935,7 +940,9 @@ private:
                 }
             }
             else {
+                // FreeCAD-CH (ops#1425): from SeekSecond the next mode is End: as above
                 moveToNextMode();
+                return;
             }
         }
         else if (pendingVertex && state() == SelectMode::SeekSecond) {
