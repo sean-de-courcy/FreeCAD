@@ -269,6 +269,35 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.assertIsNone(Gui.ActiveDocument.getInEdit())
         self.assertEqual(GuiTabs.activeTab(self.doc), "Part")
 
+    def testLeavingASketchKeepsItsTab(self):
+        """ops#1423: the assembly's edit, ended by leaving its tab, is not restored when a later
+        edit ends. Assembly tab (the assembly in edit), then Part Studio 1, then its sketch opened
+        and closed: Part Studio 1 stays active, nothing in edit, the assembly's tab not brought
+        back. (ViewProviderAssembly::setEdit asks Gui::Document to restore it after the next edit;
+        the tab's leave must drop that ask.)"""
+        objects = self.model()
+        self.switch("Assembly")
+        self.assertIsNotNone(Gui.ActiveDocument.getInEdit())
+        self.switch("*")
+        self.assertIsNone(Gui.ActiveDocument.getInEdit())
+        profile = self.doc.getObject("Profile")
+        Gui.ActiveDocument.setEdit(profile.Name)
+        pump(0.3)
+        self.assertEqual(Gui.ActiveDocument.getInEdit().Object, profile)
+        Gui.ActiveDocument.resetEdit()
+        pump(0.3)
+        inEdit = Gui.ActiveDocument.getInEdit()
+        self.assertIsNone(inEdit, inEdit.TypeId if inEdit else None)
+        self.assertEqual(GuiTabs.activeTab(self.doc), "*")
+        self.assertEqual(GuiTabs.tabOfView(Gui.ActiveDocument.ActiveView), "*")
+        self.assertNotEqual(Gui.activeWorkbench().name(), "AssemblyWorkbench")
+        # The assembly's own flow is kept: back on its tab it is in edit again
+        self.switch("Assembly")
+        import UtilsAssembly
+
+        self.assertIsNotNone(Gui.ActiveDocument.getInEdit())
+        self.assertEqual(UtilsAssembly.activeAssembly(), objects["assembly"])
+
     def testSwitchRefusedWithADialogOpen(self):
         """With the Pad's dialog open in Part Studio 1 the switch to Part Studio 2 is refused, as
         Onshape asks to finish the feature first."""
