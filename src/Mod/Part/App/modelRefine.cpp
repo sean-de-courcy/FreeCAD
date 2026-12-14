@@ -1230,10 +1230,11 @@ struct Tolerances
         return shape.ShapeType() == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(shape))
                                                 : BRep_Tool::Tolerance(TopoDS::Vertex(shape));
     }
-    bool grew() const
+    // `floor`: what any tolerance may reach (FaceTypedBSpline::buildFace())
+    bool grew(double floor = 0.0) const
     {
         for (int index = 1; index <= shapes.Extent(); ++index) {
-            if (now(shapes(index)) > growthAllowed(values[index - 1])) {
+            if (now(shapes(index)) > std::max(growthAllowed(values[index - 1]), floor)) {
                 return true;
             }
         }
@@ -4084,7 +4085,9 @@ static Handle(Geom_BSplineSurface) periodicAcrossSeam(
             continue;
         }
         // the group reaches both ends and leaves a gap between them (a whole ring is left as it
-        // is: it is built without a seam and is whole only after sewing, see process())
+        // is: it is built without a seam and is whole only after sewing, see process(). Built on
+        // the periodic copy, New 90 deg Bend #16's ring comes out one valid face with no tolerance
+        // grown, as Onshape's, but #18's fuse then fails on an unmerged neighbour: ops#1432)
         const double slack = Precision::PConfusion() * std::max(1.0, last[direction] - first[direction]);
         std::vector<std::pair<double, double>>& span = spans[direction];
         std::sort(span.begin(), span.end());
@@ -4200,7 +4203,8 @@ static Handle(Geom_BSplineSurface) periodicAcrossSeam(
     return surface;
 }
 
-TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
+// The B-spline group's face as built, unchecked (FaceTypedBSpline::buildFace() checks it)
+static TopoDS_Face buildBSplineFace(const FaceVectorType& faces)
 {
     // A group with a member on the first one's surface run backwards (ops#1044) is built with the
     // guards of buildRevolvedFace(); a group of index-equal faces is built as it always was
@@ -4348,6 +4352,67 @@ TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
     return faceFixer.Face();
 }
 
+// The worst tolerance of a shape's edges and vertices
+static double worstTolerance(const TopoDS_Shape& shape)
+{
+    double worst = 0.0;
+    for (TopExp_Explorer xe(shape, TopAbs_EDGE); xe.More(); xe.Next()) {
+        worst = std::max(worst, BRep_Tool::Tolerance(TopoDS::Edge(xe.Current())));
+    }
+    for (TopExp_Explorer xv(shape, TopAbs_VERTEX); xv.More(); xv.Next()) {
+        worst = std::max(worst, BRep_Tool::Tolerance(TopoDS::Vertex(xv.Current())));
+    }
+    return worst;
+}
+
+// A B-spline group's face, refused when its build grew a tolerance (ops#1432), as cylinders are
+// (keptCylinderFace(), which checks the group's own only): when an edge or vertex of the group grew
+// past growthAllowed() of its own, or one of the face's own (the face fix's new ones too) is past
+// growthAllowed() of the group's worst, either never below 1e-4. A refused, failed or throwing
+// build puts back what its face fix changed in place on the group's edges and vertices: their
+// tolerances, and their curves on surfaces and the vertices' places (Representations: a curve the
+// fix added on the refused surface would otherwise stay on the edge, off it by the raised
+// tolerance, for a later same-parameter fix to find). The rule refuses a build that grew, though
+// the sewing or the fuse of edges may replace some of the grown edges later: a raise on an input
+// edge that stays is kept by everything after it. New 90 deg Bend #16: a ring of a clamped closed
+// wall (three pieces, two of them all the way round) was built on the clamped surface, extrapolated
+// past its end; the face was valid and kept its area, its edges and its neighbours' about a
+// thousand times their own, and #18's fuse onto it failed. The same ring split by a plane: the face
+// came out so far off that the sewing gave no shell, the refine failed, and the shell kept the
+// raised tolerances (process())
+TopoDS_Face FaceTypedBSpline::buildFace(const FaceVectorType& faces) const
+{
+    // the seam and pole edges the face fix adds come with 1e-5, and the curves are projected onto
+    // the copied surface: a group of exact edges (1e-7, so growthAllowed() 1e-5) would lose its
+    // merge to that (review r32-r2 R1)
+    constexpr double bsplineToleranceFloor = 1e-4;
+    const TopoDS_Compound group = groupCompound(faces);
+    const Tolerances before(group);
+    const Representations representations(group);
+    double worst = 0.0;
+    for (double value : before.values) {
+        worst = std::max(worst, value);
+    }
+    auto putBack = [&]() {
+        before.putBack();
+        representations.putBack();
+    };
+    TopoDS_Face face;
+    try {
+        face = buildBSplineFace(faces);
+    }
+    catch (...) {
+        putBack();
+        throw;
+    }
+    if (face.IsNull() || before.grew(bsplineToleranceFloor)
+        || worstTolerance(face) > std::max(growthAllowed(worst), bsplineToleranceFloor)) {
+        putBack();
+        return {};
+    }
+    return face;
+}
+
 FaceTypedBSpline& ModelRefine::getBSplineObject()
 {
     static FaceTypedBSpline object;
@@ -4366,8 +4431,9 @@ FaceUniter::FaceUniter(const TopoDS_Shell& shellIn, bool wholeCircles)
 // A merged B-spline face is checked in the finished shell, after sewing, the fuse of edges and
 // their face fixes (ops#1106): a face that is not valid there, or whose area moved off its group's
 // by more than coversGroup()'s cap, puts its group on the refused list, and the shell is united
-// again from the start without merging that group. The face is not checked as built: a group on a
-// closed surface is built without its seam and comes out whole only after sewing. One bad group
+// again from the start without merging that group. Its validity and area are not checked as built:
+// a group on a closed surface is built without its seam and comes out whole only after sewing (its
+// tolerances are, in FaceTypedBSpline::buildFace(), ops#1432). One bad group
 // used to make the whole refine invalid; FeatureRefine then kept the feature unrefined, and every
 // later feature that merged the same faces too
 bool FaceUniter::process()
@@ -4385,6 +4451,10 @@ bool FaceUniter::process()
     refusedFaces.clear();
     for (int pass = 0;; ++pass) {
         if (!processOnce()) {
+            // every caller keeps the shell as it was, which the pass's face fixes changed in place
+            // (ops#1432)
+            tolerances.putBack();
+            representations.putBack();
             return false;
         }
         const std::size_t refused = refusedFaces.size();
