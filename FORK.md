@@ -661,7 +661,8 @@ names it.
 | `fix/i1406-mac-preselect` | fix | ops#1406 | - | `integration` `be82d65591` | `bb17bce25f` (fork PR 713), 2026-12-11 | never (fork test) |
 | `feat/i1404-gui-gizmo` | feat | ops#1404 | - | `integration` `be82d65591` | `ad73dd18f4` (fork PR 712), 2026-12-13 | never (fork GUI, notes/gui-overhaul-design.md) |
 | `feat/i1402-gui-v5` | feat | ops#1402 | - | `integration` `be82d65591` | `b4de7608f3` (fork PR 714), 2026-12-13 | never (fork GUI, notes/gui-overhaul-design.md) |
-| `feat/i1411-gui-c4` | feat | ops#1411 | - | `integration` `b4de7608f3` | (fork PR 718) | never (fork GUI, notes/gui-overhaul-design.md) |
+| `feat/i1411-gui-c4` | feat | ops#1411 | - | `integration` `b4de7608f3` | `eeef52e297` (fork PR 718), 2026-12-13 | never (fork GUI, notes/gui-overhaul-design.md) |
+| `infra/forkrelease-17` | infra | ops#1400 | - | `integration` `bb17bce25f` | (fork PR 716) | never (fork stamp) |
 
 ## Fork-only commits in carried topics
 
