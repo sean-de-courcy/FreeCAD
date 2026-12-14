@@ -20,9 +20,14 @@ class Menus(QtCore.QObject):
         self._missing = False
         self._built_for = None
         self.rebuild = util.Later(self._rebuild, self)
-        self.ctx.changed.connect(lambda _n: self.rebuild())
+        self.ctx.changed.connect(self._context_changed)
         util.main_window().workbenchActivated.connect(self._workbench_activated)
         self.rebuild.now()
+
+    def _context_changed(self, name):
+        # the menus depend on the context's kind alone: another tab of the same kind keeps them
+        if self._missing or self._built_for != name:
+            self.rebuild()
 
     def _workbench_activated(self, _name):
         if self._missing or self._built_for != self.ctx.name:

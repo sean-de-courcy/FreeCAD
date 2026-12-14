@@ -743,7 +743,7 @@ class Form:
             return False
         hidden = widget.isHidden()
         self._origin.setdefault(widget, widget.parentWidget())
-        self._watch(widget)
+        self._watch(widget)  # before the move: it notes the containers the dialog holds it in
         layout.addWidget(widget, stretch)
         widget.setVisible(not hidden)
         self._placed.add(widget)

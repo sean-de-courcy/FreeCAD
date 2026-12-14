@@ -98,8 +98,8 @@ class Shell(QtCore.QObject):
         work = QtWidgets.QVBoxLayout(self.workspace)
         work.setContentsMargins(0, 0, 0, 0)
         work.setSpacing(0)
-        self.bar = toolbar.ContextBar(self.ctx, self.workspace)
-        work.addWidget(self.bar)
+        self.bars = toolbar.ContextBar(self.ctx, self.workspace)
+        work.addWidget(self.bars)
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
@@ -237,6 +237,12 @@ class Shell(QtCore.QObject):
             p.SetInt("RightWidth", self.rail.panel.width())
 
     # -- reactions ---------------------------------------------------------------------
+    @property
+    def bar(self):
+        """The current context's tool bar (chshell.toolbar keeps one per context)."""
+        bars = getattr(self, "bars", None)
+        return bars.current() if bars is not None else None
+
     @util.guarded
     def _context_changed(self, name):
         from . import tools

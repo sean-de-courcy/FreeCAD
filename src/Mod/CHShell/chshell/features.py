@@ -550,13 +550,12 @@ class FeaturesView(QtWidgets.QWidget):
             self._covers[d["name"]] = d["name"]
         if keys == self._keys:
             return
-        same_names = self._keys is not None and [e.get("name") for e in entries] == [
-            self.list.item(i).data(NAME) for i in range(self.list.count())
-        ] and [e["kind"] for e in entries] == [self.list.item(i).data(KIND) for i in range(self.list.count())]
+        old_keys = self._keys
+        same_count = old_keys is not None and len(entries) == self.list.count() == len(old_keys)
         self._keys = keys
         self._syncing = True
         try:
-            if not same_names:
+            if not same_count:
                 selected = set(self.selected_names())
                 scroll = self.list.verticalScrollBar().value()
                 self.list.clear()
@@ -567,8 +566,23 @@ class FeaturesView(QtWidgets.QWidget):
                         item.setSelected(True)
                 self.list.verticalScrollBar().setValue(scroll)
             else:
+                # as many rows as before: only those that changed are written (a dialog's open
+                # and close move the bar and change a row or two; making all sixty anew cost
+                # as much as the dialog's own form). A row of another kind or name is a new item.
+                selected = set(self.selected_names())
                 for i, e in enumerate(entries):
-                    self._fill(self.list.item(i), e, doc)
+                    if old_keys[i] == keys[i]:
+                        continue
+                    item = self.list.item(i)
+                    if item.data(KIND) == e["kind"] and item.data(NAME) == e.get("name", ""):
+                        self._fill(item, e, doc)
+                        continue
+                    self.list.takeItem(i)
+                    item = QtWidgets.QListWidgetItem()
+                    self._fill(item, e, doc)
+                    self.list.insertItem(i, item)
+                    if e.get("name") and e["name"] in selected:
+                        item.setSelected(True)
         finally:
             self._syncing = False
         self.apply_filter()

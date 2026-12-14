@@ -7,23 +7,41 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import tools, util
 
 
-class ContextBar(QtWidgets.QToolBar):
+class ContextBar(QtWidgets.QStackedWidget):
+    """The contexts' rows, one tool bar each, built the first time its context shows and kept:
+    a change of context only brings another row up. (Building a row anew costs about 30 ms,
+    most of it the style's work on some forty new buttons: it was the largest part of a tab
+    switch and of leaving a sketch.)"""
+
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
-        self.setObjectName("ShellContextBar")
-        self.setMovable(False)
-        self.setFloatable(False)
-        self.setIconSize(QtCore.QSize(24, 24))
-        self.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
-        self.setContextMenuPolicy(QtCore.Qt.PreventContextMenu)
+        self.setObjectName("ShellContextBars")
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.ctx = ctx
-        self._built_for = None
-        self._missing = False
-        self._owned = []  # widgets and actions this bar made, deleted at the next rebuild
+        self._rows = {}
         self.rebuild = util.Later(self._rebuild, self)
         ctx.changed.connect(self._context_changed)
         util.main_window().workbenchActivated.connect(self._workbench_activated)
+        self._rebuild()
+
+    def current(self):
+        """The row of the context that is current now (brought up if a change is pending)."""
+        row = self.currentWidget()
+        if row is None or row.context != self.ctx.name:
+            self._rebuild()
+            row = self.currentWidget()
+        return row
+
+    def forget(self):
+        """Every row is built anew when it next shows (the language or the tables changed)."""
+        for row in self._rows.values():
+            row.missing = True
         self.rebuild()
+
+    def changeEvent(self, event):
+        if event.type() == QtCore.QEvent.LanguageChange:
+            self.forget()
+        super().changeEvent(event)
 
     # -- triggers ---------------------------------------------------------------
     def _context_changed(self, _name):
@@ -31,12 +49,60 @@ class ContextBar(QtWidgets.QToolBar):
 
     def _workbench_activated(self, _name):
         # a module's commands exist only once it is loaded
-        if self._missing or self._built_for != self.ctx.name:
+        row = self.currentWidget()
+        if row is None or row.missing or row.context != self.ctx.name:
             self.rebuild()
 
-    # -- building ---------------------------------------------------------------
     def _rebuild(self):
         name = self.ctx.name
+        row = self._rows.get(name)
+        if row is None:
+            row = self._rows[name] = _Row(name, self)
+            self.addWidget(row)
+        elif row.missing:
+            row.build()
+        if self.currentWidget() is not row:
+            self.setCurrentWidget(row)
+            self.updateGeometry()
+        self.setVisible(row.filled)
+
+    def sizeHint(self):
+        row = self.currentWidget()
+        return row.sizeHint() if row is not None else super().sizeHint()
+
+    def minimumSizeHint(self):
+        row = self.currentWidget()
+        return row.minimumSizeHint() if row is not None else super().minimumSizeHint()
+
+
+class _Row(QtWidgets.QToolBar):
+    """One context's row of tools."""
+
+    def __init__(self, name, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ShellContextBar")
+        self.setMovable(False)
+        self.setFloatable(False)
+        self.setIconSize(QtCore.QSize(24, 24))
+        self.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+        self.setContextMenuPolicy(QtCore.Qt.PreventContextMenu)
+        self.context = name
+        self.missing = False  # a command of the tables did not exist yet (its module not loaded)
+        self.filled = False
+        self._owned = []  # widgets and actions this row made, deleted when it is built anew
+        self.build()
+
+    @property
+    def _missing(self):
+        return self.missing
+
+    @_missing.setter
+    def _missing(self, value):
+        self.missing = value
+
+    # -- building ---------------------------------------------------------------
+    def build(self):
+        name = self.context
         rows = tools.BAR.get(name, [])
         for act in list(self.actions()):
             self.removeAction(act)
@@ -44,9 +110,8 @@ class ContextBar(QtWidgets.QToolBar):
             if util.alive(thing):
                 thing.deleteLater()
         self._owned = []
-        self._missing = False
-        self._built_for = name
-        self.setVisible(bool(rows))
+        self.missing = False
+        self.filled = bool(rows)
         first = True
         for caption, front, more in rows:
             if caption == tools.RIGHT:

@@ -4,7 +4,9 @@
  *   FreeCAD-CH (ops#1419): the C++ side of the shell package               *
  ****************************************************************************/
 
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -27,6 +29,7 @@
 #include <Base/Console.h>
 #include <Base/Exception.h>
 #include <Base/Interpreter.h>
+#include <Base/PyException.h>
 
 #include "ChShell.h"
 #include "Action.h"
@@ -83,6 +86,16 @@ std::vector<std::string>& contextCommands()
     return names;
 }
 
+/// The holder's actions by the command that added them
+std::map<std::string, std::vector<QPointer<QAction>>>& heldActions()
+{
+    static std::map<std::string, std::vector<QPointer<QAction>>> actions;
+    return actions;
+}
+
+/** Makes the holder carry the two lists' commands. Only the difference is touched: taking
+ * every action off and adding some four hundred again cost about 35 ms at each change of
+ * context or workbench (a tab switch, entering and leaving a sketch). */
 void fillHolder()
 {
     MainWindow* mw = getMainWindow();
@@ -90,6 +103,7 @@ void fillHolder()
         return;
     }
     auto& widget = holder();
+    auto& held = heldActions();
     if (!widget) {
         // zero size and out of the way, but shown: a hidden widget's shortcuts are dead
         widget = new QWidget(mw);
@@ -97,19 +111,45 @@ void fillHolder()
         widget->resize(0, 0);
         widget->move(QPoint(-100, -100));
         widget->show();
-    }
-    const auto old = widget->actions();
-    for (QAction* action : old) {
-        widget->removeAction(action);
+        held.clear();
     }
     auto& manager = Application::Instance->commandManager();
-    std::set<std::string> done;
+    std::set<std::string> wanted;
     for (const auto* names : {&workbenchCommands(), &contextCommands()}) {
         for (const auto& name : *names) {
-            if (done.insert(name).second && manager.getCommandByName(name.c_str())) {
-                manager.addTo(name.c_str(), widget);
+            if (manager.getCommandByName(name.c_str())) {
+                wanted.insert(name);
             }
         }
+    }
+    for (auto it = held.begin(); it != held.end();) {
+        // a command whose action is gone was made anew since (a macro, a reloaded module)
+        const bool stale = std::ranges::any_of(it->second, [](const QPointer<QAction>& action) {
+            return action.isNull();
+        });
+        if (!stale && wanted.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        for (const auto& action : it->second) {
+            if (action) {
+                widget->removeAction(action);
+            }
+        }
+        it = held.erase(it);
+    }
+    for (const auto& name : wanted) {
+        if (held.contains(name)) {
+            continue;
+        }
+        const auto count = widget->actions().size();
+        manager.addTo(name.c_str(), widget);
+        std::vector<QPointer<QAction>> added;
+        const auto now = widget->actions();
+        for (auto i = count; i < now.size(); ++i) {
+            added.emplace_back(now[i]);
+        }
+        held.emplace(name, std::move(added));
     }
 }
 
@@ -229,9 +269,15 @@ private:
             return;
         }
         Base::PyGILStateLocker lock;
+        // the callback may take itself off (setDirtyCallback(None)): a copy is called, and the
+        // rest is dropped once it is gone (the watch itself is deleted later, not under us)
+        const Py::Object held = callback;
         for (const auto& name : names) {
+            if (callback.isNone()) {
+                break;
+            }
             try {
-                Py::Callable fn(callback);
+                Py::Callable fn(held);
                 Py::Tuple args(1);
                 args.setItem(0, Py::String(name));
                 fn.apply(args);
@@ -335,6 +381,15 @@ public:
             "lastCommand() -> the name of the modelling tool run last, or ''"
         );
         initialize("FreeCAD-CH: what the shell package needs from C++");
+    }
+
+    /// A C++ exception must not leave a Python function (it would end the program): it is
+    /// raised in Python instead (the bug check's G4)
+    Py::Object invoke_method_varargs(void* method_def, const Py::Tuple& args) override
+    {
+        return Base::pyWrapCppExceptions([&]() {
+            return Py::ExtensionModule<Module>::invoke_method_varargs(method_def, args);
+        });
     }
 
 private:
@@ -478,8 +533,9 @@ private:
         auto& watch = dirtyWatch();
         if (fn == Py_None) {
             if (watch) {
+                // (later: the call may come from the watch's own flush)
                 watch->release();
-                delete watch;
+                watch->deleteLater();
                 watch = nullptr;
             }
             return Py::None();
