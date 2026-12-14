@@ -633,7 +633,9 @@ def withoutCurve3d(shape, which):
 
 
 TOUCH_AREA_14 = 100 * 100 - 50  # today's
-HOLE_EDGES_12B = [1, 3, 4]  # today's (integration b9ea381403): the whole circle, the split one, the outer wire
+# the whole circle, the split one (one edge since ops#1428: whole circles in pieces on a merged face are fused;
+# integration b9ea381403 had 3), the outer wire
+HOLE_EDGES_12B = [1, 1, 4]
 
 
 if __name__ == "__main__":
