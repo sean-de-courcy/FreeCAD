@@ -908,9 +908,9 @@ class CompatCheckTest(unittest.TestCase):
         original = CompatCheck._measure
 
         def spy(*args):
-            names = original(*args)
+            names, changed = original(*args)
             measured.setdefault("names", []).append(set(names))
-            return names
+            return names, changed
 
         self.addCleanup(setattr, CompatCheck, "_measure", original)
         CompatCheck._measure = spy

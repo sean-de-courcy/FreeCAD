@@ -294,8 +294,10 @@ def _boxMoved(before, after):
 def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
     """Fills the "shape" entries `_recordHeld` left None: the digest alone, on both sides, where the
     recompute kept it; otherwise each side measured as `_record` does (the recompute's `boxExact`
-    only where a box side moved). Returns the names measured."""
+    only where a box side moved). Returns (the names measured, the names whose saved shape changed
+    in place since the snapshot: not compared, since what was read is gone)."""
     measured = []
+    changed = []
     bobjs, aobjs = before.get("objects", {}), after.get("objects", {})
     afterDigests = _digests({n: s for n, s in afterShapes.items() if beforeDigests.get(n)})
     for name in sorted(set(beforeShapes) | set(afterShapes)):
@@ -309,8 +311,9 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
         if be is not None and name in beforeShapes:
             shape = beforeShapes[name]
             if digest is not None and CompatRecord.shapeDigest(shape) != digest:
-                # held since the snapshot, and changed in place since (no case known)
-                App.Console.PrintLog(f"{_PREFIX}{name}: its saved shape changed in place\n")
+                # held since the snapshot, and changed in place since (no case known): the
+                # shape as read can't be measured any more (skeptic, ops#1449)
+                changed.append(name)
             be["shape"] = CompatRecord.shapeEntry(shape, False)
         if ae is not None and name in afterShapes:
             ae["shape"] = CompatRecord.shapeEntry(afterShapes[name], False)
@@ -318,7 +321,7 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
             ab = ae["shape"] or {}
             if isinstance(eb, dict) and isinstance(ab, dict) and _boxMoved(eb.get("box"), ab.get("box")):
                 CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
-    return measured
+    return measured, changed
 
 
 # ---------------------------------------------------------------------------------------------
@@ -645,7 +648,7 @@ def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
     after, afterShapes = _recordHeld(doc, only=state.get("partial"))
-    state["measured"] = _measure(
+    state["measured"], changedInPlace = _measure(
         before, state.get("beforeShapes", {}), state.get("beforeDigests", {}), after, afterShapes
     )
     # how many shapes the recompute changed (measured): the tests read it
@@ -660,6 +663,9 @@ def _finishOne(doc, state):
         )
         return
     notCompared = dict(state.get("notCompared", {}))
+    for objName in changedInPlace:
+        notCompared.setdefault(objName, "its saved shape changed in place during the open")
+        state["cacheable"] = False
     held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)
