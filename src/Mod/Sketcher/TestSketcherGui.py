@@ -42,6 +42,7 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchSlopedLineDimensionGui,
     TestSketchTangentArcGui,
     TestSketchFilletFieldsGui,
+    TestSketchBSplineRightClickGui,  # FreeCAD-CH, ops#1425
     TestSketchSplitCircleGui,  # FreeCAD-CH, ops#656 F3
     TestSketchSplitCirclePicksGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
     TestSketchSplitIntersectionGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
@@ -106,6 +107,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchSlopedLineDimensionGui
     and TestSketchTangentArcGui
     and TestSketchFilletFieldsGui
+    and TestSketchBSplineRightClickGui
     and TestSketchModelFacesGui
     and TestSketchConstraintToolsGui
     and TestSketchModelInferenceGui
