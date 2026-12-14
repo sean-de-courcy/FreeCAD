@@ -40,6 +40,26 @@ def kind_icon(kind):
     return ic
 
 
+class _RenameEdit(QtWidgets.QLineEdit):
+    """A tab's name while it is typed: Enter or a click elsewhere takes it, Esc drops it."""
+
+    cancelled = False
+
+    def event(self, event):
+        if event.type() == QtCore.QEvent.ShortcutOverride and event.key() == QtCore.Qt.Key_Escape:
+            event.accept()  # the key is this field's, not a command's
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == QtCore.Qt.Key_Escape:
+            self.cancelled = True
+            self.editingFinished.emit()  # ends the edit: its owner drops the field, the name stays
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class _Bar(QtWidgets.QTabBar):
     """A tab bar that is only ever changed by `fill`."""
 
@@ -358,7 +378,7 @@ class TabStrip(QtWidgets.QWidget):
             return
         if self._editor is not None and util.alive(self._editor):
             self._editor.deleteLater()
-        edit = QtWidgets.QLineEdit(self.bar)
+        edit = _RenameEdit(self.bar)
         edit.setText(self.bar.tabText(index))
         edit.setGeometry(self.bar.tabRect(index).adjusted(2, 2, -2, -2))
         edit.selectAll()
@@ -372,6 +392,8 @@ class TabStrip(QtWidgets.QWidget):
             text = edit.text().strip()
             edit.deleteLater()
             self._editor = None
+            if edit.cancelled:
+                return
             if text and text != self.bar.tabText(index):
                 try:
                     Gui.DocumentTabs.rename(doc, name, text)

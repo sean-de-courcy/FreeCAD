@@ -310,20 +310,28 @@ class DocumentsPage(QtWidgets.QWidget):
         except Exception:
             pass
         if not self.isAncestorOf(QtWidgets.QApplication.focusWidget() or self.parentWidget()):
-            self.list.setFocus()
+            self.take_keyboard()
+
+    def take_keyboard(self):
+        """The focus comes to this page: to its list, or to the page while the list is empty
+        (and hidden)."""
+        (self.list if self.list.isVisible() else self).setFocus()
+
+    def _keeps(self, event):
+        """Is this key (a ShortcutOverride) the page's own, so that no command gets it? Keys
+        pressed on this page are the page's; the commands that make sense here (new, open,
+        search, quit, the page itself) keep their keys."""
+        try:
+            combo = QtGui.QKeySequence(event.keyCombination()).toString()
+        except Exception:
+            combo = "Ctrl+N"  # unknown: let it through
+        alt_only = event.modifiers() == QtCore.Qt.AltModifier  # the menu bar's mnemonics
+        return combo not in _PAGE_KEYS and not alt_only
 
     def event(self, event):
-        if event.type() == QtCore.QEvent.ShortcutOverride and self.active:
-            # keys pressed on this page are the page's; the commands that make sense here
-            # (new, open, search, quit, the page itself) keep their keys
-            try:
-                combo = QtGui.QKeySequence(event.keyCombination()).toString()
-            except Exception:
-                combo = "Ctrl+N"  # unknown: let it through
-            alt_only = event.modifiers() == QtCore.Qt.AltModifier  # the menu bar's mnemonics
-            if combo not in _PAGE_KEYS and not alt_only:
-                event.accept()
-                return True
+        if event.type() == QtCore.QEvent.ShortcutOverride and self.active and self._keeps(event):
+            event.accept()
+            return True
         return super().event(event)
 
     def left(self):
@@ -334,6 +342,11 @@ class DocumentsPage(QtWidgets.QWidget):
     def eventFilter(self, obj, event):
         if event.type() == QtCore.QEvent.WindowActivate and self.active:
             QtCore.QTimer.singleShot(0, self.refresh)
+        elif event.type() == QtCore.QEvent.ShortcutOverride and self.active and self._keeps(event):
+            # the window itself has the focus (after the tool search closed, say): undo must
+            # not act on the document under this page (the bug check's G2)
+            event.accept()
+            return True
         return False
 
     def set_scope(self, scope):

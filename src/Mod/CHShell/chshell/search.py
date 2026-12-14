@@ -181,6 +181,17 @@ class CommandSearch(QtCore.QObject):
 
     def _return_focus(self):
         mw = util.main_window()
+        # on the Documents page the keyboard is the page's (the window itself would take
+        # Ctrl+Z for the document that is out of sight)
+        try:
+            from . import get
+
+            page = getattr(get(), "documents", None)
+            if page is not None and util.alive(page) and page.active:
+                page.take_keyboard()
+                return
+        except Exception:
+            pass
         try:
             view = mw.getActiveWindow()
             if view is not None:

@@ -188,8 +188,21 @@ def command_action(name):
         return None
 
 
-def run_command(name, index=0):
+def run_command(name, index=None):
+    """Run a command as its own menu entry would. A checkable command (Perspective, an Assembly
+    toggle) is toggled through its action: run with 0 it would be switched off, whatever it was.
+    `index` picks a group's item, or the state of a toggle."""
     try:
+        if index is None:
+            try:
+                cmd = Gui.Command.get(name)
+                acts = cmd.getAction() if cmd else []
+            except Exception:
+                acts = []
+            if len(acts) == 1 and acts[0].isCheckable():
+                acts[0].trigger()
+                return True
+            index = 0
         Gui.runCommand(name, index)
         return True
     except Exception:

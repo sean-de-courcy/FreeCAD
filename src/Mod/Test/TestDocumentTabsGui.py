@@ -1817,3 +1817,104 @@ class TestDocumentTabsGui(unittest.TestCase):
         self.selectAsTheFeaturesList(doc, top)
         self.assertOnPlane(sketch, top)
         self.assertAlmostEqual(sketch.getGlobalPlacement().Base.z, 0, 9)
+
+    # -- the bug check's fixes (ops#1419: G1, G2, G3) --------------------------------------------
+    def testEscCancelsATabRename(self):
+        """Esc in a tab's name field drops what was typed: leaving the field afterwards renames
+        nothing and leaves no undo step (the typed text was committed at the next focus-out).
+        Enter still renames."""
+        from PySide6 import QtCore
+        from PySide6.QtTest import QTest
+
+        self.model(assembly=False)
+        pump(0.3)
+        _documents, tabs = strips()
+        before = self.barTexts()
+        steps = list(self.doc.UndoNames)
+        tabs._rename(1)
+        pump(0.1)
+        edit = tabs._editor
+        self.assertIsNotNone(edit, "no name field")
+        edit.setText("Wrong")
+        QTest.keyClick(edit, QtCore.Qt.Key_Escape)
+        pump(0.2)
+        Gui.getMainWindow().setFocus()
+        pump(0.3)
+        self.assertEqual(self.barTexts(), before)
+        self.assertEqual(list(self.doc.UndoNames), steps)
+        self.assertIsNone(tabs._editor, "the cancelled field is still there")
+        tabs._rename(1)
+        pump(0.1)
+        tabs._editor.setText("Bracket")
+        QTest.keyClick(tabs._editor, QtCore.Qt.Key_Return)
+        pump(0.3)
+        self.assertEqual(self.barTexts()[1], "Bracket")
+
+    def testUndoStaysOffTheDocumentUnderTheDocumentsPage(self):
+        """On the Documents page, the tool search opened and closed with Esc gives the keyboard
+        back to the page, and Ctrl+Z, sent to the page or to the window itself, undoes nothing in
+        the document that is out of sight (the window took the key for it)."""
+        import chshell
+        from PySide6 import QtCore
+        from PySide6.QtTest import QTest
+
+        shell = chshell.get()
+        objects = self.model(assembly=False)
+        self.doc.openTransaction("Label")
+        objects["studio2"].Label = "Changed"
+        self.doc.commitTransaction()
+        pump(0.2)
+        window = Gui.getMainWindow()
+        shell.ctx.set_home(True)
+        pump(0.4)
+        try:
+            self.assertTrue(shell.documents.active, "the Documents page is not shown")
+            shell.search.open()
+            pump(0.2)
+            QTest.keyClick(shell.search.edit, QtCore.Qt.Key_Escape)
+            pump(0.3)
+            focus = QtWidgets.QApplication.focusWidget()
+            if focus is not None:  # (none when the window is not the active one)
+                self.assertTrue(
+                    shell.documents.isAncestorOf(focus),
+                    "the focus left the Documents page: %s %s" % (type(focus).__name__, focus.objectName()),
+                )
+                QTest.keyClick(focus, QtCore.Qt.Key_Z, QtCore.Qt.ControlModifier)
+                pump(0.3)
+                self.assertEqual(objects["studio2"].Label, "Changed")
+            window.setFocus()
+            pump(0.1)
+            QTest.keyClick(window, QtCore.Qt.Key_Z, QtCore.Qt.ControlModifier)
+            pump(0.3)
+            self.assertEqual(objects["studio2"].Label, "Changed")
+        finally:
+            shell.ctx.set_home(False)
+            pump(0.4)
+        undo()
+        self.assertEqual(objects["studio2"].Label, "Part Studio 2")
+
+    def testMoreTogglesACheckableCommand(self):
+        """The bar's More > Perspective switches the camera, and More > Orthographic switches it
+        back (run with 0, as a plain command is, a checkable one was switched off: nothing)."""
+        import chshell
+
+        self.model(assembly=False)
+        pump(0.3)
+        view = Gui.getDocument(self.doc.Name).ActiveView
+        view.setCameraType("Orthographic")
+        pump(0.2)
+
+        def more(command):
+            for button in chshell.get().bar.findChildren(QtWidgets.QToolButton):
+                menu = button.menu()
+                for action in menu.actions() if menu is not None else ():
+                    if action.data() == command:
+                        return action
+            return None
+
+        for command, kind in (("Std_PerspectiveCamera", "Perspective"), ("Std_OrthographicCamera", "Orthographic")):
+            action = more(command)
+            self.assertIsNotNone(action, "%s is in no More menu of the bar" % command)
+            action.trigger()
+            pump(0.3)
+            self.assertEqual(view.getCameraType(), kind)

@@ -33,6 +33,7 @@
 #include <Gui/ForkKeymap.h>
 #include <Gui/Language/Translator.h>
 #include <Mod/Part/App/Part2DObject.h>
+#include <Mod/Part/App/PyException.h>
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/Feature.h>
 #include <functional>
@@ -183,6 +184,15 @@ public:
         );
         add_varargs_method("clearCreator", &Module::clearCreator, "clearCreator(): showCreator's tint off");
         initialize("This module is the PartDesignGui module.");  // register with Python
+    }
+
+    /// A C++ exception must not leave a Python function (it would end the program): it is
+    /// raised in Python instead (the bug check's G4)
+    Py::Object invoke_method_varargs(void* method_def, const Py::Tuple& args) override
+    {
+        return Part::pyWrapCppExceptions([&]() {
+            return Py::ExtensionModule<Module>::invoke_method_varargs(method_def, args);
+        });
     }
 
 private:
