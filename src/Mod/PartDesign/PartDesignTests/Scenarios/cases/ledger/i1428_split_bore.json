@@ -1,0 +1,16 @@
+{
+"entries": {
+"BoreChamferDeeper|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferKeywayAt200|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferKeywayNoTool|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferKeyway|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferRefineOff|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "guessed", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferToolTurned120|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferToolTurned200|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferToolTurned300|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreChamferToolTurnedSmall|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreRimRefineOn|concentric|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreVertexBoreSeamRefineOn|rim_vertex|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"BoreVertexToolSeamRefineOn|rim_vertex|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "BROKEN", "expected": "broken", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"}
+}
+}

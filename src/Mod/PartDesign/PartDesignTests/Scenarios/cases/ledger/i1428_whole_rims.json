@@ -1,0 +1,7 @@
+{
+"entries": {
+"FusedRimFilletNotchThenFill|fillet_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "guessed", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"FusedRimSketchTurned|concentric|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"},
+"FusedRimTwinDeleted|fillet_b|V2s": {"axes": ["M1", "E3", "X4:600"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "correct", "found_by": "review prpre-1428-r1", "issue": "ops#1428", "tier": "F"}
+}
+}
