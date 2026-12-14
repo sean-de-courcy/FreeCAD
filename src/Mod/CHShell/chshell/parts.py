@@ -239,6 +239,7 @@ class PartsView(QtWidgets.QWidget):
         menu.addSeparator()
         add(util.tr("Create drawing of %s...") % label, "drawing", util.command_exists("TechDraw_CreateDrawing"))
         add(util.tr("Export..."), "export")
+        add(util.tr("Properties..."), "props")
         menu.addSeparator()
         add(util.tr("Delete part"), "delete")
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
@@ -252,6 +253,8 @@ class PartsView(QtWidgets.QWidget):
             current = self.tree.currentItem()
             if current is not None:
                 self.tree.editItem(current, 0)
+        elif key == "props":
+            util.show_properties(objs, self)
         elif key == "material":
             self._select_and_run(objs, "Std_SetMaterial")
         elif key == "appearance":

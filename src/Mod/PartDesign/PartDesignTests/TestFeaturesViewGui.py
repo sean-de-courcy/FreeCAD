@@ -1149,6 +1149,56 @@ class TestFeaturesViewGui(unittest.TestCase):
         # The right-clicked row became the selection
         self.assertEqual([i.text(0) for i in self.parts.selectedItems()], ["Body2"])
 
+    def testRowProperties(self):
+        """A row's Properties... opens the property editor on the row's object (S5: the property
+        view is a developer panel, hidden by default; a row must reach it): the view shows,
+        floating beside the list, and the row's feature is what it edits. The same on a part's
+        row."""
+        from chshell import util
+
+        dock, _shown = util.developer_panel("Property view", show=False)
+        self.assertIsNotNone(dock, "no property view")
+        wasVisible, wasFloating = dock.isVisible(), dock.isFloating()
+        dock.hide()
+        pump(0.1)
+
+        def restore():
+            dock.setFloating(wasFloating)
+            dock.setVisible(wasVisible)
+            pump(0.1)
+
+        self.addCleanup(restore)
+        texts = self.popupAction(self.list, self.rowRect("PadA").center(), "Properties...")
+        self.assertIn("Properties...", texts)
+        self.assertLess(texts.index("Zoom to selection"), texts.index("Properties..."))
+        self.assertLess(texts.index("Properties..."), texts.index("Delete"))
+        self.assertTrue(waitFor(lambda: dock.isVisible()), "Properties... showed no property view")
+        self.assertTrue(dock.isFloating(), "a property view shown for a row floats")
+        # the row's selection goes through its Body (PadA under Body1); resolved, it is the pad
+        selected = [s.Object.Name for s in Gui.Selection.getSelectionEx(self.doc.Name, 1)]
+        self.assertEqual(selected, [self.padA.Name])
+        # the editor holds the feature's properties: its Length row is there
+        editors = dock.findChildren(QtWidgets.QTreeView)
+        found = False
+        for tree in editors:
+            model = tree.model()
+            if model is None:
+                continue
+            for top in range(model.rowCount()):
+                group = model.index(top, 0)
+                for row in range(model.rowCount(group)):
+                    if model.index(row, 0, group).data() == "Length":
+                        found = True
+        self.assertTrue(found, "the property view does not show the pad's Length")
+        # a part's row
+        dock.hide()
+        pump(0.1)
+        texts = self.popupAction(self.parts, self.partRect("Body2").center(), "Properties...")
+        self.assertIn("Properties...", texts)
+        self.assertTrue(waitFor(lambda: dock.isVisible()))
+        selected = [s.Object.Name for s in Gui.Selection.getSelectionEx(self.doc.Name, 1)]
+        self.assertEqual(selected, [self.body2.Name])
+
     def testPartsMenuOnshapeItems(self):
         """The part menu has Onshape's Assign material, Export and Hide all parts (GB16, gaps3 rows
         11 and 17); Hide all parts hides every part and nothing else."""

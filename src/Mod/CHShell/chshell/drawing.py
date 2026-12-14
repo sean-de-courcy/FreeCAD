@@ -298,9 +298,11 @@ class DrawingView(QtWidgets.QWidget):
             add(util.tr("Insert view..."), "insert")
             add(util.tr("Rename"), "rename")
             add(util.tr("Export PDF..."), "pdf", util.command_exists("TechDraw_ExportPagePDF"))
+            add(util.tr("Properties..."), "props")
         else:
             add(util.tr("Edit..."), "edit")
             add(util.tr("Rename"), "rename")
+            add(util.tr("Properties..."), "props")
             menu.addSeparator()
             add(util.tr("Delete"), "delete")
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
@@ -320,6 +322,8 @@ class DrawingView(QtWidgets.QWidget):
                 util.transaction(doc, "Rename", lambda: setattr(objs[0], "Label", text.strip()))
         elif key == "pdf":
             util.run_command("TechDraw_ExportPagePDF")
+        elif key == "props":
+            util.show_properties(objs, self)
         elif key == "delete":
             Gui.Selection.clearSelection(doc.Name)
             for o in objs:

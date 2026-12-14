@@ -43,6 +43,33 @@ def developer_panel(name, show=True):
     return dock, False
 
 
+def show_properties(objs=None, beside=None):
+    """A row's "Properties...": the property editor on the given objects (None: on what is
+    selected). The property view is a developer panel, hidden by default: one this call has to
+    show floats beside the list (`beside`), so it covers neither the list nor the card."""
+    if objs:
+        try:
+            Gui.Selection.clearSelection()
+            for obj in objs:
+                Gui.Selection.addSelection(obj.Document.Name, obj.Name)
+        except Exception:
+            pass
+    dock, shown = developer_panel("Property view")
+    if dock is None:
+        status(tr("The property view is not available"), 6000)
+        return None
+    if shown and beside is not None and alive(beside):
+        try:
+            dock.setFloating(True)
+            corner = beside.mapToGlobal(QtCore.QPoint(beside.width() + 12, 40))
+            dock.resize(max(dock.width(), 340), max(dock.height(), 460))
+            dock.move(corner)
+        except Exception:
+            pass
+    dock.raise_()
+    return dock
+
+
 def descendants(root, kind=QtWidgets.QWidget, name=None, direct=False):
     """The widgets under `root` of a kind (and of a name): findChildren, in one place.
 

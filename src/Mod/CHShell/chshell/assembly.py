@@ -304,6 +304,7 @@ class AssemblyView(QtWidgets.QWidget):
             add(util.tr("Isolate"), "isolate", util.command_exists("Std_Isolate"))
             add(util.tr("Unfix") if grounded else util.tr("Fix"), "fix", util.command_exists("Assembly_ToggleGrounded"))
         add(util.tr("Zoom to selection"), "zoom")
+        add(util.tr("Properties..."), "props")
         menu.addSeparator()
         add(util.tr("Delete"), "delete")
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
@@ -339,6 +340,8 @@ class AssemblyView(QtWidgets.QWidget):
             self._select_and_run(objs, "Assembly_ToggleGrounded")
         elif key == "zoom":
             self._select_and_run(objs, "Std_ViewFitSelection")
+        elif key == "props":
+            util.show_properties(objs, self)
         elif key == "delete":
             self._select_and_run(objs, "Std_Delete")
         self._keys = None

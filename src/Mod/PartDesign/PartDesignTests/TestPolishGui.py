@@ -696,9 +696,38 @@ class TestTitleRenameGui(PolishCase):
 
 class TestDoubleClickCreatorGui(PolishCase):
     """P8: under the Onshape keymap a double click on a face selects nothing (its two clicks
-    select the face and take it out again). The tint of the feature that made the face, in the
-    old Features list, went with that list and the double-click hook (ops#1419). Seen from the
-    top, the pad's top face lies at (7, 7, 5)."""
+    select the face and take it out again) and goes to the feature that made it: that feature's
+    row and its sketch's are marked in the Features list (and the feature's faces tinted in the
+    view) until the selection changes. FreeCAD's keymap marks nothing.
+
+    A 4 x 4 boss stands on the 10 x 10 pad, up to z = 10: seen from the top its face lies at
+    (2, 2, 10) and the pad's own top face at (7, 7, 5)."""
+
+    MARK = QtCore.Qt.UserRole + 7  # chshell.features.MARK
+
+    def setUp(self):
+        super().setUp()
+        self.boss = self.body.newObject("PartDesign::Pad", "Pad001")
+        self.boss.Profile = squareSketch(self.body, 4, "Sketch001")
+        self.boss.Length = 10
+        self.doc.recompute()
+        self.view.viewTop()
+        self.view.fitAll()
+        pump(0.4)
+        import chshell
+
+        self.features = chshell.get().left.features
+        self.list = self.features.list
+        self.assertTrue(self.features.isVisible(), "the Features list is not shown")
+
+    def marked(self):
+        """The Features list's rows marked as the double click's feature, by object name."""
+        names = []
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            if item.data(self.MARK) == "creator":
+                names.append(item.data(QtCore.Qt.UserRole))
+        return sorted(names)
 
     def point(self, x, y, z):
         viewport = self.view.graphicsView().viewport()
@@ -722,7 +751,9 @@ class TestDoubleClickCreatorGui(PolishCase):
     def doubleClick(self, at):
         """Press, release, press, release inside the double-click interval, as a user's."""
         self.hover(at)
-        self.assertEqual(self.preselectedElement(), "Face6", "the clicks must land on the top face")
+        self.assertTrue(
+            (self.preselectedElement() or "").startswith("Face"), "the clicks must land on a face"
+        )
         for _ in range(2):
             self.send(QtCore.QEvent.MouseButtonPress, at, QtCore.Qt.LeftButton)
             self.send(QtCore.QEvent.MouseButtonRelease, at, QtCore.Qt.NoButton)
@@ -731,6 +762,70 @@ class TestDoubleClickCreatorGui(PolishCase):
     def testOnshapeDoubleClickSelectsNothing(self):
         self.doubleClick(self.point(7, 7, 5))
         self.assertEqual(Gui.Selection.getSelectionEx(), [])
+
+    def testOnshapeDoubleClickMarksTheBossAndItsSketch(self):
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+        self.assertEqual(Gui.Selection.getSelectionEx(), [])
+        pump(0.5)  # the marks stay while nothing is selected
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+
+    def testOnshapeDoubleClickMarksThePadUnderTheBoss(self):
+        self.doubleClick(self.point(7, 7, 5))
+        self.assertEqual(self.marked(), ["Pad", "Sketch"])
+        # a second double click moves the marks
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+
+    def testTheTintLeavesTheSavedAppearanceAlone(self):
+        """The feature's faces are tinted in the view only: the appearance a save writes
+        (ShapeAppearance of the shown feature) is what it was, with the tint on and after it.
+        PartDesignGui.showCreator, which the list calls, names the feature and its sketch."""
+        vp = self.boss.ViewObject
+
+        def colours():
+            return [tuple(round(c, 3) for c in m.DiffuseColor[:3]) for m in vp.ShapeAppearance]
+
+        before = colours()
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+        self.assertEqual(colours(), before, "the tint is the view's, not the saved appearance")
+        import PartDesignGui
+
+        top = self.preselectedElementAt(self.point(7, 7, 5))
+        found = PartDesignGui.showCreator(self.doc.Name, self.body.Name, "Pad001." + top)
+        self.assertEqual([o.Name for o in found], ["Pad", "Sketch"])
+        self.assertIsNone(PartDesignGui.showCreator(self.doc.Name, "NoSuchObject", "Face1"))
+        PartDesignGui.clearCreator()
+        self.assertEqual(colours(), before)
+
+    def preselectedElementAt(self, at):
+        self.hover(at)
+        return self.preselectedElement()
+
+    def testSelectionChangeClearsTheMarks(self):
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        Gui.Selection.addSelection(self.doc.Name, self.body.Name, "Pad001.Face1")
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+
+    def testARowClickClearsTheMarks(self):
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        for i in range(self.list.count()):
+            if self.list.item(i).data(QtCore.Qt.UserRole) == "Pad":
+                self.list.clearSelection()
+                self.list.item(i).setSelected(True)
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+
+    def testFreeCADKeymapMarksNothing(self):
+        """The control: FreeCAD's double click keeps its behaviour, no marks."""
+        App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
+        pump()
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertEqual(self.marked(), [])
 
 
 class TestCompactDialogGui(PolishCase):

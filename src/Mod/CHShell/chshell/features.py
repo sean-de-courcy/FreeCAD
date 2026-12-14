@@ -23,7 +23,8 @@ HELD = QtCore.Qt.UserRole + 3
 STATUS = QtCore.Qt.UserRole + 4  # "", "error", "warning"
 SUPPRESSED = QtCore.Qt.UserRole + 5
 EDITED = QtCore.Qt.UserRole + 6
-MARK = QtCore.Qt.UserRole + 7  # "parent"/"child" while dependencies are shown
+MARK = QtCore.Qt.UserRole + 7  # "parent"/"child" while dependencies are shown, "creator"
+MARK_COLORS = {"parent": "#ffe9a8", "child": "#cdebd0", "creator": "#bcd7ff"}
 FOLDER = QtCore.Qt.UserRole + 8  # 1-based folder number of a folder row and of its members
 CLOSED = QtCore.Qt.UserRole + 9  # the row's folder is closed
 INDENT = 14
@@ -94,7 +95,7 @@ class Delegate(QtWidgets.QStyledItemDelegate):
             opt.palette.setColor(QtGui.QPalette.HighlightedText, QtGui.QColor(colors["text"]))
         mark = index.data(MARK)
         if mark:
-            painter.fillRect(option.rect, QtGui.QColor("#ffe9a8" if mark == "parent" else "#cdebd0"))
+            painter.fillRect(option.rect, QtGui.QColor(MARK_COLORS.get(mark, "#cdebd0")))
         if index.data(EDITED):
             painter.fillRect(option.rect, QtGui.QColor(colors["accent_soft"]))
         if held:
@@ -301,6 +302,8 @@ class FeaturesView(QtWidgets.QWidget):
         self._covers = {}
         self._marks = {}
         self._marking = False
+        self._creator = {}  # rows of the feature a double click in the view went to, and its sketch
+        self._creator_selection = None
         self._filtering = False
         self._folder_cache = None
         # the row the bar was last moved after ("" the top; None: derive it). A studio without
@@ -355,6 +358,11 @@ class FeaturesView(QtWidgets.QWidget):
             self.doc_name, self.studio_name = doc_name, studio_name
             self._keys = None
             self._marks = {}
+            if self._creator:
+                self._creator = {}
+                api = rows_api()
+                if api is not None and hasattr(api, "clearCreator"):
+                    api.clearCreator()
             self._folder_cache = None
             self._bar_hint = None
         self.rebuild()
@@ -526,7 +534,7 @@ class FeaturesView(QtWidgets.QWidget):
             entries.append(e)
         if rows and bar >= len(rows):
             entries.append({"kind": "bar", "name": ""})
-        keys = [repr(sorted((k, str(v)) for k, v in e.items() if k != "covers")) + str(self._marks.get(e.get("name"))) for e in entries]
+        keys = [repr(sorted((k, str(v)) for k, v in e.items() if k != "covers")) + str(self._mark_of(e.get("name"))) for e in entries]
         self.title.setText(util.tr("Features (%d)") % len(rows))
         errors = sum(1 for i, r in enumerate(rows) if i < bar and r.get("status") == "error")
         self.errors.setVisible(errors > 0)
@@ -595,7 +603,7 @@ class FeaturesView(QtWidgets.QWidget):
         item.setData(STATUS, e.get("status", ""))
         item.setData(SUPPRESSED, bool(e.get("suppressed", False)))
         item.setData(EDITED, bool(e.get("edit", False)))
-        item.setData(MARK, self._marks.get(e.get("name")))
+        item.setData(MARK, self._mark_of(e.get("name")))
         item.setData(FOLDER, int(e.get("folder", 0)))
         item.setData(CLOSED, bool(e.get("closed", False)))
         item.setToolTip(e.get("tip", ""))
@@ -674,6 +682,8 @@ class FeaturesView(QtWidgets.QWidget):
             return
         if self._marks and not self._marking:
             QtCore.QTimer.singleShot(0, self._clear_marks)
+        if self._creator and not self._marking:
+            QtCore.QTimer.singleShot(0, self.clear_creator)
         doc = self.doc()
         if doc is None:
             return
@@ -689,6 +699,9 @@ class FeaturesView(QtWidgets.QWidget):
     def sync_selection(self):
         """Rows follow the application's selection."""
         if self._syncing:
+            return
+        if self._creator and not self._marking and _selection_key() != self._creator_selection:
+            self.clear_creator()  # the double click's marks last until the selection changes
             return
         doc = self.doc()
         if doc is None:
@@ -1012,6 +1025,7 @@ class FeaturesView(QtWidgets.QWidget):
                 add(util.tr("Sketch on %s") % item.text(), "sketch_on")
             add(util.tr("Hide all planes"), "hide_planes")
             add(util.tr("Show all planes"), "show_planes")
+            add(util.tr("Properties..."), "props")
         else:
             sketch = None
             try:
@@ -1039,6 +1053,7 @@ class FeaturesView(QtWidgets.QWidget):
             if item.data(FOLDER):
                 add(util.tr("Remove from folder"), "folder_remove")
             add(util.tr("Zoom to selection"), "zoom")
+            add(util.tr("Properties..."), "props")
             menu.addSeparator()
             add(util.tr("Delete"), "delete")
         suppressed = bool(item.data(SUPPRESSED))
@@ -1084,6 +1099,10 @@ class FeaturesView(QtWidgets.QWidget):
             util.run_command("Std_ViewFitSelection")
         elif key == "delete":
             self.delete_selected()
+        elif key == "props":
+            # the property editor on the row's objects (the selection the row made)
+            self._push_selection()
+            util.show_properties(None, self)
         elif key == "sketch_on":
             Gui.Selection.clearSelection(doc.Name)
             select_object(obj)
@@ -1152,6 +1171,74 @@ class FeaturesView(QtWidgets.QWidget):
             self._marks = {}
             self._keys = None
             self.rebuild()
+
+    def _mark_of(self, name):
+        return self._marks.get(name) or self._creator.get(name)
+
+    @util.guarded
+    def show_creator(self, doc_name, obj_name, sub):
+        """Onshape's double click on an element of the 3D view goes to the feature that made
+        it: its row and its sketch's are marked and scrolled to, and its faces tinted in the
+        view, until the selection changes."""
+        self.clear_creator()
+        api = rows_api()
+        doc = self.doc()
+        if api is None or not hasattr(api, "showCreator") or doc is None or doc.Name != doc_name:
+            return
+        tint = QtGui.QColor(style.colors()["accent"])
+        found = api.showCreator(doc_name, obj_name, sub, (tint.redF(), tint.greenF(), tint.blueF()))
+        if not found:
+            return
+        feature = found[0]
+        rows = [self._covers.get(o.Name, o.Name) for o in found if o is not None]
+        self._creator = {row: "creator" for row in rows}
+        self._creator_selection = _selection_key()
+        self._keys = None
+        self._marking = True  # the rebuild that draws the marks restores the selection
+        try:
+            self.rebuild()
+        finally:
+            self._marking = False
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            if item.data(NAME) == rows[0] and not item.isHidden():
+                self.list.scrollToItem(item)
+                break
+        util.status(util.tr("%s made this (marked in the Features list). Select anything to clear.") % feature.Label, 6000)
+
+    @util.guarded
+    def clear_creator(self):
+        if not util.alive(self) or not self._creator:
+            return
+        self._creator = {}
+        self._creator_selection = None
+        api = rows_api()
+        if api is not None and hasattr(api, "clearCreator"):
+            api.clearCreator()
+        self._keys = None
+        self.rebuild()
+
+
+def _selection_key():
+    """What is selected, to tell a change of the selection from a repeat of it."""
+    try:
+        return sorted(
+            (s.DocumentName, s.ObjectName, tuple(s.SubElementNames or ())) for s in Gui.Selection.getSelectionEx("*", 0)
+        )
+    except Exception:
+        return None
+
+
+def element_double_clicked(doc_name, obj_name, sub):
+    """Called by the navigation style under the fork's keymap, after a double click on an
+    element of the 3D view has done its own selection (PartDesignGui sets the hook)."""
+    import chshell
+
+    shell = chshell.get()
+    left = getattr(shell, "left", None)
+    view = getattr(left, "features", None)
+    if view is not None and util.alive(view) and view.isVisible():
+        view.show_creator(doc_name, obj_name, sub)
 
 
 def select_object(obj):

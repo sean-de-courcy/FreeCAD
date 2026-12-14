@@ -17,6 +17,8 @@
 #include <App/DocumentObject.h>
 #include <App/DocumentPy.h>
 #include <App/DocumentObjectPy.h>
+#include <App/DocumentObserver.h>
+#include <App/ElementNamingUtils.h>
 #include <App/GeoFeatureGroupExtension.h>
 #include <App/GeoFeature.h>
 #include <App/GroupExtension.h>
@@ -32,6 +34,7 @@
 #include <Gui/ViewProviderDocumentObject.h>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PartFeature.h>
+#include <Mod/Part/Gui/ViewProviderExt.h>
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/DatumLine.h>
 #include <Mod/PartDesign/App/DatumPlane.h>
@@ -1224,6 +1227,102 @@ Py::Object shellSketchOf(const Py::Tuple& args)
     }
     App::DocumentObject* sketch = FeatureRows::sketchOf(rowsObjectArg(pyObj, false));
     return sketch ? Py::asObject(sketch->getPyObject()) : Py::None();
+}
+
+// FreeCAD-CH (ops#640 polish P8; ops#1419): Onshape's double click on an element of the 3D view
+// goes to the feature that made it. The Features list marks the feature's row and its sketch's;
+// here the feature's faces are tinted in the shown shape, until clearCreator()
+namespace
+{
+App::DocumentObjectT& tintedShape()
+{
+    static App::DocumentObjectT shape;
+    return shape;
+}
+
+void clearCreatorTint()
+{
+    if (App::DocumentObject* shape = tintedShape().getObject()) {
+        if (auto shown = freecad_cast<PartGui::ViewProviderPartExt*>(
+                Gui::Application::Instance->getViewProvider(shape)
+            )) {
+            shown->unsetHighlightedFaces();
+        }
+    }
+    tintedShape() = App::DocumentObjectT();
+}
+}  // namespace
+
+Py::Object shellShowCreator(const Py::Tuple& args)
+{
+    const char* docName = nullptr;
+    const char* objName = nullptr;
+    const char* sub = nullptr;
+    double red = 0.25;
+    double green = 0.55;
+    double blue = 0.95;
+    if (!PyArg_ParseTuple(args.ptr(), "sss|(ddd)", &docName, &objName, &sub, &red, &green, &blue)) {
+        throw Py::Exception();
+    }
+    clearCreatorTint();
+    App::Document* document = App::GetApplication().getDocument(docName);
+    App::DocumentObject* owner = document ? document->getObject(objName) : nullptr;
+    if (!owner) {
+        return Py::None();
+    }
+    const char* subElement = nullptr;
+    App::DocumentObject* shape = owner->resolve(sub, nullptr, nullptr, &subElement);
+    const std::string element = subElement ? Data::oldElementName(subElement) : std::string();
+    App::DocumentObject* creator = FeatureRows::creatorOf(shape, element.c_str());
+    if (!creator) {
+        return Py::None();
+    }
+    // The faces the feature made, tinted in the shown shape
+    auto shown = freecad_cast<PartGui::ViewProviderPartExt*>(
+        Gui::Application::Instance->getViewProvider(shape)
+    );
+    const Part::TopoShape topo = shown
+        ? Part::Feature::getTopoShape(shape, Part::ShapeOption::ResolveLink)
+        : Part::TopoShape();
+    const int faces = topo.isNull() ? 0 : static_cast<int>(topo.countSubShapes(TopAbs_FACE));
+    const std::vector<App::Material> base = shown ? shown->ShapeAppearance.getValues()
+                                                  : std::vector<App::Material>();
+    if (faces > 1 && !base.empty()) {
+        std::vector<App::Material> materials;
+        materials.reserve(faces);
+        bool any = false;
+        for (int i = 0; i < faces; ++i) {
+            App::Material material = base[std::size_t(i) < base.size() ? i : 0];
+            const std::string face = "Face" + std::to_string(i + 1);
+            if (FeatureRows::creatorOf(shape, face.c_str()) == creator) {
+                material.diffuseColor = Base::Color(
+                    static_cast<float>(red),
+                    static_cast<float>(green),
+                    static_cast<float>(blue)
+                );
+                any = true;
+            }
+            materials.push_back(material);
+        }
+        if (any) {
+            shown->setHighlightedFaces(materials);
+            tintedShape() = App::DocumentObjectT(shape);
+        }
+    }
+    App::DocumentObject* sketch = FeatureRows::sketchOf(creator);
+    return Py::TupleN(
+        Py::asObject(creator->getPyObject()),
+        sketch ? Py::asObject(sketch->getPyObject()) : Py::None()
+    );
+}
+
+Py::Object shellClearCreator(const Py::Tuple& args)
+{
+    if (!PyArg_ParseTuple(args.ptr(), "")) {
+        throw Py::Exception();
+    }
+    clearCreatorTint();
+    return Py::None();
 }
 
 Py::Object shellToggleRowVisibility(const Py::Tuple& args)

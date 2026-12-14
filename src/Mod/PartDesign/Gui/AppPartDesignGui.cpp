@@ -91,6 +91,13 @@ GuiExport void setEditStatusText(
     std::function<QString(const App::DocumentObject*, const QString&)> text
 );
 }
+namespace Gui
+{
+// FreeCAD-CH (ops#640 polish P8): Onshape's double click in the 3D view (NavigationStyle.cpp)
+GuiExport void setDoubleClickElement(
+    std::function<void(const std::string&, const std::string&, const std::string&)> handler
+);
+}
 namespace PartDesignGui
 {
 QString plainStatusText(const App::DocumentObject* obj, const QString& message);
@@ -121,6 +128,8 @@ Py::Object shellDeleteRows(const Py::Tuple& args);
 Py::Object shellSuppressRows(const Py::Tuple& args);
 Py::Object shellSketchOf(const Py::Tuple& args);
 Py::Object shellToggleRowVisibility(const Py::Tuple& args);
+Py::Object shellShowCreator(const Py::Tuple& args);
+Py::Object shellClearCreator(const Py::Tuple& args);
 
 class Module: public Py::ExtensionModule<Module>
 {
@@ -166,6 +175,13 @@ public:
             &Module::toggleRowVisibility,
             "toggleRowVisibility(obj): a row's eye (a default plane shows with its Origin)"
         );
+        add_varargs_method(
+            "showCreator",
+            &Module::showCreator,
+            "showCreator(doc, obj, sub, color=None) -> (feature, its sketch or None), or None:\n"
+            "the feature that made an element, its faces tinted in the view until clearCreator()"
+        );
+        add_varargs_method("clearCreator", &Module::clearCreator, "clearCreator(): showCreator's tint off");
         initialize("This module is the PartDesignGui module.");  // register with Python
     }
 
@@ -201,6 +217,14 @@ private:
     Py::Object toggleRowVisibility(const Py::Tuple& args)
     {
         return shellToggleRowVisibility(args);
+    }
+    Py::Object showCreator(const Py::Tuple& args)
+    {
+        return shellShowCreator(args);
+    }
+    Py::Object clearCreator(const Py::Tuple& args)
+    {
+        return shellClearCreator(args);
     }
 };
 
@@ -298,6 +322,23 @@ PyMOD_INIT_FUNC(PartDesignGui)
         return ours && Gui::ForkKeymap::isOnshape() ? PartDesignGui::plainStatusText(obj, text)
                                                     : text;
     });
+    // FreeCAD-CH (ops#640 polish P8; ops#1419): under the Onshape keymap a double click on an
+    // element goes to the feature that made it: the shell's Features list marks its row and its
+    // sketch's, and its faces are tinted in the view (showCreator)
+    Gui::setDoubleClickElement(
+        [](const std::string& doc, const std::string& obj, const std::string& sub) {
+            Base::PyGILStateLocker lock;
+            try {
+                Py::Module features(PyImport_ImportModule("chshell.features"), true);
+                Py::Callable(features.getAttr("element_double_clicked"))
+                    .apply(Py::TupleN(Py::String(doc), Py::String(obj), Py::String(sub)));
+            }
+            catch (Py::Exception&) {
+                Base::PyException e;
+                e.reportException();
+            }
+        }
+    );
 
     PyMOD_Return(mod);
 }
