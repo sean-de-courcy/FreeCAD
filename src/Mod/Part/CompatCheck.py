@@ -485,10 +485,13 @@ def restored(checked, migrated):
         found = {}
         if other.Partial and App.getForkRelease(other) < build:
             found = {o.Name: f"'{other.Label}' was loaded partially" for o in other.Objects}
-        elif other.Name not in recomputed and _showsSaved(other):
+        elif _state.get(other.Name, {}).get("warned") or (
+            other.Name not in recomputed and _showsSaved(other)
+        ):
             # Its objects hold an older build's results, not recomputed: what depends on them is
-            # never "same" from them (review prucf-r1 R1-1). A file warned before at an earlier
-            # open is left touched (finish()), which the touched rule below covers
+            # never "same" from them (review prucf-r1 R1-1). A file warned before in this open
+            # counts even when a naming migration recomputes part of it (R3-1); one warned at an
+            # earlier open is left touched (finish()), which the touched rule below covers
             found = {
                 o.Name: f"'{other.Label}' shows the results an older build saved" for o in other.Objects
             }
