@@ -185,7 +185,7 @@ class CompatCheckTest(unittest.TestCase):
     def testResultChangeIsReportedAndCopied(self):
         """The stand-in change: "differ" with the cut, the fillet and the tool listed, the cut's
         volume down by pi; the copy is the file's bytes; LEGACY.txt and Meta are written; the next
-        open reports one line, still recomputed."""
+        open reports one line and is not recomputed (ops#1449), its results as saved."""
         # Arrange
         path = self._saved()
         with open(path, "rb") as fh:
@@ -222,10 +222,14 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("Cut", meta[0])
         App.closeDocument(doc.Name)
 
-        CompatCheck.beforeRecompute = moveTool
+        calls = []
+        CompatCheck.beforeRecompute = lambda d: calls.append(d.Name)
         doc, log2 = self._open(path)
         self.assertIn("warned before", log2)
-        self.assertAlmostEqual(doc.getObject("Cut").Shape.Volume, 240 - 3 * math.pi, places=6)
+        self.assertEqual(len(log2.strip().splitlines()), 1, log2)
+        self.assertEqual(calls, [], "not recomputed")
+        self.assertAlmostEqual(doc.getObject("Cut").Shape.Volume, volumes["before"], places=6)
+        self.assertEqual(CompatCheck.reports[doc.Name]["objects"].keys(), {"Cut", "Fillet", "Tool"})
         self.assertFalse(os.path.exists(os.path.join(folder, "CompatCheckModel.2.FCStd")))
 
     def testSavedTouchedIsNotCompared(self):

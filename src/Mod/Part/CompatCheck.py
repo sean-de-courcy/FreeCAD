@@ -67,6 +67,7 @@ RELEASE_TAGS = {
     14: "fork-1.0.4 to fork-1.0.10",
     15: "fork-2.0.0",
     16: "fork-2.1.0 to fork-2.2.0",
+    17: "fork-2.3.0",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -358,7 +359,7 @@ def _cacheEntry(key):
     return entry
 
 
-def _storeCache(key, verdict, copy=None, partial=None):
+def _storeCache(key, verdict, copy=None, partial=None, objects=None):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -372,6 +373,8 @@ def _storeCache(key, verdict, copy=None, partial=None):
         entry["copy"] = copy
     if partial is not None:
         entry["partial"] = sorted(partial)
+    if objects is not None:
+        entry["objects"] = sorted(objects)
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -442,6 +445,12 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
+                return SKIP
+            if state["cached"] == "differ":
+                # warned at an earlier open of this release: reported again in one line, not
+                # recomputed (ops#1449); the naming migration at the open still runs
+                objects = cached.get("objects")
+                _warnedBefore(doc, state, objects if isinstance(objects, list) else [])
                 return SKIP
             if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
                 # "same" but for these objects, not compared then: only they are checked now, and
@@ -644,6 +653,36 @@ def explanations(types, release):
     ]
 
 
+def _warnedBefore(doc, state, objects):
+    """A file found to compute differently at an earlier open of this release, unchanged since (the
+    cache key matched): one line, no recompute and no comparison (ops#1449: a large file took
+    20 minutes at every open until it was saved). The first open's dialog, copy and Meta are not
+    repeated; the copy is made again only when it is gone."""
+    old = releaseName(state["release"])
+    new = buildName()
+    _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
+    _warn(
+        f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
+        f"{len(objects) if objects else 'some'} objects (warned before; the file as it was: "
+        f"{state.get('copy') or 'none'})",
+        doc.Name,
+    )
+    copy = state.get("copy")
+    if not (copy and os.path.isfile(copy)):
+        # The copy was never made, or it is gone (a deleted folder): the file on disk is still
+        # as it was (the cache key matched), so it is copied now
+        copy, where = _legacyCopy(doc, state)
+        _report(doc.Name, copy=copy)
+        if copy:
+            _warn(f"  the file as it was is kept as {copy}", doc.Name)
+            _storeCache(state["key"], "differ", copy, objects=objects)
+        else:
+            _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
+            _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
+    else:
+        _report(doc.Name, copy=copy)
+
+
 def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
@@ -699,28 +738,6 @@ def _finishOne(doc, state):
                 _storeCache(state["key"], "same")
         _resetModified(doc)
         return
-    if state.get("cached") == "differ":
-        _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in found})
-        _warn(
-            f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-            f"{len(found)} objects (warned before; the file as it was: {state.get('copy') or 'none'})",
-            doc.Name,
-        )
-        copy = state.get("copy")
-        if not (copy and os.path.isfile(copy)):
-            # The copy was never made, or it is gone (a deleted folder): the file on disk is still
-            # as it was (the cache key matched), so it is copied now
-            copy, where = _legacyCopy(doc, state)
-            _report(doc.Name, copy=copy)
-            if copy:
-                _warn(f"  the file as it was is kept as {copy}", doc.Name)
-                _storeCache(state["key"], "differ", copy)
-            else:
-                _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
-                _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
-        else:
-            _report(doc.Name, copy=copy)
-        return
     copy, where = _legacyCopy(doc, state)
     labels = []
     types = set()
@@ -766,7 +783,7 @@ def _finishOne(doc, state):
         doc.Meta = meta
     except Exception as e:
         _warn(f"  the record in the document could not be written ({e})")
-    _storeCache(state["key"], "differ", copy)
+    _storeCache(state["key"], "differ", copy, objects=sorted(found))
 
 
 def documentState(doc):
