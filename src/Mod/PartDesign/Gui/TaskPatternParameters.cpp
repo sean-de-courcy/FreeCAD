@@ -304,14 +304,23 @@ void TaskPatternParameters::addOnshapeOptions(QWidget* widget)
     ui->verticalLayout->addWidget(skip);
     ui->verticalLayout->addWidget(skipped);
 
-    connect(skip, &QCheckBox::toggled, this, [this, skipped](bool on) {
+    // (`kept`: what unticking took away comes back when the box is ticked again while the
+    // dialog is open; the completeness check's I4)
+    connect(skip, &QCheckBox::toggled, this, [this, skipped, kept = QString()](bool on) mutable {
         skipped->setVisible(on);
         if (on) {
             skipped->setFocus();
+            if (!kept.isEmpty()) {
+                skipped->setText(kept);
+                kept.clear();
+                Q_EMIT skipped->editingFinished();  // writes the list and updates the dots
+                return;
+            }
             updateSkipDots();
             return;
         }
         // Off, nothing is skipped
+        kept = skipped->text();
         skipped->clear();
         updateSkipDots();
         if (blockUpdate || !getObject()) {

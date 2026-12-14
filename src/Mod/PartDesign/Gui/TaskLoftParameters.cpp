@@ -534,9 +534,14 @@ bool TaskDlgLoftParameters::accept()
             // What the edit showed goes back as it was (a section taken out of the list
             // included), then the profile and the sections are hidden, as OK always did
             parameter->restoreVisibility();
-            Gui::cmdAppObjectHide(loft->Profile.getValue());
+            // (only those that show: see TaskDlgSketchBasedParameters::accept)
+            if (auto* profile = loft->Profile.getValue(); profile && profile->Visibility.getValue()) {
+                Gui::cmdAppObjectHide(profile);
+            }
             for (App::DocumentObject* obj : loft->Sections.getValues()) {
-                Gui::cmdAppObjectHide(obj);
+                if (obj && obj->Visibility.getValue()) {
+                    Gui::cmdAppObjectHide(obj);
+                }
             }
 
             return true;

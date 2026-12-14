@@ -182,7 +182,7 @@ class TestCardFormRevolveGui(unittest.TestCase):
 
     def testFullRevolveHidesTheEnd(self):
         """Full revolve: a full turn, and no end type, angle, arrow, Symmetric or Second end;
-        unticked, the dialog's Blind default (30 degrees) and the rows are back"""
+        unticked, the angle it had (90 degrees) and the rows are back"""
         rev = self.build()
         self.open()
         for name in ("changeMode", "flip_checkBoxReversed", "revolveAngle", "checkBoxSymmetric", "checkBoxSecondEnd"):
@@ -194,7 +194,7 @@ class TestCardFormRevolveGui(unittest.TestCase):
             self.assertFalse(shown(name), name)
         self.assertTrue(shown("checkBoxFullRevolve"))
         fc.put("checkBoxFullRevolve", False)
-        self.assertAlmostEqual(rev.Angle.Value, 30.0)
+        self.assertAlmostEqual(rev.Angle.Value, 90.0)
         self.assertTrue(shown("revolveAngle"))
         self.assertTrue(shown("flip_checkBoxReversed"))
         fc.cancel()
@@ -369,7 +369,7 @@ class TestCardFormRevolveGui(unittest.TestCase):
     def testTheFormWritesNothingOfItsOwn(self):
         """Open, OK writes what the dialog writes without its form; so does ticking and
         unticking Symmetric, Second end position and Full revolve on the way (the dialog's own
-        defaults for a second end and for leaving a full turn are the same with the form)"""
+        default for a second end is the same with the form)"""
         boxes = ("checkBoxSymmetric", "checkBoxSecondEnd", "checkBoxFullRevolve")
         for kind in ("Revolution", "Groove"):
             with fc.without_forms():
@@ -377,8 +377,8 @@ class TestCardFormRevolveGui(unittest.TestCase):
                 toggled = self.written(kind, boxes)
             self.assertEqual(self.written(kind), alone, kind)
             self.assertEqual(self.written(kind, boxes), toggled, kind)
-            # leaving the full turn is the one change the three leave: the Blind default
-            self.assertAlmostEqual(self.feature.Angle.Value, 30.0)
+            # Full revolve ticked and unticked gives the angle back (the check's I4; it left 30)
+            self.assertAlmostEqual(self.feature.Angle.Value, 90.0)
             self.assertEqual(self.feature.SideType, "One side")
 
     def testOkWithoutAChangeKeepsThePart(self):

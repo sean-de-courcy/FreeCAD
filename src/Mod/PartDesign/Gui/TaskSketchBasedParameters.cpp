@@ -485,8 +485,12 @@ bool TaskDlgSketchBasedParameters::accept()
     // The profile hides once the feature is committed, in error too (F7, ops#640); it stays
     // shown while the dialog stays (a required selection missing, or an exception)
     if (TaskDlgFeatureParameters::accept()) {
+        // (one that is hidden already is not written: the write alone left an empty
+        // "Edit ..." undo step behind an OK that changed nothing; the bug check's X3)
         App::DocumentObject* sketch = feature->Profile.getValue();
-        Gui::cmdAppObjectHide(sketch);
+        if (sketch && sketch->Visibility.getValue()) {
+            Gui::cmdAppObjectHide(sketch);
+        }
         return true;
     }
 

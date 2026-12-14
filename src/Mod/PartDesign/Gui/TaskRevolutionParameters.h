@@ -229,6 +229,16 @@ private:
     /// The profile (ops#640 rank 21)
     ReferenceField* profileField = nullptr;
     QCheckBox* fullRevolve = nullptr;
+    /// What ticking Full revolve replaced, for unticking it again while the dialog is open
+    struct BeforeFull
+    {
+        bool valid = false;
+        int sides = 0;
+        int mode = 0;
+        std::string type;
+        double angle = 0.0;
+    };
+    BeforeFull beforeFull;
     QCheckBox* symmetric = nullptr;
     QCheckBox* secondEnd = nullptr;
     /// A new part studio's planes were shown when the dialog opened: they stay shown while it is

@@ -44,6 +44,7 @@
 
 #include <App/Datums.h>
 #include <App/Document.h>
+#include <App/Expression.h>
 #include <Base/Tools.h>
 #include <Base/UnitsApi.h>
 #include <Gui/Application.h>
@@ -752,8 +753,54 @@ void TaskExtrudeParameters::createOnshapeFields()
             static_cast<int>(on ? StartMode::Offset : StartMode::ProfilePlane)
         );
     });
-    connect(draft, &QCheckBox::toggled, this, [this](bool on) {
+    // What unticking Draft took away, for ticking it again while the dialog is open (the
+    // completeness check's I4: untick and tick left the angle at 0)
+    struct KeptDraft
+    {
+        bool valid = false;
+        double angle = 0.0;
+        double angle2 = 0.0;
+        std::shared_ptr<App::Expression> expression;
+        std::shared_ptr<App::Expression> expression2;
+    };
+    connect(draft, &QCheckBox::toggled, this, [this, kept = KeptDraft {}](bool on) mutable {
+        if (on && kept.valid) {
+            kept.valid = false;
+            if (auto extrude = getObject<PartDesign::FeatureExtrude>()) {
+                {
+                    QSignalBlocker block(ui->taperEdit);
+                    QSignalBlocker block2(ui->taperEdit2);
+                    ui->taperEdit->setValue(kept.angle);
+                    ui->taperEdit2->setValue(kept.angle2);
+                }
+                extrude->TaperAngle.setValue(kept.angle);
+                extrude->TaperAngle2.setValue(kept.angle2);
+                if (kept.expression) {
+                    extrude->setExpression(App::ObjectIdentifier(extrude->TaperAngle), kept.expression);
+                }
+                if (kept.expression2) {
+                    extrude->setExpression(
+                        App::ObjectIdentifier(extrude->TaperAngle2),
+                        kept.expression2
+                    );
+                }
+                tryRecomputeFeature();
+            }
+        }
         if (!on) {
+            if (auto extrude = getObject<PartDesign::FeatureExtrude>()) {
+                const auto copyOf = [extrude](const App::Property& prop) {
+                    const auto info = extrude->getExpression(App::ObjectIdentifier(prop));
+                    return info.expression
+                        ? std::shared_ptr<App::Expression>(info.expression->copy())
+                        : std::shared_ptr<App::Expression>();
+                };
+                kept.valid = true;
+                kept.angle = extrude->TaperAngle.getValue();
+                kept.angle2 = extrude->TaperAngle2.getValue();
+                kept.expression = copyOf(extrude->TaperAngle);
+                kept.expression2 = copyOf(extrude->TaperAngle2);
+            }
             // No draft: no taper on either end
             {
                 QSignalBlocker block(ui->taperEdit);

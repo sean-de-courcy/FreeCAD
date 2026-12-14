@@ -215,6 +215,7 @@ if(BUILD_GUI)
         PartDesignTests/TestCardFormSweepLoftGui.py
         PartDesignTests/TestCardFormPatternsGui.py
         PartDesignTests/TestCardFormDatumsGui.py
+        PartDesignTests/TestCardFormInUseGui.py
         PartDesignTests/TestLoftFilletOptionsGui.py
         PartDesignTests/TestLoftConnectionsGui.py
         PartDesignTests/TestPatternDefaultsGui.py
