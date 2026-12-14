@@ -690,6 +690,131 @@ class CompatCheckTest(unittest.TestCase):
         self.assertNotIn("Checked", log2)
         self.assertFalse([o.Name for o in again.Objects if "Touched" in o.State])
 
+    def testHeldAfterSavedTouchedInputStaysTouched(self):
+        """A feature after the roll-back bar whose input was saved touched (an edit saved before
+        its recompute): the check's recompute runs the input, so the held feature's saved result
+        is stale and must stay touched; rolling the bar forward then gives the edited solid
+        (review prucf-r1 R1-2). The model: a Body with a box 20 x 20 x 10, a blind hole r 2 from
+        the bottom at (10, 10), h 5 then 8 saved unrecomputed, and a lug box 5 x 5 x 5 at
+        (20, 0, 0) after the bar. Expected: 4000 - 32 pi + 125."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        doc = App.newDocument("CompatCheckHeldStale")
+        body = doc.addObject("PartDesign::Body", "Body")
+        base = body.newObject("PartDesign::AdditiveBox", "Base")
+        base.Length, base.Width, base.Height = 20, 20, 10
+        hole = body.newObject("PartDesign::SubtractiveCylinder", "Hole")
+        hole.Radius, hole.Height = 2, 5
+        hole.Placement.Base = App.Vector(10, 10, 0)
+        lug = body.newObject("PartDesign::AdditiveBox", "Lug")
+        lug.Length, lug.Width, lug.Height = 5, 5, 5
+        lug.Placement.Base = App.Vector(20, 0, 0)
+        doc.recompute()
+        body.Tip = hole
+        doc.recompute()
+        hole.Height = 8  # saved without a recompute
+        path = os.path.join(self.dir, "CompatCheckHeldStale.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act
+        doc, log = self._open(path)
+        body = doc.getObject("Body")
+        lugTouched = "Touched" in doc.getObject("Lug").State
+        body.Tip = doc.getObject("Lug")
+        doc.recompute()
+
+        # Assert
+        self.assertRegex(log, r"Checked 'CompatCheckHeldStale' .*: same")
+        self.assertTrue(lugTouched, "the held lug stays touched: what it reads was recomputed")
+        self.assertAlmostEqual(body.Shape.Volume, 4000 - 32 * math.pi + 125, places=6)
+
+    def testWarnedBeforeDependantIsNotCachedSame(self):
+        """A file cached "differ" shows its saved results at later opens (ops#1449). Another file
+        that depends on it is not compared against those results: its binder is not compared
+        and it is not cached "same" (review prucf-r1 R1-1). Once the first file is saved with
+        this build's results, the dependant's next open finds the binder different. The model:
+        a box 10 x 6 x 4 less a cylinder r 1 h 2 at (5, 3, 2), and a file with a SubShapeBinder
+        of the cut; the stand-in change moves the cylinder to z 1, h 3 (the cut loses pi)."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+
+        def model(name, z, height):
+            d = App.newDocument(name)
+            box = d.addObject("Part::Box", "Box")
+            box.Length, box.Width, box.Height = 10, 6, 4
+            tool = d.addObject("Part::Cylinder", "Tool")
+            tool.Radius, tool.Height = 1, height
+            tool.Placement.Base = App.Vector(5, 3, z)
+            cut = d.addObject("Part::Cut", "Cut")
+            cut.Base, cut.Tool = box, tool
+            d.recompute()
+            return d
+
+        a = model("CompatCheckSource", 2, 2)
+        pathA = os.path.join(self.dir, "CompatCheckSource.FCStd")
+        a.saveAs(pathA)
+        b = App.newDocument("CompatCheckDependant")
+        pathB = os.path.join(self.dir, "CompatCheckDependant.FCStd")
+        b.saveAs(pathB)
+        binder = b.addObject("PartDesign::SubShapeBinder", "Binder")
+        binder.Support = [(a.getObject("Cut"), ("",))]
+        b.addObject("Part::Box", "Own")
+        b.recompute()
+        b.save()
+        App.closeDocument(b.Name)
+        App.closeDocument(a.Name)
+        _setRelease(pathA, App.getForkRelease() - 1)
+        _setRelease(pathB, App.getForkRelease() - 1)
+
+        def moveTool(d):
+            if d.Name.startswith("CompatCheckSource"):
+                d.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+                d.getObject("Tool").Height = 3
+
+        def closeAll():
+            for name in list(App.listDocuments()):
+                if name.startswith("CompatCheck"):
+                    App.closeDocument(name)
+
+        # Act
+        CompatCheck.beforeRecompute = moveTool
+        first, _log = self._open(pathA)
+        firstVerdict = CompatCheck.reports[first.Name]["verdict"]
+        closeAll()
+        source, _log2 = self._open(pathA)
+        sourceVerdict = CompatCheck.reports[source.Name]["verdict"]
+        dependant = App.openDocument(pathB)
+        dependantReport = dict(CompatCheck.reports[dependant.Name])
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(pathB))
+        closeAll()
+        CompatCheck.beforeRecompute = None
+        saved = model("CompatCheckSource", 1, 3)  # the source as this build saves it
+        saved.saveAs(pathA)
+        closeAll()
+        App.openDocument(pathA)
+        CompatCheck.reports.clear()
+        third = App.openDocument(pathB)
+        thirdReport = CompatCheck.reports.get(third.Name, {})
+
+        # Assert
+        self.assertEqual(firstVerdict, "differ")
+        self.assertEqual(sourceVerdict, "differ, warned before")
+        self.assertEqual(dependantReport["verdict"], "same")
+        self.assertIn("Binder", dependantReport.get("notCompared", {}))
+        self.assertNotIn("Own", dependantReport.get("notCompared", {}))
+        self.assertEqual(entry["verdict"], CompatCheck.SAME_IN_PART, "not cached same")
+        self.assertEqual(entry["partial"], ["Binder"])
+        self.assertEqual(thirdReport.get("verdict"), "differ")
+        self.assertIn("Binder", thirdReport.get("objects", {}))
+
     def testMissingLinkTargetIsComparedWhenBack(self):
         """A link whose target file is missing is not compared, for a reason that comes from
         another file: the file is "same in part" with it. The next open, the target still
