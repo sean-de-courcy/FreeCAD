@@ -556,6 +556,29 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
         self.assertEqual(arcs, [], "Expected the even chamfer's construction arc gone")
 
 
+class TestSketchBSplineRightClickGui(SketchToolsTestCase):
+    """A right-click ends a B-spline by its poles (ops#1425). With continuous creation off
+    (setUp) the right-click makes the B-spline and leaves the tool, which deletes the handler
+    while it is ending: the handler went on with a second finish() on the deleted object (a crash
+    on the Mac, where freed memory is overwritten). Designed: three poles (1, 1), (5, 8), (9, 1)."""
+
+    def test_a_right_click_makes_the_b_spline_and_leaves_the_tool(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreateBSpline")
+        self.flush_gui(150)
+        for x, y in ((1, 1), (5, 8), (9, 1)):
+            self.click_at(x, y)
+        self.right_click(self.viewport, self.screen_point(9, 9))
+        self.flush_gui(200)
+        splines = [g for g in self.sketch.Geometry if isinstance(g, Part.BSplineCurve)]
+        self.assertEqual(len(splines), 1, f"Expected one B-spline: {self.sketch.Geometry}")
+        poles = splines[0].getPoles()
+        self.assertEqual(len(poles), 3)
+        for pole, (x, y) in zip(poles, ((1, 1), (5, 8), (9, 1))):
+            self.assert_near(pole, x, y, "a pole")
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Expected the sketch still in edit")
+
+
 class TestSketchSplitCircleGui(SketchToolsTestCase):
     """ops#656 F3 (Onshape SK11): Split takes two clicks on a whole circle and leaves two arcs that
     stay one closed circle. Designed geometry: a circle of radius 5 centred on (5, 5); the clicks at
