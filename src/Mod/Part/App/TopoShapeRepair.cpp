@@ -51,6 +51,7 @@
 #include <ElSLib.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <Extrema_LocateExtPC.hxx>
+#include <Geom2d_BSplineCurve.hxx>
 #include <Geom2d_Curve.hxx>
 #include <Geom2d_Line.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
@@ -74,6 +75,7 @@
 #include <gp_Pnt2d.hxx>
 #include <gp_Vec2d.hxx>
 #include <gp_Vec.hxx>
+#include <NCollection_Array1.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_ShapeEnum.hxx>
@@ -5147,7 +5149,75 @@ struct StripCandidate
     TopoDS_Face oldAcross;
     TopoDS_Face imprintedAcross;
     double width = 0.0;
+    /// The side whose wall alone is tilted (0 A, 1 B), or -1 (ops#1215): beside a tilted wall
+    /// each wall's curve of the joint is its own side's curve, not a projection
+    int tiltedSide = -1;
+    /// The walls passed the widened test (a tilt above 0.01 rad), not wallsAgree
+    bool widened = false;
 };
+
+/// A strip joint's sides and their walls, whose curves it takes beside a tilted wall (ops#1215)
+struct JointSides
+{
+    bool use = false;      ///< take the sides' curves
+    bool widened = false;  ///< a strip whose walls passed the widened test
+    TopoDS_Edge side[2];                ///< A and B, forward
+    TopoDS_Face across[2];              ///< the walls across them, before the merge
+    bool reversed[2] = {false, false};  ///< the side runs against the joint
+};
+
+/** Gives \a joint, on \a face (rebuilt from \a across, the same surface), the curve of \a side on
+ * \a across: the straight segment between its ends in the surface's parameters, laid linearly
+ * on the joint's range. False when \a face is not on \a across's surface or the side's curve
+ * there is not a line; the caller projects instead */
+bool takeSideCurve(
+    const TopoDS_Edge& joint,
+    const TopoDS_Face& face,
+    const TopoDS_Edge& side,
+    const TopoDS_Face& across,
+    bool reversed
+)
+{
+    TopLoc_Location atFace;
+    TopLoc_Location atAcross;
+    if (BRep_Tool::Surface(face, atFace) != BRep_Tool::Surface(across, atAcross)
+        || !atFace.IsEqual(atAcross)) {
+        return false;
+    }
+    if (BRepAdaptor_Curve2d(side, across).GetType() != GeomAbs_Line) {
+        return false;
+    }
+    double first = 0.0;
+    double last = 0.0;
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(side, across, first, last);
+    if (curve.IsNull()) {
+        return false;
+    }
+    gp_Pnt2d from = curve->Value(first);
+    gp_Pnt2d to = curve->Value(last);
+    if (reversed) {
+        std::swap(from, to);
+    }
+    double start = 0.0;
+    double end = 0.0;
+    BRep_Tool::Range(joint, start, end);
+    NCollection_Array1<gp_Pnt2d> poles(1, 2);
+    poles(1) = from;
+    poles(2) = to;
+    NCollection_Array1<double> knots(1, 2);
+    knots(1) = start;
+    knots(2) = end;
+    NCollection_Array1<int> mults(1, 2);
+    mults(1) = 2;
+    mults(2) = 2;
+    BRep_Builder().UpdateEdge(
+        joint,
+        new Geom2d_BSplineCurve(poles, knots, mults, 1),
+        face,
+        BRep_Tool::Tolerance(joint)
+    );
+    return true;
+}
 
 /// Why a face is not strip-shaped at all, so the crossing class looks at it instead
 const char* const notAStrip = "not a strip";
@@ -5241,6 +5311,199 @@ std::string wallsAgree(
         || !risesFrom(imprintedAcross, imprintedMiddle, up, least, facesOfEdge)) {
         return "a short neighbour";
     }
+    return {};
+}
+
+/** The largest tilt from F's normal a square strip's wall may have (ops#1215): the vertical
+ * walls' 0.01 rad, or the parameter MergeSliverStripTilt (rad), or FREECAD_CH_SLIVER_STRIP_TILT,
+ * so the harness and the kit can replay a tilt the oracle banks
+ * (notes/sliver-tilted-wall-1215.md section 2) */
+double stripWallTilt()
+{
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_SLIVER_STRIP_TILT") == 0 && value) {
+        const double tilt = std::atof(value);
+        std::free(value);
+        if (tilt > 0.0) {
+            return std::min(tilt, 1.2);
+        }
+    }
+#else
+    if (const char* value = std::getenv("FREECAD_CH_SLIVER_STRIP_TILT")) {
+        const double tilt = std::atof(value);
+        if (tilt > 0.0) {
+            return std::min(tilt, 1.2);
+        }
+    }
+#endif
+    const double tilt
+        = App::GetApplication()
+              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Part/Boolean")
+              ->GetFloat("MergeSliverStripTilt", sliverNormalAngle);
+    return tilt > 0.0 ? std::min(tilt, 1.2) : sliverNormalAngle;
+}
+
+/** Whether a wall of any surface extends at least \a height from \a foot, up or down along \a
+ * up, walking up its own surface: each step goes up the wall's steepest direction and is projected
+ * back onto it, and must stay inside the wall (or a face continuing it), gain its share of the
+ * height, and keep the wall's tilt within \a tilt. On a vertical wall this is risesFrom's line
+ * (notes/sliver-tilted-wall-1215.md section 2) */
+bool risesOnSurface(
+    const TopoDS_Face& wall,
+    const gp_Pnt& foot,
+    const gp_Dir& up,
+    double height,
+    double tilt,
+    const TopTools_IndexedDataMapOfShapeListOfShape& facesOfEdge
+)
+{
+    const std::vector<TopoDS_Face> faces = wallFaces(wall, facesOfEdge);
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(wall);
+    if (surface.IsNull()) {
+        return false;
+    }
+    constexpr int steps = 16;
+    const double step = height / steps;
+    for (double sign : {1.0, -1.0}) {
+        const gp_Vec rise = gp_Vec(up) * sign;
+        gp_Pnt at = foot;
+        bool inside = true;
+        for (int k = 1; k <= steps && inside; ++k) {
+            gp_Dir normal;
+            double distance = 0.0;
+            if (!normalNear(wall, at, normal, distance)
+                || std::abs(normal.Dot(up)) > std::sin(tilt)) {
+                inside = false;  // no normal, or the wall rolls past the tilt within the height
+                break;
+            }
+            // up the wall: the rise less its part along the normal
+            gp_Vec along = rise - gp_Vec(normal) * rise.Dot(gp_Vec(normal));
+            const double climb = along.Dot(rise);
+            if (along.Magnitude() < 1e-9 || climb < 0.1) {
+                inside = false;  // the wall is about flat here: no wall
+                break;
+            }
+            along *= step / climb;
+            GeomAPI_ProjectPointOnSurf projection(at.Translated(along), surface);
+            if (!projection.IsDone() || projection.NbPoints() == 0) {
+                inside = false;
+                break;
+            }
+            at = projection.NearestPoint();
+            if (gp_Vec(foot, at).Dot(rise) < 0.9 * step * k) {
+                inside = false;
+                break;
+            }
+            inside = std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Face& face) {
+                BRepClass_FaceClassifier classifier(face, at, Precision::Confusion());
+                const TopAbs_State state = classifier.State();
+                return state == TopAbs_IN || state == TopAbs_ON;
+            });
+        }
+        if (inside) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** The square strip's walls (rule 5 as notes/sliver-tilted-wall-1215.md section 2 widens it).
+ * While stripWallTilt() is the vertical walls' 0.01 rad, or both walls are of the banked vertical
+ * kinds, this is wallsAgree unchanged. Otherwise each wall is any surface whose outward normal
+ * tilts from F's plane by at most the tilt at five points of its own side (ends, quarters,
+ * middle), the normals' parts in F's plane point the same way at the sides' middles, each side
+ * lies within \a gap of the other wall, and each wall extends high enough on its own surface
+ * within the tilt.
+ * Only one wall may be tilted (more than 0.01 rad at one of its points): \a tiltedSide is set to
+ * its side (0 A, 1 B), else left at -1; \a widened says the widened test passed them. Empty when
+ * they pass, else the reason */
+std::string stripWallsAgree(
+    const TopoDS_Face& face,
+    const TopoDS_Face& oldAcross,
+    const TopoDS_Face& imprintedAcross,
+    const TopoDS_Edge& old,
+    const TopoDS_Edge& imprinted,
+    const gp_Pnt& oldMiddle,
+    const gp_Pnt& imprintedMiddle,
+    const gp_Pnt& shorterMiddle,
+    double gap,
+    const TopTools_IndexedDataMapOfShapeListOfShape& facesOfEdge,
+    int& tiltedSide,
+    bool& widened
+)
+{
+    tiltedSide = -1;
+    widened = false;
+    const gp_Dir up = BRepAdaptor_Surface(face, false).Plane().Axis().Direction();
+    const double tilt = stripWallTilt();
+    if (tilt <= sliverNormalAngle || (isWallOf(oldAcross, up) && isWallOf(imprintedAcross, up))) {
+        return wallsAgree(
+            face,
+            oldAcross,
+            imprintedAcross,
+            oldMiddle,
+            imprintedMiddle,
+            shorterMiddle,
+            gap,
+            facesOfEdge
+        );
+    }
+    const TopoDS_Face* walls[2] = {&oldAcross, &imprintedAcross};
+    const TopoDS_Edge* sides[2] = {&old, &imprinted};
+    const gp_Pnt middles[2] = {oldMiddle, imprintedMiddle};
+    gp_Vec inPlane[2];
+    bool tilted[2] = {false, false};
+    for (int k = 0; k < 2; ++k) {
+        BRepAdaptor_Curve curve(*sides[k]);
+        const double first = curve.FirstParameter();
+        const double last = curve.LastParameter();
+        for (const double share : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+            gp_Dir normal;
+            double distance = 0.0;
+            const gp_Pnt point = curve.Value(first + (last - first) * share);
+            if (!normalNear(*walls[k], point, normal, distance)
+                || std::abs(normal.Dot(up)) > std::sin(tilt)) {
+                return "a face across that is not a wall";
+            }
+            tilted[k] = tilted[k] || std::abs(normal.Dot(up)) > std::sin(sliverNormalAngle);
+        }
+        gp_Dir normal;
+        double distance = 0.0;
+        if (!normalNear(*walls[k], middles[k], normal, distance)) {
+            return "a face across that is not a wall";
+        }
+        inPlane[k] = gp_Vec(normal) - gp_Vec(up) * normal.Dot(up);
+        if (inPlane[k].Magnitude() < 1e-9) {
+            return "a face across that is not a wall";
+        }
+    }
+    if (inPlane[0].Angle(inPlane[1]) > sliverNormalAngle) {
+        return "faces across that do not agree";
+    }
+    // Beside two tilted walls Onshape's form is not banked (RB310 has one): the strip stays
+    if (tilted[0] && tilted[1]) {
+        return "two tilted faces across";
+    }
+    const std::pair<gp_Pnt, const TopoDS_Face*> reaches[] = {
+        {oldMiddle, &imprintedAcross},
+        {imprintedMiddle, &oldAcross}
+    };
+    for (const auto& [point, across] : reaches) {
+        gp_Dir normal;
+        double distance = 0.0;
+        if (!normalNear(*across, point, normal, distance) || distance > gap + 1e-7) {
+            return "faces across that do not agree";
+        }
+    }
+    const double least = std::max(sliverWallHeight, 2.5 * gap) - 1e-7;
+    if (!risesOnSurface(oldAcross, oldMiddle, up, least, tilt, facesOfEdge)
+        || !risesOnSurface(imprintedAcross, imprintedMiddle, up, least, tilt, facesOfEdge)) {
+        return "a short neighbour";
+    }
+    tiltedSide = tilted[0] ? 0 : (tilted[1] ? 1 : -1);
+    widened = true;
     return {};
 }
 
@@ -5371,15 +5634,21 @@ StripCandidate stripCandidate(
     }
     const gp_Pnt oldMiddle = middlePoint({old});
     const gp_Pnt imprintedMiddle = middlePoint({imprinted});
-    why = wallsAgree(
+    int tiltedSide = -1;
+    bool widened = false;
+    why = stripWallsAgree(
         face,
         oldAcross,
         imprintedAcross,
+        old,
+        imprinted,
         oldMiddle,
         imprintedMiddle,
         edgeLength(old) <= edgeLength(imprinted) ? oldMiddle : imprintedMiddle,
         gap,
-        facesOfEdge
+        facesOfEdge,
+        tiltedSide,
+        widened
     );
     if (!why.empty()) {
         return candidate;
@@ -5392,6 +5661,8 @@ StripCandidate stripCandidate(
     candidate.oldAcross = oldAcross;
     candidate.imprintedAcross = imprintedAcross;
     candidate.width = gap;
+    candidate.tiltedSide = tiltedSide;
+    candidate.widened = widened;
     why.clear();
     return candidate;
 }
@@ -6211,9 +6482,12 @@ SliverMerge mergeTolerantSlivers(
         // The strips (RB135's dropped form): the face goes, its ends collapse to a vertex at their
         // middles, and its two sides become one edge on the midline between the walls. The walls
         // and the end faces keep their surfaces; every edge ending at a corner ends at the new
-        // vertex, its curve unchanged
+        // vertex, its curve unchanged. Beside a tilted wall (ops#1215; RB310's midline form) each
+        // wall's curve of the joint is its own side's: a projection of the midline onto a tilted
+        // wall lies off its foot and would leave the wall's wire open
         std::vector<TopoDS_Edge> middles;
         std::vector<double> middleWidths;
+        std::vector<JointSides> middleSides;
         std::vector<TopoDS_Vertex> stripVertices;
         TopTools_IndexedMapOfShape cornerFaces;
         for (const StripCandidate& strip : chosenStrips) {
@@ -6281,6 +6555,15 @@ SliverMerge mergeTolerantSlivers(
             jointArea += strip.width * edgeLength(middle);
             middles.push_back(middle);
             middleWidths.push_back(strip.width);
+            JointSides sides;
+            sides.use = strip.tiltedSide >= 0;
+            sides.widened = strip.widened;
+            sides.side[0] = old;
+            sides.side[1] = imprinted;
+            sides.across[0] = strip.oldAcross;
+            sides.across[1] = strip.imprintedAcross;
+            sides.reversed[1] = imprintedStart != start;
+            middleSides.push_back(sides);
         }
         // The necks (RB207's dropped form): each end's v and its foot on A (or A's corner) become one
         // vertex at their middle. A is cut at the feet; its stretch inside S and B become one edge on
@@ -6398,6 +6681,7 @@ SliverMerge mergeTolerantSlivers(
                     images.Bind(neck.imprinted, one);
                     middles.push_back(middle);
                     middleWidths.push_back(neck.width);
+                    middleSides.emplace_back();
                     cursor = neck.high();
                     from = high;
                 }
@@ -6632,7 +6916,21 @@ SliverMerge mergeTolerantSlivers(
                 double reach = BRep_Tool::Tolerance(middles[k]);
                 for (const TopoDS_Shape& wall : *beside) {
                     const TopoDS_Face face = TopoDS::Face(wall);
-                    ShapeFix_Edge().FixAddPCurve(middles[k], face, false, sliverMargin * middleWidths[k]);
+                    const JointSides& sides = middleSides[k];
+                    bool taken = false;
+                    for (int i = 0; i < 2 && sides.use && !taken; ++i) {
+                        taken = takeSideCurve(
+                            middles[k],
+                            face,
+                            sides.side[i],
+                            sides.across[i],
+                            sides.reversed[i]
+                        );
+                    }
+                    if (!taken) {
+                        ShapeFix_Edge()
+                            .FixAddPCurve(middles[k], face, false, sliverMargin * middleWidths[k]);
+                    }
                     for (const gp_Pnt& point : sidePoints({middles[k]}, sliverSamples)) {
                         gp_Dir normal;
                         double distance = 0.0;
@@ -6644,6 +6942,13 @@ SliverMerge mergeTolerantSlivers(
                 BRep_Builder().UpdateEdge(middles[k], reach);
                 BRepLib::SameParameter(middles[k], reach);
                 const double edgeTolerance = BRep_Tool::Tolerance(middles[k]);
+                // A joint of a strip whose walls passed the widened test that SameParameter left
+                // wider than 0.6 w is undone: on a free-form wall the projection has no other bound
+                // (ops#1215)
+                if (middleSides[k].widened && edgeTolerance > 0.6 * middleWidths[k] + 1e-7) {
+                    valid = false;
+                    break;
+                }
                 TopoDS_Vertex first;
                 TopoDS_Vertex last;
                 TopExp::Vertices(middles[k], first, last);
