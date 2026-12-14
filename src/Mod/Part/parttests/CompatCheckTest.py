@@ -226,6 +226,7 @@ class CompatCheckTest(unittest.TestCase):
         CompatCheck.beforeRecompute = lambda d: calls.append(d.Name)
         doc, log2 = self._open(path)
         self.assertIn("warned before", log2)
+        self.assertIn("recompute and save it once", log2)
         self.assertEqual(len(log2.strip().splitlines()), 1, log2)
         self.assertEqual(calls, [], "not recomputed")
         self.assertAlmostEqual(doc.getObject("Cut").Shape.Volume, volumes["before"], places=6)

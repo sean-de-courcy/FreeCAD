@@ -730,8 +730,8 @@ def _warnedBefore(doc, state, objects):
     _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved and left "
-        f"touched: a recompute gives {new}'s results; the file as it was: "
+        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
+        f"recomputed: recompute and save it once to keep {new}'s results; the file as it was: "
         f"{state.get('copy') or 'none'})",
         doc.Name,
     )
