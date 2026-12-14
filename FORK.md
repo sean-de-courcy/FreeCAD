@@ -664,6 +664,7 @@ names it.
 | `feat/i1411-gui-c4` | feat | ops#1411 | - | `integration` `b4de7608f3` | `eeef52e297` (fork PR 718), 2026-12-13 | never (fork GUI, notes/gui-overhaul-design.md) |
 | `infra/forkrelease-17` | infra | ops#1400 | - | `integration` `bb17bce25f` | `25ee0af33d` (fork PR 716), 2026-12-14 | never (fork stamp) |
 | `fix/i1409-getaxis-null` | fix | ops#1409 | - | `integration` `eeef52e297` | (fork PR 717) | never (fork fix) |
+| `fix/i1215-logo-129` | fix | ops#1215 | - | `integration` `7e69fc5f20` | (fork PR, open) | never (fork feature; the sliver merge's rule 5 for tilted walls, gated off by default) |
 
 ## Fork-only commits in carried topics
 

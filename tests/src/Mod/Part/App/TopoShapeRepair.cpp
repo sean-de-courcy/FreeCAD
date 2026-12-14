@@ -58,6 +58,12 @@
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepPrimAPI_MakePrism.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <gp.hxx>
 #include <gp_Ax2.hxx>
@@ -1915,6 +1921,261 @@ TEST_F(SliverMergeTest, aLedgeBesideAShortWallIsLeftAndOneHighEnoughIsMerged)
             << "height " << height;
         EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid()) << "height " << height;
     }
+}
+
+namespace
+{
+/** RB135's ledge with the boss's wall facing the strip tilted by \a t (rad) from vertical: the boss
+ * is the (y, z) profile (g, 10), (10, 10), (10, 10 + h), (g + h tan t, 10 + h) extruded x 0..20;
+ * t < 0 leans over the strip, t > 0 away from it. \a curved: the tilted side is a quadratic
+ * B-spline whose middle pole bulges h/20 into the boss, so its wall is a free-form surface of
+ * extrusion along x. \a swapped: the boss is the first operand, so the strip is a piece of the
+ * second operand's face (New Logo #129's roles, ops#1215). \a s: the box's wall y = 0 tilted by s
+ * too, about its top edge (its foot at y -10 tan s) */
+std::vector<Part::TopoShape> tiltedLedgeModel(
+    double g,
+    double t,
+    double h = 0.2,
+    bool curved = false,
+    bool swapped = false,
+    double s = 0.0
+)
+{
+    const double top = g + h * std::tan(t);
+    const gp_Pnt a(0, g, 10);
+    const gp_Pnt b(0, 10, 10);
+    const gp_Pnt c(0, 10, 10 + h);
+    const gp_Pnt d(0, top, 10 + h);
+    BRepBuilderAPI_MakeWire wire;
+    wire.Add(BRepBuilderAPI_MakeEdge(a, b).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(b, c).Edge());
+    if (curved) {
+        TColgp_Array1OfPnt poles(1, 3);
+        poles(1) = d;
+        poles(2) = gp_Pnt(0, (top + g) / 2 + h / 20, 10 + h / 2);
+        poles(3) = a;
+        TColStd_Array1OfReal knots(1, 2);
+        knots(1) = 0.0;
+        knots(2) = 1.0;
+        TColStd_Array1OfInteger mults(1, 2);
+        mults(1) = 3;
+        mults(2) = 3;
+        wire.Add(BRepBuilderAPI_MakeEdge(c, d).Edge());
+        wire.Add(BRepBuilderAPI_MakeEdge(Handle(Geom_Curve)(new Geom_BSplineCurve(poles, knots, mults, 2)))
+                     .Edge());
+    }
+    else {
+        wire.Add(BRepBuilderAPI_MakeEdge(c, d).Edge());
+        wire.Add(BRepBuilderAPI_MakeEdge(d, a).Edge());
+    }
+    const TopoDS_Shape boss
+        = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), gp_Vec(20, 0, 0)).Shape();
+    TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape();
+    if (s != 0.0) {
+        BRepBuilderAPI_MakePolygon profile(
+            gp_Pnt(0, -10 * std::tan(s), 0),
+            gp_Pnt(0, 10, 0),
+            gp_Pnt(0, 10, 10),
+            gp_Pnt(0, 0, 10),
+            true
+        );
+        block = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(profile.Wire()).Face(), gp_Vec(20, 0, 0))
+                    .Shape();
+    }
+    Part::TopoShape box(block, 1);
+    Part::TopoShape tool(boss, 2);
+    if (swapped) {
+        return {tool, box};
+    }
+    return {box, tool};
+}
+
+/// RB135's box with, on its top, a half cylinder about x (z 10 up) of radius 1 whose equator is the
+/// line y = g: its curved face stands vertical on the strip's side and rolls over above it
+std::vector<Part::TopoShape> halfCylinderLedgeModel(double g)
+{
+    const TopoDS_Shape cylinder
+        = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, g + 1, 10), gp::DX()), 1, 20).Shape();
+    const TopoDS_Shape upper = BRepPrimAPI_MakeBox(gp_Pnt(-1, -5, 10), 22, 20, 5).Shape();
+    return {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
+        Part::TopoShape(BRepAlgoAPI_Common(cylinder, upper).Shape(), 2)
+    };
+}
+
+/// RB135's box with a boss whose wall rises from y = g vertical and rolls over in a quarter round
+/// of radius r (the (y, z) profile (g, 10), (10, 10), (10, 10 + r), (g + r, 10 + r), the arc back)
+std::vector<Part::TopoShape> rollOverLedgeModel(double g, double r)
+{
+    const gp_Pnt a(0, g, 10);
+    const gp_Pnt d(0, g + r, 10 + r);
+    const double s = std::sqrt(0.5);
+    BRepBuilderAPI_MakeWire wire;
+    wire.Add(BRepBuilderAPI_MakeEdge(a, gp_Pnt(0, 10, 10)).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, 10, 10), gp_Pnt(0, 10, 10 + r)).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, 10, 10 + r), d).Edge());
+    wire.Add(BRepBuilderAPI_MakeEdge(
+                 GC_MakeArcOfCircle(d, gp_Pnt(0, g + r - r * s, 10 + r * s), a).Value()
+    )
+                 .Edge());
+    const TopoDS_Shape boss
+        = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), gp_Vec(20, 0, 0)).Shape();
+    return {
+        Part::TopoShape(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20, 10, 10).Shape(), 1),
+        Part::TopoShape(boss, 2)
+    };
+}
+
+/// Sets the square strip's wall tilt (rad) for one test, and back to the default after it
+class StripTiltSwitch
+{
+public:
+    explicit StripTiltSwitch(double tilt)
+        : group(App::GetApplication().GetParameterGroupByPath(
+              "User parameter:BaseApp/Preferences/Mod/Part/Boolean"
+          ))
+    {
+        group->SetFloat("MergeSliverStripTilt", tilt);
+    }
+    ~StripTiltSwitch()
+    {
+        group->RemoveFloat("MergeSliverStripTilt");
+    }
+    StripTiltSwitch(const StripTiltSwitch&) = delete;
+    StripTiltSwitch& operator=(const StripTiltSwitch&) = delete;
+
+private:
+    ParameterGrp::handle group;
+};
+
+bool tiltFromEnvironment()
+{
+    const char* value = std::getenv("FREECAD_CH_SLIVER_STRIP_TILT");
+    return value && *value;
+}
+}  // namespace
+
+TEST_F(SliverMergeTest, aLedgeBesideATiltedWallIsKeptAtTheVerticalTilt)
+{
+    if (environmentDecides() || tiltFromEnvironment()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS or FREECAD_CH_SLIVER_STRIP_TILT is set";
+    }
+    SliverMergeSwitch merging(true);
+    // Until the oracle banks a tilt (notes/sliver-tilted-wall-1215.md section 4), a wall that leans
+    // more than 0.01 rad leaves the strip as it is, plane or free-form, either way, either role
+    for (double t : {-0.2, -0.05, 0.05, 0.2}) {
+        for (double g : {0.0002, 0.003}) {
+            for (int variant = 0; variant < 3; ++variant) {
+                const auto model = tiltedLedgeModel(g, t, 0.2, variant == 1, variant == 2);
+                const Part::TopoShape off
+                    = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+                const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+                EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()))
+                    << "t " << t << " g " << g << " variant " << variant;
+            }
+        }
+    }
+    // A plane wall tilted within 0.01 rad is RB135's: merged
+    {
+        const auto model = tiltedLedgeModel(0.003, 0.005);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()) - 1);
+        EXPECT_TRUE(BRepCheck_Analyzer(on.getShape()).IsValid());
+    }
+    // At the vertical tilt nothing else changes (skeptic sk1215 finding 1): a free-form wall
+    // vertical at its foot, and a half cylinder about x whose equator is the strip's side, are
+    // left as today ("a face across that is not a wall")
+    const double vertical = std::atan(-0.1);  // the curved side's foot is then vertical
+    for (const auto& model : {tiltedLedgeModel(0.003, vertical, 0.2, true),
+                              tiltedLedgeModel(0.0002, vertical, 0.2, true, true),
+                              halfCylinderLedgeModel(0.005)}) {
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()));
+    }
+}
+
+TEST_F(SliverMergeTest, aLedgeBesideATiltedWallIsMergedUnderTheTilt)
+{
+    if (environmentDecides() || tiltFromEnvironment()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS or FREECAD_CH_SLIVER_STRIP_TILT is set";
+    }
+    SliverMergeSwitch merging(true);
+    StripTiltSwitch tilt(0.6);
+    // RB135's checks beside a wall tilted up to the tilt: one face fewer, valid, the box's wall a
+    // plane, one joint between the walls on z 10 within 0.0003 of the midline, its tolerance at
+    // most 0.6 g, and Refine leaves the walls two faces (RB310's midline form). Plane or free-form
+    // wall, either role. g 0.0100 only with the wall over the strip: leaning away, Onshape keeps a
+    // degenerate strip there (RB310), which the fork does not build
+    for (double t : {-0.5, -0.2, -0.09, 0.09, 0.2, 0.5}) {
+        for (double g : {0.0002, 0.003, 0.005, 0.0100}) {
+            if (g > 0.006 && t > 0) {
+                continue;
+            }
+            for (int variant = 0; variant < 3; ++variant) {
+                const auto model = tiltedLedgeModel(g, t, 0.2, variant == 1, variant == 2);
+                const Part::TopoShape off
+                    = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+                const Part::TopoShape merged = booleanOf(Part::OpCodes::Fuse, model);
+                const std::string at = "t " + std::to_string(t) + " g " + std::to_string(g)
+                    + " variant " + std::to_string(variant);
+                EXPECT_EQ(faceCount(off.getShape()), 11) << at;
+                EXPECT_EQ(faceCount(merged.getShape()), 10) << at;
+                EXPECT_TRUE(BRepCheck_Analyzer(merged.getShape()).IsValid()) << at;
+                EXPECT_GE(wallsAt(merged.getShape(), 0), 1) << at;
+                const TopoDS_Edge joint = jointOf(merged.getShape(), g);
+                ASSERT_FALSE(joint.IsNull()) << at;
+                for (const TopoDS_Vertex& vertex :
+                     {TopExp::FirstVertex(joint), TopExp::LastVertex(joint)}) {
+                    EXPECT_NEAR(BRep_Tool::Pnt(vertex).Y(), g / 2, 0.0003) << at;
+                }
+                EXPECT_LE(BRep_Tool::Tolerance(joint), 0.6 * g) << at;
+                Part::TopoShape refined(merged);
+                refined = refined.makeElementRefine();
+                EXPECT_EQ(faceCount(refined.getShape()), 7) << at;
+            }
+        }
+    }
+}
+
+TEST_F(SliverMergeTest, aLedgeBesideATiltedWallPastTheTiltShortOrWideIsKept)
+{
+    if (environmentDecides() || tiltFromEnvironment()) {
+        GTEST_SKIP() << "FREECAD_CH_MERGE_SLIVERS or FREECAD_CH_SLIVER_STRIP_TILT is set";
+    }
+    SliverMergeSwitch merging(true);
+    StripTiltSwitch tilt(0.6);
+    struct Row
+    {
+        double g;
+        double t;
+        double h;
+    };
+    // a wall leaning past the tilt (0.7 > 0.6), either way; a tilted wall lower than 0.02 beside
+    // g 0.005; a strip over the constant (0.0102) beside a tilted wall
+    for (const Row& row : {Row {0.003, -0.7, 0.2}, Row {0.003, 0.7, 0.2}, Row {0.005, -0.2, 0.01},
+                           Row {0.005, 0.2, 0.01}, Row {0.0102, -0.2, 0.2}, Row {0.0102, 0.2, 0.2}}) {
+        const auto model = tiltedLedgeModel(row.g, row.t, row.h);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()))
+            << "g " << row.g << " t " << row.t << " h " << row.h;
+    }
+    // two tilted walls (the box's leaning 0.2 rad too): Onshape's form there is not banked (RB310)
+    {
+        const auto model = tiltedLedgeModel(0.003, -0.2, 0.2, false, false, 0.2);
+        const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+        const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+        EXPECT_EQ(faceCount(off.getShape()), 11);
+        EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()));
+    }
+    // a wall vertical at its foot that rolls past the tilt within the height (finding 3): a quarter
+    // round of radius 0.03 is at 0.73 rad by the height 0.02
+    const auto model = rollOverLedgeModel(0.003, 0.03);
+    const Part::TopoShape off = booleanOf(Part::OpCodes::Fuse, model, Part::BooleanSliverMerge::Off);
+    const Part::TopoShape on = booleanOf(Part::OpCodes::Fuse, model);
+    EXPECT_EQ(faceCount(on.getShape()), faceCount(off.getShape()));
 }
 
 namespace
