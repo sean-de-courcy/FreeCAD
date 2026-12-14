@@ -354,6 +354,27 @@ class TestRevolveFieldsGui(RevolveCase):
         self.assertTrue(waitFor(lambda: field is not None and field.property("armed")), "not armed")
 
 
+    def testAnAxisAloneThenReversedKeepsTheDialog(self):
+        """ops#1409: only the Z axis selected, then Revolve (no profile, the axis set), then
+        Reversed flipped. The dialog asks for its direction suggestion at its start and at the
+        flip (Revolved::suggestedReversed), which read the null profile in
+        ProfileBased::getAxis: an access violation. Now there is no suggestion, as with no axis:
+        the dialog stays open, the axis kept, Reversed as flipped."""
+        self.model()
+        zAxis = models.originFeature(self.body, "Z_Axis")
+        rev = self.runRevolve(zAxis)
+        self.assertIsNone(rev.Profile)
+        self.assertEqual(list(rev.ReferenceAxis[1]), [""])
+        # the box itself (hidden under the Onshape layout: the flip arrow stands for it)
+        box = Gui.getMainWindow().findChild(QtWidgets.QCheckBox, "checkBoxReversed")
+        self.assertIsNotNone(box, "no Reversed box")
+        was = rev.Reversed
+        box.toggle()
+        pump(0.3)
+        self.assertIsNotNone(Gui.Control.activeDialog(), "the dialog closed")
+        self.assertIs(rev.ReferenceAxis[0], zAxis)
+        self.assertEqual(rev.Reversed, not was)
+
     def testAnAxisWrittenWhileTheDialogIsOpenIsComputedAtOk(self):
         """ops#640 F3: the sketch selected, then Revolve (no axis yet: red), the axis written
         outside the panel while the dialog is open (the property editor, a macro), then OK with
