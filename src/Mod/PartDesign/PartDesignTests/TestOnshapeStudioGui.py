@@ -193,6 +193,16 @@ def visibleChild(name):
     return None
 
 
+def activateMainWindow():
+    """Give the main window the activation back and wait for it: macOS activates a window
+    asynchronously, and not at all while another application is in front (ops#1421)."""
+    mw = Gui.getMainWindow()
+    mw.activateWindow()
+    QtTest.QTest.qWaitForWindowActive(mw.windowHandle(), 2000)
+    pump(0.1)
+    return mw
+
+
 def freecadExecutable():
     name = "FreeCAD.exe" if os.name == "nt" else "FreeCAD"
     path = os.path.join(App.getHomePath(), "bin", name)
@@ -395,8 +405,9 @@ class TestOnshapeStudioGui(unittest.TestCase):
 
         # Back in the panel (a floating list took the activation): a list and a field put beside
         # its "Show constraints" box, so Enter on them goes the task view's way
-        Gui.getMainWindow().activateWindow()
-        pump(0.2)
+        # The asserts read the main window's focus child, which is where its keys go once it is
+        # active: QApplication.focusWidget() is None while another application is in front
+        mw = activateMainWindow()
         checkbox = visibleChild("showConstraints")
         self.assertIsNotNone(checkbox, "no Show constraints box in the sketch panel")
         inPanel = QtWidgets.QListWidget(checkbox.parentWidget())
@@ -407,7 +418,7 @@ class TestOnshapeStudioGui(unittest.TestCase):
         inPanel.setCurrentRow(0)
         inPanel.setFocus(QtCore.Qt.OtherFocusReason)
         pump(0.2)
-        self.assertIs(QtWidgets.QApplication.focusWidget(), inPanel)
+        self.assertIs(mw.focusWidget(), inPanel)
         QtTest.QTest.keyClick(inPanel, QtCore.Qt.Key_Enter)
         pump(0.5)
         self.assertTrue(Gui.ActiveDocument.getInEdit(), "Enter on a panel list closed the sketch")
@@ -419,15 +430,14 @@ class TestOnshapeStudioGui(unittest.TestCase):
         self.assertTrue(field.isVisible() and taskViewHolds(field))
         field.setFocus(QtCore.Qt.OtherFocusReason)
         pump(0.2)
-        self.assertIs(QtWidgets.QApplication.focusWidget(), field)
+        self.assertIs(mw.focusWidget(), field)
         QtTest.QTest.keyClick(field, QtCore.Qt.Key_Enter, QtCore.Qt.KeypadModifier)
         pump(0.5)
         self.assertTrue(Gui.ActiveDocument.getInEdit(), "keypad Enter in a field closed the sketch")
         field.deleteLater()
         Gui.ActiveDocument.resetEdit()
         pump(0.5)
-        Gui.getMainWindow().activateWindow()  # the floating panel went with the dialog
-        pump(0.2)
+        activateMainWindow()  # the floating panel went with the dialog
 
     def testEnterInARenamedOkPanelDoesNothing(self):
         """A panel whose OK the dialog renamed ("Delete", as Mesh's) keeps the words, gets no
