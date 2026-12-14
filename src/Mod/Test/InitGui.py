@@ -99,6 +99,7 @@ FreeCAD.__unit_test__ += [
     "Menu.MenuCreateCases",
     "GuiDocument",
     "TestVariablesPanelGui",
+    "TestCardFormsGui",
     "TestOnshapeNavigationGui",
     "TestGraphicsViewWrapping",
     "TestMDIView",

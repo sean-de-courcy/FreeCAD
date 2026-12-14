@@ -3498,6 +3498,12 @@ bool ReferenceField::coversProperty() const
         if (group && group->isPanel(widget)) {
             break;
         }
+        // FreeCAD-CH (ops#1419, card forms): a field the card laid out sits in a row of the
+        // form. The row says whether the dialog shows the field (the containers it came from);
+        // a fold or a gate above the row is the card's, not a mode of the dialog
+        if (const QVariant row = widget->property("cardFormRow"); row.isValid()) {
+            return row.toBool();
+        }
         if (widget->isHidden()) {
             return false;
         }

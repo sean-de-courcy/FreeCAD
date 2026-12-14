@@ -114,6 +114,24 @@ QAbstractItemView.ShellList::item {{ padding: 2px 0; }}
 #ShellCardBody {{ background: {card}; }}
 #ShellCard QSint--ActionPanel, #ShellCard QScrollArea, #ShellCard QScrollArea > QWidget > QWidget {{ background: {card}; }}
 #ShellCard QSint--ActionGroup QFrame[class="content"] {{ background: {card}; border: none; }}
+#ShellCard QToolButton.CardHeaderButton {{ border: 1px solid transparent; border-radius: 4px; padding: 2px 5px;
+    background: transparent; color: {text}; }}
+#ShellCard QToolButton.CardHeaderButton:hover {{ background: {hover}; border-color: {line}; }}
+#ShellCard QToolButton.CardHeaderButton:pressed {{ background: {select}; }}
+#CardForm QLabel.CardFormLabel {{ padding-right: 4px; }}
+#CardForm QToolButton.CardFormChoice {{ border: 1px solid {line}; border-left-width: 0; padding: 3px 2px;
+    background: {bg}; color: {text}; }}
+#CardForm QToolButton.CardFormChoice[place="first"] {{ border-left-width: 1px; border-top-left-radius: 4px;
+    border-bottom-left-radius: 4px; }}
+#CardForm QToolButton.CardFormChoice[place="last"] {{ border-top-right-radius: 4px; border-bottom-right-radius: 4px; }}
+#CardForm QToolButton.CardFormChoice:hover {{ background: {hover}; }}
+#CardForm QToolButton.CardFormChoice:checked {{ background: {accent}; color: white; border-color: {accent}; }}
+#CardForm QToolButton.CardFormChoice:disabled {{ color: {muted}; }}
+#CardForm QToolButton.CardFormFlip {{ border: 1px solid {line}; border-radius: 4px; padding: 2px 4px;
+    background: {bg}; color: {text}; }}
+#CardForm QToolButton.CardFormFlip:hover {{ background: {hover}; }}
+#CardForm QToolButton.CardFormFlip:checked {{ background: {select}; border-color: {accent}; }}
+#CardForm QToolButton#CardFormMore {{ color: {muted}; text-align: left; padding: 2px 0; }}
 
 #DocumentsPage {{ background: {bg}; }}
 #DocumentsRail {{ background: {panel}; border-right: 1px solid {line}; }}

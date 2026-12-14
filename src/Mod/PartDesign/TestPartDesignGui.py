@@ -97,6 +97,24 @@ from PartDesignTests.TestPolishGui import TestTitleRenameGui  # FreeCAD-CH, ops#
 from PartDesignTests.TestPolishGui import TestDoubleClickCreatorGui  # FreeCAD-CH, ops#640 polish 5
 from PartDesignTests.TestPolishGui import TestCompactDialogGui  # FreeCAD-CH, ops#640 polish 6
 from PartDesignTests.TestPolishGui import TestCameraCommandsGui  # FreeCAD-CH, ops#695
+# FreeCAD-CH, ops#1419 round 2: the dialogs' forms in the card (chshell/formspecs)
+from PartDesignTests.TestCardFormExtrudeGui import TestCardFormExtrudeGui
+from PartDesignTests.TestCardFormDressUpGui import TestCardFormFilletGui
+from PartDesignTests.TestCardFormDressUpGui import TestCardFormChamferGui
+from PartDesignTests.TestCardFormDressUpGui import TestCardFormThicknessGui
+from PartDesignTests.TestCardFormDressUpGui import TestCardFormDraftGui
+from PartDesignTests.TestCardFormRevolveGui import TestCardFormRevolveGui
+from PartDesignTests.TestCardFormHoleGui import TestCardFormHoleGui
+from PartDesignTests.TestCardFormSweepLoftGui import TestCardFormSweepGui
+from PartDesignTests.TestCardFormSweepLoftGui import TestCardFormLoftGui
+from PartDesignTests.TestCardFormSweepLoftGui import TestCardFormHelixGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormLinearPatternGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormPolarPatternGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormMirrorGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormCurvePatternGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormMultiTransformGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormFacePatternGui
+from PartDesignTests.TestCardFormPatternsGui import TestCardFormStudioMirrorGui
 from PartDesignTests.TestEscCancelsGui import TestEscCancelsGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSketchPlaneGui import TestSketchPlaneGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanDialogGui import TestBooleanDialogGui  # FreeCAD-CH, ops#640

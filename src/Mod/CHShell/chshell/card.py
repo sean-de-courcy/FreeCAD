@@ -14,7 +14,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import forms, util
 
 MARGIN = 10
-GRIP = 26
+GRIP = 30
 MIN_WIDTH = 260
 MAX_WIDTH = 520
 
@@ -23,8 +23,67 @@ def task_view():
     return Gui.Shell.taskView()
 
 
+class _HeaderButton(QtWidgets.QToolButton):
+    """One of the dialog's own buttons (OK, Cancel, Close...) shown on the card's top edge. The
+    dialog's button stays the control: a click clicks it, and this one follows its icon, its
+    text and whether it is enabled and shown."""
+
+    def __init__(self, grip, source, name):
+        super().__init__(grip)
+        self.source = source
+        self.setObjectName("card" + name)
+        self.setProperty("class", "CardHeaderButton")
+        self.setProperty("role", name)
+        self.setCursor(QtCore.Qt.ArrowCursor)
+        # takes the focus when pressed, as the dialog's own button does: a value typed into a
+        # field and not committed yet is committed by the field's focus-out before the click
+        self.setFocusPolicy(QtCore.Qt.ClickFocus)
+        self.setAutoRaise(True)
+        self.clicked.connect(util.guarded(lambda _c=False: self._click()))
+        source.installEventFilter(self)
+        self.sync()
+
+    def _click(self):
+        if util.alive(self.source) and self.source.isEnabled():
+            if QtWidgets.QApplication.focusWidget() is not self:
+                self.setFocus(QtCore.Qt.MouseFocusReason)
+            self.source.click()
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            self._click()
+            return
+        super().keyPressEvent(event)
+
+    def sync(self):
+        s = self.source
+        if not util.alive(s):
+            return
+        icon = s.icon()
+        if icon.isNull():
+            self.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+            self.setText(s.text().replace("&", ""))
+        else:
+            self.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+            self.setIcon(icon)
+        self.setToolTip(s.toolTip() or s.text().replace("&", ""))
+        self.setEnabled(s.isEnabled())
+        self.setVisible(not s.isHidden())
+
+    def eventFilter(self, obj, event):
+        if event.type() in (
+            QtCore.QEvent.EnabledChange,
+            QtCore.QEvent.ShowToParent,
+            QtCore.QEvent.HideToParent,
+            QtCore.QEvent.LanguageChange,
+        ):
+            self.sync()
+        return False
+
+
 class _Grip(QtWidgets.QWidget):
-    """The card's top edge: drag it to move the card, double-click to send it home."""
+    """The card's top edge: the dialog's title and its buttons. Drag it to move the card,
+    double-click to send it home."""
 
     def __init__(self, card):
         super().__init__(card)
@@ -35,6 +94,47 @@ class _Grip(QtWidgets.QWidget):
         self._press = None
         self.text = ""
         self.error = False
+        self.box = None  # the open dialog's button box
+        self.buttons = []
+        self.lay = QtWidgets.QHBoxLayout(self)
+        self.lay.setContentsMargins(0, 2, 4, 0)
+        self.lay.setSpacing(2)
+        self.lay.addStretch(1)
+
+    def set_box(self, box):
+        """Show the buttons of the dialog's button box here; the box itself takes no room."""
+        if box is not None and not util.alive(box):
+            box = None
+        current = [b.source for b in self.buttons]
+        wanted = list(box.buttons()) if box is not None else []
+        # accept first, as Onshape's check and cross
+        order = {QtWidgets.QDialogButtonBox.AcceptRole: 0, QtWidgets.QDialogButtonBox.ApplyRole: 1}
+        if box is not None:
+            wanted.sort(key=lambda b: order.get(box.buttonRole(b), 2))
+        if box is self.box and current == wanted:
+            return
+        for b in self.buttons:
+            b.setParent(None)
+            b.deleteLater()
+        self.buttons = []
+        self.box = box
+        if box is None:
+            return
+        for source in wanted:
+            # Tab never lands on a button that takes no room
+            source.setFocusPolicy(QtCore.Qt.NoFocus)
+            name = getattr(box.standardButton(source), "name", "") or "Button"
+            b = _HeaderButton(self, source, "Button" if name == "NoButton" else name)
+            self.lay.addWidget(b)
+            self.buttons.append(b)
+        holder = box.parentWidget()
+        if holder is not None and holder.maximumHeight() != 0:
+            holder.setMinimumHeight(0)
+            holder.setMaximumHeight(0)
+        self.update()
+
+    def _buttons_width(self):
+        return sum(b.sizeHint().width() + 2 for b in self.buttons if not b.isHidden()) + 4
 
     def set_title(self, text, error):
         if (text, error) != (self.text, self.error):
@@ -55,7 +155,7 @@ class _Grip(QtWidgets.QWidget):
             font.setBold(True)
             painter.setFont(font)
             painter.setPen(QtGui.QColor(colors["error"] if self.error else colors["text"]))
-            rect = self.rect().adjusted(10, 5, -8, 0)
+            rect = self.rect().adjusted(10, 5, -8 - self._buttons_width(), 0)
             text = painter.fontMetrics().elidedText(self.text, QtCore.Qt.ElideRight, rect.width())
             painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, text)
         painter.end()
@@ -134,7 +234,12 @@ class Card(QtWidgets.QFrame):
         # cache: fine for a form, and it keeps the card readable over a busy model
         self.setGraphicsEffect(shadow)
         self.tv = None
-        self.fold = forms.Fold(self)
+        self.form = None  # the open dialog laid out by its spec (forms.Form), if it has one
+        self.fit_later = util.Later(self.fit, self, 0)
+        forms._fit = self.fit_later
+        app = QtWidgets.QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(forms.release_all)
         self.hide()
         self.update_later = util.Later(self.sync, self, 0)
         self._adopt()
@@ -161,12 +266,16 @@ class Card(QtWidgets.QFrame):
         try:
             # in the same call that opens the dialog: Enter needs the dialog's OK visible
             tv.currentChanged.connect(self._page_changed, QtCore.Qt.UniqueConnection)
-        except Exception:
-            pass
+            tv.widgetRemoved.connect(self._page_changed, QtCore.Qt.UniqueConnection)
+        except Exception as err:
+            # the forms rely on these to give a dialog its widgets back before it is destroyed
+            App.Console.PrintError("chshell.card: the task view's page signals: %s\n" % err)
         return True
 
     @util.guarded
     def _page_changed(self, _index):
+        # a dialog that left gets its widgets back now, before it is destroyed
+        forms.release_gone(self.tv)
         self.sync()
 
     def has_dialog(self):
@@ -184,7 +293,8 @@ class Card(QtWidgets.QFrame):
             self.hide()
             return
         show = self.has_dialog() and self.shell.workspace_shown()
-        self.fold.attach(self.tv.currentWidget() if show else None)
+        forms.release_gone(self.tv)
+        self.form = forms.attach(self.tv.currentWidget()) if show else None
         if show:
             self._tidy()
         if show and not self.isVisible():
@@ -195,6 +305,7 @@ class Card(QtWidgets.QFrame):
             self.fit()
         elif not show and self.isVisible():
             self.timer.stop()
+            self.grip.set_box(None)
             self.hide()
             # the view gets the keys back: with no focus widget no shortcut fires
             try:
@@ -250,11 +361,20 @@ class Card(QtWidgets.QFrame):
         if panel is None:
             return
         title = forms.tidy(panel)
+        box = None
+        for candidate in panel.findChildren(QtWidgets.QDialogButtonBox):
+            if candidate.parentWidget() is not None and candidate.parentWidget().parentWidget() is panel:
+                box = candidate
+                break
+        self.grip.set_box(box)
         error = False
         obj = util.in_edit()
         if obj is not None:
             try:
                 error = "Invalid" in obj.State or "Error" in obj.State
+                # a sketch solved around conflicting constraints is a warning to the document,
+                # but its title reads red, as the Features list's row does
+                error = error or bool(getattr(obj, "ConflictingConstraints", None))
                 own = obj.isDerivedFrom("Sketcher::SketchObject") or obj.isDerivedFrom("PartDesign::Feature")
                 if own or not title:
                     title = obj.Label
@@ -267,6 +387,8 @@ class Card(QtWidgets.QFrame):
         if not self.isVisible():
             return
         self._tidy()
+        if self.form is not None and self.form.alive():
+            self.form.poll()
         area = self._area()
         width = self._width
         try:
@@ -276,7 +398,7 @@ class Card(QtWidgets.QFrame):
         except Exception:
             pass
         width = min(width, max(MIN_WIDTH, area.width() - 2 * MARGIN))
-        height = self._content_height() + GRIP + 10 + self.fold.extra()
+        height = self._content_height() + GRIP + 10
         height = max(90, min(height, area.height() - 2 * MARGIN))
         if self.width() != width or self.height() != height:
             self.resize(width, height)

@@ -6,6 +6,7 @@ file(GLOB CHShell_SRCS
     CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/*.py
     ${CMAKE_CURRENT_SOURCE_DIR}/chshell/*.py
+    ${CMAKE_CURRENT_SOURCE_DIR}/chshell/formspecs/*.py
 )
 SOURCE_GROUP("" FILES ${CHShell_SRCS})
 

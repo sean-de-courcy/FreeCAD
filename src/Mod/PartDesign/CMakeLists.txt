@@ -208,6 +208,12 @@ if(BUILD_GUI)
         PartDesignTests/TestDialogFlowGui.py
         PartDesignTests/TestRevolveFieldsGui.py
         PartDesignTests/TestPolishGui.py
+        PartDesignTests/TestCardFormExtrudeGui.py
+        PartDesignTests/TestCardFormDressUpGui.py
+        PartDesignTests/TestCardFormRevolveGui.py
+        PartDesignTests/TestCardFormHoleGui.py
+        PartDesignTests/TestCardFormSweepLoftGui.py
+        PartDesignTests/TestCardFormPatternsGui.py
         PartDesignTests/TestLoftFilletOptionsGui.py
         PartDesignTests/TestLoftConnectionsGui.py
         PartDesignTests/TestPatternDefaultsGui.py
