@@ -8,7 +8,6 @@ models; the expectations are analytic volumes.
 """
 
 import math
-import sys
 import time
 import unittest
 
@@ -14387,15 +14386,16 @@ class RingMitreTest(unittest.TestCase):
         old = os.environ.get("FREECAD_CH_FILL_TOLERANCE")
         os.environ["FREECAD_CH_FILL_TOLERANCE"] = "restore"
         try:
-            # Without the lowering the one-shot fuse at r 6.5 is round-off at a threshold: on macOS
-            # it comes back empty (9.20); on Windows (c648w, 12-08) it builds. Either is right, as
-            # long as it is the refusal or Onshape's F50 with the band's dV, never just "no error"
+            # Without the lowering 9.4's one-shot fuse at r 6.5 is round-off at a threshold: on macOS
+            # it came back empty (9.20); on Windows (c648w, 12-08) it built. Since 9.31 the sectors come
+            # first and build r 6.5 on both (PR 727's Mac check, 12-15: built on darwin), so a build is
+            # no longer Windows' alone. Either is right, as long as it is the refusal or Onshape's F50
+            # with the band's dV, never just "no error"
             try:
                 result = base.makeFillet(6.5, picks)
             except Exception as refused:  # pylint: disable=broad-exception-caught
                 self.assertIn("Corner2Part: the fuse of the rounds returned no solid", str(refused))
             else:
-                self.assertNotEqual(sys.platform, "darwin", "r 6.5 built with the lowering off")
                 self.assertTrue(result.isValid())
                 self.assertEqual(len(result.Solids), 1)
                 self.assertEqual(len(result.Faces), 50)
@@ -14728,8 +14728,10 @@ class RingMitreTest(unittest.TestCase):
         self.assertEqual(len(result.Edges), 124)
         self.assertEqual(len(result.Vertexes), 76)
         self.assertEqual(rm_rails_in_pieces(base, result), 0)
+        # 9.4's dV as Windows built it; macOS gives 43.8178467 (6.8e-9 relative, PR 727's Mac check):
+        # round-off between the platforms' builds, so 1e-7 as for the band's dV (15d)
         dv = result.Volume - base.Volume
-        self.assertLessEqual(abs(dv - 43.817846434), 1e-9 * 43.817846434, dv)
+        self.assertLessEqual(abs(dv - 43.817846434), 1e-7 * 43.817846434, dv)
         for i, face in enumerate(base.Faces):
             own = "Face%d;" % (i + 1)
             images = {index for name, index in result.ElementMap.items() if name.startswith(own)}
