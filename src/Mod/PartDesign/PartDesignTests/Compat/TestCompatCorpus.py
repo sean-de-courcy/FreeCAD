@@ -1008,7 +1008,16 @@ def migrationProblems(console, gens, recorded=None):
 
 def _sameEntry(a, b):
     """Two delta entries for one field hold the same change: exactly for an exact or a names entry,
-    a float's old and new within the entries' tolerance."""
+    a float's old and new within the entries' tolerance. A built entry (`<Object>.built`, an object
+    that refused and now builds) holds its result fields: the same fields exactly, with the names
+    set aside, since the rehearsal compares no names (FreeCAD-CH, ops#1431: gen9 FilletHipWedge's
+    Fillet, the first built entry in a rehearsed generation)."""
+    if any(isinstance(e.get("built"), dict) for e in (a, b)):
+        try:
+            x, y = ({k: v for k, v in e["built"].items() if k != "names"} for e in (a, b))
+        except (KeyError, AttributeError):
+            return False
+        return CompatRecord.sameValue(x, y)
     if any(e.get("exact") is True or "lines" in e for e in (a, b)):
         return all(
             CompatRecord.sameValue(a.get(k, CompatRecord.ABSENT), b.get(k, CompatRecord.ABSENT))
@@ -1949,6 +1958,19 @@ class TestCompatCorpus(unittest.TestCase):
         other = dict(rehearsal)
         other["C.shape.area @rehearsal-roundtrip"] = dict(volume)
         self.assertTrue(any("no round trip" in p for p in rehearsalEntryProblems(dict(gate, **other))))
+        # a built entry (a refusal that now builds): the same result fields, the gate's names set
+        # aside (ops#1431); a field off the gate's, or a float entry against it, is red
+        shape = {"type": "Solid", "counts": [1, 50, 124, 76], "volume": 9.5}
+        built = {"B.built": {"built": {"invalid": False, "names": ["Face c=(0.0000,0.0000,0.0000) m=1.0000 : n"],
+                                       "shape": shape, "touched": False},
+                             "passes": ["recompute", "roundtrip"]}}
+        same = {"B.built @rehearsal-recompute": {"built": {"invalid": False, "shape": shape, "touched": False}}}
+        self.assertEqual(rehearsalEntryProblems(dict(built, **same)), [])
+        off = {"B.built @rehearsal-recompute": {"built": {"invalid": False, "shape": dict(shape, volume=9.6),
+                                                          "touched": False}}}
+        self.assertEqual(len(rehearsalEntryProblems(dict(built, **off))), 1)
+        off = {"B.built @rehearsal-recompute": dict(volume)}
+        self.assertEqual(len(rehearsalEntryProblems(dict(built, **off))), 1)
 
     def testOlderForm(self):
         """For an older generation a stored guess record must still be there for the same
