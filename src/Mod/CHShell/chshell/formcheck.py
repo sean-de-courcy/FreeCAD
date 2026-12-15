@@ -121,6 +121,31 @@ def put(name, value, unseen=False):
     pump(0.25)
 
 
+class written_after_restore:
+    """While entered, the abort of `obj`'s document writes `values` into `obj` once it has
+    restored the properties, as the feature's own update for a property restored last writes
+    others restored before it (the Hole's head type its cut diameter and depth). The order of the
+    restore differs by platform: on macOS these values stayed after Cancel (the Mac's final pass
+    on fork PR 725)."""
+
+    def __init__(self, obj, **values):
+        self.obj, self.values = obj, values
+
+    def __enter__(self):
+        App.addDocumentObserver(self)
+        return self
+
+    def __exit__(self, *exc):
+        App.removeDocumentObserver(self)
+        return False
+
+    def slotAbortTransaction(self, doc):
+        values, self.values = self.values, {}
+        if values and doc is self.obj.Document:
+            for name, value in values.items():
+                setattr(self.obj, name, value)
+
+
 def get(name):
     w = widget(name)
     return forms.value_of(w) if w is not None else None

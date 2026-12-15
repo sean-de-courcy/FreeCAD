@@ -777,6 +777,23 @@ class TestDoubleClickCreatorGui(PolishCase):
         self.doubleClick(self.point(2, 2, 10))
         self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
 
+    def testASecondDoubleClickSoonAfterMovesTheMarks(self):
+        """A second double click elsewhere inside the double-click interval of the first moves
+        the marks: its first press starts a new click (the Mac's final pass on fork PR 725, where
+        the interval is longer than the gap between the two)"""
+        app = QtWidgets.QApplication.instance()
+        interval = app.doubleClickInterval()
+        app.setDoubleClickInterval(5000)
+        try:
+            self.doubleClick(self.point(7, 7, 5))
+            self.assertEqual(self.marked(), ["Pad", "Sketch"])
+            self.doubleClick(self.point(2, 2, 10))
+            self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+            self.doubleClick(self.point(7, 7, 5))
+            self.assertEqual(self.marked(), ["Pad", "Sketch"])
+        finally:
+            app.setDoubleClickInterval(interval)
+
     def testTheTintLeavesTheSavedAppearanceAlone(self):
         """The feature's faces are tinted in the view only: the appearance a save writes
         (ShapeAppearance of the shown feature) is what it was, with the tint on and after it.

@@ -865,7 +865,9 @@ class TestFeaturesViewGui(unittest.TestCase):
         view.setFocus()
         QTest.keyClick(view, key, modifiers)
         pump()
-        editor = view.viewport().findChild(QtWidgets.QLineEdit)
+        # the shown one: an earlier rename's editor may wait for its deletion still
+        editors = [e for e in view.viewport().findChildren(QtWidgets.QLineEdit) if e.isVisible()]
+        editor = editors[0] if editors else None
         self.assertIsNotNone(editor, "no editor on the row")
         self.assertEqual(editor.text(), oldLabel)
         if newLabel is None:
@@ -903,6 +905,31 @@ class TestFeaturesViewGui(unittest.TestCase):
         self.doc.undo()
         self.assertEqual((self.padA.Label, self.body2.Label), ("PadA", "Body2"))
         self.assertTrue(waitFor(lambda: self.rows() == self.expected))
+
+    def testRenameOnTheMacsKey(self):
+        """With the Mac's keys (General/KeymapMacKeys) Return renames in both lists, as in the
+        Mac's Finder, and F2 still does. The lists start the edit themselves: Qt's own rename key
+        is Return on macOS, where F2 started nothing (the Mac's final pass on fork PR 725)."""
+        general = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        had = general.GetBool("KeymapMacKeys", False)
+        general.SetBool("KeymapMacKeys", True)
+        try:
+            self.list.setCurrentItem(self.item("PadA"))
+            self.item("PadA").setSelected(True)
+            self.rename(self.list, "PadA", "Base pad", QtCore.Qt.Key_Return)
+            self.assertTrue(waitFor(lambda: self.padA.Label == "Base pad"))
+            self.parts.setCurrentItem(partItem("Body2", self.parts), 0)
+            self.rename(self.parts, "Body2", "Bracket", QtCore.Qt.Key_Return)
+            self.assertTrue(waitFor(lambda: self.body2.Label == "Bracket"))
+            self.assertTrue(waitFor(lambda: partItem("Bracket", self.parts) is not None))
+            self.parts.setCurrentItem(partItem("Bracket", self.parts), 0)
+            self.rename(self.parts, "Bracket", None)
+        finally:
+            general.SetBool("KeymapMacKeys", had)
+        self.assertEqual((self.padA.Label, self.body2.Label), ("Base pad", "Bracket"))
+        self.doc.undo()
+        self.doc.undo()
+        self.assertEqual((self.padA.Label, self.body2.Label), ("PadA", "Body2"))
 
     def testDeleteAsksNothing(self):
         """Onshape deletes a feature others use without a question: they stay and fail on the

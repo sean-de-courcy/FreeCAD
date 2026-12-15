@@ -151,7 +151,7 @@ class Case(unittest.TestCase):
             self.assertEqual(self.written(play), alone)
         return alone
 
-    def assertCancelRestores(self, change, leaves=()):
+    def assertCancelRestores(self, change, leaves=(), cancel=fc.cancel):
         """Open, change fields, Cancel: every property is back, but for what the dialog leaves
         behind without its form too (`leaves`: a defect of the dialog, not the form's)"""
 
@@ -160,7 +160,7 @@ class Case(unittest.TestCase):
             fc.edit(self.feature)
             change()
             changed = fc.differences(before, fc.snapshot(*self.watched()))
-            fc.cancel()
+            cancel()
             return changed, fc.differences(before, fc.snapshot(*self.watched()))
 
         with fc.without_forms():
@@ -369,6 +369,17 @@ class TestCardFormLinearPatternGui(Case):
             fc.put("checkBoxReapply", True)
 
         self.assertCancelRestores(change)
+
+    def testCancelRestoresWhatTheAbortRewrites(self):
+        """The second direction restored last by the abort writes its offset again (the order of
+        the restore differs by platform: on macOS it stayed): Cancel still leaves every property
+        as before the dialog"""
+
+        def cancel():
+            with fc.written_after_restore(self.feature, Offset2=17.0):
+                fc.cancel()
+
+        self.assertCancelRestores(self.tickSecond, cancel=cancel)
 
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::LinearPattern")

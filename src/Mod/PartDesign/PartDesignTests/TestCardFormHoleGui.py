@@ -586,6 +586,19 @@ class TestCardFormHoleGui(unittest.TestCase):
         self.assertFalse(fc.card().isVisible())
         self.assertAlmostEqual(self.body.Shape.Volume, 8000 - 45 * PI, places=3)
 
+    def testCancelRestoresWhatTheAbortRewrites(self):
+        """The head type restored last by the abort writes the cut's diameter and depth again (the
+        order of the restore differs by platform: on macOS they stayed): Cancel still leaves every
+        property as before the dialog"""
+        before = fc.snapshot(*self.objects())
+        self.fold(self.open(), True)
+        self.threaded()
+        fc.put("HoleCutType", "ISO 4762")
+        with fc.written_after_restore(self.hole, HoleCutDiameter=13.0, HoleCutDepth=6.4):
+            fc.cancel()
+        self.assertEqual(fc.differences(before, fc.snapshot(*self.objects())), [])
+        self.assertAlmostEqual(self.body.Shape.Volume, 8000 - 45 * PI, places=3)
+
     # -- the creation dialog and the Result box --------------------------------------------------
     def testTheFormAttachesToANewHole(self):
         """A second sketch selected, then Hole: the creation dialog has the form, whole. Its

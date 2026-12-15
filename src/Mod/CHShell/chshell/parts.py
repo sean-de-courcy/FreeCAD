@@ -33,7 +33,8 @@ class PartsView(QtWidgets.QWidget):
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.tree.setEditTriggers(QtWidgets.QAbstractItemView.EditKeyPressed)
+        # Rename starts on the view's own keys (eventFilter, util.is_rename_key)
+        self.tree.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         self.tree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.Fixed)
@@ -44,6 +45,7 @@ class PartsView(QtWidgets.QWidget):
         self.tree.itemClicked.connect(self._clicked)
         self.tree.itemSelectionChanged.connect(self._push_selection)
         self.tree.itemChanged.connect(self._renamed)
+        self.tree.installEventFilter(self)
         lay.addWidget(self.tree, 1)
         self.rebuild = util.Later(self._rebuild, self, 30)
 
@@ -124,6 +126,21 @@ class PartsView(QtWidgets.QWidget):
         rows = api.partRows(doc, features.studio_arg(doc, self.studio_name))
         names = [o.Name for o in self.selected_objects()] or [r["name"] for r in rows]
         export_parts(doc, names)
+
+    def rename_current(self):
+        current = self.tree.currentItem()
+        if current is not None and self.tree.state() != QtWidgets.QAbstractItemView.EditingState:
+            self.tree.editItem(current, 0)
+
+    def eventFilter(self, obj, event):
+        if obj is self.tree and event.type() in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+            editing = self.tree.state() == QtWidgets.QAbstractItemView.EditingState
+            if util.is_rename_key(event) and not editing and self.tree.currentItem() is not None:
+                event.accept()  # the row's F2 is the list's, not a command's window shortcut
+                if event.type() == QtCore.QEvent.KeyPress:
+                    self.rename_current()
+                return True
+        return super().eventFilter(obj, event)
 
     def selected_objects(self):
         doc = self.doc()
@@ -250,9 +267,7 @@ class PartsView(QtWidgets.QWidget):
         if key is None or not objs:
             return
         if key == "rename":
-            current = self.tree.currentItem()
-            if current is not None:
-                self.tree.editItem(current, 0)
+            self.rename_current()
         elif key == "props":
             util.show_properties(objs, self)
         elif key == "material":

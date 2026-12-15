@@ -150,7 +150,8 @@ class FeatureList(QtWidgets.QListWidget):
         self.setObjectName("featureList")
         self.setProperty("class", "ShellList")
         self.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        self.setEditTriggers(QtWidgets.QAbstractItemView.EditKeyPressed)
+        # Rename starts on the view's own keys (FeaturesView.eventFilter, util.is_rename_key)
+        self.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.setMouseTracking(True)
         self.setUniformItemSizes(False)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
@@ -959,7 +960,7 @@ class FeaturesView(QtWidgets.QWidget):
         if obj is self.list and event.type() == QtCore.QEvent.ShortcutOverride:
             # the row's Delete, F2 and Shift+N are the list's, not a command's window shortcut
             key = event.key()
-            mine = key in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_F2) or (
+            mine = key == QtCore.Qt.Key_Delete or util.is_rename_key(event) or (
                 key == QtCore.Qt.Key_Backspace and util.mac_keys()
             ) or (key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier)
             if mine and self.list.state() != QtWidgets.QAbstractItemView.EditingState and self.selected_names():
@@ -971,7 +972,10 @@ class FeaturesView(QtWidgets.QWidget):
             if delete and self.list.state() != QtWidgets.QAbstractItemView.EditingState:
                 self.delete_selected()
                 return True
-            if key == QtCore.Qt.Key_F2 or (key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier):
+            rename = util.is_rename_key(event) or (
+                key == QtCore.Qt.Key_N and event.modifiers() == QtCore.Qt.ShiftModifier
+            )
+            if rename and self.list.state() != QtWidgets.QAbstractItemView.EditingState:
                 self.rename_current()
                 return True
         return super().eventFilter(obj, event)

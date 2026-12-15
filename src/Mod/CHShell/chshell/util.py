@@ -28,6 +28,17 @@ def mac_keys():
     return App.ParamGet("User parameter:BaseApp/Preferences/General").GetBool("KeymapMacKeys", False)
 
 
+def is_rename_key(event):
+    """Rename's key on a list row: F2, and with the Mac's keys Return, as in the Mac's Finder. The
+    lists start the edit themselves: Qt's EditKeyPressed is F2 on Windows and Linux but Return on
+    macOS, where F2 started nothing (the Mac's final pass on fork PR 725)."""
+    key = event.key()
+    if key == QtCore.Qt.Key_F2:
+        return True
+    plain = event.modifiers() & ~QtCore.Qt.KeypadModifier == QtCore.Qt.NoModifier
+    return plain and key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and mac_keys()
+
+
 def developer_panel(name, show=True):
     """A developer panel (View > Developer), by the name of its widget ("Property view",
     "Tree view", "Report view", ...): its dock, shown when it was hidden. Returns the dock and
