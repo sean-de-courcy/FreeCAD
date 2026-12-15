@@ -423,6 +423,64 @@ class RefineSplitWallsTest(unittest.TestCase):
             self.assertTrue(relativelyEqual(solid.Volume, 2 * math.pi**2 * 5, 1e-9), exchange)
             self.checkSeamCut(solid, 0)
 
+    def testRingOfClampedWallSplitByPlaneKeepsTolerances(self):
+        # ops#1432: the clamped wall (r 5, h 10) split by the plane y = a and fused back. Its wall
+        # is three pieces, two of which go all the way round between them, a ring built on the
+        # clamped surface past its end. The merged face came out far off its pieces, the sewing
+        # gave no shell, and the refine kept the shell with its edges' tolerances raised in place
+        # to about 8 (from 5e-6). Expected: valid, the volume kept, no tolerance past
+        # growthAllowed() of the input's worst (10 times, at least 1e-4), the wall in its three
+        # pieces (a whole ring stays on the clamped surface, which its build grows: refused), each
+        # cap's two halves merged: five faces. Onshape's cylinder would be one face
+        # (review r32-r2 R1: also with every tolerance set to 1e-7)
+        base = clampedSeamCylinder(0.0)
+        for a, tight in ((1.0, False), (0.2, False), (-1.0, False), (1.0, True)):
+            low = Part.makeBox(200, 100 + a, 200, V(-100, -100, -100))
+            high = Part.makeBox(200, 100 - a, 200, V(-100, a, -100))
+            fused = base.common(low).fuse(base.common(high))
+            if tight:
+                fused.fixTolerance(1e-7)
+                a = "tight"
+            self.assertTrue(fused.isValid(), a)
+            self.assertEqual(len(fused.Faces), 7, a)
+            self.assertEqual(len(bsplineFaces(fused)), 3, a)
+            refined = fused.removeSplitter()
+            self.assertTrue(refined.isValid(), a)
+            self.assertTrue(relativelyEqual(refined.Volume, fused.Volume), a)
+            self.assertTrue(relativelyEqual(refined.Volume, math.pi * 25 * 10, 1e-6), a)
+            worst = max(e.Tolerance for e in fused.Edges + fused.Vertexes)
+            tolerance = max(e.Tolerance for e in refined.Edges + refined.Vertexes)
+            bound = max(10 * max(worst, 1e-6), 1e-4)
+            self.assertLessEqual(tolerance, bound, (a, tolerance, worst))
+            self.assertEqual(len(bsplineFaces(refined)), 3, a)
+            self.assertEqual(len(refined.Faces), 5, (a, kinds(refined)))
+
+    def testRingOfClampedWallWithHoleKeepsTolerances(self):
+        # review r32-r2 R2: the ring of the test above with a radial hole (r 1) through the wall,
+        # centred on the seam, opposite it and between. Expected: valid, the volume kept, no
+        # tolerance past the bound above, the wall's B-spline faces no more than the input's and
+        # their area the pieces'
+        base = clampedSeamCylinder(0.0)
+        low = Part.makeBox(200, 101, 200, V(-100, -100, -100))
+        high = Part.makeBox(200, 99, 200, V(-100, 1, -100))
+        ring = base.common(low).fuse(base.common(high))
+        for angle in (0.0, 180.0, 28.6):
+            hole = Part.makeCylinder(1, 4, V(3, 0, 5), V(1, 0, 0))
+            hole.rotate(V(0, 0, 0), V(0, 0, 1), angle)
+            cut = ring.cut(hole)
+            self.assertTrue(cut.isValid(), angle)
+            refined = cut.removeSplitter()
+            self.assertTrue(refined.isValid(), angle)
+            self.assertTrue(relativelyEqual(refined.Volume, cut.Volume), angle)
+            worst = max(e.Tolerance for e in cut.Edges + cut.Vertexes)
+            tolerance = max(e.Tolerance for e in refined.Edges + refined.Vertexes)
+            bound = max(10 * max(worst, 1e-6), 1e-4)
+            self.assertLessEqual(tolerance, bound, (angle, tolerance, worst))
+            walls = bsplineFaces(refined)
+            self.assertLessEqual(len(walls), len(bsplineFaces(cut)), (angle, kinds(refined)))
+            pieces = sum(f.Area for f in bsplineFaces(cut))
+            self.assertTrue(relativelyEqual(sum(f.Area for f in walls), pieces, 1e-6), angle)
+
     def testBSplineSquaresMerge(self):
         a, b, _ = squaresAndPetal()
         refined = Part.Shell([a, b]).removeSplitter()
