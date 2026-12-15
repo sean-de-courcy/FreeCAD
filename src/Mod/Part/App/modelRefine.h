@@ -215,7 +215,9 @@ private:
     FaceUniter() = default;
 
 public:
-    FaceUniter(const TopoDS_Shell& shellIn);
+    // wholeCircles: the shell is a solid's, and whole circles in pieces on a face this refine merges
+    // are fused into one edge (ops#1428); a loose shell keeps them apart (a sketch's region merge)
+    FaceUniter(const TopoDS_Shell& shellIn, bool wholeCircles);
     bool process();
     const TopoDS_Shell& getShell() const
     {
@@ -244,6 +246,7 @@ private:
     );
 
     TopoDS_Shell workShell;
+    bool wholeCircles = false;
     // the shell as given: a closed result keeps its sense (a void's shell stays turned inward)
     TopoDS_Shell inputShell;
     // process() set the closed result's sense from the input's volume: fixOrientation() keeps it

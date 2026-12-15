@@ -1,5 +1,5 @@
 {
- "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048); from s966b's Windows gate on 8bb7ae9f83's code (9a490138ec + PR 695); Windows half only (gen8-macos needs its own row from a macOS gate report)",
+ "approved": "R3 (Sean 12-06, MANDATE 3f8bde56); c909 (FreeCAD Coordinator), 2026-12-07, train B2 (ops#1217 7475335048); from s966b's Windows gate on 8bb7ae9f83's code (9a490138ec + PR 695); Windows half only (gen8-macos needs its own row from a macOS gate report). ops#1428: R3 (closer to Onshape's: one edge per whole circle); c909 (FreeCAD Coordinator) kickoff 2026-12-14 (\"Label compat-change with delta.json if a saved result changes\"); from r28's Windows gate on fix/i1428-refine-cocircular (skeptic r2 code), make_delta over the record, Windows half",
  "changes": {
   "PocketRefinedTee": {
    "Body.names": {
@@ -11,13 +11,21 @@
      "Edge c=(-36.2768,66.2768,40.2551) m=113.8988 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;E;2of3;UPP;_",
      "Edge c=(-5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;1^^^;V^^^;0^^^;_^^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
      "Edge c=(-5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0of1^^;GEN^^,ORD^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowL};MLN;4;E;0;_;_|_;_;{ElbowL};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_",
      "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-Chamber}^^;MLN^^;7^^;F^^;0^^;_^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;5^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0of2^^;MOD^^;_^;{ElbowL}^;CUT^;0^;V^;0^;UPP^;_",
      "Edge c=(0.2500,30.2500,59.9993) m=0.7071 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_;{Cut};XTR;0;E;0of2;UPP;_",
      "Edge c=(30.0000,30.0000,-60.0000) m=60.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Chamber};RFI;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
+     "Edge c=(34.8065,26.4933,-59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(34.8065,26.4933,59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
      "Edge c=(36.0545,66.0545,-40.3769) m=114.6059 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Cut};XTR;0;E;0;PRJ;_",
      "Edge c=(36.2768,66.2768,40.2551) m=113.8988 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;E;1of3;UPP;_",
      "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;1of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
      "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;0of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^^,_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
      "Edge c=(60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-Chamber}^^;MLN^^;8^^;F^^;0^^;_^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowR}^^;CUT^^;0^^;F^^;0of2^^;MOD^^;_^;{ElbowR}^;CUT^;0^;V^;0^;UPP^;_",
      "Face c=(-18.9518,26.8240,-59.8680) m=224.0426 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(-18.9518,26.8240,-59.8680) m=224.0426 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
@@ -28,6 +36,10 @@
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;0of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;1of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;0of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
@@ -45,46 +57,73 @@
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;8;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowR};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
      "Vertex c=(-0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;3of5;UPP;_",
+     "Vertex c=(-60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_,_^;_^;{-Stem}^;MLN^;5^;E^;0^;_^;_;{Chamber};CUT;0;V;0;GEN;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
      "Vertex c=(-60.0000,90.0000,0.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;1of5;UPP;_",
      "Vertex c=(0.0000,30.0000,-60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;0of5;UPP;_",
      "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;4of5;UPP;_",
-     "Vertex c=(0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;2of5;UPP;_"
+     "Vertex c=(0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;2of5;UPP;_",
+     "Vertex c=(10.2944,19.7056,-59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;1of2^^^;MOD^^^,ORD^^^,CLS^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;out;V;0;GEN,ORD;_",
+     "Vertex c=(10.2944,19.7056,59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;in;V;0;GEN,ORD;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_;{-Stem};MLN;2;V;0;_;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
     ],
     "new": [
      "Edge c=(-5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;1^^^;V^^^;0^^^;_^^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
      "Edge c=(-5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0of1^^;GEN^^,ORD^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
-     "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0^;MOD^;_;{Cut};RFI;0;E;0;UPP;_",
-     "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;1of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
-     "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;0of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^^,_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;1of2^;MOD^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(-60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Cut};RFI;0;E;0;UPP;_",
+     "Edge c=(34.8065,26.4933,-59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(34.8065,26.4933,59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
+     "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
      "Edge c=(60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0^;MOD^;_;{Cut};RFI;0;E;0;UPP;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;2of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;3of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;2of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;3of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Profile}^;FAC^;0^;F^;0^;LOW^,NDU^;_;{Cut};XTR;0;F;0;PRJ;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;8;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_^|_^;_^;{ElbowL}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowR};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_^|_^;_^;{ElbowL}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
      "Vertex c=(-60.0000,90.0000,0.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;3of7;UPP;_",
      "Vertex c=(0.0000,30.0000,-60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;0of7;UPP;_",
-     "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;6of7;UPP;_"
+     "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;6of7;UPP;_",
+     "Vertex c=(10.2944,19.7056,-59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;out;V;0;GEN,ORD;_",
+     "Vertex c=(10.2944,19.7056,59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;in;V;0;GEN,ORD;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;3^;E^;0^;_^;_;{ElbowL};CUT;0;V;0;GEN;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
     ],
     "passes": [
      "recompute",
@@ -92,7 +131,7 @@
     ]
    },
    "Body.shape.area": {
-    "new": 544666.5367061537,
+    "new": 544666.5366805297,
     "old": 544666.5367169024,
     "passes": [
      "recompute",
@@ -100,8 +139,13 @@
     ],
     "rel": 1e-09
    },
+   "Body.shape.area @rehearsal-recompute": {
+    "new": 544666.5366805297,
+    "old": 544666.5367169024,
+    "rel": 1e-09
+   },
    "Body.shape.centre[0]": {
-    "new": 4.1034853539796934e-05,
+    "new": 4.103530196576508e-05,
     "old": 1.7847713632185504e-05,
     "passes": [
      "recompute",
@@ -109,8 +153,13 @@
     ],
     "rel": 1e-09
    },
+   "Body.shape.centre[0] @rehearsal-recompute": {
+    "new": 4.103530196576508e-05,
+    "old": 1.7847713632185504e-05,
+    "rel": 1e-09
+   },
    "Body.shape.centre[1]": {
-    "new": 2.0672271983325534,
+    "new": 2.0672271984462904,
     "old": 2.067136137045013,
     "passes": [
      "recompute",
@@ -118,13 +167,23 @@
     ],
     "rel": 1e-09
    },
+   "Body.shape.centre[1] @rehearsal-recompute": {
+    "new": 2.0672271984462904,
+    "old": 2.067136137045013,
+    "rel": 1e-09
+   },
    "Body.shape.centre[2]": {
-    "new": -6.615680050739065e-06,
+    "new": -6.616860327363319e-06,
     "old": 4.318087852063272e-05,
     "passes": [
      "recompute",
      "roundtrip"
     ],
+    "rel": 1e-09
+   },
+   "Body.shape.centre[2] @rehearsal-recompute": {
+    "new": -6.616860327363319e-06,
+    "old": 4.318087852063272e-05,
     "rel": 1e-09
    },
    "Body.shape.counts[1]": {
@@ -136,6 +195,11 @@
      "roundtrip"
     ]
    },
+   "Body.shape.counts[1] @rehearsal-recompute": {
+    "exact": true,
+    "new": 16,
+    "old": 22
+   },
    "Body.shape.counts[2]": {
     "exact": true,
     "new": 40,
@@ -144,6 +208,11 @@
      "recompute",
      "roundtrip"
     ]
+   },
+   "Body.shape.counts[2] @rehearsal-recompute": {
+    "exact": true,
+    "new": 40,
+    "old": 48
    },
    "Body.shape.counts[3]": {
     "exact": true,
@@ -154,14 +223,76 @@
      "roundtrip"
     ]
    },
+   "Body.shape.counts[3] @rehearsal-recompute": {
+    "exact": true,
+    "new": 25,
+    "old": 27
+   },
    "Body.shape.volume": {
-    "new": 18240998.69022123,
+    "new": 18240998.69016786,
     "old": 18240998.690122772,
     "passes": [
      "recompute",
      "roundtrip"
     ],
     "rel": 1e-09
+   },
+   "Body.shape.volume @rehearsal-recompute": {
+    "new": 18240998.69016786,
+    "old": 18240998.690122772,
+    "rel": 1e-09
+   },
+   "Chamber.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,42.7324,12.7324) m=282.7433 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,-38.1972) m=188.4956 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,38.1972) m=188.4956 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,42.7324,12.7324) m=282.7433 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Vertex c=(-60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_,_^;_^;{-Stem}^;MLN^;5^;E^;0^;_^;_;{Chamber};CUT;0;V;0;GEN;_"
+    ],
+    "new": [
+     "Edge c=(-60.0000,30.0000,0.0000) m=376.9911 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,30.0000,0.0000) m=376.9911 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,0.0000) m=376.9911 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,0.0000) m=376.9911 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,30.0000,0.0000) m=376.9911 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,30.0000,0.0000) m=376.9911 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Chamber.shape.counts[2]": {
+    "exact": true,
+    "new": 18,
+    "old": 21,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Chamber.shape.counts[2] @rehearsal-recompute": {
+    "exact": true,
+    "new": 18,
+    "old": 21
+   },
+   "Chamber.shape.counts[3]": {
+    "exact": true,
+    "new": 12,
+    "old": 13,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
+   "Chamber.shape.counts[3] @rehearsal-recompute": {
+    "exact": true,
+    "new": 12,
+    "old": 13
    },
    "Cut.names": {
     "exact": true,
@@ -172,13 +303,21 @@
      "Edge c=(-36.2768,66.2768,40.2551) m=113.8988 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;E;2of3;UPP;_",
      "Edge c=(-5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;1^^^;V^^^;0^^^;_^^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
      "Edge c=(-5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0of1^^;GEN^^,ORD^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowL};MLN;4;E;0;_;_|_;_;{ElbowL};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_",
      "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-Chamber}^^;MLN^^;7^^;F^^;0^^;_^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;5^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0of2^^;MOD^^;_^;{ElbowL}^;CUT^;0^;V^;0^;UPP^;_",
      "Edge c=(0.2500,30.2500,59.9993) m=0.7071 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_;{Cut};XTR;0;E;0of2;UPP;_",
      "Edge c=(30.0000,30.0000,-60.0000) m=60.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Chamber};RFI;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
+     "Edge c=(34.8065,26.4933,-59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(34.8065,26.4933,59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
      "Edge c=(36.0545,66.0545,-40.3769) m=114.6059 : _;g1^;_^;{Profile}^;SKT^;0^;E^;0^;SRC^;_;{Cut};XTR;0;E;0;PRJ;_",
      "Edge c=(36.2768,66.2768,40.2551) m=113.8988 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;E;1of3;UPP;_",
      "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;1of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
      "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;0of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^^,_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
      "Edge c=(60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-Chamber}^^;MLN^^;8^^;F^^;0^^;_^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowR}^^;CUT^^;0^^;F^^;0of2^^;MOD^^;_^;{ElbowR}^;CUT^;0^;V^;0^;UPP^;_",
      "Face c=(-18.9518,26.8240,-59.8680) m=224.0426 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(-18.9518,26.8240,-59.8680) m=224.0426 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
@@ -189,6 +328,10 @@
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(-41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;0of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;1of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;0of2^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of6^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of6^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
@@ -206,46 +349,73 @@
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(41.2791,52.5582,-52.5582) m=2054.8668 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;8;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowR};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
      "Vertex c=(-0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;3of5;UPP;_",
+     "Vertex c=(-60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_,_^;_^;{-Stem}^;MLN^;5^;E^;0^;_^;_;{Chamber};CUT;0;V;0;GEN;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
      "Vertex c=(-60.0000,90.0000,0.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;1of5;UPP;_",
      "Vertex c=(0.0000,30.0000,-60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;0of5;UPP;_",
      "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;4of5;UPP;_",
-     "Vertex c=(0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;2of5;UPP;_"
+     "Vertex c=(0.5000,30.5000,59.9979) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;2of5;UPP;_",
+     "Vertex c=(10.2944,19.7056,-59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;1of2^^^;MOD^^^,ORD^^^,CLS^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;out;V;0;GEN,ORD;_",
+     "Vertex c=(10.2944,19.7056,59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;5^^^;E^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{Chamber}^^^;CUT^^^;0^^^;E^^^;0of2^^^;MOD^^^,ORD^^^,CLS^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;in;V;0;GEN,ORD;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_;{-Stem};MLN;2;V;0;_;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
     ],
     "new": [
      "Edge c=(-5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;1^^^;V^^^;0^^^;_^^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
      "Edge c=(-5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^,_^^^;_^^^;{-ElbowL}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowL}^^;CUT^^;0^^;E^^;0of1^^;GEN^^,ORD^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
-     "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0^;MOD^;_;{Cut};RFI;0;E;0;UPP;_",
-     "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;1of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
-     "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-Chamber}^^^^;MLN^^^^;5^^^^;E^^^^;0^^^^;_^^^^;_^^^^|_^^^^;_^^^^;{Chamber}^^^^;CUT^^^^;0^^^^;E^^^^;0of2^^^^;MOD^^^^,ORD^^^^,CLS^^^^;_^^^,_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;1of2^;MOD^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(-60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Cut};RFI;0;E;0;UPP;_",
+     "Edge c=(34.8065,26.4933,-59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(34.8065,26.4933,59.8171) m=51.1096 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(5.1536,24.8464,-59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;out^;V^;0^;GEN^;_",
+     "Edge c=(5.1536,24.8464,59.7037) m=14.5947 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;0;E;0;GEN;_^;_^^;_^^^;_^^^;{-Chamber}^^^;MLN^^^;6^^^;F^^^;0^^^;_^^^;_^^^|_^^^;_^^^;{ElbowL}^^^;CUT^^^;0^^^;F^^^;0^^^;MOD^^^;_^^^^;_^^^^;{-ElbowL}^^^^;MLN^^^^;4^^^^;E^^^^;0^^^^;_^^^^;_^^,_^^^;_^^^;{-ElbowR}^^^;MLN^^^;5^^^;F^^^;0^^^;_^^^;_^^;{ElbowR}^^;CUT^^;0^^;E^^;0^^;GEN^^;_^,_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;CUT^;in^;V^;0^;GEN^;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_|_;_;{Cut};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_",
      "Edge c=(60.0000,68.1972,38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;4of5^;MOD^,ORD^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_^|_^;_^;{Cut}^;CUT^;0^;F^;0^;MOD^;_;{Cut};RFI;0;E;0;UPP;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
+     "Face c=(-60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowL};MLN;7;F;0;_;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;2of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,-59.8680) m=448.0852 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;3of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;1of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;2of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;0of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;1of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;2of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
      "Face c=(0.0000,11.0482,59.8680) m=448.0853 : _;_^;_^^;_^^^;g1^^^^;_^^^^;{Profile}^^^^;SKT^^^^;0^^^^;E^^^^;0^^^^;SRC^^^^;_^^^;{Profile}^^^;FAC^^^;0^^^;F^^^;0^^^;LOW^^^,NDU^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;PRJ^^;_^;{Cut}^;XTR^;0^;E^;3of4^;UPP^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;3of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;4of12^;UPP^,ORD^;_,_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Cut}^^;XTR^^;0^^;F^^;0^^;GEN^^;_^;{Cut}^;XTR^;0^;E^;5of12^;UPP^,ORD^;_;{Cut};XTR;0;F;0;LOW;_|_;_;{Cut};CUT;0;F;0of2;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
-     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;2of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
+     "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;1of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;3of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;4of5;MOD,ORD;_",
      "Face c=(0.0000,66.6205,0.0000) m=23515.6377 : _;_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Profile}^;FAC^;0^;F^;0^;LOW^,NDU^;_;{Cut};XTR;0;F;0;PRJ;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-Chamber};MLN;8;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_^|_^;_^;{ElbowL}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(60.0000,30.0000,0.0000) m=11309.7336 : _;_;{-ElbowR};MLN;6;F;0;_;_|_;_;{Cut};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_^|_^;_^;{ElbowL}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
      "Vertex c=(-60.0000,90.0000,0.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;3of7;UPP;_",
      "Vertex c=(0.0000,30.0000,-60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;0of7;UPP;_",
-     "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;6of7;UPP;_"
+     "Vertex c=(0.0000,30.0000,60.0000) m=0.0000 : _;_^;_^^;g1^^^;_^^^;{Profile}^^^;SKT^^^;0^^^;E^^^;0^^^;SRC^^^;_^^;{Profile}^^;FAC^^;0^^;F^^;0^^;LOW^^,NDU^^;_^;{Cut}^;XTR^;0^;F^;0^;PRJ^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};XTR;0;V;6of7;UPP;_",
+     "Vertex c=(10.2944,19.7056,-59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;out;V;0;GEN,ORD;_",
+     "Vertex c=(10.2944,19.7056,59.1103) m=0.0000 : _;_^;_^^;_^^;{-Chamber}^^;MLN^^;6^^;F^^;0^^;_^^;_^^|_^^;_^^;{ElbowL}^^;CUT^^;0^^;F^^;0^^;MOD^^;_^^^;_^^^;{-ElbowL}^^^;MLN^^^;4^^^;E^^^;0^^^;_^^^;_^,_^^;_^^;{-ElbowR}^^;MLN^^;5^^;F^^;0^^;_^^;_^;{ElbowR}^;CUT^;0^;E^;0^;GEN^;_,_^;g1^^;_^^;{Profile}^^;SKT^^;0^^;E^^;0^^;SRC^^;_^;{Cut}^;XTR^;0^;F^;0^;GEN^;_;{Cut};CUT;in;V;0;GEN,ORD;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;3^;E^;0^;_^;_;{ElbowL};CUT;0;V;0;GEN;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
     ],
     "passes": [
      "recompute",
@@ -253,7 +423,7 @@
     ]
    },
    "Cut.shape.area": {
-    "new": 544666.5367061539,
+    "new": 544666.53668053,
     "old": 544666.5367169026,
     "passes": [
      "recompute",
@@ -261,8 +431,13 @@
     ],
     "rel": 1e-09
    },
+   "Cut.shape.area @rehearsal-recompute": {
+    "new": 544666.53668053,
+    "old": 544666.5367169026,
+    "rel": 1e-09
+   },
    "Cut.shape.centre[0]": {
-    "new": 4.1034853524024584e-05,
+    "new": 4.103530194754512e-05,
     "old": 1.784771362167703e-05,
     "passes": [
      "recompute",
@@ -270,8 +445,13 @@
     ],
     "rel": 1e-09
    },
+   "Cut.shape.centre[0] @rehearsal-recompute": {
+    "new": 4.103530194754512e-05,
+    "old": 1.784771362167703e-05,
+    "rel": 1e-09
+   },
    "Cut.shape.centre[1]": {
-    "new": 2.0672271983325388,
+    "new": 2.067227198446254,
     "old": 2.067136137044997,
     "passes": [
      "recompute",
@@ -279,13 +459,23 @@
     ],
     "rel": 1e-09
    },
+   "Cut.shape.centre[1] @rehearsal-recompute": {
+    "new": 2.067227198446254,
+    "old": 2.067136137044997,
+    "rel": 1e-09
+   },
    "Cut.shape.centre[2]": {
-    "new": -6.6156800757737035e-06,
+    "new": -6.616860342343194e-06,
     "old": 4.3180878489099116e-05,
     "passes": [
      "recompute",
      "roundtrip"
     ],
+    "rel": 1e-09
+   },
+   "Cut.shape.centre[2] @rehearsal-recompute": {
+    "new": -6.616860342343194e-06,
+    "old": 4.3180878489099116e-05,
     "rel": 1e-09
    },
    "Cut.shape.counts[1]": {
@@ -297,6 +487,11 @@
      "roundtrip"
     ]
    },
+   "Cut.shape.counts[1] @rehearsal-recompute": {
+    "exact": true,
+    "new": 16,
+    "old": 22
+   },
    "Cut.shape.counts[2]": {
     "exact": true,
     "new": 40,
@@ -305,6 +500,11 @@
      "recompute",
      "roundtrip"
     ]
+   },
+   "Cut.shape.counts[2] @rehearsal-recompute": {
+    "exact": true,
+    "new": 40,
+    "old": 48
    },
    "Cut.shape.counts[3]": {
     "exact": true,
@@ -315,8 +515,13 @@
      "roundtrip"
     ]
    },
+   "Cut.shape.counts[3] @rehearsal-recompute": {
+    "exact": true,
+    "new": 25,
+    "old": 27
+   },
    "Cut.shape.volume": {
-    "new": 18240998.69022125,
+    "new": 18240998.69016787,
     "old": 18240998.690122783,
     "passes": [
      "recompute",
@@ -324,30 +529,100 @@
     ],
     "rel": 1e-09
    },
+   "Cut.shape.volume @rehearsal-recompute": {
+    "new": 18240998.69016787,
+    "old": 18240998.690122783,
+    "rel": 1e-09
+   },
+   "ElbowL.names": {
+    "exact": true,
+    "gone": [
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowL};MLN;4;E;0;_;_|_;_;{ElbowL};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(0.0000,-30.0000,-38.1972) m=188.4956 : _;_;{-ElbowL};MLN;3;E;0;_;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,-38.1972) m=188.4956 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,38.1972) m=188.4956 : _;_;{-ElbowL};MLN;3;E;0;_;_|_;_;{ElbowL};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(0.0000,-30.0000,38.1972) m=188.4956 : _;_;{-Stem};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,42.7324,12.7324) m=282.7433 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Vertex c=(-60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_,_^;_^;{-Stem}^;MLN^;5^;E^;0^;_^;_;{Chamber};CUT;0;V;0;GEN;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_;{-Stem};MLN;2;V;0;_;_"
+    ],
+    "new": [
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;1of2^;MOD^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(-60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(0.0000,-30.0000,-38.1972) m=188.4956 : _;_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;1of2^;MOD^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(0.0000,-30.0000,38.1972) m=188.4956 : _;_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,42.7324,12.7324) m=282.7433 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,42.7324,12.7324) m=282.7433 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;0of2;MOD,ORD,CLS;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(3.3829,61.9958,5.6911) m=25302.5910 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Face c=(31.9018,9.7163,-53.6688) m=2683.1239 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;3^;E^;0^;_^;_;{ElbowL};CUT;0;V;0;GEN;_"
+    ],
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ]
+   },
    "ElbowR.names": {
-    "merges": [
-     {
-      "new": [
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-       "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_"
-      ],
-      "old": [
-       "Edge c=(0.0000,30.0000,-60.0000) m=120.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Chamber};RFI;0;E;0;UPP;_",
-       "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
-       "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
-       "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
-       "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-       "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
-       "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_"
-      ]
-     }
+    "exact": true,
+    "gone": [
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;4;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowL};MLN;4;E;0;_;_|_;_;{ElbowL};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(-60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(0.0000,30.0000,-60.0000) m=120.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;F^;0of2^;MOD^,ORD^;_;{Chamber};RFI;0;E;0;UPP;_",
+     "Edge c=(29.4042,24.8409,-59.6044) m=62.4775 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;1of2^^;MOD^^,ORD^^,CLS^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(29.4042,24.8409,59.6044) m=62.4775 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_",
+     "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(0.0000,25.4806,-59.7284) m=602.7279 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;1of2^;MOD^,ORD^,CLS^;_",
+     "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,67.0885,1.5502) m=23222.1950 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Vertex c=(-60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;4^;E^;0^;_^;_,_^;_^;{-Stem}^;MLN^;5^;E^;0^;_^;_;{Chamber};CUT;0;V;0;GEN;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_;{-Stem};MLN;2;V;0;_;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-Chamber}^^;MLN^^;5^^;E^^;0^^;_^^;_^^|_^^;_^^;{Chamber}^^;CUT^^;0^^;E^^;0of2^^;MOD^^,ORD^^,CLS^^;_^,_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
+    ],
+    "new": [
+     "Edge c=(-60.0000,-8.1972,-38.1972) m=94.2478 : _;_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;1of2^;MOD^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(-60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_;{ElbowL};CUT;0;E;0;UPP;_",
+     "Edge c=(29.4042,24.8409,-59.6044) m=62.4775 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(29.4042,24.8409,59.6044) m=62.4775 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;GEN;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;0of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-Chamber};MLN;5;E;0;_;_|_;_;{Chamber};CUT;0;E;1of2;MOD,ORD,CLS;_|_;_;{ElbowL};CUT;0;E;1of2;MOD,ORD,CLS;_",
+     "Edge c=(60.0000,-8.1972,-38.1972) m=94.2478 : _;_;{-ElbowR};MLN;3;E;0;_;_|_;_;{ElbowR};CUT;0;E;0;MOD;_^;_^;{-Chamber}^;MLN^;2^;V^;0^;_^;_,_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_,_^;_^;{-ElbowR}^;MLN^;1^;V^;0^;_^;_,_^;_^;{-Stem}^;MLN^;6^;F^;0^;_^;_",
+     "Edge c=(60.0000,68.1972,0.0000) m=188.4956 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_;{ElbowR};CUT;0;E;0;UPP;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;0of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{Chamber};CUT;0;F;1of2;MOD,ORD;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_",
+     "Face c=(0.0000,66.0359,0.0000) m=23824.9228 : _;_;{-Chamber};MLN;6;F;0;_;_|_;_;{ElbowL};CUT;0;F;0;MOD;_^;_^;{-ElbowL}^;MLN^;4^;E^;0^;_^;_",
+     "Vertex c=(-60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;7^;F^;0^;_^;_,_^;_^;{-ElbowL}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowL};CUT;0;V;0;UPP;_",
+     "Vertex c=(60.0000,-30.0000,0.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;5^;E^;0^;_^;_^|_^;_^;{Chamber}^;CUT^;0^;E^;0of2^;MOD^,ORD^,CLS^;_,_^;_^;{-ElbowL}^;MLN^;3^;E^;0^;_^;_;{ElbowL};CUT;0;V;0;GEN;_",
+     "Vertex c=(60.0000,30.0000,60.0000) m=0.0000 : _;_^;_^;{-Chamber}^;MLN^;6^;F^;0^;_^;_^|_^;_^;{ElbowL}^;CUT^;0^;F^;0^;MOD^;_^^;_^^;{-ElbowL}^^;MLN^^;4^^;E^^;0^^;_^^;_,_^;_^;{-Chamber}^;MLN^;8^;F^;0^;_^;_,_^;_^;{-ElbowR}^;MLN^;5^;F^;0^;_^;_^|_^;_^;{ElbowR}^;CUT^;0^;F^;0of2^;MOD^;_;{ElbowR};CUT;0;V;0;UPP;_"
     ],
     "passes": [
      "recompute",
@@ -355,7 +630,7 @@
     ]
    },
    "ElbowR.shape.area": {
-    "new": 544674.0122441506,
+    "new": 544674.0122443099,
     "old": 544674.0122515345,
     "passes": [
      "recompute",
@@ -363,8 +638,13 @@
     ],
     "rel": 1e-09
    },
+   "ElbowR.shape.area @rehearsal-recompute": {
+    "new": 544674.0122443099,
+    "old": 544674.0122515345,
+    "rel": 1e-09
+   },
    "ElbowR.shape.centre[0]": {
-    "new": -0.0001884365541187094,
+    "new": -0.00018843656136624531,
     "old": -0.00017721847032703408,
     "passes": [
      "recompute",
@@ -372,8 +652,13 @@
     ],
     "rel": 1e-09
    },
+   "ElbowR.shape.centre[0] @rehearsal-recompute": {
+    "new": -0.00018843656136624531,
+    "old": -0.00017721847032703408,
+    "rel": 1e-09
+   },
    "ElbowR.shape.centre[1]": {
-    "new": 2.0670842911683565,
+    "new": 2.0670842911652088,
     "old": 2.0670887314763675,
     "passes": [
      "recompute",
@@ -381,13 +666,23 @@
     ],
     "rel": 1e-09
    },
+   "ElbowR.shape.centre[1] @rehearsal-recompute": {
+    "new": 2.0670842911652088,
+    "old": 2.0670887314763675,
+    "rel": 1e-09
+   },
    "ElbowR.shape.centre[2]": {
-    "new": 1.3235255339442737e-05,
+    "new": 1.3235262943749954e-05,
     "old": 1.0406411910586956e-06,
     "passes": [
      "recompute",
      "roundtrip"
     ],
+    "rel": 1e-09
+   },
+   "ElbowR.shape.centre[2] @rehearsal-recompute": {
+    "new": 1.3235262943749954e-05,
+    "old": 1.0406411910586956e-06,
     "rel": 1e-09
    },
    "ElbowR.shape.counts[1]": {
@@ -399,6 +694,11 @@
      "roundtrip"
     ]
    },
+   "ElbowR.shape.counts[1] @rehearsal-recompute": {
+    "exact": true,
+    "new": 14,
+    "old": 15
+   },
    "ElbowR.shape.counts[2]": {
     "exact": true,
     "new": 32,
@@ -408,19 +708,29 @@
      "roundtrip"
     ]
    },
+   "ElbowR.shape.counts[2] @rehearsal-recompute": {
+    "exact": true,
+    "new": 32,
+    "old": 33
+   },
    "ElbowR.shape.volume": {
-    "new": 18241439.143505782,
+    "new": 18241439.1435026,
     "old": 18241439.14608642,
     "passes": [
      "recompute",
      "roundtrip"
     ],
     "rel": 1e-09
+   },
+   "ElbowR.shape.volume @rehearsal-recompute": {
+    "new": 18241439.1435026,
+    "old": 18241439.14608642,
+    "rel": 1e-09
    }
   }
  },
  "format": 1,
- "issue": "ops#1275",
+ "issue": "ops#1428",
  "label": "compat-change",
- "why": "PR 669: a refined pocket's re-cut keeps one shell, 16 faces (Onshape's; the macOS record's invalid void shell is gone); with it ElbowR's two Chamber cylinder pieces merge into one face (15 -> 14 faces)"
+ "why": "PR 669: a refined pocket's re-cut keeps one shell, 16 faces (Onshape's; the macOS record's invalid void shell is gone); with it ElbowR's two Chamber cylinder pieces merge into one face (15 -> 14 faces) (ops#1275). Then ops#1428: refine fuses a whole circle in pieces on a face it merged, on a solid's shell: the Chamber's two R 60 circles, each in two pieces on the merged faces, become one edge each (21 -> 18 edges, 13 -> 12 vertices), and the Elbows and the Cut inherit the fused names; the body's centre moves 4.5e-10"
 }

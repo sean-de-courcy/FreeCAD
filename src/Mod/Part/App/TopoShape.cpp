@@ -3748,7 +3748,7 @@ TopoDS_Shape TopoShape::removeSplitter() const
         TopExp_Explorer it;
         for (it.Init(solid, TopAbs_SHELL); it.More(); it.Next()) {
             const TopoDS_Shell& currentShell = TopoDS::Shell(it.Current());
-            ModelRefine::FaceUniter uniter(currentShell);
+            ModelRefine::FaceUniter uniter(currentShell, true);
             if (uniter.process()) {
                 if (uniter.isModified()) {
                     const TopoDS_Shell& newShell = uniter.getShell();
@@ -3767,7 +3767,7 @@ TopoDS_Shape TopoShape::removeSplitter() const
     }
     else if (input.ShapeType() == TopAbs_SHELL) {
         const TopoDS_Shell& shell = TopoDS::Shell(input);
-        ModelRefine::FaceUniter uniter(shell);
+        ModelRefine::FaceUniter uniter(shell, false);
         if (uniter.process()) {
             return uniter.getShell();
         }
@@ -3788,7 +3788,7 @@ TopoDS_Shape TopoShape::removeSplitter() const
             TopExp_Explorer it;
             for (it.Init(solid, TopAbs_SHELL); it.More(); it.Next()) {
                 const TopoDS_Shell& currentShell = TopoDS::Shell(it.Current());
-                ModelRefine::FaceUniter uniter(currentShell);
+                ModelRefine::FaceUniter uniter(currentShell, true);
                 if (uniter.process()) {
                     if (uniter.isModified()) {
                         const TopoDS_Shell& newShell = uniter.getShell();
@@ -3801,7 +3801,7 @@ TopoDS_Shape TopoShape::removeSplitter() const
         // free shells
         for (xp.Init(input, TopAbs_SHELL, TopAbs_SOLID); xp.More(); xp.Next()) {
             const TopoDS_Shell& shell = TopoDS::Shell(xp.Current());
-            ModelRefine::FaceUniter uniter(shell);
+            ModelRefine::FaceUniter uniter(shell, false);
             if (uniter.process()) {
                 builder.Add(comp, uniter.getShell());
             }

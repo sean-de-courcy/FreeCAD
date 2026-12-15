@@ -666,7 +666,8 @@ names it.
 | `fix/i1409-getaxis-null` | fix | ops#1409 | - | `integration` `eeef52e297` | `7e69fc5f20` (fork PR 717), 2026-12-14 | never (fork fix) |
 | `fix/i1418-extend-uaf` | fix | ops#1418 | - | `integration` `eeef52e297` | `bf0630223d` (fork PR 720), 2026-12-14 | never (fork GUI fix) |
 | `fix/i1425-fillet-purge` | fix | ops#1425 | - | `integration` `eeef52e297` | `7e269fd591` (fork PR 721), 2026-12-14 | never (fork GUI fix) |
-| `fix/i1215-logo-129` | fix | ops#1215 | - | `integration` `7e69fc5f20` | (fork PR 723) | never (fork feature; the sliver merge's rule 5 for tilted walls, gated off by default) |
+| `fix/i1215-logo-129` | fix | ops#1215 | - | `integration` `7e69fc5f20` | `154207baf7` (fork PR 723), 2026-12-14 | never (fork feature; the sliver merge's rule 5 for tilted walls, gated off by default) |
+| `fix/i1428-refine-cocircular` | fix | ops#1428 | - | `integration` `eeef52e297` | (fork PR 722) | never (fork feature) |
 
 ## Fork-only commits in carried topics
 

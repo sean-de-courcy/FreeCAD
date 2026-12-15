@@ -456,30 +456,45 @@ class RefineConeTorusSphereTest(unittest.TestCase):
                     self.assertAlmostEqual(refined.Area, a.Area + b.Area, places=9)
 
     def testRoundAlongAFloorCircleInTwoEdgesIsOneTorus(self):
-        # ops#1122: a boss whose wall was built as two halves, refined into one cylinder: its foot
-        # circle keeps a vertex where the halves met, so OCCT's round along it is two Forward faces
-        # of one torus, which the refine makes one (Onshape: one face per smooth round)
+        # ops#1122: a boss whose wall was built as two halves: its foot circle keeps a vertex where
+        # the halves met, so OCCT's round along it is two Forward faces of one torus, which the
+        # refine makes one (Onshape: one face per smooth round). Since ops#1428 the refine also
+        # makes the foot one circle, so the halves are rounded unrefined (the foot in arcs, the
+        # round in pieces); rounded after the refine, the round is one torus at once
         half = Part.makeBox(40, 40, 10, V(0, -20, 0))
         post = Part.makeCylinder(10, 5, V(0, 0, 5))
-        body = Part.makeBox(40, 40, 5, V(-20, -20, 0)).fuse(post.common(half)).fuse(post.cut(half))
-        body = body.removeSplitter()
-        foot = [
-            e
-            for e in body.Edges
-            if e.Curve.TypeId == "Part::GeomCircle"
-            and abs(e.BoundBox.ZMin - 5) < 1e-9
-            and abs(e.BoundBox.ZMax - 5) < 1e-9
-        ]
-        self.assertGreater(len(foot), 1)
-        rounded = body.makeFillet(1.0, foot)
-        tori = [f for f in rounded.Faces if type(f.Surface).__name__ == "Toroid"]
-        self.assertEqual(len(tori), 2)
-        self.assertEqual({f.Orientation for f in tori}, {"Forward"})
-        refined = rounded.removeSplitter()
-        self.assertTrue(refined.isValid())
-        self.assertEqual(kinds(refined)["Toroid"], 1)
-        self.assertAlmostEqual(refined.Volume, rounded.Volume, delta=1e-6)
-        self.assertAlmostEqual(refined.Area, rounded.Area, delta=1e-6)
+        plate = Part.makeBox(40, 40, 5, V(-20, -20, 0))
+        unrefined = plate.fuse(post.common(half)).fuse(post.cut(half))
+        volumes = []
+        for refineFirst in (False, True):
+            with self.subTest(refineFirst=refineFirst):
+                body = unrefined.removeSplitter() if refineFirst else unrefined
+                foot = [
+                    e
+                    for e in body.Edges
+                    if e.Curve.TypeId == "Part::GeomCircle"
+                    and abs(e.BoundBox.ZMin - 5) < 1e-9
+                    and abs(e.BoundBox.ZMax - 5) < 1e-9
+                ]
+                # unrefined, the halves' vertices and the cylinder's seam split the foot
+                if refineFirst:
+                    self.assertEqual(len(foot), 1)
+                else:
+                    self.assertGreater(len(foot), 1)
+                rounded = body.makeFillet(1.0, foot)
+                tori = [f for f in rounded.Faces if type(f.Surface).__name__ == "Toroid"]
+                if refineFirst:
+                    self.assertEqual(len(tori), 1)
+                else:
+                    self.assertGreater(len(tori), 1)
+                self.assertEqual({f.Orientation for f in tori}, {"Forward"})
+                refined = rounded.removeSplitter()
+                self.assertTrue(refined.isValid())
+                self.assertEqual(kinds(refined)["Toroid"], 1)
+                self.assertAlmostEqual(refined.Volume, rounded.Volume, delta=1e-6)
+                self.assertAlmostEqual(refined.Area, rounded.Area, delta=1e-6)
+                volumes.append(refined.Volume)
+        self.assertAlmostEqual(volumes[0], volumes[1], delta=1e-6)
 
     def testChamferedDiscMirrored(self):
         disc = Part.makeCylinder(10, 5)
@@ -612,25 +627,32 @@ class RefineRevolvedSideTest(unittest.TestCase):
             self.assertEqual(refined.Faces[0].Orientation, faces[0].Orientation, name)
 
     def testHemisphereTipOverRimInArcsMerges(self):
-        # a leg R 2.5 whose wall and rim are three 120 degree sectors, its tip rounded r 2.5
+        # a leg R 2.5 whose wall and rim are three 120 degree sectors, its tip rounded r 2.5.
+        # Unrefined, the rim is three arcs and the round three pieces of one sphere, which the
+        # refine merges; refined first (as a body's base), the rim is one circle since ops#1428
         plate = Part.makeBox(20, 20, 2, V(-10, -10, -2))
         legs = [Part.makeCylinder(2.5, 10, V(0, 0, 0), V(0, 0, 1), 120) for _ in range(3)]
         for k, leg in enumerate(legs):
             leg.rotate(V(0, 0, 0), V(0, 0, 1), 120 * k)
-        # refined, as a body's base: the tip is one disc whose rim stays in three arcs
-        solid = plate.fuse(legs[0].fuse(legs[1]).fuse(legs[2])).removeSplitter()
-        rim = [
-            e
-            for e in solid.Edges
-            if abs(e.BoundBox.ZMin - 10) < 1e-9 and abs(e.BoundBox.ZMax - 10) < 1e-9
-        ]
-        self.assertEqual(len(rim), 3)
-        filleted = solid.makeFillet(2.5, rim)
-        self.assertEqual(kinds(filleted)["Sphere"], 3)
-        refined = self.refined(filleted, {"Plane": 6, "Cylinder": 1, "Sphere": 1})
+        unrefined = plate.fuse(legs[0].fuse(legs[1]).fuse(legs[2]))
         exact = 20 * 20 * 2 + math.pi * 2.5**2 * 7.5 + 2 / 3 * math.pi * 2.5**3
-        self.assertAlmostEqual(refined.Volume, exact, delta=1e-7 * exact)
-        self.assertFace(facesOf(refined, "Sphere")[0], 2 * math.pi * 2.5**2, V(0, 0, 8.75))
+        for refineFirst in (False, True):
+            with self.subTest(refineFirst=refineFirst):
+                solid = unrefined.removeSplitter() if refineFirst else unrefined
+                rim = [
+                    e
+                    for e in solid.Edges
+                    if abs(e.BoundBox.ZMin - 10) < 1e-9
+                    and abs(e.BoundBox.ZMax - 10) < 1e-9
+                    and e.Curve.TypeId == "Part::GeomCircle"
+                ]
+                self.assertEqual(len(rim), 1 if refineFirst else 3)
+                filleted = solid.makeFillet(2.5, rim)
+                if not refineFirst:
+                    self.assertEqual(kinds(filleted)["Sphere"], 3)
+                refined = self.refined(filleted, {"Plane": 6, "Cylinder": 1, "Sphere": 1})
+                self.assertAlmostEqual(refined.Volume, exact, delta=1e-7 * exact)
+                self.assertFace(facesOf(refined, "Sphere")[0], 2 * math.pi * 2.5**2, V(0, 0, 8.75))
 
     def lunes(self, solid, offset=15):
         pieces = [solid.common(sector(120 * k + offset, 120 * k + offset + 120)) for k in range(3)]

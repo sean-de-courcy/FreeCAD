@@ -31,6 +31,8 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <optional>
+#include <vector>
 #include <numbers>
 #include <iterator>
 #include <Bnd_Box.hxx>
@@ -48,6 +50,7 @@
 #include <BRepLib_MakeWire.hxx>
 #include <BRepTools.hxx>
 #include <BSplCLib.hxx>
+#include <ElCLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeSolid.hxx>
 #include <BOPTools_AlgoTools.hxx>
@@ -85,6 +88,7 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomProjLib.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Circ.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
@@ -100,6 +104,7 @@
 #include <ShapeFix_Face.hxx>
 #include <ShapeFix_Wire.hxx>
 #include <Standard_Version.hxx>
+#include <NCollection_DataMap.hxx>
 #include <TColgp_Array2OfPnt.hxx>
 #include <TColgp_SequenceOfPnt.hxx>
 #include <TColStd_Array1OfReal.hxx>
@@ -118,6 +123,8 @@
 #include <TopTools_DataMapOfShapeShape.hxx>
 #include <TopTools_DataMapOfIntegerListOfShape.hxx>
 #include <TopTools_DataMapOfIntegerShape.hxx>
+#include <TopTools_MapOfShape.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 
 #include <Base/Console.h>
 #include <App/ElementNamingUtils.h>
@@ -3255,9 +3262,17 @@ void ModelRefine::revolvedEdgesToKeep(const TopoDS_Shape& shape, TopTools_MapOfS
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-// TODO: change this version after occ fix. Freecad Mantis 1450
+// The conic edges BRepLib_FuseEdges avoids (FreeCAD Mantis 1450: first a sphere's edges, then every
+// conic). The version guard is always true: OCC_VERSION_HEX is major << 16, so 0x7fffff is version
+// 127. FreeCAD-CH (ops#1428): the circle edges in \a fusable are not avoided. They are the circle
+// edges of the faces this refine merged on a solid's shell (FaceUniter::processOnce()); the fuse
+// keeps a fused circle only where it is a whole circle (wholeCircleFuse())
 #if OCC_VERSION_HEX <= 0x7fffff
-void collectConicEdges(const TopoDS_Shell& shell, TopTools_IndexedMapOfShape& map)
+void collectConicEdges(
+    const TopoDS_Shell& shell,
+    TopTools_IndexedMapOfShape& map,
+    const TopTools_MapOfShape& fusable
+)
 {
     TopTools_IndexedMapOfShape edges;
     TopExp::MapShapes(shell, TopAbs_EDGE, edges);
@@ -3273,12 +3288,218 @@ void collectConicEdges(const TopoDS_Shell& shell, TopTools_IndexedMapOfShape& ma
         if (curve.IsNull()) {
             continue;
         }
-        if (curve->IsKind(STANDARD_TYPE(Geom_Conic))) {
+        if (curve->IsKind(STANDARD_TYPE(Geom_Conic))
+            && !(curve->DynamicType() == STANDARD_TYPE(Geom_Circle) && fusable.Contains(currentEdge))) {
             map.Add(currentEdge);
         }
     }
 }
 #endif
+
+// The circle an edge lies on, through trimmed curves, with the edge's location; null for any other
+// curve
+static Handle(Geom_Circle) circleOf(const TopoDS_Edge& edge, double& first, double& last)
+{
+    Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+    while (!curve.IsNull() && curve->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) {
+        curve = Handle(Geom_TrimmedCurve)::DownCast(curve)->BasisCurve();
+    }
+    return Handle(Geom_Circle)::DownCast(curve);
+}
+
+// Whether an edge's curve is a circle itself (no located copy of the curve). A trimmed circle is
+// not: collectConicEdges() never avoided those, so they are fused and named as before (skeptic r2,
+// S1)
+static bool isCircleEdge(const TopoDS_Edge& edge)
+{
+    TopLoc_Location location;
+    double first {}, last {};
+    const Handle(Geom_Curve) & curve = BRep_Tool::Curve(edge, location, first, last);
+    return !curve.IsNull() && curve->DynamicType() == STANDARD_TYPE(Geom_Circle);
+}
+
+// Whether two circle edges lie on one circle as BRepLib_FuseEdges::SameSupport() takes it: radius
+// and centre within Precision::Confusion(), axes parallel within Precision::Angular()
+static bool sameCircle(const TopoDS_Edge& one, const TopoDS_Edge& two)
+{
+    double first {}, last {};
+    const Handle(Geom_Circle) a = circleOf(one, first, last);
+    const Handle(Geom_Circle) b = circleOf(two, first, last);
+    if (a.IsNull() || b.IsNull()) {
+        return false;
+    }
+    const gp_Circ ca = a->Circ();
+    const gp_Circ cb = b->Circ();
+    return std::abs(ca.Radius() - cb.Radius()) <= Precision::Confusion()
+        && ca.Location().SquareDistance(cb.Location())
+        <= Precision::Confusion() * Precision::Confusion()
+        && ca.Axis().IsParallel(cb.Axis(), Precision::Angular());
+}
+
+// FreeCAD-CH (ops#1428): of the circle edges \a candidates (of a shell's merged faces), those in a
+// chain BRepLib_FuseEdges would fuse into one whole circle. The walk is NextConnexEdge's: from an
+// edge across each vertex of exactly two edges to the other one, when that is a candidate too, has
+// the same faces (at most two) and lies on the same circle. A chain that comes back to its first
+// edge, or whose two ends are one vertex (the seam's, with its third edge), is whole. Open chains
+// (arcs) stay avoided, so the fuse never builds a group only to refuse it, and the faces beside an
+// arc get no face fix (the skeptic's 5 and 6)
+static void wholeCircleChains(
+    const TopoDS_Shell& shell,
+    const TopTools_MapOfShape& candidates,
+    TopTools_MapOfShape& whole
+)
+{
+    if (candidates.IsEmpty()) {
+        return;
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shell, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopExp::MapShapesAndUniqueAncestors(shell, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    auto sameFaces = [&edgeFaces](const TopoDS_Shape& one, const TopoDS_Shape& two) {
+        if (!edgeFaces.Contains(one) || !edgeFaces.Contains(two)) {
+            return false;
+        }
+        const TopTools_ListOfShape& a = edgeFaces.FindFromKey(one);
+        const TopTools_ListOfShape& b = edgeFaces.FindFromKey(two);
+        if (a.Extent() != b.Extent() || a.Extent() > 2) {
+            return false;
+        }
+        for (TopTools_ListIteratorOfListOfShape it(a); it.More(); it.Next()) {
+            bool found = false;
+            for (TopTools_ListIteratorOfListOfShape jt(b); jt.More() && !found; jt.Next()) {
+                found = it.Value().IsSame(jt.Value());
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // the edge after `edge` across `vertex`, or null
+    auto next = [&](const TopoDS_Shape& edge, const TopoDS_Shape& vertex) {
+        TopoDS_Shape other;
+        if (!vertexEdges.Contains(vertex)) {
+            return other;
+        }
+        const TopTools_ListOfShape& edges = vertexEdges.FindFromKey(vertex);
+        if (edges.Extent() != 2) {
+            return other;
+        }
+        const TopoDS_Shape& candidate = edges.First().IsSame(edge) ? edges.Last() : edges.First();
+        if (candidate.IsSame(edge) || !candidates.Contains(candidate) || !sameFaces(edge, candidate)
+            || !sameCircle(TopoDS::Edge(edge), TopoDS::Edge(candidate))) {
+            return other;
+        }
+        return candidate;
+    };
+    // the vertex of `edge` that is not `from`; null for a closed edge
+    auto farEnd = [](const TopoDS_Shape& edge, const TopoDS_Shape& from) {
+        TopoDS_Vertex start, end;
+        TopExp::Vertices(TopoDS::Edge(edge), start, end);
+        if (start.IsSame(end)) {
+            return TopoDS_Shape();
+        }
+        return start.IsSame(from) ? TopoDS_Shape(end) : TopoDS_Shape(start);
+    };
+    TopTools_MapOfShape seen;
+    for (TopTools_MapOfShape::Iterator it(candidates); it.More(); it.Next()) {
+        const TopoDS_Shape& first = it.Key();
+        if (seen.Contains(first)) {
+            continue;
+        }
+        seen.Add(first);
+        TopoDS_Vertex start, end;
+        TopExp::Vertices(TopoDS::Edge(first), start, end);
+        if (start.IsNull() || end.IsNull() || start.IsSame(end)) {
+            continue;  // one closed edge: nothing to fuse
+        }
+        std::vector<TopoDS_Shape> chain {first};
+        bool looped = false;
+        TopoDS_Shape ends[2] = {start, end};
+        for (int side = 0; side < 2 && !looped; ++side) {
+            TopoDS_Shape edge = first;
+            TopoDS_Shape vertex = ends[side];
+            while (true) {
+                const TopoDS_Shape following = next(edge, vertex);
+                if (following.IsNull()) {
+                    break;
+                }
+                if (following.IsSame(first)) {
+                    looped = true;
+                    break;
+                }
+                if (seen.Contains(following)) {
+                    break;  // reached from the other side
+                }
+                seen.Add(following);
+                chain.push_back(following);
+                const TopoDS_Shape beyond = farEnd(following, vertex);
+                if (beyond.IsNull()) {
+                    break;
+                }
+                edge = following;
+                vertex = beyond;
+            }
+            ends[side] = vertex;
+        }
+        if (chain.size() > 1 && (looped || ends[0].IsSame(ends[1]))) {
+            for (const auto& edge : chain) {
+                whole.Add(edge);
+            }
+        }
+    }
+}
+
+// FreeCAD-CH (ops#1428): a fused circle is kept only when it is one whole circle made of whole
+// pieces of it: the fused edge is closed and spans one period, the pieces' spans add up to one
+// period, and each piece's middle lies on the fused circle. A fused open arc is not kept: a fillet
+// or chamfer next to one long arc is built by OCCT differently from the same arc in pieces, and
+// fails in cases it built from the pieces (ops#1303 fix B's four TestPartApp rows; Onshape holds
+// such an arc as one edge too, so the arcs left in pieces are debt). The span checks also refuse a
+// fuse over the complement of the pieces, which lies on the same circle and the same faces and so
+// passes fusedEdgeFollowsItsFaces() (fix B's skeptic, B1)
+static bool wholeCircleFuse(const TopoDS_Edge& fused, const TopTools_ListOfShape& pieces)
+{
+    try {
+        double first {}, last {};
+        const Handle(Geom_Circle) circle = circleOf(fused, first, last);
+        if (circle.IsNull()) {
+            return false;
+        }
+        const double period = 2.0 * std::numbers::pi;
+        const double radius = circle->Radius();
+        // an angle a length of Precision::Confusion() spans on the circle
+        const double slack = 10.0 * Precision::Confusion() / std::max(radius, Precision::Confusion());
+        TopoDS_Vertex start, end;
+        TopExp::Vertices(fused, start, end);
+        if (start.IsNull() || !start.IsSame(end) || std::abs(last - first - period) > slack) {
+            return false;
+        }
+        const gp_Circ whole = circle->Circ();
+        double total = 0.0;
+        TopTools_ListIteratorOfListOfShape piece;
+        for (piece.Initialize(pieces); piece.More(); piece.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(piece.Value());
+            double pieceFirst {}, pieceLast {};
+            const Handle(Geom_Circle) pieceCircle = circleOf(edge, pieceFirst, pieceLast);
+            if (pieceCircle.IsNull() || pieceLast <= pieceFirst) {
+                return false;
+            }
+            total += pieceLast - pieceFirst;
+            const gp_Pnt middle = pieceCircle->Value(0.5 * (pieceFirst + pieceLast));
+            const gp_Pnt onWhole = ElCLib::Value(ElCLib::Parameter(whole, middle), whole);
+            if (middle.Distance(onWhole)
+                > std::max(BRep_Tool::Tolerance(edge), Precision::Confusion())) {
+                return false;
+            }
+        }
+        return std::abs(total - period) <= slack * pieces.Extent();
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+}
 
 // A seam is walked twice by its face's wire, with a pcurve for each pass. Fusing it
 // rebuilds only one of them, leaving the wire unable to close.
@@ -4135,8 +4356,9 @@ FaceTypedBSpline& ModelRefine::getBSplineObject()
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-FaceUniter::FaceUniter(const TopoDS_Shell& shellIn)
-    : modifiedSignal(false)
+FaceUniter::FaceUniter(const TopoDS_Shell& shellIn, bool wholeCircles)
+    : wholeCircles(wholeCircles)
+    , modifiedSignal(false)
 {
     workShell = shellIn;
 }
@@ -4539,11 +4761,17 @@ bool FaceUniter::processOnce()
             directFaces.Add(placed.second);
         }
 
+        // the sewing, when the merged faces were sewn: its modified faces are the merged faces of
+        // the shell (ops#1428)
+        std::unique_ptr<BRepBuilderAPI_Sewing> sewing;
+        const BRepBuilderAPI_Sewing* sewn = nullptr;
         if (facesToSew.empty()) {
             // only direct faces: the shell has them in place, and nothing is sewn
         }
         else if (!noFaceLeft || facesToSew.size() > 1) {
-            BRepBuilderAPI_Sewing sew;
+            sewing = std::make_unique<BRepBuilderAPI_Sewing>();
+            BRepBuilderAPI_Sewing& sew = *sewing;
+            sewn = sewing.get();
             sew.Add(workShell);
             FaceVectorType::iterator sewIt;
             for (sewIt = facesToSew.begin(); sewIt != facesToSew.end(); ++sewIt) {
@@ -4634,10 +4862,50 @@ bool FaceUniter::processOnce()
             }
         }
 
+        // ops#1428: on a solid's shell, the circle edges of the faces merged here may be fused
+        TopTools_MapOfShape fusableCircles;
+        if (wholeCircles) {
+            TopTools_IndexedMapOfShape mergedFaces;
+            for (const auto& face : facesToSew) {
+                mergedFaces.Add(face);
+                if (sewn && sewn->IsModified(face)) {
+                    mergedFaces.Add(sewn->Modified(face));
+                }
+            }
+            for (int index = 1; index <= directFaces.Extent(); ++index) {
+                mergedFaces.Add(directFaces(index));
+                // sewing in the same pass may replace a direct face too (the skeptic's 7)
+                if (sewn && sewn->IsModified(directFaces(index))) {
+                    mergedFaces.Add(sewn->Modified(directFaces(index)));
+                }
+            }
+            TopTools_MapOfShape candidates;
+            for (TopExp_Explorer xf(workShell, TopAbs_FACE); xf.More(); xf.Next()) {
+                if (!mergedFaces.Contains(xf.Current())) {
+                    continue;
+                }
+                for (TopExp_Explorer xe(xf.Current(), TopAbs_EDGE); xe.More(); xe.Next()) {
+                    if (isCircleEdge(TopoDS::Edge(xe.Current()))) {
+                        candidates.Add(xe.Current());
+                    }
+                }
+            }
+            wholeCircleChains(workShell, candidates, fusableCircles);
+        }
+        // a group with a circle edge that only this change lets the fuse take: the checks and the
+        // naming below are for such groups alone, so every fuse made before is made as before (a
+        // circle on a trimmed curve is no Geom_Conic and was never avoided: the skeptic's 3)
+        auto newCircleGroup = [&fusableCircles](const TopTools_ListOfShape& edges) {
+            for (TopTools_ListIteratorOfListOfShape member(edges); member.More(); member.Next()) {
+                if (fusableCircles.Contains(member.Value())) {
+                    return true;
+                }
+            }
+            return false;
+        };
         TopTools_IndexedMapOfShape map;
-// TODO: change this version after occ fix. Freecad Mantis 1450
 #if OCC_VERSION_HEX <= 0x7fffff
-        collectConicEdges(workShell, map);
+        collectConicEdges(workShell, map, fusableCircles);
 #endif
         collectSeamEdges(workShell, map);
         // The fuse, checked (above, "The fuse of edges, checked"): run again without the edges
@@ -4670,6 +4938,12 @@ bool FaceUniter::processOnce()
             // Before the substitution and the face fix: each fused edge's curves on its faces
             TopTools_DataMapIteratorOfDataMapOfIntegerListOfShape group;
             for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                // a fused circle is kept only as a whole circle (ops#1428)
+                if (resultEdges.IsBound(group.Key()) && newCircleGroup(group.Value())
+                    && !wholeCircleFuse(TopoDS::Edge(resultEdges(group.Key())), group.Value())) {
+                    avoid(group.Value());
+                    continue;
+                }
                 if (resultEdges.IsBound(group.Key())
                     && !fusedEdgeFollowsItsFaces(
                         TopoDS::Edge(resultEdges(group.Key())),
@@ -4681,6 +4955,20 @@ bool FaceUniter::processOnce()
             }
             if (map.Extent() != avoided) {
                 continue;
+            }
+            // A pass that holds a whole circle fused here: what its face fix rewrites in place on
+            // the shell's edges and vertices is put back with the tolerances when its circles are
+            // dropped (ops#1428, skeptic r2 S2). The face fix has run in no pass before this one,
+            // so the rerun starts where integration's first face fix starts
+            TopTools_MapOfShape newFused;
+            for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                if (resultEdges.IsBound(group.Key()) && newCircleGroup(group.Value())) {
+                    newFused.Add(resultEdges(group.Key()));
+                }
+            }
+            std::optional<Representations> pristine;
+            if (!newFused.IsEmpty()) {
+                pristine.emplace(workShell);
             }
             TopTools_DataMapOfShapeShape fixedFaces;
             fuser->Faces(fixedFaces);
@@ -4729,26 +5017,78 @@ bool FaceUniter::processOnce()
                 }
             }
             // After them: no tolerance grew, of a fused edge or of anything the shape had
-            bool grew = false;
+            std::vector<const TopTools_ListOfShape*> grown;
+            bool newCircles = false;
             for (group.Initialize(fusedEdges); group.More(); group.Next()) {
-                if (resultEdges.IsBound(group.Key())
-                    && BRep_Tool::Tolerance(TopoDS::Edge(resultEdges(group.Key())))
-                        > growthAllowed(inputTolerance(group.Value()))) {
-                    avoid(group.Value());
-                    grew = true;
+                if (!resultEdges.IsBound(group.Key())) {
+                    continue;
+                }
+                newCircles = newCircles || newCircleGroup(group.Value());
+                if (BRep_Tool::Tolerance(TopoDS::Edge(resultEdges(group.Key())))
+                    > growthAllowed(inputTolerance(group.Value()))) {
+                    grown.push_back(&group.Value());
                 }
             }
-            if (!grew && before.grew()) {
-                // not one fused edge's own: none of this fuse is kept
+            // A face fixed next to a fused circle that no longer checks valid (other than a direct
+            // face, whose wires are its group's own): badMergeFaces() would refuse the merges that
+            // touch it, so the circles are dropped first instead (ops#1428, skeptic r2 S3)
+            bool spoiled = false;
+            if (newCircles) {
+                for (mapIt.Initialize(fixedFaces); mapIt.More() && !spoiled; mapIt.Next()) {
+                    if (directFaces.Contains(mapIt.Key())) {
+                        continue;
+                    }
+                    const TopoDS_Face& face = TopoDS::Face(mapIt.Value());
+                    bool holds = false;
+                    for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More() && !holds; xe.Next()) {
+                        holds = newFused.Contains(xe.Current());
+                    }
+                    if (!holds) {
+                        continue;
+                    }
+                    try {
+                        spoiled = !BRepCheck_Analyzer(face).IsValid();
+                    }
+                    catch (const Standard_Failure&) {
+                        spoiled = true;
+                    }
+                }
+            }
+            bool grew = false;
+            bool dropCircles = false;
+            if (newCircles && (!grown.empty() || before.grew() || spoiled)) {
+                // Any growth with a whole circle fused: the circles are avoided first (ops#1428;
+                // ops#1303 fix B's review r1 F1, and the skeptic's 4). Their face fix may be what
+                // grew a line's fuse or the shell, and avoiding that would drop a fuse made before
+                // circles were fused. When it grows again without them, the rule below holds
                 for (group.Initialize(fusedEdges); group.More(); group.Next()) {
-                    avoid(group.Value());
+                    if (resultEdges.IsBound(group.Key()) && newCircleGroup(group.Value())) {
+                        avoid(group.Value());
+                    }
                 }
                 grew = true;
+                dropCircles = true;
+            }
+            else {
+                for (const TopTools_ListOfShape* edges : grown) {
+                    avoid(*edges);
+                    grew = true;
+                }
+                if (!grew && before.grew()) {
+                    // not one fused edge's own: none of this fuse is kept
+                    for (group.Initialize(fusedEdges); group.More(); group.Next()) {
+                        avoid(group.Value());
+                    }
+                    grew = true;
+                }
             }
             if (!grew || map.Extent() == avoided) {
                 break;
             }
             before.putBack();
+            if (dropCircles && pristine) {
+                pristine->putBack();
+            }
         }
         BRepLib_FuseEdges& edgeFuse = *fuser;
         TopTools_DataMapOfShapeShape affectedFaces;
@@ -4808,13 +5148,39 @@ bool FaceUniter::processOnce()
         TopTools_DataMapOfIntegerShape newEdges;
         edgeFuse.Edges(oldEdges);
         edgeFuse.ResultEdges(newEdges);
+        // A fused circle's pieces may be sewing's copies, logged above as each original edge's
+        // modification: those pairs go on to the fused circle, as the faces' pairs do. Unchained,
+        // the mapper finds neither the copy in the input nor the original's copy in the result,
+        // names the circle from its faces, and a reference to a piece breaks (ops#1428; ops#1303
+        // fix B, row 10). Whole circles only: every other fuse is named as before
+        NCollection_DataMap<TopoDS_Shape, std::vector<std::size_t>, TopTools_ShapeMapHasher> pairsByResult;
         TopTools_DataMapIteratorOfDataMapOfIntegerListOfShape edgeMapIt;
+        for (edgeMapIt.Initialize(oldEdges); edgeMapIt.More(); edgeMapIt.Next()) {
+            if (newEdges.IsBound(edgeMapIt.Key()) && newCircleGroup(edgeMapIt.Value())) {
+                for (std::size_t index = 0; index < modifiedShapes.size(); ++index) {
+                    const TopoDS_Shape& result = modifiedShapes[index].second;
+                    if (!result.IsNull() && result.ShapeType() == TopAbs_EDGE) {
+                        if (!pairsByResult.IsBound(result)) {
+                            pairsByResult.Bind(result, std::vector<std::size_t>());
+                        }
+                        pairsByResult.ChangeFind(result).push_back(index);
+                    }
+                }
+                break;
+            }
+        }
         for (edgeMapIt.Initialize(oldEdges); edgeMapIt.More(); edgeMapIt.Next()) {
             const TopTools_ListOfShape& edges = edgeMapIt.Value();
             int idx = edgeMapIt.Key();
+            const bool circle = newEdges.IsBound(idx) && newCircleGroup(edges);
             TopTools_ListIteratorOfListOfShape edgeIt;
             for (edgeIt.Initialize(edges); edgeIt.More(); edgeIt.Next()) {
                 if (newEdges.IsBound(idx)) {
+                    if (circle && pairsByResult.IsBound(edgeIt.Value())) {
+                        for (std::size_t index : pairsByResult.Find(edgeIt.Value())) {
+                            modifiedShapes[index].second = newEdges(idx);
+                        }
+                    }
                     modifiedShapes.emplace_back(edgeIt.Value(), newEdges(idx));
                 }
             }
@@ -4975,7 +5341,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
         TopExp_Explorer it;
         for (it.Init(solid, TopAbs_SHELL); it.More(); it.Next()) {
             const TopoDS_Shell& currentShell = TopoDS::Shell(it.Current());
-            ModelRefine::FaceUniter uniter(currentShell);
+            ModelRefine::FaceUniter uniter(currentShell, true);
             if (uniter.process()) {
                 if (uniter.isModified()) {
                     const TopoDS_Shell& newShell = uniter.getShell();
@@ -4994,7 +5360,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
     }
     else if (myShape.ShapeType() == TopAbs_SHELL) {
         const TopoDS_Shell& shell = TopoDS::Shell(myShape);
-        ModelRefine::FaceUniter uniter(shell);
+        ModelRefine::FaceUniter uniter(shell, false);
         if (uniter.process()) {
             // TODO: Why not check for uniter.isModified()?
             myShape = uniter.getShell();
@@ -5019,7 +5385,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
             for (it.Init(solid, TopAbs_SHELL); it.More(); it.Next()) {
                 countShells++;
                 const TopoDS_Shell& currentShell = TopoDS::Shell(it.Current());
-                ModelRefine::FaceUniter uniter(currentShell);
+                ModelRefine::FaceUniter uniter(currentShell, true);
                 if (uniter.process()) {
                     if (uniter.isModified()) {
                         if (countShells > 1) {
@@ -5040,7 +5406,7 @@ void Part::BRepBuilderAPI_RefineModel::Build()
         // free shells
         for (xp.Init(myShape, TopAbs_SHELL, TopAbs_SOLID); xp.More(); xp.Next()) {
             const TopoDS_Shell& shell = TopoDS::Shell(xp.Current());
-            ModelRefine::FaceUniter uniter(shell);
+            ModelRefine::FaceUniter uniter(shell, false);
             if (uniter.process()) {
                 builder.Add(comp, uniter.getShell());
                 LogModifications(uniter);
