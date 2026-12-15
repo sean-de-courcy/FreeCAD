@@ -13810,6 +13810,65 @@ def rm_line_distance(point, a, d):
     return (point - a).cross(d).Length
 
 
+class rm_c2p:
+    """FREECAD_CH_C2P set to a value (None: unset) inside a with-block, then as it was"""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        import os
+
+        self.old = os.environ.get("FREECAD_CH_C2P")
+        if self.value is None:
+            os.environ.pop("FREECAD_CH_C2P", None)
+        else:
+            os.environ["FREECAD_CH_C2P"] = self.value
+        return self
+
+    def __exit__(self, *exc):
+        import os
+
+        if self.old is None:
+            os.environ.pop("FREECAD_CH_C2P", None)
+        else:
+            os.environ["FREECAD_CH_C2P"] = self.old
+        return False
+
+
+def rm_tolerances(shape):
+    """The tolerances of a shape's vertices and edges, in order"""
+    return [v.Tolerance for v in shape.Vertexes] + [e.Tolerance for e in shape.Edges]
+
+
+def rm_rails_in_pieces(base, result):
+    """9.31, 7 and 8: the result's vertices that are not the base's (by position) and have exactly two
+    distinct edges, neither degenerate nor a seam, both on the same two distinct faces"""
+    corners = [v.Point for v in base.Vertexes]
+    count = 0
+    for v in result.Vertexes:
+        if any((v.Point - p).Length < 1e-7 for p in corners):
+            continue
+        sides = []
+        for e in result.ancestorsOfType(v, Part.Edge):
+            if e.Degenerated:
+                continue
+            faces = []
+            for f in result.ancestorsOfType(e, Part.Face):
+                if not any(f.isSame(g) for g in faces):
+                    faces.append(f)
+            if len(faces) == 1:
+                continue  # a seam: one face on both sides
+            if any(e.isSame(x) for x, _ in sides):
+                continue
+            sides.append((e, faces))
+        if len(sides) != 2 or any(len(faces) != 2 for _, faces in sides):
+            continue
+        if all(any(f.isSame(g) for g in sides[1][1]) for f in sides[0][1]):
+            count += 1
+    return count
+
+
 class RingMitreTest(unittest.TestCase):
     """ops#1136 change 2 (notes/ring-fillet-loose-tolerance-gypsum.md 4.6): at a vertex where two
     picked straight edges of one convexity meet among planes, Onshape builds one round per picked
@@ -13820,22 +13879,15 @@ class RingMitreTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # Corner2Part is off in this release (ops#1370); its construction is asserted here with it
-        # on and unbounded (its designed rings take 5 s to minutes). Tests 17c and 17d assert the
-        # bound and the release's default
-        import os
-
-        cls.oldBound = os.environ.get("FREECAD_CH_C2P")
-        os.environ["FREECAD_CH_C2P"] = "on"
+        # Corner2Part is on by default (ops#1431, notes 9.30): its construction is asserted here as
+        # it ships, FREECAD_CH_C2P unset (on, unbounded: its designed rings take 5 s to minutes).
+        # Tests 17c, 17d and 17g set it to assert the bound, off and a typo
+        cls.c2p = rm_c2p(None)
+        cls.c2p.__enter__()
 
     @classmethod
     def tearDownClass(cls):
-        import os
-
-        if cls.oldBound is None:
-            del os.environ["FREECAD_CH_C2P"]
-        else:
-            os.environ["FREECAD_CH_C2P"] = cls.oldBound
+        cls.c2p.__exit__(None, None, None)
 
     def newFaces(self, base, result, scale=1.0):
         """The result's faces that lie in no base face's plane; asserts every base plane kept"""
@@ -14246,7 +14298,10 @@ class RingMitreTest(unittest.TestCase):
                 result = base.makeFillet(r, picks)
                 new, creases = self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=r > 5)
                 self.assertEqual(len(result.Faces), 50)
-                dv = result.cut(base).Volume - base.cut(result).Volume
+                # dV by Shape.Volume (9.30): built in sectors at r 6, result.cut(base) is OCCT's
+                # hardest Boolean (the two share almost every face) and comes back wrong (9.30's
+                # open item), though the result is valid and later features on it work (17h)
+                dv = result.Volume - base.Volume
                 if onshape is not None:
                     self.assertLessEqual(abs(dv - onshape), 1e-5 * onshape)
                 # The 4 loft|loft creases (mirrored vertices at 60, 150, 240, 330 degrees) in their hip's
@@ -14549,18 +14604,22 @@ class RingMitreTest(unittest.TestCase):
     def testCorner2PartUnmeasuredLoftRoundRefused(self):
         """17b. A loft's round the rolling ball's correction does not measure (here switched off) is
         refused, not built as if exact: h6b at r 2 does not give Corner2Part's 50 faces (review
-        mac1136d, 1: OCCT's round is 6.7e-6 off a ball, over the 2e-6 bound)"""
+        mac1136d, 1: OCCT's round is 6.7e-6 off a ball, over the 2e-6 bound). Both constructions refuse
+        it (9.30, 3), and the base's vertex and edge tolerances are as before (9.31, 2)"""
         import os
 
         base, picks = rm_ring_h6b()
+        before = rm_tolerances(base)
         old = os.environ.get("FREECAD_CH_ROLLINGBALL")
         os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
         try:
             try:
                 result = base.makeFillet(2.0, picks)
             except Exception:
+                self.assertEqual(rm_tolerances(base), before)
                 return
             self.assertNotEqual(len(result.Faces), 50)
+            self.assertEqual(rm_tolerances(base), before)
         finally:
             if old is None:
                 del os.environ["FREECAD_CH_ROLLINGBALL"]
@@ -14568,11 +14627,12 @@ class RingMitreTest(unittest.TestCase):
                 os.environ["FREECAD_CH_ROLLINGBALL"] = old
 
     def testCorner2PartCostBound(self):
-        """17c. Corner2Part's cost bound (ops#1370): h6b at r 2 costs its construction about 34 s of
-        computing time (four reaches, 12 loft and plane rounds cut by their partners), 7 times the
-        bound of 5 s (the test hook FREECAD_CH_C2P=5). With the bound on, Corner2Part refuses and
-        today's outcome stands: the same as where it refuses for another reason (test 17b's
-        unmeasured round), never its 50 faces, and well inside the time the construction takes"""
+        """17c. Corner2Part's cost bound (ops#1370): h6b at r 2 costs its construction about 30 s of
+        computing time in sectors before they refuse, and 9.4's construction about 110 s more (9.30,
+        3), many times the bound of 5 s (the test hook FREECAD_CH_C2P=5). The bound's refusal is final
+        (9.31, 3): Corner2Part refuses within it and today's outcome stands, the same as where it
+        refuses for another reason (test 17b's unmeasured round), never its 50 faces, and well inside
+        the time the construction takes"""
         import os
         import time
 
@@ -14585,13 +14645,10 @@ class RingMitreTest(unittest.TestCase):
                 return ("error", str(refused))
             return ("built", len(result.Faces), round(result.Volume, 6), result.isValid())
 
-        os.environ["FREECAD_CH_C2P"] = "5"
-        try:
+        with rm_c2p("5"):
             start = time.process_time()
             bounded = outcome()
             spent = time.process_time() - start
-        finally:
-            os.environ["FREECAD_CH_C2P"] = "on"
         old = os.environ.get("FREECAD_CH_ROLLINGBALL")
         os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
         try:
@@ -14609,55 +14666,172 @@ class RingMitreTest(unittest.TestCase):
             mitres = "the vertex mitres refused: "
             self.assertEqual(refused[0], "error")
             self.assertIn(mitres + "Corner2Part: past its cost bound of 5 s", bounded[1])
+            # (final: no second attempt, so no second reason)
+            self.assertNotIn("the sectors refused before", bounded[1])
             self.assertEqual(bounded[1].split(mitres)[0], refused[1].split(mitres)[0])
         self.assertLess(spent, 25.0)
 
-    def testCorner2PartOffByDefault(self):
-        """17d. Corner2Part is off in this release (ops#1370): with the test hook unset, h6b at r 2
-        (test 17c's ring) gives today's outcome, refused at Corner2Part's entry before any Boolean
-        with its own reason, the same as where it refuses for another reason (test 17b's
-        unmeasured round), never its 50 faces, and far below Corner2Part's cost"""
-        import os
+    def testCorner2PartOnByDefault(self):
+        """17d. Corner2Part is on by default (ops#1431; 9.30, 1): with FREECAD_CH_C2P unset, h6b at r 5
+        builds as with "on": F38 -> F50, and the same edges, vertices and volume. With "off" it refuses
+        at its entry before any Boolean, and today's outcome stands (h6b at r 2: OCCT's corner blend, or
+        the error that names the refusal), never Corner2Part's 50 faces, far below its cost"""
         import time
 
         base, picks = rm_ring_h6b()
 
-        def outcome():
+        def outcome(r):
             try:
-                result = base.makeFillet(2.0, picks)
+                result = base.makeFillet(r, picks)
             except Exception as refused:  # pylint: disable=broad-exception-caught
                 return ("error", str(refused))
-            return ("built", len(result.Faces), round(result.Volume, 6), result.isValid())
+            return (
+                "built",
+                len(result.Faces),
+                len(result.Edges),
+                len(result.Vertexes),
+                round(result.Volume, 6),
+                result.isValid(),
+            )
 
-        del os.environ["FREECAD_CH_C2P"]
-        try:
+        with rm_c2p(None):
+            unset = outcome(5.0)
+        with rm_c2p("on"):
+            on = outcome(5.0)
+        self.assertEqual(unset[:2], ("built", 50))
+        self.assertEqual(unset, on)
+        with rm_c2p("off"):
             start = time.process_time()
-            off = outcome()
+            off = outcome(2.0)
             spent = time.process_time() - start
-        finally:
-            os.environ["FREECAD_CH_C2P"] = "on"
-        old = os.environ.get("FREECAD_CH_ROLLINGBALL")
-        os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
-        try:
-            refused = outcome()
-        finally:
-            if old is None:
-                del os.environ["FREECAD_CH_ROLLINGBALL"]
-            else:
-                os.environ["FREECAD_CH_ROLLINGBALL"] = old
-        # Today's outcome, the same as the reference run's. OCCT's corner blend on this ring moves
-        # with round-off (PLATFORM_LOCAL), so it may build on another platform, as 17c allows;
-        # an error names the refusal: the release's here, 17b's there
-        mitres = "the vertex mitres refused: "
-        self.assertEqual(off[0], refused[0])
+        # OCCT's corner blend on this ring moves with round-off (PLATFORM_LOCAL): it may build on
+        # another platform; an error names the refusal
         if off[0] == "error":
-            self.assertIn(mitres + "Corner2Part: off in this release (ops#1370)", off[1])
-            self.assertEqual(off[1].split(mitres)[0], refused[1].split(mitres)[0])
+            self.assertIn("the vertex mitres refused: Corner2Part: off (FREECAD_CH_C2P=off)", off[1])
         else:
             self.assertNotEqual(off[1], 50)
-            self.assertEqual(off[1:], refused[1:])
-        # Refused at entry: far below the unbounded construction's 34 s and 17c's 5 s bound
         self.assertLess(spent, 5.0)
+
+    def testCorner2PartNineFourAfterTheSectors(self):
+        """17e. 9.30, 3: h6b at r 2, where the sectors refuse (the fuse adds 43.8 for the fills' 11.05),
+        is built by 9.4's construction on the untouched base: one valid solid, F38 -> F50 with 4
+        cylinders and 8 rolling-ball rounds, the faces, edges and volume (by Shape.Volume) of 9.4's
+        build before the change (FREECAD_CH_C2P=on at 7845ff94d6, which built h6b by 9.4 alone: F50,
+        E124 V76: no rail in pieces at r 2), every base face's name
+        resolving to one face of its kind (as 15b). No switch builds by 9.4 alone now, so the names
+        are not compared with such a build here"""
+        base, picks = rm_ring_h6b()
+        base.Tag = 1  # a tagged shape gets an element map
+        result = base.makeFillet(2.0, picks)
+        self.assertPartRing(base, result, picks, 2.0, cylinders=4, splines=8)
+        self.assertEqual(len(result.Faces), 50)
+        self.assertEqual(len(result.Edges), 124)
+        self.assertEqual(len(result.Vertexes), 76)
+        self.assertEqual(rm_rails_in_pieces(base, result), 0)
+        dv = result.Volume - base.Volume
+        self.assertLessEqual(abs(dv - 43.817846434), 1e-9 * 43.817846434, dv)
+        for i, face in enumerate(base.Faces):
+            own = "Face%d;" % (i + 1)
+            images = {index for name, index in result.ElementMap.items() if name.startswith(own)}
+            with self.subTest(face=own):
+                self.assertEqual(len(images), 1, images)
+                self.assertEqual(result.getElement(images.pop()).Surface.TypeId, face.Surface.TypeId)
+
+    def testFanningRingRefusalIsFinal(self):
+        """17f. 9.31, 3: a ring that fans never goes to 9.4's construction (its ruled solids fold
+        there, 9.26). The twisted ring at phi 20, where the sectors refuse (test 18b), keeps today's
+        outcome in the time of the sectors' refusal alone (today 0.9 s on Windows, where it gets OCCT's corner blend; 9.4 would take
+        minutes), and the base's vertex and edge tolerances are as before the refused attempt (9.31, 2)"""
+        import time
+
+        r = 4.15 * 2 * 10.0 * math.sin(math.pi / 12)
+        base, picks = rm_ring_twisted(20.0)
+        before = rm_tolerances(base)
+        start = time.process_time()
+        try:
+            result = base.makeFillet(r, picks)
+        except Exception as refused:  # pylint: disable=broad-exception-caught
+            self.assertNotIn("the sectors refused before", str(refused))
+        else:
+            self.assertNotEqual(len(result.Faces), 50)
+        spent = time.process_time() - start
+        self.assertEqual(rm_tolerances(base), before)
+        self.assertLess(spent, 5.0)
+
+    def testCorner2PartRailsWhole(self):
+        """17g. 9.30, 6; 9.31, 7 to 9: the second unify, edges only at 1e-6, every base vertex kept. h6b
+        at r 5 and 6 (in sectors): F50 E124 V76 (RB308's count), no vertex of the result outside the
+        base's with exactly two edges on the same two faces (a plane round's rail in two pieces: 8
+        before the unify, one piece 1.7e-5 long at r 6, inside its vertex's tolerance of 3.5e-5), and
+        OCCT's self check passes (at r 6 it failed before); dV (by Shape.Volume) Onshape's to 1e-5. r 6
+        under a typo of the switch ("yes"), which builds as unset, with a warning. The two
+        constructions' agreement (9.31, 1) needs 9.4 alone, which no switch gives: not asserted here"""
+        base, picks = rm_ring_h6b()
+        for r, value, onshape in ((5.0, None, 290.065512308), (6.0, "yes", 425.472521660)):
+            with self.subTest(r=r), rm_c2p(value):
+                result = base.makeFillet(r, picks)
+                self.assertPartRing(base, result, picks, r, cylinders=4, splines=8, split=r > 5)
+                self.assertEqual(len(result.Faces), 50)
+                self.assertEqual(len(result.Edges), 124)
+                self.assertEqual(len(result.Vertexes), 76)
+                self.assertEqual(rm_rails_in_pieces(base, result), 0)
+                result.check(True)
+                dv = result.Volume - base.Volume
+                self.assertLessEqual(abs(dv - onshape), 1e-5 * onshape, dv)
+
+    def testLaterFeaturesOnASectorRing(self):
+        """17h. Ordinary later features on a ring built in sectors (9.30): h6b at r 6 with the
+        default. (a) A pocket through the plane roof face of sector 0, well away from the rounds: a
+        vertical cylinder of radius 3 at plan radius 40 on the sector's bisector, from z -10 up
+        through the roof; it removes pi 3^2 (z_roof(c) + 10), the roof a plane (its mean height over
+        the disc is its height at the centre). (b) A pocket that crosses the loft roof face of sector 1
+        and its round (radius 3 at plan radius 15 on the bisector at 45 degrees): the Boolean meets a
+        loft, its round and the rail; no closed form, so one valid solid, check(True) and a volume
+        strictly smaller. (c) A further fillet of radius 1 on a bottom outer edge (z -20, between the
+        slab's corners 0 and 1), which the rounds do not touch: it removes what the same fillet
+        removes from the base (6.8314: 1.8e-4 more than the prism to its end walls, A L + 2 cot 30 M,
+        by OCCT's ends), to 1e-5 (Shape.Volume's own error on the lofts: the dV on 9.4's and on the
+        sectors' ring differ from the base's by 1.4e-6). dV by Shape.Volume throughout"""
+        base, picks = rm_ring_h6b()
+        ring = base.makeFillet(6.0, picks)
+        self.assertEqual(len(ring.Faces), 50)
+        eave, top = rm_h6b_points()
+
+        def disc(radius, angle):
+            a = math.radians(angle)
+            return V(radius * math.cos(a), radius * math.sin(a), 0.0)
+
+        def pocket(centre):
+            tool = Part.makeCylinder(3.0, 40.0, V(centre.x, centre.y, -10.0), V(0, 0, 1))
+            return ring.cut(tool)
+
+        def sound(result):
+            self.assertTrue(result.isValid())
+            self.assertEqual(len(result.Solids), 1)
+            result.check(True)
+
+        with self.subTest("plane roof"):
+            c = disc(40.0, 15.0)
+            n = (top[1] - top[0]).cross(eave[0] - top[0])
+            z = top[0].z - (n.x * (c.x - top[0].x) + n.y * (c.y - top[0].y)) / n.z
+            result = pocket(c)
+            sound(result)
+            expected = -math.pi * 9.0 * (z + 10.0)
+            self.assertLessEqual(abs(result.Volume - ring.Volume - expected), 1e-6 * abs(expected))
+        with self.subTest("loft and round"):
+            result = pocket(disc(15.0, 45.0))
+            sound(result)
+            self.assertLess(result.Volume, ring.Volume - 1.0)
+        with self.subTest("bottom edge"):
+            bot = rm_ngon(60.0, -20.0)
+            edge = edge_between(ring, tuple(bot[0]), tuple(bot[1]))
+            result = ring.makeFillet(1.0, [edge])
+            sound(result)
+            alone = base.makeFillet(1.0, [edge_between(base, tuple(bot[0]), tuple(bot[1]))])
+            expected = alone.Volume - base.Volume
+            prism = -(fillet_section(1.0) * (bot[1] - bot[0]).Length + 2.0 * math.sqrt(3.0) * (5.0 / 6.0 - math.pi / 4.0))
+            self.assertLess(abs(expected - prism), 1e-4 * abs(prism))
+            self.assertLessEqual(abs(result.Volume - ring.Volume - expected), 1e-5 * abs(expected))
 
     def testCorner2PartNeutral(self):
         """18. Rings Corner2Part does not take keep section 4's construction: h6 at r 5 and notch D

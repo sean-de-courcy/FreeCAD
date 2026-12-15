@@ -23702,16 +23702,16 @@ RuledEdge ruledEdge(const Context& ctx, const TopoDS_Edge& edge)
     return out;
 }
 
-/** Corner2Part in this release (ops#1370): off. Its Booleans on the extended rounds cost seconds
- * each, and the reach's doublings rebuild every round: a 12-edge ring of lofts took minutes where
- * OCCT's corner blend takes under a second. A bound on computing time would make one saved file
- * build differently on a fast and a slow machine, so Corner2Part refuses (9.5) at entry, before
- * any Boolean, and today's outcome (OCCT's corner blend and the crease warning, or its error)
- * stands on every machine. Tests of the construction itself (as FREECAD_CH_ROLLINGBALL) set the
- * environment's FREECAD_CH_C2P: "on" builds with no bound; a number of seconds builds with that
- * bound of CPU time of the thread that builds the ring (the clock of GeometryTimeLimit,
- * KernelBudget::limit()), checked before each of its Booleans and each doubling, so a single
- * Boolean can run past it. Unset or anything else: off
+/** Corner2Part is on (ops#1431, notes 9.30 and 9.31; Sean 12-14: "flip when fast"): a ring that
+ * corner2PartRing() takes is built in sectors (9.28), and by 9.4's construction where the sectors
+ * refuse (constructCorner2Part()), with no bound on computing time: a bound would make one saved
+ * file build differently on a fast and a slow machine (R4). The environment's FREECAD_CH_C2P is for
+ * tests and measuring (as FREECAD_CH_ROLLINGBALL): unset, empty or "on" builds with no bound; "off"
+ * refuses (9.5) at entry, before any Boolean, so that today's outcome (OCCT's corner blend and the
+ * crease warning, or its error) stands; a positive number of seconds builds with that bound of CPU
+ * time of the thread that builds the ring (the clock of GeometryTimeLimit, KernelBudget::limit()),
+ * checked before each of its Booleans and each doubling, so a single Boolean can run past it, and one
+ * bound covers both attempts. Anything else builds as unset, with one warning that names the value
  */
 constexpr double corner2PartOff = -1.0;
 
@@ -23736,19 +23736,37 @@ double corner2PartBound()
         text = value;
     }
 #endif
-    if (text.empty()) {
-        return corner2PartOff;
-    }
-    if (text == "on") {
+    if (text.empty() || text == "on") {
         return 0.0;
+    }
+    if (text == "off") {
+        return corner2PartOff;
     }
     char* end = nullptr;
     const double seconds = std::strtod(text.c_str(), &end);
-    return end != text.c_str() && *end == '\0' && seconds > 0.0 ? seconds : corner2PartOff;
+    if (end != text.c_str() && *end == '\0' && seconds > 0.0) {
+        return seconds;
+    }
+    FC_WARN("Corner2Part: FREECAD_CH_C2P=\"" << text << "\" is not on, off or a positive number of "
+            "seconds: built as unset (on, no bound)");
+    return 0.0;
 }
 
-/// Refuses where Corner2Part is off; sets the deadline for one constructCorner2Part() and clears
-/// it after
+/** A refusal of Corner2Part that starts no second attempt (9.30, 3, as 9.31, 3 and 6 turned it):
+ * off, the bound on computing time, material in a round's air (the sectors' local check 5), and
+ * (constructCorner2Part()) any refusal of a ring that fans, where 9.4's ruled solids fold (9.26).
+ * A type, never a match on a refusal's text
+ */
+struct C2pFinalRefusal: Refusal
+{};
+
+[[noreturn]] void refuseFinal(const std::string& reason)
+{
+    throw C2pFinalRefusal {{reason}};
+}
+
+/// Refuses where Corner2Part is off; sets the deadline for one constructCorner2Part() (both its
+/// attempts) and clears it after
 struct C2pBudget
 {
     C2pBudget()
@@ -23756,7 +23774,7 @@ struct C2pBudget
     {
         c2pBound = corner2PartBound();
         if (c2pBound < 0.0) {
-            refuse("Corner2Part: off in this release (ops#1370)");
+            refuseFinal("Corner2Part: off (FREECAD_CH_C2P=off)");
         }
         c2pDeadline = c2pBound > 0.0 ? start + c2pBound : -1.0;
     }
@@ -23777,8 +23795,10 @@ struct C2pBudget
 void c2pWithinBound(const std::string& what)
 {
     if (c2pDeadline >= 0.0 && KernelBudget::threadCpuSeconds() > c2pDeadline) {
-        refuse("Corner2Part: past its cost bound of " + describe(c2pBound) + " s of computing time, before "
-               + what);
+        refuseFinal(
+            "Corner2Part: past its cost bound of " + describe(c2pBound) + " s of computing time, before "
+            + what
+        );
     }
 }
 
@@ -25340,7 +25360,7 @@ Bnd_Box boxOf(const TopoDS_Shape& shape)
     return box;
 }
 
-/** The rounds and tools of a fanning ring (9.28): fills[i] = T_i = (G_i in its widened sector) less
+/** The rounds and tools of a ring in sectors (9.28; every ring first, 9.30): fills[i] = T_i = (G_i in its widened sector) less
  * its two neighbours' rounded airs; workBase is the base with its lofts on the grown patches.
  * Checked here: (a) a round in its sector has no face on its slab's ends; (b) a tool has no face on
  * a neighbour's zone plane (the crease lies in the zone); 5, local: inside its sector the base is
@@ -25360,7 +25380,7 @@ void sectorTools(
 {
     const size_t n = ring.size();
     if (n < 3) {
-        refuse("Corner2Part: a fanning ring of fewer than three edges");
+        refuse("Corner2Part: a ring of fewer than three edges in sectors");
     }
     double clock = KernelBudget::threadCpuSeconds();
     auto spent = [&clock](const char* what) {
@@ -25630,7 +25650,8 @@ void sectorTools(
         );
         const double hollow = (blockVolume - air) - volumeOf(material) + inAir;
         if (inAir > 1e-5 * blockVolume) {
-            refuse(
+            // Final (9.31, 3): 9.4's check 5 looks in the fill's own box only, so it may not see this
+            refuseFinal(
                 "Corner2Part: the base has material in a round's air inside its sector ("
                 + describe(inAir) + ")"
             );
@@ -25755,30 +25776,106 @@ bool corner2PartRing(
     }
 }
 
-/** Corner2Part's construction of a ring that corner2PartRing() takes (9.4). Refuses (9.5) where a
- * check fails, so that today's outcome stands
+/// The vertices of a shape outside `except` that have exactly two distinct edges, neither degenerate
+/// nor a seam, both on the same two distinct faces (9.31, 7 and 8): a rail left in pieces
+int railsInPieces(const TopoDS_Shape& shape, const TopTools_IndexedMapOfShape& except)
+{
+    TopTools_IndexedDataMapOfShapeListOfShape vertexEdges;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vertexEdges);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndUniqueAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    int count = 0;
+    for (int k = 1; k <= vertexEdges.Extent(); ++k) {
+        if (except.Contains(vertexEdges.FindKey(k))) {
+            continue;
+        }
+        std::vector<TopTools_IndexedMapOfShape> faces;
+        bool other = false;
+        for (const auto& e : vertexEdges.FindFromIndex(k)) {
+            const TopoDS_Edge& edge = TopoDS::Edge(e);
+            if (BRep_Tool::Degenerated(edge)) {
+                continue;
+            }
+            TopTools_IndexedMapOfShape on;
+            bool seam = false;
+            for (const auto& f : edgeFaces.FindFromKey(edge)) {
+                seam = seam || BRep_Tool::IsClosed(edge, TopoDS::Face(f));
+                on.Add(f);
+            }
+            if (seam) {
+                continue;
+            }
+            if (on.Extent() != 2) {
+                other = true;
+            }
+            faces.push_back(on);
+        }
+        if (other || faces.size() != 2 || !faces[1].Contains(faces[0](1))
+            || !faces[1].Contains(faces[0](2))) {
+            continue;
+        }
+        ++count;
+    }
+    return count;
+}
+
+/// The tolerances of a shape's vertices and edges (9.31, 2): recorded before Corner2Part's first
+/// attempt and set back after every refused one (swapHipNeedles() runs SameParameter and
+/// UpdateTolerances on faces that keep edges the fuse shares with the base)
+struct C2pTolerances
+{
+    explicit C2pTolerances(const TopoDS_Shape& shape)
+    {
+        TopExp::MapShapes(shape, TopAbs_VERTEX, shapes);
+        TopExp::MapShapes(shape, TopAbs_EDGE, shapes);
+        for (int k = 1; k <= shapes.Extent(); ++k) {
+            tolerances.push_back(of(shapes(k)));
+        }
+    }
+    static double of(const TopoDS_Shape& shape)
+    {
+        return shape.ShapeType() == TopAbs_VERTEX ? BRep_Tool::Tolerance(TopoDS::Vertex(shape))
+                                                  : BRep_Tool::Tolerance(TopoDS::Edge(shape));
+    }
+    void restore(const char* after) const
+    {
+        int moved = 0;
+        double rise = 0.0;
+        for (int k = 1; k <= shapes.Extent(); ++k) {
+            const double now = of(shapes(k));
+            if (now != tolerances[k - 1]) {
+                ++moved;
+                rise = std::max(rise, now - tolerances[k - 1]);
+                ShapeFix_ShapeTolerance().SetTolerance(shapes(k), tolerances[k - 1], shapes(k).ShapeType());
+            }
+        }
+        if (moved > 0) {
+            FC_LOG(
+                "Corner2Part: " << moved << " tolerance(s) of the base's vertices and edges set back after "
+                                << after << " refused (largest rise " << rise << ")"
+            );
+        }
+    }
+    TopTools_IndexedMapOfShape shapes;
+    std::vector<double> tolerances;
+};
+
+/** One attempt of Corner2Part's construction (9.30, 3) on a ring that corner2PartRing() takes: in
+ * sectors (9.28) or by 9.4's reach. Refuses (9.5) where a check fails; maps into its own mapper
  */
-TopoDS_Shape constructCorner2Part(
+TopoDS_Shape corner2PartAttempt(
+    const Context& ctx,
     const TopoDS_Shape& baseShape,
-    const std::vector<TopoDS_Shape>& edges,
-    const Request& request,
+    const std::vector<RuledEdge>& ring,
+    double radius,
+    bool sectors,
+    const C2pBudget& budget,
     ShapeMapper& mapper
 )
 {
-    const C2pBudget budget;
-    const TopoShape base(baseShape);
-    Context ctx(base, request);
-    for (const auto& edge : edges) {
-        if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
-            ctx.selected.Add(edge);
-        }
-    }
-    const double radius = request.size1;
-    std::vector<RuledEdge> ring;
     bool lofts = false;
-    for (int i = 1; i <= ctx.selected.Extent(); ++i) {
-        ring.push_back(ruledEdge(ctx, TopoDS::Edge(ctx.selected(i))));
-        lofts = lofts || ring.back().loft;
+    for (const auto& edge : ring) {
+        lofts = lofts || edge.loft;
     }
     const size_t n = ring.size();
     // The reach (9.4): doubled until no fill keeps a face of its end caps, at most 16 r (4 r with a
@@ -25803,13 +25900,12 @@ TopoDS_Shape constructCorner2Part(
     // (from r / 4: a parting vertex's crease is near it, and a run-on along a loft's extended patch
     // is the shorter the better)
     double reach = 0.25 * radius;
-    // A ring with a loft that fans out takes the sectors (9.28): its base's lofts on grown patches
-    const bool sectors = fanningRing(ring, radius);
+    // In sectors (9.28): the base's lofts on grown patches
     TopoDS_Shape workBase = baseShape;
     Handle(BRepTools_History) growHistory;
     std::vector<C2pGrown> grownPatches;
     if (sectors) {
-        FC_LOG("Corner2Part: a loft of the ring fans out: its rounds are built in their sectors");
+        FC_LOG("Corner2Part: the rounds are built in their sectors");
         sectorTools(ctx, baseShape, ring, radius, workBase, growHistory, grownPatches, rounds, fills);
     }
     // The round that kept an end cap at the last reach: cut first at the next, since a pass with a
@@ -26003,6 +26099,45 @@ TopoDS_Shape constructCorner2Part(
             stages.emplace_back(shrinkHistory, shape);
         }
     }
+    {
+        // The second unify (9.30, 6; 9.31, 7 and 8): edges only (refine's face merge keeps OCCT's
+        // tolerances), lines and circles only, at 1e-6. A plane round's rail that the Booleans leave
+        // in two pieces (their lines agree to round-off; h6b: 8 of them at r 5 and 6, one piece
+        // shorter than its vertex's tolerance at r 6) becomes one edge; every image of a base vertex
+        // is kept, so that an edge the user's model has in two pieces stays so. Its history is a
+        // stage, so that names follow
+        TopTools_IndexedMapOfShape kept;
+        for (TopExp_Explorer it(baseShape, TopAbs_VERTEX); it.More(); it.Next()) {
+            for (const auto& image : imagesThrough(stages, 0, it.Current())) {
+                if (image.ShapeType() == TopAbs_VERTEX) {
+                    kept.Add(image);
+                }
+            }
+        }
+        ShapeUpgrade_UnifySameDomain rails(shape, true, false, false);
+        rails.SetLinearTolerance(1e-6);
+        rails.SetAngularTolerance(1e-6);
+        for (int k = 1; k <= kept.Extent(); ++k) {
+            rails.KeepShape(kept(k));
+        }
+        rails.Build();
+        shape = rails.Shape();
+        stages.emplace_back(rails.History(), shape);
+        for (int k = 1; k <= kept.Extent(); ++k) {
+            if (stages.back().images(kept(k)).empty()) {
+                refuse("Corner2Part: the unify of the rails removed a vertex of the base");
+            }
+        }
+        TopTools_IndexedMapOfShape baseVertices;
+        for (TopExp_Explorer it(baseShape, TopAbs_VERTEX); it.More(); it.Next()) {
+            for (const auto& image : imagesThrough(stages, 0, it.Current())) {
+                baseVertices.Add(image);
+            }
+        }
+        // (not a refusal: a valid solid with a rail in two pieces is nearer Onshape than today's
+        // outcome; 9.31, 7)
+        FC_LOG("Corner2Part: a rail left in pieces: " << railsInPieces(shape, baseVertices));
+    }
     // Checks of the result (9.4): 4, soundness; the volume against the fills' union
     if (const int solids = countSolids(shape); solids != 1) {
         refuseBoolean("Corner2Part: the result is " + std::to_string(solids) + " solids, not one");
@@ -26086,6 +26221,95 @@ TopoDS_Shape constructCorner2Part(
                               << " s of computing time"
     );
     return shape;
+}
+
+/** Corner2Part's construction of a ring that corner2PartRing() takes (9.30, as 9.31 amends it): in
+ * sectors (9.28) first, and where they refuse, unless the refusal is final (C2pFinalRefusal, or any
+ * refusal of a ring that fans, fanningRing()), by 9.4's construction on the untouched base: the
+ * base's vertex and edge tolerances are set back after every refused attempt, and each attempt maps
+ * into its own mapper, the winner's copied whole into the caller's. A Standard_Failure in the
+ * sectors starts 9.4 too; Base::Exception, std::exception and bad_alloc start nothing. Where both
+ * refuse, the refusal that leaves is 9.4's with the sectors' reason after it, so that today's
+ * outcome stands and both reasons are told. The caller's own checks after it (check 3's counts) are
+ * not retried: each attempt has passed them
+ */
+TopoDS_Shape constructCorner2Part(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    ShapeMapper& mapper
+)
+{
+    const C2pBudget budget;
+    const TopoShape base(baseShape);
+    Context ctx(base, request);
+    for (const auto& edge : edges) {
+        if (!edge.IsNull() && edge.ShapeType() == TopAbs_EDGE) {
+            ctx.selected.Add(edge);
+        }
+    }
+    const double radius = request.size1;
+    std::vector<RuledEdge> ring;
+    for (int i = 1; i <= ctx.selected.Extent(); ++i) {
+        ring.push_back(ruledEdge(ctx, TopoDS::Edge(ctx.selected(i))));
+    }
+    // A ring with a loft that fans out: 9.4's ruled solids fold there (9.26), so the sectors' refusal
+    // is final
+    const bool fans = fanningRing(ring, radius);
+    const C2pTolerances tolerances(baseShape);
+    std::string first;
+    try {
+        ShapeMapper attempt;
+        TopoDS_Shape shape = corner2PartAttempt(ctx, baseShape, ring, radius, true, budget, attempt);
+        mapper = std::move(attempt);
+        return shape;
+    }
+    catch (const C2pFinalRefusal&) {
+        tolerances.restore("the sectors");
+        throw;
+    }
+    catch (const Refusal& refusal) {
+        tolerances.restore("the sectors");
+        if (fans) {
+            throw;
+        }
+        first = refusal.reason;
+    }
+    catch (const Standard_Failure& e) {
+        tolerances.restore("the sectors");
+        if (fans) {
+            throw;
+        }
+        first = std::string("OCCT: ") + e.GetMessageString();
+    }
+    catch (...) {
+        tolerances.restore("the sectors");
+        throw;
+    }
+    FC_LOG(
+        "Corner2Part: the sectors refused (" << first << ") after " << budget.spent()
+                                             << " s: 9.4's construction on the base"
+    );
+    const std::string before = "; the sectors refused before: " + first;
+    try {
+        ShapeMapper attempt;
+        TopoDS_Shape shape = corner2PartAttempt(ctx, baseShape, ring, radius, false, budget, attempt);
+        mapper = std::move(attempt);
+        return shape;
+    }
+    catch (Refusal& refusal) {
+        tolerances.restore("9.4's construction");
+        refusal.reason += before;
+        throw;
+    }
+    catch (const Standard_Failure& e) {
+        tolerances.restore("9.4's construction");
+        refuse(std::string("OCCT: ") + e.GetMessageString() + before);
+    }
+    catch (...) {
+        tolerances.restore("9.4's construction");
+        throw;
+    }
 }
 
 }  // namespace
