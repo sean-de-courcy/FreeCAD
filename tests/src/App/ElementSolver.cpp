@@ -4649,6 +4649,182 @@ TEST(SplitFace, extentOutsideIsIgnored)
     EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
 }
 
+// With the faces' outlines (fingerprint version 5, ops#1303): a coplanar face whose box runs past
+// the old one's (Overlapping) while its outline only touches the old face's holds no point of it.
+
+namespace
+{
+
+// A face in the front plane (y 0, normal -y) with the convex outline through (x, z) \a corners,
+// in order, and the box, area and centroid they make.
+ElementFingerprint outlinedFront(const std::vector<std::pair<double, double>>& corners)
+{
+    double area = 0.0;
+    double cx = 0.0;
+    double cz = 0.0;
+    Base::Vector3d low(1e9, 0, 1e9);
+    Base::Vector3d high(-1e9, 0, -1e9);
+    std::vector<Base::Vector3d> outline;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto [x0, z0] = corners[i];
+        const auto [x1, z1] = corners[(i + 1) % corners.size()];
+        const double cross = x0 * z1 - x1 * z0;
+        area += cross / 2;
+        cx += (x0 + x1) * cross / 6;
+        cz += (z0 + z1) * cross / 6;
+        low = Base::Vector3d(std::min(low.x, x0), 0, std::min(low.z, z0));
+        high = Base::Vector3d(std::max(high.x, x0), 0, std::max(high.z, z0));
+        outline.emplace_back(x0, 0, z0);
+    }
+    auto fp = fingerprint('F',
+                          "Plane",
+                          std::abs(area),
+                          Base::Vector3d(cx / area, 0, cz / area),
+                          Base::Vector3d(0, -1, 0));
+    fp.extentMin = low;
+    fp.extentMax = high;
+    fp.outline = std::move(outline);
+    return fp;
+}
+
+ElementFingerprint withoutOutline(ElementFingerprint fp)
+{
+    fp.outline.clear();
+    return fp;
+}
+
+// Solves FrontNotch with these fingerprints of the old face, the hit (Face1) and the coplanar face
+// beside it (Face2).
+SolveOutcome solveOutlined(Data::SolvePolicy policy,
+                           const ElementFingerprint& old,
+                           const ElementFingerprint& hit,
+                           const ElementFingerprint& beside)
+{
+    FrontNotch notch;
+    auto input = notch.input(policy);
+    auto fps = notch.fingerprints;
+    fps["Face1"] = hit;
+    fps["Face2"] = beside;
+    input.entries[0].fingerprint = old;
+    measure(input, fps, nullptr);
+    return Data::solveOwner(input)[0];
+}
+
+const std::vector<Data::SolvePolicy> everyPolicy {Data::SolvePolicy::Expand,
+                                                  Data::SolvePolicy::One,
+                                                  Data::SolvePolicy::Equivalent};
+
+}  // namespace
+
+TEST(SplitFace, outlineInsideStillBreaks)
+{
+    // The triangle below a rectangle's diagonal, shrunk; the triangle above it is coplanar and
+    // shares the top and bottom faces. Their outlines only share the diagonal, but its box lies
+    // within the old one (Inside): an outline samples curved sides inside the face, so a piece
+    // within the old box is never skipped by its outline. Broken, as by the boxes.
+    const auto old = outlinedFront({{0, 0}, {20, 0}, {20, 10}});
+    const auto hit = outlinedFront({{0.5, 0}, {20, 0}, {20, 9.75}});
+    const auto above = outlinedFront({{0, 0}, {20, 10}, {0, 10}});
+    ASSERT_LT(*hit.size, *old.size);
+    for (auto policy : {Data::SolvePolicy::Expand, Data::SolvePolicy::One}) {
+        auto outcome = solveOutlined(policy, old, hit, above);
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << static_cast<int>(policy);
+        EXPECT_EQ(outcome.evidence, "split: a coplanar face beside it, Face2");
+    }
+}
+
+TEST(SplitFace, outlineRingCornerIsIgnored)
+{
+    // XL Atta Gypsum (ops#1303): mitred faces in a ring round a square opening, the bottom one
+    // referenced. A clearance grew: every face of the ring shrank. The right one's box overlaps the
+    // old bottom one's at the corner (Overlapping, which breaks under every policy by the boxes);
+    // their outlines share the mitre only. The hit stands under every policy.
+    const auto old = outlinedFront({{-20, -20}, {20, -20}, {10, -10}, {-10, -10}});
+    const auto hit = outlinedFront({{-19.9, -19.9}, {19.9, -19.9}, {10, -10}, {-10, -10}});
+    const auto right = outlinedFront({{19.9, -19.9}, {19.9, 19.9}, {10, 10}, {10, -10}});
+    ASSERT_LT(*hit.size, *old.size);
+    for (auto policy : everyPolicy) {
+        EXPECT_EQ(describe(solveOutlined(policy, old, hit, right)), "exact Face1 0 [] ")
+            << static_cast<int>(policy);
+    }
+    const std::string pastEnd = "split: a coplanar face beside it runs past the old face, Face2";
+    //   without an outline on either side, the boxes decide
+    EXPECT_EQ(solveOutlined(Data::SolvePolicy::Expand, withoutOutline(old), hit, right).evidence,
+              pastEnd);
+    EXPECT_EQ(solveOutlined(Data::SolvePolicy::Expand, old, hit, withoutOutline(right)).evidence,
+              pastEnd);
+    //   the right face's mitre past the old one's by a few eps: they share an area
+    FrontNotch notch;
+    const double d = 4 * notch.eps;
+    const auto over = outlinedFront({{19.9, -19.9 - d}, {19.9, 19.9}, {10, 10}, {10 - d, -10}});
+    EXPECT_EQ(solveOutlined(Data::SolvePolicy::Expand, old, hit, over).evidence, pastEnd);
+    //   a box-less face (Unknown) is never skipped by its outline
+    auto unboxed = [](ElementFingerprint fp) {
+        fp.extentMin.reset();
+        fp.extentMax.reset();
+        return fp;
+    };
+    EXPECT_EQ(solveOutlined(Data::SolvePolicy::Expand, old, hit, unboxed(right)).status,
+              SolveStatus::Broken);
+    //   nor one beside an outline that may have been thinned (more than MaxOutline / 2 points)
+    auto many = old;
+    many.outline.clear();
+    const std::size_t count = ElementFingerprint::MaxOutline / 2 + 1;
+    for (std::size_t i = 0; i + 2 < count; ++i) {
+        // points along the bottom side, then the top corners
+        many.outline.emplace_back(-20 + 40.0 * i / (count - 3), 0, -20);
+    }
+    many.outline.emplace_back(10, 0, -10);
+    many.outline.emplace_back(-10, 0, -10);
+    ASSERT_GT(many.outline.size(), ElementFingerprint::MaxOutline / 2);
+    EXPECT_EQ(solveOutlined(Data::SolvePolicy::Expand, many, hit, right).evidence, pastEnd);
+}
+
+TEST(SplitFace, outlineApartBesideARealPiece)
+{
+    // The ring's bottom face, split as well: a slot cut off its left end (Face6, x -19.9..-12,
+    // which shares the old face's area). The right face of the ring is skipped by its outline;
+    // the piece is listed, alone.
+    FrontNotch notch;
+    notch.fingerprints["Face6"] = ElementFingerprint();
+    notch.neighbours["Face6"] = {"Face3", "Face4"};
+    auto input = notch.input(Data::SolvePolicy::Expand);
+    auto fps = notch.fingerprints;
+    fps["Face1"] = outlinedFront({{-10, -19.9}, {19.9, -19.9}, {10, -10}, {-10, -10}});
+    fps["Face2"] = outlinedFront({{19.9, -19.9}, {19.9, 19.9}, {10, 10}, {10, -10}});
+    fps["Face6"] = outlinedFront({{-19.9, -19.9}, {-12, -19.9}, {-12, -12}});
+    input.entries[0].fingerprint = outlinedFront({{-20, -20}, {20, -20}, {10, -10}, {-10, -10}});
+    measure(input, fps, nullptr);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_EQ(outcome.candidates, (std::vector<std::string> {"Face1", "Face6"}));
+    EXPECT_EQ(outcome.evidence, "split: a coplanar face beside it, Face6");
+}
+
+TEST(SplitFace, outlineOverlappingStillBreaks)
+{
+    // The notch with outlines: the rest of the old face (x 0..20) shares its area, within it
+    // (x 12..20) or running past its end (x 12..26).
+    auto rect = [](double x0, double x1) {
+        return outlinedFront({{x0, 0}, {x1, 0}, {x1, 10}, {x0, 10}});
+    };
+    for (auto policy : {Data::SolvePolicy::Expand, Data::SolvePolicy::One}) {
+        auto outcome = solveOutlined(policy, rect(0, 20), rect(0, 8), rect(12, 20));
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << static_cast<int>(policy);
+        EXPECT_EQ(outcome.candidates, (std::vector<std::string> {"Face1", "Face2"}));
+        EXPECT_EQ(outcome.evidence, "split: a coplanar face beside it, Face2");
+    }
+    for (auto policy : everyPolicy) {
+        auto outcome = solveOutlined(policy, rect(0, 20), rect(0, 8), rect(12, 26));
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << static_cast<int>(policy);
+        EXPECT_EQ(outcome.evidence,
+                  "split: a coplanar face beside it runs past the old face, Face2");
+    }
+    //   a piece that grew past the old face and still holds part of it: listed
+    auto outcome = solveOutlined(Data::SolvePolicy::Expand, rect(0, 20), rect(0, 8), rect(8.5, 40));
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The write-back of a PropertyLinkSub (Task 2 PR 7)
 

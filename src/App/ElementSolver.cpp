@@ -5688,6 +5688,26 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 if (relation == ExtentRelation::Outside) {
                     continue;
                 }
+                // Nor does a face whose box runs past the old one's while its outline shares no area
+                // with the old outline (ops#1303): mitred faces in a ring, whose boxes overlap at a
+                // corner and whose outlines meet along the mitre. Only then: an outline samples a
+                // curved side inside the face and a long one keeps every k-th point
+                // (ElementFingerprint::thinOutline), so a piece within the old box (Inside), a sliver
+                // at a rim, must stay listed; so must a box-less (Unknown) face, and one beside a
+                // thinned outline. Without an outline on either side, the boxes decide as above.
+                if (relation == ExtentRelation::Overlapping) {
+                    const auto& outline = fingerprintOf(pool.elements[k]).outline;
+                    const std::size_t thinned = ElementFingerprint::MaxOutline / 2;
+                    if (!saved.outline.empty() && !outline.empty() && saved.outline.size() <= thinned
+                        && outline.size() <= thinned
+                        && outlinesApart(saved.outline,
+                                         outline,
+                                         input.continuationDistance
+                                             * std::max(1.0, input.diagonal))
+                               .value_or(false)) {
+                        continue;
+                    }
+                }
                 const auto& faces = neighboursOf(index);
                 bool related = hitNeighbours.count(index) > 0
                     || std::any_of(faces.begin(), faces.end(), [&](const auto& face) {
