@@ -304,8 +304,10 @@ class PipeLegsRoundCorner(Legs):
     faces and lateral edges. Only the corner's outer side is rounded: the faces of profile edges
     1-3 on the two legs still meet (f1 and f3 along a shorter edge, beside a corner face in their
     plane), and the edge between the f4 faces is gone. With the solver, a reference to an f1 or f3
-    face breaks loudly: the corner face beside it in its plane could be a piece of it (the split
-    rule)."""
+    face keeps its face (ops#1303; it broke before): the corner face beside it in its plane holds
+    part of the old face and could be a piece of it (the split rule), but it gives the flat-face
+    attachment the same placement (Equivalent). The other leg's face holds no point of the old
+    face: its box runs past the old one's, but their outlines only meet along the mitre."""
 
     abstract = False
     DRAW, LEGS, CORNERS = L_DRAW, L_LEGS, ("AB",)
@@ -316,8 +318,6 @@ class PipeLegsRoundCorner(Legs):
             return found
         if key == "AB.c4":
             return h.BROKEN
-        if self.solver and key.endswith((".f1", ".f3")):
-            return h.Broken(found)
         return found
 
     def edit(self, doc):
