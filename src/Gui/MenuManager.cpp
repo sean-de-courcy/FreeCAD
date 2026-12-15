@@ -23,7 +23,6 @@
 
 #include <QApplication>
 #include <QMenu>
-#include <QMenuBar>
 
 
 #include "MenuManager.h"
@@ -195,81 +194,6 @@ MenuManager::MenuManager() = default;
 
 MenuManager::~MenuManager() = default;
 
-void MenuManager::setup(MenuItem* menuItems) const
-{
-    if (!menuItems) {
-        return;  // empty menu bar
-    }
-
-    QMenuBar* menuBar = getMainWindow()->menuBar();
-
-    // By right, it should be fine for more than one command action having the
-    // same shortcut but in different workbench. It should not require manual
-    // conflict resolving in this case, as the action in an inactive workbench
-    // is expected to be inactive as well, or else user may experience
-    // seemingly random shortcut miss firing based on the order he/she
-    // switches workbenches. In fact, this may be considered as an otherwise
-    // difficult to implement feature of context aware shortcut, where a
-    // specific shortcut can activate different actions under different
-    // workbenches.
-    //
-    // This works as expected for action adding to a toolbar. As Qt will ignore
-    // actions inside an invisible toolbar.  However, Qt refuse to do the same
-    // for actions in a hidden menu action of a menu bar. This is very likely a
-    // Qt bug, as the behavior does not seem to conform to Qt's documentation
-    // of Qt::ShortcutContext.
-    //
-    // Clearing the menu bar, and recreate it every time when switching
-    // workbench with only the active actions can solve this problem.
-    menuBar->clear();
-
-    QList<QAction*> actions = menuBar->actions();
-    for (auto& item : menuItems->getItems()) {
-        // search for the menu action
-        QAction* action = findAction(actions, QString::fromLatin1(item->command().c_str()));
-        if (!action) {
-            // There must be not more than one separator in the menu bar, so
-            // we can safely remove it if available and append it at the end
-            if (item->command() == "Separator") {
-                action = menuBar->addSeparator();
-                action->setObjectName(QLatin1String("Separator"));
-            }
-            else {
-                // create a new menu
-                std::string menuName = item->command();
-                QMenu* menu = menuBar->addMenu(QApplication::translate("Workbench", menuName.c_str()));
-                action = menu->menuAction();
-                menu->setObjectName(QString::fromLatin1(menuName.c_str()));
-                action->setObjectName(QString::fromLatin1(menuName.c_str()));
-            }
-
-            // set the menu user data
-            action->setData(QString::fromLatin1(item->command().c_str()));
-        }
-        else {
-            // put the menu at the end
-            menuBar->removeAction(action);
-            menuBar->addAction(action);
-            action->setVisible(true);
-            int index = actions.indexOf(action);
-            actions.removeAt(index);
-        }
-
-        // flll up the menu
-        if (!action->isSeparator()) {
-            setup(item, action->menu());
-        }
-    }
-
-    // hide all menus which we don't need for the moment
-    for (auto& action : actions) {
-        action->setVisible(false);
-    }
-
-    // enable update again
-    // menuBar->setUpdatesEnabled(true);
-}
-
 void MenuManager::setup(MenuItem* item, QMenu* menu) const
 {
     CommandManager& mgr = Application::Instance->commandManager();
@@ -335,51 +259,6 @@ void MenuManager::setup(MenuItem* item, QMenu* menu) const
     for (auto& action : actions) {
         menu->removeAction(action);
     }
-}
-
-void MenuManager::retranslate() const
-{
-    QMenuBar* menuBar = getMainWindow()->menuBar();
-    for (auto& action : menuBar->actions()) {
-        if (action->menu()) {
-            retranslate(action->menu());
-        }
-    }
-}
-
-void MenuManager::retranslate(QMenu* menu) const
-{
-    // Note: Here we search for all menus and submenus to retranslate their
-    // titles. To ease the translation for each menu the native name is set
-    // as user data. However, there are special menus that are created by
-    // actions for which the name of the according command name is set. For
-    // such menus we have to use the command's menu text instead. Examples
-    // for such actions are Std_RecentFiles, Std_Workbench or Std_FreezeViews.
-    CommandManager& mgr = Application::Instance->commandManager();
-    QByteArray menuName = menu->menuAction()->data().toByteArray();
-    Command* cmd = mgr.getCommandByName(menuName);
-    if (cmd) {
-        menu->setTitle(QApplication::translate(cmd->className(), cmd->getMenuText()));
-    }
-    else {
-        menu->setTitle(QApplication::translate("Workbench", (const char*)menuName));
-    }
-    for (auto& action : menu->actions()) {
-        if (action->menu()) {
-            retranslate(action->menu());
-        }
-    }
-}
-
-QAction* MenuManager::findAction(const QList<QAction*>& acts, const QString& item) const
-{
-    for (auto& action : acts) {
-        if (action->data().toString() == item) {
-            return action;
-        }
-    }
-
-    return nullptr;  // no item with the user data found
 }
 
 QList<QAction*> MenuManager::findActions(const QList<QAction*>& acts, const QString& item) const

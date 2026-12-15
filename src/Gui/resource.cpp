@@ -43,10 +43,8 @@
 #include "PreferencePages/DlgSettingsUI.h"
 #include "PreferencePages/DlgSettingsViewColor.h"
 #include "PreferencePages/DlgSettingsWorkbenchesImp.h"
-#include "PreferencePages/DlgSettingsAdvanced.h"
 #include "PreferencePages/DlgSettingsPDF.h"
 
-#include "Dialogs/DlgToolbarsImp.h"
 #include "Dialogs/DlgActionsImp.h"
 #include "Dialogs/DlgKeyboardImp.h"
 
@@ -73,7 +71,6 @@ WidgetFactorySupplier::WidgetFactorySupplier()
     //
     //
     new PrefPageProducer<DlgSettingsGeneral>          ( QT_TRANSLATE_NOOP("QObject","General") );
-    DlgSettingsGeneral::attachObserver();
     new PrefPageProducer<DlgSettingsDocumentImp>      ( QT_TRANSLATE_NOOP("QObject","General") );
     new PrefPageProducer<DlgSettingsSelection>        ( QT_TRANSLATE_NOOP("QObject","General") );
     new PrefPageProducer<DlgCustomKeyboardImp>        ( QT_TRANSLATE_NOOP("QObject","General") );
@@ -85,7 +82,6 @@ WidgetFactorySupplier::WidgetFactorySupplier()
     new PrefPageProducer<DlgSettingsUI>               ( QT_TRANSLATE_NOOP("QObject","Display") );
     new PrefPageProducer<DlgSettingsNavigation>       ( QT_TRANSLATE_NOOP("QObject","Display") );
     new PrefPageProducer<DlgSettingsViewColor>        ( QT_TRANSLATE_NOOP("QObject","Display") );
-    new PrefPageProducer<DlgSettingsAdvanced>         ( QT_TRANSLATE_NOOP("QObject","Display") );
     new PrefPageProducer<DlgSettingsWorkbenchesImp>   ( QT_TRANSLATE_NOOP("QObject","Workbenches") );
     new PrefPageProducer<DlgSettingsPDF>              ( QT_TRANSLATE_NOOP("QObject","Import-Export") );
     new PrefPageProducer<DlgSettingsMacroImp>         ( QT_TRANSLATE_NOOP("QObject", "Python"));
@@ -95,7 +91,6 @@ WidgetFactorySupplier::WidgetFactorySupplier()
     // ADD YOUR CUSTOMIZE PAGES HERE
     //
     //
-    new CustomPageProducer<DlgCustomToolbarsImp>;
     new CustomPageProducer<DlgCustomActionsImp>;
 #if defined(_USE_3DCONNEXION_SDK) || defined(SPNAV_FOUND)
     new CustomPageProducer<DlgCustomizeSpNavSettings>;
@@ -105,6 +100,7 @@ WidgetFactorySupplier::WidgetFactorySupplier()
     //
     //
     new WidgetProducer<Gui::InputField>;
+    new WidgetProducer<Gui::ToolBar>;  // Draft's and BIM's trays ask the factory for one
     new WidgetProducer<Gui::PrefSpinBox>;
     new WidgetProducer<Gui::PrefDoubleSpinBox>;
     new WidgetProducer<Gui::PrefLineEdit>;

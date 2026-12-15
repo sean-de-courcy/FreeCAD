@@ -63,9 +63,11 @@ class TestSelectAllInstances(unittest.TestCase):
         FreeCAD.closeDocument(self.doc.Name)
 
     def _get_tree_widget(self):
-        """Get the main tree widget."""
+        """Get the main tree widget (the model tree, not one of the shell's lists)."""
         mw = FreeCADGui.getMainWindow()
         for widget in mw.findChildren(QtWidgets.QTreeWidget):
+            if widget.metaObject().className() != "Gui::TreeWidget":
+                continue
             if widget.topLevelItemCount() > 0:
                 return widget
         return None

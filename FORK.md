@@ -670,7 +670,8 @@ names it.
 | `fix/i1428-refine-cocircular` | fix | ops#1428 | - | `integration` `eeef52e297` | `27d472534a` (fork PR 722), 2026-12-14 | never (fork feature) |
 | `fix/i1432-refine-ring-tolerance` | fix | ops#1432 | - | `integration` `fc0a5f70b3` (PR 722's head, merged in 27d472534a) | `ee831bf973` (fork PR 724), 2026-12-14 | never (fork fix; the B-spline merge's tolerance check) |
 | `fix/i-upgrade-check-speed` | fix | ops#1449 | - | `integration` `154207baf7` | `f7c7f72f61` (fork PR 726), 2026-12-14 | never (fork fix) |
-| `fix/i1136-gypsum-24` | fix | ops#1431, ops#1136 | - | `integration` `f7c7f72f61` | (fork PR 727) | drop if upstream's fillet builds Onshape's creases around a ring of lofts that fan out; Corner2Part is on by default, `FREECAD_CH_C2P=off` turns it off |
+| `fix/i1136-gypsum-24` | fix | ops#1431, ops#1136 | - | `integration` `f7c7f72f61` | `77a20034f0` (fork PR 727), 2026-12-15 | drop if upstream's fillet builds Onshape's creases around a ring of lofts that fan out; Corner2Part is on by default, `FREECAD_CH_C2P=off` turns it off |
+| `feat/gui-oneshot` | feat | ops#1419 | - | `integration` `eeef52e297` | (fork PR 725) | never (fork GUI, notes/gui-oneshot-design.md) |
 
 ## Fork-only commits in carried topics
 

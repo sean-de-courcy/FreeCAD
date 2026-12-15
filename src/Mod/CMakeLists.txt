@@ -102,10 +102,6 @@ if(BUILD_SPREADSHEET)
   add_subdirectory(Spreadsheet)
 endif(BUILD_SPREADSHEET)
 
-if(BUILD_START)
-    add_subdirectory(Start)
-endif(BUILD_START)
-
 if(BUILD_SURFACE)
   add_subdirectory(Surface)
 endif(BUILD_SURFACE)
@@ -127,6 +123,11 @@ endif(BUILD_TEST)
 if(BUILD_TUX)
     add_subdirectory(Tux)
 endif(BUILD_TUX)
+
+# FreeCAD-CH (ops#1419): the shell
+if(BUILD_GUI)
+    add_subdirectory(CHShell)
+endif(BUILD_GUI)
 
 if(BUILD_WEB)
     add_subdirectory(Web)

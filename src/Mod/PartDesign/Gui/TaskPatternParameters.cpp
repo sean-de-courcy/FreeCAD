@@ -293,6 +293,8 @@ void TaskPatternParameters::addOnshapeOptions(QWidget* widget)
     skip->setObjectName(QStringLiteral("checkSkip"));
     auto* skipped = new QLineEdit(widget);
     skipped->setObjectName(QStringLiteral("editSkipped"));
+    skipCheck = skip;
+    skipEdit = skipped;
     skipped->setPlaceholderText(
         pairs ? tr("Instances to skip, e.g. (1, 0), (2, 0)") : tr("Instances to skip, e.g. 1, 2")
     );
@@ -302,14 +304,23 @@ void TaskPatternParameters::addOnshapeOptions(QWidget* widget)
     ui->verticalLayout->addWidget(skip);
     ui->verticalLayout->addWidget(skipped);
 
-    connect(skip, &QCheckBox::toggled, this, [this, skipped](bool on) {
+    // (`kept`: what unticking took away comes back when the box is ticked again while the
+    // dialog is open; the completeness check's I4)
+    connect(skip, &QCheckBox::toggled, this, [this, skipped, kept = QString()](bool on) mutable {
         skipped->setVisible(on);
         if (on) {
             skipped->setFocus();
+            if (!kept.isEmpty()) {
+                skipped->setText(kept);
+                kept.clear();
+                Q_EMIT skipped->editingFinished();  // writes the list and updates the dots
+                return;
+            }
             updateSkipDots();
             return;
         }
         // Off, nothing is skipped
+        kept = skipped->text();
         skipped->clear();
         updateSkipDots();
         if (blockUpdate || !getObject()) {
@@ -645,7 +656,7 @@ void TaskPatternParameters::apply()
     }
 
     // The instances to skip, as typed (ops#640 rank 8)
-    if (auto skipped = findChild<QLineEdit*>(QStringLiteral("editSkipped"))) {
+    if (QLineEdit* skipped = skipEdit.data()) {
         auto skippedProp = freecad_cast<App::PropertyIntegerList*>(
             pattern->getPropertyByName("SkippedInstances")
         );
@@ -832,7 +843,7 @@ void TaskPatternParameters::updateSkipDots()
 {
     clearSkipDots();
     auto* linear = getObject<PartDesign::LinearPattern>();
-    auto* skip = findChild<QCheckBox*>(QStringLiteral("checkSkip"));
+    QCheckBox* skip = skipCheck.data();
     if (skip) {
         skip->setProperty("dots", QString());
     }
@@ -986,7 +997,7 @@ void TaskPatternParameters::toggleSkipped(long i, long j)
     const QString text = skippedText(values, true);
     setupTransaction();
     FCMD_OBJ_CMD(pattern, "SkippedInstances = " << skippedPython(text, true));
-    if (auto* field = findChild<QLineEdit*>(QStringLiteral("editSkipped"))) {
+    if (QLineEdit* field = skipEdit.data()) {
         field->setText(text);
     }
     updateSkipDots();

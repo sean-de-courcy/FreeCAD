@@ -81,6 +81,7 @@
 #include "PreferencePages/DlgSettingsCacheDirectory.h"
 #include "DocumentPy.h"
 #include "DocumentTabBar.h"
+#include "ChShell.h"
 #include "DocumentPresenceGui.h"
 #include "DocumentRecovery.h"
 #include "EditableDatumLabelPy.h"
@@ -161,7 +162,6 @@
 #include "QtWidgets.h"
 
 #include <FreeCADStyle.h>
-#include <OverlayManager.h>
 #include <ParamHandler.h>
 #include <Base/ServiceProvider.h>
 
@@ -497,7 +497,6 @@ void Application::initStyleParameterManager()
             bool tiledBG = hGrp->GetBool("TiledBackground", false);
 
             setStyleSheet(QString::fromStdString(sheet), tiledBG);
-            OverlayManager::instance()->refresh(nullptr, true);
         }
     );
 
@@ -644,6 +643,11 @@ Application::Application(bool GUIenabled)
         PyObject* tabsModule = DocumentTabs::pythonModule();
         Py_INCREF(tabsModule);
         PyModule_AddObject(module, "DocumentTabs", tabsModule);
+
+        // FreeCAD-CH (ops#1419): what the shell package needs, FreeCADGui.Shell
+        PyObject* shellModule = ChShell::pythonModule();
+        Py_INCREF(shellModule);
+        PyModule_AddObject(module, "Shell", shellModule);
 
         ExpressionBindingPy::init_type();
         Base::Interpreter().addType(ExpressionBindingPy::type_object(),
@@ -2887,9 +2891,6 @@ void Application::runApplication()
     Application app(true);
     StartupProcess::applyFirstStartPack();
     StartupProcess::reapplyPackColours();
-    if (StartupProcess::migrateForkSettings(App::GetApplication().GetUserParameter())) {
-        Base::Console().log("Settings: reset toolbars left by an earlier FreeCAD-CH build (ops#882)\n");
-    }
     MainWindow mw;
     mw.setProperty("QuitOnClosed", true);
 
@@ -3115,7 +3116,6 @@ void Application::reloadStyleSheet()
     d->styleParameterManager->reload();
 
     setStyleSheet(qssFile, tiledBackground);
-    OverlayManager::instance()->refresh(nullptr, true);
 }
 
 QString Application::replaceVariablesInQss(const QString& qssText)

@@ -208,17 +208,26 @@ class TestVariableStudioGui(unittest.TestCase):
     # -- the tab's window ---------------------------------------------------------------------
 
     def testTabOpensItsOwnTable(self):
-        """A new Variable Studio tab shows its own window: a table, not a 3D view; the Part
-        Design toolbars and the Features list are gone; the Variables dock is not raised for it.
-        Back on Part Studio 1 its 3D view and Part Design return."""
+        """A new Variable Studio tab shows its own window: a table, not a 3D view; Part Design's
+        tools are off the shell's bar and the Features list is gone. Back on Part Studio 1 its 3D
+        view, its lists and Part Design return."""
         self.padStudioless()
         name, view = self.studio()
         self.assertEqual(GuiTabs.activeTab(self.doc), name)
         self.assertEqual(activeWidget().metaObject().className(), "Gui::VariableStudioView")
         self.assertEqual(Gui.activeWorkbench().name(), "VariableStudioWorkbench")
-        bars = [b.objectName() for b in Gui.getMainWindow().findChildren(QtWidgets.QToolBar)
-                if b.isVisible() and b.parentWidget() is Gui.getMainWindow()]
-        self.assertFalse([b for b in bars if "Part Design" in b or "Sketcher" in b], bars)
+        import chshell
+
+        shell = chshell.get()
+
+        def tools():
+            """The commands on the shell's context bar (chshell/toolbar.py)."""
+            buttons = [shell.bar.widgetForAction(a) for a in shell.bar.actions()]
+            return [b.property("shellCommand") for b in buttons if b and b.property("shellCommand")]
+
+        modelling = ("PartDesign_", "Sketcher_")
+        self.assertFalse([c for c in tools() if c.startswith(modelling)], tools())
+        self.assertFalse(shell.left.isVisible(), "the lists show in a Variable Studio tab")
         self.assertIn(self.doc.getObject(name).Label, view.windowTitle())
         # Its toolbar
         for action in ("addVariable", "deleteVariable", "showUses", "copyFromFreeCAD", "refreshCopy"):
@@ -228,6 +237,8 @@ class TestVariableStudioGui(unittest.TestCase):
         pump(0.3)
         self.assertEqual(activeWidget().metaObject().className(), "Gui::View3DInventor")
         self.assertEqual(Gui.activeWorkbench().name(), "PartDesignWorkbench")
+        self.assertIn("PartDesign_Pad", tools())
+        self.assertTrue(shell.left.features.list.isVisible(), "no Features list back in the studio")
         # Back again: the same window, not a second one
         self.assertTrue(GuiTabs.switchTo(self.doc, name)[0])
         pump(0.3)

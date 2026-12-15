@@ -4539,6 +4539,11 @@ void TreeWidget::onUpdateStatus()
 
 void TreeWidget::onItemEntered(QTreeWidgetItem* item)
 {
+    // FreeCAD-CH (ops#1419): the tree is a hidden developer panel; hidden, it has no row under
+    // the cursor and must not replace the view's preselection
+    if (!isVisible()) {
+        return;
+    }
     if (item && item->type() == TreeWidget::ObjectType) {
         auto objItem = static_cast<DocumentObjectItem*>(item);
         objItem->displayStatusInfo();

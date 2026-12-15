@@ -59,7 +59,6 @@ public:
     void saveThemes();
     void loadThemes();
 
-    static void attachObserver();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -78,8 +77,6 @@ public Q_SLOTS:
 
 private:
     void saveUnitSystemSettings();
-    void saveDockWindowVisibility();
-    void loadDockWindowVisibility();
     void setRecentFileSize();
     void saveAsNewPreferencePack();
     void revertToSavedConfig();

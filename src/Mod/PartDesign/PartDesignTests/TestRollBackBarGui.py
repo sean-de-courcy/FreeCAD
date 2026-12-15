@@ -88,6 +88,19 @@ class TestRollBackBarGui(unittest.TestCase):
         Gui.activateView("Gui::View3DInventor", True)
         Gui.activeView().setActiveObject("pdbody", self.body)
         self.modal = []
+        self.showTree()
+
+    def showTree(self):
+        """Shows the model tree for the test: a developer dock, hidden in the shell (its rows
+        have no place on screen while it is hidden). The dock has its widget's name."""
+        dock = Gui.getMainWindow().findChild(QtGui.QWidget, "Tree view")
+        while dock is not None and not isinstance(dock, QtGui.QDockWidget):
+            dock = dock.parentWidget()
+        self.assertIsNotNone(dock, "no tree dock")
+        if not dock.isVisible():
+            self.addCleanup(dock.hide)
+            dock.show()
+            processEvents(0.1)
 
     def tearDown(self):
         # Stops this test's pending modal and popup closers (they would answer the next test's)

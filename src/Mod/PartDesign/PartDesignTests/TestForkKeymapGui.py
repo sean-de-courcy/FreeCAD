@@ -54,7 +54,7 @@ import Part
 from PySide import QtCore, QtGui, QtWidgets
 from PySide6 import QtTest
 
-from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes
+from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes, viewWindows
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
 
 KEYMAP = "User parameter:BaseApp/Preferences/General"  # the preference Keymap
@@ -66,7 +66,8 @@ MAC = sys.platform == "darwin"
 # "" for a key it takes away. Written out here as the oracle, independently of the C++ table.
 ONSHAPE = {
     # General and Part Studio
-    "Std_Measure": "[",
+    "Std_Measure": "",  # "[" is the Measure panel's (the shell's rail, ops#1419)
+    "CHShell_MeasurePanel": "[",
     "PartDesign_NewSketch": "Shift+S",
     "PartDesign_Pad": "Shift+E",
     "PartDesign_Revolution": "Shift+W",
@@ -112,14 +113,9 @@ ONSHAPE = {
     "Std_TreePreSelection": "",
     "Std_TreeRecordSelection": "",
     "Std_TreeDrag": "",
-    "Std_DockOverlayMouseTransparent": "",
     # The arrows orbit the view (B2): the chords the viewer takes are off the commands
     "Std_ViewRotateLeft": "",
     "Std_ViewRotateRight": "",
-    "Std_DockOverlayToggleLeft": "",
-    "Std_DockOverlayToggleRight": "",
-    "Std_DockOverlayToggleTop": "",
-    "Std_DockOverlayToggleBottom": "",
     # The Part selection filters move off their chords (C, E, X and F are Onshape keys)
     "Part_VertexSelection": "Shift+Alt+V",
     "Part_EdgeSelection": "Shift+Alt+E",
@@ -237,10 +233,6 @@ FREECAD = {
     "Sketcher_ViewSketch": "Q, P",
     "Std_ViewRotateLeft": "Shift+Left",
     "Std_ViewRotateRight": "Shift+Right",
-    "Std_DockOverlayToggleLeft": "Ctrl+Left",
-    "Std_DockOverlayToggleRight": "Ctrl+Right",
-    "Std_DockOverlayToggleTop": "Ctrl+Up",
-    "Std_DockOverlayToggleBottom": "Ctrl+Down",
 }
 
 # Assembly's single letters that are the fork's keys: cleared (decision 31); upstream's
@@ -346,6 +338,14 @@ def toolKey(name):
 
 def hasAction(name):
     return bool(Gui.Command.get(name).getAction())
+
+
+def enabled(name):
+    """Whether the command has an action and it is enabled. Asked each time: the shell attaches a
+    context's commands, which makes their actions, a turn of the event loop after the context
+    changed (a sketch or an assembly in edit; ops#1419)."""
+    action = Gui.Command.get(name).getAction()
+    return bool(action) and all(a.isEnabled() for a in action)
 
 
 def drawStyles():
@@ -602,12 +602,10 @@ class TestForkKeymapGui(unittest.TestCase):
 
     def view3d(self):
         mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
-        # held: PySide drops a view's wrapper with its sub-window's
-        self.viewWindows = [
-            w
-            for w in mdi.subWindowList()
-            if w.widget().metaObject().className() == "Gui::View3DInventor"
-        ]
+        # held: PySide drops a view's wrapper with its sub-window's. The active document's own
+        # views (the test's, or the one a test made and set active): other documents can be
+        # open, each with its views
+        self.viewWindows = viewWindows(Gui.ActiveDocument.Document)
         self.assertTrue(self.viewWindows, "the document's 3D view")
         mdi.setActiveSubWindow(self.viewWindows[-1])
         return self.viewWindows[-1].widget()
@@ -616,8 +614,7 @@ class TestForkKeymapGui(unittest.TestCase):
         Gui.ActiveDocument.setEdit(self.sketch.Name)
         self.assertTrue(waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None))
         # Sketcher's commands are enabled on a timer once the sketch is in edit
-        action = Gui.Command.get("Sketcher_CreateFillet").getAction()
-        self.assertTrue(waitFor(lambda: action and all(a.isEnabled() for a in action)))
+        self.assertTrue(waitFor(lambda: enabled("Sketcher_CreateFillet")))
 
     @contextlib.contextmanager
     def watching(self, *names):
@@ -835,6 +832,20 @@ class TestForkKeymapGui(unittest.TestCase):
             if firstTime is None
             else bim.SetBool("FirstTime", firstTime)
         )
+        # a workbench that fails to load says so in a modal box ("Workbench failure"), which a
+        # test run never closes: a timer closes it, and its text is the failure
+        failures = []
+
+        def closeBox():
+            box = QtWidgets.QApplication.activeModalWidget()
+            if isinstance(box, QtWidgets.QMessageBox):
+                failures.append(box.text())
+                box.reject()
+
+        timer = QtCore.QTimer()
+        timer.timeout.connect(closeBox)
+        timer.start(200)
+        self.addCleanup(timer.stop)
         tried = 0
         for workbench, chords in OTHER_CHORDS.items():
             if workbench not in Gui.listWorkbenches():
@@ -843,6 +854,7 @@ class TestForkKeymapGui(unittest.TestCase):
             try:
                 Gui.activateWorkbench(workbench)
                 pump()
+                self.assertEqual(failures, [], f"{workbench} doesn't load")
                 # a command with no action yet (CAM_Camotics, CAM_QuickValidate: in no toolbar
                 # or menu) takes the table's key when its action is made
                 chords = {n: k for n, k in chords.items() if command(n) and toolKey(n) is not None}
@@ -1254,8 +1266,7 @@ class TestForkKeymapGui(unittest.TestCase):
             Gui.ActiveDocument = Gui.getDocument(doc.Name)
             Gui.ActiveDocument.setEdit(assembly.Name)
             self.assertTrue(waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None))
-            fixed = Gui.Command.get("Assembly_CreateJointFixed").getAction()
-            self.assertTrue(waitFor(lambda: fixed and all(a.isEnabled() for a in fixed)))
+            self.assertTrue(waitFor(lambda: enabled("Assembly_CreateJointFixed")))
             for name in ASSEMBLY_KEYS:
                 self.assertEqual(toolKey(name), "", name)
             # Onshape's m opens Mate: M is the Fixed joint's (Fastened), Perpendicular's is cleared
@@ -1347,8 +1358,6 @@ class TestForkKeymapGui(unittest.TestCase):
         # the sketch is closed, and the new feature's panel is open
         self.assertTrue(waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None))
         self.assertEqual(Gui.ActiveDocument.getInEdit().Object, feature)
-        # the Tasks dock can sit in a hidden overlay (notes/build.md, "Task-panel GUI tests")
-        Gui.Control.showTaskView()
         self.assertTrue(waitFor(lambda: taskButton(QtWidgets.QDialogButtonBox.Ok) is not None))
         if before_ok is not None:
             before_ok(feature)
@@ -1431,11 +1440,7 @@ class TestForkKeymapGui(unittest.TestCase):
     def treeSpace(self):
         """Presses Space with the model tree focused; the selected sketch, as the 3D view
         would have it."""
-        tree = next(
-            w
-            for w in Gui.getMainWindow().findChildren(QtWidgets.QTreeWidget)
-            if w.metaObject().className() == "Gui::TreeWidget" and w.isVisible()
-        )
+        tree = self.modelTree()
         Gui.Selection.addSelection(self.doc.Name, self.sketch.Name)
         # the commands are enabled on a timer after the selection changed
         for name in ("Std_ClearSelection", "Std_ToggleVisibility"):
@@ -1460,11 +1465,23 @@ class TestForkKeymapGui(unittest.TestCase):
         self.assertNotEqual(self.visibility()[self.sketch.Name], before[self.sketch.Name])
 
     def modelTree(self):
-        return next(
+        """The model tree. In the shell it is a developer panel (View > Developer), hidden until
+        asked for: shown for the test, and hidden again at its end."""
+        dock = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Tree view")
+        while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
+            dock = dock.parentWidget()
+        self.assertIsNotNone(dock, "the Tree view panel")
+        if not dock.isVisible():
+            dock.show()
+            self.addCleanup(dock.hide)
+            pump(0.3)
+        trees = [
             w
-            for w in Gui.getMainWindow().findChildren(QtWidgets.QTreeWidget)
+            for w in dock.findChildren(QtWidgets.QTreeWidget)
             if w.metaObject().className() == "Gui::TreeWidget" and w.isVisible()
-        )
+        ]
+        self.assertTrue(trees, "the model tree isn't shown")
+        return trees[0]
 
     def spaceOnTheBodysItem(self):
         """Presses Space in the tree with nothing selected and the body's item current."""
@@ -1698,11 +1715,10 @@ class TestForkKeymapGui(unittest.TestCase):
         self.assertFalse(any(self.planesShown(self.body).values()))
 
     def testNewCommandsAreInTheMenus(self):
-        """A shortcut needs its action in a visible widget: each new command is in a menu of the
-        menu bar (the View menu; Part Design's for the body's)."""
-        inMenus = set()
-        for menu in Gui.getMainWindow().menuBar().findChildren(QtWidgets.QMenu):
-            inMenus.update(a.objectName() for a in menu.actions())
+        """A shortcut needs its action in a visible widget of the window: each new command has
+        one. The shell attaches a context's commands to the window itself (ops#1419), whether
+        its menus list them or not; its View menu lists Isolate and the planes' toggle."""
+        window = Gui.getMainWindow()
         names = (
             "Std_ClearSelection",
             "Std_ViewNormal",
@@ -1710,7 +1726,23 @@ class TestForkKeymapGui(unittest.TestCase):
             "PartDesign_ToggleSketches",
             "PartDesign_TogglePlanes",
         )
-        self.assertEqual([n for n in names if n not in inMenus], [])
+
+        def attached(name):
+            return any(
+                isinstance(holder, QtWidgets.QWidget)
+                and holder.isVisible()
+                and sameObject(holder.window(), window)
+                for action in Gui.Command.get(name).getAction()
+                for holder in action.associatedObjects()
+            )
+
+        self.assertTrue(waitFor(lambda: all(attached(n) for n in names)))
+        self.assertEqual([n for n in names if not attached(n)], [])
+        inMenus = set()
+        for menu in window.menuBar().findChildren(QtWidgets.QMenu):
+            inMenus.update(a.objectName() for a in menu.actions())
+        listed = ("Std_Isolate", "PartDesign_TogglePlanes")
+        self.assertEqual([n for n in listed if n not in inMenus], [])
 
     # --- conflicts
 
@@ -1774,11 +1806,27 @@ class TestForkKeymapGui(unittest.TestCase):
 
     # --- Select other on backtick (PR C)
 
+    def pixelOf(self, point, view=None):
+        """The viewport point (Coin's, y up) where an orthographic camera shows the world point.
+        The inverse of view.getPoint, which follows the camera as drawn and picked. Not
+        view.getPointOnViewport: in a view taller than wide it is off away from the centre (it
+        leaves out the scaling ADJUST_CAMERA gives such a view), and the shell's view is taller
+        than wide in the test window (ops#1419)."""
+        view = view or Gui.getDocument(self.doc.Name).ActiveView
+        origin = view.getPoint(0, 0)
+        right = view.getPoint(100, 0) - origin
+        up = view.getPoint(0, 100) - origin
+        offset = point - origin
+        return (
+            int(round(100 * offset.dot(right) / right.dot(right))),
+            int(round(100 * offset.dot(up) / up.dot(up))),
+        )
+
     def viewportPoint(self, point):
         """The widget position in the 3D view's viewport where the world point shows."""
         view = Gui.getDocument(self.doc.Name).ActiveView
         viewport = view.graphicsView().viewport()
-        x, y = view.getPointOnViewport(point)
+        x, y = self.pixelOf(point)
         _, height = view.getSize()
         scale = viewport.devicePixelRatioF()
         return viewport, QtCore.QPoint(int(round(x / scale)), int(round((height - y - 1) / scale)))
@@ -1793,13 +1841,36 @@ class TestForkKeymapGui(unittest.TestCase):
         if QtGui.QCursor.pos() != target:
             self.skipTest("the platform doesn't move the cursor")
 
-    def topBand(self):
-        """How far (mm, for the 40 mm high cameras here) a point at the centre of the view has to
-        move up to show 90 px below its top edge: the fresh test profile docks the Tasks panel as
-        an overlay over most of the view, but not its top (a toolbar lies over the top edge in
-        sketch edit), and the list opens only where the view itself is under the cursor."""
-        _, height = Gui.getDocument(self.doc.Name).ActiveView.getSize()
-        return (height / 2 - 90) * 40 / height
+    def freeSpot(self):
+        """A point of the 3D view (in its viewport) with nothing over it or around it. An open
+        dialog's card floats over the view's top left corner (the shell's, ops#1419), and the
+        list opens only where the view itself is under the cursor: the spots tried lie below
+        the card and to its right."""
+        viewport = Gui.getDocument(self.doc.Name).ActiveView.graphicsView().viewport()
+
+        def free(x, y):
+            under = QtWidgets.QApplication.widgetAt(viewport.mapToGlobal(QtCore.QPoint(x, y)))
+            return under is viewport or (under is not None and viewport.isAncestorOf(under))
+
+        width, height = viewport.width(), viewport.height()
+        for fx, fy in ((0.5, 0.8), (0.7, 0.8), (0.5, 0.7), (0.7, 0.7), (0.8, 0.5), (0.8, 0.3)):
+            x, y = int(width * fx), int(height * fy)
+            if all(free(x + dx, y + dy) for dx in (-60, 0, 60) for dy in (-40, 0, 40)):
+                return QtCore.QPoint(x, y)
+        self.fail("the dialog's card leaves no free spot of the 3D view")
+
+    def worldAt(self, spot):
+        """The world point the view shows at the viewport point (on the camera's focal plane)."""
+        view = Gui.getDocument(self.doc.Name).ActiveView
+        _, height = view.getSize()
+        scale = view.graphicsView().viewport().devicePixelRatioF()
+        return view.getPoint(int(spot.x() * scale), int(height - 1 - spot.y() * scale))
+
+    def frontCameraShowing(self, spot):
+        """The front camera (frontCamera) moved so that (5, 0, 5) shows at the viewport point."""
+        self.frontCamera()
+        there = self.worldAt(spot)
+        return self.frontCamera(cx=5 + 5 - there.x, cz=5 + 5 - there.z)
 
     def assertCursorOverTheView(self):
         """The widget under the cursor is the 3D view's own (no panel over it there)."""
@@ -1848,7 +1919,7 @@ OrthographicCamera {{
         view = self.frontCamera()
         self.cursorOver(App.Vector(5, 0, 5))
         # a ray through the cursor must meet all four faces, or the 3D view doesn't pick here
-        if len(view.getObjectsInfo(view.getPointOnViewport(App.Vector(5, 0, 5)), 1) or []) < 4:
+        if len(view.getObjectsInfo(self.pixelOf(App.Vector(5, 0, 5)), 1) or []) < 4:
             self.skipTest("the 3D view doesn't pick here (off screen without OpenGL)")
         return a, b
 
@@ -1975,8 +2046,7 @@ OrthographicCamera {{
             setattr(box, prop, 10)
         self.doc.recompute()
         self.sketch.Visibility = False
-        # the box in the top band, clear of the Fillet panel
-        self.frontCamera(cz=5 - self.topBand())
+        self.frontCamera()
         Gui.Selection.clearSelection()
         Gui.runCommand("PartDesign_Fillet")
 
@@ -1993,6 +2063,8 @@ OrthographicCamera {{
         self.assertTrue(waitFor(lambda: bool(field.property("armed"))), "not armed")
         fillet = self.doc.getObject("Fillet")
         self.assertEqual(fillet.Base[1], [])
+        # the box's front face, (5, 0, 5), clear of the Fillet's card
+        self.frontCameraShowing(self.freeSpot())
         return fillet, field
 
     def testEscClosesTheListAndTheArmedFieldStaysArmed(self):
@@ -2060,11 +2132,7 @@ OrthographicCamera {{
     def testSelectOtherDoesNothingWithTheCursorOutsideTheView(self):
         """With the cursor over the model tree, backtick opens no list."""
         self.stack()
-        tree = next(
-            w
-            for w in Gui.getMainWindow().findChildren(QtWidgets.QTreeWidget)
-            if w.metaObject().className() == "Gui::TreeWidget" and w.isVisible()
-        )
+        tree = self.modelTree()
         target = tree.mapToGlobal(tree.rect().center())
         QtGui.QCursor.setPos(target)
         pump(0.1)
@@ -2111,25 +2179,30 @@ OrthographicCamera {{
         self.assertEqual(self.selectedElements(), [], "the click outside selected in the 3D view")
 
     def testSelectOtherDoesNothingOverATaskPanelOverlay(self):
-        """With the cursor over a task panel docked as an overlay over the 3D view (its content,
-        where the panel keeps the mouse), backtick opens no list: a click there wouldn't reach
-        the view either (PR 197 review finding 2). The box lies under the panel there: with the
-        panel hidden, the same spot opens a list (PR 198 review finding 3)."""
+        """With the cursor over a dialog's panel that lies over the 3D view (its content, where
+        the panel keeps the mouse), backtick opens no list: a click there wouldn't reach the
+        view either (PR 197 review finding 2). The panel is the shell's card (ops#1419), over the
+        view's top left corner. The box lies under the card there: with the card dragged away,
+        the same spot opens a list (PR 198 review finding 3)."""
+        import chshell
+
         self.filletScene()
         view = Gui.getDocument(self.doc.Name).ActiveView
         viewport = view.graphicsView().viewport()
-        taskView = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Tasks")
-        # a point of the view where the panel's content lies
+        card = chshell.get().card
+        self.assertTrue(card.isVisible(), "the Fillet's card isn't shown")
+        # a point of the view where the card's content lies
         spot = None
-        for fy in (0.5, 0.6, 0.7, 0.4):
-            for fx in (0.5, 0.6, 0.7, 0.8):
-                target = viewport.mapToGlobal(
-                    QtCore.QPoint(int(viewport.width() * fx), int(viewport.height() * fy))
+        for fy in (0.5, 0.6, 0.7, 0.4, 0.3):
+            for fx in (0.5, 0.6, 0.7, 0.4):
+                target = card.mapToGlobal(
+                    QtCore.QPoint(int(card.width() * fx), int(card.height() * fy))
                 )
+                if not viewport.rect().contains(viewport.mapFromGlobal(target)):
+                    continue
                 under = QtWidgets.QApplication.widgetAt(target)
-                if under is not None and taskView is not None and taskView.isAncestorOf(under):
-                    # an opaque control: not a plain container (a transparent spot of the panel
-                    # lets the click through to the view, by design); a list's viewport is one
+                if under is not None and card.isAncestorOf(under):
+                    # an opaque control: not a plain container; a list's viewport is one
                     parent = under.parentWidget()
                     opaque = isinstance(
                         parent, QtWidgets.QAbstractScrollArea
@@ -2140,14 +2213,13 @@ OrthographicCamera {{
             if spot is not None:
                 break
         if spot is None:
-            self.skipTest("no task panel overlay over the view here")
-        # the box's front face under the spot: move the camera so that (5, 0, 5) shows there
+            self.skipTest("the card's content isn't over the view here")
+        # the box's front face under the spot: (5, 0, 5) shows there
         local = viewport.mapFromGlobal(spot)
+        self.frontCameraShowing(local)
         _, height = view.getSize()
         scale = viewport.devicePixelRatioF()
         pixel = (int(local.x() * scale), int(height - 1 - local.y() * scale))
-        there = view.getPoint(*pixel)
-        self.frontCamera(cx=5 + 5 - there.x, cz=5 - self.topBand() + 5 - there.z)
         if not view.getObjectsInfo(pixel, 1):
             self.skipTest("the 3D view doesn't pick here (off screen without OpenGL)")
         QtGui.QCursor.setPos(spot)
@@ -2158,31 +2230,14 @@ OrthographicCamera {{
             self.press(QtCore.Qt.Key_QuoteLeft)
             self.assertTrue(waitFor(lambda: fired), "the command didn't run")
         pump(0.3)
-        self.assertIsNone(self.selectOtherList(), "a list opened under the task panel")
-        # the overlays over the spot hidden (the Tasks panel's, and any other docked there): the
-        # view is under the cursor, and the list opens
-        hidden = []
-        try:
-            for _ in range(4):
-                under = QtWidgets.QApplication.widgetAt(spot)
-                if under is viewport or (under is not None and viewport.isAncestorOf(under)):
-                    break
-                chain, overlay = [], under
-                while overlay is not None:
-                    chain.append(overlay.metaObject().className())
-                    if chain[-1] == "Gui::OverlayTabWidget":
-                        break
-                    overlay = overlay.parentWidget()
-                self.assertIsNotNone(overlay, f"no overlay over the view here: {chain}")
-                overlay.hide()
-                hidden.append(overlay)
-                pump(0.2)
-            self.assertCursorOverTheView()
-            self.openSelectOther()
-        finally:
-            for overlay in hidden:
-                overlay.show()
-            pump(0.2)
+        self.assertIsNone(self.selectOtherList(), "a list opened under the dialog's card")
+        # the card dragged down, off the spot (it stays inside the view's area): the view is
+        # under the cursor, and the list opens
+        self.addCleanup(card.go_home)
+        card.moved_by_user(QtCore.QPoint(card.x(), card.parentWidget().height()))
+        pump(0.2)
+        self.assertCursorOverTheView()
+        self.openSelectOther()
 
     def testSelectOtherDoesNothingUnderAWindowOverTheView(self):
         """With the cursor over a window in front of the 3D view (a floating panel), backtick
@@ -2212,11 +2267,23 @@ OrthographicCamera {{
 
     def sketchInEdit(self, lines=(), points=(), inBody=False, offset=(0, 0)):
         """A sketch in the XY plane with the given lines ((x1, y1), (x2, y2)) and points, in edit,
-        seen from the top by an orthographic camera 40 mm high, with (10, 5) in the top band of
-        the view. Its edges are Edge1, Edge2, ... in the order given; the points' vertices follow
-        the lines' ends. With `inBody` the sketch is the body's, the body moved by `offset` (x,
-        y), and the edit entered through the body (a subname), as the tree does; the camera
-        follows the offset."""
+        seen from the top by an orthographic camera 40 mm high, with (10, 5) at a spot of the
+        view clear of the sketch dialog's card. Its edges are Edge1, Edge2, ... in the order
+        given; the points' vertices follow the lines' ends. With `inBody` the sketch is the
+        body's, the body moved by `offset` (x, y), and the edit entered through the body (a
+        subname), as the tree does; the camera follows the offset.
+
+        The camera is the designed one: the shell's own for a sketch (it turns to the sketch and,
+        a moment later, fits it beside the card) is switched off for the test by its preference,
+        Shell/SketchFaceCamera."""
+        shellPrefs = App.ParamGet("User parameter:BaseApp/Preferences/Shell")
+        if "SketchFaceCamera" in shellPrefs.GetBools():
+            self.addCleanup(
+                shellPrefs.SetBool, "SketchFaceCamera", shellPrefs.GetBool("SketchFaceCamera")
+            )
+        else:
+            self.addCleanup(shellPrefs.RemBool, "SketchFaceCamera")
+        shellPrefs.SetBool("SketchFaceCamera", False)
         if inBody:
             self.body.Placement.Base = App.Vector(offset[0], offset[1], 0)
             sketch = self.body.newObject("Sketcher::SketchObject", "SketchE")
@@ -2234,12 +2301,14 @@ OrthographicCamera {{
         self.assertTrue(waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None))
         view = Gui.getDocument(self.doc.Name).ActiveView
         view.setCameraType("Orthographic")
-        pump(0.2)
-        view.setCamera(
-            f"""#Inventor V2.1 ascii
+        pump(0.5)  # the dialog's card is up, at its size
+
+        def topCamera(cx, cy):
+            view.setCamera(
+                f"""#Inventor V2.1 ascii
 OrthographicCamera {{
   viewportMapping ADJUST_CAMERA
-  position {10 + offset[0]} {5 + offset[1] - self.topBand()} 100
+  position {cx} {cy} 100
   orientation 0 0 1  0
   nearDistance 10
   farDistance 300
@@ -2248,8 +2317,13 @@ OrthographicCamera {{
   height 40
 }}
 """
-        )
-        pump(0.3)
+            )
+            pump(0.3)
+
+        x, y = 10 + offset[0], 5 + offset[1]
+        topCamera(x, y)
+        there = self.worldAt(self.freeSpot())
+        topCamera(x + x - there.x, y + y - there.y)
         return sketch
 
     def cursorOverSketch(self, point):
@@ -2294,7 +2368,7 @@ OrthographicCamera {{
         at = App.Vector(10 + offset[0], 5 + offset[1], 0)
         # the sketch's own hover picks a line there
         view = Gui.getDocument(self.doc.Name).ActiveView
-        info = SketcherGui.getActiveSketchPreselection(view.getPointOnViewport(at)) or {}
+        info = SketcherGui.getActiveSketchPreselection(self.pixelOf(at)) or {}
         self.assertIn(
             (info.get("SubElementNames") or [None])[0],
             ("Edge1", "Edge2"),
@@ -2330,7 +2404,8 @@ OrthographicCamera {{
 
     def iconPixels(self, name, around, span=40):
         """The viewport points (Coin's, y up) near the world point `around` where the sketch's
-        hover picks the constraint `name`."""
+        hover picks the constraint `name`. Near where view.getPointOnViewport puts the point: the
+        sketch finds its icons' places with it."""
         import SketcherGui
 
         view = Gui.getDocument(self.doc.Name).ActiveView
@@ -2386,7 +2461,7 @@ OrthographicCamera {{
         self.doc.recompute()
         pump(0.3)
         # the icon again (a redraw can move it a little), at its pixel nearest the new line
-        lineX = view.getPointOnViewport(App.Vector(through.x, through.y, 0))[0]
+        lineX = self.pixelOf(App.Vector(through.x, through.y, 0))[0]
         hits = []
 
         def iconBack():
@@ -2459,7 +2534,7 @@ OrthographicCamera {{
             view.setCamera(camera)
             pump(0.3)
             viewport = view.graphicsView().viewport()
-            x, y = view.getPointOnViewport(App.Vector(10, 5, -3))
+            x, y = self.pixelOf(App.Vector(10, 5, -3), view)
             _, height = view.getSize()
             scale = viewport.devicePixelRatioF()
             target = viewport.mapToGlobal(
@@ -2707,27 +2782,20 @@ OrthographicCamera {{
 
     def testCtrlShiftArrowsPanAndCtrlArrowsAreNoOverlayToggles(self):
         """Ctrl+Shift+arrows move the camera without turning it, as the plain arrows do under
-        FreeCAD's keymap. Ctrl+arrows are the 5 degree orbit: the dock overlay's toggles lose
-        them."""
+        FreeCAD's keymap. Ctrl+arrows are the 5 degree orbit: no command has them (the dock
+        overlay's toggles, which had them in FreeCAD, went with the overlays, ops#1419)."""
         self.orbitView()
         before = self.focalOnScreen()
-        with self.watching(
-            "Std_DockOverlayToggleLeft",
-            "Std_DockOverlayToggleRight",
-            "Std_DockOverlayToggleTop",
-            "Std_DockOverlayToggleBottom",
-        ) as fired:
-            self.arrow(QtCore.Qt.Key_Left, self.CTRL | self.SHIFT)
-            self.assertDirection(App.Vector(0, 1, 0), "ctrl+shift+left")
-            moved = self.focalOnScreen()
-            self.assertGreater(abs(moved.x() - before.x()), 10, "the camera didn't move")
-            self.arrow(QtCore.Qt.Key_Right, self.CTRL)
-            self.assertDirection(self.turned(5, self.RIGHT), "ctrl+right")
-        self.assertEqual(fired, [])
+        self.arrow(QtCore.Qt.Key_Left, self.CTRL | self.SHIFT)
+        self.assertDirection(App.Vector(0, 1, 0), "ctrl+shift+left")
+        moved = self.focalOnScreen()
+        self.assertGreater(abs(moved.x() - before.x()), 10, "the camera didn't move")
+        self.arrow(QtCore.Qt.Key_Right, self.CTRL)
+        self.assertDirection(self.turned(5, self.RIGHT), "ctrl+right")
 
     def testArrowsPanUnderFreeCADsKeymap(self):
-        """The default keymap is unchanged: the arrows move the camera without turning it,
-        Shift+Left is Std_ViewRotateLeft and Ctrl+Left the dock overlay's toggle."""
+        """The default keymap is unchanged: the arrows move the camera without turning it, and
+        Shift+Left is Std_ViewRotateLeft."""
         setKeymap("FreeCAD")
         pump(0.2)
         self.orbitView()
@@ -2738,7 +2806,6 @@ OrthographicCamera {{
         with self.watching("Std_ViewRotateLeft") as fired:
             self.press(QtCore.Qt.Key_Left, self.SHIFT)
             self.assertTrue(waitFor(lambda: fired), "Shift+Left didn't run Std_ViewRotateLeft")
-        self.assertEqual(shortcut("Std_DockOverlayToggleLeft"), "Ctrl+Left")
 
     def testArrowsOrbitInSketchEditToo(self):
         """Sketch edit has no arrow handling of its own (the viewer panned on them before the

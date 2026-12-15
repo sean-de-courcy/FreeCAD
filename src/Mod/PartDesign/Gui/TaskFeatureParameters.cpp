@@ -62,6 +62,7 @@
 #include <App/PropertyStandard.h>
 #include <Base/Tools.h>
 #include <Gui/Application.h>
+#include <Gui/ChShell.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
 #include <Gui/Document.h>
@@ -738,8 +739,9 @@ void DialogHistory::record(const App::DocumentObject& obj, const App::Property& 
     QWidget* focus = QApplication::focusWidget();
     bool inDialog = false;
     if (focus && dialog) {
-        for (QWidget* box : dialog->getDialogContent()) {
-            if (box && box->isAncestorOf(focus)) {
+        // (ops#1419: with the card's form, which holds the fields the card laid out)
+        for (QWidget* box : Gui::ChShell::dialogWidgets(dialog->getDialogContent())) {
+            if (box->isAncestorOf(focus)) {
                 inDialog = true;
             }
         }
@@ -1215,6 +1217,7 @@ void restartEdit(const App::DocumentObjectT& featureT, const std::function<void(
         armedProperty = field->propertyName();
     }
     App::TransactionLocker lock(doc);
+    TaskDlgFeatureParameters::carryCancelValues(doc);
     {
         Base::FlagToggler<> restarting(restartingEdit, false);
         guiDoc->resetEdit();
@@ -1235,6 +1238,7 @@ void restartEdit(const App::DocumentObjectT& featureT, const std::function<void(
         }
         // Taken by the dialog's open(), or no dialog came
         TaskDlgFeatureParameters::armOnOpen({});
+        TaskDlgFeatureParameters::dropCarriedCancelValues();
     }
     // No panel came back, so no box takes the move over (PR 303 round 2)
     if (!Gui::Control().activeDialog(doc)) {
@@ -2776,6 +2780,9 @@ namespace
 std::vector<App::DocumentObjectT> createdForDialog;
 // The field the dialog opened next arms first (TaskDlgFeatureParameters::armOnOpen)
 std::string armOnOpenProperty;
+// The values before the edit that a restart hands to the next dialog (carryCancelValues)
+App::DocumentObjectT carriedCancelFeature;
+std::vector<std::pair<std::string, std::unique_ptr<App::Property>>> carriedCancelValues;
 
 // A property the user gives (a value, a link, a choice): not a result, not the view's
 bool isInputProperty(const App::Property* prop)
@@ -2837,6 +2844,23 @@ void TaskDlgFeatureParameters::armOnOpen(const std::string& property)
     armOnOpenProperty = property;
 }
 
+void TaskDlgFeatureParameters::carryCancelValues(App::Document* doc)
+{
+    dropCarriedCancelValues();
+    auto dlg = qobject_cast<TaskDlgFeatureParameters*>(Gui::Control().activeDialog(doc));
+    if (dlg && dlg->getObject()) {
+        carriedCancelFeature = App::DocumentObjectT(dlg->getObject());
+        carriedCancelValues = std::move(dlg->cancelValues);
+        dlg->cancelValues.clear();
+    }
+}
+
+void TaskDlgFeatureParameters::dropCarriedCancelValues()
+{
+    carriedCancelFeature = App::DocumentObjectT();
+    carriedCancelValues.clear();
+}
+
 bool TaskDlgFeatureParameters::hasInput() const
 {
     App::DocumentObject* feature = getObject();
@@ -2886,6 +2910,59 @@ TaskDlgFeatureParameters::TaskDlgFeatureParameters(PartDesignGui::ViewProvider* 
     }
     // FreeCAD-CH (ops#640, hands-on R1): the dialog's own undo history
     attachDialogHistory(this, feature);
+    // FreeCAD-CH (ops#1419, the Mac's final pass on fork PR 725): an edited feature's values
+    // before the panels touch it, for Cancel (restoreCancelValues). Links are left out: their
+    // copies keep no scope, and no restore writes one. A restart of the edit hands over the
+    // values of the dialog it ended: the values now are the edit's, not the ones before it
+    if (feature && !carriedCancelValues.empty() && carriedCancelFeature.getObject() == feature) {
+        cancelValues = std::move(carriedCancelValues);
+        dropCarriedCancelValues();
+    }
+    else if (feature && !created) {
+        std::vector<App::Property*> props;
+        feature->getPropertyList(props);
+        for (App::Property* prop : props) {
+            if (!isInputProperty(prop) || dynamic_cast<App::PropertyLinkBase*>(prop)) {
+                continue;
+            }
+            if (std::unique_ptr<App::Property> copy(prop->Copy()); copy) {
+                cancelValues.emplace_back(prop->getName(), std::move(copy));
+            }
+        }
+    }
+}
+
+/** FreeCAD-CH (ops#1419, the Mac's final pass on fork PR 725): Cancel leaves every value as it
+ * was before the dialog. The abort restores the properties one at a time, and the feature's own
+ * update for one of them can write others it has already restored (the Hole's head type writes
+ * its cut diameter and depth, a pattern's second direction its offset): which of them stay
+ * wrong depends on the order of the restore, which differs by platform. What still differs from
+ * the values before the dialog is written back, until nothing does (a write can start another).
+ */
+void TaskDlgFeatureParameters::restoreCancelValues(App::DocumentObject* feature)
+{
+    if (!feature || cancelValues.empty()) {
+        return;
+    }
+    for (int pass = 0; pass < 3; ++pass) {
+        bool wrote = false;
+        for (const auto& [name, value] : cancelValues) {
+            App::Property* now = feature->getPropertyByName(name.c_str());
+            if (!now || sameValue(*now, *value)) {
+                continue;
+            }
+            try {
+                now->Paste(*value);
+                wrote = true;
+            }
+            catch (const Base::Exception& e) {
+                Base::Console().warning("Cancel could not restore %s: %s\n", name.c_str(), e.what());
+            }
+        }
+        if (!wrote) {
+            return;
+        }
+    }
 }
 
 namespace
@@ -3587,6 +3664,9 @@ bool TaskDlgFeatureParameters::reject()
     // roll back the done things which may delete the feature
     endDialogHistory(document);  // FreeCAD-CH (ops#640): the dialog's history ends with it
     document->abortTransaction();
+    if (!weakptr.expired()) {
+        restoreCancelValues(weakptr.get<App::DocumentObject>());
+    }
 
     // if abort command deleted the object make the previous feature visible again
     if (weakptr.expired()) {

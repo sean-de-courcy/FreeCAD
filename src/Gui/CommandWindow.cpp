@@ -31,8 +31,6 @@
 #include "View.h"
 #include "Document.h"
 #include "Dialogs/DlgActivateWindowImp.h"
-#include "DockWindowManager.h"
-#include "ToolBarManager.h"
 
 #include <Base/Exception.h>
 #include <App/Document.h>
@@ -267,118 +265,6 @@ void StdCmdUserInterface::activated(int)
 }
 
 //===========================================================================
-// Std_DockWindowMenu
-//===========================================================================
-
-DEF_STD_CMD_AC(StdCmdDockViewMenu)
-
-StdCmdDockViewMenu::StdCmdDockViewMenu()
-    : Command("Std_DockViewMenu")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("&Panels");
-    sToolTipText = QT_TR_NOOP("Lists available dock panels");
-    sWhatsThis = "Std_DockViewMenu";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdDockViewMenu::activated(int iMsg)
-{
-    // Handled by the related QAction objects
-    Q_UNUSED(iMsg);
-}
-
-bool StdCmdDockViewMenu::isActive()
-{
-    return true;
-}
-
-Action* StdCmdDockViewMenu::createAction()
-{
-    Action* pcAction;
-    pcAction = new DockWidgetAction(this, getMainWindow());
-    applyCommandData(this->className(), pcAction);
-    return pcAction;
-}
-
-//===========================================================================
-// Std_ToolBarMenu
-//===========================================================================
-
-DEF_STD_CMD_AC(StdCmdToolBarMenu)
-
-StdCmdToolBarMenu::StdCmdToolBarMenu()
-    : Command("Std_ToolBarMenu")
-{
-    sGroup = "View";
-    sMenuText = QT_TR_NOOP("&Toolbars");
-    sToolTipText = QT_TR_NOOP("Toggles this window");
-    sWhatsThis = "Std_ToolBarMenu";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-void StdCmdToolBarMenu::activated(int iMsg)
-{
-    // Handled by the related QAction objects
-    Q_UNUSED(iMsg);
-}
-
-bool StdCmdToolBarMenu::isActive()
-{
-    return true;
-}
-
-Action* StdCmdToolBarMenu::createAction()
-{
-    Action* pcAction;
-    pcAction = new ToolBarAction(this, getMainWindow());
-    applyCommandData(this->className(), pcAction);
-    return pcAction;
-}
-
-//===========================================================================
-// Std_DlgToggleToolBarLock
-//===========================================================================
-DEF_STD_CMD_C(StdCmdToggleToolBarLock)
-
-StdCmdToggleToolBarLock::StdCmdToggleToolBarLock()
-    : Command("Std_ToggleToolBarLock")
-{
-    sGroup = "Tools";
-    sMenuText = QT_TR_NOOP("Lock Toolbars");
-    sToolTipText = QT_TR_NOOP("Locks toolbars so they are no longer moveable");
-    sWhatsThis = "Std_ToggleToolBarLock";
-    sStatusTip = sToolTipText;
-    eType = 0;
-}
-
-
-Action* StdCmdToggleToolBarLock::createAction()
-{
-    Action* action = Command::createAction();
-
-    action->setCheckable(true);
-    action->setBlockedChecked(ToolBarManager::getInstance()->areToolBarsLocked());
-
-    return action;
-}
-
-void StdCmdToggleToolBarLock::activated(int iMsg)
-{
-    Q_UNUSED(iMsg);
-
-    auto manager = ToolBarManager::getInstance();
-    auto toggled = !manager->areToolBarsLocked();
-
-    manager->setToolBarsLocked(toggled);
-
-    getAction()->setChecked(toggled);
-}
-
-
-//===========================================================================
 // Std_ViewStatusBar
 //===========================================================================
 
@@ -515,9 +401,6 @@ void CreateWindowStdCommands()
     rcCmdMgr.addCommand(new StdCmdActivateNextWindow());
     rcCmdMgr.addCommand(new StdCmdActivatePrevWindow());
     rcCmdMgr.addCommand(new StdCmdWindows());
-    rcCmdMgr.addCommand(new StdCmdDockViewMenu());
-    rcCmdMgr.addCommand(new StdCmdToolBarMenu());
-    rcCmdMgr.addCommand(new StdCmdToggleToolBarLock());
     rcCmdMgr.addCommand(new StdCmdWindowsMenu());
     rcCmdMgr.addCommand(new StdCmdStatusBar());
     rcCmdMgr.addCommand(new StdCmdUserInterface());

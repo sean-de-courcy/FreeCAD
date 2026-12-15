@@ -39,7 +39,6 @@ namespace Gui
 
 class MenuItem;
 class ToolBarItem;
-class DockWindowItems;
 class WorkbenchManager;
 
 /**
@@ -73,10 +72,6 @@ public:
     /** Sets up the contextmenu for this workbench.
      */
     void createContextMenu(const char* recipient, MenuItem*) const;
-    /** Sets up the contextmenu for the main window for this workbench.
-     * The default implementation does nothing.
-     */
-    virtual void createMainWindowPopupMenu(MenuItem*) const;
     /**
      * Activates the workbench and adds/removes GUI elements.
      */
@@ -119,23 +114,12 @@ protected:
     virtual ToolBarItem* setupToolBars() const = 0;
     /** Returns a ToolBarItem tree structure of command bars for this workbench. */
     virtual ToolBarItem* setupCommandBars() const = 0;
-    /** Returns a DockWindowItems structure of dock windows this workbench. */
-    virtual DockWindowItems* setupDockWindows() const = 0;
     /** Sets up the contextmenu for this workbench.
      * The default implementation does nothing.
      */
     virtual void setupContextMenu(const char* recipient, MenuItem*) const;
     /** Add permanent menu items to the structure */
     void addPermanentMenuItems(MenuItem*) const;
-
-private:
-    /**
-     * The method imports the user defined toolbars or toolbox bars and creates
-     * a ToolBarItem tree structure.
-     */
-    void setupCustomToolbars(ToolBarItem* root, const char* toolbar) const;
-    void setupCustomToolbars(ToolBarItem* root, const Base::Reference<ParameterGrp> hGrp) const;
-    void setupCustomShortcuts() const;
 
 private:
     std::string _name;
@@ -159,7 +143,6 @@ public:
 public:
     /** Defines the standard context menu. */
     void setupContextMenu(const char* recipient, MenuItem*) const override;
-    void createMainWindowPopupMenu(MenuItem*) const override;
 
 protected:
     /** Defines the standard menus. */
@@ -168,8 +151,6 @@ protected:
     ToolBarItem* setupToolBars() const override;
     /** Defines the standard command bars. */
     ToolBarItem* setupCommandBars() const override;
-    /** Returns a DockWindowItems structure of dock windows this workbench. */
-    DockWindowItems* setupDockWindows() const override;
 
     friend class PythonWorkbench;
 };
@@ -200,8 +181,6 @@ protected:
     ToolBarItem* setupToolBars() const override;
     /** Defines the standard command bars. */
     ToolBarItem* setupCommandBars() const override;
-    /** Returns a DockWindowItems structure of dock windows this workbench. */
-    DockWindowItems* setupDockWindows() const override;
 };
 
 /**
@@ -226,8 +205,6 @@ protected:
     ToolBarItem* setupToolBars() const override;
     /** Defines the standard command bars. */
     ToolBarItem* setupCommandBars() const override;
-    /** Returns a DockWindowItems structure of dock windows this workbench. */
-    DockWindowItems* setupDockWindows() const override;
 };
 
 class GuiExport TestWorkbench: public StdWorkbench
@@ -290,7 +267,6 @@ protected:
     MenuItem* setupMenuBar() const override;
     ToolBarItem* setupToolBars() const override;
     ToolBarItem* setupCommandBars() const override;
-    DockWindowItems* setupDockWindows() const override;
 
 protected:
     MenuItem* _menuBar {nullptr};
@@ -324,13 +300,11 @@ public:
 
     /** Defines the standard context menu. */
     void setupContextMenu(const char* recipient, MenuItem*) const override;
-    void createMainWindowPopupMenu(MenuItem*) const override;
 
 protected:
     MenuItem* setupMenuBar() const override;
     ToolBarItem* setupToolBars() const override;
     ToolBarItem* setupCommandBars() const override;
-    DockWindowItems* setupDockWindows() const override;
 };
 
 }  // namespace Gui

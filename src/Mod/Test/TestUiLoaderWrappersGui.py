@@ -215,3 +215,20 @@ class TestUiLoaderWrappersGui(unittest.TestCase):
             return boxes
 
         self.checkReused(load)
+
+    def test_aWrapperOutOfItsOwnTreeGoesWithItsWidget(self):
+        """ops#1419: findChildren makes each wrapper it returns a child of the wrapper it was
+        called on. A loader-made widget's wrapper, taken that way out of the wrapper tree of the
+        Python-made parent it sits in, was no longer invalidated by that parent's destructor and
+        stayed valid over freed memory until the event loop ran. It goes with its widget."""
+        root = QtWidgets.QWidget()
+        holder = QtWidgets.QWidget()
+        QtWidgets.QVBoxLayout(root).addWidget(holder)
+        edit = Gui.UiLoader().createWidget("QLineEdit")
+        QtWidgets.QVBoxLayout(holder).addWidget(edit)
+        self.assertIs(root.findChildren(QtWidgets.QLineEdit)[0], edit)
+        self.assertTrue(valid(edit))
+        shiboken6.delete(holder)  # deleted from C++, its children with it; no event loop turn
+        self.assertFalse(valid(edit), "valid after its widget was deleted")
+        root.deleteLater()
+        pump()

@@ -150,6 +150,14 @@ class TestProfileLinkDialog(unittest.TestCase):
         redrawBosses(self.sketch)
         self.doc.recompute()
         self.assertFalse(self.pad.isValid())
+        # In the shell the property view is a developer panel (View > Developer), hidden until
+        # asked for, and a hidden property view lists nothing: shown for the test
+        from chshell import util
+
+        dock, shown = util.developer_panel("Property view")
+        self.assertIsNotNone(dock, "the Property view panel")
+        if shown:
+            self.addCleanup(dock.hide)
         pump()
 
     def tearDown(self):

@@ -273,19 +273,6 @@
         </widget>
        </item>
        <item>
-        <widget class="QPushButton" name="toolbarButton">
-         <property name="enabled">
-          <bool>false</bool>
-         </property>
-         <property name="toolTip">
-          <string>Launches a guide on how to set up a macro in a custom global toolbar</string>
-         </property>
-         <property name="text">
-          <string>Toolbar</string>
-         </property>
-        </widget>
-       </item>
-       <item>
         <spacer>
          <property name="orientation">
           <enum>Qt::Vertical</enum>
@@ -381,7 +368,6 @@
   <tabstop>editButton</tabstop>
   <tabstop>renameButton</tabstop>
   <tabstop>duplicateButton</tabstop>
-  <tabstop>toolbarButton</tabstop>
   <tabstop>addonsButton</tabstop>
   <tabstop>fileChooser</tabstop>
   <tabstop>folderButton</tabstop>

@@ -626,8 +626,7 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
         from SketcherTests.TestSketchRound3Gui import TOP_VIEW_CAMERA
 
         self.start_edit()
-        self.view.setCamera(TOP_VIEW_CAMERA)
-        self.flush_gui(100)
+        self.set_camera(self.view, TOP_VIEW_CAMERA)
         self.corrected_points = True
 
     def test_a_click_inside_a_closed_profile_selects_its_region(self):
@@ -668,6 +667,26 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
         FreeCADGui.Selection.clearSelection()
         self.click_at(V(15, 2, 5))
         self.assertEqual(self.selected(), {("Sketch", "Edge2")})
+
+    def test_the_view_from_above_holds_through_a_long_camera_animation(self):
+        """ops#1413: the camera these tests set holds while start_edit's viewTop() animation still
+        runs. A 3 s animation keeps it running past start_edit every time, as the default 500 ms
+        did in about half the runs (the side click then selected nothing)."""
+        view_params = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/View")
+        had = "AnimationDuration" in view_params.GetInts()
+        old = view_params.GetInt("AnimationDuration", 500)
+        view_params.SetInt("AnimationDuration", 3000)
+        try:
+            self.add_rectangle(12, 2, 18, 8)
+            self.start_edit_from_above()
+            FreeCADGui.Selection.clearSelection()
+            self.click_at(V(15, 2, 5))
+            self.assertEqual(self.selected(), {("Sketch", "Edge2")})
+        finally:
+            if had:
+                view_params.SetInt("AnimationDuration", old)
+            else:
+                view_params.RemInt("AnimationDuration")
 
     def preselected_element(self):
         pre = self.preselected()
@@ -786,8 +805,7 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
         self.doc.recompute()
         self.view = FreeCADGui.ActiveDocument.ActiveView
         self.fix_view_height(self.view)
-        self.view.setCamera(TOP_VIEW_CAMERA)
-        self.flush_gui(100)
+        self.set_camera(self.view, TOP_VIEW_CAMERA)
         self.viewport = self.view.graphicsView().viewport()
         self.corrected_points = True
 
@@ -849,8 +867,7 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
             self.assertTrue(FreeCADGui.Control.activeDialog(), "no Extrude dialog")
             from SketcherTests.TestSketchRound3Gui import TOP_VIEW_CAMERA
 
-            self.view.setCamera(TOP_VIEW_CAMERA)  # the dialog's opening may move the camera
-            self.flush_gui(100)
+            self.set_camera(self.view, TOP_VIEW_CAMERA)  # the dialog's opening may move it
             self.assertEqual(self.hover_3d(V(15, 5, 5)), region)
             self.assertEqual(self.region_hover_curves(), 4)
         finally:

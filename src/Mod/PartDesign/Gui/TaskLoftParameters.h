@@ -61,6 +61,8 @@ public:
     std::vector<ReferenceField*> referenceFields() const override;
     /// The profile and the sections shown for the edit as they were before.
     void restoreVisibility();
+    /// The profile and the sections shown for the edit (again, after restoreVisibility()).
+    void showInputs();
 
 private Q_SLOTS:
     void onClosed(bool);

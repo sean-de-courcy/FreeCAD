@@ -527,47 +527,36 @@ class TestStudioFeatureGui(StudioDialog, unittest.TestCase):
         its dialog with its Result and ticks."""
         from PartDesignTests import TestFeaturesViewGui as fv
 
-        param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        savedTree = param.GetBool("ShowModelTree", False)
-        if savedTree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-        try:
-            model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-            if model is not None:
-                model.show()
-            s = self.sketchInA("Sk", CUT)
-            owner = self.runCommand("PartDesign_Pocket", s, active="A")
-            self.setLength(3)
-            self.tick("B", True)
-            self.tick("A", False)
-            self.close(ok=True)
-            view = lambda: Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
-            self.assertTrue(waitFor(lambda: view() is not None and view().isVisible()))
-            rows = view().findChild(QtWidgets.QListWidget, "featureList")
+        s = self.sketchInA("Sk", CUT)
+        owner = self.runCommand("PartDesign_Pocket", s, active="A")
+        self.setLength(3)
+        self.tick("B", True)
+        self.tick("A", False)
+        self.close(ok=True)
+        # The shell's Features list (chshell/features.py)
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        rows = fv.featureList()
 
-            def row():
-                found = [
-                    rows.item(i)
-                    for i in range(rows.count())
-                    if rows.item(i).type() != fv.BAR and rows.item(i).text() == owner.Label
-                ]
-                return found
+        def row():
+            found = [
+                rows.item(i)
+                for i in range(rows.count())
+                if not fv.isBar(rows.item(i)) and rows.item(i).text() == owner.Label
+            ]
+            return found
 
-            self.assertTrue(waitFor(lambda: len(row()) == 1), [rows.item(i).text() for i in range(rows.count())])
-            step = PartDesign.studioStepOf(owner, self.body("B"))
-            self.assertFalse(
-                [rows.item(i) for i in range(rows.count()) if rows.item(i).text() == step.Label],
-                "the step has a row",
-            )
-            rows.itemDoubleClicked.emit(row()[0])
-            self.waitForPanel()
-            self.assertEqual(self.combo().currentText(), "Remove")
-            self.assertEqual(self.ticks(), [("A", False), ("B", True), ("C", False)])
-            self.close(ok=False)
-            self.assertVolumes(A=1000, B=910)
-        finally:
-            if param.GetBool("ShowModelTree", False) != savedTree:
-                Gui.runCommand("PartDesign_ToggleModelTree")
+        self.assertTrue(waitFor(lambda: len(row()) == 1), [rows.item(i).text() for i in range(rows.count())])
+        step = PartDesign.studioStepOf(owner, self.body("B"))
+        self.assertFalse(
+            [rows.item(i) for i in range(rows.count()) if rows.item(i).text() == step.Label],
+            "the step has a row",
+        )
+        rows.itemDoubleClicked.emit(row()[0])
+        self.waitForPanel()
+        self.assertEqual(self.combo().currentText(), "Remove")
+        self.assertEqual(self.ticks(), [("A", False), ("B", True), ("C", False)])
+        self.close(ok=False)
+        self.assertVolumes(A=1000, B=910)
 
     def testTheDialogRollsThePartsBack(self):
         """While an owner's dialog is open every part is rolled back to the owner's place: A

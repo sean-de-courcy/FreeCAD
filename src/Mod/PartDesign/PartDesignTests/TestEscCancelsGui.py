@@ -186,7 +186,7 @@ class TestEscCancelsGui(unittest.TestCase):
         """The focus in the 3D view, where the picks come from, and the edge field armed: one Esc
         cancels (it only disarmed the field before)."""
         box, fillet, field = self.newFillet()
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.assertTrue(focus(view), "the 3D view doesn't take the focus")
         self.assertTrue(armed(field), "the 3D view's focus disarmed the field")
         key(QtCore.Qt.Key_Escape)
@@ -228,7 +228,7 @@ class TestEscCancelsGui(unittest.TestCase):
         profile.setProperty("armed", True)
         pump(0.1)
         self.assertTrue(armed(profile), "the profile field isn't armed")
-        [view] = views3D()
+        [view] = views3D(self.doc)
         self.assertTrue(focus(view), "the 3D view doesn't take the focus")
         self.assertTrue(armed(profile), "the 3D view's focus disarmed the field")
         key(QtCore.Qt.Key_Escape)

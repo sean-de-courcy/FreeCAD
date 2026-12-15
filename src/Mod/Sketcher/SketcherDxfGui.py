@@ -351,16 +351,7 @@ class CommandExportDxf:
 
 
 class DxfManipulator:
-    """Insert DXF in the Sketch toolbar and menu; Export DXF on the context menus"""
-
-    def modifyToolBars(self):
-        return [{"insert": "Sketcher_InsertDxf", "toolItem": "Sketcher_ToggleConstruction"}]
-
-    def modifyMenuBar(self):
-        return [
-            {"insert": "Sketcher_InsertDxf", "menuItem": "Sketcher_LeaveSketch"},
-            {"insert": "Sketcher_ExportDxf", "menuItem": "Sketcher_LeaveSketch"},
-        ]
+    """Export DXF on the context menus"""
 
     def modifyContextMenu(self, recipient):
         try:

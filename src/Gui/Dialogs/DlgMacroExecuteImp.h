@@ -61,7 +61,6 @@ private:
     void onEditButtonClicked();
     void onRenameButtonClicked();
     void onDuplicateButtonClicked();
-    void onToolbarButtonClicked();
     void onAddonsButtonClicked();
     void onFolderButtonClicked();
 

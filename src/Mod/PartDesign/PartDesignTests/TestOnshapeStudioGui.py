@@ -48,7 +48,7 @@ from PySide import QtCore, QtWidgets
 from PySide6 import QtTest
 
 from PartDesignTests.Scenarios import models
-from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes
+from PartDesignTests.TestExpressionFieldsGui import liveButtonBoxes, unfoldCard
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
 from PartDesignTests.TestOriginRaiseGui import studioOrigin  # ops#1396
 
@@ -87,33 +87,16 @@ def report():
         out.write("shape=%d\n" % view.GetUnsigned("DefaultShapeColor", 0))
         sketcher = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/Sketcher")
         out.write("hideUnits=%d\n" % sketcher.GetBool("HideUnits", False))
-        overlay = FreeCAD.ParamGet("User parameter:BaseApp/MainWindow/DockWindows/OverlayLeft")
-        out.write("dialogWidth=%d\n" % overlay.GetInt("Width", -1))
         try:
             import FreeCADGui
             from PySide import QtWidgets
 
             mw = FreeCADGui.getMainWindow()
-
-            def inComboView(widget):
-                parent = widget.parentWidget()
-                while parent is not None:
-                    if parent.metaObject().className() == "Gui::DockWnd::ComboView":
-                        return True
-                    parent = parent.parentWidget()
-                return False
-
-            props = [
-                w
-                for w in mw.findChildren(QtWidgets.QWidget)
-                if w.metaObject().className() == "Gui::PropertyView"
-            ]
-            out.write("comboProps=%s\n" % ",".join(str(not w.isHidden()) for w in props if inComboView(w)))
-            docks = {d.objectName(): d for d in mw.findChildren(QtWidgets.QDockWidget)}
-            prop = docks.get("Property view")
+            # the developer panels are docks, hidden: the dock of the widget named so
+            prop = mw.findChild(QtWidgets.QWidget, "Property view")
+            while prop is not None and not isinstance(prop, QtWidgets.QDockWidget):
+                prop = prop.parentWidget()
             out.write("propertyDock=%s\n" % ("none" if prop is None else prop.toggleViewAction().isChecked()))
-            variables = docks.get("Variables")
-            out.write("variablesDock=%s\n" % ("none" if variables is None else variables.toggleViewAction().isChecked()))
             labels = [
                 w
                 for w in mw.statusBar().findChildren(QtWidgets.QPushButton)
@@ -344,11 +327,16 @@ class TestOnshapeStudioGui(unittest.TestCase):
         """The sketch editor's OK is a check that Enter doesn't click: Enter on a list of its
         panel, and the keypad's Enter in a field of the panel (as in a tool's parameter field,
         whose widget filters only Return), leave the sketch in edit. The tool's own fields are
-        hidden off screen, so the field is a line edit put into the panel."""
+        hidden off screen, so the field is a line edit put into the panel. The panel's list is
+        the sketch plane field's (Onshape's sketch panel has no other, ops#1411): the sketch
+        lies on the body's XY plane, which the list holds."""
         doc = models.newDocument("OnshapeSketchEnter")
         self.docs.append(doc.Name)
         body = models.body(doc)
         sketch = models.sketch(doc, "Profile", models.rectangle(0, 0, 10, 20), body)
+        plane = next(o for o in body.Origin.OriginFeatures if o.Role == "XY_Plane")
+        sketch.AttachmentSupport = [(plane, "")]
+        sketch.MapMode = "FlatFace"
         doc.recompute()
         App.setActiveDocument(doc.Name)
         Gui.setActiveDocument(doc.Name)
@@ -360,12 +348,12 @@ class TestOnshapeStudioGui(unittest.TestCase):
         ok = taskButton(QtWidgets.QDialogButtonBox.Ok)
         self.assertIsNotNone(ok)
         self.assertFalse(ok.icon().isNull())
-        lists = [
-            w
-            for w in Gui.getMainWindow().findChildren(QtWidgets.QListWidget)
-            if w.isVisible() and w.count() > 0
-        ]
-        self.assertTrue(lists, "no list with items in the sketch editor")
+        # the dialog's own lists: the shell's Features and Parts lists are lists with items too
+        unfoldCard(self)  # were the card to fold the plane's row under its "More"
+        every = Gui.Shell.taskView().findChildren(QtWidgets.QListWidget)
+        lists = [w for w in every if w.isVisible() and w.count() > 0]
+        seen = [(w.objectName(), w.isVisible(), w.count()) for w in every]
+        self.assertTrue(lists, f"no list with items in the sketch editor: {seen}")
         lists[0].setCurrentRow(0)
         lists[0].setFocus(QtCore.Qt.OtherFocusReason)
         pump(0.2)
@@ -509,9 +497,9 @@ class TestOnshapeStudioGui(unittest.TestCase):
     def testFirstStartLooksLikeOnshape(self):
         """ops#796, the visual pass against Onshape: on a new settings folder the pack gives
         Onshape's orange selection (0xFFA90A) and hover (0xFFC685), sketch dimensions without
-        units, a 320 px feature dialog, no property pane under the Model panel's lists (the
-        separate Property View panel exists, hidden, so View > Panels still reaches it), and no
-        view size in the status bar. The light theme also gives
+        units, no property pane beside the lists (the Property View panel exists as a developer
+        panel, hidden, so View > Developer still reaches it), and no view size in the status
+        bar. The light theme also gives
         Onshape's blue-grey part (0xA6CFE8); the dark theme keeps its own part colour."""
         self.runOnNewHome()
         probe = self.probe
@@ -519,8 +507,6 @@ class TestOnshapeStudioGui(unittest.TestCase):
         self.assertEqual(probe.get("selection"), str(0xFFA90AFF))
         self.assertEqual(probe.get("highlight"), str(0xFFC685FF))
         self.assertEqual(probe.get("hideUnits"), "1")
-        self.assertEqual(probe.get("dialogWidth"), "320")
-        self.assertEqual(probe.get("comboProps"), "False", "the Model panel still shows properties")
         self.assertEqual(probe.get("propertyDock"), "False", "Property View missing or shown")
         self.assertEqual(probe.get("sizeLabel"), "False", "the status bar shows the view size")
         if probe.get("theme") == "FreeCAD Light":

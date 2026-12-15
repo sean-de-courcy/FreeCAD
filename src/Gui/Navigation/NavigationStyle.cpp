@@ -2555,6 +2555,12 @@ SbBool NavigationStyle::processClickEvent(const SoMouseButtonEvent* const event)
     if (press) {
         if (isDoubleClickCandidate(event)) {
             deferMouseDownEvent(event);
+            // FreeCAD-CH (ops#1419, the Mac's final pass on fork PR 725): this press ends the
+            // double click, and the next one starts a new click. Counted from this press, the
+            // first press of a second double click elsewhere inside the interval was this one's
+            // second click and kept the first press's element: the marks stayed where they were
+            // (macOS's interval is longer than the gap between two double clicks)
+            lastClickCandidateTime = SbTime::zero();
             processed = true;
             // FreeCAD-CH (ops#640 polish P8): a double click on the first press's element, for
             // the handler on release

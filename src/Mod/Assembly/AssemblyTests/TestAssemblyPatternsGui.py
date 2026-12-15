@@ -30,16 +30,11 @@ class TestAssemblyPatternsGui(AssembliesGuiBase):
         super().setUp()
         if not tabsOn() or not onshapeKeymap():
             self.skipTest("the typed tabs and the list are on under the Onshape keymap only")
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
-        self.param.SetBool("ShowModelTree", False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
+        self.assertIsNotNone(self.view(), "no shell: the lists are its left panel's")
+        Gui.getMainWindow().show()  # the lists are filled only while shown
 
     def tearDown(self):
         super().tearDown()
-        self.param.SetBool("ShowModelTree", self.savedTree)
         pump(0.2)
 
     # The Assembly tab's list, as TestAssemblyListGui reads it

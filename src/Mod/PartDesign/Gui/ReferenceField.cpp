@@ -109,7 +109,7 @@
 
 using namespace PartDesignGui;
 
-// FreeCAD-CH (ops#640 round 8): the plain status words (FeaturesView.cpp; no header names it)
+// FreeCAD-CH (ops#640 round 8): the plain status words (FeatureRows.cpp; no header names it)
 namespace PartDesignGui
 {
 QString plainStatusText(const App::DocumentObject* obj, const QString& message);
@@ -146,7 +146,7 @@ bool isVertex(const char* sub)
 
 // Onshape's names for a studio's default geometry in a field (ops#640 gaps3 row 24): Top, Front and
 // Right for an Origin's XY, XZ and YZ planes, Origin for its point, as the Features list shows them
-// (FeaturesView.cpp, defaultGeometry). The Labels stay FreeCAD's; one the user renamed shows as named.
+// (FeatureRows.cpp, defaultGeometry). The Labels stay FreeCAD's; one the user renamed shows as named.
 QString entryLabel(const App::DocumentObject* obj)
 {
     const QString label = QString::fromUtf8(obj->Label.getValue());
@@ -3498,6 +3498,12 @@ bool ReferenceField::coversProperty() const
         if (group && group->isPanel(widget)) {
             break;
         }
+        // FreeCAD-CH (ops#1419, card forms): a field the card laid out sits in a row of the
+        // form. The row says whether the dialog shows the field (the containers it came from);
+        // a fold or a gate above the row is the card's, not a mode of the dialog
+        if (const QVariant row = widget->property("cardFormRow"); row.isValid()) {
+            return row.toBool();
+        }
         if (widget->isHidden()) {
             return false;
         }
@@ -3678,6 +3684,21 @@ void ReferenceFieldGroup::onFocusChanged(QWidget* /*old*/, QWidget* now)
             disarm();
             return;
         }
+    }
+    // FreeCAD-CH (ops#1419, card forms): an input the card laid out sits in the form ("CardForm"),
+    // beside the panels in the dialog's column, no longer inside one of them
+    for (const QWidget* widget = now; widget && !widget->isWindow(); widget = widget->parentWidget()) {
+        if (widget->objectName() != QLatin1String("CardForm")) {
+            continue;
+        }
+        const QWidget* column = widget->parentWidget();
+        for (const auto& panel : panels) {
+            if (panel && column && column->isAncestorOf(panel)) {
+                disarm();
+                return;
+            }
+        }
+        return;
     }
 }
 

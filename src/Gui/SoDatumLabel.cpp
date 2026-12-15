@@ -216,6 +216,7 @@ SoDatumLabel::SoDatumLabel()
     SO_NODE_ADD_FIELD(pnts, (SbVec3f(.0F, .0F, .0F)));
     SO_NODE_ADD_FIELD(norm, (SbVec3f(.0F, .0F, 1.F)));
     SO_NODE_ADD_FIELD(strikethrough, (false));
+    SO_NODE_ADD_FIELD(upright, (false));
 
     SO_NODE_ADD_FIELD(name, ("osifont"));
     SO_NODE_ADD_FIELD(size, (10.F));
@@ -460,6 +461,26 @@ public:
     }
 
 private:
+    // FreeCAD-CH (ops#1422): an upright text's box, turned as it is drawn, so its whole area
+    // is inside the bounding box (Coin culls picks against it); sized as the boxes below
+    // size the image (scale * image height, about twice the drawn text)
+    void addUprightText(std::vector<SbVec3f>& corners, const SbVec3f& center, float angle) const
+    {
+        SbVec2s imgsize;
+        int nc {};
+        if (!label->upright.getValue() || !label->image.getValue(imgsize, nc) || imgsize[1] <= 0) {
+            return;
+        }
+        const float halfH = scale * float(imgsize[1]) / 2.0F;
+        const float halfW = halfH * float(imgsize[0]) / float(imgsize[1]);
+        const float s = std::sin(angle);
+        const float c = std::cos(angle);
+        for (const float x : {-halfW, halfW}) {
+            for (const float y : {-halfH, halfH}) {
+                corners.push_back(center + SbVec3f(x * c - y * s, x * s + y * c, 0.0F));
+            }
+        }
+    }
     void getBBox(const std::vector<SbVec3f>& corners, SbBox3f& box, SbVec3f& center) const
     {
         constexpr float floatMax = std::numeric_limits<float>::max();
@@ -538,6 +559,8 @@ private:
         corners.push_back(geom.ar3);
         corners.push_back(geom.ar4);
 
+        addUprightText(corners, geom.textOffset, geom.angle);
+
         return corners;
     }
 
@@ -590,6 +613,8 @@ private:
 
         includeArcHelper(geom.startAngle, geom.startRange);
         includeArcHelper(geom.endAngle, geom.endRange);
+
+        addUprightText(corners, geom.textOffset, geom.angle);
 
         return corners;
     }
@@ -651,6 +676,8 @@ private:
         // include arrow tips (base + direction * length)
         corners.push_back(geom.startArrowBase + geom.dirStart * geom.arrowLength);
         corners.push_back(geom.endArrowBase + geom.dirEnd * geom.arrowLength);
+
+        addUprightText(corners, geom.textOffset, geom.angle);
 
         return corners;
     }
@@ -759,6 +786,8 @@ private:
         corners.push_back(startArrowTip);
         corners.push_back(endArrowTip);
 
+        addUprightText(corners, geom.textOffset, geom.angle);
+
         return corners;
     }
 
@@ -772,9 +801,14 @@ void SoDatumLabel::computeBBox(SoAction* action, SbBox3f& box, SbVec3f& center)
 {
     SoState* state = action->getState();
     float scale = getScaleFactor(state);
+    // FreeCAD-CH (ops#1422): the box holds the text at this view's upright angle, not the last
+    // render's; picks keep the angle drawn (a bbox action without a camera has another one)
+    const float renderedAngle = uprightAngle;
+    updateUprightAngle(state);
 
     Gui::DatumLabelBox datumBox(scale, this);
     datumBox.computeBBox(box, center);
+    uprightAngle = renderedAngle;
 }
 
 SbVec3f SoDatumLabel::getLabelTextCenter()
@@ -1051,6 +1085,16 @@ void SoDatumLabel::generateAnglePrimitives(SoAction* action, const SbVec3f& p0)
     SbVec3f img2 = SbVec3f(-this->imgWidth / 2, this->imgHeight / 2, ZARROW_TEXT_OFFSET);
     SbVec3f img3 = SbVec3f(this->imgWidth / 2, -this->imgHeight / 2, ZARROW_TEXT_OFFSET);
     SbVec3f img4 = SbVec3f(this->imgWidth / 2, this->imgHeight / 2, ZARROW_TEXT_OFFSET);
+
+    // FreeCAD-CH (ops#1422): the rectangle turns with the text (0 unless it is upright)
+    if (geom.angle != 0.F) {
+        const float s = sin(geom.angle);
+        const float c = cos(geom.angle);
+        for (SbVec3f* img : {&img1, &img2, &img3, &img4}) {
+            const SbVec3f v = *img;
+            *img = SbVec3f(v[0] * c - v[1] * s, v[0] * s + v[1] * c, ZARROW_TEXT_OFFSET);
+        }
+    }
 
     img1 += geom.textOffset;
     img2 += geom.textOffset;
@@ -1643,6 +1687,7 @@ bool SoDatumLabel::prepareRenderScene(SoState* state)
     if (hasText) {
         getDimension(scale, srcw, srch);
     }
+    updateUprightAngle(state);
 
     if (this->datumtype.getValue() == SYMMETRIC) {
         this->imgHeight = scale * 25.0F;
@@ -1774,6 +1819,32 @@ void SoDatumLabel::setPoints(SbVec3f p1, SbVec3f p2)
 }
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
+float SoDatumLabel::textAngleFor(float lineAngle) const
+{
+    return upright.getValue() ? uprightAngle : lineAngle;
+}
+
+void SoDatumLabel::updateUprightAngle(SoState* state)
+{
+    if (!upright.getValue()) {
+        return;
+    }
+    // FreeCAD-CH (ops#1422): the angle in the label's plane that the screen shows level;
+    // ensureCoinText turns it half a turn where that reads the right way up
+    const SbViewVolume& vv = SoViewVolumeElement::get(state);
+    const bool flip = norm.getValue().dot(vv.zVector()) > std::numeric_limits<float>::epsilon();
+    uprightAngle = -getSketchRotationAngle(state, vv, flip);
+}
+
+float SoDatumLabel::textHalfAlong(float lineAngle) const
+{
+    if (!upright.getValue()) {
+        return this->imgWidth / 2;
+    }
+    const float rel = uprightAngle - lineAngle;
+    return std::abs(std::cos(rel)) * this->imgWidth / 2 + std::abs(std::sin(rel)) * this->imgHeight / 2;
+}
+
 SoDatumLabel::DistanceGeometry SoDatumLabel::calculateDistanceGeometry(const SbVec3f* points) const
 {
     using std::numbers::pi;
@@ -1816,6 +1887,9 @@ SoDatumLabel::DistanceGeometry SoDatumLabel::calculateDistanceGeometry(const SbV
     else if (geom.angle <= -pi / 2 + pi / 12) {
         geom.angle += (float)pi;
     }
+    // FreeCAD-CH (ops#1422): the line's gap fits the text as drawn, along the line or upright
+    const float textHalf = textHalfAlong(geom.angle);
+    geom.angle = textAngleFor(geom.angle);
 
     geom.textOffset = geom.midpos + geom.normal * length + geom.dir * length2;
 
@@ -1830,9 +1904,9 @@ SoDatumLabel::DistanceGeometry SoDatumLabel::calculateDistanceGeometry(const SbV
     // Calculate the coordinates for the parallel datum lines
     geom.par1 = p1_ + geom.normal * length;
     geom.par2 = geom.midpos + geom.normal * length
-        + geom.dir * (length2 - this->imgWidth / 2 - geom.margin);
+        + geom.dir * (length2 - textHalf - geom.margin);
     geom.par3 = geom.midpos + geom.normal * length
-        + geom.dir * (length2 + this->imgWidth / 2 + geom.margin);
+        + geom.dir * (length2 + textHalf + geom.margin);
     geom.par4 = geom.p2 + geom.normal * length;
 
     geom.flipTriang = false;
@@ -1902,6 +1976,9 @@ SoDatumLabel::DiameterGeometry SoDatumLabel::calculateDiameterGeometry(const SbV
     else if (geom.angle <= -std::numbers::pi / 2 + std::numbers::pi / 12) {
         geom.angle += (float)std::numbers::pi;
     }
+    // FreeCAD-CH (ops#1422): the line's gap fits the text as drawn, along the line or upright
+    const float textHalf = textHalfAlong(geom.angle);
+    geom.angle = textAngleFor(geom.angle);
 
     geom.textOffset = geom.pos;
 
@@ -1914,14 +1991,14 @@ SoDatumLabel::DiameterGeometry SoDatumLabel::calculateDiameterGeometry(const SbV
     geom.ar2 = geom.ar1 + geom.normal * geom.arrowWidth;
     geom.ar1 -= geom.normal * geom.arrowWidth;
 
-    SbVec3f p3 = geom.pos + geom.dir * (this->imgWidth / 2 + geom.margin);
+    SbVec3f p3 = geom.pos + geom.dir * (textHalf + geom.margin);
     if ((p3 - geom.p1).length() > (geom.p2 - geom.p1).length()) {
         geom.p2 = p3;
     }
 
     // Calculate the line segment points around text
-    geom.pnt1 = geom.pos - geom.dir * (geom.margin + this->imgWidth / 2);
-    geom.pnt2 = geom.pos + geom.dir * (geom.margin + this->imgWidth / 2);
+    geom.pnt1 = geom.pos - geom.dir * (geom.margin + textHalf);
+    geom.pnt2 = geom.pos + geom.dir * (geom.margin + textHalf);
 
     if (geom.isDiameter) {
         // Create second arrowhead for diameter
@@ -1962,13 +2039,15 @@ SoDatumLabel::AngleGeometry SoDatumLabel::calculateAngleGeometry(const SbVec3f* 
 
     geom.r = 2 * geom.length;
 
-    // set the text label angle to zero
-    geom.angle = 0.F;
+    // set the text label angle to zero (FreeCAD-CH, ops#1422: or level on the screen)
+    geom.angle = textAngleFor(0.F);
 
     geom.v0 = getAngleMidDirection(geom.startangle, geom.range);
 
-    // leave some space for the text
-    geom.textMargin = std::min(0.2F * abs(geom.range), this->imgWidth / (2 * geom.r));
+    // leave some space for the text (its extent along the arc's tangent at the text)
+    const float tangent = geom.startangle + 0.5F * geom.range + std::numbers::pi_v<float> / 2;
+    const float textHalf = upright.getValue() ? textHalfAlong(tangent) : this->imgWidth / 2;
+    geom.textMargin = std::min(0.2F * abs(geom.range), textHalf / geom.r);
 
     geom.textOffset = getAngleTextCenter(geom.p0, geom.startangle, geom.range, geom.r);
 
@@ -2144,6 +2223,7 @@ SoDatumLabel::ArcLengthGeometry SoDatumLabel::calculateArcLengthGeometry(const S
     else if (geom.angle <= -pi / 2 + pi / 12) {
         geom.angle += (float)pi;
     }
+    geom.angle = textAngleFor(geom.angle);  // FreeCAD-CH (ops#1422)
 
     // lines direction
     geom.vm = (geom.p1 + geom.p2) / 2 - geom.ctr;
@@ -2196,12 +2276,13 @@ SoDatumLabel::ArcLengthGeometry SoDatumLabel::calculateArcLengthGeometry(const S
         geom.arcRadius = geom.radius;
     }
 
-    geom.textOffset = getArcTextCenter(
-        geom.arcCenter,
-        geom.startangle,
-        geom.endangle,
-        geom.arcRadius + this->imgHeight
-    );
+    // FreeCAD-CH (ops#1422): an upright text keeps the same clearance from the arc as a text
+    // along the chord, its extent along the radius at the text instead of its half height
+    const float textRadius = upright.getValue()
+        ? geom.arcRadius + this->imgHeight / 2
+            + textHalfAlong(0.5F * (geom.startangle + geom.endangle))
+        : geom.arcRadius + this->imgHeight;
+    geom.textOffset = getArcTextCenter(geom.arcCenter, geom.startangle, geom.endangle, textRadius);
 
     // normals for the arrowheads at arc start and end
     geom.dirStart = SbVec3f(sin(geom.startangle), -cos(geom.startangle), 0);

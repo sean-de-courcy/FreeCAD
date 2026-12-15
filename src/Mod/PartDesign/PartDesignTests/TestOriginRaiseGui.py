@@ -43,14 +43,12 @@ import zipfile
 import FreeCAD as App
 import FreeCADGui as Gui
 
-from PySide import QtCore, QtWidgets
+from PySide import QtWidgets
 
 from PartDesignTests.Scenarios import models
 
 KEYMAP = "User parameter:BaseApp/Preferences/General"
 PARTDESIGN = "User parameter:BaseApp/Preferences/Mod/PartDesign"
-EYE = QtCore.Qt.UserRole + 2  # FeatureList::EyeRole
-DEFAULT = QtCore.Qt.UserRole + 3  # FeatureList::DefaultRole
 
 
 def pump(seconds=0.3):
@@ -157,7 +155,6 @@ class TestOriginRaiseGui(unittest.TestCase):
         cls.savedKeymap = group.GetString("Keymap") if "Keymap" in group.GetStrings() else None
         param = App.ParamGet(PARTDESIGN)
         cls.savedUseAttachment = param.GetBool("NewSketchUseAttachmentDialog", False)
-        cls.savedTree = param.GetBool("ShowModelTree", False)
         pump()
 
     @classmethod
@@ -169,8 +166,6 @@ class TestOriginRaiseGui(unittest.TestCase):
             group.SetString("Keymap", cls.savedKeymap)
         param = App.ParamGet(PARTDESIGN)
         param.SetBool("NewSketchUseAttachmentDialog", cls.savedUseAttachment)
-        if param.GetBool("ShowModelTree", False) != cls.savedTree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
         pump()
 
     def setUp(self):
@@ -390,21 +385,21 @@ class TestOriginRaiseGui(unittest.TestCase):
     def testTheEyeReadsTheRaise(self):
         """The Features list's Top row: its eye shows the plane shown while New Sketch's plane pick
         raises the studio's planes, and hidden again after it."""
-        param = App.ParamGet(PARTDESIGN)
-        if param.GetBool("ShowModelTree", False):
-            Gui.runCommand("PartDesign_ToggleModelTree")
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        view = Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
-        self.assertTrue(waitFor(lambda: view is not None and view.isVisible()), "no Features list")
-        features = view.findChild(QtWidgets.QListWidget, "featureList")
+        from PartDesignTests import TestFeaturesViewGui as fv
+
+        # The shell's Features list (chshell/features.py), its default geometry unfolded
+        fold = App.ParamGet(fv.FEATURES_LIST)
+        folded = fold.GetBool("DefaultGeometryFolded", False)
+        self.addCleanup(fold.SetBool, "DefaultGeometryFolded", folded)
+        fold.SetBool("DefaultGeometryFolded", False)
+        self.assertTrue(fv.showLists(self.doc), "no Features list")
+        features = fv.featureList()
 
         def eye(label):
             for i in range(features.count()):
                 item = features.item(i)
-                if item.data(DEFAULT) and item.text() == label:
-                    return item.data(EYE)
+                if item.data(fv.KIND) == "default" and item.text() == label:
+                    return item.data(fv.EYE)
             return None
 
         self.assertTrue(waitFor(lambda: eye("Top") == 2), eye("Top"))

@@ -20,6 +20,7 @@ import FreeCADGui as Gui
 import PartDesign
 from PySide import QtCore, QtWidgets
 
+from PartDesignTests import TestFeaturesViewGui as fv
 from PartDesignTests.TestCrossBodyGui import ResultBoxGuiCase
 from PartDesignTests.TestExpressionFieldsGui import pump, waitFor
 from PartDesignTests.TestStudio import pad
@@ -225,23 +226,17 @@ class TestMergeScopeGui(ResultBoxGuiCase):
 class TestMergeScopeListGui(unittest.TestCase):
     """The Features list folds a Merge its feature's scope made into the feature's row (ops#640
     rank 1): no Merge row, and "Features (n)" doesn't count it. The bracket and panel of
-    TestMergeScope, with the list in place of the tree as TestFeaturesViewGui has it."""
+    TestMergeScope, with the shell's lists as TestFeaturesViewGui has them."""
 
     def setUp(self):
         from PartDesignTests.TestStudio import sketch, xyPlane
 
         self.doc = App.newDocument("MergeScopeList")
         self.doc.UndoMode = 1
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.list = self.view().findChild(QtWidgets.QListWidget, "featureList")
-        self.title = self.view().findChild(QtWidgets.QLabel, "featuresTitle")
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.list = fv.featureList()
+        self.title = self.view().title
         doc = self.doc
         self.bracket = doc.addObject("PartDesign::Body", "Bracket")
         self.bracketPad = pad(
@@ -269,22 +264,16 @@ class TestMergeScopeListGui(unittest.TestCase):
             pump()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        self.showTree(self.savedTree)
         pump()
 
-    def showTree(self, tree):
-        if self.param.GetBool("ShowModelTree", False) != tree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-
     def view(self):
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
+        return fv.features()
 
     def rows(self):
         return [self.list.item(i).text() for i in range(self.list.count())]
 
     def partRows(self):
-        parts = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
-        return [parts.topLevelItem(i).text(0) for i in range(parts.topLevelItemCount())]
+        return fv.partLabels()
 
     def testTheMergeHasNoRow(self):
         """Before: four rows (two sketches, two pads). The panel in the bracket pad's scope: the

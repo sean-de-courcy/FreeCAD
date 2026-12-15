@@ -53,7 +53,6 @@ class TestConfigurationsGui(unittest.TestCase):
         self.edit(lambda: PartDesign.studioInsert(self.E, -1))
         self.size = self.edit(lambda: PartDesign.configAddList(self.studio, "Size", ["Small", "Large"]))
         self.cfg = PartDesign.configStudio(self.studio)
-        self.savedTree = None
 
     def tearDown(self):
         guiDoc = Gui.getDocument(self.doc.Name)
@@ -66,8 +65,6 @@ class TestConfigurationsGui(unittest.TestCase):
         ConfigurationsGui.closePanel()
         pump()
         App.closeDocument(self.doc.Name)
-        if self.savedTree is not None:
-            self.showTree(self.savedTree)
         pump()
 
     def edit(self, fn):
@@ -357,21 +354,13 @@ class TestConfigurationsGui(unittest.TestCase):
         self.assertEqual(cells["Large"], "20 mm")
 
     # -------------------------------------------------------------------- the active bar
-    def showTree(self, tree):
-        param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        if param.GetBool("ShowModelTree", False) != tree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-
     def featuresView(self):
-        param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = param.GetBool("ShowModelTree", False)
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        view = lambda: Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
-        self.assertTrue(waitFor(lambda: view() is not None and view().isVisible()))
-        return view()
+        """The shell's Features list of the studio (chshell.features.FeaturesView)."""
+        import chshell
+
+        view = chshell.get().left.features
+        self.assertTrue(waitFor(lambda: view.isVisible()), "the Features list isn't shown")
+        return view
 
     def testActiveBarSwitchesTheConfiguration(self):
         """Onshape's bar above the Feature list (CP2-8): shown while the studio has an input, one
@@ -409,11 +398,24 @@ class TestConfigurationsGui(unittest.TestCase):
         box.setText("120 mm")
         box.editingFinished.emit()
         self.assertTrue(waitFor(lambda: abs(float(dict(self.cfg.Active).get("len", "0")) - 120) < TOL))
-        view.findChild(QtWidgets.QToolButton, "featuresConfigurations").click()
+        # the table is a panel of the right rail (design S7), opened by the rail's own button
+        import chshell
+
+        rail = chshell.get().rail
+        button = rail.buttons["configurations"]
+        self.assertTrue(button.isVisible(), "the rail has no Configurations button in a Part Studio")
+        button.click()
         pump()
+        self.assertTrue(rail.is_open("configurations"))
         panel = ConfigurationsGui.panel()
         self.assertTrue(panel is not None and panel.isVisible())
         self.assertEqual(panel.studio, self.studio)
+        self.assertIsNone(
+            Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Configurations"), "the dock is back"
+        )
+        button.click()
+        pump()
+        self.assertFalse(rail.is_open("configurations"))
 
 
 if __name__ == "__main__":

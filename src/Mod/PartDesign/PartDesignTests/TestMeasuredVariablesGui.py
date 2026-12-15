@@ -78,12 +78,6 @@ def bottom_long(e):
     return abs(e.Length - 20) < 1e-6 and e.BoundBox.YMax < 1e-6 and e.BoundBox.ZMax < 1e-6
 
 
-def dockOf(widget):
-    while widget is not None and not isinstance(widget, QtWidgets.QDockWidget):
-        widget = widget.parentWidget()
-    return widget
-
-
 class TestMeasuredVariablesGui(unittest.TestCase):
     def setUp(self):
         from freecad.variables import measured, measuredgui
@@ -107,12 +101,18 @@ class TestMeasuredVariablesGui(unittest.TestCase):
         except Exception:
             pass  # the tabs are off: the only App::Part is the studio
         pump(0.2)
-        self.panel = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Variables")
+        # the Variables panel is one of the shell's rail (ops#1419): opened, it hosts the
+        # application's variables view
+        import chshell
+
+        self.rail = chshell.get().rail
+        self.rail.open("variables")
+        pump(0.2)
+        self.assertTrue(self.rail.is_open("variables"), "the rail's Variables panel didn't open")
+        self.panel = Gui.Shell.variablesView()
         self.assertIsNotNone(self.panel, "no Variables panel")
+        self.assertTrue(self.panel.isVisible(), "the Variables panel isn't shown in the rail")
         self.tree = self.panel.findChild(QtWidgets.QTreeView, "variablesTree")
-        dock = dockOf(self.panel)
-        if dock is not None:
-            dock.show()
         pump(0.3)
 
     def tearDown(self):
@@ -127,9 +127,7 @@ class TestMeasuredVariablesGui(unittest.TestCase):
         pump(0.1)
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        dock = dockOf(self.panel)
-        if dock is not None:
-            dock.hide()
+        self.rail.close()
         pump(0.1)
 
     # helpers

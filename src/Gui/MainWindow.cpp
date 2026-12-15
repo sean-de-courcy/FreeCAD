@@ -93,9 +93,9 @@
 #include "Action.h"
 #include "Assistant.h"
 #include "BitmapFactory.h"
-#include "ComboView.h"
 #include "Command.h"
 #include "DockWindowManager.h"
+#include "ChShell.h"
 #include "DownloadManager.h"
 #include "FileDialog.h"
 #include "DocumentTabBar.h"  // FreeCAD-CH (ops#640, rank 59)
@@ -103,7 +103,6 @@
 #include "MenuManager.h"
 #include "ModuleIO.h"
 #include "NotificationArea.h"
-#include "OverlayManager.h"
 #include "ProgramInformation.h"
 #include "ProgressBar.h"
 #include "PropertyView.h"
@@ -112,8 +111,6 @@
 #include "SelectionView.h"
 #include "SplashScreen.h"
 #include "StatusBarLabel.h"
-#include "ToolBarManager.h"
-#include "ToolBoxManager.h"
 #include "Utilities.h"
 #include "Tree.h"
 #include "VariablesView.h"  // FreeCAD-CH (ops#152)
@@ -339,7 +336,6 @@ struct MainWindowP
     QTimer* statusTimer;
     QTimer* activityTimer;
     QTimer saveStateTimer;
-    QTimer restoreStateTimer;
     QMdiArea* mdiArea;
     QPointer<MDIView> activeView;
     QSignalMapper* windowMapper;
@@ -354,9 +350,7 @@ struct MainWindowP
     std::string hiddenDockWindows;
     fastsignals::advanced_scoped_connection connParam;
     ParameterGrp::handle hGrp;
-    bool _restoring = false;
     QTime _showNormal;
-    void restoreWindowState(const QByteArray&);
 };
 
 }  // namespace Gui
@@ -400,10 +394,6 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
                     sb->setVisible(d->hGrp->GetBool("StatusBar", sb->isVisible()));
                 }
             }
-            else if (boost::equals(Name, "MainWindowState")) {
-                OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadPause);
-                d->restoreStateTimer.start(100);
-            }
         },
         fastsignals::advanced_tag()
     );
@@ -416,13 +406,6 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
     );
     d->saveStateTimer.setSingleShot(true);
     connect(&d->saveStateTimer, &QTimer::timeout, [this]() { this->saveWindowSettings(); });
-
-    d->restoreStateTimer.setSingleShot(true);
-    connect(&d->restoreStateTimer, &QTimer::timeout, [this]() {
-        d->restoreWindowState(QByteArray::fromBase64(d->hGrp->GetASCII("MainWindowState").c_str()));
-        ToolBarManager::getInstance()->restoreState();
-        OverlayManager::instance()->reload(OverlayManager::ReloadMode::ReloadResume);
-    });
 
     // support for grouped dragging of dockwidgets
     // https://woboq.com/blog/qdockwidget-changes-in-56.html
@@ -462,9 +445,9 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
     // Canonical status-bar order (slot + order). Items always appear in this fixed
     // sequence regardless of the order they register at runtime. The menu uses the
     // same order. Workbenches use the 550-699 band so they land just left of the
-    // Bottom Panel Toggle; see also Draft/BIM/Tux and ToolBarManager::setupStatusBar.
+    // Bottom Panel Toggle; see also Draft/BIM/Tux.
     //   Left : Preselection(0), Progress(50)
-    //   Right: Input Hints(100), Quick Measure(400), ToolBarArea(500), [workbench 550-699],
+    //   Right: Input Hints(100), Quick Measure(400), [workbench 550-699],
     //          Bottom Panel Toggle(700), Notifications(800), Navigation Styles(900),
     //          Unit System(1000, rightmost)
     d->actionLabel = new StatusBarLabel(statusBar());
@@ -659,342 +642,102 @@ MainWindow* MainWindow::getInstance()
     return instance;
 }
 
-// Helper function to update dock widget according to the user parameter
-// settings, e.g. register/unregister, enable/disable, show/hide.
-template<class T>
-static inline void _updateDockWidget(
-    const char* name,
-    bool enabled,
-    bool show,
-    Qt::DockWidgetArea pos,
-    T callback
-)
+// FreeCAD-CH (ops#1419): the shell package (src/Mod/CHShell) draws the window. What is made here
+// are the developer panels, each in a dock that starts hidden and is shown from View > Developer
+// or by the command that needs it, and the two widgets the shell takes into its own frame: the
+// task view (the dialog card) and the Variables view (the right rail).
+static void addDeveloperDock(const char* name, QWidget* widget, Qt::DockWidgetArea area)
 {
-    auto pDockMgr = DockWindowManager::instance();
-    auto widget = pDockMgr->findRegisteredDockWindow(name);
-    if (!enabled) {
-        if (widget) {
-            pDockMgr->removeDockWindow(widget);
-            pDockMgr->unregisterDockWindow(name);
-            widget->deleteLater();
-        }
-        return;
-    }
-    // Use callback to perform specific update for each type of dock widget
-    widget = callback(widget);
-    if (!widget) {
-        return;
-    }
-    DockWindowManager::instance()->registerDockWindow(name, widget);
-    if (show) {
-        auto dock = pDockMgr->addDockWindow(widget->objectName().toUtf8().constData(), widget, pos);
-        if (dock) {
-            if (!dock->toggleViewAction()->isChecked()) {
-                dock->toggleViewAction()->activate(QAction::Trigger);
-            }
-            OverlayManager::instance()->refresh(dock);
-        }
-    }
-}
-
-void MainWindow::initDockWindows(bool show)
-{
-    updateTreeView(show);
-    updatePropertyView(show);
-    updateComboView(show);
-    updateTaskView(show);
-    updateDAGView(show);
-}
-
-// FreeCAD-CH (ops#152): the Variables panel (a function here, so MainWindow.h stays as it is)
-static void setupVariablesView(QWidget* parent, const std::string& hiddenDockWindows)
-{
-    if (hiddenDockWindows.find("Std_VariablesView") == std::string::npos) {
-        auto variablesView = new DockWnd::VariablesView(nullptr, parent);
-        variablesView->setObjectName(QStringLiteral("Variables"));
-        variablesView->setWindowTitle(QDockWidget::tr("Variables"));
-        variablesView->setMinimumWidth(210);
-        DockWindowManager::instance()->registerDockWindow("Std_VariablesView", variablesView);
+    DockWindowManager* manager = DockWindowManager::instance();
+    manager->registerDockWindow(name, widget);
+    if (QDockWidget* dock = manager->addDockWindow(widget->objectName().toUtf8().constData(), widget, area)) {
+        dock->toggleViewAction()->setData(QString::fromLatin1(name));
+        widget->show();
     }
 }
 
 void MainWindow::setupDockWindows()
 {
+    const auto wanted = [this](const char* name) {
+        return d->hiddenDockWindows.find(name) == std::string::npos;
+    };
+
     // Report view must be created before PythonConsole!
-    setupReportView();
-    setupPythonConsole();
-    setupSelectionView();
-    setupVariablesView(this, d->hiddenDockWindows);  // FreeCAD-CH (ops#152)
-    setupTaskView();
-    DocumentTabs::setup(this);  // FreeCAD-CH (ops#640, rank 59): the typed tabs, made once here
-
-    initDockWindows(false);
-
-    std::vector<QTabWidget::TabPosition> tabPos
-        = {QTabWidget::North, QTabWidget::South, QTabWidget::West, QTabWidget::East};
-    long value = d->hGrp->GetInt("LeftDockWidgetAreaTabPos", long(tabPos.front()));
-    if (value >= 0 && value < long(tabPos.size())) {
-        setTabPosition(Qt::LeftDockWidgetArea, tabPos[value]);
-    }
-}
-
-bool MainWindow::setupTaskView()
-{
-    // Task view
-    if (d->hiddenDockWindows.find("Std_TaskView") == std::string::npos) {
-        // clang-format off
-        auto group = App::GetApplication().GetUserParameter()
-                      .GetGroup("BaseApp")
-                     ->GetGroup("Preferences")
-                     ->GetGroup("DockWindows")
-                     ->GetGroup("TaskView");
-        // clang-format on
-        auto taskView = new Gui::TaskView::TaskView(this);
-        bool restore = group->GetBool("RestoreWidth", taskView->shouldRestoreWidth());
-        taskView->setRestoreWidth(restore);
-        taskView->setObjectName(QStringLiteral("Tasks"));
-        taskView->setWindowTitle(QDockWidget::tr("Tasks"));
-        taskView->setMinimumWidth(210);
-
-        DockWindowManager* pDockMgr = DockWindowManager::instance();
-        pDockMgr->registerDockWindow("Std_TaskView", taskView);
-        return true;
-    }
-
-    return false;
-}
-
-bool MainWindow::setupSelectionView()
-{
-    // Selection view
-    if (d->hiddenDockWindows.find("Std_SelectionView") == std::string::npos) {
-        auto pcSelectionView = new SelectionView(nullptr, this);
-        pcSelectionView->setObjectName(QStringLiteral("Selection view"));
-        pcSelectionView->setWindowTitle(QDockWidget::tr("Selection View"));
-        pcSelectionView->setMinimumWidth(210);
-
-        DockWindowManager* pDockMgr = DockWindowManager::instance();
-        pDockMgr->registerDockWindow("Std_SelectionView", pcSelectionView);
-        return true;
-    }
-
-    return false;
-}
-
-bool MainWindow::setupReportView()
-{
-    // Report view
-    if (d->hiddenDockWindows.find("Std_ReportView") == std::string::npos) {
+    if (wanted("Std_ReportView")) {
         auto pcReport = new ReportOutput(this);
         pcReport->setWindowIcon(BitmapFactory().pixmap("MacroEditor"));
         pcReport->setObjectName(QStringLiteral("Report view"));
         pcReport->setWindowTitle(QDockWidget::tr("Report View"));
-
-        DockWindowManager* pDockMgr = DockWindowManager::instance();
-        pDockMgr->registerDockWindow("Std_ReportView", pcReport);
+        addDeveloperDock("Std_ReportView", pcReport, Qt::BottomDockWidgetArea);
 
         auto rvObserver = new ReportOutputObserver(pcReport);
         qApp->installEventFilter(rvObserver);
-        return true;
     }
-
-    return false;
-}
-
-bool MainWindow::setupPythonConsole()
-{
-    // Python console
-    if (d->hiddenDockWindows.find("Std_PythonView") == std::string::npos) {
+    if (wanted("Std_PythonView")) {
         auto pcPython = new PythonConsole(this);
         pcPython->setWindowIcon(Gui::BitmapFactory().iconFromTheme("applications-python"));
         pcPython->setObjectName(QStringLiteral("Python console"));
         pcPython->setWindowTitle(QDockWidget::tr("Python Console"));
-
-        DockWindowManager* pDockMgr = DockWindowManager::instance();
-        pDockMgr->registerDockWindow("Std_PythonView", pcPython);
-        return true;
+        addDeveloperDock("Std_PythonView", pcPython, Qt::BottomDockWidgetArea);
+    }
+    if (wanted("Std_SelectionView")) {
+        auto pcSelectionView = new SelectionView(nullptr, this);
+        pcSelectionView->setObjectName(QStringLiteral("Selection view"));
+        pcSelectionView->setWindowTitle(QDockWidget::tr("Selection View"));
+        pcSelectionView->setMinimumWidth(210);
+        addDeveloperDock("Std_SelectionView", pcSelectionView, Qt::RightDockWidgetArea);
+    }
+    if (wanted("Std_TreeView")) {
+        auto tree = new TreeDockWidget(nullptr, this);
+        tree->setObjectName(QStringLiteral("Tree view"));
+        tree->setWindowTitle(QDockWidget::tr("Tree View"));
+        tree->setMinimumWidth(210);
+        addDeveloperDock("Std_TreeView", tree, Qt::RightDockWidgetArea);
+    }
+    if (wanted("Std_PropertyView")) {
+        auto pcPropView = new PropertyDockView(nullptr, this);
+        pcPropView->setObjectName(QStringLiteral("Property view"));
+        pcPropView->setWindowTitle(QDockWidget::tr("Property View"));
+        pcPropView->setMinimumWidth(210);
+        addDeveloperDock("Std_PropertyView", pcPropView, Qt::RightDockWidgetArea);
+    }
+    if (wanted("Std_DAGView")
+        && App::GetApplication()
+               .GetParameterGroupByPath("User parameter:BaseApp/Preferences/DockWindows/DAGView")
+               ->GetBool("Enabled", false)) {
+        auto dagDockWindow = new DAG::DockWindow(nullptr, this);
+        dagDockWindow->setObjectName(QStringLiteral("DAG View"));
+        dagDockWindow->setWindowTitle(QDockWidget::tr("DAG View"));
+        addDeveloperDock("Std_DAGView", dagDockWindow, Qt::RightDockWidgetArea);
     }
 
-    return false;
-}
-
-bool MainWindow::updateTreeView(bool show)
-{
-    if (d->hiddenDockWindows.find("Std_TreeView") == std::string::npos) {
-        ParameterGrp::handle group = App::GetApplication()
-                                         .GetUserParameter()
-                                         .GetGroup("BaseApp")
-                                         ->GetGroup("Preferences")
-                                         ->GetGroup("DockWindows")
-                                         ->GetGroup("TreeView");
-        bool enabled = group->GetBool("Enabled", false);
-        _updateDockWidget("Std_TreeView", enabled, show, Qt::RightDockWidgetArea, [](QWidget* widget) {
-            if (widget) {
-                return widget;
-            }
-
-            auto tree = new TreeDockWidget(0, getMainWindow());
-            tree->setObjectName(QStringLiteral("Tree view"));
-            tree->setWindowTitle(QDockWidget::tr("Tree View"));
-            tree->setMinimumWidth(210);
-            widget = tree;
-            return widget;
-        });
-
-        return enabled;
+    // The Variables view (ops#152): the shell's rail takes it (chshell/variables.py)
+    if (wanted("Std_VariablesView")) {
+        auto variablesView = new DockWnd::VariablesView(nullptr, this);
+        variablesView->setObjectName(QStringLiteral("Variables"));
+        variablesView->setWindowTitle(QDockWidget::tr("Variables"));
+        variablesView->setMinimumWidth(210);
+        variablesView->hide();
+        ChShell::setVariablesView(variablesView);
     }
 
-    return false;
-}
-
-bool MainWindow::updatePropertyView(bool show)
-{
-    // Property view
-    if (d->hiddenDockWindows.find("Std_PropertyView") == std::string::npos) {
-        ParameterGrp::handle group = App::GetApplication()
-                                         .GetUserParameter()
-                                         .GetGroup("BaseApp")
-                                         ->GetGroup("Preferences")
-                                         ->GetGroup("DockWindows")
-                                         ->GetGroup("PropertyView");
-        bool enabled = group->GetBool("Enabled", false);
-        _updateDockWidget("Std_PropertyView", enabled, show, Qt::RightDockWidgetArea, [](QWidget* widget) {
-            if (widget) {
-                return widget;
-            }
-
-            auto pcPropView = new PropertyDockView(0, getMainWindow());
-            pcPropView->setObjectName(QStringLiteral("Property view"));
-            pcPropView->setWindowTitle(QDockWidget::tr("Property View"));
-            pcPropView->setMinimumWidth(210);
-            widget = pcPropView;
-            return widget;
-        });
-
-        return enabled;
+    // The task view: the shell's dialog card takes it (chshell/card.py)
+    if (wanted("Std_TaskView")) {
+        auto taskView = new Gui::TaskView::TaskView(this);
+        taskView->setObjectName(QStringLiteral("Tasks"));
+        taskView->setWindowTitle(QDockWidget::tr("Tasks"));
+        taskView->setMinimumWidth(210);
+        taskView->hide();
+        ChShell::setTaskView(taskView);
     }
 
-    return false;
-}
-
-bool MainWindow::updateTaskView(bool show)
-{
-    // Task List (task watcher).
-    if (d->hiddenDockWindows.find("Std_TaskWatcher") == std::string::npos) {
-        // work through parameter.
-        ParameterGrp::handle group = App::GetApplication().GetUserParameter().GetGroup(
-            "BaseApp/Preferences/DockWindows/TaskWatcher"
-        );
-        bool enabled = group->GetBool("Enabled", false);
-        group->SetBool("Enabled", enabled);  // ensure entry exists.
-        _updateDockWidget("Std_TaskWatcher", enabled, show, Qt::RightDockWidgetArea, [](QWidget* widget) {
-            if (widget) {
-                return widget;
-            }
-
-            widget = new TaskView::TaskView(getMainWindow());
-            widget->setObjectName(QStringLiteral("Task List"));
-            widget->setWindowTitle(QDockWidget::tr("Task List"));
-            return widget;
-        });
-
-        return enabled;
-    }
-
-    return false;
-}
-
-bool MainWindow::updateComboView(bool show)
-{
-    // Combo view
-    if (d->hiddenDockWindows.find("Std_ComboView") == std::string::npos) {
-        ParameterGrp::handle group = App::GetApplication()
-                                         .GetUserParameter()
-                                         .GetGroup("BaseApp")
-                                         ->GetGroup("Preferences")
-                                         ->GetGroup("DockWindows")
-                                         ->GetGroup("ComboView");
-        bool enable = group->GetBool("Enabled", true);
-        _updateDockWidget("Std_ComboView", enable, show, Qt::LeftDockWidgetArea, [](QWidget* widget) {
-            auto pcComboView = qobject_cast<ComboView*>(widget);
-            if (widget) {
-                return widget;
-            }
-
-            pcComboView = new ComboView(nullptr, getMainWindow());
-            pcComboView->setObjectName(QStringLiteral("Model"));
-            pcComboView->setWindowTitle(QDockWidget::tr("Model"));
-            pcComboView->setMinimumWidth(150);
-            widget = pcComboView;
-            return widget;
-        });
-
-        return enable;
-    }
-
-    return false;
-}
-
-bool MainWindow::updateDAGView(bool show)
-{
-    // Dag View.
-    if (d->hiddenDockWindows.find("Std_DAGView") == std::string::npos) {
-        ParameterGrp::handle group = App::GetApplication()
-                                         .GetUserParameter()
-                                         .GetGroup("BaseApp")
-                                         ->GetGroup("Preferences")
-                                         ->GetGroup("DockWindows")
-                                         ->GetGroup("DAGView");
-        bool enabled = group->GetBool("Enabled", false);
-        _updateDockWidget("Std_DAGView", enabled, show, Qt::RightDockWidgetArea, [](QWidget* widget) {
-            if (widget) {
-                return widget;
-            }
-
-            auto dagDockWindow = new DAG::DockWindow(nullptr, getMainWindow());
-            dagDockWindow->setObjectName(QStringLiteral("DAG View"));
-            dagDockWindow->setWindowTitle(QDockWidget::tr("DAG View"));
-            widget = dagDockWindow;
-            return widget;
-        });
-
-        return enabled;
-    }
-
-    return false;
+    DocumentTabs::setup(this);  // FreeCAD-CH (ops#640, rank 59): the tab engine, made once here
 }
 
 QMenu* MainWindow::createPopupMenu()
 {
-    QMenu* menu = new QMenu(this);
-    populateDockWindowMenu(menu);
-    menu->addSeparator();
-    populateToolBarMenu(menu);
-    menu->addSeparator();
-    Workbench* wb = WorkbenchManager::instance()->active();
-    if (wb) {
-        MenuItem item;
-        wb->createMainWindowPopupMenu(&item);
-        if (item.hasItems()) {
-            menu->addSeparator();
-            QList<MenuItem*> items = item.getItems();
-            for (const auto& item : items) {
-                if (item->command() == "Separator") {
-                    menu->addSeparator();
-                }
-                else {
-                    Command* cmd = Application::Instance->commandManager().getCommandByName(
-                        item->command().c_str()
-                    );
-                    if (cmd) {
-                        cmd->addTo(menu);
-                    }
-                }
-            }
-        }
-    }
-
-    return menu;
+    // FreeCAD-CH (ops#1419): no menu of toolbars and docks on a right-click in the window's frame
+    return nullptr;
 }
 
 void MainWindow::tile()
@@ -1713,63 +1456,6 @@ void MainWindow::onWindowsMenuAboutToShow()
     }
 }
 
-void MainWindow::onToolBarMenuAboutToShow()
-{
-    auto menu = static_cast<QMenu*>(sender());
-    menu->clear();
-    populateToolBarMenu(menu);
-
-    menu->addSeparator();
-
-    Application::Instance->commandManager().getCommandByName("Std_ToggleToolBarLock")->addTo(menu);
-}
-
-void MainWindow::populateToolBarMenu(QMenu* menu)
-{
-    QList<QToolBar*> toolbars = this->findChildren<QToolBar*>();
-    for (const auto& toolbar : toolbars) {
-        if (auto parent = toolbar->parentWidget()) {
-            if (parent == this || parent == statusBar() || parent->parentWidget() == statusBar()
-                || parent->parentWidget() == menuBar()) {
-                QAction* action = toolbar->toggleViewAction();
-                action->setToolTip(tr("Toggles this toolbar"));
-                action->setStatusTip(tr("Toggles this toolbar"));
-                action->setWhatsThis(tr("Toggles this toolbar"));
-                menu->addAction(action);
-            }
-        }
-    }
-}
-
-void MainWindow::onDockWindowMenuAboutToShow()
-{
-    auto menu = static_cast<QMenu*>(sender());
-    menu->clear();
-    populateDockWindowMenu(menu);
-}
-
-void MainWindow::populateDockWindowMenu(QMenu* menu)
-{
-    QList<QDockWidget*> dock = this->findChildren<QDockWidget*>();
-    for (auto& it : dock) {
-        QAction* action = it->toggleViewAction();
-        action->setToolTip(tr("Toggles this dockable window"));
-        action->setStatusTip(tr("Toggles this dockable window"));
-        action->setWhatsThis(tr("Toggles this dockable window"));
-        menu->addAction(action);
-    }
-}
-
-void MainWindow::setDockWindowMenu(QMenu* menu)
-{
-    connect(menu, &QMenu::aboutToShow, this, &MainWindow::onDockWindowMenuAboutToShow);
-}
-
-void MainWindow::setToolBarMenu(QMenu* menu)
-{
-    connect(menu, &QMenu::aboutToShow, this, &MainWindow::onToolBarMenuAboutToShow);
-}
-
 void MainWindow::setWindowsMenu(QMenu* menu)
 {
     connect(menu, &QMenu::aboutToShow, this, &MainWindow::onWindowsMenuAboutToShow);
@@ -2182,7 +1868,6 @@ void MainWindow::loadWindowSettings()
     winSize = config.value(QStringLiteral("Size"), winSize).toSize();
     bool max = config.value(QStringLiteral("Maximized"), false).toBool();
     bool showStatusBar = config.value(QStringLiteral("StatusBar"), true).toBool();
-    QByteArray windowState = config.value(QStringLiteral("MainWindowState")).toByteArray();
     config.endGroup();
 
     // Read stored values from user parameters
@@ -2193,9 +1878,6 @@ void MainWindow::loadWindowSettings()
     }
     max = d->hGrp->GetBool("Maximized", max);
     showStatusBar = d->hGrp->GetBool("StatusBar", showStatusBar);
-    if (auto wstate = d->hGrp->GetASCII("MainWindowState"); !wstate.empty()) {
-        windowState = QByteArray::fromBase64(wstate.c_str());
-    }
 
     winSize = winSize.expandedTo(minimumSize());
 
@@ -2238,9 +1920,8 @@ void MainWindow::loadWindowSettings()
     move(winPos);
     resize(winSize);
 
-    Base::StateLocker guard(d->_restoring);
-
-    d->restoreWindowState(windowState);
+    // FreeCAD-CH (ops#1419): size and place only. The layout inside the window is the shell's,
+    // and its own state (panel widths, folds) lives under Preferences/Shell
     std::clog << "Main window restored" << std::endl;
 
     max ? showMaximized() : show();
@@ -2262,47 +1943,10 @@ void MainWindow::loadWindowSettings()
     statusBar()->setVisible(showStatusBar);
 
     setAttribute(Qt::WA_AlwaysShowToolTips);
-
-    ToolBarManager::getInstance()->restoreState();
-    std::clog << "Toolbars restored" << std::endl;
-
-    OverlayManager::instance()->restore();
-}
-
-bool MainWindow::isRestoringWindowState() const
-{
-    return d->_restoring;
-}
-
-void MainWindowP::restoreWindowState(const QByteArray& windowState)
-{
-    if (windowState.isEmpty()) {
-        return;
-    }
-
-    Base::StateLocker guard(_restoring);
-
-    // tmp. disable the report window to suppress some bothering warnings
-    if (Base::Console().isMsgTypeEnabled("ReportOutput", Base::ConsoleSingleton::MsgType_Wrn)) {
-        Base::Console().setEnabledMsgType("ReportOutput", Base::ConsoleSingleton::MsgType_Wrn, false);
-        getMainWindow()->restoreState(windowState);
-        Base::Console().setEnabledMsgType("ReportOutput", Base::ConsoleSingleton::MsgType_Wrn, true);
-    }
-    else {
-        getMainWindow()->restoreState(windowState);
-    }
-
-    Base::ConnectionBlocker block(connParam);
-    // as a notification for user code on window state restore
-    hGrp->SetBool("WindowStateRestored", !hGrp->GetBool("WindowStateRestored", false));
 }
 
 void MainWindow::saveWindowSettings(bool canDelay)
 {
-    if (isRestoringWindowState()) {
-        return;
-    }
-
     if (canDelay) {
         d->saveStateTimer.start(100);
         return;
@@ -2311,16 +1955,11 @@ void MainWindow::saveWindowSettings(bool canDelay)
     Base::ConnectionBlocker block(d->connParam);
     d->hGrp->SetBool("Maximized", this->isMaximized());
     d->hGrp->SetBool("StatusBar", this->statusBar()->isVisible());
-    d->hGrp->SetASCII("MainWindowState", this->saveState().toBase64().constData());
 
     std::ostringstream ss;
     QRect rect(this->pos(), this->size());
     ss << rect.left() << " " << rect.top() << " " << rect.width() << " " << rect.height();
     d->hGrp->SetASCII("Geometry", ss.str().c_str());
-
-    DockWindowManager::instance()->saveState();
-    OverlayManager::instance()->save();
-    ToolBarManager::getInstance()->saveState();
 }
 
 void MainWindow::startSplasher()

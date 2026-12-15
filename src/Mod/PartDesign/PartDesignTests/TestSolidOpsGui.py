@@ -48,16 +48,35 @@ class TestSolidOpsGui(unittest.TestCase):
 
     def testEveryCommandOfTheLayoutHasItsIcon(self):
         # ops#796: Thicken, Scale and Offset surface named icon paths that don't exist and showed as
-        # text; no test looked. Every command on the PartDesign toolbars and menus whose Pixmap is set
-        # must resolve to a real icon, not BitmapFactory's placeholder, and every toolbar button needs
-        # one (a group button shows its current child's).
+        # text; no test looked. Every command of the Part Studio's layout whose Pixmap is set must
+        # resolve to a real icon, not BitmapFactory's placeholder, and every button of the bar needs
+        # one (a group button shows its current child's). The layout is the shell's (ops#1419): its
+        # bar with the "more" menus, the menu bar, and the context's command table, whose commands
+        # the tool search lists with their icons.
+        import chshell
+        import chshell.context
+        import chshell.tools
         from PySide import QtWidgets
 
         GROUPS = set()
         previous = Gui.activeWorkbench().name()
         Gui.activateWorkbench("PartDesignWorkbench")
         try:
-            QtWidgets.QApplication.processEvents()
+            # the shell builds the bar and the menus a turn of the event loop after the context
+            # changed
+            shell = chshell.get()
+            end = time.time() + 5.0
+            while time.time() < end:
+                QtWidgets.QApplication.processEvents()
+                if shell.ctx.name == chshell.context.PART_STUDIO and shell.ctx.doc == self.doc.Name:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(
+                (shell.ctx.name, shell.ctx.doc), (chshell.context.PART_STUDIO, self.doc.Name)
+            )
+            for _ in range(20):
+                QtWidgets.QApplication.processEvents()
+                time.sleep(0.01)
             mw = Gui.getMainWindow()
             placeholder = Gui.getIcon("SolidOpsGui_no_such_icon").pixmap(32, 32).toImage()
             names = set(Gui.listCommands())
@@ -69,7 +88,13 @@ class TestSolidOpsGui(unittest.TestCase):
                         walk(a.menu(), where)
                     elif a.objectName() in names:
                         seen.setdefault(a.objectName(), where)
+                    elif isinstance(a.data(), str) and a.data() in names:
+                        seen.setdefault(a.data(), where)  # an entry the shell made for the command
 
+            for name in chshell.tools.context_commands(chshell.context.PART_STUDIO):
+                if name in names:
+                    seen.setdefault(name, "table")
+            self.assertTrue(shell.bar.isVisible(), "the Part Studio's bar")
             for tb in mw.findChildren(QtWidgets.QToolBar):
                 if not tb.isVisible():
                     continue

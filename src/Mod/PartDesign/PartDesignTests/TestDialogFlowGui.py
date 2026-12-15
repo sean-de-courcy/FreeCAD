@@ -82,11 +82,15 @@ class DialogFlowCase(ResultBoxGuiCase):
         return {o.Name for o in self.doc.Objects if o.TypeId == "PartDesign::Body"}
 
     def titleButton(self, feature):
-        """The visible tool button in the task panel showing the feature's name, or None."""
+        """The dialog's title while it shows the feature's name, or None: the head of the shell's
+        card (chshell/card.py; the dialog's own title button is folded away under it). Its
+        `featureInError` says whether the name is drawn red."""
+        import chshell
+
         QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
-        for button in Gui.getMainWindow().findChildren(QtWidgets.QToolButton):
-            if button.isVisible() and button.text() == feature.Label:
-                return button
+        grip = chshell.get().card.grip
+        if grip.isVisible() and grip.text == feature.Label:
+            return grip
         return None
 
 

@@ -1637,7 +1637,9 @@ bool TaskDlgPipeParameters::accept()
     auto pipe = getObject<PartDesign::Pipe>();
     if (pipe && pipe->Transformation.getValue() == 1) {
         for (App::DocumentObject* obj : pipe->Sections.getValues()) {
-            Gui::cmdAppObjectHide(obj);
+            if (obj && obj->Visibility.getValue()) {  // (see TaskDlgSketchBasedParameters::accept)
+                Gui::cmdAppObjectHide(obj);
+            }
         }
     }
     return true;

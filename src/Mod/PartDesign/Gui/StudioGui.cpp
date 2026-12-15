@@ -36,6 +36,7 @@
 #include <Base/Exception.h>
 #include <Base/Tools.h>
 #include <Gui/BitmapFactory.h>
+#include <Gui/ChShell.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
@@ -563,10 +564,8 @@ private:
         if (!profileBased || !dialog) {
             return;
         }
-        for (QWidget* widget : dialog->getDialogContent()) {
-            if (!widget) {
-                continue;
-            }
+        // (ops#1419: with the card's form, which holds the fields the card laid out)
+        for (QWidget* widget : Gui::ChShell::dialogWidgets(dialog->getDialogContent())) {
             for (auto box : widget->findChildren<QCheckBox*>(QStringLiteral("checkBoxReversed"))) {
                 QSignalBlocker block(box);
                 box->setChecked(profileBased->Reversed.getValue());

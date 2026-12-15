@@ -318,6 +318,11 @@ public:
     /// instead of the first empty one: a restart of the edit (restartEdit) keeps the field that
     /// was armed armed, so the next pick still goes to it. Empty: none.
     static void armOnOpen(const std::string& property);
+    /// A restart of the edit (restartEdit) hands the open dialog's values before the edit to the
+    /// dialog it opens next, which Cancel restores (restoreCancelValues); then drops what no
+    /// dialog took.
+    static void carryCancelValues(App::Document* doc);
+    static void dropCarriedCancelValues();
 
     template<typename T = PartDesignGui::ViewProvider>
     T* getViewObject() const
@@ -395,6 +400,10 @@ private:
     /// as the dialog opened (hasInput)
     bool created = false;
     std::vector<std::pair<std::string, std::unique_ptr<App::Property>>> openingValues;
+    /// An edited feature's values before its dialog's panels were made: what Cancel leaves
+    /// (restoreCancelValues)
+    std::vector<std::pair<std::string, std::unique_ptr<App::Property>>> cancelValues;
+    void restoreCancelValues(App::DocumentObject* feature);
     /// The box whose title is the feature's name (updateTitle), and its updates
     QPointer<QWidget> titleBox;
     bool titlePending = false;

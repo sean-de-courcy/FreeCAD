@@ -480,6 +480,7 @@ SET(Command_CPP_SRCS
     ShortcutManager.cpp
     ForkKeymap.cpp
     DocumentTabBar.cpp
+    ChShell.cpp
     VariableStudioView.cpp
     CommandCompleter.cpp
     CommandActionPy.cpp
@@ -493,6 +494,7 @@ SET(Command_SRCS
     ShortcutManager.h
     ForkKeymap.h
     DocumentTabBar.h
+    ChShell.h
     VariableStudioView.h
     CommandCompleter.h
     CommandActionPy.h
@@ -638,14 +640,12 @@ SET(Dialog_Customize_CPP_SRCS
     Dialogs/DlgActionsImp.cpp
     Dialogs/DlgCustomizeImp.cpp
     Dialogs/DlgKeyboardImp.cpp
-    Dialogs/DlgToolbarsImp.cpp
     PreferencePages/ListWidgetDragBugFix.cpp
 )
 SET(Dialog_Customize_HPP_SRCS
     Dialogs/DlgActionsImp.h
     Dialogs/DlgCustomizeImp.h
     Dialogs/DlgKeyboardImp.h
-    Dialogs/DlgToolbarsImp.h
     PreferencePages/ListWidgetDragBugFix.h
 )
 
@@ -659,7 +659,6 @@ SET(Dialog_Customize_SRCS
     ${Dialog_Customize_HPP_SRCS}
     Dialogs/DlgActions.ui
     Dialogs/DlgChooseIcon.ui
-    Dialogs/DlgToolbars.ui
 )
 
 if(FREECAD_USE_3DCONNEXION_LEGACY)
@@ -690,7 +689,6 @@ SET(Dialog_Settings_CPP_SRCS
     PreferencePages/DlgSettingsUI.cpp
     PreferencePages/DlgSettingsViewColor.cpp
     PreferencePages/DlgSettingsWorkbenchesImp.cpp
-    PreferencePages/DlgSettingsAdvanced.cpp
 )
 SET(Dialog_Settings_HPP_SRCS
     Dialogs/DlgOnlineHelpImp.h
@@ -713,7 +711,6 @@ SET(Dialog_Settings_HPP_SRCS
     PreferencePages/DlgSettingsUI.h
     PreferencePages/DlgSettingsViewColor.h
     PreferencePages/DlgSettingsWorkbenchesImp.h
-    PreferencePages/DlgSettingsAdvanced.h
 )
 SET(Dialog_Settings_SRCS
     ${Dialog_Settings_CPP_SRCS}
@@ -744,14 +741,11 @@ SOURCE_GROUP("Dialog\\Settings" FILES ${Dialog_Settings_SRCS})
 
 # The dock windows sources
 SET(Dock_Windows_CPP_SRCS
-    ComboView.cpp
     DockWindow.cpp
     PropertyView.cpp
     ReportView.cpp
     Selection/SelectionView.cpp
-    ToolBox.cpp
     Tree.cpp
-    TreeView.cpp
     VariablesView.cpp
     DAGView/DAGView.cpp
     DAGView/DAGModel.cpp
@@ -759,14 +753,11 @@ SET(Dock_Windows_CPP_SRCS
     DAGView/DAGModelGraph.cpp
 )
 SET(Dock_Windows_HPP_SRCS
-    ComboView.h
     DockWindow.h
     PropertyView.h
     ReportView.h
     Selection/SelectionView.h
-    ToolBox.h
     Tree.h
-    TreeView.h
     VariablesView.h
     DAGView/DAGView.h
     DAGView/DAGModel.h
@@ -1190,7 +1181,6 @@ SET(Widget_CPP_SRCS
     WidgetFactory.cpp
     Widgets.cpp
     Window.cpp
-    WorkbenchSelector.cpp
     ElideLabel.cpp
     ElideCheckBox.cpp
     FontScaledSVG.cpp
@@ -1224,7 +1214,6 @@ SET(Widget_HPP_SRCS
     WidgetFactory.h
     Widgets.h
     Window.h
-    WorkbenchSelector.h
     ElideLabel.h
     ElideCheckBox.h
     FontScaledSVG.h
@@ -1238,7 +1227,6 @@ SOURCE_GROUP("Widget" FILES ${Widget_SRCS})
 
 SET(Params_CPP_SRCS
     TreeParams.cpp
-    OverlayParams.cpp
     ParamHandler.cpp
     ViewParams.cpp
     SpaceMouseParameter.cpp
@@ -1246,7 +1234,6 @@ SET(Params_CPP_SRCS
 
 SET(Params_HPP_SRCS
     TreeParams.h
-    OverlayParams.h
     ParamHandler.cpp
     ViewParams.h
     SpaceMouseParameter.h
@@ -1285,13 +1272,9 @@ SOURCE_GROUP("View" FILES ${View_SRCS})
 # The workbench sources
 SET(Workbench_CPP_SRCS
     DockWindowManager.cpp
-    OverlayManager.cpp
-    OverlayWidgets.cpp
     MenuManager.cpp
     PythonWorkbenchPyImp.cpp
-    ToolBarAreaWidget.cpp
     ToolBarManager.cpp
-    ToolBoxManager.cpp
     Workbench.cpp
     WorkbenchFactory.cpp
     WorkbenchManager.cpp
@@ -1302,12 +1285,8 @@ SET(Workbench_CPP_SRCS
 SET(Workbench_SRCS
     ${Workbench_CPP_SRCS}
     DockWindowManager.h
-    OverlayManager.h
-    OverlayWidgets.h
     MenuManager.h
-    ToolBarAreaWidget.h
     ToolBarManager.h
-    ToolBoxManager.h
     Workbench.h
     WorkbenchFactory.h
     WorkbenchManager.h

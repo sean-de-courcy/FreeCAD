@@ -37,6 +37,8 @@ import Sketcher
 
 from PySide import QtCore, QtGui, QtWidgets
 
+from PartDesignTests.TestExpressionFieldsGui import unfoldCard
+
 KEYMAP = "User parameter:BaseApp/Preferences/General"  # the preference Keymap (ForkKeymap)
 
 
@@ -387,19 +389,19 @@ class TestShowConstraintsGui(SketchCase):
 
 
 class TestSketchDialogTitleGui(SketchCase):
-    """PL1d: under the Onshape keymap the sketch dialog's title reads red while the sketch could not
-    be solved (a Vertical on the Horizontal line 0); removing the conflict brings the scheme's colour
-    back; the FreeCAD keymap keeps it (ops#640)."""
+    """PL1d: the sketch dialog's title reads red while the sketch could not be solved (a Vertical
+    on the Horizontal line 0); removing the conflict brings the scheme's colour back (ops#640).
+    The title is the shell card's (ops#1419): the sketch's name on the card's top edge, painted
+    in the style's error colour while the grip's `error` is set, whatever the keymap."""
 
     def title(self):
-        # The sketch's name under the Onshape keymap (GUI C4, ops#1411); "Sketch Edit" otherwise
-        titles = ("Sketch Edit", self.sketch.Label)
-        for frame in Gui.getMainWindow().findChildren(QtWidgets.QFrame):
-            if frame.metaObject().className() == "QSint::TaskHeader" and frame.isVisible():
-                button = frame.findChild(QtWidgets.QToolButton)
-                if button is not None and button.text() in titles:
-                    return button
-        self.fail("Expected the sketch dialog's title")
+        import chshell
+
+        card = chshell.get().card
+        pump(0.3)  # the card follows the dialog and the sketch's state on a timer
+        self.assertTrue(card.isVisible(), "Expected the sketch dialog's card")
+        self.assertEqual(card.grip.text, self.sketch.Label, "the title is the sketch's name")
+        return card.grip
 
     def addConflict(self):
         vertical = self.sketch.addConstraint(Sketcher.Constraint("Vertical", 0))
@@ -410,22 +412,16 @@ class TestSketchDialogTitleGui(SketchCase):
     def testConflictTurnsTheTitleRed(self):
         vertical = self.addConflict()
         self.openSketch()
-        self.assertIn("#AA252D", self.title().styleSheet())
+        self.assertTrue(self.title().error, "the title of a sketch with a conflict isn't red")
         self.sketch.delConstraint(vertical)
         self.sketch.solve()
         self.doc.recompute()
         pump(0.3)
-        self.assertEqual(self.title().styleSheet(), "")
+        self.assertFalse(self.title().error, "the title stays red without the conflict")
 
     def testSolvedSketchKeepsTheTitle(self):
         self.openSketch()
-        self.assertEqual(self.title().styleSheet(), "")
-
-    def testFreeCADKeymapKeepsTheTitle(self):
-        App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
-        self.addConflict()
-        self.openSketch()
-        self.assertEqual(self.title().styleSheet(), "")
+        self.assertFalse(self.title().error)
 
 
 class TestSketchDialogCheckboxesGui(SketchCase):
@@ -537,9 +533,19 @@ class TestShellWordsGui(PolishCase):
         self.assertFalse(box.isChecked(), "the default inward wall: Opposite direction unticked")
         value = self.widget(QtWidgets.QWidget, "Value")
         mode = self.widget(QtWidgets.QComboBox, "modeComboBox")
+        # in the card the check box is an arrow beside the thickness (chshell/formspecs/dressup.py),
+        # and FreeCAD's own Mode is under "More"
+        arrow = self.widget(QtWidgets.QAbstractButton, "flip_checkReverse")
+        self.assertTrue(arrow.isVisible())
+        self.assertEqual(arrow.toolTip().split("\n")[0], "Opposite direction")
         top = lambda w: w.mapTo(Gui.getMainWindow(), QtCore.QPoint(0, 0)).y()
-        self.assertLess(top(value), top(box), "Thickness, then Opposite direction")
-        self.assertLess(top(box), top(mode), "before FreeCAD's own Mode")
+        left = lambda w: w.mapTo(Gui.getMainWindow(), QtCore.QPoint(0, 0)).x()
+        self.assertLess(abs(top(value) - top(arrow)), value.height(), "the arrow is on the thickness's row")
+        self.assertLess(left(value), left(arrow), "Thickness, then Opposite direction")
+        self.assertFalse(mode.isVisible(), "FreeCAD's own Mode is folded")
+        unfoldCard(self)
+        self.assertTrue(mode.isVisible())
+        self.assertLess(top(arrow), top(mode), "before FreeCAD's own Mode")
 
     def testOppositeDirectionGrowsOutwards(self):
         inward = self.shell.Shape.Volume
@@ -551,12 +557,11 @@ class TestShellWordsGui(PolishCase):
 
 class TestWindowLeftoversGui(PolishCase):
     """P9: Onshape's window has a short Help menu and no command boxes in the panel when no
-    dialog is open (FreeCAD's PartDesign task watchers, e.g. the face tools for a selected face). The menu and the watchers are built when the
-    workbench is activated, so the keymap is set first and the workbench activated again."""
+    dialog is open (FreeCAD's PartDesign task watchers, e.g. the face tools for a selected face).
+    The menu is the shell's (ops#1419) and the workbenches make no watchers any more, whatever
+    the keymap; a workbench used to build both when activated, so it is activated again first."""
 
-    def reactivate(self, keymap=None):
-        if keymap:
-            App.ParamGet(KEYMAP).SetString("Keymap", keymap)
+    def reactivate(self):
         Gui.activateWorkbench("NoneWorkbench")
         pump()
         Gui.activateWorkbench("PartDesignWorkbench")
@@ -564,7 +569,7 @@ class TestWindowLeftoversGui(PolishCase):
 
     def tearDown(self):
         super().tearDown()
-        self.reactivate()  # the default keymap's menu and watchers for the next tests
+        self.reactivate()
 
     def helpCommands(self):
         for action in Gui.getMainWindow().menuBar().actions():
@@ -594,28 +599,17 @@ class TestWindowLeftoversGui(PolishCase):
         for command in ("Std_WhatsThis", "Std_FreeCADDonation", "Std_DevHandbook"):
             self.assertNotIn(command, commands)
 
-    def testFreeCADKeymapKeepsTheHelpMenu(self):
-        self.reactivate("FreeCAD")
-        commands = self.helpCommands()
-        self.assertIn("Std_WhatsThis", commands)
-        self.assertIn("Std_FreeCADDonation", commands)
-
     def testOnshapeShowsNoWatcherBoxes(self):
         self.reactivate()
         self.selectTopFace()
         self.assertEqual(self.watcherBoxes(), [], "no command boxes with no dialog open")
 
-    def testFreeCADKeymapShowsTheFaceTools(self):
-        """The control: FreeCAD's keymap shows its watcher boxes for a selected face."""
-        self.reactivate("FreeCAD")
-        self.selectTopFace()
-        self.assertTrue(self.watcherBoxes(), "Expected FreeCAD's watcher boxes for a face")
-
 
 class TestFlatFeatureDialogGui(PolishCase):
-    """P5: under the Onshape keymap a feature dialog is one flat form under its title row: only
-    the title box shows a header, the overlay switch is gone (its opacity is the Preview row), and
-    Final is offered only while a later feature exists. FreeCAD's keymap keeps its boxes."""
+    """P5: a feature dialog is one flat form under its title: the shell's card (ops#1419) reads
+    the feature's name on its top edge and no box of the dialog shows a header of its own, the
+    overlay switch is gone (its opacity is the Preview row), and Final is offered only while a
+    later feature exists. The Preview rows are among those the card folds under "More"."""
 
     def openEdit(self, feature):
         Gui.ActiveDocument.setEdit(feature.Name)
@@ -632,11 +626,14 @@ class TestFlatFeatureDialogGui(PolishCase):
         ]
 
     def testOnshapeShowsOneHeader(self):
+        import chshell
+
         self.openEdit(self.pad)
-        headers = self.headers()
-        self.assertEqual(len(headers), 1, "only the title row")
-        names = [b.text() for b in headers[0].findChildren(QtWidgets.QToolButton)]
-        self.assertIn(self.pad.Label, names, "the title row is the feature's name")
+        card = chshell.get().card
+        self.assertTrue(card.isVisible(), "the dialog's card")
+        self.assertEqual(card.grip.text, self.pad.Label, "the card's title is the feature's name")
+        self.assertEqual(self.headers(), [], "only the card's title: no box has a header")
+        unfoldCard(self)
         self.assertEqual(self.visible(QtWidgets.QCheckBox, "showTransparentPreviewCheckBox"), [])
         label = Gui.getMainWindow().findChild(QtWidgets.QLabel, "opacityLabel")
         self.assertTrue(label.isVisible())
@@ -655,95 +652,38 @@ class TestFlatFeatureDialogGui(PolishCase):
         self.assertEqual(len(final), 1, "a later feature: Final offered")
         self.assertEqual(final[0].text(), "Final")
 
-    def testFreeCADKeymapKeepsTheBoxes(self):
-        """The control: FreeCAD's keymap keeps the parameter, Result and Preview headers."""
-        App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
-        self.openEdit(self.pad)
-        self.assertGreater(len(self.headers()), 1)
-        self.assertEqual(len(self.visible(QtWidgets.QCheckBox, "showTransparentPreviewCheckBox")), 1)
-
 
 class TestTitleRenameGui(PolishCase):
-    """P13 (notes/onshape-facts.md PL3a): Onshape renames a feature in its dialog. A pencil, hidden
-    until the title row is hovered, turns the title into a text box: Enter renames, Esc keeps the
-    name and the dialog. A feature in error: the title red (#AA252D) with the tooltip "<name> did
-    not regenerate properly: <why>". FreeCAD's keymap has no pencil."""
+    """P13 (notes/onshape-facts.md PL3a): a feature in error has its dialog's title in the error
+    colour. The title is the shell card's (ops#1419), which reads the feature's name on its top
+    edge; the dialog's own title row is hidden under it, and with it Onshape's rename in the
+    dialog (the pencil that turns the title into a text box) and the title's tooltip "<name> did
+    not regenerate properly: <why>": the card has neither. FreeCAD's keymap has no pencil."""
 
     def openEdit(self, feature):
         Gui.ActiveDocument.setEdit(feature.Name)
         pump(0.3)
         self.assertTrue(Gui.Control.activeDialog(), f"Expected {feature.Name}'s dialog open")
 
-    def titleRow(self):
-        for frame in Gui.getMainWindow().findChildren(QtWidgets.QFrame):
-            if frame.isVisible() and frame.metaObject().className() == "QSint::TaskHeader":
-                return frame
-        self.fail("Expected the dialog's title row")
-
-    def pencil(self):
-        return self.titleRow().findChild(QtWidgets.QToolButton, "FreeCAD-CH rename title")
-
-    def titles(self):
-        return [b.text() for b in self.titleRow().findChildren(QtWidgets.QToolButton) if b.isVisible()]
-
-    def startRename(self):
-        self.openEdit(self.pad)
-        pencil = self.pencil()
-        self.assertIsNotNone(pencil, "Expected the rename pencil in the title row")
-        self.assertFalse(pencil.isVisible(), "hidden until the title row is hovered")
-        QtWidgets.QApplication.sendEvent(self.titleRow(), QtCore.QEvent(QtCore.QEvent.Enter))
-        pump()
-        self.assertTrue(pencil.isVisible(), "shown while the title row is hovered")
-        pencil.click()
-        pump()
-        box = self.titleRow().findChild(QtWidgets.QLineEdit, "FreeCAD-CH rename box")
-        self.assertTrue(box.isVisible(), "the pencil opens the rename box")
-        self.assertEqual(box.text(), "Pad")
-        self.assertNotIn("Pad", self.titles(), "the box takes the title's place")
-        return box
-
-    def testEnterRenamesAndOkKeepsIt(self):
-        from PySide6 import QtTest
-        from PartDesignTests.TestExpressionFieldsGui import taskButton, waitFor
-
-        box = self.startRename()
-        box.selectAll()
-        QtTest.QTest.keyClicks(box, "Lid")
-        QtTest.QTest.keyClick(box, QtCore.Qt.Key_Return)
-        pump(0.2)
-        self.assertEqual(self.pad.Label, "Lid")
-        self.assertFalse(box.isVisible())
-        self.assertTrue(waitFor(lambda: "Lid" in self.titles()), "the title shows the new name")
-        self.assertTrue(Gui.Control.activeDialog(), "Enter in the box doesn't accept the dialog")
-        taskButton(QtWidgets.QDialogButtonBox.Ok).click()
-        self.assertTrue(waitFor(lambda: not Gui.Control.activeDialog()), "the dialog stays")
-        self.assertEqual(self.pad.Label, "Lid", "OK keeps the new name")
-
-    def testEscKeepsTheNameAndTheDialog(self):
-        from PySide6 import QtTest
-
-        box = self.startRename()
-        box.setText("Lid")
-        QtTest.QTest.keyClick(box, QtCore.Qt.Key_Escape)
-        pump(0.2)
-        self.assertEqual(self.pad.Label, "Pad")
-        self.assertFalse(box.isVisible())
-        self.assertIn("Pad", self.titles())
-        self.assertTrue(Gui.Control.activeDialog(), "Esc in the box doesn't close the dialog")
-
     def testFeatureInErrorHasOnshapesRedAndTooltip(self):
+        import chshell
+
+        self.openEdit(self.pad)
+        grip = chshell.get().card.grip
+        self.assertEqual((grip.text, grip.error), ("Pad", False), "a valid feature's title")
+        Gui.ActiveDocument.resetEdit()
+        pump(0.3)
+        if Gui.Control.activeDialog():
+            Gui.Control.closeDialog()
+            pump(0.3)
+        self.assertFalse(Gui.Control.activeDialog(), "the dialog stays")
         self.pad.Length = 0
         self.doc.recompute()
         self.assertFalse(self.pad.isValid(), "a zero-length pad is in error")
         self.openEdit(self.pad)
-        [title] = [
-            b for b in self.titleRow().findChildren(QtWidgets.QToolButton)
-            if b.isVisible() and b.text() == "Pad"
-        ]
-        self.assertIn("#AA252D", title.styleSheet())
-        self.assertTrue(
-            title.toolTip().startswith("Pad did not regenerate properly: "), title.toolTip()
-        )
+        grip = chshell.get().card.grip  # paints the title in the style's error colour when set
+        self.assertEqual(grip.text, "Pad")
+        self.assertTrue(grip.error, "the title of a feature in error isn't red")
 
     def testFreeCADKeymapHasNoPencil(self):
         """The control: FreeCAD's keymap renames in the lists only."""
@@ -755,21 +695,18 @@ class TestTitleRenameGui(PolishCase):
 
 
 class TestDoubleClickCreatorGui(PolishCase):
-    """P8: under the Onshape keymap a double click on a face selects nothing and tints the feature
-    that made it, and that feature's sketch, in the Features list (and the feature's faces in the
-    view) until the selection changes. FreeCAD's keymap tints nothing."""
+    """P8: under the Onshape keymap a double click on a face selects nothing (its two clicks
+    select the face and take it out again) and goes to the feature that made it: that feature's
+    row and its sketch's are marked in the Features list (and the feature's faces tinted in the
+    view) until the selection changes. FreeCAD's keymap marks nothing.
+
+    A 4 x 4 boss stands on the 10 x 10 pad, up to z = 10: seen from the top its face lies at
+    (2, 2, 10) and the pad's own top face at (7, 7, 5)."""
+
+    MARK = QtCore.Qt.UserRole + 7  # chshell.features.MARK
 
     def setUp(self):
         super().setUp()
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
-        if self.savedTree:
-            Gui.runCommand("PartDesign_ToggleModelTree")  # the lists in place of the tree
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        # A 4 x 4 boss on the 10 x 10 pad, up to z = 10: seen from the top its face lies at
-        # (2, 2, 10) and the pad's own top face at (7, 7, 5)
         self.boss = self.body.newObject("PartDesign::Pad", "Pad001")
         self.boss.Profile = squareSketch(self.body, 4, "Sketch001")
         self.boss.Length = 10
@@ -777,15 +714,20 @@ class TestDoubleClickCreatorGui(PolishCase):
         self.view.viewTop()
         self.view.fitAll()
         pump(0.4)
-        features = Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
-        self.assertIsNotNone(features)
-        self.list = features.findChild(QtWidgets.QListWidget, "featureList")
-        self.assertIsNotNone(self.list)
+        import chshell
 
-    def tearDown(self):
-        if self.param.GetBool("ShowModelTree", False) != self.savedTree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-        super().tearDown()
+        self.features = chshell.get().left.features
+        self.list = self.features.list
+        self.assertTrue(self.features.isVisible(), "the Features list is not shown")
+
+    def marked(self):
+        """The Features list's rows marked as the double click's feature, by object name."""
+        names = []
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            if item.data(self.MARK) == "creator":
+                names.append(item.data(QtCore.Qt.UserRole))
+        return sorted(names)
 
     def point(self, x, y, z):
         viewport = self.view.graphicsView().viewport()
@@ -809,54 +751,120 @@ class TestDoubleClickCreatorGui(PolishCase):
     def doubleClick(self, at):
         """Press, release, press, release inside the double-click interval, as a user's."""
         self.hover(at)
+        self.assertTrue(
+            (self.preselectedElement() or "").startswith("Face"), "the clicks must land on a face"
+        )
         for _ in range(2):
             self.send(QtCore.QEvent.MouseButtonPress, at, QtCore.Qt.LeftButton)
             self.send(QtCore.QEvent.MouseButtonRelease, at, QtCore.Qt.NoButton)
         pump(0.3)
 
-    def tinted(self):
-        """The Features list's rows with a background, by object name."""
-        names = []
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            name = item.data(QtCore.Qt.UserRole)
-            if name and item.data(QtCore.Qt.BackgroundRole) is not None:
-                names.append(bytes(name).decode())
-        return sorted(names)
-
     def testOnshapeDoubleClickSelectsNothing(self):
         self.doubleClick(self.point(7, 7, 5))
         self.assertEqual(Gui.Selection.getSelectionEx(), [])
 
-    def testOnshapeDoubleClickTintsTheBossAndItsSketch(self):
+    def testOnshapeDoubleClickMarksTheBossAndItsSketch(self):
         self.doubleClick(self.point(2, 2, 10))
-        self.assertEqual(self.tinted(), ["Pad001", "Sketch001"])
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+        self.assertEqual(Gui.Selection.getSelectionEx(), [])
+        pump(0.5)  # the marks stay while nothing is selected
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
 
-    def testOnshapeDoubleClickTintsThePadUnderTheBoss(self):
+    def testOnshapeDoubleClickMarksThePadUnderTheBoss(self):
         self.doubleClick(self.point(7, 7, 5))
-        self.assertEqual(self.tinted(), ["Pad", "Sketch"])
-
-    def testSelectionChangeClearsTheTint(self):
+        self.assertEqual(self.marked(), ["Pad", "Sketch"])
+        # a second double click moves the marks
         self.doubleClick(self.point(2, 2, 10))
-        self.assertTrue(self.tinted())
-        Gui.Selection.addSelection(self.doc.Name, self.body.Name, "Pad001.Face1")
-        pump(0.3)
-        self.assertEqual(self.tinted(), [])
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
 
-    def testFreeCADKeymapTintsNothing(self):
-        """The control: FreeCAD's double click keeps its behaviour, no tint."""
+    def testASecondDoubleClickSoonAfterMovesTheMarks(self):
+        """A second double click elsewhere inside the double-click interval of the first moves
+        the marks: its first press starts a new click (the Mac's final pass on fork PR 725, where
+        the interval is longer than the gap between the two)"""
+        app = QtWidgets.QApplication.instance()
+        interval = app.doubleClickInterval()
+        app.setDoubleClickInterval(5000)
+        try:
+            self.doubleClick(self.point(7, 7, 5))
+            self.assertEqual(self.marked(), ["Pad", "Sketch"])
+            self.doubleClick(self.point(2, 2, 10))
+            self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+            self.doubleClick(self.point(7, 7, 5))
+            self.assertEqual(self.marked(), ["Pad", "Sketch"])
+        finally:
+            app.setDoubleClickInterval(interval)
+
+    def testTheTintLeavesTheSavedAppearanceAlone(self):
+        """The feature's faces are tinted in the view only: the appearance a save writes
+        (ShapeAppearance of the shown feature) is what it was, with the tint on and after it.
+        PartDesignGui.showCreator, which the list calls, names the feature and its sketch."""
+        vp = self.boss.ViewObject
+
+        def colours():
+            return [tuple(round(c, 3) for c in m.DiffuseColor[:3]) for m in vp.ShapeAppearance]
+
+        before = colours()
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertEqual(self.marked(), ["Pad001", "Sketch001"])
+        self.assertEqual(colours(), before, "the tint is the view's, not the saved appearance")
+        import PartDesignGui
+
+        top = self.preselectedElementAt(self.point(7, 7, 5))
+        found = PartDesignGui.showCreator(self.doc.Name, self.body.Name, "Pad001." + top)
+        self.assertEqual([o.Name for o in found], ["Pad", "Sketch"])
+        self.assertIsNone(PartDesignGui.showCreator(self.doc.Name, "NoSuchObject", "Face1"))
+        PartDesignGui.clearCreator()
+        self.assertEqual(colours(), before)
+
+    def testTheTintLeavesTheDocumentUnmodified(self):
+        """The tint going on and coming off is the view's business: a document with nothing to
+        save stays so, and closing it asks nothing (ops#1419, gcb N1)."""
+        gui = Gui.getDocument(self.doc.Name)
+        gui.Modified = False
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        self.assertFalse(gui.Modified, "the tint marks the document modified")
+        Gui.Selection.addSelection(self.doc.Name, self.body.Name, "Pad001.Face1")
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+        self.assertFalse(gui.Modified, "taking the tint off marks the document modified")
+
+    def preselectedElementAt(self, at):
+        self.hover(at)
+        return self.preselectedElement()
+
+    def testSelectionChangeClearsTheMarks(self):
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        Gui.Selection.addSelection(self.doc.Name, self.body.Name, "Pad001.Face1")
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+
+    def testARowClickClearsTheMarks(self):
+        self.doubleClick(self.point(2, 2, 10))
+        self.assertTrue(self.marked())
+        for i in range(self.list.count()):
+            if self.list.item(i).data(QtCore.Qt.UserRole) == "Pad":
+                self.list.clearSelection()
+                self.list.item(i).setSelected(True)
+        pump(0.4)
+        self.assertEqual(self.marked(), [])
+
+    def testFreeCADKeymapMarksNothing(self):
+        """The control: FreeCAD's double click keeps its behaviour, no marks."""
         App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
         pump()
         self.doubleClick(self.point(2, 2, 10))
-        self.assertEqual(self.tinted(), [])
+        self.assertEqual(self.marked(), [])
 
 
 class TestCompactDialogGui(PolishCase):
-    """P6: under the Onshape keymap the overlay panel that holds only the Tasks panel ends under
-    the dialog's last box instead of running the view's full height; a dialog taller than the view
-    keeps the full height and scrolls. FreeCAD's keymap keeps the full-height panel."""
+    """P6: the panel that holds the dialog ends under the dialog's last box instead of running
+    the view's full height; a dialog taller than the view stays inside the view and scrolls. The
+    panel is the shell's card (ops#1419), which floats over the view and takes the height of what
+    the dialog shows, plus its own "More" button where it folds rows of the dialog."""
 
-    MARGIN = 40  # px below the last box: the panel's frame and spacing
+    MARGIN = 40  # px below the last box: the card's frame and spacing
 
     def setUp(self):
         # room for the tallest dialog here (the Sketch one): the offscreen window is short
@@ -879,31 +887,21 @@ class TestCompactDialogGui(PolishCase):
     def mdiBottom(self):
         return self.bottom(Gui.getMainWindow().findChild(QtWidgets.QMdiArea))
 
-    def tasksOverlay(self):
-        """The visible overlay panel holding the Tasks panel alone, else skip: the profile docks
-        it otherwise."""
-        tasks = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Tasks")
-        for panel in Gui.getMainWindow().findChildren(QtWidgets.QTabWidget):
-            if panel.metaObject().className() != "Gui::OverlayTabWidget":
-                continue
-            if panel.isVisible() and tasks is not None and panel.isAncestorOf(tasks):
-                if panel.count() != 1:
-                    self.skipTest("the Tasks overlay holds other panels here")
-                return panel
-        self.skipTest("the Tasks panel is not an overlay here")
-
     def openDialog(self, opener):
+        import chshell
+
         opener()
-        Gui.Control.showTaskView()
         pump(0.6)
         self.assertTrue(Gui.Control.activeDialog())
-        return self.tasksOverlay()
+        card = chshell.get().card
+        self.assertTrue(card.isVisible(), "the dialog's card isn't shown")
+        return card
 
     def bottom(self, widget):
         return widget.mapToGlobal(QtCore.QPoint(0, widget.height())).y()
 
     def actionPanel(self):
-        tasks = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Tasks")
+        tasks = Gui.Shell.taskView()
         panels = [
             w
             for w in tasks.findChildren(QtWidgets.QWidget)
@@ -920,8 +918,13 @@ class TestCompactDialogGui(PolishCase):
         area = self.actionPanel().parentWidget().parentWidget()  # viewport, then the scroll area
         return area.verticalScrollBar().maximum()
 
+    def moreButton(self, panel):
+        """The height of the card's own "More" button under the dialog, where it shows one."""
+        buttons = panel.findChildren(QtWidgets.QAbstractButton, "ShellCardMore")
+        return sum(b.height() for b in buttons if b.isVisible())
+
     def assertFitsContent(self, panel):
-        content = self.contentBottom()
+        content = self.contentBottom() + self.moreButton(panel)
         if content + self.MARGIN > self.mdiBottom():
             self.skipTest("the dialog is taller than the view here")
         self.assertLessEqual(self.bottom(panel), content + self.MARGIN, "the panel ends under its last box")
@@ -944,13 +947,6 @@ class TestCompactDialogGui(PolishCase):
         panel = self.openDialog(lambda: Gui.Control.showDialog(Panel()))
         self.assertLessEqual(self.bottom(panel), self.mdiBottom(), "capped at the view")
         self.assertGreater(self.scrollRange(), 0, "the boxes scroll")
-
-    def testFreeCADKeymapKeepsTheFullHeight(self):
-        """The control: FreeCAD's keymap keeps the panel's full height."""
-        App.ParamGet(KEYMAP).SetString("Keymap", "FreeCAD")
-        pump()
-        panel = self.openDialog(lambda: Gui.ActiveDocument.setEdit(self.pad.Name))
-        self.assertGreater(self.bottom(panel), self.contentBottom() + 100)
 
 
 class TestCameraCommandsGui(PolishCase):

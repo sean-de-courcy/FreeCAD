@@ -51,6 +51,7 @@
 #include "StartupProcess.h"
 #include "PreferencePackManager.h"
 #include "Application.h"
+#include "ChShell.h"
 #include "AutoSaver.h"
 #include "Dialogs/DlgCheckableMessageBox.h"
 #include "FileDialog.h"
@@ -154,12 +155,6 @@ void StartupProcess::setStyleSheetPaths()
              << QString::fromUtf8((App::Application::getResourceDir() + "Gui/Stylesheets/").c_str())
              << QLatin1String(":/stylesheets");
     QDir::setSearchPaths(QStringLiteral("qss"), qssPaths);
-    // setup the search paths for Qt overlay style sheets
-    QStringList qssOverlayPaths;
-    qssOverlayPaths << QString::fromUtf8(
-        (App::Application::getUserAppDataDir() + "Gui/Stylesheets/overlay").c_str()
-    ) << QString::fromUtf8((App::Application::getResourceDir() + "Gui/Stylesheets/overlay").c_str());
-    QDir::setSearchPaths(QStringLiteral("overlay"), qssOverlayPaths);
 }
 
 void StartupProcess::setImagePaths()
@@ -355,8 +350,7 @@ void StartupProcess::applyFirstStartPack()
     // "FreeCAD-CH Onshape" pack, applied once, as the user would from Preferences > General. An
     // existing user.cfg is never touched. Runs that start tests (-t) or a script or macro from the
     // command line keep the code defaults, so test runs on a fresh folder see what they always saw.
-    // It runs before the main window exists, which then starts from the pack's values: applied
-    // later, the overlays' own parameter observers wrote their current width over the pack's.
+    // It runs before the main window exists, which then starts from the pack's values.
     const auto& config = App::Application::Config();
     if (!config.contains("UserParameterCreated")) {
         return;
@@ -488,66 +482,6 @@ void StartupProcess::reapplyPackColours()
     catch (const std::exception& e) {
         Base::Console().warning("Colour re-apply: %s\n", e.what());
     }
-}
-
-bool StartupProcess::migrateForkSettings(ParameterGrp& userRoot)
-{
-    // Version 1 (ops#882): fork builds before ops#605 showed PartDesign's four stock toolbars, and
-    // their saved state (=1 under MainWindow/Toolbars) outlives the change that hid them behind the
-    // one "Features" toolbar, so an upgraded settings folder shows 24 commands twice. Builds that
-    // tried a custom "Features" PartDesign toolbar (Tier 0) left a second copy. Both are reset once;
-    // a user who shows a stock toolbar again afterwards keeps it.
-    auto general = userRoot.GetGroup("BaseApp")->GetGroup("Preferences")->GetGroup("General");
-    if (general->GetInt("ForkSettingsVersion", 0) >= forkSettingsVersion) {
-        return false;
-    }
-    bool changed = false;
-    auto toolbars = userRoot.GetGroup("BaseApp")->GetGroup("MainWindow")->GetGroup("Toolbars");
-    for (const char* name :
-         {"Part Design Helper Features",
-          "Part Design Modeling Features",
-          "Part Design Dress-Up Features",
-          "Part Design Transformation Features"}) {
-        if (toolbars->GetBool(name, false)) {
-            toolbars->SetBool(name, false);
-            changed = true;
-        }
-    }
-    auto workbench = userRoot.GetGroup("BaseApp")->GetGroup("Workbench");
-    if (workbench->HasGroup("PartDesignWorkbench")) {
-        auto partDesign = workbench->GetGroup("PartDesignWorkbench");
-        if (partDesign->HasGroup("Toolbar")) {
-            auto custom = partDesign->GetGroup("Toolbar");
-            // A copy of the built-in toolbar: named "Features" and holding only PartDesign and
-            // Sketcher commands. A "Features" toolbar with anything else is the user's own.
-            // Names first: RemoveGrp drops the XML but keeps a handle that is still held.
-            std::vector<std::string> copies;
-            for (const auto& group : custom->GetGroups()) {
-                if (group->GetASCII("Name") != "Features") {
-                    continue;
-                }
-                bool copy = true;
-                for (const auto& [key, value] : group->GetASCIIMap()) {
-                    if (key == "Name" || key.rfind("Separator", 0) == 0) {
-                        continue;
-                    }
-                    if (key.rfind("PartDesign_", 0) != 0 && key.rfind("Sketcher_", 0) != 0) {
-                        copy = false;
-                        break;
-                    }
-                }
-                if (copy) {
-                    copies.emplace_back(group->GetGroupName());
-                }
-            }
-            for (const auto& name : copies) {
-                custom->RemoveGrp(name.c_str());
-                changed = true;
-            }
-        }
-    }
-    general->SetInt("ForkSettingsVersion", forkSettingsVersion);
-    return changed;
 }
 
 void StartupPostProcess::checkOpenGL()
@@ -718,6 +652,10 @@ void StartupPostProcess::activateWorkbench()
     // 1. it shows a white window for a few seconds which doesn't look nice
     // 2. the layout of the toolbars is completely broken
     guiApp.activateWorkbench(start.c_str());
+
+    // FreeCAD-CH (ops#1419): the shell takes the window over, after the first activation made
+    // the docks and the actions and before the window shows
+    ChShell::install();
 
     // show the main window
     if (!Application::hiddenMainWindow()) {

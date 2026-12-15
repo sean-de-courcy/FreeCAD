@@ -12,6 +12,8 @@ from SketcherTests.TestDimensionInPlaceGui import TestDimensionInPlaceGui
 from SketcherTests.TestSketchCameraOnEditGui import TestSketchCameraOnEditGui
 from SketcherTests.TestSketchConstraintChipsGui import TestSketchConstraintChipsGui  # FreeCAD-CH, ops#1402
 from SketcherTests.TestSketchPanelGui import TestSketchPanelGui
+# FreeCAD-CH, ops#1419 round 2: the dialogs' forms in the card (chshell/formspecs/sketcher.py)
+from SketcherTests.TestCardFormSketcherGui import TestCardFormSketchGui, TestCardFormSketchValidationGui
 from SketcherTests.TestAutoConstraintsGui import TestAutoConstraintsGui
 from SketcherTests.TestSketchCopyElementsGui import TestSketchCopyElementsGui
 from SketcherTests.TestSketchCopyElementsGui import TestMergeExternalPairingGui
@@ -34,6 +36,8 @@ from SketcherTests.TestSketchOnshapeGui import (  # FreeCAD-CH, ops#640
     TestSketchDeleteGui,
     TestSketchShiftInferenceGui,
     TestSketchColoursGui,
+    TestSketchDimensionLookGui,  # FreeCAD-CH, ops#1422
+    TestSketchUprightPickGui,  # FreeCAD-CH, ops#1422 (review F1)
     TestSketchClosestMatchGui,
 )
 from SketcherTests.TestSketchHelpersGui import TestSketchHelpersGui  # FreeCAD-CH, ops#634
@@ -86,6 +90,8 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchCameraOnEditGui
     and TestSketchConstraintChipsGui
     and TestSketchPanelGui
+    and TestCardFormSketchGui
+    and TestCardFormSketchValidationGui
     and TestAutoConstraintsGui
     and TestSketchCopyElementsGui
     and TestMergeExternalPairingGui
@@ -101,6 +107,8 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchDeleteGui
     and TestSketchShiftInferenceGui
     and TestSketchColoursGui
+    and TestSketchDimensionLookGui
+    and TestSketchUprightPickGui
     and TestSketchClosestMatchGui
     and TestSketchHelpersGui
     and TestSketchToggleDrivingGui

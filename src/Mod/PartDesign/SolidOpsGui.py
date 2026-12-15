@@ -402,19 +402,10 @@ class Command:
 _registered = False
 
 
-class Manipulator:
-    def modifyToolBars(self):
-        return [{"insert": c["command"], "toolItem": "PartDesign_Thickness"} for c in KINDS.values()]
-
-    def modifyMenuBar(self):
-        return [{"insert": c["command"], "menuItem": "PartDesign_Thickness"} for c in KINDS.values()]
-
-
 def register():
     global _registered
     if _registered:
         return
     for kind, c in KINDS.items():
         FreeCADGui.addCommand(c["command"], Command(kind))
-    FreeCADGui.addWorkbenchManipulator(Manipulator())
     _registered = True

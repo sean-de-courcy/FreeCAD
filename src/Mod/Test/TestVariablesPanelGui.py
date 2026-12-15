@@ -2,9 +2,10 @@
 
 """The Variables panel (FreeCAD-CH, ops#152, notes/variables-design.md section 3.6).
 
-A dock window lists the active document's VarSet variables and sheet aliases under one header row
-per source. Editing a row's Name renames the variable and editing its Expression sets the value or
-the expression, each as one undo step; Add and Delete work from its toolbar. G1-G7, G9, G17 and G18
+A panel of the shell's rail (chshell/rail.py, ops#1419; a dock window before) lists the active
+document's VarSet variables and sheet aliases under one header row per source. Editing a row's
+Name renames the variable and editing its Expression sets the value or the expression, each as
+one undo step; Add and Delete work from its toolbar. G1-G7, G9, G17 and G18
 of the design note; since ops#317 PR B the Type and Description columns and the panel's own Add
 dialog (G-1 to G-3 of notes/variables-studio.md). Each test builds its own document."""
 
@@ -64,13 +65,24 @@ def expressionText(obj, prop):
 
 
 def panel():
-    return Gui.getMainWindow().findChild(QtWidgets.QWidget, "Variables")
+    """The one Variables view (Gui::VariablesView). The shell's rail hosts it."""
+    return Gui.Shell.variablesView()
 
 
-def dockOf(widget):
-    while widget is not None and not isinstance(widget, QtWidgets.QDockWidget):
-        widget = widget.parentWidget()
-    return widget
+def rail():
+    """The shell's rail (chshell/rail.py): its "variables" panel is where the view shows."""
+    import chshell
+
+    return chshell.get().rail
+
+
+def showPanel():
+    rail().open("variables")
+
+
+def hidePanel():
+    if rail().is_open("variables"):
+        rail().close()
 
 
 class TestVariablesPanelGui(unittest.TestCase):
@@ -88,9 +100,7 @@ class TestVariablesPanelGui(unittest.TestCase):
         pump(0.1)
         for doc in self.docs:
             App.closeDocument(doc.Name)
-        dock = dockOf(self.panel)
-        if dock is not None:
-            dock.hide()
+        hidePanel()
         pump(0.1)
 
     # helpers
@@ -102,9 +112,8 @@ class TestVariablesPanelGui(unittest.TestCase):
         return doc
 
     def showPanel(self):
-        dock = dockOf(self.panel)
-        self.assertIsNotNone(dock, "the panel is in no dock")
-        dock.show()
+        showPanel()
+        self.assertTrue(rail().is_open("variables"), "the rail did not open the panel")
         pump(0.3)
 
     def standardDocument(self):
@@ -186,49 +195,43 @@ class TestVariablesPanelGui(unittest.TestCase):
 
         QtCore.QTimer.singleShot(50, answer)
 
-    # G18 first: the dock as a fresh FREECAD_USER_HOME has it
+    # G18 first: where the view shows
 
     def test_a_dock_hidden_by_default(self):
-        """G18. The "Variables" dock exists; under the Onshape keymap (the fork's default) it is
-        shown on the right from the start, as Onshape's variable table is (ops#640, rank 15, F13),
-        else hidden. Its toggle action is in View > Panels, and triggering it shows the dock."""
-        dock = dockOf(self.panel)
-        self.assertIsNotNone(dock)
-        keymap = App.ParamGet("User parameter:BaseApp/Preferences/General").GetString(
-            "Keymap", "Onshape"
-        )
-        if keymap != "FreeCAD":
-            # Shown once at the start (the one-time marker); whether it still shows depends on
-            # the classes run before this one (TestVariablesImportGui comes first and its panel
-            # is closed after), so the oracle is the marker and the side
-            marker = App.ParamGet("User parameter:BaseApp/Preferences/DockWindows/VariablesView")
-            self.assertTrue(marker.GetBool("ShownByKeymap", False))
-            self.assertEqual(
-                Gui.getMainWindow().dockWidgetArea(dock), QtCore.Qt.RightDockWidgetArea
-            )
-            dock.hide()
-            pump(0.1)
-        self.assertFalse(dock.isVisible())
-        # The Panels menu has no parent widget: reach it through the menu bar's actions.
-        panels = []
-        menus = [a.menu() for a in Gui.getMainWindow().menuBar().actions() if a.menu()]
-        while menus:
-            menu = menus.pop()
-            for action in menu.actions():
-                if action.menu():
-                    if action.text().replace("&", "") == "Panels":
-                        panels.append(action.menu())
-                    else:
-                        menus.append(action.menu())
-        self.assertTrue(panels, "no View > Panels menu")
-        toggles = []
-        for menu in panels:
-            menu.aboutToShow.emit()  # the menu fills itself when shown
-            toggles += [a for a in menu.actions() if a.text().replace("&", "") == "Variables"]
-        self.assertTrue(toggles, "no Variables action in View > Panels")
+        """G18. The Variables view exists and is no dock: it shows in the shell's rail, which is
+        closed until asked for. View > Variables panel opens it beside the view, and closes it
+        again."""
+        self.newDocument()  # the rail and the View menu's entry are a document's
+        pump(0.5)
+        hidePanel()
+        pump(0.1)
+        self.assertFalse(rail().is_open("variables"))
+        self.assertFalse(self.panel.isVisible())
+        docks = [
+            dock
+            for dock in Gui.getMainWindow().findChildren(QtWidgets.QDockWidget)
+            if dock.isAncestorOf(self.panel) or dock.objectName() == "Variables"
+        ]
+        self.assertEqual(docks, [], "the Variables view is in a dock")
+        view = [
+            a.menu()
+            for a in Gui.getMainWindow().menuBar().actions()
+            if a.menu() and a.text().replace("&", "") == "View"
+        ]
+        self.assertTrue(view, "no View menu")
+        view[0].aboutToShow.emit()
+        toggles = [a for a in view[0].actions() if a.text().replace("&", "") == "Variables panel"]
+        self.assertTrue(toggles, "no Variables panel action in View")
+        self.assertTrue(waitFor(toggles[0].isEnabled, 2.0), "View > Variables panel is disabled")
         toggles[0].trigger()
         pump(0.2)
-        self.assertTrue(dock.isVisible())
+        self.assertTrue(rail().is_open("variables"))
+        self.assertTrue(self.panel.isVisible())
+        self.assertTrue(rail().panel.isAncestorOf(self.panel), "the view is not in the rail")
+        toggles[0].trigger()
+        pump(0.2)
+        self.assertFalse(rail().is_open("variables"))
+        self.assertFalse(self.panel.isVisible())
 
     # G1-G7, G9, G17
 
@@ -1171,7 +1174,7 @@ class TestVariablesPanelGui(unittest.TestCase):
         doc = self.newDocument()
         self.showPanel()
         self.assertEqual(self.rows(), {})
-        dockOf(self.panel).hide()
+        hidePanel()
         pump(0.2)
         varSet = doc.addObject("App::VarSet", "VarSet")
         varSet.addProperty("App::PropertyLength", "Width")
@@ -1488,8 +1491,7 @@ class TestVariablesImportGui(unittest.TestCase):
 
         copies.import_studios(self.doc, [b])
         view = panel()
-        dock = dockOf(view)
-        dock.show()
+        showPanel()
         Gui.setActiveDocument(self.doc.Name)
         pump(0.3)
         action = view.findChild(QtGui.QAction, "importVariables")
@@ -1504,7 +1506,7 @@ class TestVariablesImportGui(unittest.TestCase):
         for column in (NAME, EXPRESSION, DESCRIPTION):
             flags = model.flags(row.sibling(0, column))
             self.assertFalse(flags & QtCore.Qt.ItemIsEditable, column)
-        dock.hide()
+        hidePanel()
 
     # PR 317 round 1
 
@@ -1644,8 +1646,7 @@ class TestVariablesImportGui(unittest.TestCase):
 
         copy = copies.import_studios(self.doc, [b]).copies[0]
         view = panel()
-        dock = dockOf(view)
-        dock.show()
+        showPanel()
         Gui.setActiveDocument(self.doc.Name)
         pump(0.3)
         tree = view.findChild(QtWidgets.QTreeView, "variablesTree")
@@ -1668,7 +1669,7 @@ class TestVariablesImportGui(unittest.TestCase):
         self.assertFalse(action("deleteVariable").isEnabled())
         self.assertFalse(action("editDescription").isEnabled())
         self.assertTrue(action("showUses").isEnabled())
-        dockOf(view).hide()
+        hidePanel()
 
     def test_panel_add_refuses_copy(self):
         """An attached copy is no Add target: not among the Add dialog's sets, and refused if
@@ -1696,7 +1697,7 @@ class TestVariablesImportGui(unittest.TestCase):
         self.assertTrue(error.isVisible())
         self.assertIn("copy", error.text())
         dialog.reject()
-        dockOf(view).hide()
+        hidePanel()
 
 
 # The panel's roles on a copy's header (src/Gui/VariablesView.cpp, ops#640 round 5)
@@ -1719,8 +1720,7 @@ class TestVariablesRefreshGui(unittest.TestCase):
 
         self.copy = copies.import_studios(self.doc, [self.path]).copies[0]
         self.view = panel()
-        self.dock = dockOf(self.view)
-        self.dock.show()
+        showPanel()
         Gui.setActiveDocument(self.doc.Name)
         self.tree = self.view.findChild(QtWidgets.QTreeView, "variablesTree")
         self.model = self.tree.model()
@@ -1740,7 +1740,7 @@ class TestVariablesRefreshGui(unittest.TestCase):
         for name in (self.doc.Name, self.other.Name):
             if name in App.listDocuments():
                 App.closeDocument(name)
-        self.dock.hide()
+        hidePanel()
         pump(0.1)
         shutil.rmtree(self.folder, ignore_errors=True)
 
@@ -1930,8 +1930,7 @@ class TestVariablesClashGui(unittest.TestCase):
         self.doc.UndoMode = 1
         self.path = writeExport(self.folder, "Studio B", [("LENGTH", "Gap", "3 mm")])
         self.view = panel()
-        self.dock = dockOf(self.view)
-        self.dock.show()
+        showPanel()
         Gui.setActiveDocument(self.doc.Name)
         self.tree = self.view.findChild(QtWidgets.QTreeView, "variablesTree")
         self.model = self.tree.model()
@@ -1949,7 +1948,7 @@ class TestVariablesClashGui(unittest.TestCase):
         pump(0.1)
         if self.doc.Name in App.listDocuments():
             App.closeDocument(self.doc.Name)
-        self.dock.hide()
+        hidePanel()
         pump(0.1)
         shutil.rmtree(self.folder, ignore_errors=True)
 

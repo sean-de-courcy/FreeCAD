@@ -2140,8 +2140,12 @@ void EditModeConstraintCoinManager::rebuildConstraintNodes(
                     text->name.setValue(drawingParameters.labelFontName.toStdString().c_str());
                 }
                 text->size.setValue(drawingParameters.labelFontSize);
-                text->lineWidth = drawingParameters.DimensionalConstraintLineWidth
-                    * drawingParameters.pixelScalingFactor;
+                text->lineWidth = SketcherGui::DrawingParameters::dimensionLineWidth(
+                    drawingParameters.DimensionalConstraintLineWidth,
+                    drawingParameters.pixelScalingFactor
+                );
+                // FreeCAD-CH (ops#1422, GUI V6): Onshape's number reads level on the screen
+                text->upright = SketcherGui::DrawingParameters::onshapeDimensions();
                 text->linePattern = drawingParameters.DimensionalConstraintLinePattern;
                 text->useAntialiasing = false;
                 sep->addChild(text);
@@ -2270,7 +2274,10 @@ void EditModeConstraintCoinManager::rebuildConstraintNodes(
                 arrows->norm.setValue(norm);
                 arrows->string = "";
                 arrows->textColor = SketcherGui::DrawingParameters::ConstrDimColor;
-                arrows->lineWidth = 2 * drawingParameters.pixelScalingFactor;
+                arrows->lineWidth = SketcherGui::DrawingParameters::dimensionLineWidth(
+                    2,
+                    drawingParameters.pixelScalingFactor
+                );
 
                 // #define CONSTRAINT_SEPARATOR_INDEX_MATERIAL_OR_DATUMLABEL 0
                 sep->addChild(arrows);

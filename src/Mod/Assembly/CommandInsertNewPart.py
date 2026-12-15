@@ -106,7 +106,9 @@ class TaskAssemblyNewPart(JointObject.TaskAssemblyCreateJoint):
         # Add a name input
         nameLayout = QtWidgets.QHBoxLayout()
         nameLabel = QtWidgets.QLabel(translate("Assembly", "Part name"))
+        nameLabel.setObjectName("newPartNameLabel")
         self.nameEdit = QtWidgets.QLineEdit()
+        self.nameEdit.setObjectName("newPartName")
         nameLayout.addWidget(nameLabel)
         nameLayout.addWidget(self.nameEdit)
         mainLayout.addLayout(nameLayout)
@@ -116,13 +118,18 @@ class TaskAssemblyNewPart(JointObject.TaskAssemblyCreateJoint):
         self.createInNewFileCheck = QtWidgets.QCheckBox(
             translate("Assembly", "Create part in new file")
         )
+        self.createInNewFileCheck.setObjectName("newPartInNewFile")
         mainLayout.addWidget(self.createInNewFileCheck)
         self.createInNewFileCheck.setChecked(
             Preferences.preferences().GetBool("PartInNewFile", True)
         )
 
-        # Wrap the joint creation UI in a groupbox
-        jointGroupBox = QtWidgets.QGroupBox(translate("Assembly", "Joint new part origin"))
+        # Wrap the joint creation UI in a groupbox (FreeCAD-CH, ops#1419: what the box is for is
+        # a label above it, which the card's form places; a group box's title it could not)
+        originLabel = QtWidgets.QLabel(translate("Assembly", "Joint new part origin"))
+        originLabel.setObjectName("newPartOriginLabel")
+        mainLayout.addWidget(originLabel)
+        jointGroupBox = QtWidgets.QGroupBox()
         jointLayout = QtWidgets.QVBoxLayout(jointGroupBox)
         jointLayout.addWidget(self.jForm)
         jointLayout.setContentsMargins(0, 0, 0, 0)

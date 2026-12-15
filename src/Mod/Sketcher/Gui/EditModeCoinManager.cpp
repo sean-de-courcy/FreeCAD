@@ -2398,8 +2398,12 @@ void EditModeCoinManager::updateElementSizeParameters()
     drawingParameters.coinFontSize = std::lround(
         sketcherfontSize * devicePixelRatio
     );  // in pixels (Coin uses pixels)
+    // FreeCAD-CH (ops#1422, GUI V6): under the fork's keymap a dimension's number is at the
+    // application's text size, the chips' (Onshape's dimensions read as the panel's text)
+    const int labelPixels = DrawingParameters::onshapeDimensions() ? defaultFontSizePixels
+                                                                   : sketcherfontSize;
     drawingParameters.labelFontSize = std::lround(
-        sketcherfontSize * devicePixelRatio * 72.0f / dpi
+        labelPixels * devicePixelRatio * 72.0f / dpi
     );  // in points (SoDatumLabel uses points)
     drawingParameters.constraintIconSize = constraintSymbolSizePref;
 

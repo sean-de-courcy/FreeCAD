@@ -312,18 +312,9 @@ class Command:
 _registered = False
 
 
-class Manipulator:
-    def modifyToolBars(self):
-        return [{"insert": COMMAND, "toolItem": "PartDesign_Thickness"}]
-
-    def modifyMenuBar(self):
-        return [{"insert": COMMAND, "menuItem": "PartDesign_Thickness"}]
-
-
 def register():
     global _registered
     if _registered:
         return
     FreeCADGui.addCommand(COMMAND, Command())
-    FreeCADGui.addWorkbenchManipulator(Manipulator())
     _registered = True

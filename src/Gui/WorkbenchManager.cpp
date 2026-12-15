@@ -27,7 +27,6 @@
 #include "Workbench.h"
 #include "DockWindowManager.h"
 #include "MenuManager.h"
-#include "ToolBarManager.h"
 
 using namespace Gui;
 
@@ -57,8 +56,6 @@ WorkbenchManager::~WorkbenchManager()
     }
 
     MenuManager::destruct();
-    ToolBarManager::destruct();
-    // ToolBoxManager::destruct();
     DockWindowManager::destruct();
 }
 

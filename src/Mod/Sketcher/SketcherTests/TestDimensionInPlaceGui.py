@@ -140,8 +140,7 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Expected sketch edit mode")
         self.view = FreeCADGui.ActiveDocument.ActiveView
         self.fix_view_height(self.view)
-        self.view.setCamera(TOP_VIEW_CAMERA)
-        self.flush_gui(100)
+        self.set_camera(self.view, TOP_VIEW_CAMERA)
         self.viewport = self.view.graphicsView().viewport()
         # The task dialog's open transaction counts in UndoCount: read it after setEdit.
         self.undo_start = self.doc.UndoCount

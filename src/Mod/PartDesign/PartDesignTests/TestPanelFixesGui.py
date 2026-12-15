@@ -964,7 +964,8 @@ class TestPanelFixesGui(unittest.TestCase):
         pipe.Binormal = V(0, 1, 0)
         pipe.AuxiliaryCurvilinear = False
         self.assertOpensWithoutRecompute(pipe)
-        pages = self.widget(QtWidgets.QComboBox, "comboBoxMode").parentWidget()
+        # (the card's form holds the combo box; the pages stay in the dialog's orientation box)
+        pages = self.widget(QtWidgets.QWidget, "PartDesignGui__TaskPipeOrientation")
         stack = pages.findChild(QtWidgets.QStackedWidget, "stackedWidget")
         self.assertIsNotNone(stack)
         self.assertEqual(stack.currentIndex(), 4)

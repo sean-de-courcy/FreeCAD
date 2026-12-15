@@ -50,6 +50,7 @@
 #include <Gui/Action.h>
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
+#include <Gui/ChShell.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
 #include <Gui/Document.h>
@@ -721,7 +722,8 @@ bool armSketchPlaneField()
     if (!dlg) {
         return false;
     }
-    for (QWidget* panel : dlg->getDialogContent()) {
+    // (ops#1419: with the card's form, which holds the fields the card laid out)
+    for (QWidget* panel : Gui::ChShell::dialogWidgets(dlg->getDialogContent())) {
         if (auto field = panel->findChild<QWidget*>(QStringLiteral("fieldAttachmentSupport"))) {
             return field->setProperty("armed", true);
         }

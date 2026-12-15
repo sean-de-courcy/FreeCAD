@@ -52,6 +52,11 @@ struct DockWindowItem
     bool tabbed;
 };
 
+/**
+ * FreeCAD-CH (ops#1419): no workbench sets up dock windows any more (DockWindowManager::setup and
+ * Workbench::setupDockWindows are gone). The type stays for WorkbenchManipulator::modifyDockWindows,
+ * which a module outside the fork's own GUI overrides.
+ */
 class GuiExport DockWindowItems
 {
 public:
@@ -84,7 +89,6 @@ public:
     bool registerDockWindow(const char* name, QWidget* widget);
     QWidget* unregisterDockWindow(const char* name);
     QWidget* findRegisteredDockWindow(const char* name);
-    void setup(DockWindowItems*);
 
     /// Adds a QDockWidget to the main window and sets \a widget as its widget
     QDockWidget* addDockWindow(
@@ -110,11 +114,7 @@ public:
     /// If the corresponding dock widget isn't visible then activate it
     void activate(QWidget* widget);
 
-    void saveState();
-    void loadState();
     void retranslate();
-
-    bool isOverlayActivated() const;
 
 private Q_SLOTS:
     /**
@@ -127,10 +127,6 @@ private Q_SLOTS:
     void onWidgetDestroyed(QObject*);
 
 private:
-    QDockWidget* findDockWidget(const QList<QDockWidget*>&, const QString&) const;
-    void tabifyDockWidgets(DockWindowItems*);
-    void setupOverlayManagement();
-
     DockWindowManager();
     ~DockWindowManager() override;
     static DockWindowManager* _instance;

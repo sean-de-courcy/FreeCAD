@@ -124,6 +124,9 @@ public:
     SoSFFloat lineWidth;
     SoSFFloat sampling;
     SoSFUShort linePattern;
+    /// FreeCAD-CH (ops#1422, GUI V6): the number is drawn level on the screen, whatever the
+    /// dimension line's direction (Onshape's dimensions); false keeps it along the line
+    SoSFBool upright;
     bool useAntialiasing;
 
 protected:
@@ -264,6 +267,16 @@ private:
     void setVertexZ(SbVec3f& point, float z) const;
     float imgWidth;
     float imgHeight;
+    /// FreeCAD-CH (ops#1422): the text angle, in the label's plane, that reads level on the
+    /// screen; set by each render (prepareRenderScene) and used while `upright` is set
+    float uprightAngle {0.0F};
+    /// FreeCAD-CH (ops#1422): sets uprightAngle from the state's view and model matrix (upright only)
+    void updateUprightAngle(SoState* state);
+    /// Half the text's extent along a line at `lineAngle` (in the label's plane): the half width
+    /// for a text along the line, the box's extent for an upright one
+    float textHalfAlong(float lineAngle) const;
+    /// The text angle for a label whose line runs at `lineAngle`: `lineAngle`, or the upright one
+    float textAngleFor(float lineAngle) const;
     bool glimagevalid;
 
     SoSeparator* m_Root {nullptr};

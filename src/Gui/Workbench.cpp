@@ -30,6 +30,7 @@
 
 #include "Workbench.h"
 #include "WorkbenchManipulator.h"
+#include "ChShell.h"
 #include "WorkbenchPy.h"
 #include "Action.h"
 #include "Application.h"
@@ -42,7 +43,6 @@
 #include "PythonWorkbenchPy.h"
 #include "Selection.h"
 #include "ToolBarManager.h"
-#include "ToolBoxManager.h"
 #include "Window.h"
 
 #include <App/Application.h>
@@ -50,7 +50,6 @@
 #include <App/DocumentObject.h>
 #include <App/SuppressibleExtension.h>
 #include <Base/Interpreter.h>
-#include <Gui/ComboView.h>
 #include <Gui/TaskView/TaskView.h>
 #include <Gui/TaskView/TaskWatcher.h>
 
@@ -259,105 +258,23 @@ void Workbench::setName(const std::string& name)
     _name = name;
 }
 
-void Workbench::setupCustomToolbars(ToolBarItem* root, const char* toolbar) const
-{
-    std::string name = this->name();
-    const auto workbenchGroup {
-        App::GetApplication().GetUserParameter().GetGroup("BaseApp")->GetGroup("Workbench")
-    };
-    // workbench specific custom toolbars
-    if (workbenchGroup->HasGroup(name.c_str())) {
-        const auto customGroup = workbenchGroup->GetGroup(name.c_str());
-        if (customGroup->HasGroup(toolbar)) {
-            const auto customToolbarGroup = customGroup->GetGroup(toolbar);
-            setupCustomToolbars(root, customToolbarGroup);
-        }
-    }
-
-    // for this workbench global toolbars are not allowed
-    if (is<NoneWorkbench>()) {
-        return;
-    }
-
-    // application-wide custom toolbars
-    if (workbenchGroup->HasGroup("Global")) {
-        const auto globalGroup = workbenchGroup->GetGroup("Global");
-        if (globalGroup->HasGroup(toolbar)) {
-            const auto customToolbarGroup = globalGroup->GetGroup(toolbar);
-            setupCustomToolbars(root, customToolbarGroup);
-        }
-    }
-}
-
-void Workbench::setupCustomToolbars(ToolBarItem* root, const Base::Reference<ParameterGrp> hGrp) const
-{
-    std::vector<Base::Reference<ParameterGrp>> hGrps = hGrp->GetGroups();
-    CommandManager& rMgr = Application::Instance->commandManager();
-    std::string separator = "Separator";
-    for (const auto& it : hGrps) {
-        bool active = it->GetBool("Active", true);
-        if (!active) {
-            // ignore this toolbar
-            continue;
-        }
-
-        auto bar = new ToolBarItem(root);
-        bar->setCommand("Custom");
-
-        // get the elements of the subgroups
-        std::vector<std::pair<std::string, std::string>> items
-            = hGrp->GetGroup(it->GetGroupName())->GetASCIIMap();
-        for (const auto& item : items) {
-            if (item.first.substr(0, separator.size()) == separator) {
-                *bar << "Separator";
-            }
-            else if (item.first == "Name") {
-                bar->setCommand(item.second);
-            }
-            else {
-                Command* pCmd = rMgr.getCommandByName(item.first.c_str());
-                if (!pCmd) {  // unknown command
-                    // first try the module name as is
-                    std::string pyMod = item.second;
-                    try {
-                        Base::Interpreter().loadModule(pyMod.c_str());
-                        // Try again
-                        pCmd = rMgr.getCommandByName(item.first.c_str());
-                    }
-                    catch (const Base::Exception&) {
-                    }
-                }
-
-                // still not there?
-                if (!pCmd) {
-                    // add the 'Gui' suffix
-                    std::string pyMod = item.second + "Gui";
-                    try {
-                        Base::Interpreter().loadModule(pyMod.c_str());
-                        // Try again
-                        pCmd = rMgr.getCommandByName(item.first.c_str());
-                    }
-                    catch (const Base::Exception&) {
-                    }
-                }
-
-                if (pCmd) {
-                    *bar << item.first;  // command name
-                }
-            }
-        }
-    }
-}
-
-void Workbench::setupCustomShortcuts() const
-{
-    // Now managed by ShortcutManager
-}
-
 void Workbench::createContextMenu(const char* recipient, MenuItem* item) const
 {
     setupContextMenu(recipient, item);
     WorkbenchManipulator::changeContextMenu(recipient, item);
+    // FreeCAD-CH (ops#1419): "Repeat <last tool>" first in the view's menu
+    if (ChShell::installed() && recipient && strcmp(recipient, "View") == 0 && item
+        && Application::Instance->commandManager().getCommandByName("CHShell_Repeat")) {
+        const auto items = item->getItems();
+        auto repeat = new MenuItem;
+        repeat->setCommand("CHShell_Repeat");
+        if (items.isEmpty()) {
+            item->appendItem(repeat);
+        }
+        else {
+            item->insertItem(items.front(), repeat);
+        }
+    }
 }
 
 void Workbench::setupContextMenu(const char* recipient, MenuItem* item) const
@@ -365,9 +282,6 @@ void Workbench::setupContextMenu(const char* recipient, MenuItem* item) const
     Q_UNUSED(recipient);
     Q_UNUSED(item);
 }
-
-void Workbench::createMainWindowPopupMenu(MenuItem*) const
-{}
 
 void Workbench::createLinkMenu(MenuItem* item)
 {
@@ -455,39 +369,24 @@ void Workbench::deactivated()
 
 bool Workbench::activate()
 {
-    ToolBarItem* tb = setupToolBars();
-    setupCustomToolbars(tb, "Toolbar");
-    WorkbenchManipulator::changeToolBars(tb);
-    ToolBarManager::getInstance()->setup(tb);
-    delete tb;
+    // FreeCAD-CH (ops#1419): the window's layout is the shell package's (src/Mod/CHShell). A
+    // workbench builds no toolbars, docks or menus. Its menu and toolbar trees are its list of
+    // commands: they are attached to a holder widget, which makes their actions and keeps
+    // their keys live
+    std::unique_ptr<ToolBarItem> tb(setupToolBars());
+    WorkbenchManipulator::changeToolBars(tb.get());
 
-    // ToolBarItem* cb = setupCommandBars();
-    // setupCustomToolbars(cb, "Toolboxbar");
-    // ToolBoxManager::getInstance()->setup( cb );
-    // delete cb;
+    std::unique_ptr<MenuItem> mb(setupMenuBar());
+    addPermanentMenuItems(mb.get());
+    WorkbenchManipulator::changeMenuBar(mb.get());
 
-    DockWindowItems* dw = setupDockWindows();
-    WorkbenchManipulator::changeDockWindows(dw);
-    DockWindowManager::instance()->setup(dw);
-    delete dw;
-
-    MenuItem* mb = setupMenuBar();
-    addPermanentMenuItems(mb);
-    WorkbenchManipulator::changeMenuBar(mb);
-    MenuManager::getInstance()->setup(mb);
-    delete mb;
-
-    setupCustomShortcuts();
-
+    ChShell::attachCommands(mb.get(), tb.get());
     return true;
 }
 
 void Workbench::retranslate() const
 {
-    ToolBarManager::getInstance()->retranslate();
-    // ToolBoxManager::getInstance()->retranslate();
     DockWindowManager::instance()->retranslate();
-    MenuManager::getInstance()->retranslate();
 }
 
 PyObject* Workbench::getPyObject()
@@ -514,7 +413,6 @@ void Workbench::removeTaskWatcher()
 std::list<std::string> Workbench::listToolbars() const
 {
     std::unique_ptr<ToolBarItem> tb(setupToolBars());
-    setupCustomToolbars(tb.get(), "Toolbar");
     WorkbenchManipulator::changeToolBars(tb.get());
 
     std::list<std::string> bars;
@@ -528,7 +426,6 @@ std::list<std::string> Workbench::listToolbars() const
 std::list<std::pair<std::string, std::list<std::string>>> Workbench::getToolbarItems() const
 {
     std::unique_ptr<ToolBarItem> tb(setupToolBars());
-    setupCustomToolbars(tb.get(), "Toolbar");
     WorkbenchManipulator::changeToolBars(tb.get());
 
     std::list<std::pair<std::string, std::list<std::string>>> itemsList;
@@ -781,12 +678,6 @@ void StdWorkbench::setupContextMenu(const char* recipient, MenuItem* item) const
     }
 }
 
-void StdWorkbench::createMainWindowPopupMenu(MenuItem* item) const
-{
-    *item << "Std_ToggleToolBarLock";
-    *item << "Std_DlgCustomize";
-}
-
 MenuItem* StdWorkbench::setupMenuBar() const
 {
     // Setup the default menu bar
@@ -865,12 +756,7 @@ MenuItem* StdWorkbench::setupMenuBar() const
           << "Std_ToggleTransparency"
           << "Separator"
           << "Std_Workbench"
-          << "Std_ToolBarMenu"
-          << "Std_DockViewMenu";
-    if (DockWindowManager::instance()->isOverlayActivated()) {
-        *view << "Std_DockOverlay";
-    }
-    *view << "Std_ToggleBottomPanels"
+          << "Std_ToggleBottomPanels"
           << "Separator"
           << "Std_LinkSelectActions"
           << "Std_TreeViewActions"
@@ -967,12 +853,7 @@ ToolBarItem* StdWorkbench::setupToolBars() const
     *clipboard << "Std_Cut" << "Std_Copy" << "Std_Paste";
 
     // Workbench switcher
-    // FreeCAD-CH (tabs 3): under the Onshape keymap a tab's kind fixes its tools, so no selector
-    auto wb = new ToolBarItem(
-        root,
-        ForkKeymap::isOnshape() ? ToolBarItem::DefaultVisibility::UnavailableHidden
-                                : ToolBarItem::DefaultVisibility::Visible
-    );
+    auto wb = new ToolBarItem(root);
     wb->setCommand("Workbench");
     *wb << "Std_Workbench";
 
@@ -1033,35 +914,6 @@ ToolBarItem* StdWorkbench::setupCommandBars() const
     return root;
 }
 
-DockWindowItems* StdWorkbench::setupDockWindows() const
-{
-    auto root = new DockWindowItems();
-    root->addDockWidget("Std_TreeView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Visible);
-    root->addDockWidget("Std_PropertyView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Visible);
-    root->addDockWidget("Std_SelectionView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Hidden);
-    root->addDockWidget("Std_ComboView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::VisibleTabbed);
-    root->addDockWidget("Std_TaskView", Qt::RightDockWidgetArea, Gui::DockWindowOption::VisibleTabbed);
-    root->addDockWidget("Std_ReportView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::HiddenTabbed);
-    root->addDockWidget("Std_PythonView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::HiddenTabbed);
-    // FreeCAD-CH (ops#152): the Variables panel, hidden until opened from View > Panels
-    root->addDockWidget("Std_VariablesView", Qt::RightDockWidgetArea, Gui::DockWindowOption::Hidden);
-
-    // Dagview through parameter.
-    ParameterGrp::handle group = App::GetApplication()
-                                     .GetUserParameter()
-                                     .GetGroup("BaseApp")
-                                     ->GetGroup("Preferences")
-                                     ->GetGroup("DockWindows")
-                                     ->GetGroup("DAGView");
-
-    bool enabled = group->GetBool("Enabled", false);
-    if (enabled) {
-        root->addDockWidget("Std_DAGView", Qt::RightDockWidgetArea, Gui::DockWindowOption::Hidden);
-    }
-
-    return root;
-}
-
 // --------------------------------------------------------------------
 
 TYPESYSTEM_SOURCE(Gui::BlankWorkbench, Gui::Workbench)
@@ -1105,11 +957,6 @@ ToolBarItem* BlankWorkbench::setupToolBars() const
 ToolBarItem* BlankWorkbench::setupCommandBars() const
 {
     return new ToolBarItem();
-}
-
-DockWindowItems* BlankWorkbench::setupDockWindows() const
-{
-    return new DockWindowItems();
 }
 
 // --------------------------------------------------------------------
@@ -1169,13 +1016,6 @@ ToolBarItem* NoneWorkbench::setupToolBars() const
 ToolBarItem* NoneWorkbench::setupCommandBars() const
 {
     auto root = new ToolBarItem;
-    return root;
-}
-
-DockWindowItems* NoneWorkbench::setupDockWindows() const
-{
-    auto root = new DockWindowItems();
-    root->addDockWidget("Std_ReportView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::Visible);
     return root;
 }
 
@@ -1267,11 +1107,6 @@ ToolBarItem* PythonBaseWorkbench::setupToolBars() const
 ToolBarItem* PythonBaseWorkbench::setupCommandBars() const
 {
     return _commandBar->copy();
-}
-
-DockWindowItems* PythonBaseWorkbench::setupDockWindows() const
-{
-    return new DockWindowItems();
 }
 
 void PythonBaseWorkbench::setupContextMenu(const char* recipient, MenuItem* item) const
@@ -1452,21 +1287,9 @@ ToolBarItem* PythonWorkbench::setupCommandBars() const
     return _commandBar->copy();
 }
 
-DockWindowItems* PythonWorkbench::setupDockWindows() const
-{
-    StdWorkbench wb;
-    return wb.setupDockWindows();
-}
-
 void PythonWorkbench::setupContextMenu(const char* recipient, MenuItem* item) const
 {
     StdWorkbench wb;
     wb.setupContextMenu(recipient, item);
     PythonBaseWorkbench::setupContextMenu(recipient, item);
-}
-
-void PythonWorkbench::createMainWindowPopupMenu(MenuItem* item) const
-{
-    StdWorkbench wb;
-    wb.createMainWindowPopupMenu(item);
 }

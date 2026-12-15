@@ -620,6 +620,11 @@ void TaskRevolutionParameters::onFullRevolveToggled(bool on)
         return;
     }
     if (on) {
+        beforeFull.valid = true;
+        beforeFull.sides = ui->sidesMode->currentIndex();
+        beforeFull.mode = ui->changeMode->currentIndex();
+        beforeFull.type = m_side1.Type->getValueAsString();
+        beforeFull.angle = m_side1.Angle->getValue();
         setSides(SidesMode::OneSide);
         {
             QSignalBlocker block(ui->changeMode);
@@ -627,6 +632,18 @@ void TaskRevolutionParameters::onFullRevolveToggled(bool on)
         }
         m_side1.Type->setValue("Angle");
         setAngle(Side::First, fullTurn);
+    }
+    else if (beforeFull.valid) {
+        // ticked and unticked in this dialog: the end it had is back (the check's I4: it came
+        // back as one side of 30 degrees, whatever it was)
+        beforeFull.valid = false;
+        setSides(static_cast<SidesMode>(beforeFull.sides));
+        {
+            QSignalBlocker block(ui->changeMode);
+            ui->changeMode->setCurrentIndex(beforeFull.mode);
+        }
+        m_side1.Type->setValue(beforeFull.type.c_str());
+        setAngle(Side::First, beforeFull.angle);
     }
     else if (isFullTurn(m_side1.Angle->getValue())) {
         // Onshape's Blind default (B-5)

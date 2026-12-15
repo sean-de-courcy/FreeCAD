@@ -574,31 +574,6 @@ class TestOnshapeNavigationGui(unittest.TestCase):
 
     # tests: Zoom to fit (rank 85, hands-on D-4)
 
-    def freeSpan(self):
-        """The fractions (left, right) of the view's width that no visible overlay panel docked
-        left or right covers, as the viewer's fit finds them (View3DInventorViewer.cpp,
-        freeFitSpan): the left and right panels (OverlayLeft, OverlayRight, as getDockArea()
-        tells them there) cut the span; top and bottom ones don't; (0, 1) where the panels
-        would leave less than a third."""
-        viewRect = QtCore.QRect(self.viewport.mapToGlobal(QtCore.QPoint(0, 0)), self.viewport.size())
-        x0, x1 = viewRect.left(), viewRect.left() + viewRect.width()
-        for panel in Gui.getMainWindow().findChildren(QtWidgets.QTabWidget):
-            if panel.metaObject().className() != "Gui::OverlayTabWidget":
-                continue
-            if not panel.isVisible() or panel.count() == 0:
-                continue
-            rect = QtCore.QRect(panel.mapToGlobal(QtCore.QPoint(0, 0)), panel.size())
-            if not rect.intersects(viewRect):
-                continue
-            if panel.objectName() == "OverlayLeft":
-                x0 = max(x0, rect.left() + rect.width())
-            elif panel.objectName() == "OverlayRight":
-                x1 = min(x1, rect.left())
-        if 3 * (x1 - x0) < viewRect.width():
-            return 0.0, 1.0
-        width = float(viewRect.width())
-        return (x0 - viewRect.left()) / width, (x1 - viewRect.left()) / width
-
     def fittedFront(self):
         """The 10 mm box seen from the front, orthographic, after View Fit: its projected extent
         (a 10 x 10 square) as fractions of the view's width and height, and its centre's
@@ -626,12 +601,12 @@ class TestOnshapeNavigationGui(unittest.TestCase):
 
     def testFitLeavesOnshapesMargin(self):
         """Rank 85 (hands-on D-4): View Fit makes the model's projected extent fill 95 % of the
-        free graphics area's limiting dimension (2.5 % each side), centred in it; Coin's fit
-        framed the bounding sphere, 10 / (10 * sqrt(3)) = 58 % for a cube seen square-on."""
-        left, right = self.freeSpan()
+        graphics area's limiting dimension (2.5 % each side), centred in it; Coin's fit framed
+        the bounding sphere, 10 / (10 * sqrt(3)) = 58 % for a cube seen square-on. In the shell
+        (ops#1419) the lists are beside the 3D view, not over it: the whole view is free."""
         fillX, fillY, centreX, centreY = self.fittedFront()
-        self.assertAlmostEqual(max(fillX / (right - left), fillY), 0.95, delta=0.005)
-        self.assertAlmostEqual(centreX, (left + right) / 2, delta=0.005)
+        self.assertAlmostEqual(max(fillX, fillY), 0.95, delta=0.005)
+        self.assertAlmostEqual(centreX, 0.5, delta=0.005)
         self.assertAlmostEqual(centreY, 0.5, delta=0.005)
 
     def testFitWithoutTheForkKeymapFramesTheSphere(self):

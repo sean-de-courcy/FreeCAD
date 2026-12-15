@@ -28,12 +28,12 @@
 
 #include <App/Document.h>
 #include <Gui/Application.h>
-#include <Gui/ComboView.h>
 #include <Gui/DockWindowManager.h>
 #include <Gui/MainWindow.h>
 #include <Gui/Document.h>
 
 #include "Control.h"
+#include "ChShell.h"
 #include "BitmapFactory.h"
 #include "Tree.h"
 #include "TaskView/TaskView.h"
@@ -47,102 +47,26 @@ using namespace std;
 ControlSingleton* ControlSingleton::_pcSingleton = nullptr;
 
 ControlSingleton::ControlSingleton()
-    : oldTabIndex(-1)
 {}
 
 ControlSingleton::~ControlSingleton() = default;
 
 Gui::TaskView::TaskView* ControlSingleton::taskPanel() const
 {
-    auto taskView = qobject_cast<Gui::TaskView::TaskView*>(
-        Gui::DockWindowManager::instance()->getDockWindow("Tasks")
-    );
-    return taskView;
-}
-
-void ControlSingleton::showDockWidget(QWidget* widget)
-{
-    QWidget* parent = widget->parentWidget();
-    if (parent) {
-        parent->show();
-        parent->raise();
-    }
-}
-
-QTabBar* ControlSingleton::findTabBar(QDockWidget* widget) const
-{
-    int count = getMainWindow()->tabifiedDockWidgets(widget).size() + 1;
-    if (count > 1) {
-        QList<QTabBar*> bars = getMainWindow()->findChildren<QTabBar*>();
-        for (auto it : bars) {
-            if (it->count() <= count) {
-                for (int i = 0; i < count; i++) {
-                    if (it->tabText(i) == widget->windowTitle()) {
-                        return it;
-                    }
-                }
-            }
-        }
-    }
-
-    return nullptr;
-}
-
-void ControlSingleton::aboutToShowDialog(QDockWidget* widget)
-{
-    static QIcon icon = Gui::BitmapFactory().pixmap("edit-edit.svg");
-    QTabBar* bar = findTabBar(widget);
-    if (bar) {
-        oldTabIndex = bar->currentIndex();
-        for (int i = 0; i < bar->count(); i++) {
-            if (bar->tabText(i) == widget->windowTitle()) {
-                bar->setTabIcon(i, icon);
-                break;
-            }
-        }
-    }
-
-    widget->show();
-    widget->raise();
-}
-
-void ControlSingleton::aboutToHideDialog(QDockWidget* widget)
-{
-    QTabBar* bar = findTabBar(widget);
-    if (bar) {
-        bar->setCurrentIndex(oldTabIndex);
-        for (int i = 0; i < bar->count(); i++) {
-            if (bar->tabText(i) == widget->windowTitle()) {
-                bar->setTabIcon(i, QIcon());
-                break;
-            }
-        }
-    }
+    // FreeCAD-CH (ops#1419): the one task view, which the dialog card hosts
+    return ChShell::taskView();
 }
 
 void ControlSingleton::showTaskView()
 {
-    Gui::TaskView::TaskView* taskView = taskPanel();
-    if (taskView) {
-        showDockWidget(taskView);
-    }
+    // FreeCAD-CH (ops#1419): the dialog card shows itself when a dialog opens, and only then
 }
 
 void ControlSingleton::showModelView()
 {
-    auto treeView = qobject_cast<Gui::TreeDockWidget*>(
-        Gui::DockWindowManager::instance()->getDockWindow("Tree view")
-    );
-    if (treeView) {
-        showDockWidget(treeView);
-    }
-    else {
-        auto comboView = qobject_cast<Gui::DockWnd::ComboView*>(
-            Gui::DockWindowManager::instance()->getDockWindow("Model")
-        );
-        if (comboView) {
-            showDockWidget(comboView);
-        }
+    // FreeCAD-CH (ops#1419): the rail always shows the model; the tree is a developer panel
+    if (auto tree = Gui::DockWindowManager::instance()->getDockWindow("Tree view")) {
+        Gui::DockWindowManager::instance()->activate(tree);
     }
 }
 
@@ -176,14 +100,6 @@ void ControlSingleton::showDialog(Gui::TaskView::TaskDialog* dlg, App::Document*
     }
 
     bool addedDialog = taskView->showDialog(dlg, attachTo);
-
-    // make sure that the combo view is shown
-    if (auto dw = qobject_cast<QDockWidget*>(taskView->parentWidget())) {
-        aboutToShowDialog(dw);
-        dw->setVisible(true);
-        dw->toggleViewAction()->setVisible(true);
-        dw->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
-    }
 
     if (!addedDialog) {
         return;  // dialog is already defined
@@ -255,20 +171,7 @@ void ControlSingleton::closeDialog(App::Document* attachedTo)
 }
 
 void ControlSingleton::closedDialog(App::Document* /*attachedTo*/)
-{
-    Gui::TaskView::TaskView* taskView = taskPanel();
-    assert(taskView);
-
-    // make sure that the combo view is shown
-    auto dw = qobject_cast<QDockWidget*>(taskView->parentWidget());
-    if (dw) {
-        aboutToHideDialog(dw);
-        dw->setFeatures(
-            QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable
-            | QDockWidget::DockWidgetFloatable
-        );
-    }
-}
+{}
 
 bool ControlSingleton::isAllowedAlterDocument(App::Document* attachedTo) const
 {

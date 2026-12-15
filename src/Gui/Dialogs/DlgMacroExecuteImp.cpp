@@ -41,7 +41,6 @@
 #include "BitmapFactory.h"
 #include "Command.h"
 #include "Dialogs/DlgCustomizeImp.h"
-#include "Dialogs/DlgToolbarsImp.h"
 #include "Document.h"
 #include "EditorView.h"
 #include "Macro.h"
@@ -153,8 +152,6 @@ void DlgMacroExecuteImp::setupConnections()
             this, &DlgMacroExecuteImp::onRenameButtonClicked);
     connect(ui->duplicateButton, &QPushButton::clicked,
             this, &DlgMacroExecuteImp::onDuplicateButtonClicked);
-    connect(ui->toolbarButton, &QPushButton::clicked,
-            this, &DlgMacroExecuteImp::onToolbarButtonClicked);
     connect(ui->addonsButton, &QPushButton::clicked,
             this, &DlgMacroExecuteImp::onAddonsButtonClicked);
     connect(ui->folderButton, &QPushButton::clicked,
@@ -306,7 +303,6 @@ void DlgMacroExecuteImp::onUserMacroListBoxCurrentItemChanged(QTreeWidgetItem* i
 
         ui->executeButton->setEnabled(true);
         ui->deleteButton->setEnabled(true);
-        ui->toolbarButton->setEnabled(true);
         ui->createButton->setEnabled(true);
         ui->editButton->setEnabled(true);
         ui->renameButton->setEnabled(true);
@@ -315,7 +311,6 @@ void DlgMacroExecuteImp::onUserMacroListBoxCurrentItemChanged(QTreeWidgetItem* i
     else {
         ui->executeButton->setEnabled(false);
         ui->deleteButton->setEnabled(false);
-        ui->toolbarButton->setEnabled(false);
         ui->createButton->setEnabled(true);
         ui->editButton->setEnabled(false);
         ui->renameButton->setEnabled(false);
@@ -342,7 +337,6 @@ void DlgMacroExecuteImp::onSystemMacroListBoxCurrentItemChanged(QTreeWidgetItem*
 
         ui->executeButton->setEnabled(true);
         ui->deleteButton->setEnabled(false);
-        ui->toolbarButton->setEnabled(false);
         ui->createButton->setEnabled(false);
         ui->editButton->setEnabled(true);  // look but don't touch
         ui->renameButton->setEnabled(false);
@@ -351,7 +345,6 @@ void DlgMacroExecuteImp::onSystemMacroListBoxCurrentItemChanged(QTreeWidgetItem*
     else {
         ui->executeButton->setEnabled(false);
         ui->deleteButton->setEnabled(false);
-        ui->toolbarButton->setEnabled(false);
         ui->createButton->setEnabled(false);
         ui->editButton->setEnabled(false);
         ui->renameButton->setEnabled(false);
@@ -367,7 +360,6 @@ void DlgMacroExecuteImp::onTabMacroWidgetCurrentChanged(int index)
     item = macroListBox->currentItem();
     ui->executeButton->setEnabled(item);
     ui->deleteButton->setEnabled(item);
-    ui->toolbarButton->setEnabled(item);
     ui->createButton->setEnabled(item);
     ui->editButton->setEnabled(item);
     ui->renameButton->setEnabled(item);
@@ -587,297 +579,7 @@ void DlgMacroExecuteImp::onDeleteButtonClicked()
 }
 
 /**
- * Walk user through process of adding macro to global custom toolbar
- * We create a custom customize dialog with instructions embedded
- * within the dialog itself for the user, and the buttons to push in red text
- * There are 2 dialogs we need to create: the macros dialog and the
- * toolbar dialog.
- */
-
-void DlgMacroExecuteImp::onToolbarButtonClicked()
-{
-    /**
-     * advise user of what we are doing, offer chance to cancel
-     * unless user already said not to show this messagebox again
-     **/
-
-    bool showAgain = App::GetApplication()
-                         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Macro")
-                         ->GetBool("ShowWalkthroughMessage", true);
-    if (showAgain) {
-        QMessageBox msgBox(this);
-        QAbstractButton* doNotShowAgainButton
-            = msgBox.addButton(tr("Do not show again"), QMessageBox::YesRole);
-        msgBox.setText(tr("Guided Walkthrough"));
-        msgBox.setObjectName(QStringLiteral("macroGuideWalkthrough"));
-        msgBox.setInformativeText(tr("This will guide you in setting up this macro in a custom \
-global toolbar.  Instructions will be in red text inside the dialog.\n\
-\n\
-Note: your changes will be applied when you next switch workbenches\n"));
-        msgBox.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
-        msgBox.setDefaultButton(QMessageBox::Ok);
-        int result = msgBox.exec();
-        if (result == QMessageBox::Cancel) {
-            return;
-        }
-        if (msgBox.clickedButton() == doNotShowAgainButton) {
-            App::GetApplication()
-                .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Macro")
-                ->SetBool("ShowWalkthroughMessage", false);
-        }
-    }
-
-    QTreeWidgetItem* item = ui->userMacroListBox->currentItem();
-    if (!item) {
-        return;
-    }
-
-    QString fn = item->text(0);
-    QString bareFileName = QFileInfo(fn).baseName();  // for use as default menu text (filename
-                                                      // without extension)
-
-    /** check if user already has custom toolbar, so we can tailor instructions accordingly **/
-    bool hasCustomToolbar = true;
-    if (App::GetApplication()
-            .GetParameterGroupByPath("User parameter:BaseApp/Workbench/Global/Toolbar")
-            ->GetGroups()
-            .empty()) {
-        hasCustomToolbar = false;
-    }
-
-    /** check if user already has this macro command created, if so skip dialog 1 **/
-    bool hasMacroCommand = false;
-    QString macroMenuText;
-    CommandManager& cCmdMgr = Application::Instance->commandManager();
-    std::vector<Command*> aCmds = cCmdMgr.getGroupCommands("Macros");
-    for (const auto& aCmd : aCmds) {
-        auto mc = dynamic_cast<MacroCommand*>(aCmd);
-        if (mc && fn.compare(QLatin1String(mc->getScriptName())) == 0) {
-            hasMacroCommand = true;
-            macroMenuText = QString::fromLatin1(mc->getMenuText());
-        }
-    }
-
-    QTabWidget* tabWidget = nullptr;
-
-    if (!hasMacroCommand) {
-        /** first the custom macros page dialog **/
-        Gui::Dialog::DlgCustomizeImp dlg(this);
-
-        /** title is normally "Customize" **/
-        dlg.setWindowTitle(tr("Walkthrough, Dialog 1 of 2"));
-
-        tabWidget = dlg.findChild<QTabWidget*>(QStringLiteral("Gui__Dialog__TabWidget"));
-        if (!tabWidget) {
-            std::cerr << "Toolbar walkthrough error: Unable to find tabwidget" << std::endl;
-            return;
-        }
-
-        auto setupCustomMacrosPage = tabWidget->findChild<QWidget*>(
-            QStringLiteral("Gui__Dialog__DlgCustomActions")
-        );
-        if (!setupCustomMacrosPage) {
-            std::cerr << "Toolbar walkthrough error: Unable to find setupCustomMacrosPage"
-                      << std::endl;
-            return;
-        }
-        tabWidget->setCurrentWidget(setupCustomMacrosPage);
-
-        auto groupBox7 = setupCustomMacrosPage->findChild<QGroupBox*>(QStringLiteral("GroupBox7"));
-        if (!groupBox7) {
-            Base::Console().warning("Toolbar walkthrough: Unable to find groupBox7\n");
-            // just warn when not a fatal error
-        }
-        else {
-            /** normally the groupbox title is "Setup Custom Macros", but we change it here **/
-            groupBox7->setTitle(
-                tr("Walkthrough instructions: Fill in missing fields (optional) "
-                   "then click Add, then Close")
-            );
-            groupBox7->setStyleSheet(QStringLiteral("QGroupBox::title {color:red}"));
-        }
-
-        auto buttonAddAction = setupCustomMacrosPage->findChild<QPushButton*>(
-            QStringLiteral("buttonAddAction")
-        );
-        if (!buttonAddAction) {
-            Base::Console().warning("Toolbar walkthrough: Unable to find buttonAddAction\n");
-        }
-        else {
-            buttonAddAction->setStyleSheet(QStringLiteral("color:red"));
-        }
-
-        auto macroListBox = setupCustomMacrosPage->findChild<QComboBox*>(
-            QStringLiteral("actionMacros")
-        );
-        if (!macroListBox) {
-            Base::Console().warning("Toolbar walkthrough: Unable to find actionMacros combo box\n");
-        }
-        else {
-            int macroIndex = macroListBox->findText(fn);  // fn is the macro filename
-            macroListBox->setCurrentIndex(macroIndex);  // select it for the user so they don't have to
-        }
-
-        auto menuText = setupCustomMacrosPage->findChild<QLineEdit*>(QStringLiteral("actionMenu"));
-        if (!menuText) {
-            Base::Console().warning("Toolbar walkthrough: Unable to find actionMenu menuText\n");
-        }
-        else {
-            menuText->setText(bareFileName);  // user can fill in other fields, e.g. tooltip
-        }
-
-        dlg.exec();
-    }
-
-    /** now for the toolbar selection dialog **/
-
-    Gui::Dialog::DlgCustomizeImp dlg(this);
-    dlg.setWindowTitle(
-        hasMacroCommand ? tr("Walkthrough, Dialog 1 of 1") : tr("Walkthrough, Dialog 2 of 2")
-    );
-
-    tabWidget = nullptr;
-    tabWidget = dlg.findChild<QTabWidget*>(QStringLiteral("Gui__Dialog__TabWidget"));
-    if (!tabWidget) {
-        std::cerr << "Toolbar walkthrough: Unable to find tabWidget Gui__Dialog__TabWidget"
-                  << std::endl;
-        return;
-    }
-
-    auto setupToolbarPage = tabWidget->findChild<DlgCustomToolbars*>(
-        QStringLiteral("Gui__Dialog__DlgCustomToolbars")
-    );
-    if (!setupToolbarPage) {
-        std::cerr
-            << "Toolbar walkthrough: Unable to find setupToolbarPage Gui__Dialog__DlgCustomToolbars"
-            << std::endl;
-        return;
-    }
-
-    tabWidget->setCurrentWidget(setupToolbarPage);
-    auto moveActionRightButton = setupToolbarPage->findChild<QPushButton*>(
-        QStringLiteral("moveActionRightButton")
-    );
-    if (!moveActionRightButton) {
-        Base::Console().warning("Toolbar walkthrough: Unable to find moveActionRightButton\n");
-    }
-    else {
-        moveActionRightButton->setStyleSheet(QStringLiteral("background-color: red"));
-    }
-    /** tailor instructions depending on whether user already has custom toolbar created
-     * if not, they need to click New button to create one first
-     **/
-
-    QString instructions2
-        = tr("Walkthrough instructions: Select macro from list, then click right arrow button (->), then Close.");
-    auto workbenchBox = setupToolbarPage->findChild<QComboBox*>(QStringLiteral("workbenchBox"));
-    if (!workbenchBox) {
-        Base::Console().warning("Toolbar walkthrough: Unable to find workbenchBox\n");
-    }
-    else {
-        /** find the Global workbench and select it for the user **/
-
-        int globalIdx = workbenchBox->findData(QStringLiteral("Global"));
-        if (globalIdx != -1) {
-            workbenchBox->setCurrentIndex(globalIdx);
-            setupToolbarPage->activateWorkbenchBox(globalIdx);
-        }
-        else {
-            Base::Console().warning("Toolbar walkthrough: Unable to find Global workbench\n");
-        }
-
-        if (!hasCustomToolbar) {
-            auto newButton = setupToolbarPage->findChild<QPushButton*>(QStringLiteral("newButton"));
-            if (!newButton) {
-                Base::Console().warning("Toolbar walkthrough: Unable to find newButton\n");
-            }
-            else {
-                newButton->setStyleSheet(QStringLiteral("color:red"));
-                instructions2 = tr(
-                    "Walkthrough instructions: Click New, select macro, then right arrow (->) "
-                    "button, then Close."
-                );
-            }
-        }
-    }
-    /** "label" normally says "Note: the changes become active the next time you load the
-     * appropriate workbench" **/
-
-    auto label = setupToolbarPage->findChild<QLabel*>(QStringLiteral("label"));
-    if (!label) {
-        Base::Console().warning("Toolbar walkthrough: Unable to find label\n");
-    }
-    else {
-        label->setText(instructions2);
-        label->setStyleSheet(QStringLiteral("color:red"));
-    }
-
-    /** find Macros category and select it for the user **/
-    auto categoryBox = setupToolbarPage->findChild<QComboBox*>(QStringLiteral("categoryBox"));
-    if (!categoryBox) {
-        Base::Console().warning("Toolbar walkthrough: Unable to find categoryBox\n");
-    }
-    else {
-        int macrosIdx = categoryBox->findText(tr("Macros"));
-        if (macrosIdx != -1) {
-            categoryBox->setCurrentIndex(macrosIdx);
-        }
-        else {
-            Base::Console().warning("Toolbar walkthrough: Unable to find Macros in categoryBox\n");
-        }
-    }
-
-    /** expand custom toolbar items **/
-    auto toolbarTreeWidget = setupToolbarPage->findChild<QTreeWidget*>(
-        QStringLiteral("toolbarTreeWidget")
-    );
-    if (!toolbarTreeWidget) {
-        Base::Console().warning("Toolbar walkthrough: Unable to find toolbarTreeWidget\n");
-    }
-    else {
-        toolbarTreeWidget->expandAll();
-    }
-
-    /** preselect macro command for user after a short delay to allow time for the
-     tree widget to populate all the actions
-     **/
-    QTimer::singleShot(500, [=]() {
-        auto commandTreeWidget = setupToolbarPage->findChild<QTreeWidget*>(
-            QStringLiteral("commandTreeWidget")
-        );
-        if (!commandTreeWidget) {
-            Base::Console().warning("Toolbar walkthrough: Unable to find commandTreeWidget\n");
-        }
-        else {
-            if (!hasMacroCommand) {  // will be the last in the list, the one just created
-                commandTreeWidget->setCurrentItem(
-                    commandTreeWidget->topLevelItem(commandTreeWidget->topLevelItemCount() - 1)
-                );
-                commandTreeWidget->scrollToItem(commandTreeWidget->currentItem());
-            }
-            else {  // preselect it for the user (will be the macro menu text)
-                QList<QTreeWidgetItem*> items = commandTreeWidget->findItems(
-                    macroMenuText,
-                    Qt::MatchFixedString | Qt::MatchWrap,
-                    1
-                );
-                if (!items.empty()) {
-                    commandTreeWidget->setCurrentItem(items[0]);
-                    commandTreeWidget->scrollToItem(commandTreeWidget->currentItem());
-                }
-            }
-        }
-    });
-    dlg.exec();
-    // refresh toolbar so new icon shows up immediately
-    Workbench* active = Gui::WorkbenchManager::instance()->active();
-    if (active) {
-        active->activate();
-    }
-}
-
-
-/**
+ * renames the selected macro
  * renames the selected macro
  */
 void DlgMacroExecuteImp::onRenameButtonClicked()

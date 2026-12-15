@@ -219,7 +219,14 @@ class TestSeveralAssembliesGui(AssembliesGuiBase):
         self.assertAlmostEqual(other.getObject("Box").Shape.Volume, 1000, 6)
 
 
-RED = (0xD0, 0x30, 0x30)  # the Features list's error colour
+RED = (0xD0, 0x30, 0x30)  # the model tree's error colour
+
+
+def listRed():
+    """The error colour of the shell's lists (chshell/style.py), as (r, g, b)."""
+    from chshell import style
+
+    return QtGui.QColor(style.colors()["error"]).getRgb()[:3]
 
 
 def onshapeKeymap():
@@ -482,9 +489,9 @@ class TestInsertStudioGui(AssembliesGuiBase):
 
 class TestAssemblyListGui(AssembliesGuiBase):
     """Round 10 (gap A27): under the Onshape keymap an inserted instance reads "<source> <N>", and
-    an Assembly tab's Model panel lists its instances, then its mates, in place of the Model tree;
-    a studio's tab lists its features again. Designed model: Part Studio 1 (the top level) a 10 mm
-    box "Part 1" notched by a 4 mm cube at its corner; Part Studio 2 (an App::Part) a cylinder
+    an Assembly tab's left panel (the shell's, chshell/assembly.py) lists its instances, then its
+    mates; a studio's tab lists its features again. Designed model: Part Studio 1 (the top level) a
+    10 mm box "Part 1" notched by a 4 mm cube at its corner; Part Studio 2 (an App::Part) a cylinder
     r 5, h 20; an assembly with both inserted and a Fixed joint from the notch's face at x = 4 to
     the cylinder's bottom face."""
 
@@ -492,17 +499,11 @@ class TestAssemblyListGui(AssembliesGuiBase):
         super().setUp()
         if not tabsOn() or not onshapeKeymap():
             self.skipTest("the typed tabs and the list are on under the Onshape keymap only")
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
-        # The lists in place of the tree (the other GUI tests run with the tree)
-        self.param.SetBool("ShowModelTree", False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
+        self.assertIsNotNone(self.view(), "no shell: the lists are its left panel's")
+        Gui.getMainWindow().show()  # the lists are filled only while shown
 
     def tearDown(self):
         super().tearDown()
-        self.param.SetBool("ShowModelTree", self.savedTree)
         pump(0.2)
 
     def model(self):
@@ -557,11 +558,15 @@ class TestAssemblyListGui(AssembliesGuiBase):
 
     @staticmethod
     def view():
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
+        """The shell's left panel (chshell/panel.py), which holds every tab's lists."""
+        import chshell
+
+        shell = chshell.get()
+        return shell.left if shell is not None else None
 
     def assemblyList(self):
         view = self.view()
-        return view.findChild(QtWidgets.QTreeWidget, "assemblyList") if view else None
+        return view.assembly.tree if view else None
 
     def shown(self):
         """The Assembly tab's list, once it shows rows: {header: [row texts]}. Read through the
@@ -672,9 +677,9 @@ class TestAssemblyListGui(AssembliesGuiBase):
             self.shown(),
         )
         tree = self.assemblyList()
-        partsList = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
+        partsList = self.view().parts.tree
         self.assertFalse(partsList.isVisible(), "the Parts list shows in an Assembly tab")
-        self.assertNotEqual(self.rgb(self.row(1, 0)), RED)
+        self.assertNotEqual(self.rgb(self.row(1, 0)), listRed())
 
         # A click selects the row's object
         Gui.Selection.clearSelection()
@@ -700,7 +705,7 @@ class TestAssemblyListGui(AssembliesGuiBase):
 
         # Part Studio 2's tab: its features, the assembly's list gone; back: the list again
         self.toTab(doc, studio.Name)
-        features = self.view().findChild(QtWidgets.QListWidget, "featureList")
+        features = self.view().features.list
         self.assertTrue(
             waitFor(
                 lambda: features.isVisible()
@@ -723,7 +728,7 @@ class TestAssemblyListGui(AssembliesGuiBase):
         self.assertFalse(joint.isValid())
 
         def redRow():
-            return self.shown() is not None and self.rgb(self.row(1, 0)) == RED
+            return self.shown() is not None and self.rgb(self.row(1, 0)) == listRed()
 
         self.assertTrue(waitFor(redRow), "the broken mate's row isn't red")
         tip = self.row(1, 0).data(QtCore.Qt.ToolTipRole)

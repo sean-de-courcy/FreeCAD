@@ -21,6 +21,8 @@ from SketcherTests.GuiTestCase import FreeCADGui, QtCore, QtGui, SketcherGuiTest
 
 V = FreeCAD.Vector
 SKETCHER = "User parameter:BaseApp/Preferences/Mod/Sketcher"
+KEYMAP = "User parameter:BaseApp/Preferences/General"  # the fork keymap (ForkKeymap)
+SKETCHER_VIEW = "User parameter:BaseApp/Preferences/Mod/Sketcher/View"
 
 
 class SketchOnshapeTestCase(SketcherGuiTestCase):
@@ -315,8 +317,7 @@ class TestSketchShiftInferenceGui(SketcherGuiTestCase):
         self.pump(200)
         self.view = FreeCADGui.ActiveDocument.ActiveView
         self.fix_view_height(self.view)
-        self.view.setCamera(TOP_VIEW_CAMERA)
-        self.flush_gui(100)
+        self.set_camera(self.view, TOP_VIEW_CAMERA)
         self.viewport = self.view.graphicsView().viewport()
 
     def screen_point(self, x, y):
@@ -498,6 +499,218 @@ class TestSketchColoursGui(SketcherGuiTestCase):
         colours = self.dimension_colours()
         self.assertEqual(len(colours), 1, colours)
         self.assert_colour(colours[0], self.GREY)
+
+
+class TestSketchDimensionLookGui(SketcherGuiTestCase):
+    """Onshape's dimension look (ops#1422, GUI V6; onshape-facts PL1c): under the fork's keymap a
+    dimension's number is upright on the screen, at the application's text size (the chips'),
+    with one-pixel lines and filled arrowheads; under the FreeCAD keymap the label is as before
+    (along its line, at the Sketcher's font size, the preferred line width). The look is drawn
+    only: the sketch's constraints are the same either way. Designed geometry: a 50 mm line at
+    30 degrees with its Distance, and a 60 mm horizontal line with a driven DistanceX. Off screen
+    the view never renders, so the test reads the label nodes' fields; the drawn result is in the
+    lane's before/after screenshots."""
+
+    PREFS = (
+        (KEYMAP, "String", "Keymap"),
+        (VIEW, "Int", "EditSketcherFontSize"),
+        (SKETCHER_VIEW, "Int", "DimensionalConstraintLineWidth"),
+        (VIEW, "Float", "ViewScalingFactor"),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.saved = []
+        for path, kind, name in self.PREFS:
+            group = FreeCAD.ParamGet(path)
+            had = name in getattr(group, "Get" + kind + "s")()
+            self.saved.append((group, kind, name, had, getattr(group, "Get" + kind)(name)))
+        # A Sketcher font size the application's text is not, and the stock line width
+        FreeCAD.ParamGet(VIEW).SetInt("EditSketcherFontSize", 31)
+        FreeCAD.ParamGet(SKETCHER_VIEW).SetInt("DimensionalConstraintLineWidth", 2)
+        FreeCAD.ParamGet(VIEW).SetFloat("ViewScalingFactor", 1.0)
+        self.doc = FreeCAD.newDocument("TestSketchDimensionLookGui")
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        slanted = self.sketch.addGeometry(
+            Part.LineSegment(V(0, 0, 0), V(25 * math.sqrt(3), 25, 0)), False
+        )
+        level = self.sketch.addGeometry(Part.LineSegment(V(0, -20, 0), V(60, -20, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", slanted, 50.0))
+        driven = self.sketch.addConstraint(Sketcher.Constraint("DistanceX", level, 1, level, 2, 60.0))
+        self.sketch.setDriving(driven, False)
+        self.doc.recompute()
+        self.before = [(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints]
+
+    def tearDown(self):
+        try:
+            if FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.getInEdit():
+                FreeCADGui.ActiveDocument.resetEdit()
+                self.flush_gui(100)
+            super().tearDown()
+        finally:
+            for group, kind, name, had, value in self.saved:
+                if had:
+                    getattr(group, "Set" + kind)(name, value)
+                else:
+                    getattr(group, "Rem" + kind)(name)
+
+    def labels(self, keymap):
+        """The sketch's dimension labels in edit under `keymap`."""
+        from pivy import coin
+
+        FreeCAD.ParamGet(KEYMAP).SetString("Keymap", keymap)
+        FreeCADGui.getMainWindow().show()
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(150)
+        datum_type = coin.SoType.fromName("SoDatumLabel")
+        found = []
+
+        def visit(node):
+            if node.isOfType(datum_type):
+                found.append(node)
+            if node.isOfType(coin.SoGroup.getClassTypeId()):
+                for index in range(node.getNumChildren()):
+                    visit(node.getChild(index))
+
+        visit(FreeCADGui.ActiveDocument.ActiveView.getViewer().getSoRenderManager().getSceneGraph())
+        self.assertEqual(len(found), 2, "expected the Distance and the driven DistanceX labels")
+        look = [
+            (bool(label.upright.getValue()), label.lineWidth.getValue(), label.size.getValue())
+            for label in found
+        ]
+        self.view_dpr = self.dpr()
+        FreeCADGui.ActiveDocument.resetEdit()
+        self.flush_gui(100)
+        return look
+
+    def dpr(self):
+        """The 3D view's device pixel ratio, as the Sketcher scales its sizes."""
+        return self.device_pixel_ratio(
+            FreeCADGui.ActiveDocument.ActiveView.graphicsView().viewport()
+        )
+
+    def points(self, pixels, dpr):
+        """SoDatumLabel's size for a text `pixels` high (EditModeCoinManager's conversion, its
+        std::lround rounding half away from zero)."""
+        dpi = int(QtGui.QGuiApplication.primaryScreen().logicalDotsPerInchX())
+        return math.floor(pixels * dpr * 72.0 / dpi + 0.5)
+
+    def test_a_dimension_is_upright_thin_at_the_text_size_under_the_fork_keymap(self):
+        look = self.labels("Onshape")
+        dpr = self.view_dpr
+        text = int(QtGui.QFontMetricsF(QtGui.QGuiApplication.font()).height())
+        self.assertNotEqual(self.points(text, dpr), self.points(31, dpr), "sizes must differ")
+        for upright, width, size in look:
+            self.assertTrue(upright)
+            self.assertAlmostEqual(width, 1.0 * dpr, places=5)
+            self.assertEqual(size, self.points(text, dpr))
+        self.assertEqual([(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints], self.before)
+
+    def test_the_freecad_keymap_keeps_its_dimensions(self):
+        look = self.labels("FreeCAD")
+        dpr = self.view_dpr
+        for upright, width, size in look:
+            self.assertFalse(upright)
+            self.assertAlmostEqual(width, 2.0 * dpr, places=5)
+            self.assertEqual(size, self.points(31, dpr))
+        self.assertEqual([(c.Type, c.Driving, c.Value) for c in self.sketch.Constraints], self.before)
+
+
+class TestSketchUprightPickGui(SketcherGuiTestCase):
+    """The whole upright number of a dimension is pickable (ops#1422, V6 review F1). A vertical
+    distance's number is upright under the fork's keymap, so its width runs across the line. Coin
+    culls a pick against each constraint's bounding box, and that box used to hold the text along
+    the line only. On the side away from the line that box reached only a quarter of the label
+    image's height (about half the drawn text's) past its centre, so most of that half of the
+    upright number could not be picked.
+    Designed geometry: a vertical 123.45 mm line with its Distance, its number 30 mm to the +x
+    side. A row of picks through the number must reach as far on both sides of its centre, and a
+    click on the side away from the line selects the dimension. The view must have drawn the
+    label: off screen it never renders, so the test skips there."""
+
+    def setUp(self):
+        super().setUp()
+        self.keymap = FreeCAD.ParamGet(KEYMAP)
+        had = "Keymap" in self.keymap.GetStrings()
+        saved = self.keymap.GetString("Keymap")
+        self.addCleanup(
+            lambda: self.keymap.SetString("Keymap", saved)
+            if had
+            else self.keymap.RemString("Keymap")
+        )
+        self.keymap.SetString("Keymap", "Onshape")
+        self.doc = FreeCAD.newDocument("TestSketchUprightPickGui")
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.length = 123.45
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, self.length, 0)), False)
+        self.dimension = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, self.length))
+        # the label's normal is (-dir.y, dir.x) = (-1, 0): a negative distance puts it at +x
+        self.sketch.setLabelDistance(self.dimension, -30.0)
+        self.sketch.setLabelPosition(self.dimension, 0.0)
+        self.doc.recompute()
+
+    def tearDown(self):
+        try:
+            FreeCADGui.Selection.clearPreselection()
+            FreeCADGui.Selection.clearSelection()
+            if FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.getInEdit():
+                FreeCADGui.ActiveDocument.resetEdit()
+                self.flush_gui(100)
+        finally:
+            super().tearDown()
+
+    def picks_dimension(self, point):
+        import SketcherGui
+
+        info = SketcherGui.getActiveSketchPreselection(point)
+        names = (info or {}).get("SubElementNames") or []
+        return "Constraint%d" % (self.dimension + 1) in names
+
+    def test_the_whole_upright_number_of_a_vertical_distance_is_picked(self):
+        FreeCADGui.getMainWindow().show()
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(150)
+        view = FreeCADGui.ActiveDocument.ActiveView
+        self.fix_view_height(view)
+        view.viewTop()
+        view.fitAll()
+        self.flush_gui(300)
+        viewport = view.graphicsView().viewport()
+        viewport.repaint()
+        self.flush_gui(200)
+
+        # The number's centre: the line's midpoint plus LabelDistance along the line's normal
+        # (SoDatumLabel's calculateDistanceGeometry: normal = (-dir.y, dir.x) = (-1, 0))
+        centre = [int(v) for v in view.getPointOnViewport(V(30.0, self.length / 2, 0))]
+        if not self.picks_dimension(tuple(centre)):
+            if QtGui.QGuiApplication.platformName() == "offscreen":
+                self.skipTest("off screen the view never draws the label's text")
+            self.fail("the number's centre %s does not pick the dimension" % (centre,))
+
+        # Walk out from the centre along the screen row until the picks stop, both ways
+        reach = {}
+        for sign in (-1, 1):
+            offset = 0
+            while offset < 200 and self.picks_dimension((centre[0] + sign * (offset + 1), centre[1])):
+                offset += 1
+            reach[sign] = offset
+        self.assertGreater(min(reach.values()), 0, reach)
+        self.assertGreaterEqual(
+            min(reach.values()),
+            0.8 * max(reach.values()),
+            "the number is picked further on one side than the other: %s" % (reach,),
+        )
+
+        # A click on the number's side away from the line (+x on the screen) selects the dimension
+        away = (centre[0] + int(0.75 * reach[1]), centre[1])
+        FreeCADGui.Selection.clearSelection()
+        self.click(viewport, self.viewport_to_qpoint(view, viewport, away))
+        picked = [
+            sub
+            for sel in FreeCADGui.Selection.getSelectionEx(self.doc.Name)
+            for sub in sel.SubElementNames
+        ]
+        self.assertIn("Constraint%d" % (self.dimension + 1), picked)
 
 
 class TestSketchClosestMatchGui(SketcherGuiTestCase):

@@ -127,10 +127,7 @@ TaskLoftParameters::TaskLoftParameters(ViewProviderLoft* LoftView, bool /*newObj
 
     // The profile and the sections show for the edit; OK and Cancel put them back (ops#162 B13)
     PartDesign::Loft* loft = LoftView->getObject<PartDesign::Loft>();
-    shown.show(loft->Profile.getValue());
-    for (App::DocumentObject* obj : loft->Sections.getValues()) {
-        shown.show(obj);
-    }
+    showInputs();
 
     // get options
     ui->checkBoxRuled->setChecked(loft->Ruled.getValue());
@@ -271,6 +268,16 @@ std::vector<ReferenceField*> TaskLoftParameters::referenceFields() const
 void TaskLoftParameters::restoreVisibility()
 {
     shown.restore();
+}
+
+void TaskLoftParameters::showInputs()
+{
+    if (auto loft = getObject<PartDesign::Loft>()) {
+        shown.show(loft->Profile.getValue());
+        for (App::DocumentObject* obj : loft->Sections.getValues()) {
+            shown.show(obj);
+        }
+    }
 }
 
 void TaskLoftParameters::updateUI()
@@ -528,15 +535,32 @@ TaskDlgLoftParameters::~TaskDlgLoftParameters() = default;
 bool TaskDlgLoftParameters::accept()
 {
     if (auto loft = getObject<PartDesign::Loft>()) {
-        // First verify that the loft can be built and then hide the sections as otherwise
-        // they will remain hidden if the loft's recompute fails
-        if (TaskDlgSketchBasedParameters::accept()) {
-            // What the edit showed goes back as it was (a section taken out of the list
-            // included), then the profile and the sections are hidden, as OK always did
-            parameter->restoreVisibility();
-            Gui::cmdAppObjectHide(loft->Profile.getValue());
+        // What the edit showed goes back as it was (a section taken out of the list included)
+        // before the commit: shown across it, the sketches' visibility counted as a change, and
+        // an OK that changed nothing left an empty "Edit Loft" undo step (ops#1419, the bug
+        // check's X3). They show again if OK is refused and the dialog stays
+        parameter->restoreVisibility();
+        bool accepted = false;
+        try {
+            accepted = TaskDlgSketchBasedParameters::accept();
+        }
+        catch (...) {
+            parameter->showInputs();
+            throw;
+        }
+        if (!accepted) {
+            parameter->showInputs();
+        }
+        if (accepted) {
+            // Then the profile and the sections are hidden, as OK always did
+            // (only those that show: see TaskDlgSketchBasedParameters::accept)
+            if (auto* profile = loft->Profile.getValue(); profile && profile->Visibility.getValue()) {
+                Gui::cmdAppObjectHide(profile);
+            }
             for (App::DocumentObject* obj : loft->Sections.getValues()) {
-                Gui::cmdAppObjectHide(obj);
+                if (obj && obj->Visibility.getValue()) {
+                    Gui::cmdAppObjectHide(obj);
+                }
             }
 
             return true;

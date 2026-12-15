@@ -163,9 +163,7 @@ public:
      * MRU: Appends \a macro to the list of recent macros.
      */
     void appendRecentMacro(const QString& filename);
-    /**
-     * Returns true that the context menu contains the 'Customize...' menu item.
-     */
+    /// No menu of toolbars and docks: the window's layout is the shell package's.
     QMenu* createPopupMenu() override;
 
     /** @name Splasher and access methods */
@@ -192,10 +190,6 @@ public:
     /** @name Menu
      */
     //@{
-    /// Set menu for dock windows.
-    void setDockWindowMenu(QMenu*);
-    /// Set menu for toolbars.
-    void setToolBarMenu(QMenu*);
     /// Set menu for sub-windows
     void setWindowsMenu(QMenu*);
     //@}
@@ -249,10 +243,6 @@ public:
 
     void showHints(const std::list<InputHint>& hints = {});
     void hideHints();
-
-    void initDockWindows(bool show);
-
-    bool isRestoringWindowState() const;
 
 public Q_SLOTS:
     /**
@@ -359,18 +349,6 @@ protected:
 
 private:
     void setupDockWindows();
-    bool setupTaskView();
-    bool setupSelectionView();
-    bool setupReportView();
-    bool setupPythonConsole();
-    bool updateTreeView(bool show);
-    bool updatePropertyView(bool show);
-    bool updateTaskView(bool show);
-    bool updateComboView(bool show);
-    bool updateDAGView(bool show);
-
-    void populateToolBarMenu(QMenu*);
-    void populateDockWindowMenu(QMenu*);
 
     static void renderDevBuildWarning(
         QPainter& painter,
@@ -396,14 +374,6 @@ private Q_SLOTS:
      * Fills up the menu with the current windows in the workspace.
      */
     void onWindowsMenuAboutToShow();
-    /**
-     * Fills up the menu with the current toolbars.
-     */
-    void onToolBarMenuAboutToShow();
-    /**
-     * Fills up the menu with the current dock windows.
-     */
-    void onDockWindowMenuAboutToShow();
     /**
      * This method gets frequently activated and test the commands if they are still active.
      */

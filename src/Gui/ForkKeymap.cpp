@@ -52,7 +52,7 @@ struct SubAction
 // starting with an Onshape key (it would make that key wait ShortcutTimeout for the chord).
 const Entry table[] = {
     // General and Part Studio
-    {"Std_Measure", "["},
+    {"Std_Measure", ""},  // FreeCAD-CH (ops#1419): "[" is CHShell_MeasurePanel's
     {"PartDesign_NewSketch", "Shift+S"},
     {"PartDesign_Pad", "Shift+E"},
     {"PartDesign_Revolution", "Shift+W"},
@@ -108,16 +108,11 @@ const Entry table[] = {
     {"Std_TreePreSelection", ""},
     {"Std_TreeRecordSelection", ""},
     {"Std_TreeDrag", ""},
-    {"Std_DockOverlayMouseTransparent", ""},
     // The 3D view's arrows orbit (B2, View3DInventorViewer::processSoEvent). A window shortcut
     // fires before the viewer sees the key, so the commands on Shift+arrows and Ctrl+arrows give
     // their chords up (Ctrl+Shift+arrows are free); both stay in the menus
     {"Std_ViewRotateLeft", ""},
     {"Std_ViewRotateRight", ""},
-    {"Std_DockOverlayToggleLeft", ""},
-    {"Std_DockOverlayToggleRight", ""},
-    {"Std_DockOverlayToggleTop", ""},
-    {"Std_DockOverlayToggleBottom", ""},
     // The Part selection filters: off their chords (C, E, X and F are Onshape keys)
     {"Part_VertexSelection", "Shift+Alt+V"},
     {"Part_EdgeSelection", "Shift+Alt+E"},

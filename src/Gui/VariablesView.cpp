@@ -78,8 +78,7 @@
 #include "Application.h"
 #include "BitmapFactory.h"
 #include "Command.h"
-#include "DockWindowManager.h"
-#include "ForkKeymap.h"
+#include "ChShell.h"
 #include "Document.h"
 #include "ExpressionCompleter.h"
 #include "MainWindow.h"
@@ -932,15 +931,11 @@ protected:
     void activated(int iMsg) override
     {
         Q_UNUSED(iMsg);
-        // By its registered name: getDockWindow() matches the dock's object name, which is the
-        // panel's own ("Variables"), so it found none and the tool did nothing
-        QWidget* view =
-            DockWindowManager::instance()->findRegisteredDockWindow("Std_VariablesView");
+        QWidget* view = ChShell::variablesView();
         if (!view) {
             return;
         }
-        // through the dock's view action, which also brings it out of an overlay panel
-        DockWindowManager::instance()->activate(view);
+        ChShell::showPanel("variables");  // FreeCAD-CH (ops#1419): the rail's panel
         if (auto action = view->findChild<QAction*>(QStringLiteral("addVariable"))) {
             action->trigger();
         }
@@ -2013,19 +2008,6 @@ VariablesView::VariablesView(Gui::Document* doc, QWidget* parent, App::DocumentO
     CommandManager& commands = Application::Instance->commandManager();
     if (!commands.getCommandByName("Std_AddVariable")) {
         commands.addCommand(new StdCmdAddVariable());
-    }
-    // Under the Onshape keymap the panel is shown on the right, as Onshape's variable table is
-    // (F13), once: the dock windows' saved state keeps it closed when the user closes it.
-    if (ForkKeymap::isOnshape()) {
-        auto marker = App::GetApplication().GetParameterGroupByPath(
-            "User parameter:BaseApp/Preferences/DockWindows/VariablesView"
-        );
-        if (!marker->GetBool("ShownByKeymap", false)) {
-            marker->SetBool("ShownByKeymap", true);
-            App::GetApplication()
-                .GetParameterGroupByPath("User parameter:BaseApp/MainWindow/DockWindows")
-                ->SetBool("Std_VariablesView", true);
-        }
     }
 }
 

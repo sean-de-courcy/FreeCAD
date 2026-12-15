@@ -33,15 +33,30 @@ def gui_available():
 
 
 class SketcherGuiTestCase(unittest.TestCase):
+    SHELL = "User parameter:BaseApp/Preferences/Shell"
+
     def setUp(self):
         super().setUp()
         if not gui_available():
             self.skipTest("GUI not available")
+        # The shell can turn and fit the camera to a sketch as it opens (chshell.sketch, an
+        # option that is off by default). The pixel tests place their own camera, so they run
+        # with it off whatever the settings say; TestSketchCameraOnEditGui turns it on
+        shell = FreeCAD.ParamGet(self.SHELL)
+        self._saved_face_camera = (
+            shell.GetBool("SketchFaceCamera") if "SketchFaceCamera" in shell.GetBools() else None
+        )
+        shell.SetBool("SketchFaceCamera", False)
 
     def tearDown(self):
         try:
             self.cleanup_gui_document(getattr(self, "doc", None))
         finally:
+            if hasattr(self, "_saved_face_camera"):
+                if self._saved_face_camera is None:
+                    FreeCAD.ParamGet(self.SHELL).RemBool("SketchFaceCamera")
+                else:
+                    FreeCAD.ParamGet(self.SHELL).SetBool("SketchFaceCamera", self._saved_face_camera)
             saved = getattr(self, "_saved_main_window_size", None)
             if saved is not None:
                 FreeCADGui.getMainWindow().resize(saved)
@@ -65,6 +80,19 @@ class SketcherGuiTestCase(unittest.TestCase):
                 break
             main_window.resize(main_window.width(), main_window.height() + delta)
             self.flush_gui(50)
+
+    def set_camera(self, view, camera, timeout_ms=100):
+        """Sets the view's camera (an Inventor camera text) once no view animation can move it
+        (ops#1413). viewTop() from a view that isn't top-down starts a camera animation
+        (View/AnimationDuration, 500 ms by default), and a start_edit's viewTop(), fitAll() and
+        100 ms flush can end inside it. Each frame of a running animation turns and moves the
+        camera from wherever it is (FixedTimeAnimation::update), so a camera set before the
+        animation's end drifts off. stopAnimating() ends it at once, without its end signal
+        (NavigationAnimator::stop); the flush runs anything already queued."""
+        view.stopAnimating()
+        self.flush_gui()
+        view.setCamera(camera)
+        self.flush_gui(timeout_ms)
 
     def pump(self, timeout_ms=50):
         if not QT_MODULE_AVAILABLE:

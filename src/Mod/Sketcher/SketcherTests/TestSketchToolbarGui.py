@@ -1,148 +1,151 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-"""The single Sketch toolbar in Onshape's order (FreeCAD-CH, ops#605 brief C).
+"""The sketch's tools on the shell's bar, in Onshape's order (FreeCAD-CH, ops#605 brief C;
+ops#1419).
 
-Inside a sketch there is one "Sketch" toolbar (notes/onshape-gui-plan.md 2.2, 2c(i)) in place of
-the Geometries and Constraints toolbars. Sketcher Tools, B-Spline Tools and Visual Helpers are
-still there but hidden until the user shows them from the toolbar menu. Outside a sketch none of
-them is available, as before.
+Inside a sketch the shell's context bar (chshell/toolbar.py) shows the sketch's tools in captioned
+groups: Draw, Edit, Constrain, each with its less used tools behind a "more" button, then Finish
+with Extrude and Revolve, and the view's tools at the right end. Outside a sketch none of the
+sketch's tools is on the bar.
 
-The oracle is written out here, independently of the C++ lists, and read from the toolbars the
-ToolBarManager built in the main window after the toolbar settings were cleared, as on a fresh
-settings folder, with the sketcher's toolbar preferences at their defaults."""
+The oracle is written out here, independently of the shell's table (chshell.tools.BAR), and read
+from the bar's buttons in the main window."""
 
 import FreeCAD
 import FreeCADGui
 import Part
 
-from PySide import QtCore, QtWidgets
+from PySide import QtWidgets
 
 from SketcherTests.GuiTestCase import SketcherGuiTestCase
 
-TOOLBARS = "User parameter:BaseApp/MainWindow/Toolbars"
-SKETCHER = "User parameter:BaseApp/Preferences/Mod/Sketcher"
+# The caption of the group at the bar's right end, which has none
+RIGHT = ">"
 
-SEP = "|"
-
-# Onshape's order, 2c(i)
+# (caption, the buttons, the tools behind the group's "more" button), in Onshape's order
 SKETCH = [
-    "Sketcher_CompLine",
-    "Sketcher_CompCreateRectangles",
-    "Sketcher_CompCreateConic",
-    "Sketcher_CompCreateArc",
-    "Sketcher_CompCreateRegularPolygon",
-    "Sketcher_CompSlot",
-    "Sketcher_CompCreateBSpline",
-    "Sketcher_CreatePoint",
-    "Sketcher_CreateText",
-    "Sketcher_CompCreateFillets",
-    "Sketcher_CompCurveEdition",
-    "Sketcher_Offset",
-    "Sketcher_Symmetry",
-    "Sketcher_CompExternal",
-    "Sketcher_InsertDxf",  # FreeCAD-CH, the DXF lane: SketcherDxfGui's manipulator puts it here
-    "Sketcher_ToggleConstruction",
-    SEP,
-    "Sketcher_CompDimensionTools",
-    "Sketcher_ConstrainCoincidentUnified",
-    "Sketcher_ConstrainConcentric",  # ops#640, rank 44
-    "Sketcher_CompHorVer",
-    "Sketcher_ConstrainParallel",
-    "Sketcher_ConstrainPerpendicular",
-    "Sketcher_ConstrainTangent",
-    "Sketcher_ConstrainEqual",
-    "Sketcher_ConstrainMidpoint",
-    "Sketcher_ConstrainPierce",  # Onshape's Pierce
-    "Sketcher_ConstrainSymmetric",
-    "Sketcher_ConstrainBlock",
+    ("", ["Std_Undo", "Std_Redo"], []),
+    (
+        "Draw",
+        [
+            "Sketcher_CreateLine",
+            "Sketcher_CompCreateRectangles",
+            "Sketcher_CreateCircle",
+            "Sketcher_CreateArc",
+        ],
+        [
+            "Sketcher_Create3PointArc",
+            "Sketcher_CreatePolyline",
+            "Sketcher_CompCreateConic",
+            "Sketcher_CompCreateRegularPolygon",
+            "Sketcher_CompSlot",
+            "Sketcher_CompCreateBSpline",
+            "Sketcher_CreatePoint",
+            "Sketcher_CreateText",
+        ],
+    ),
+    (
+        "Edit",
+        [
+            "Sketcher_CompCreateFillets",
+            "Sketcher_Trimming",
+            "Sketcher_Offset",
+            "Sketcher_Symmetry",
+            "Sketcher_CompExternal",
+            "Sketcher_ToggleConstruction",
+        ],
+        [
+            "Sketcher_Extend",
+            "Sketcher_Split",
+            "Sketcher_CircularPattern",
+            "Sketcher_LinearPattern",
+            "Sketcher_CompCurveEdition",
+            "Sketcher_InsertDxf",  # FreeCAD-CH, the DXF lane's command
+        ],
+    ),
+    (
+        "Constrain",
+        [
+            "Sketcher_Dimension",
+            "Sketcher_ConstrainCoincidentUnified",
+            "Sketcher_CompHorVer",
+            "Sketcher_ConstrainParallel",
+            "Sketcher_ConstrainPerpendicular",
+            "Sketcher_ConstrainTangent",
+            "Sketcher_ConstrainEqual",
+        ],
+        [
+            "Sketcher_ConstrainConcentric",  # ops#640, rank 44
+            "Sketcher_ConstrainMidpoint",
+            "Sketcher_ConstrainPierce",  # Onshape's Pierce
+            "Sketcher_ConstrainSymmetric",
+            "Sketcher_ConstrainBlock",
+            "Sketcher_ConstrainLock",
+        ],
+    ),
+    # Extrude and Revolve, Part Design's (ops#640, rank 73, gap W7); setUp loads Part Design's
+    # commands
+    ("Finish", ["PartDesign_Pad", "PartDesign_Revolution"], []),
+    (RIGHT, ["Sketcher_ViewSketchNormal", "Std_ViewFitAll", "Std_ViewGroup"], []),
 ]
 
-# Under Onshape's keymap the toolbar ends with Extrude and Revolve, Part Design's (ops#640, rank 73,
-# gap W7); setUp loads Part Design's commands
-FEATURES = [SEP, "PartDesign_Pad", "PartDesign_Revolution"]
+
+def bar():
+    """The shell's context bar, or None without a shell."""
+    import chshell
+
+    shell = chshell.get()
+    return shell.bar if shell is not None else None
 
 
-def sketch_toolbar():
-    keymap = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/General").GetString(
-        "Keymap", "Onshape"
-    )
-    return SKETCH + (FEATURES if keymap != "FreeCAD" else [])
+def groups(tb):
+    """[(caption, buttons' commands, the "more" menu's commands)] as the bar shows them. A group
+    starts at a separator, and the right-hand one at the spacer before it."""
+    found = []
 
+    def start(caption=""):
+        found.append([caption, [], []])
 
-EDIT_MODE = ["Sketcher_LeaveSketch", "Sketcher_ViewSketch", "Sketcher_ViewSection"]
-
-# Kept, hidden by default, listed in the toolbar menu while a sketch is open
-HIDDEN_IN_SKETCH = ["Sketcher Tools", "B-Spline Tools", "Visual Helpers"]
-
-# Preferences > Sketcher > Dimensioning tools: the dimension part of the Sketch toolbar, which
-# follows the same two flags as the Constraints toolbar it replaces (single tool, separated tools,
-# both)
-SEPARATE_DIMENSIONS = [
-    "Sketcher_ConstrainDistanceX",
-    "Sketcher_ConstrainDistanceY",
-    "Sketcher_ConstrainDistance",
-    "Sketcher_CompConstrainRadDia",
-    "Sketcher_ConstrainAngle",
-    "Sketcher_ConstrainLock",
-]
-DIMENSION_MODES = {
-    "single": (True, False, ["Sketcher_CompDimensionTools"]),
-    "separated": (False, True, SEPARATE_DIMENSIONS),
-    "both": (True, True, ["Sketcher_Dimension"] + SEPARATE_DIMENSIONS),
-}
-
-# The toolbars this one replaces
-REPLACED = ["Geometries", "Constraints"]
-
-# The toolbar preferences that decide the lists above; their defaults are what the oracle assumes
-DEFAULTS = {
-    "Commands": ["UnifiedLineCommands"],
-    "dimensioning": ["SingleDimensioningTool", "SeparatedDimensioningTools"],
-    "Constraints": ["UnifiedCoincident", "AutoHorVer"],
-}
-
-
-def toolbar(name):
-    found = [
-        t for t in FreeCADGui.getMainWindow().findChildren(QtWidgets.QToolBar)
-        if t.objectName() == name
-    ]
-    return found[0] if found else None
+    start()
+    for action in tb.actions():
+        widget = tb.widgetForAction(action)
+        if action.isSeparator():
+            start()
+        elif isinstance(widget, QtWidgets.QLabel):
+            found[-1][0] = widget.text()
+        elif isinstance(widget, QtWidgets.QToolButton):
+            command = widget.property("shellCommand")
+            if command:
+                found[-1][1].append(command)
+            elif widget.menu() is not None:
+                found[-1][2].extend(a.data() for a in widget.menu().actions() if a.data())
+        else:
+            start(RIGHT)
+    return [tuple(group) for group in found]
 
 
 def commands(tb):
-    return [SEP if a.isSeparator() else a.objectName() for a in tb.actions()]
+    """Every command of the bar: each group's buttons, then its "more" menu."""
+    out = []
+    for _caption, front, more in groups(tb):
+        out.extend(front)
+        out.extend(more)
+    return out
 
 
-def drop_toolbar(name):
-    """The preferences are read when a toolbar is built, at the start of a session, and a rebuilt
-    toolbar keeps the order of its old actions: delete it so that it is built anew."""
-    old = toolbar(name)
-    if old is not None:
-        old.setParent(None)
-        old.deleteLater()
-        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+def button(tb, name):
+    """The bar's action of a command that has a button, or None."""
+    for action in tb.actions():
+        widget = tb.widgetForAction(action)
+        if widget is not None and widget.property("shellCommand") == name:
+            return action
+    return None
 
 
 class TestSketchToolbarGui(SketcherGuiTestCase):
     def setUp(self):
         super().setUp()
         import PartDesignGui  # noqa: F401  the Extrude and Revolve buttons' commands
-
-        # leaving a workbench saves its toolbars' visibility: leave first, then forget what was saved
-        FreeCADGui.activateWorkbench("PartWorkbench")
-        self.saved_toolbars = {}
-        group = FreeCAD.ParamGet(TOOLBARS)
-        for name in group.GetBools():
-            self.saved_toolbars[name] = group.GetBool(name)
-            group.RemBool(name)
-        self.saved_prefs = []
-        for sub, names in DEFAULTS.items():
-            group = FreeCAD.ParamGet(f"{SKETCHER}/{sub}")
-            for name in names:
-                if name in group.GetBools():
-                    self.saved_prefs.append((sub, name, group.GetBool(name)))
-                    group.RemBool(name)
 
         self.doc = FreeCAD.newDocument("TestSketchToolbarGui")
         self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
@@ -151,28 +154,12 @@ class TestSketchToolbarGui(SketcherGuiTestCase):
         )
         self.doc.recompute()
         FreeCADGui.getMainWindow().show()
-        # Workbench toolbars are built on activation
-        drop_toolbar("Sketch")
-        FreeCADGui.activateWorkbench("SketcherWorkbench")
         self.flush_gui(100)
+        self.assertIsNotNone(bar(), "Expected the shell and its bar")
 
     def tearDown(self):
-        try:
-            super().tearDown()
-            self.flush_gui(100)
-        finally:
-            group = FreeCAD.ParamGet(TOOLBARS)
-            for name in group.GetBools():
-                group.RemBool(name)
-            for name, value in self.saved_toolbars.items():
-                group.SetBool(name, value)
-            for sub, names in DEFAULTS.items():
-                group = FreeCAD.ParamGet(f"{SKETCHER}/{sub}")
-                for name in names:
-                    if name in group.GetBools():
-                        group.RemBool(name)
-            for sub, name, value in self.saved_prefs:
-                FreeCAD.ParamGet(f"{SKETCHER}/{sub}").SetBool(name, value)
+        super().tearDown()
+        self.flush_gui(100)
 
     def edit(self):
         FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
@@ -181,72 +168,33 @@ class TestSketchToolbarGui(SketcherGuiTestCase):
 
     def test_the_sketch_toolbar_is_onshapes_order(self):
         self.edit()
-        tb = toolbar("Sketch")
-        self.assertIsNotNone(tb, "Expected a toolbar named Sketch in a sketch")
-        self.assertEqual(commands(tb), sketch_toolbar())
-        self.assertFalse(tb.isHidden(), "Expected the Sketch toolbar shown in a sketch")
-
-    def test_the_dimensioning_tools_preference_is_honoured(self):
-        expected_toolbar = sketch_toolbar()
-        start = expected_toolbar.index("Sketcher_CompDimensionTools")
-        for mode, (single, separated, tools) in DIMENSION_MODES.items():
-            with self.subTest(mode):
-                FreeCADGui.activateWorkbench("PartWorkbench")
-                drop_toolbar("Sketch")
-                group = FreeCAD.ParamGet(f"{SKETCHER}/dimensioning")
-                group.SetBool("SingleDimensioningTool", single)
-                group.SetBool("SeparatedDimensioningTools", separated)
-                FreeCADGui.activateWorkbench("SketcherWorkbench")
-                self.flush_gui(100)
-                self.edit()
-                expected = expected_toolbar[:start] + tools + expected_toolbar[start + 1 :]
-                self.assertEqual(commands(toolbar("Sketch")), expected)
-                FreeCADGui.ActiveDocument.resetEdit()
-                self.flush_gui(300)
-
-    def test_the_edit_mode_toolbar_stays(self):
-        self.edit()
-        tb = toolbar("Edit Mode")
-        self.assertIsNotNone(tb)
-        self.assertEqual(commands(tb), EDIT_MODE)
-        self.assertFalse(tb.isHidden())
-
-    def test_geometries_and_constraints_are_replaced(self):
-        self.edit()
-        for name in REPLACED:
-            tb = toolbar(name)
-            self.assertTrue(
-                tb is None or tb.isHidden(), f"Expected no {name} toolbar in a sketch"
-            )
-
-    def test_the_other_toolbars_are_hidden_but_listed_in_a_sketch(self):
-        self.edit()
-        for name in HIDDEN_IN_SKETCH:
-            with self.subTest(name):
-                tb = toolbar(name)
-                self.assertIsNotNone(tb, f"Expected the {name} toolbar to exist")
-                self.assertTrue(tb.isHidden(), f"Expected {name} hidden by default")
-                self.assertTrue(
-                    tb.toggleViewAction().isVisible(),
-                    f"Expected {name} to be listed in the toolbar menu in a sketch",
-                )
+        tb = bar()
+        self.assertEqual(groups(tb), SKETCH)
+        self.assertFalse(tb.isHidden(), "Expected the bar shown in a sketch")
+        for name in commands(tb):
+            if name.startswith("Sketcher_") and button(tb, name) is not None:
+                with self.subTest(name):
+                    self.assertTrue(
+                        button(tb, name).isEnabled(), f"Expected {name} enabled in a sketch"
+                    )
 
     def test_nothing_of_it_is_available_outside_a_sketch(self):
-        for name in ["Sketch"] + HIDDEN_IN_SKETCH:
-            with self.subTest(name):
-                tb = toolbar(name)
-                self.assertIsNotNone(tb, f"Expected the {name} toolbar to exist")
-                self.assertTrue(tb.isHidden(), f"Expected {name} hidden outside a sketch")
-                self.assertFalse(
-                    tb.toggleViewAction().isVisible(),
-                    f"Expected {name} unavailable outside a sketch",
-                )
+        sketch_only = [
+            name
+            for _caption, front, more in SKETCH
+            for name in front + more
+            if name.startswith("Sketcher_")
+        ]
 
-    def test_a_toolbar_the_user_showed_is_shown_in_the_next_sketch(self):
+        def assert_none_of_it(when):
+            shown = commands(bar())
+            self.assertTrue(shown, f"Expected the Part Studio's tools on the bar {when}")
+            self.assertEqual([name for name in shown if name in sketch_only], [], when)
+            self.assertEqual([name for name in shown if name.startswith("Sketcher_")], [], when)
+
+        assert_none_of_it("before a sketch is opened")
         self.edit()
+        self.assertIn("Sketcher_CreateLine", commands(bar()))
         FreeCADGui.ActiveDocument.resetEdit()
         self.flush_gui(300)
-        FreeCAD.ParamGet(TOOLBARS).SetBool("Visual Helpers", True)
-        self.edit()
-        self.assertFalse(toolbar("Visual Helpers").isHidden())
-        self.assertTrue(toolbar("Sketcher Tools").isHidden())
+        assert_none_of_it("after the sketch is closed")

@@ -416,6 +416,7 @@ public:
         const auto PyW_uniqueName = QString::number(reinterpret_cast<quintptr>(pyobj));
         auto PyW_invalidator = findChild<QObject*>(PyW_uniqueName, Qt::FindDirectChildrenOnly);
 
+        const bool firstTime = !PyW_invalidator;
         if (!PyW_invalidator) {
             PyW_invalidator = new QObject(this);
             PyW_invalidator->setObjectName(PyW_uniqueName);
@@ -450,6 +451,24 @@ public:
         connections[PyW_invalidator]
             = connect(PyW_invalidator, &QObject::destroyed, this, destroyedFun);
         connect(obj, &QObject::destroyed, PyW_invalidator, &QObject::deleteLater);
+        // FreeCAD-CH (ops#1419, ops#790): and at once, as the object goes. The helper above is
+        // deleted later, so until the event loop ran the wrapper stayed valid and mapped to
+        // freed memory: a use of it crashed instead of raising, a widget made at that address
+        // in the same turn (the next dialog) came back through it, and the late invalidation
+        // then hit that live widget ("already deleted" on a dialog's button box, about one
+        // opening in a hundred). The wrapper's own tree hid this where its parent was made by
+        // Python (its destructor invalidates the children); findChildren moves a wrapper out of
+        // that tree. Invalidating twice is harmless: the second finds the wrapper out of the
+        // map. An object destroyed on another thread still waits for the queued call. Once per
+        // wrapper: the helper holds the wrapper until it has run, so the pointer stays good.
+        if (firstTime) {
+            connect(obj, &QObject::destroyed, this, [pyobj]() {
+                Base::PyGILStateLocker lock;
+                if (auto sbkPtr = reinterpret_cast<SbkObject*>(pyobj); sbkPtr) {
+                    Shiboken::Object::invalidate(sbkPtr);
+                }
+            });
+        }
     }
 
 private:

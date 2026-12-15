@@ -350,7 +350,6 @@ void DlgSettingsWorkbenchesImp::saveSettings()
         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/General")
         ->SetASCII("BackgroundAutoloadModules", autoloadStr.str().c_str());
 
-    saveWorkbenchSelector();
 
     int index = ui->AutoloadModuleCombo->currentIndex();
     QVariant data = ui->AutoloadModuleCombo->itemData(index);
@@ -364,7 +363,6 @@ void DlgSettingsWorkbenchesImp::saveSettings()
 
 void DlgSettingsWorkbenchesImp::loadSettings()
 {
-    loadWorkbenchSelector();
 
     // There are two different "autoload" settings: the first, in FreeCAD since 2004,
     // controls the module the user sees first when starting FreeCAD, and defaults to the Start workbench
@@ -405,8 +403,6 @@ void DlgSettingsWorkbenchesImp::resetSettingsToDefaults()
     );
     hGrp->RemoveASCII("Ordered");
     hGrp->RemoveASCII("Disabled");
-    hGrp->RemoveASCII("WorkbenchSelectorType");
-    hGrp->RemoveASCII("WorkbenchSelectorItem");
 
     hGrp = App::GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/General");
     hGrp->RemoveASCII("BackgroundAutoloadModules");
@@ -549,66 +545,10 @@ void DlgSettingsWorkbenchesImp::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::LanguageChange) {
         ui->retranslateUi(this);
-        translateWorkbenchSelector();
     }
     else {
         QWidget::changeEvent(e);
     }
-}
-
-void DlgSettingsWorkbenchesImp::saveWorkbenchSelector()
-{
-    // save workbench selector type
-    ParameterGrp::handle hGrp;
-    hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/Workbenches"
-    );
-    int prevIndex = hGrp->GetInt("WorkbenchSelectorType", 0);
-    int index = ui->WorkbenchSelectorType->currentIndex();
-    if (prevIndex != index) {
-        hGrp->SetInt("WorkbenchSelectorType", index);
-        requireRestart();
-    }
-
-    // save workbench selector items style
-    prevIndex = hGrp->GetInt("WorkbenchSelectorItem", 0);
-    index = ui->WorkbenchSelectorItem->currentIndex();
-    if (prevIndex != index) {
-        hGrp->SetInt("WorkbenchSelectorItem", index);
-        requireRestart();
-    }
-}
-
-void DlgSettingsWorkbenchesImp::loadWorkbenchSelector()
-{
-    // workbench selector type setup
-    ParameterGrp::handle hGrp;
-    hGrp = App::GetApplication().GetParameterGroupByPath(
-        "User parameter:BaseApp/Preferences/Workbenches"
-    );
-    int widgetTypeIndex = hGrp->GetInt("WorkbenchSelectorType", 0);
-    ui->WorkbenchSelectorType->clear();
-    ui->WorkbenchSelectorType->addItem(tr("ComboBox"));
-    ui->WorkbenchSelectorType->addItem(tr("TabBar"));
-    ui->WorkbenchSelectorType->setCurrentIndex(widgetTypeIndex);
-
-    // workbench selector items style
-    int itemStyleIndex = hGrp->GetInt("WorkbenchSelectorItem", 0);
-    ui->WorkbenchSelectorItem->clear();
-    ui->WorkbenchSelectorItem->addItem(tr("Icon and text"));
-    ui->WorkbenchSelectorItem->addItem(tr("Icon"));
-    ui->WorkbenchSelectorItem->addItem(tr("Text"));
-    ui->WorkbenchSelectorItem->setCurrentIndex(itemStyleIndex);
-}
-
-void DlgSettingsWorkbenchesImp::translateWorkbenchSelector()
-{
-    ui->WorkbenchSelectorType->setItemText(0, tr("ComboBox"));
-    ui->WorkbenchSelectorType->setItemText(1, tr("TabBar"));
-
-    ui->WorkbenchSelectorItem->setItemText(0, tr("Icon and text"));
-    ui->WorkbenchSelectorItem->setItemText(1, tr("Icon"));
-    ui->WorkbenchSelectorItem->setItemText(2, tr("Text"));
 }
 
 void DlgSettingsWorkbenchesImp::wbToggled(const QString& wbName, bool enabled)

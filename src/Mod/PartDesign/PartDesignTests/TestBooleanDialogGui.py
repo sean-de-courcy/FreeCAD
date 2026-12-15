@@ -28,6 +28,7 @@ import FreeCADGui as Gui
 import PartDesign
 from PySide import QtWidgets
 
+from PartDesignTests import TestFeaturesViewGui as fv
 from PartDesignTests.TestCrossBodyGui import ResultBoxGuiCase
 from PartDesignTests.TestExpressionFieldsGui import pump, waitFor
 from PartDesignTests.TestCrossBodyGui import siblingEraPath  # ops#654 list on first use
@@ -185,20 +186,14 @@ class TestBooleanDialogGui(ResultBoxGuiCase):
 
 
 class TestPartsListGui(unittest.TestCase):
-    """The Parts list with the list in place of the tree, as TestFeaturesViewGui has it."""
+    """The shell's Parts list (chshell/parts.py), as TestFeaturesViewGui has it."""
 
     def setUp(self):
         self.doc = App.newDocument("BooleanPartsList")
         self.doc.UndoMode = 1
-        self.param = App.ParamGet(PARAM)
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
-        self.assertTrue(waitFor(lambda: self.view() is not None and self.view().isVisible()))
-        self.parts = self.view().findChild(QtWidgets.QTreeWidget, "partsList")
+        self.assertTrue(fv.showLists(self.doc), "the shell's lists don't show the document")
+        self.parts = fv.partsList()
         self.bar, self.barBox = self.part("Bar", 0, length=30)
 
     def tearDown(self):
@@ -207,15 +202,7 @@ class TestPartsListGui(unittest.TestCase):
             pump()
         Gui.Selection.clearSelection()
         App.closeDocument(self.doc.Name)
-        self.showTree(self.savedTree)
         pump()
-
-    def showTree(self, tree):
-        if self.param.GetBool("ShowModelTree", False) != tree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
-
-    def view(self):
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
 
     def part(self, name, x, length=10):
         body = self.doc.addObject("PartDesign::Body", name)
@@ -231,7 +218,7 @@ class TestPartsListGui(unittest.TestCase):
 
     def assertRows(self, rows):
         self.assertTrue(waitFor(lambda: self.partRows() == rows), self.partRows())
-        self.assertEqual(self.parts.headerItem().text(0), f"Parts ({len(rows)})")
+        self.assertEqual(fv.parts().title.text(), f"Parts ({len(rows)})")
 
     def boolean(self, kind, tool):
         boolean = self.bar.newObject("PartDesign::Boolean", kind)

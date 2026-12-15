@@ -40,12 +40,12 @@ import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtGui, QtWidgets
 
+from PartDesignTests import TestFeaturesViewGui as fv
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestExpressionFieldsGui import pump, taskButton, waitFor
 from PartDesignTests.TestRegenerate import RegenerateModel, topFace, total
 
 V = App.Vector
-BAR = QtWidgets.QListWidgetItem.UserType + 1  # FeatureList::BarType
 DOCUMENT_PREFS = "User parameter:BaseApp/Preferences/Document"
 OK = QtWidgets.QDialogButtonBox.Ok
 CANCEL = QtWidgets.QDialogButtonBox.Cancel
@@ -80,8 +80,6 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         self.modals = []
         self.answering = False
         Gui.Selection.clearSelection()
-        self.param = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign")
-        self.savedTree = self.param.GetBool("ShowModelTree", False)
         self.prefs = App.ParamGet(DOCUMENT_PREFS)
         self.savedAsync = (
             self.prefs.GetBool("AsyncRecomputeWorker")
@@ -89,11 +87,6 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
             else None
         )
         Gui.activateWorkbench("PartDesignWorkbench")
-        # The Features list in place of the tree (the row menu and the bar)
-        self.showTree(False)
-        model = Gui.getMainWindow().findChild(QtWidgets.QDockWidget, "Model")
-        if model is not None:
-            model.show()
         self.build(fillet=False)
         self.doc.openTransaction("Make Fillet")
         self.fillet = self.addFillet()
@@ -102,10 +95,9 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         self.assertRegenerated(total())
         self.assertEqual(self.doc.UndoNames, ["Make Fillet"])
         self.activate()
-        self.assertTrue(
-            waitFor(lambda: self.view() is not None and self.view().isVisible()), "no Features list"
-        )
-        self.list = self.view().findChild(QtWidgets.QListWidget, "featureList")
+        # The shell's Features list (the row menu and the bar; TestFeaturesViewGui's way to it)
+        self.assertTrue(fv.showLists(self.doc), "no Features list")
+        self.list = fv.featureList()
         self.assertTrue(waitFor(lambda: "Fillet" in self.rows()), self.rows())
 
     def tearDown(self):
@@ -129,17 +121,26 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         else:
             self.prefs.SetBool("AsyncRecomputeWorker", self.savedAsync)
         Gui.activateWorkbench("PartDesignWorkbench")
-        self.showTree(self.savedTree)
         pump()
 
     # -- the window ------------------------------------------------------------------------------
 
-    def showTree(self, tree):
-        if self.param.GetBool("ShowModelTree", False) != tree:
-            Gui.runCommand("PartDesign_ToggleModelTree")
+    def showTree(self):
+        """Shows the model tree: a developer dock, hidden in the shell (hidden again at the
+        test's end)."""
+        # the dock has its widget's name
+        dock = Gui.getMainWindow().findChild(QtWidgets.QWidget, "Tree view")
+        self.assertIsNotNone(dock, "no tree")
+        while dock is not None and not isinstance(dock, QtWidgets.QDockWidget):
+            dock = dock.parentWidget()
+        self.assertIsNotNone(dock, "the tree has no dock")
+        if not dock.isVisible():
+            self.addCleanup(dock.hide)
+            dock.show()
+        pump(0.2)
 
     def view(self):
-        return Gui.getMainWindow().findChild(QtWidgets.QWidget, "FeaturesView")
+        return fv.features()
 
     def activate(self):
         """The document active and its 3D view the active window (Std_Undo, Std_Redo and
@@ -244,21 +245,20 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         out = []
         for i in range(self.list.count()):
             item = self.list.item(i)
-            out.append("|" if item.type() == BAR else item.text())
+            out.append("|" if fv.isBar(item) else item.text())
         return out
 
     def rowRect(self, label):
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            if item.type() != BAR and item.text() == label:
-                return self.list.visualItemRect(item)
-        raise AssertionError(f"no row {label}")
+        item = fv.rowItem(label, self.list)
+        if item is None:
+            raise AssertionError(f"no row {label}")
+        return self.list.visualItemRect(item)
 
     def barRect(self):
-        for i in range(self.list.count()):
-            if self.list.item(i).type() == BAR:
-                return self.list.visualItemRect(self.list.item(i))
-        raise AssertionError("no bar row")
+        item = fv.barItem(self.list)
+        if item is None:
+            raise AssertionError("no bar row")
+        return self.list.visualItemRect(item)
 
     def dragBarAfter(self, label):
         viewport = self.list.viewport()
@@ -270,28 +270,22 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         mouse(viewport, QtCore.QEvent.MouseButtonRelease, end, QtCore.Qt.NoButton)
         pump(0.2)
 
-    def menuAction(self, label, name, after=None):
-        """Opens the row's context menu and triggers its action `name`; returns the action's
-        enabled state and, when given, what after() returned right after the trigger, before any
-        further event."""
-        triggered = []
-
-        def answer():
-            menu = QtWidgets.QApplication.activePopupWidget()
-            if menu is None:
-                QtCore.QTimer.singleShot(50, answer)
-                return
-            for action in menu.actions():
-                if action.objectName() == name:
-                    enabled = action.isEnabled()
-                    action.trigger()
-                    triggered.append((enabled, after() if after else None))
-            menu.close()
-
-        QtCore.QTimer.singleShot(50, answer)
-        self.list.customContextMenuRequested.emit(self.rowRect(label).center())
-        pump(0.2)
-        return triggered
+    def menuAction(self, label, text, after=None):
+        """Opens the row's context menu and chooses its entry `text`; returns the entry's
+        enabled state and, when given, what after() returned right after the entry ran, before
+        any further event (in a list; empty: no such entry)."""
+        enabled = {}
+        result = []
+        fv.popup(
+            self.list,
+            self.rowRect(label).center(),
+            text,
+            enabled,
+            (lambda: result.append(after())) if after else None,
+        )
+        if text not in enabled:
+            return []
+        return [(enabled[text], result[0] if result else None)]
 
     # -- item 1: the dialog holds one step (J1, F6, F35) ------------------------------------------
 
@@ -730,7 +724,7 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         self.assertIn("Finish the open dialog first", self.message())
         self.select(self.fillet)
         self.answerModals()
-        self.menuAction("Fillet", "featureDelete")
+        self.menuAction("Fillet", "Delete")
         self.answering = False
         self.assertIsNotNone(self.doc.getObject("Fillet"), "the row menu deleted the fillet")
         self.assertTrue(Gui.Control.activeDialog(), "the dialog closed")
@@ -742,12 +736,13 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         """A guard, not a test of item 1: it passes on the old build too, where
         ViewProviderBody::isEditLocked already refuses both (FeaturesView.cpp:1022-1023). The
         block's dialog open: dragging the bar and the row menu's Roll to here change no Tip and
-        add no step."""
+        add no step (the status bar says why)."""
         self.openDialog(self.block)
         names = self.doc.UndoNames
         self.dragBarAfter("Boss")
         self.assertIs(self.body.Tip, self.fillet)
-        self.assertEqual(self.menuAction("Boss", "featureRollTo"), [(False, None)])
+        self.assertIn("while a dialog or an edit is open", self.message())
+        self.assertEqual(len(self.menuAction("Boss", "Roll to here")), 1)
         self.assertIs(self.body.Tip, self.fillet)
         self.assertEqual(self.doc.UndoNames, names)
         self.close(CANCEL)
@@ -760,7 +755,7 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         way (F32: the model stayed as it was until Refresh)."""
         state = lambda: (self.doc.mustExecute(), self.body.Shape.Volume)  # noqa: E731
         self.select(self.boss)
-        [(enabled, (touched, volume))] = self.menuAction("Boss", "featureToggleSuppress", state)
+        [(enabled, (touched, volume))] = self.menuAction("Boss", "Suppress", state)
         self.assertTrue(enabled)
         self.assertTrue(self.boss.Suppressed)
         self.assertFalse(touched, "Suppress left the model to recompute")
@@ -768,7 +763,9 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         self.assertEqual(self.doc.UndoNames[0], "Toggle suppress")
 
         self.select(self.boss)
-        [(enabled, (touched, volume))] = self.menuAction("Boss", "featureToggleSuppress", state)
+        # the row has followed: its entry reads Unsuppress
+        self.assertTrue(waitFor(lambda: bool(fv.rowItem("Boss", self.list).data(fv.SUPPRESSED))))
+        [(enabled, (touched, volume))] = self.menuAction("Boss", "Unsuppress", state)
         self.assertFalse(self.boss.Suppressed)
         self.assertFalse(touched, "Unsuppress left the model to recompute")
         self.assertAlmostEqual(volume, total(), delta=1e-4)
@@ -797,7 +794,7 @@ class TestRegenerateGui(RegenerateModel, unittest.TestCase):
         """The attachment editor on the hole's sketch (the tree's Edit Attachment), its X offset
         set to 3, OK: the hole in the Body moves with the sketch at once and nothing is left to
         recompute (F17: the sketch moved, the pocket stayed until Refresh)."""
-        self.showTree(True)
+        self.showTree()
         self.assertTrue(waitFor(lambda: self.treeItem("HoleSketch")[1] is not None), "no tree row")
         x, y = self.holeAxis()
         self.assertAlmostEqual(x, 12, places=6)

@@ -39,6 +39,7 @@
 #include <Base/Tools.h>
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
+#include <Gui/ChShell.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
 #include <Gui/Control.h>
@@ -493,7 +494,8 @@ void TaskReferences::changeSelection(const std::function<void()>& change)
                     blocked.push_back(observer);
                 }
             };
-            for (QWidget* wgt : content) {
+            // (ops#1419: with the card's form, which holds the fields the card laid out)
+            for (QWidget* wgt : Gui::ChShell::dialogWidgets(content)) {
                 block(wgt);
                 for (QWidget* child : wgt->findChildren<QWidget*>()) {
                     block(child);
