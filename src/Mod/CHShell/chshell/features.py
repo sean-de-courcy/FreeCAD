@@ -465,6 +465,12 @@ class FeaturesView(QtWidgets.QWidget):
     def _rebuild(self):
         if not self.isVisible():
             self._keys = None
+            if self.doc() is None:
+                # its document closed: nothing of it shows again with the next one (its rows,
+                # the error icon with its count) until that one's list is built
+                self.list.clear()
+                self.errors.setChecked(False)
+                self.errors.setVisible(False)
             return
         if self.list._drag in ("bar", "rows") or self.list.state() == QtWidgets.QAbstractItemView.EditingState:
             self.rebuild()

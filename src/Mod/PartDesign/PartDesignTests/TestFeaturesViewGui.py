@@ -1449,6 +1449,22 @@ class TestFeaturesViewGui(unittest.TestCase):
         self.assertTrue(waitFor(lambda: errors.isVisible()))
         self.assertIn("1 feature", errors.toolTip())
 
+    def testErrorButtonGoesWithItsDocument(self):
+        """The header's error icon of a document with a failed feature goes when the document
+        closes: it stayed, with the closed document's count, until the next document's list was
+        built (the Mac's rerun of fork PR 725: the next test saw it)."""
+        errors = self.view().errors
+        self.padA.Length = 0
+        self.doc.recompute()
+        self.assertTrue(waitFor(lambda: errors.isVisible()))
+        App.closeDocument(self.doc.Name)
+        pump(0.3)
+        hidden, checked, tip = errors.isHidden(), errors.isChecked(), errors.toolTip()
+        self.doc = App.newDocument("FeaturesView")  # for tearDown
+        # its own state: the view itself may hide with no document, and shows it again with the next
+        self.assertTrue(hidden, tip)
+        self.assertFalse(checked)
+
     def testDefaultGeometryRows(self):
         """Rank 33: Onshape's default geometry at the top (Origin, Top, Front, Right): not in the
         history (a bar dropped among them is at the top), not renamed; the eye of the Top plane
