@@ -236,6 +236,53 @@ class CompatCheckTest(unittest.TestCase):
         )
         self.assertFalse(os.path.exists(os.path.join(folder, "CompatCheckModel.2.FCStd")))
 
+    def testRegistryEntriesAreWellFormed(self):
+        """Each RESULT_CHANGES entry names a release this build knows (RELEASE_TAGS, at most this
+        build's), an ops issue, object types as TypeIds and a text: a misspelt type or a release
+        typed as its tag would never match."""
+        build = App.getForkRelease()
+        for change in CompatCheck.RESULT_CHANGES:
+            with self.subTest(issue=change.get("issue")):
+                self.assertEqual(set(change), {"release", "issue", "types", "text"})
+                self.assertIsInstance(change["release"], int)
+                self.assertIn(change["release"], CompatCheck.RELEASE_TAGS)
+                self.assertLessEqual(change["release"], build)
+                self.assertRegex(change["issue"], r"^ops#[0-9]+$")
+                self.assertTrue(change["types"])
+                for t in change["types"]:
+                    self.assertRegex(t, r"^[A-Za-z]+::[A-Za-z0-9]+$")
+                self.assertTrue(change["text"].strip())
+
+    def testOlderFilletDifferenceIsExplained(self):
+        """A file saved by fork-2.2.0 (release 16) whose Part::Fillet computes differently: the
+        report gives the fillet entry's text (fork PR 727, release 17) instead of "not explained";
+        the same file saved by release 17 gets none (the change was already in it)."""
+        # Arrange
+        def moveTool(doc):
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        old = self._saved(name="CompatCheckOld", release=16)
+        new = self._saved(name="CompatCheckNew", release=17)
+        CompatCheck.beforeRecompute = moveTool
+
+        # Act
+        doc, log = self._open(old)
+        explained = CompatCheck.reports[doc.Name].get("explained")
+        App.closeDocument(doc.Name)
+        doc2, log2 = self._open(new)
+        explained2 = CompatCheck.reports[doc2.Name].get("explained")
+
+        # Assert
+        self.assertIn("computes differently", log)
+        self.assertRegex(log, r"  Fillet: ")
+        self.assertNotIn("not explained by a listed change", log)
+        self.assertEqual(len(explained), 1, explained)
+        self.assertRegex(explained[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
+        self.assertIn("computes differently", log2)
+        self.assertEqual(explained2, [])
+        self.assertIn("not explained by a listed change", log2)
+
     def testSavedTouchedIsNotCompared(self):
         """An object saved touched, and what depends on it, are not compared: the tool moved
         and saved touched gives no difference, and the log names them."""

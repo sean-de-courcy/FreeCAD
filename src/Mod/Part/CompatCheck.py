@@ -74,7 +74,31 @@ RELEASE_TAGS = {
 # The registry of result changes: one entry per change, added by the PR that makes it (a
 # `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
 # types whose results it changes, "text": what changed, for the user}
-RESULT_CHANGES = []
+# The types are those of the objects the PR's delta.json files record as changed, read from the
+# corpus models (a Body is left out: its result is its tip's, and with it every difference in a
+# Body would be explained)
+RESULT_CHANGES = [
+    {
+        "release": 17,
+        "issue": "ops#1428",
+        "types": (
+            "Part::Fuse",
+            "PartDesign::Pocket",
+            "PartDesign::SubtractiveCylinder",
+            "PartDesign::SubtractiveTorus",
+        ),
+        "text": "refine joins a whole circle left in pieces into one edge, so chamfers and "
+        "fillets on it are one exact face (fork PR 722)",
+    },
+    {
+        "release": 17,
+        "issue": "ops#1431",
+        "types": ("Part::Fillet",),
+        "text": "a fillet around a ring of lofts or planes that meet at hips is built as one round "
+        "per edge with Onshape's creases, where OCCT's corner blends were loose or failed "
+        "(Corner2Part on by default, fork PR 727)",
+    },
+]
 
 # The cache's size: the entries used least recently go first
 CACHE_LIMIT = 4000
