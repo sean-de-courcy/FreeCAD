@@ -22,8 +22,13 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <sstream>
 #include <thread>
+
+#include <QCryptographicHash>
 
 #include <BRep_Builder.hxx>
 #include <Message_ProgressIndicator.hxx>
@@ -67,6 +72,10 @@
 #include <Standard_DomainError.hxx>
 #include <Standard_Version.hxx>
 #include <TopExp_Explorer.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
@@ -107,6 +116,7 @@
 #include "Tools.h"
 #include "TopoShapeCompoundPy.h"
 #include "TopoShapePy.h"
+#include "MassProperties.h"
 #include "FCBRepAlgoAPI_Cut.h"
 #include "TopoShapeEdgePy.h"
 #include "TopoShapeFacePy.h"
@@ -881,6 +891,28 @@ public:
             "joinSubname",
             &Module::joinSubname,
             "joinSubname(sub,mapped,subElement) -> subname\n"
+        );
+        add_varargs_method(
+            "shapeDigests",
+            &Module::shapeDigests,
+            "shapeDigests(shapes) -> list of str or None\n"
+            "FreeCAD-CH ops#1449: per shape, the SHA-1 (hex) of its BRep text as\n"
+            "Shape.exportBrepToString() writes it, each '-0' token read as '0'; None for a null\n"
+            "shape or one that can't be written. The shapes are written in parallel. The\n"
+            "upgrade check at an open (CompatCheck) measures only the shapes whose digest a\n"
+            "recompute changed (CompatRecord.shapeDigest is the same digest in Python)."
+        );
+        add_varargs_method(
+            "shapeMeasures",
+            &Module::shapeMeasures,
+            "shapeMeasures(items) -> list of tuple or None\n"
+            "FreeCAD-CH ops#1449: items is a list of (shape, centre kind); per item, in parallel,\n"
+            "(volume, area, optimal box, centre) as the Python readouts give them: Volume (0.0\n"
+            "without a solid), Area, optimalBoundingBox(False, False) as (xmin, ymin, zmin, xmax,\n"
+            "ymax, zmax), and the centre of kind 1 (a Solid's CenterOfMass), 2 (a Shell's or\n"
+            "Face's), 3 (an Edge's or Wire's), 0 (CenterOfGravity, None where it has none) or -1\n"
+            "(not computed). None for an item that failed: CompatRecord then measures it in\n"
+            "Python."
         );
         add_varargs_method(
             "__cylinderWrapCounts__",
@@ -3192,6 +3224,234 @@ private:
             list.append(Py::String());
         }
         return list;
+    }
+
+    // FreeCAD-CH (ops#1449): the digest of one shape's BRep text, with a zero's sign left out: a
+    // '-' that starts a "-0" token (not preceded by a digit, '.', 'e', '+' or '-', and followed
+    // by none of a digit, '.' or 'e') is dropped, as CompatRecord._SIGNED_ZERO does
+    static std::string brepDigest(const TopoDS_Shape& shape)
+    {
+        if (shape.IsNull()) {
+            return {};
+        }
+        std::ostringstream str;
+        TopoShape(shape).exportBrep(str);
+        const std::string text = str.str();
+        const auto numeric = [](char c, bool signs) {
+            return (c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E'
+                || (signs && (c == '+' || c == '-'));
+        };
+        std::string normal;
+        normal.reserve(text.size());
+        const size_t n = text.size();
+        for (size_t i = 0; i < n; ++i) {
+            const char c = text[i];
+            if (c == '-' && i + 1 < n && text[i + 1] == '0'
+                && (i + 2 >= n || !numeric(text[i + 2], false))
+                && (i == 0 || !numeric(text[i - 1], true))) {
+                continue;
+            }
+            normal.push_back(c);
+        }
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+#if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
+        hash.addData(normal.data(), static_cast<int>(normal.size()));
+#else
+        hash.addData(QByteArrayView(normal.data(), static_cast<qsizetype>(normal.size())));
+#endif
+        return hash.result().toHex().toStdString();
+    }
+
+    Py::Object shapeDigests(const Py::Tuple& args)
+    {
+        PyObject* seq = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O", &seq)) {
+            throw Py::Exception();
+        }
+        Py::Sequence items(seq);
+        std::vector<TopoDS_Shape> shapes;
+        shapes.reserve(items.size());
+        for (Py::Sequence::size_type i = 0; i < items.size(); ++i) {
+            Py::Object item(items[i]);
+            if (!PyObject_TypeCheck(item.ptr(), &TopoShapePy::Type)) {
+                throw Py::TypeError("shapeDigests: a list of shapes expected");
+            }
+            shapes.push_back(static_cast<TopoShapePy*>(item.ptr())->getTopoShapePtr()->getShape());
+        }
+        std::vector<std::string> digests(shapes.size());
+        std::vector<char> failed(shapes.size(), 0);
+        Py_BEGIN_ALLOW_THREADS;
+        std::atomic<size_t> next {0};
+        const auto work = [&]() {
+            for (size_t i = next++; i < shapes.size(); i = next++) {
+                try {
+                    digests[i] = brepDigest(shapes[i]);
+                }
+                catch (...) {
+                    failed[i] = 1;
+                }
+            }
+        };
+        const size_t count = std::min<size_t>(
+            shapes.size(),
+            std::max<size_t>(1, std::min<unsigned>(8, std::thread::hardware_concurrency()))
+        );
+        std::vector<std::thread> threads;
+        for (size_t t = 1; t < count; ++t) {
+            try {
+                threads.emplace_back(work);
+            }
+            catch (...) {
+                break;  // no more threads: the ones running, and this one, do the rest
+            }
+        }
+        work();
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        Py_END_ALLOW_THREADS;
+        Py::List out;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            if (failed[i] || digests[i].empty()) {
+                out.append(Py::None());
+            }
+            else {
+                out.append(Py::String(digests[i]));
+            }
+        }
+        return out;
+    }
+
+    // FreeCAD-CH (ops#1449): one shape's measures as TopoShapePy's Volume, Area,
+    // optimalBoundingBox(False, False) and the centre properties compute them (the same calls,
+    // so the same values), for CompatRecord's shape entries
+    struct ShapeMeasure
+    {
+        double volume = 0.0;
+        double area = 0.0;
+        double box[6] = {0, 0, 0, 0, 0, 0};
+        bool hasCentre = false;
+        double centre[3] = {0, 0, 0};
+    };
+
+    static ShapeMeasure measureShape(const TopoDS_Shape& shape, int kind)
+    {
+        ShapeMeasure m;
+        if (TopExp_Explorer(shape, TopAbs_SOLID).More()) {
+            m.volume = MassProperties::readoutVolume(shape);
+        }
+        m.area = MassProperties::readoutArea(shape);
+        Bnd_Box bounds;
+        BRepBndLib::AddOptimal(shape, bounds, Standard_False, Standard_False);
+        bounds.SetGap(0.0);
+        bounds.Get(m.box[0], m.box[1], m.box[2], m.box[3], m.box[4], m.box[5]);
+        gp_Pnt c;
+        if (kind == 1 || kind == 2 || kind == 3) {
+            GProp_GProps props;
+            if (kind == 1) {
+                MassProperties::readoutVolumeProperties(shape, props);
+            }
+            else if (kind == 2) {
+                MassProperties::readoutSurfaceProperties(shape, props);
+            }
+            else {
+                BRepGProp::LinearProperties(shape, props);
+            }
+            c = props.CentreOfMass();
+            m.hasCentre = true;
+        }
+        else if (kind == 0) {
+            Base::Vector3d centre;
+            if (TopoShape(shape).getCenterOfGravity(centre)) {
+                c.SetCoord(centre.x, centre.y, centre.z);
+                m.hasCentre = true;
+            }
+        }
+        if (m.hasCentre) {
+            m.centre[0] = c.X();
+            m.centre[1] = c.Y();
+            m.centre[2] = c.Z();
+        }
+        return m;
+    }
+
+    Py::Object shapeMeasures(const Py::Tuple& args)
+    {
+        PyObject* seq = nullptr;
+        if (!PyArg_ParseTuple(args.ptr(), "O", &seq)) {
+            throw Py::Exception();
+        }
+        Py::Sequence items(seq);
+        std::vector<TopoDS_Shape> shapes;
+        std::vector<int> kinds;
+        shapes.reserve(items.size());
+        kinds.reserve(items.size());
+        for (Py::Sequence::size_type i = 0; i < items.size(); ++i) {
+            Py::Sequence item(items[i]);
+            if (item.size() != 2 || !PyObject_TypeCheck(item[0].ptr(), &TopoShapePy::Type)
+                || !PyLong_Check(item[1].ptr())) {
+                throw Py::TypeError("shapeMeasures: a list of (shape, int) expected");
+            }
+            const TopoDS_Shape& shape =
+                static_cast<TopoShapePy*>(item[0].ptr())->getTopoShapePtr()->getShape();
+            if (shape.IsNull()) {
+                throw Py::ValueError("shapeMeasures: a null shape");
+            }
+            shapes.push_back(shape);
+            kinds.push_back(static_cast<int>(PyLong_AsLong(item[1].ptr())));
+        }
+        std::vector<ShapeMeasure> measures(shapes.size());
+        std::vector<char> failed(shapes.size(), 0);
+        Py_BEGIN_ALLOW_THREADS;
+        std::atomic<size_t> next {0};
+        const auto work = [&]() {
+            for (size_t i = next++; i < shapes.size(); i = next++) {
+                try {
+                    measures[i] = measureShape(shapes[i], kinds[i]);
+                }
+                catch (...) {
+                    failed[i] = 1;
+                }
+            }
+        };
+        const size_t count = std::min<size_t>(
+            shapes.size(),
+            std::max<size_t>(1, std::min<unsigned>(8, std::thread::hardware_concurrency()))
+        );
+        std::vector<std::thread> threads;
+        for (size_t t = 1; t < count; ++t) {
+            try {
+                threads.emplace_back(work);
+            }
+            catch (...) {
+                break;  // no more threads: the ones running, and this one, do the rest
+            }
+        }
+        work();
+        for (auto& thread : threads) {
+            thread.join();
+        }
+        Py_END_ALLOW_THREADS;
+        Py::List out;
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            if (failed[i]) {
+                out.append(Py::None());
+                continue;
+            }
+            const ShapeMeasure& m = measures[i];
+            Py::Tuple box(6);
+            for (int k = 0; k < 6; ++k) {
+                box.setItem(k, Py::Float(m.box[k]));
+            }
+            Py::Object centre = Py::None();
+            if (m.hasCentre) {
+                centre = Py::TupleN(Py::Float(m.centre[0]),
+                                    Py::Float(m.centre[1]),
+                                    Py::Float(m.centre[2]));
+            }
+            out.append(Py::TupleN(Py::Float(m.volume), Py::Float(m.area), box, centre));
+        }
+        return out;
     }
 
     Py::Object cylinderWrapCountsPy(const Py::Tuple& args)

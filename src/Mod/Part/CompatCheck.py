@@ -38,6 +38,7 @@ loaded older document, their dependants and frozen objects are listed as not com
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
+import copy
 import datetime
 import hashlib
 import json
@@ -66,6 +67,8 @@ RELEASE_TAGS = {
     13: "fork-1.0.1 to fork-1.0.3",
     14: "fork-1.0.4 to fork-1.0.10",
     15: "fork-2.0.0",
+    16: "fork-2.1.0 to fork-2.2.0",
+    17: "fork-2.3.0",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -87,6 +90,12 @@ beforeRecompute = None
 # The reasons for leaving an object out that the file itself holds: a "same" with only these is
 # cached
 OWN_REASONS = ("saved touched", "frozen")
+
+# The cache's verdict for a file found the same but for some objects it couldn't compare, which
+# the entry's "partial" lists (ops#1449): its next open checks only those, and not even them when
+# they are all left out again (an expression run at the restore, a link stamp still there, a
+# roll-back bar still holding them). Not "same", which vouches for every object
+SAME_IN_PART = "same in part"
 
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
@@ -224,6 +233,137 @@ def _record(doc):
     return _reduced(CompatRecord.record(doc, names=False))
 
 
+# The open's records (ops#1449): measuring every shape twice cost several times the recompute
+# itself, each feature's shape being its Body's whole solid so far. The hooks' records hold the
+# shapes instead, with each one's digest (`CompatRecord.shapeDigest`); a shape whose digest the
+# recompute keeps is the same, both entries then holding only the digest, and only the others are
+# measured, as `_record` measures them. The comparison reads a shape's `boxExact` only from the
+# recompute's entry and only where a box side moved beyond the tolerance (`_Comparison.box`), so
+# it is computed only then.
+
+
+def _recordHeld(doc, only=None):
+    """`_record(doc)` without its shapes measured: (record, {object name: shape}), each recorded
+    object with a shape holding "shape": None until `_measure` fills it. `only`: the objects to
+    record."""
+    shapes = {}
+    rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only))
+    return rec, shapes
+
+
+def _digests(shapes):
+    """{object name: digest} of `shapes`; a shape shared by several objects (a Body's and its
+    Tip's) is written once."""
+    first = {}  # object name -> the index of its shape in `distinct`
+    distinct = []
+    seen = {}  # hashCode -> [index in distinct]
+    for name, shape in shapes.items():
+        try:
+            key = shape.hashCode()
+            for index in seen.get(key, ()):
+                if distinct[index].isEqual(shape):
+                    first[name] = index
+                    break
+            else:
+                first[name] = len(distinct)
+                seen.setdefault(key, []).append(len(distinct))
+                distinct.append(shape)
+        except Exception:
+            first[name] = None
+    try:
+        digests = CompatRecord.shapeDigests(distinct)
+    except Exception:
+        digests = [None] * len(distinct)
+    return {name: (digests[i] if i is not None else None) for name, i in first.items()}
+
+
+def _boxMoved(before, after):
+    """Whether a side of two box lists differs beyond the check's tolerance (`_Comparison.box`'s
+    first test)."""
+    if not (isinstance(before, list) and isinstance(after, list)) or len(before) != len(after):
+        return False
+    rel, tol = CompatRecord.CROSS_PLATFORM_TOLERANCE
+    for e, a in zip(before, after):
+        if isinstance(e, bool) or isinstance(a, bool):
+            continue
+        if not isinstance(e, (int, float)) or not isinstance(a, (int, float)):
+            continue
+        if abs(float(e) - float(a)) > max(tol, rel * max(abs(e), abs(a))):
+            return True
+    return False
+
+
+def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
+    """Fills the "shape" entries `_recordHeld` left None: the digest alone, on both sides, where the
+    recompute kept it; otherwise each side measured as `_record` does (the recompute's `boxExact`
+    only where a box side moved). Returns (the names measured, the names whose saved shape changed
+    in place since the snapshot: not compared, since what was read is gone)."""
+    measured = []
+    bobjs, aobjs = before.get("objects", {}), after.get("objects", {})
+    afterDigests = _digests({n: s for n, s in afterShapes.items() if beforeDigests.get(n)})
+    for name in sorted(set(beforeShapes) | set(afterShapes)):
+        be, ae = bobjs.get(name), aobjs.get(name)
+        digest = beforeDigests.get(name)
+        if be is not None and ae is not None and digest is not None and afterDigests.get(name) == digest:
+            be["shape"] = {"digest": digest}
+            ae["shape"] = {"digest": digest}
+            continue
+        measured.append(name)
+    # A saved shape held since the snapshot and changed in place since (no case known): the shape
+    # as read can't be measured any more (skeptic, ops#1449)
+    again = _digests(
+        {
+            n: beforeShapes[n]
+            for n in measured
+            if bobjs.get(n) is not None and n in beforeShapes and beforeDigests.get(n) is not None
+        }
+    )
+    changed = [n for n in measured if n in again and again[n] != beforeDigests[n]]
+    # Every shape to measure, each distinct one once (a Body's and its Tip's), in one batch
+    jobs = []  # (the entry to fill, the shape)
+    for name in measured:
+        be, ae = bobjs.get(name), aobjs.get(name)
+        if be is not None and name in beforeShapes:
+            jobs.append((be, beforeShapes[name]))
+        if ae is not None and name in afterShapes:
+            jobs.append((ae, afterShapes[name]))
+    for (entry, _shape), shapeEntry in zip(jobs, _shapeEntries([s for _e, s in jobs])):
+        entry["shape"] = shapeEntry
+    for name in measured:
+        be, ae = bobjs.get(name), aobjs.get(name)
+        if ae is not None and name in afterShapes:
+            eb = (be or {}).get("shape") or {}
+            ab = ae["shape"] or {}
+            if isinstance(eb, dict) and isinstance(ab, dict) and _boxMoved(eb.get("box"), ab.get("box")):
+                CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
+    return measured, changed
+
+
+def _shapeEntries(shapes):
+    """`CompatRecord.shapeEntries(shapes)`, a shape that is in the list several times measured
+    once (each entry its own dict)."""
+    distinct = []
+    index = []
+    seen = {}  # hashCode -> [index in distinct]
+    for shape in shapes:
+        try:
+            key = shape.hashCode()
+        except Exception:  # measured on its own
+            index.append(len(distinct))
+            distinct.append(shape)
+            continue
+        for i in seen.get(key, ()):
+            if distinct[i].isEqual(shape):
+                index.append(i)
+                break
+        else:
+            index.append(len(distinct))
+            seen.setdefault(key, []).append(len(distinct))
+            distinct.append(shape)
+    entries = CompatRecord.shapeEntries(distinct)
+    return [copy.deepcopy(entries[i]) for i in index]
+
+
 # ---------------------------------------------------------------------------------------------
 # The cache (one file per user, notes/beta-compatibility.md 2.6 "The per-user cache")
 # ---------------------------------------------------------------------------------------------
@@ -258,7 +398,7 @@ def _cacheEntry(key):
     return entry
 
 
-def _storeCache(key, verdict, copy=None):
+def _storeCache(key, verdict, copy=None, partial=None, objects=None):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -270,6 +410,10 @@ def _storeCache(key, verdict, copy=None):
     )
     if copy:
         entry["copy"] = copy
+    if partial is not None:
+        entry["partial"] = sorted(partial)
+    if objects is not None:
+        entry["objects"] = sorted(objects)
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -335,12 +479,25 @@ def snapshot(doc):
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
         cached = _cacheEntry(key)
+        only = None
         if cached is not None:
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
                 return SKIP
-        state["before"] = _record(doc)
+            if state["cached"] == "differ":
+                # warned at an earlier open of this release: reported again in one line, not
+                # recomputed (ops#1449); the naming migration at the open still runs
+                objects = cached.get("objects")
+                _warnedBefore(doc, state, objects if isinstance(objects, list) else [])
+                return SKIP
+            if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
+                # "same" but for these objects, not compared then: only they are checked now, and
+                # not even they if restored() finds them all left out again (ops#1449)
+                only = set(cached["partial"])
+                state["partial"] = only
+        state["before"], state["beforeShapes"] = _recordHeld(doc, only=only)
+        state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
         _state.pop(getattr(doc, "Name", None), None)
@@ -367,6 +524,16 @@ def restored(checked, migrated):
         found = {}
         if other.Partial and App.getForkRelease(other) < build:
             found = {o.Name: f"'{other.Label}' was loaded partially" for o in other.Objects}
+        elif _state.get(other.Name, {}).get("warned") or (
+            other.Name not in recomputed and _showsSaved(other)
+        ):
+            # Its objects hold an older build's results, not recomputed: what depends on them is
+            # never "same" from them (review prucf-r1 R1-1). A file warned before in this open
+            # counts even when a naming migration recomputes part of it (R3-1); one warned at an
+            # earlier open is left touched (finish()), which the touched rule below covers
+            found = {
+                o.Name: f"'{other.Label}' shows the results an older build saved" for o in other.Objects
+            }
         else:
             touches = notComparedOf(other)
             for objName, why in touches.items():
@@ -414,8 +581,18 @@ def restored(checked, migrated):
             # "same" is cached only when every exclusion is the file's own: one that comes from
             # another file, or that the next open may not repeat, leaves the file checked again
             state["cacheable"] = all(why in OWN_REASONS for why in reasons.values())
+            # What a roll-back bar holds, which the recompute leaves unrun (ops#1449), and what
+            # was touched before the pass touches everything (a plain open leaves it so)
+            state["barHeld"], state["barClosure"] = heldByBar(doc)
+            state["recomputedDocs"] = recomputed
+            partial = state.get("partial")
+            if partial is not None and partial <= set(notCompared) | state["barClosure"]:
+                # Every object the last check couldn't compare is left out again, and the rest
+                # were compared then: nothing to check, and no recompute for the check
+                continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
+            state["touchedBefore"] = {o.Name for o in doc.Objects if "Touched" in o.State}
             still.append(name)
         except Exception as e:
             _state.pop(name, None)
@@ -439,6 +616,21 @@ def finish(checked, migrated):
             state = _state.get(name)
             if state and state.get("cached") == "same" and name in App.listDocuments():
                 _resetModified(App.getDocument(name))
+        for name, state in list(_state.items()):
+            if not state.get("warned") or name not in App.listDocuments():
+                continue
+            doc = App.getDocument(name)
+            # Shown as saved, not recomputed (ops#1449): every object is left touched, as the
+            # check's touch-all would, so a save keeps it touched (and so the dependants of the
+            # saved file leave it out) and a recompute brings this build's results (review
+            # prucf-r1 R2-1). After the recompute at the open, which a naming migration of it
+            # keeps to what it touched
+            _touchAll(doc)
+            if "recopy" in state:
+                try:
+                    _recopy(doc, state)
+                except Exception as e:
+                    _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
     finally:
         _state.clear()
 
@@ -526,10 +718,62 @@ def explanations(types, release):
     ]
 
 
+def _warnedBefore(doc, state, objects):
+    """A file found to compute differently at an earlier open of this release, unchanged since (the
+    cache key matched): one line, no recompute and no comparison (ops#1449: a large file took
+    20 minutes at every open until it was saved). The first open's dialog, copy and Meta are not
+    repeated; the copy is made again only when it is gone, at finish() (with every file of the
+    open, as the first copy was)."""
+    old = releaseName(state["release"])
+    new = buildName()
+    state["warned"] = True
+    _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
+    _warn(
+        f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
+        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
+        f"recomputed: recompute and save it once to keep {new}'s results; the file as it was: "
+        f"{state.get('copy') or 'none'})",
+        doc.Name,
+    )
+    copy = state.get("copy")
+    if not (copy and os.path.isfile(copy)):
+        state["recopy"] = list(objects)
+    else:
+        _report(doc.Name, copy=copy)
+
+
+def _touchAll(doc):
+    for obj in doc.Objects:
+        if "Freeze" not in obj.State:
+            try:
+                obj.touch()
+            except Exception as e:
+                App.Console.PrintLog(f"{_PREFIX}{obj.Name}: not touched ({e})\n")
+
+
+def _recopy(doc, state):
+    """The legacy copy of a file warned before whose copy was never made or is gone (a deleted
+    folder): the file on disk is still as it was (the cache key matched), so it is copied now."""
+    objects = state["recopy"]
+    copy, where = _legacyCopy(doc, state)
+    _report(doc.Name, copy=copy)
+    if copy:
+        _warn(f"  the file as it was is kept as {copy}", doc.Name)
+        _storeCache(state["key"], "differ", copy, objects=objects)
+    else:
+        _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
+        _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
+
+
 def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
-    after = _record(doc)
+    after, afterShapes = _recordHeld(doc, only=state.get("partial"))
+    state["measured"], changedInPlace = _measure(
+        before, state.get("beforeShapes", {}), state.get("beforeDigests", {}), after, afterShapes
+    )
+    # how many shapes the recompute changed (measured): the tests read it
+    _report(doc.Name, measured=len(state["measured"]))
     halted = stopped(doc)
     if halted:
         _report(doc.Name, verdict="not checked")
@@ -540,11 +784,20 @@ def _finishOne(doc, state):
         )
         return
     notCompared = dict(state.get("notCompared", {}))
+    for objName in changedInPlace:
+        notCompared.setdefault(objName, "its saved shape changed in place during the open")
+        state["cacheable"] = False
     held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
+    if not found:
+        _purgeHeld(
+            doc,
+            state,
+            set(state.get("notCompared", {})) | set(changedInPlace) | set(state["measured"]),
+        )
     old = releaseName(state["release"])
     new = buildName()
     for objName, why in sorted(notCompared.items()):
@@ -560,29 +813,16 @@ def _finishOne(doc, state):
         _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
         if state.get("cacheable", True):
             _storeCache(state["key"], "same")
-        _resetModified(doc)
-        return
-    if state.get("cached") == "differ":
-        _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in found})
-        _warn(
-            f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-            f"{len(found)} objects (warned before; the file as it was: {state.get('copy') or 'none'})",
-            doc.Name,
-        )
-        copy = state.get("copy")
-        if not (copy and os.path.isfile(copy)):
-            # The copy was never made, or it is gone (a deleted folder): the file on disk is still
-            # as it was (the cache key matched), so it is copied now
-            copy, where = _legacyCopy(doc, state)
-            _report(doc.Name, copy=copy)
-            if copy:
-                _warn(f"  the file as it was is kept as {copy}", doc.Name)
-                _storeCache(state["key"], "differ", copy)
-            else:
-                _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
-                _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
         else:
-            _report(doc.Name, copy=copy)
+            # Not "same" for every object: the ones neither this check nor the last (a check of
+            # the objects in "partial") compared are checked at the next open (ops#1449)
+            partial = state.get("partial")
+            uncovered = {n for n in notCompared if partial is None or n in partial}
+            if uncovered:
+                _storeCache(state["key"], SAME_IN_PART, partial=uncovered)
+            else:
+                _storeCache(state["key"], "same")
+        _resetModified(doc)
         return
     copy, where = _legacyCopy(doc, state)
     labels = []
@@ -629,7 +869,7 @@ def _finishOne(doc, state):
         doc.Meta = meta
     except Exception as e:
         _warn(f"  the record in the document could not be written ({e})")
-    _storeCache(state["key"], "differ", copy)
+    _storeCache(state["key"], "differ", copy, objects=sorted(found))
 
 
 def documentState(doc):
@@ -840,6 +1080,72 @@ def stillTouched(doc, already=(), invalidBefore=()):
             if objName in unrun or "Touched" in dependant.State:
                 held.setdefault(dependant.Name, f"depends on {obj.Label} ({held[objName]})")
     return held
+
+
+def heldByBar(doc):
+    """(held, closure): the names of `doc`'s objects a Body's roll-back bar holds
+    (`PartDesign.Body.holds`: a solid feature after the bar, the rolled-back Body itself), which a
+    recompute leaves unrun, and those with what depends on them in `doc`. The file decides them:
+    an unchanged file holds them again at every open."""
+    held = set()
+    for body in doc.Objects:
+        try:
+            if not body.isDerivedFrom("PartDesign::Body") or not hasattr(body, "holds"):
+                continue
+            for obj in [body] + list(body.Group):
+                if body.holds(obj):
+                    held.add(obj.Name)
+        except Exception:
+            continue
+    closure = set(held)
+    for name in held:
+        obj = doc.getObject(name)
+        for dependant in obj.InListRecursive if obj is not None else ():
+            if dependant.Document is doc:
+                closure.add(dependant.Name)
+    return held, closure
+
+
+def _purgeHeld(doc, state, uncompared=()):
+    """Clears the Touched flag the check's touch-all left on what a roll-back bar held: not run, as
+    at a plain open, which leaves them as saved (ops#1449). Only objects that were not touched
+    before the pass, and only when the check found no difference (a difference may change what
+    they read). Not an object whose saved result may be stale against what the recompute just
+    computed (review prucf-r1 R1-2): one that is itself in `uncompared` (left out of the
+    comparison before the recompute, changed in place, or a shape the recompute changed at all,
+    within the tolerance or not) or depends on one, or that depends on another document this
+    open recomputed. Rolling the bar forward must run those."""
+    before = state.get("touchedBefore")
+    if before is None:
+        return
+    uncompared = set(uncompared)
+    recomputed = set(state.get("recomputedDocs", ())) - {doc.Name}
+    for name in sorted(state.get("barHeld", ())):
+        obj = doc.getObject(name)
+        if obj is None or name in before or "Touched" not in obj.State or "Invalid" in obj.State:
+            continue
+        if name in uncompared or any(
+            (dep.Document is doc and dep.Name in uncompared)
+            or (dep.Document is not None and dep.Document.Name in recomputed)
+            for dep in obj.OutListRecursive
+        ):
+            continue
+        try:
+            obj.purgeTouched()
+        except Exception as e:
+            App.Console.PrintLog(f"{_PREFIX}{name}: left touched ({e})\n")
+
+
+def _showsSaved(doc):
+    """Whether `doc`, open now, shows the results an older build saved and this open doesn't
+    recompute: a legacy copy or a file reopened as saved (its LegacyCopy flag, which holds while
+    the document has that file), or a file warned before in this open (touched at finish())."""
+    if _state.get(doc.Name, {}).get("warned"):
+        return True
+    try:
+        return bool(App.getCompatFlag(doc, "LegacyCopy"))
+    except Exception:  # a build without the flags
+        return False
 
 
 def notComparedOf(doc):

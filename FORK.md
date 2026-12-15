@@ -668,7 +668,8 @@ names it.
 | `fix/i1425-fillet-purge` | fix | ops#1425 | - | `integration` `eeef52e297` | `7e269fd591` (fork PR 721), 2026-12-14 | never (fork GUI fix) |
 | `fix/i1215-logo-129` | fix | ops#1215 | - | `integration` `7e69fc5f20` | `154207baf7` (fork PR 723), 2026-12-14 | never (fork feature; the sliver merge's rule 5 for tilted walls, gated off by default) |
 | `fix/i1428-refine-cocircular` | fix | ops#1428 | - | `integration` `eeef52e297` | `27d472534a` (fork PR 722), 2026-12-14 | never (fork feature) |
-| `fix/i1432-refine-ring-tolerance` | fix | ops#1432 | - | `integration` `fc0a5f70b3` (PR 722's head, merged in 27d472534a) | (fork PR 724) | never (fork fix; the B-spline merge's tolerance check) |
+| `fix/i1432-refine-ring-tolerance` | fix | ops#1432 | - | `integration` `fc0a5f70b3` (PR 722's head, merged in 27d472534a) | `ee831bf973` (fork PR 724), 2026-12-14 | never (fork fix; the B-spline merge's tolerance check) |
+| `fix/i-upgrade-check-speed` | fix | ops#1449 | - | `integration` `154207baf7` | (fork PR 726) | never (fork fix) |
 
 ## Fork-only commits in carried topics
 

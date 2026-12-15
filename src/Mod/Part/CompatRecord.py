@@ -106,16 +106,22 @@ _FILLET_EDGES = "Part::PropertyFilletEdges"
 # ---------------------------------------------------------------------------------------------
 
 
-def record(doc, names=True):
-    """The record of `doc` as it is now: a dict that `json.dump` writes."""
+def record(doc, names=True, shapes=None, only=None):
+    """The record of `doc` as it is now: a dict that `json.dump` writes.
+
+    With `shapes` (a dict), each object's shape is not measured: it is put in `shapes` by object
+    name and its entry's "shape" is None, for the caller to fill (`shapeEntry`), as the difference
+    check at an open does for the shapes that changed (CompatCheck, ops#1449). `only`: the names of
+    the objects to record, all by default."""
     masker = _Masker(doc)
     objects = {}
     for obj in doc.Objects:
-        objects[obj.Name] = _object(obj, doc, masker, names)
+        if only is None or obj.Name in only:
+            objects[obj.Name] = _object(obj, doc, masker, names, shapes)
     return {"format": FORMAT, "objects": objects}
 
 
-def _object(obj, doc, masker, names):
+def _object(obj, doc, masker, names, shapes=None):
     entry = {
         "type": obj.TypeId,
         "id": obj.ID,
@@ -158,7 +164,11 @@ def _object(obj, doc, masker, names):
         entry["refs"] = refs
     shape = _shapeOf(obj)
     if shape is not None:
-        entry["shape"] = _shapeEntry(shape)
+        if shapes is not None:
+            shapes[obj.Name] = shape
+            entry["shape"] = None
+        else:
+            entry["shape"] = _shapeEntry(shape)
         if names and not shape.isNull() and not _infinite(shape):
             entry["names"] = _names(shape, masker)
     guesses = _guesses(obj)
@@ -497,7 +507,7 @@ def _infinite(shape):
     """Whether the shape is unbounded as a whole (a datum plane's face, a binder of one): no
     solid, and every face (with no faces, every edge) unbounded. Its area and centre are then
     noise at the scale of infinity, not values."""
-    if shape.isNull() or shape.Solids or not _unbounded(shape):
+    if shape.isNull() or shape.countElement("Solid") or not _unbounded(shape):
         return False
     elements = shape.Faces or shape.Edges
     return bool(elements) and all(_unbounded(e) for e in elements)
@@ -538,36 +548,162 @@ def _plane(shape):
     return {"normal": _vector(normal), "offset": float(normal.dot(faces[0].Surface.Position))}
 
 
-def _shapeEntry(shape):
+def shapeEntry(shape, explain=True):
+    """A shape's entry in a record (`_shapeEntry`); without `explain`, without its `boxExact`
+    (`boxExactOf` adds it)."""
+    return _shapeEntry(shape, explain)
+
+
+def boxExactOf(shape, entry):
+    """Adds `boxExact` to `entry`, the entry of `shape` made without it (`shapeEntry(shape,
+    False)`): the entry `_shapeEntry` makes."""
+    if isinstance(entry, dict) and isinstance(entry.get("box"), list):
+        bounded, _unboundedCount = _bounded(shape)
+        if bounded is not None:
+            entry.update(_boxExplanation(bounded, entry["box"]))
+    return entry
+
+
+# A digest of a shape's BRep text, with a zero's sign left out ("-0" reads as "0"): two shapes
+# with one digest have the same topology, in the same order, and the same geometry to the 17
+# significant digits the text holds, which give back each double exactly. The difference check at an open measures only the shapes whose digest a
+# recompute changed (ops#1449): a recompute of unchanged code writes the saved text again, but
+# for the sign of some zero components of a direction.
+_SIGNED_ZERO = re.compile(r"(?<![0-9.eE+-])-0(?![0-9.eE])")
+
+
+def shapeDigest(shape):
+    """The digest of `shape` (`_SIGNED_ZERO`), or None for a null shape or one that can't be
+    written."""
+    import hashlib
+
+    if shape is None or shape.isNull():
+        return None
+    try:
+        text = shape.exportBrepToString()
+    except Exception:
+        return None
+    return hashlib.sha1(_SIGNED_ZERO.sub("0", text).encode()).hexdigest()
+
+
+def shapeDigests(shapes):
+    """[`shapeDigest(s)` for s in shapes], written in parallel by `Part.shapeDigests` where the
+    build has it."""
+    import Part
+
+    if hasattr(Part, "shapeDigests"):
+        return Part.shapeDigests(list(shapes))
+    return [shapeDigest(s) for s in shapes]
+
+
+def _shapeEntry(shape, explain=True):
     """The shape's type, volume, area, exact bounding box, element counts and centre. An unbounded
     shape by its type, counts and, for a plane, the plane (a binder of a datum plane: its placement
     is another object's). A shape holding unbounded parts beside bounded ones (a compound of a
     solid and a datum plane) records the bounded ones in full and counts the others."""
+    start, bounded = _entryStart(shape)
+    if bounded is None:
+        return start
+    entry = _entryOf(start, _measures(bounded))
+    if explain:
+        entry.update(_boxExplanation(bounded, entry["box"]))
+    return entry
+
+
+def _entryStart(shape):
+    """What of `shape`'s entry needs no measuring: (the whole entry, None) for a null or an
+    unbounded shape; else ((type, counts, unbounded parts), the bounded part to measure).
+    `countElement` counts what `len(shape.Solids)` etc. count, without a list of sub-shapes."""
     if shape.isNull():
-        return None
-    counts = [len(shape.Solids), len(shape.Faces), len(shape.Edges), len(shape.Vertexes)]
+        return None, None
+    counts = [shape.countElement(t) for t in ("Solid", "Face", "Edge", "Vertex")]
     if _infinite(shape):
         entry = {"type": shape.ShapeType, "infinite": True, "counts": counts}
         plane = _plane(shape)
         if plane:
             entry["plane"] = plane
-        return entry
+        return entry, None
     bounded, unbounded = _bounded(shape)
     if bounded is None:
-        return {"type": shape.ShapeType, "infinite": True, "counts": counts}
+        return {"type": shape.ShapeType, "infinite": True, "counts": counts}, None
+    return (shape.ShapeType, counts, unbounded), bounded
+
+
+def _measures(bounded):
+    """(volume, area, optimal box, centre) of a shape's bounded part, as an entry holds them."""
     box = bounded.optimalBoundingBox(False, False)
+    return (
+        float(bounded.Volume) if bounded.countElement("Solid") else 0.0,
+        float(bounded.Area),
+        [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax],
+        _centre(bounded),
+    )
+
+
+def _entryOf(start, measures):
+    shapeType, counts, unbounded = start
+    volume, area, box, centre = measures
     entry = {
-        "type": shape.ShapeType,
-        "volume": float(bounded.Volume) if bounded.Solids else 0.0,
-        "area": float(bounded.Area),
-        "box": [box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax],
+        "type": shapeType,
+        "volume": volume,
+        "area": area,
+        "box": box,
         "counts": counts,
-        "centre": _centre(bounded),
+        "centre": centre,
     }
     if unbounded:
         entry["unbounded"] = unbounded
-    entry.update(_boxExplanation(bounded, entry["box"]))
     return entry
+
+
+def _centreKind(shape):
+    """Which centre `_centre` reads for `shape`, as `Part.shapeMeasures` takes it: -1 a
+    degenerate edge's point (not measured), 1 a solid's CenterOfMass, 2 a shell's or face's, 3 an
+    edge's or wire's, 0 CenterOfGravity (the other types have no CenterOfMass)."""
+    import Part
+
+    if _degeneratePoint(shape) is not None:
+        return -1
+    if isinstance(shape, Part.Solid):
+        return 1
+    if isinstance(shape, (Part.Shell, Part.Face)):
+        return 2
+    if isinstance(shape, (Part.Edge, Part.Wire)):
+        return 3
+    return 0
+
+
+def shapeEntries(shapes):
+    """[`shapeEntry(s, False)` for s in shapes], their volumes, areas, boxes and centres measured
+    in parallel by `Part.shapeMeasures` where the build has it (the same calls as the shape's
+    properties, so the same values; ops#1449). A shape it can't measure is measured here."""
+    import Part
+
+    starts = [_entryStart(s) for s in shapes]
+    todo = [i for i, (_start, bounded) in enumerate(starts) if bounded is not None]
+    measured = {}
+    if todo and hasattr(Part, "shapeMeasures"):
+        kinds = [_centreKind(starts[i][1]) for i in todo]
+        try:
+            results = Part.shapeMeasures([(starts[i][1], k) for i, k in zip(todo, kinds)])
+        except Exception:
+            results = [None] * len(todo)
+        for i, kind, result in zip(todo, kinds, results):
+            if result is None:
+                continue
+            volume, area, box, centre = result
+            if kind == -1:
+                centre = _vector(_degeneratePoint(starts[i][1]))
+            elif centre is not None:
+                centre = [float(c) for c in centre]
+            measured[i] = (float(volume), float(area), [float(x) for x in box], centre)
+    out = []
+    for i, (start, bounded) in enumerate(starts):
+        if bounded is None:
+            out.append(start)
+        else:
+            out.append(_entryOf(start, measured[i] if i in measured else _measures(bounded)))
+    return out
 
 
 # FreeCAD-CH (ops#855, ops#785): OCCT's optimal box (`box` above) of a curved face lands, on some
