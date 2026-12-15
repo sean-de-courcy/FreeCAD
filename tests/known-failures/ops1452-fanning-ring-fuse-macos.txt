@@ -1,0 +1,10 @@
+# The twisted (fanning) loft ring of test 18 on macOS arm64, found by fork PR 727's local Mac check (ops#673
+# 7725593618, 7725833805). Windows builds it in sectors (F50); on the Mac, Corner2Part refuses and OCCT's valid F62
+# stands, as on integration before PR 727, so the Mac has no regression. Every stage before the fuse agrees between
+# the platforms; OCCT's fuse of the rounds then differs on arm64. An open item, not an exemption (c909, 12-15):
+# the Mac's fanning ring stays "not done" until ops#1452 fixes it. Remove the entry then.
+
+issue: ops#1452
+
+reason: on macOS arm64 the fanning ring is OCCT's F62, not the sectors' F50 ("62 != 50", subtests phi=10.0 and phi=15.0): at phi 10 OCCT's fuse of the rounds gives 3 solids; at phi 15 the result holds a tolerance of 30.1 after refine or the rails' unify
+cli  parttests.FilletFallbackTest.RingMitreTest.testFanningLoftRingInSectors  macos
