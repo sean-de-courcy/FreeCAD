@@ -838,6 +838,27 @@ PartExport std::string wrongWay(
     const Request& request
 );
 
+/** The dress-up contract's measures of \a result, report-only (notes/fillet-contract-design.md, ops#1303):
+ * tab-separated, never throws. Validity by the narrowed and the whole check and their agreement;
+ * solids; contour edges, closed or open with its ends; dV and how it was integrated; the expected
+ * change (the section's area along its centroid's path, signed), dV over it, and the open
+ * contour's excess per end over size^3; the sign. For a constant-radius fillet: faces owned / with
+ * one rail / unowned, unowned area over r^2, rails / samples, exempt edges, samples whose round
+ * lies on the other side of its support than the edge's wedge says, the largest rail angle
+ * (degrees, with the base edge), the largest ball-centre error against the other support and
+ * against the round itself (mm). \a edges: the selection and the maker's contours. \a chamferMode: -1 for a
+ * fillet; a chamfer's 0 equal distances, 1 two distances, 2 distance and angle (\a size2 in degrees).
+ */
+PartExport std::string contractMeasure(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    bool fillet,
+    double size1,
+    double size2,
+    int chamferMode
+);
+
 /** Whether one of a fillet's edges is a concave arc ending at a vertex of 4 edges where its tangent
  * chain turns convex (Nest Cover #151; the construction's VertexClass::Overflow). OCCT stops its
  * contour there and builds ends Onshape doesn't (oracle 17 Q-OVF: a valid solid, 2 faces too many,

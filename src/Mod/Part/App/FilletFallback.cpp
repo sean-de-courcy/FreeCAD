@@ -77,6 +77,7 @@
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <GeomAPI_IntCS.hxx>
 #include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomLProp_SLProps.hxx>
 #include <GeomAPI.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_CompCurveToBSplineCurve.hxx>
@@ -27453,6 +27454,760 @@ std::string wrongWay(
     catch (const std::exception&) {
         return {};
     }
+}
+
+namespace
+{
+/// The face's outward normal at a point at most 1e-4 from it, on any surface (the contract's
+/// report, notes/fillet-contract-design.md): false where the point does not project
+bool contractNormal(const TopoDS_Face& face, const gp_Pnt& point, gp_Dir& normal)
+{
+    TopLoc_Location location;
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+    if (surface.IsNull()) {
+        return false;
+    }
+    const gp_Pnt local = point.Transformed(location.Transformation().Inverted());
+    Handle(ShapeAnalysis_Surface) analysis = new ShapeAnalysis_Surface(surface);
+    const gp_Pnt2d uv = analysis->ValueOfUV(local, 1e-7);
+    if (analysis->Gap() > 1e-4) {
+        return false;
+    }
+    GeomLProp_SLProps props(surface, uv.X(), uv.Y(), 1, 1e-9);
+    if (!props.IsNormalDefined()) {
+        return false;
+    }
+    gp_Dir n = props.Normal().Transformed(location.Transformation());
+    if (face.Orientation() == TopAbs_REVERSED) {
+        n.Reverse();
+    }
+    normal = n;
+    return true;
+}
+
+/// The nearest point of a face's untrimmed surface and its distance; false where it does not
+/// project (a point on a cylinder's axis, a torus's spine)
+bool contractProject(const TopoDS_Face& face, const gp_Pnt& point, gp_Pnt& nearest, double& distance)
+{
+    TopLoc_Location location;
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+    if (surface.IsNull()) {
+        return false;
+    }
+    if (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        surface = trimmed->BasisSurface();
+    }
+    const gp_Pnt local = point.Transformed(location.Transformation().Inverted());
+    GeomAPI_ProjectPointOnSurf projection(local, surface);
+    if (projection.NbPoints() == 0) {
+        return false;
+    }
+    nearest = projection.NearestPoint().Transformed(location.Transformation());
+    distance = projection.LowerDistance();
+    return true;
+}
+
+bool contractInside(const TopoDS_Face& face, const gp_Pnt& point)
+{
+    BRepClass_FaceClassifier classifier(face, point, 1e-6);
+    return classifier.State() == TopAbs_IN;
+}
+
+/// A point inside the face (not on its boundary): a parameter grid searched from the middle
+gp_Pnt contractInnerPoint(const TopoDS_Face& face)
+{
+    double u0 = 0.0;
+    double u1 = 0.0;
+    double v0 = 0.0;
+    double v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    BRepAdaptor_Surface surface(face, Standard_True);
+    constexpr int n = 7;
+    for (int ring = 0; ring <= n / 2; ++ring) {
+        for (int i = -ring; i <= ring; ++i) {
+            for (int j = -ring; j <= ring; ++j) {
+                if (std::max(std::abs(i), std::abs(j)) != ring) {
+                    continue;
+                }
+                const double u = u0 + (u1 - u0) * (0.5 + double(i) / (n + 1));
+                const double v = v0 + (v1 - v0) * (0.5 + double(j) / (n + 1));
+                BRepClass_FaceClassifier classifier;
+                classifier.Perform(face, gp_Pnt2d(u, v), 1e-9);
+                if (classifier.State() == TopAbs_IN) {
+                    return surface.Value(u, v);
+                }
+            }
+        }
+    }
+    return surface.Value((u0 + u1) / 2, (v0 + v1) / 2);
+}
+
+/// The volume between the faces two shapes don't share, adaptively integrated
+double contractChangedVolume(const TopoDS_Shape& before, const TopoDS_Shape& after)
+{
+    TopTools_IndexedMapOfShape old;
+    TopTools_IndexedMapOfShape now;
+    TopExp::MapShapes(before, TopAbs_FACE, old);
+    TopExp::MapShapes(after, TopAbs_FACE, now);
+    BRep_Builder builder;
+    TopoDS_Compound changed;
+    builder.MakeCompound(changed);
+    auto addUnshared = [&](const TopTools_IndexedMapOfShape& faces,
+                           const TopTools_IndexedMapOfShape& others,
+                           bool reversed) {
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const TopoDS_Shape& face = faces(i);
+            const int j = others.FindIndex(face);
+            if (j > 0 && others(j).IsEqual(face)) {
+                continue;
+            }
+            builder.Add(changed, reversed ? face.Reversed() : face);
+        }
+    };
+    addUnshared(now, old, false);
+    addUnshared(old, now, true);
+    return MassProperties::volume(changed, true);
+}
+
+/// The direction into a face from a point of its edge, square to the edge's tangent
+bool contractInto(
+    const TopoDS_Face& face,
+    const gp_Dir& normal,
+    const gp_Pnt& p,
+    const gp_Vec& tangent,
+    double step,
+    gp_Vec& into
+)
+{
+    gp_Vec d = gp_Vec(normal).Crossed(tangent);
+    if (d.Magnitude() < 1e-12) {
+        return false;
+    }
+    d.Normalize();
+    if (contractInside(face, p.Translated(d * step))) {
+        into = d;
+        return true;
+    }
+    if (contractInside(face, p.Translated(-d * step))) {
+        into = -d;
+        return true;
+    }
+    return false;
+}
+
+/// At a point of an edge between two faces: the directions into each face, square to the
+/// edge, the angle between them, and s = +1 where the wedge holds material (convex), -1 air
+struct ContractWedge
+{
+    gp_Pnt point;
+    gp_Vec into1;
+    gp_Vec into2;
+    double alpha = 0.0;
+    int s = 0;
+};
+
+bool contractWedge(
+    const TopoDS_Edge& edge,
+    const TopoDS_Face& f1,
+    const TopoDS_Face& f2,
+    double parameter,
+    double step,
+    ContractWedge& wedge
+)
+{
+    BRepAdaptor_Curve curve(edge);
+    gp_Vec tangent;
+    curve.D1(parameter, wedge.point, tangent);
+    if (tangent.Magnitude() < 1e-12) {
+        return false;
+    }
+    gp_Dir n1;
+    gp_Dir n2;
+    if (!contractNormal(f1, wedge.point, n1) || !contractNormal(f2, wedge.point, n2)) {
+        return false;
+    }
+    if (!contractInto(f1, n1, wedge.point, tangent, step, wedge.into1)
+        || !contractInto(f2, n2, wedge.point, tangent, step, wedge.into2)) {
+        return false;
+    }
+    wedge.alpha = wedge.into1.Angle(wedge.into2);
+    // Into face 1 is against face 2's outward normal where the wedge is material
+    const double turn = wedge.into1.Dot(gp_Vec(n2));
+    if (std::abs(turn) < 1e-9 || wedge.alpha < 1e-6 || wedge.alpha > M_PI - 1e-6) {
+        return false;
+    }
+    wedge.s = turn < 0 ? 1 : -1;
+    return true;
+}
+
+/// A round of radius r in a wedge of angle alpha: the area of the material it removes or adds,
+/// and that section's centroid's distance from the corner along the bisector (kite less sector)
+void contractRoundSection(double alpha, double r, double& area, double& centroid)
+{
+    const double beta = alpha / 2;
+    const double gamma = M_PI / 2 - beta;
+    const double d = r / std::sin(beta);
+    const double t = r / std::tan(beta);
+    const double kite = r * t;
+    const double kiteX = (t * std::cos(beta) + d) / 3;
+    const double sector = r * r * gamma;
+    const double sectorX = d - 2 * r * std::cos(beta) / (3 * gamma);
+    area = kite - sector;
+    centroid = area > 0 ? (kite * kiteX - sector * sectorX) / area : 0.0;
+}
+
+/// How far the round's face is from the ball of radius r about the centre: in closed form for a
+/// cylinder, torus or sphere (a projection from the axis or spine is degenerate), else by
+/// projection
+bool contractBallError(const TopoDS_Face& face, const gp_Pnt& centre, double r, double& error)
+{
+    BRepAdaptor_Surface surface(face, Standard_False);
+    switch (surface.GetType()) {
+        case GeomAbs_Cylinder: {
+            const gp_Cylinder c = surface.Cylinder();
+            error = std::abs(c.Radius() - r) + gp_Lin(c.Axis()).Distance(centre);
+            return true;
+        }
+        case GeomAbs_Sphere: {
+            const gp_Sphere sphere = surface.Sphere();
+            error = std::abs(sphere.Radius() - r) + sphere.Location().Distance(centre);
+            return true;
+        }
+        case GeomAbs_Torus: {
+            const gp_Torus t = surface.Torus();
+            const gp_Vec v(t.Location(), centre);
+            const gp_Vec axis(t.Axis().Direction());
+            const double along = v.Dot(axis);
+            const double radial = (v - axis * along).Magnitude();
+            error = std::abs(t.MinorRadius() - r)
+                + std::hypot(radial - t.MajorRadius(), along);
+            return true;
+        }
+        default: {
+            gp_Pnt n;
+            double d = 0.0;
+            if (!contractProject(face, centre, n, d)) {
+                return false;
+            }
+            error = std::abs(d - r);
+            return true;
+        }
+    }
+}
+
+/// Whether a contour vertex is smooth: two contour edges meeting tangent there
+bool contractSmoothVertex(const TopoDS_Vertex& vertex, const TopoDS_Edge& a, const TopoDS_Edge& b)
+{
+    auto tangentAt = [&](const TopoDS_Edge& edge, gp_Vec& tangent) {
+        BRepAdaptor_Curve curve(edge);
+        const double at = BRep_Tool::Parameter(vertex, edge);
+        gp_Pnt p;
+        curve.D1(at, p, tangent);
+        return tangent.Magnitude() > 1e-12;
+    };
+    gp_Vec ta;
+    gp_Vec tb;
+    if (!tangentAt(a, ta) || !tangentAt(b, tb)) {
+        return false;
+    }
+    const double angle = ta.Angle(tb);
+    return std::min(angle, M_PI - angle) < M_PI / 180;
+}
+}  // namespace
+
+std::string contractMeasure(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    const std::vector<TopoDS_Shape>& edges,
+    bool fillet,
+    double size1,
+    double size2,
+    int chamferMode
+)
+{
+    std::ostringstream out;
+    out.precision(6);
+    try {
+        // 1. Validity, the narrowed check against the whole one
+        const bool narrow = KernelBudget::checkValidChanged(result, base);
+        const bool full = BRepCheck_Analyzer(result).IsValid();
+        out << (narrow ? "valid" : "invalid") << '\t' << (full ? "valid" : "invalid") << '\t'
+            << (narrow == full ? "agree" : "DISAGREE") << '\t' << countSolids(result);
+
+        // The contour, once each edge; its ends and its corners (vertices where it is not G1)
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndUniqueAncestors(base, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        std::vector<TopoDS_Edge> contour;
+        int foreign = 0;
+        for (const auto& edge : edges) {
+            if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
+                continue;
+            }
+            if (!edgeFaces.Contains(edge)) {
+                ++foreign;
+                continue;
+            }
+            if (std::none_of(contour.begin(), contour.end(), [&](const TopoDS_Edge& e) {
+                    return e.IsSame(edge);
+                })) {
+                contour.push_back(TopoDS::Edge(edge));
+            }
+        }
+        TopTools_IndexedDataMapOfShapeListOfShape contourVertices;
+        for (const auto& edge : contour) {
+            for (TopExp_Explorer xv(edge, TopAbs_VERTEX); xv.More(); xv.Next()) {
+                if (!contourVertices.Contains(xv.Current())) {
+                    contourVertices.Add(xv.Current(), TopTools_ListOfShape());
+                }
+                // Once per occurrence: a closed edge's one vertex is met twice
+                contourVertices.ChangeFromKey(xv.Current()).Append(edge);
+            }
+        }
+        int ends = 0;
+        int corners = 0;
+        for (int i = 1; i <= contourVertices.Extent(); ++i) {
+            const auto& list = contourVertices(i);
+            if (list.Extent() == 1) {
+                ++ends;
+            }
+            else if (list.Extent() == 2) {
+                if (!contractSmoothVertex(
+                        TopoDS::Vertex(contourVertices.FindKey(i)),
+                        TopoDS::Edge(list.First()),
+                        TopoDS::Edge(list.Last())
+                    )) {
+                    ++corners;
+                }
+            }
+            else {
+                ++corners;
+            }
+        }
+
+        // 3. The expected change: the section's area along its centroid's path, by Gauss points
+        // over each edge's whole range, signed (convex removes)
+        struct Contour
+        {
+            TopoDS_Edge edge;
+            TopoDS_Face s1;
+            TopoDS_Face s2;
+        };
+        std::vector<Contour> data;
+        double expected = 0.0;
+        bool expectedKnown = !(fillet && std::abs(size1 - size2) > 1e-9) && foreign == 0;
+        int convex = 0;
+        int concave = 0;
+        const double d1 = size1;
+        const double chamferD2 = chamferMode == 0 ? size1 : size2;
+        static const double gaussX[5] = {-0.906179845938664, -0.538469310105683, 0.0,
+                                         0.538469310105683, 0.906179845938664};
+        static const double gaussW[5] = {0.236926885056189, 0.478628670499366, 0.568888888888889,
+                                         0.478628670499366, 0.236926885056189};
+        for (const auto& edge : contour) {
+            if (edgeFaces.FindFromKey(edge).Extent() != 2) {
+                expectedKnown = false;
+                continue;
+            }
+            Contour c;
+            c.edge = edge;
+            c.s1 = TopoDS::Face(edgeFaces.FindFromKey(edge).First());
+            c.s2 = TopoDS::Face(edgeFaces.FindFromKey(edge).Last());
+            data.push_back(c);
+            BRepAdaptor_Curve curve(edge);
+            const double first = curve.FirstParameter();
+            const double last = curve.LastParameter();
+            const double length = GCPnts_AbscissaPoint::Length(curve);
+            const double step = std::max(1e-5, 1e-3 * std::min(length, std::max(size1, 1e-3)));
+            const int pieces = curve.GetType() == GeomAbs_Line ? 1 : 8;
+            // The centroid's point and the section's area at a parameter
+            auto section = [&](double parameter, gp_Pnt& g, double& area, int& s) {
+                ContractWedge w;
+                if (!contractWedge(edge, c.s1, c.s2, parameter, step, w)) {
+                    return false;
+                }
+                s = w.s;
+                gp_Vec offset;
+                if (fillet) {
+                    double centroid = 0.0;
+                    contractRoundSection(w.alpha, size1, area, centroid);
+                    gp_Vec bisector = w.into1 + w.into2;
+                    if (bisector.Magnitude() > 1e-12) {
+                        offset = bisector.Normalized() * centroid;
+                    }
+                }
+                else {
+                    double d2 = chamferD2;
+                    if (chamferMode == 2) {
+                        // size2 is the angle (degrees) at the first distance's face
+                        const double phi = size2 * M_PI / 180;
+                        d2 = d1 * std::sin(phi) / std::sin(w.alpha + phi);
+                    }
+                    area = 0.5 * d1 * d2 * std::sin(w.alpha);
+                    // The triangle's centroid; d1 taken on the edge's first face (a flipped
+                    // chamfer's is not read)
+                    offset = (w.into1 * d1 + w.into2 * d2) / 3;
+                }
+                g = w.point.Translated(offset);
+                return true;
+            };
+            const double piece = (last - first) / pieces;
+            const double h = std::max(1e-7, 1e-5 * piece);
+            for (int k = 0; k < pieces && expectedKnown; ++k) {
+                const double mid = first + (k + 0.5) * piece;
+                for (int q = 0; q < 5; ++q) {
+                    const double at = mid + gaussX[q] * piece / 2;
+                    gp_Pnt g;
+                    gp_Pnt g0;
+                    gp_Pnt g1;
+                    double area = 0.0;
+                    double unused = 0.0;
+                    int s = 0;
+                    int s0 = 0;
+                    int s1 = 0;
+                    if (!section(at, g, area, s) || !section(at - h, g0, unused, s0)
+                        || !section(at + h, g1, unused, s1) || s0 != s || s1 != s) {
+                        expectedKnown = false;
+                        break;
+                    }
+                    (s > 0 ? convex : concave) += 1;
+                    const double speed = g0.Distance(g1) / (2 * h);
+                    expected += -s * area * speed * gaussW[q] * piece / 2;
+                }
+            }
+        }
+
+        // dV, and its ratio to the expected change
+        bool analytic = true;
+        double change = changedVolumeBy(base, result, false, analytic);
+        if (!analytic) {
+            change = contractChangedVolume(base, result);
+        }
+        const char* signText = convex > 0 && concave > 0 ? "mixed"
+            : (convex > 0 ? (change <= 1e-6 ? "ok" : "WRONG")
+                          : (concave > 0 ? (change >= -1e-6 ? "ok" : "WRONG") : "n/a"));
+        out << '\t' << contour.size() << '\t' << (ends + corners == 0 ? "closed" : "open") << ends
+            << '+' << corners << '\t' << change << '\t' << (analytic ? "exact" : "adaptive") << '\t';
+        if (expectedKnown && std::abs(expected) > 1e-15) {
+            const double scale = std::max(size1, chamferMode == 2 ? 0.0 : size2);
+            out << expected << '\t' << change / expected << '\t'
+                << (ends + corners > 0 && scale > 0
+                        ? (std::abs(change) - std::abs(expected))
+                            / ((ends + corners) * scale * scale * scale)
+                        : 0.0);
+        }
+        else {
+            out << "n/a\tn/a\tn/a";
+        }
+        out << '\t' << signText;
+
+        // 2. The definition: constant-radius fillets only
+        if (!fillet || std::abs(size1 - size2) > 1e-9 || size1 <= 0) {
+            out << "\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a";
+            return out.str();
+        }
+        const double r = size1;
+        TopTools_IndexedMapOfShape baseFaces;
+        TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
+        TopTools_IndexedDataMapOfShapeListOfShape resultEdgeFaces;
+        TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, resultEdgeFaces);
+        // The base face a result face is part of: the same face, or one on the same surface that
+        // holds a point inside it (a new round coaxial with an older one is not that one)
+        std::vector<std::pair<TopoDS_Face, TopoDS_Face>> images;
+        auto baseImage = [&](const TopoDS_Face& face) -> TopoDS_Face {
+            const int same = baseFaces.FindIndex(face);
+            if (same > 0) {
+                return TopoDS::Face(baseFaces(same));
+            }
+            for (const auto& known : images) {
+                if (known.first.IsSame(face)) {
+                    return known.second;
+                }
+            }
+            TopoDS_Face found;
+            bool haveInner = false;
+            gp_Pnt inner;
+            for (int i = 1; i <= baseFaces.Extent() && found.IsNull(); ++i) {
+                const TopoDS_Face& b = TopoDS::Face(baseFaces(i));
+                if (!sameDomain(face, b)) {
+                    continue;
+                }
+                if (!haveInner) {
+                    inner = contractInnerPoint(face);
+                    haveInner = true;
+                }
+                if (contractInside(b, inner)) {
+                    found = b;
+                }
+            }
+            images.emplace_back(face, found);
+            return found;
+        };
+        // A base face meeting a support along a common edge G1 (the roll-on support)
+        auto tangentNeighbour = [&](const TopoDS_Face& face, const TopoDS_Face& support) {
+            if (face.IsSame(support)) {
+                return false;
+            }
+            for (TopExp_Explorer x(support, TopAbs_EDGE); x.More(); x.Next()) {
+                if (!edgeFaces.Contains(x.Current())) {
+                    continue;
+                }
+                bool shared = false;
+                for (const auto& f : edgeFaces.FindFromKey(x.Current())) {
+                    shared = shared || f.IsSame(face);
+                }
+                if (!shared) {
+                    continue;
+                }
+                BRepAdaptor_Curve curve(TopoDS::Edge(x.Current()));
+                const gp_Pnt mid
+                    = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+                gp_Dir a;
+                gp_Dir b;
+                if (contractNormal(face, mid, a) && contractNormal(support, mid, b)
+                    && a.Angle(b) < 0.6 * M_PI / 180) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // Which support of the contour edge a base image is: 1, 2 or 0
+        auto supportOf = [&](const Contour& c, const TopoDS_Face& image) {
+            if (image.IsSame(c.s1)) {
+                return 1;
+            }
+            if (image.IsSame(c.s2)) {
+                return 2;
+            }
+            if (tangentNeighbour(image, c.s1)) {
+                return 1;
+            }
+            if (tangentNeighbour(image, c.s2)) {
+                return 2;
+            }
+            return 0;
+        };
+        int owned = 0;
+        int oneRail = 0;
+        int unowned = 0;
+        double unownedArea = 0.0;
+        int rails = 0;
+        int samples = 0;
+        int skipped = 0;
+        int exempt = 0;
+        int sideDisagree = 0;
+        double worstAngle = 0.0;
+        double worstCentre = 0.0;
+        double worstBall = 0.0;
+        int worstEdge = 0;
+        TopTools_IndexedMapOfShape baseEdges;
+        TopExp::MapShapes(base, TopAbs_EDGE, baseEdges);
+        for (TopExp_Explorer xf(result, TopAbs_FACE); xf.More(); xf.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(xf.Current());
+            if (!baseImage(face).IsNull()) {
+                continue;
+            }
+            // F's edges, each with the face across and its base image
+            struct Across
+            {
+                TopoDS_Edge edge;
+                TopoDS_Face face;
+                TopoDS_Face image;
+            };
+            std::vector<Across> around;
+            for (TopExp_Explorer xe(face, TopAbs_EDGE); xe.More(); xe.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(xe.Current());
+                if (BRep_Tool::Degenerated(edge) || !resultEdgeFaces.Contains(edge)) {
+                    continue;
+                }
+                for (const auto& f : resultEdgeFaces.FindFromKey(edge)) {
+                    if (!f.IsSame(face)) {
+                        around.push_back({edge, TopoDS::Face(f), baseImage(TopoDS::Face(f))});
+                    }
+                }
+            }
+            // Its owner: a contour edge both of whose supports (or their roll-ons) F borders;
+            // several: the nearest to a point inside F
+            auto borders = [&](const Contour& c, bool& one, bool& two) {
+                one = false;
+                two = false;
+                for (const auto& a : around) {
+                    if (!a.image.IsNull()) {
+                        const int which = supportOf(c, a.image);
+                        one = one || which == 1;
+                        two = two || which == 2;
+                    }
+                }
+            };
+            const Contour* owner = nullptr;
+            double nearest = std::numeric_limits<double>::infinity();
+            bool anySupport = false;
+            std::optional<TopoDS_Vertex> inner;
+            int owners = 0;
+            for (const auto& c : data) {
+                bool one = false;
+                bool two = false;
+                borders(c, one, two);
+                anySupport = anySupport || one || two;
+                if (!(one && two)) {
+                    continue;
+                }
+                ++owners;
+                if (owners == 1) {
+                    owner = &c;
+                    continue;
+                }
+                if (!inner) {
+                    inner = BRepBuilderAPI_MakeVertex(contractInnerPoint(face)).Vertex();
+                }
+                if (nearest == std::numeric_limits<double>::infinity()) {
+                    BRepExtrema_DistShapeShape d(*inner, owner->edge);
+                    nearest = d.IsDone() && d.NbSolution() > 0 ? d.Value() : nearest;
+                }
+                BRepExtrema_DistShapeShape d(*inner, c.edge);
+                if (d.IsDone() && d.NbSolution() > 0 && d.Value() < nearest) {
+                    nearest = d.Value();
+                    owner = &c;
+                }
+            }
+            if (!owner) {
+                if (anySupport) {
+                    ++oneRail;
+                }
+                else {
+                    ++unowned;
+                    GProp_GProps props;
+                    BRepGProp::SurfaceProperties(face, props);
+                    unownedArea += props.Mass() / (r * r);
+                }
+                continue;
+            }
+            ++owned;
+            // The rails: F's edges against the two supports; the other support of a rail is the
+            // face across F's opposite rail
+            std::vector<const Across*> rail1;
+            std::vector<const Across*> rail2;
+            for (const auto& a : around) {
+                const int which = a.image.IsNull() ? 0 : supportOf(*owner, a.image);
+                if (which == 1) {
+                    rail1.push_back(&a);
+                }
+                else if (which == 2) {
+                    rail2.push_back(&a);
+                }
+                else {
+                    ++exempt;
+                }
+            }
+            Handle(Geom_Curve) ownerCurve;
+            double ownerFirst = 0.0;
+            double ownerLast = 0.0;
+            ownerCurve = BRep_Tool::Curve(owner->edge, ownerFirst, ownerLast);
+            auto sample = [&](const Across& a, const std::vector<const Across*>& others) {
+                ++rails;
+                BRepAdaptor_Curve curve(a.edge);
+                for (double at : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                    gp_Pnt p;
+                    gp_Vec tangent;
+                    curve.D1(
+                        curve.FirstParameter() + at * (curve.LastParameter() - curve.FirstParameter()),
+                        p,
+                        tangent
+                    );
+                    gp_Dir nf;
+                    gp_Dir nn;
+                    gp_Vec into;
+                    if (!contractNormal(face, p, nf) || !contractNormal(a.face, p, nn)
+                        || !contractInto(face, nf, p, tangent, std::max(1e-5, 1e-3 * r), into)) {
+                        ++skipped;
+                        continue;
+                    }
+                    ++samples;
+                    const double angle = nf.Angle(nn) * 180 / M_PI;
+                    if (angle > worstAngle) {
+                        worstAngle = angle;
+                        worstEdge = baseEdges.FindIndex(owner->edge);
+                    }
+                    // s from F, locally: a point of F a little into it, against N's outward side
+                    // (the ball inside the material) or not
+                    gp_Pnt q;
+                    double gap = 0.0;
+                    if (!contractProject(face, p.Translated(into * (0.3 * r)), q, gap)) {
+                        ++skipped;
+                        continue;
+                    }
+                    const double side = gp_Vec(p, q).Dot(gp_Vec(nn));
+                    if (std::abs(side) < 1e-9 * r) {
+                        ++skipped;
+                        continue;
+                    }
+                    const int s = side < 0 ? 1 : -1;
+                    // The edge's own wedge where the sample projects on it
+                    if (!ownerCurve.IsNull()) {
+                        GeomAPI_ProjectPointOnCurve onEdge(p, ownerCurve, ownerFirst, ownerLast);
+                        ContractWedge w;
+                        if (onEdge.NbPoints() > 0
+                            && contractWedge(
+                                owner->edge,
+                                owner->s1,
+                                owner->s2,
+                                onEdge.LowerDistanceParameter(),
+                                std::max(1e-5, 1e-3 * r),
+                                w
+                            )
+                            && w.s != s) {
+                            ++sideDisagree;
+                        }
+                    }
+                    const gp_Pnt centre = p.Translated(gp_Vec(nn) * (-s * r));
+                    double best = -1.0;
+                    for (const Across* o : others) {
+                        gp_Pnt n;
+                        double d = 0.0;
+                        if (contractProject(o->face, centre, n, d)
+                            && (best < 0 || std::abs(d - r) < std::abs(best - r))) {
+                            best = d;
+                        }
+                    }
+                    if (best >= 0) {
+                        worstCentre = std::max(worstCentre, std::abs(best - r));
+                    }
+                    else {
+                        ++skipped;
+                    }
+                    double ball = 0.0;
+                    if (contractBallError(face, centre, r, ball)) {
+                        worstBall = std::max(worstBall, ball);
+                    }
+                    else {
+                        ++skipped;
+                    }
+                }
+            };
+            for (const Across* a : rail1) {
+                sample(*a, rail2);
+            }
+            for (const Across* a : rail2) {
+                sample(*a, rail1);
+            }
+        }
+        out << '\t' << owned << '/' << oneRail << '/' << unowned << '\t' << unownedArea << '\t'
+            << rails << '/' << samples << '/' << skipped << '\t' << exempt << '\t' << sideDisagree
+            << '\t' << worstAngle << "@Edge" << worstEdge << '\t' << worstCentre << '\t'
+            << worstBall << '\t' << foreign;
+    }
+    catch (const Standard_Failure& e) {
+        out << "\terror: " << (e.GetMessageString() ? e.GetMessageString() : "OCCT");
+    }
+    catch (const Base::Exception& e) {
+        out << "\terror: " << e.what();
+    }
+    catch (const std::exception& e) {
+        out << "\terror: " << e.what();
+    }
+    catch (...) {
+        out << "\terror";
+    }
+    return out.str();
 }
 
 namespace
