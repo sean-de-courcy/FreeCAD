@@ -2514,3 +2514,50 @@ class TestThickenSplitEndWalls(unittest.TestCase):
         ends = [f for f in res.Faces if f.BoundBox.XMin > 45.0]
         self.assertEqual(len(ends), 1)
         self.assertAlmostEqual(res.Volume, 858.957221, delta=1e-3)  # TestThickenSeamLeg's horn bend (Onshape TK5)
+
+    def plateWithSplitHole(self, w, h, r):
+        """A w x h plate face with a hole of radius r at its centre, the hole two half circles of one circle"""
+        V = App.Vector
+        c = Part.Circle(V(w / 2, h / 2, 0), V(0, 0, 1), r)
+        outer = Part.makePolygon([V(0, 0, 0), V(w, 0, 0), V(w, h, 0), V(0, h, 0), V(0, 0, 0)])
+        hole = Part.Wire([Part.ArcOfCircle(c, 0, math.pi).toShape(), Part.ArcOfCircle(c, math.pi, 2 * math.pi).toShape()])
+        return Part.Face([outer, hole], "Part::FaceMakerBullseye")
+
+    def testWallsOnOneCylinderStayExact(self):
+        # review prthk-r1 T1: walls that already lie on one cylinder are Refine's, not rebuilt as a ruled B-spline:
+        # the hole's wall stays on the exact cylinder (radius 5) and its rims stay circles; volume (w h - pi r^2) t
+        a = self.doc.addObject("Part::Feature", "Plate")
+        a.Shape = self.plateWithSplitHole(40.0, 30.0, 5.0)
+        _, s = self.thicken(a, 3.0, 0.0)
+        kinds = [f.Surface.__class__.__name__ for f in s.Faces]
+        self.assertNotIn("BSplineSurface", kinds)
+        walls = [f for f in s.Faces if f.Surface.__class__.__name__ == "Cylinder"]
+        self.assertTrue(walls)
+        self.assertTrue(all(abs(f.Surface.Radius - 5.0) < 1e-9 for f in walls))
+        self.assertAlmostEqual(sum(f.Area for f in walls), 2 * math.pi * 5.0 * 3.0, delta=1e-6)
+        self.assertEqual(len([e for e in s.Edges if e.Curve.__class__.__name__ == "BSplineCurve"]), 0)
+        self.assertAlmostEqual(s.Volume, (40.0 * 30.0 - math.pi * 25.0) * 3.0, delta=1e-6)
+
+    def testRefinedUnionKeepsOneHoleWall(self):
+        # review prthk-r1 T1, the user's steps: a plate (6 thick) whose hole is two half circles, its top face
+        # thickened 3 up into the same Body with Refine on: the hole is one wall on the exact cylinder (radius 8),
+        # as in Onshape; volume (w h - pi r^2) 9
+        V = App.Vector
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        pf = self.doc.addObject("Part::Feature", "PlateShape")
+        pf.Shape = self.plateWithSplitHole(60.0, 40.0, 8.0).extrude(V(0, 0, 6))
+        body.BaseFeature = pf
+        self.doc.recompute()
+        top = [i + 1 for i, f in enumerate(pf.Shape.Faces) if isinstance(f.Surface, Part.Plane) and abs(f.CenterOfMass.z - 6) < 1e-9]
+        self.assertEqual(len(top), 1)
+        th = S.make_thicken(body, [(pf, "Face%d" % top[0])], 3.0, 0.0, name="Thk")
+        th.Refine = True
+        self.doc.recompute()
+        self.assertEqual(th.State, ["Up-to-date"], th.getStatusString())
+        s = th.Shape
+        self.assertTrue(s.isValid())
+        walls = [f for f in s.Faces if f.Surface.__class__.__name__ == "Cylinder"]
+        self.assertEqual(len(walls), 1)
+        self.assertAlmostEqual(walls[0].Surface.Radius, 8.0, delta=1e-9)
+        self.assertNotIn("BSplineSurface", [f.Surface.__class__.__name__ for f in s.Faces])
+        self.assertAlmostEqual(s.Volume, (60.0 * 40.0 - math.pi * 64.0) * 9.0, delta=1e-6)

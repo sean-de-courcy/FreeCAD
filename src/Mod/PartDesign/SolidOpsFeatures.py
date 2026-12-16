@@ -1019,6 +1019,29 @@ def _tangent_at_shared(a, b):
     return True
 
 
+def _one_analytic_surface(walls):
+    """True when every wall lies on one cylinder or one cone (the same axis line, radius or apex and angle,
+    within 1e-7): Refine joins such walls itself, on the exact surface; a ruled rebuild would replace that
+    surface by a B-spline that later Refines can't join to its neighbours (review prthk-r1 T1: a plate whose
+    hole is two arcs of one circle, thickened and fused)."""
+    first = walls[0].Surface
+    if not isinstance(first, (Part.Cylinder, Part.Cone)):
+        return False
+    ax = App.Vector(first.Axis)
+    for w in walls[1:]:
+        s = w.Surface
+        if type(s) is not type(first) or App.Vector(s.Axis).cross(ax).Length > 1e-7:
+            return False
+        if isinstance(first, Part.Cylinder):
+            d = App.Vector(s.Center) - App.Vector(first.Center)
+            if abs(s.Radius - first.Radius) > 1e-7 or d.cross(ax).Length > 1e-7 * max(1.0, d.Length):
+                return False
+        elif ((App.Vector(s.Apex) - App.Vector(first.Apex)).Length > 1e-7
+              or abs(abs(s.SemiAngle) - abs(first.SemiAngle)) > 1e-9):
+            return False
+    return True
+
+
 def _end_wall(shape, e, owner):
     """Index of the shape's one non-planar face that is the end wall along the sheet's free edge e: it holds
     e's midpoint and stands square to the sheet there (a lateral face lies along the sheet). None when there
@@ -1214,14 +1237,18 @@ def _merge_split_walls(shape, faces):
             chain = [(free[k][0], x.Orientation == "Reversed") for k, x in zip(idx, ordered)]
             ws = [F[walls[k]] for k in idx]
             rims = [_wall_rims(F[walls[k]], free[k][0], free[k][1]) for k in idx]
-            if any(r is None for r in rims) or any(isinstance(w.Surface, Part.Plane) for w in ws):
+            if (any(r is None for r in rims) or any(isinstance(w.Surface, Part.Plane) for w in ws)
+                    or _one_analytic_surface(ws)):
                 continue
             nf = _joined_wall(ws, chain, rims)
             if nf is None:
                 continue
             new_faces.append(nf)
             placed.append(g)
-            names.append([n for n in (shape.getElementMappedName("Face%d" % (walls[k] + 1)) for k in idx) if n])
+            # the primary name is the wall first in the shape's own face order, not in the wire's edge order
+            # (review prthk-r1 T2: an edit that redraws an arc can reorder the free edges)
+            names.append([n for n in (shape.getElementMappedName("Face%d" % (walls[k] + 1))
+                                      for k in sorted(idx, key=lambda k: walls[k])) if n])
             merged.update(walls[k] for k in idx)
         if not new_faces:
             return shape
