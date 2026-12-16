@@ -16470,6 +16470,19 @@ MapperOrphanFaces::MapperOrphanFaces(
             FC_LOG("boolean face " << at << " named from input " << orphans[first].input
                                    << "'s face without history");
         }
+        // Only a source with one image: several pieces would be told apart by a counter in their
+        // number (`0of2`), which shifts when an edit changes the count, where the edge-built names
+        // held (Tier F FourToThreeArcs, SixArcsTurn15)
+        std::vector<TopoDS_Shape> split;
+        for (TopTools_DataMapIteratorOfDataMapOfShapeListOfShape it(images); it.More(); it.Next()) {
+            if (it.Value().Extent() > 1) {
+                split.push_back(it.Key());
+            }
+        }
+        for (const TopoDS_Shape& source : split) {
+            count -= images.Find(source).Extent();
+            images.UnBind(source);
+        }
     }
     catch (const Standard_Failure& e) {
         FC_LOG("Faces without history not matched: " << e.GetMessageString());
