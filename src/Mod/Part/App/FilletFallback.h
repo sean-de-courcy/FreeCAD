@@ -848,6 +848,9 @@ PartExport std::string wrongWay(
  * (degrees, with the base edge), the largest ball-centre error against the other support and
  * against the round itself (mm). \a edges: the selection and the maker's contours. \a chamferMode: -1 for a
  * fillet; a chamfer's 0 equal distances, 1 two distances, 2 distance and angle (\a size2 in degrees).
+ * \a distances: by equal distances, each edge's distance as the maker was given it (a chain's
+ * setbacks), in \a edges' order; empty or 0: \a size1. A chamfer's rail stations are measured against
+ * their nearest contour edge in the owner's tangent chain.
  */
 PartExport std::string contractMeasure(
     const TopoDS_Shape& result,
@@ -856,7 +859,8 @@ PartExport std::string contractMeasure(
     bool fillet,
     double size1,
     double size2,
-    int chamferMode
+    int chamferMode,
+    const std::vector<double>& distances = {}
 );
 
 /** Whether one of a fillet's edges is a concave arc ending at a vertex of 4 edges where its tangent

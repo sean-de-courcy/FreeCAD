@@ -8950,7 +8950,8 @@ private:
     std::string measure(
         const TopoDS_Shape& shape,
         const TopoDS_Shape& from,
-        const std::vector<TopoDS_Shape>& contour
+        const std::vector<TopoDS_Shape>& contour,
+        const std::vector<double>& distances = {}
     ) const
     {
         // Not counted against the feature's time limit, so no later rung runs differently
@@ -8972,6 +8973,10 @@ private:
             parts.push_back(it.Value());
         }
         std::string measures = "copy failed";
+        std::vector<double> scaled = distances;
+        for (double& d : scaled) {
+            d *= scale();
+        }
         if (parts.size() == contour.size() + 2) {
             const std::vector<TopoDS_Shape> copiedContour(parts.begin() + 2, parts.end());
             // A read of the null page in OCCT is its error, not a crash (on Windows no other
@@ -8987,7 +8992,8 @@ private:
                             fillet,
                             size1 * scale(),
                             chamferMode == 2 ? size2 : size2 * scale(),
-                            fillet ? -1 : chamferMode
+                            fillet ? -1 : chamferMode,
+                            scaled
                         );
                     },
                     read
@@ -9044,11 +9050,34 @@ private:
                 contour.push_back(maker.Edge(i, j));
             }
         }
+        // An equal-distance chamfer's distance per edge as the maker was given it (a chain's
+        // setbacks, or the size on the uniform retry; fx 3); 0 where not read
+        std::vector<double> distances;
+        const auto* chamfer = dynamic_cast<const BRepFilletAPI_MakeChamfer*>(&maker);
+        if (!fillet && chamferMode == 0 && chamfer) {
+            for (const auto& edge : contour) {
+                const int ic = chamfer->Contour(TopoDS::Edge(edge));
+                double d = 0.0;
+                if (ic > 0 && chamfer->IsSymetric(ic)) {
+                    chamfer->GetDist(ic, d);
+                }
+                else if (ic > 0 && chamfer->IsTwoDistances(ic)) {
+                    // makeElementChamfer adds an equal distance as two equal ones
+                    double d1 = 0.0;
+                    double d2 = 0.0;
+                    chamfer->Dists(ic, d1, d2);
+                    d = std::abs(d1 - d2) <= 1e-12 * std::max(1.0, std::abs(d1)) ? d1 : 0.0;
+                }
+                distances.push_back(d);
+            }
+        }
         // The final line is measured against the route's input: OCCT's result shares its faces
         lastInput = input;
         lastContour = contour;
+        lastDistances = distances;
         raws.push_back(raw);
-        rows += head(which.c_str(), "occt", labels) + '\t' + measure(raw, input, contour) + '\n';
+        rows += head(which.c_str(), "occt", labels) + '\t' + measure(raw, input, contour, distances)
+            + '\n';
     }
 
     void writeFinal()
@@ -9066,7 +9095,7 @@ private:
             // measured again: it is what the feature gets
             rows += head("final", by, lastLabels) + '\t'
                 + (lastInput.IsNull() ? measure(shape, base, edges)
-                                      : measure(shape, lastInput, lastContour))
+                                      : measure(shape, lastInput, lastContour, lastDistances))
                 + '\n';
         }
         static std::mutex lock;
@@ -9091,6 +9120,7 @@ private:
     std::vector<TopoDS_Shape> raws;
     TopoDS_Shape lastInput;
     std::vector<TopoDS_Shape> lastContour;
+    std::vector<double> lastDistances;
     std::string lastLabels {"-"};
     bool lastConstructed {false};
     std::string rows;

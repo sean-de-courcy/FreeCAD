@@ -8,6 +8,7 @@
 #include <map>
 #include <numeric>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -27813,6 +27814,23 @@ bool contractSectionCurvature(const TopoDS_Face& face, const gp_Pnt& point, cons
 /// Up to n x n points inside a face, on a parameter grid (for the image test: a result face is part
 /// of a base face on the same surface when any of them lies inside it, so an end face grown or cut
 /// by the round is still that face, while a new face only sharing the surface is not)
+/// FREECAD_CH_FILLET_CONTRACT_DEBUG set: the chamfer stations off their distance go to stderr
+bool contractDebug()
+{
+    static const bool on = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        const bool set = _dupenv_s(&value, &size, "FREECAD_CH_FILLET_CONTRACT_DEBUG") == 0 && value;
+        std::free(value);
+        return set;
+#else
+        return std::getenv("FREECAD_CH_FILLET_CONTRACT_DEBUG") != nullptr;
+#endif
+    }();
+    return on;
+}
+
 std::vector<gp_Pnt> contractInnerPoints(const TopoDS_Face& face)
 {
     double u0 = 0.0;
@@ -27848,7 +27866,8 @@ std::string contractMeasure(
     bool fillet,
     double size1,
     double size2,
-    int chamferMode
+    int chamferMode,
+    const std::vector<double>& distances
 )
 {
     std::ostringstream out;
@@ -27864,8 +27883,12 @@ std::string contractMeasure(
         TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
         TopExp::MapShapesAndUniqueAncestors(base, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
         std::vector<TopoDS_Edge> contour;
+        // An equal-distance chamfer's distance per contour edge, as its maker was given it (a
+        // chain's setbacks, fx 3); size1 where not passed
+        std::vector<double> contourDistance;
         int foreign = 0;
-        for (const auto& edge : edges) {
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            const TopoDS_Shape& edge = edges[i];
             if (edge.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
                 continue;
             }
@@ -27877,6 +27900,9 @@ std::string contractMeasure(
                     return e.IsSame(edge);
                 })) {
                 contour.push_back(TopoDS::Edge(edge));
+                contourDistance.push_back(
+                    chamferMode == 0 && i < distances.size() && distances[i] > 0 ? distances[i] : size1
+                );
             }
         }
         TopTools_IndexedDataMapOfShapeListOfShape contourVertices;
@@ -27917,6 +27943,8 @@ std::string contractMeasure(
             TopoDS_Edge edge;
             TopoDS_Face s1;
             TopoDS_Face s2;
+            double d = 0.0;  // an equal-distance chamfer's distance on this edge
+            int chain = 0;   // its tangent chain among the contour edges
         };
         std::vector<Contour> data;
         double expected = 0.0;
@@ -27957,16 +27985,17 @@ std::string contractMeasure(
                 }
             }
             else {
-                double d2 = chamferD2;
+                double e1 = chamferMode == 0 ? c.d : d1;
+                double d2 = chamferMode == 0 ? c.d : chamferD2;
                 if (chamferMode == 2) {
                     // size2 is the angle (degrees) at the first distance's face
                     const double phi = size2 * M_PI / 180;
                     d2 = d1 * std::sin(phi) / std::sin(w.alpha + phi);
                 }
-                area = 0.5 * d1 * d2 * std::sin(w.alpha);
+                area = 0.5 * e1 * d2 * std::sin(w.alpha);
                 // The triangle's centroid; d1 taken on the edge's first face (a flipped
                 // chamfer's is not read)
-                offset = (w.into1 * d1 + w.into2 * d2) / 3;
+                offset = (w.into1 * e1 + w.into2 * d2) / 3;
             }
             g = w.point.Translated(offset);
             if (curved) {
@@ -27986,7 +28015,8 @@ std::string contractMeasure(
             const double length = GCPnts_AbscissaPoint::Length(curve);
             return std::max(1e-5, 1e-3 * std::min(length, std::max(size1, 1e-3)));
         };
-        for (const auto& edge : contour) {
+        for (std::size_t ie = 0; ie < contour.size(); ++ie) {
+            const TopoDS_Edge& edge = contour[ie];
             if (edgeFaces.FindFromKey(edge).Extent() != 2) {
                 expectedKnown = false;
                 continue;
@@ -27995,6 +28025,8 @@ std::string contractMeasure(
             c.edge = edge;
             c.s1 = TopoDS::Face(edgeFaces.FindFromKey(edge).First());
             c.s2 = TopoDS::Face(edgeFaces.FindFromKey(edge).Last());
+            c.d = contourDistance[ie];
+            c.chain = static_cast<int>(data.size());
             data.push_back(c);
             BRepAdaptor_Curve curve(edge);
             const double first = curve.FirstParameter();
@@ -28028,6 +28060,39 @@ std::string contractMeasure(
                     const double speed = g0.Distance(g1) / (2 * h);
                     expected += -s * area * speed * gaussW[q] * piece / 2;
                 }
+            }
+        }
+
+        // Tangent chains among the contour edges (fx 3): edges meeting G1 at a vertex
+        {
+            auto root = [&](int i) {
+                while (data[i].chain != i) {
+                    i = data[i].chain = data[data[i].chain].chain;
+                }
+                return i;
+            };
+            for (int i = 1; i <= contourVertices.Extent(); ++i) {
+                const auto& list = contourVertices(i);
+                if (list.Extent() != 2) {
+                    continue;
+                }
+                const TopoDS_Edge& a = TopoDS::Edge(list.First());
+                const TopoDS_Edge& b = TopoDS::Edge(list.Last());
+                if (!contractSmoothVertex(TopoDS::Vertex(contourVertices.FindKey(i)), a, b)) {
+                    continue;
+                }
+                int ia = -1;
+                int ib = -1;
+                for (std::size_t k = 0; k < data.size(); ++k) {
+                    ia = data[k].edge.IsSame(a) ? static_cast<int>(k) : ia;
+                    ib = data[k].edge.IsSame(b) ? static_cast<int>(k) : ib;
+                }
+                if (ia >= 0 && ib >= 0) {
+                    data[root(ia)].chain = root(ib);
+                }
+            }
+            for (std::size_t k = 0; k < data.size(); ++k) {
+                data[k].chain = root(static_cast<int>(k));
             }
         }
 
@@ -28111,7 +28176,9 @@ std::string contractMeasure(
                 if (common.IsNull() || BRepAdaptor_Surface(common).GetType() != GeomAbs_Plane
                     || a.s != b.s || std::abs(a.w.alpha - b.w.alpha) > 1e-6
                     || (!fillet && chamferMode != 0
-                        && !(chamferMode == 1 && std::abs(size1 - size2) < 1e-9))) {
+                        && !(chamferMode == 1 && std::abs(size1 - size2) < 1e-9))
+                    // a chain's setbacks: the mitre needs one distance
+                    || (!fillet && chamferMode == 0 && std::abs(a.c->d - b.c->d) > 1e-9)) {
                     continue;
                 }
                 bool square = true;
@@ -28215,9 +28282,46 @@ std::string contractMeasure(
             // section, and its middle can leave the base face
             TopoDS_Face found;
             std::vector<gp_Pnt> inner;
+            // On a surface sameDomain doesn't compare (a B-spline, a sphere, a torus): OCCT's fillet
+            // rebuilds such a wall on a copy of its surface (fx 3, CurvedEndTrimTest's B-spline
+            // wall), so every inner point on the base face's surface stands for the same domain
+            auto onSurfaceOf = [&](const TopoDS_Face& b) {
+                BRepAdaptor_Surface sa(face, Standard_False);
+                BRepAdaptor_Surface sb(b, Standard_False);
+                switch (sa.GetType()) {
+                    case GeomAbs_Plane:
+                    case GeomAbs_Cylinder:
+                    case GeomAbs_Cone:
+                    case GeomAbs_SurfaceOfExtrusion:
+                        return false;
+                    default:
+                        break;
+                }
+                if (sa.GetType() != sb.GetType()) {
+                    return false;
+                }
+                TopLoc_Location location;
+                Handle(Geom_Surface) surface = BRep_Tool::Surface(b, location);
+                if (surface.IsNull()) {
+                    return false;
+                }
+                surface = Handle(Geom_Surface)::DownCast(surface->Transformed(location.Transformation()));
+                const double tolerance = std::max(1e-6, BRep_Tool::Tolerance(b));
+                if (inner.empty()) {
+                    inner = contractInnerPoints(face);
+                }
+                for (const auto& point : inner) {
+                    GeomAPI_ProjectPointOnSurf projection(point, surface);
+                    if (!projection.IsDone() || projection.NbPoints() == 0
+                        || projection.LowerDistance() > tolerance) {
+                        return false;
+                    }
+                }
+                return true;
+            };
             for (int i = 1; i <= baseFaces.Extent() && found.IsNull(); ++i) {
                 const TopoDS_Face& b = TopoDS::Face(baseFaces(i));
-                if (!sameDomain(face, b)) {
+                if (!sameDomain(face, b) && !onSurfaceOf(b)) {
                     continue;
                 }
                 if (inner.empty()) {
@@ -28293,8 +28397,10 @@ std::string contractMeasure(
         int worstEdge = 0;
         TopTools_IndexedMapOfShape baseEdges;
         TopExp::MapShapes(base, TopAbs_EDGE, baseEdges);
+        int faceNumber = 0;
         for (TopExp_Explorer xf(result, TopAbs_FACE); xf.More(); xf.Next()) {
             const TopoDS_Face& face = TopoDS::Face(xf.Current());
+            ++faceNumber;
             if (!baseImage(face).IsNull()) {
                 continue;
             }
@@ -28399,6 +28505,155 @@ std::string contractMeasure(
             // under each; the face is judged by the better one
             double chamferDist[2] = {0.0, 0.0};
             double chamferAngle[2] = {0.0, 0.0};
+            int chamferEdge[2] = {0, 0};
+            // A chamfer station (fx 3): measured against its nearest contour edge on the rail's
+            // support (a tangent chain's face spans several edges; the face's one owner is only
+            // where its supports were found), whose foot is inside that edge and square to it
+            auto sampleChamfer = [&](const Across& a,
+                                     int which,
+                                     const std::vector<const Across*>& others,
+                                     const gp_Pnt& p,
+                                     const gp_Vec& tangent,
+                                     const gp_Dir& nf,
+                                     const gp_Dir& nn) {
+                const Contour* at = nullptr;
+                double atU = 0.0;
+                int atSide = 0;
+                gp_Pnt onEdge;
+                double dist = std::numeric_limits<double>::infinity();
+                for (const auto& c : data) {
+                    // The owner's tangent chain only: a far edge on the same support is no rail's
+                    if (c.chain != owner->chain) {
+                        continue;
+                    }
+                    const int side = supportOf(c, a.image);
+                    if (side == 0) {
+                        continue;
+                    }
+                    double first = 0.0;
+                    double last = 0.0;
+                    const Handle(Geom_Curve) curve = BRep_Tool::Curve(c.edge, first, last);
+                    if (curve.IsNull()) {
+                        continue;
+                    }
+                    GeomAPI_ProjectPointOnCurve projection(p, curve, first, last);
+                    // A foot farther than the edge's ends is an arc's far side (a rail running past
+                    // the arc's span, ArcEndRingTest): the station is past the edge
+                    const double toEnd
+                        = std::min(p.Distance(curve->Value(first)), p.Distance(curve->Value(last)));
+                    for (int i = 1; i <= projection.NbPoints(); ++i) {
+                        const double u = projection.Parameter(i);
+                        gp_Pnt q;
+                        gp_Vec along;
+                        curve->D1(u, q, along);
+                        const gp_Vec off(q, p);
+                        if (along.Magnitude() < 1e-12 || off.Magnitude() >= dist
+                            || off.Magnitude() > toEnd + 1e-9) {
+                            continue;
+                        }
+                        const gp_Dir alongDir(along);
+                        // Square to the edge (not its end), and the rail along it (not a cross edge)
+                        if (std::abs(off.Dot(gp_Vec(alongDir))) > 1e-3 * std::max(off.Magnitude(), 1e-9)
+                            || (tangent.Magnitude() > 1e-12
+                                && std::abs(alongDir.Dot(gp_Dir(tangent))) < std::cos(M_PI / 4))) {
+                            continue;
+                        }
+                        at = &c;
+                        atU = u;
+                        atSide = side;
+                        onEdge = q;
+                        dist = off.Magnitude();
+                    }
+                }
+                if (!at) {
+                    ++cross;
+                    return;
+                }
+                ++samples;
+                ContractWedge w;
+                if (!contractWedge(at->edge, at->s1, at->s2, atU, std::max(1e-5, 1e-3 * r), w)) {
+                    ++skipped;
+                    return;
+                }
+                // Distances on F's rail sides 1 and 2 under assignment 0, swapped under 1
+                double dOn[2][2];
+                for (int k = 0; k < 2; ++k) {
+                    double mine = chamferMode == 0 ? at->d : (k == 0 ? d1 : chamferD2);
+                    double other = chamferMode == 0 ? at->d : (k == 0 ? chamferD2 : d1);
+                    if (chamferMode == 2) {
+                        const double phi = size2 * M_PI / 180;
+                        const double d2 = d1 * std::sin(phi) / std::sin(w.alpha + phi);
+                        mine = k == 0 ? d1 : d2;
+                        other = k == 0 ? d2 : d1;
+                    }
+                    dOn[k][0] = mine;
+                    dOn[k][1] = other;
+                }
+                const int edgeIndex = baseEdges.FindIndex(at->edge);
+                for (int k = 0; k < 2; ++k) {
+                    // The side on the nearest edge's own supports (its s1/s2 order is its own)
+                    const double here = atSide == 1 ? dOn[k][0] : dOn[k][1];
+                    const double there = atSide == 1 ? dOn[k][1] : dOn[k][0];
+                    if (std::abs(dist - here) > chamferDist[k]) {
+                        chamferDist[k] = std::abs(dist - here);
+                        chamferEdge[k] = edgeIndex;
+                    }
+                    const double beta
+                        = std::atan2(there * std::sin(w.alpha), here - there * std::cos(w.alpha));
+                    // The outward normals of F and the support part by the triangle's angle at the
+                    // rail; a section curved in a support has no such angle
+                    if (!curvedSection) {
+                        chamferAngle[k]
+                            = std::max(chamferAngle[k], std::abs(nf.Angle(nn) - beta) * 180 / M_PI);
+                    }
+                    if (contractDebug() && k == 0 && std::abs(dist - here) > 0.02 * here) {
+                        // here/d below is the edge's distance over size1
+                        std::fprintf(
+                            stderr,
+                            "CHDBG face %d side %d edge %d dist/d %.5f here/d %.5f alpha %.3f "
+                            "angle %.3f beta %.3f p %.6g %.6g %.6g\n",
+                            faceNumber,
+                            which,
+                            edgeIndex,
+                            dist / d1,
+                            here / d1,
+                            w.alpha * 180 / M_PI,
+                            nf.Angle(nn) * 180 / M_PI,
+                            beta * 180 / M_PI,
+                            p.X(),
+                            p.Y(),
+                            p.Z()
+                        );
+                    }
+                }
+                // Straight across: the middle of the chord to the other rail, in this section
+                // (the other rail's point nearest the one its distance predicts), lies on F
+                double best = std::numeric_limits<double>::infinity();
+                gp_Pnt across;
+                const gp_Vec intoOther = atSide == 1 ? w.into2 : w.into1;
+                const TopoDS_Vertex pv
+                    = BRepBuilderAPI_MakeVertex(onEdge.Translated(
+                                                    intoOther
+                                                    * (chamferMode == 0 ? at->d : (d1 + chamferD2) / 2)
+                                                ))
+                          .Vertex();
+                for (const Across* o : others) {
+                    BRepExtrema_DistShapeShape d(pv, o->edge);
+                    if (d.IsDone() && d.NbSolution() > 0 && d.Value() < best) {
+                        best = d.Value();
+                        across = d.PointOnShape2(1);
+                    }
+                }
+                gp_Pnt n;
+                double gap = 0.0;
+                if (best < std::numeric_limits<double>::infinity()
+                    && contractProject(face, gp_Pnt((p.XYZ() + across.XYZ()) / 2), n, gap)) {
+                    worstBall = std::max(worstBall, gap);
+                }
+                else {
+                    ++skipped;
+                }
+            };
             auto sample = [&](const Across& a, int which, const std::vector<const Across*>& others) {
                 ++rails;
                 BRepAdaptor_Curve curve(a.edge);
@@ -28423,6 +28678,10 @@ std::string contractMeasure(
                             atParameter
                         )) {
                         ++skipped;
+                        continue;
+                    }
+                    if (!fillet) {
+                        sampleChamfer(a, which, others, p, tangent, nf, nn);
                         continue;
                     }
                     // The station's place on the contour edge and the edge's wedge there
@@ -28455,99 +28714,29 @@ std::string contractMeasure(
                         }
                     }
                     ++samples;
-                    if (!fillet) {
-                        // A chamfer: the rail lies at its distance from the edge, the face is
-                        // straight across from rail to rail, and it meets the support at the
-                        // triangle's angle
-                        if (!haveWedge) {
-                            ++skipped;
-                            continue;
-                        }
-                        // Past the edge's end (a run-on, an end trim) the station projects on
-                        // the end: no section of this edge
-                        const gp_Vec offEdge(onOwner, p);
-                        if (ownerCurve.IsNull()) {
-                            ++skipped;
-                            continue;
-                        }
-                        {
-                            gp_Pnt unused;
-                            gp_Vec along;
-                            GeomAPI_ProjectPointOnCurve onEdge(p, ownerCurve, ownerFirst, ownerLast);
-                            ownerCurve->D1(onEdge.LowerDistanceParameter(), unused, along);
-                            if (along.Magnitude() > 1e-12
-                                && std::abs(offEdge.Dot(gp_Vec(gp_Dir(along))))
-                                    > 1e-3 * std::max(offEdge.Magnitude(), 1e-9)) {
-                                --samples;
-                                ++cross;
-                                continue;
-                            }
-                        }
-                        const double dist = p.Distance(onOwner);
-                        // Distances on support 1 and 2 under assignment 0, swapped under 1
-                        double dOn[2][2];
-                        for (int k = 0; k < 2; ++k) {
-                            double mine = k == 0 ? d1 : chamferD2;
-                            double other = k == 0 ? chamferD2 : d1;
-                            if (chamferMode == 2) {
-                                const double phi = size2 * M_PI / 180;
-                                const double d2 = d1 * std::sin(phi) / std::sin(w.alpha + phi);
-                                mine = k == 0 ? d1 : d2;
-                                other = k == 0 ? d2 : d1;
-                            }
-                            dOn[k][0] = mine;
-                            dOn[k][1] = other;
-                        }
-                        for (int k = 0; k < 2; ++k) {
-                            const double here = which == 1 ? dOn[k][0] : dOn[k][1];
-                            const double there = which == 1 ? dOn[k][1] : dOn[k][0];
-                            chamferDist[k] = std::max(chamferDist[k], std::abs(dist - here));
-                            const double beta
-                                = std::atan2(there * std::sin(w.alpha), here - there * std::cos(w.alpha));
-                            const double angle = nf.Angle(nn);
-                            // The outward normals of F and the support part by the triangle's
-                            // angle at the rail; a section curved in a support has no such angle
-                            if (!curvedSection) {
-                                chamferAngle[k]
-                                    = std::max(chamferAngle[k], std::abs(angle - beta) * 180 / M_PI);
-                            }
-                        }
-                        // Straight across: the middle of the chord to the other rail, in this
-                        // section (the other rail's point nearest the one its distance predicts),
-                        // lies on F
-                        double best = std::numeric_limits<double>::infinity();
-                        gp_Pnt across;
-                        const gp_Vec intoOther = which == 1 ? w.into2 : w.into1;
-                        const TopoDS_Vertex pv = BRepBuilderAPI_MakeVertex(
-                            onOwner.Translated(intoOther * ((d1 + chamferD2) / 2))
-                        ).Vertex();
-                        for (const Across* o : others) {
-                            BRepExtrema_DistShapeShape d(pv, o->edge);
-                            if (d.IsDone() && d.NbSolution() > 0 && d.Value() < best) {
-                                best = d.Value();
-                                across = d.PointOnShape2(1);
-                            }
-                        }
-                        gp_Pnt n;
-                        double gap = 0.0;
-                        if (best < std::numeric_limits<double>::infinity()
-                            && contractProject(
-                                face,
-                                gp_Pnt((p.XYZ() + across.XYZ()) / 2),
-                                n,
-                                gap
-                            )) {
-                            worstBall = std::max(worstBall, gap);
-                        }
-                        else {
-                            ++skipped;
-                        }
-                        continue;
-                    }
                     const double angle = nf.Angle(nn) * 180 / M_PI;
                     if (angle > worstAngle) {
                         worstAngle = angle;
                         worstEdge = baseEdges.FindIndex(owner->edge);
+                    }
+                    if (contractDebug() && angle > 0.6) {
+                        BRepAdaptor_Surface across(a.face, false);
+                        std::fprintf(
+                            stderr,
+                            "FLDBG face %d side %d edge %d angle %.4f at %.2f rail-dot %.4f "
+                            "across-type %d image-same %d p %.6g %.6g %.6g\n",
+                            faceNumber,
+                            which,
+                            baseEdges.FindIndex(owner->edge),
+                            angle,
+                            at,
+                            haveWedge && !ownerCurve.IsNull() ? 1.0 : 0.0,
+                            static_cast<int>(across.GetType()),
+                            a.image.IsSame(a.face) ? 1 : 0,
+                            p.X(),
+                            p.Y(),
+                            p.Z()
+                        );
                     }
                     // s from F, locally: a point of F a little into it, against N's outward side
                     // (the ball inside the material) or not
@@ -28603,7 +28792,7 @@ std::string contractMeasure(
                 const int k = chamferDist[0] <= chamferDist[1] ? 0 : 1;
                 if (chamferDist[k] > worstCentre) {
                     worstCentre = chamferDist[k];
-                    worstEdge = baseEdges.FindIndex(owner->edge);
+                    worstEdge = chamferEdge[k];
                 }
                 worstAngle = std::max(worstAngle, chamferAngle[k]);
             }
