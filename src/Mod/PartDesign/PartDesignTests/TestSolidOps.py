@@ -2345,3 +2345,219 @@ class TestThickenSheetCaps(unittest.TestCase):
         self.assertEqual(len(ref.Faces), len(s.Faces))
         self.assertAlmostEqual(ref.Volume, s.Volume, delta=1e-9)
         self.assertEqual([ref.getElementMappedName("Face%d" % (k + 1)) for k in range(len(ref.Faces))], names)
+
+
+class TestThickenSplitEndWalls(unittest.TestCase):
+    """One end wall per smooth boundary curve (ops#1303, the ops#1432 lane; FM Case Vial Well #90 today): where a
+    sheet's free end is two edges of one ellipse, OCC's offset gives a wall per edge, two different B-spline
+    surfaces that Refine never joins, where Onshape has one wall. Model: a full-turn cylindrical tube sheet, radius R
+    about the x axis, cut square at x = 0 and by the plane x + z = L at the other end, its ellipse split into two
+    equal halves by a vertex opposite the seam. Expected, thickened to radii ri..ro: the rulings keep x (each is the
+    sheet's normal), so the solid is {0 <= x <= L - R sin(theta), ri <= r <= ro}: volume pi (ro^2 - ri^2) L, lateral
+    areas 2 pi ro L and 2 pi ri L, the ring pi (ro^2 - ri^2), and one wall {x = L - R sin(theta)} whose area is the
+    integral of sqrt(r^2 + R^2 cos^2(theta)) over r and theta."""
+
+    R, L = 4.0, 12.0
+
+    def setUp(self):
+        self.doc = App.newDocument("ThickenSplitEndWalls")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def tube(self, split=True, corner=False):
+        """The tube sheet as a Part::Feature; corner: the far end cut by two planes meeting along the line through
+        the axis at x = L (a "<" end: two half ellipses of different planes, a real corner where they meet)."""
+        V, R, L = App.Vector, self.R, self.L
+        face = Part.makeCylinder(R, 3 * L, V(0, 0, 0), V(1, 0, 0)).Faces[0]
+        if corner:
+            # two half spaces, each cut by a plane through the line x = L, z = 0 (turned +-30 degrees about y)
+            up = Part.makeBox(4 * L, 100, 50, V(-L, -50, 0))
+            lo = Part.makeBox(4 * L, 100, 50, V(-L, -50, -50))
+            far = Part.makeBox(100, 100, 100, V(L, -50, -50))
+            keep = up.cut(far.copy().rotate(V(L, 0, 0), V(0, 1, 0), -30)).fuse(
+                lo.cut(far.copy().rotate(V(L, 0, 0), V(0, 1, 0), 30))).removeSplitter()
+            sheet = face.common(keep)
+        else:
+            half = Part.makeBox(4 * L, 100, 100, V(-L, -50, -50))
+            cut = Part.makeBox(100, 100, 100, V(L, -50, -50)).rotate(V(L, 0, 0), V(0, 1, 0), -45)
+            sheet = face.common(half).cut(cut)
+        ellipses = [e for e in sheet.Edges if e.Curve.__class__.__name__ == "Ellipse"]
+        if split:
+            self.assertEqual(len(ellipses), 1)
+            el = ellipses[0]
+            seam = [e for e in sheet.Edges if e.Curve.__class__.__name__ == "Line"][0]
+            s0 = min((v.Point for v in seam.Vertexes), key=lambda q: abs(q.x - L))
+            # the point opposite the seam's end: (y, z) = -(y0, z0)
+            u = el.Curve.parameter(V(L + s0.z, -s0.y, -s0.z))
+            sheet = sheet.generalFuse([Part.Vertex(el.valueAt(u))])[0]
+        a = self.doc.addObject("Part::Feature", "Sheet")
+        a.Shape = Part.Shell(sheet.Faces) if len(sheet.Faces) > 1 else sheet.Faces[0]
+        ends = [e for e in a.Shape.Edges if e.Curve.__class__.__name__ == "Ellipse"]
+        if corner:  # the upper half ellipse, and the lower one split by the seam
+            self.assertEqual(len(ends), 3)
+        else:
+            self.assertEqual(len(ends), 2 if split else 1)
+        return a
+
+    def thicken(self, a, t1, t2, midplane=None):
+        th = S.make_thicken(self.doc.addObject("PartDesign::Body", "T"), [(a, "")], t1, t2, name="Thk")
+        if midplane is not None:
+            th.Midplane, th.Thickness = True, midplane
+        self.doc.recompute()
+        self.assertEqual(th.State, ["Up-to-date"], th.getStatusString())
+        s = th.Shape
+        self.assertTrue(s.isValid())
+        self.assertEqual(len(s.Solids), 1)
+        return th, s
+
+    def wallArea(self, ri, ro, n=400):
+        # Simpson's rule in r and theta of sqrt(r^2 + R^2 cos^2(theta))
+        def simpson(f, a, b):
+            h = (b - a) / n
+            return h / 3 * sum((1 if k in (0, n) else 4 if k % 2 else 2) * f(a + k * h) for k in range(n + 1))
+        R = self.R
+        return simpson(lambda t: simpson(lambda r: math.sqrt(r * r + (R * math.cos(t)) ** 2), ri, ro), 0.0, 2 * math.pi)
+
+    def kinds(self, s):
+        out = {}
+        for f in s.Faces:
+            out[f.Surface.__class__.__name__] = out.get(f.Surface.__class__.__name__, 0) + 1
+        return out
+
+    def testOneWallOnTheSheetPath(self):
+        # midplane and inward (the tube's normal points away from its axis). Outward alone, this split end fails
+        # loudly today: OCC's piece and the ruled piece both come out wrong (debt, ops#1303)
+        for t1, t2, mid, ri, ro in ((0.75, 0.75, 1.5, 3.25, 4.75), (0.0, 1.5, None, 2.5, 4.0)):
+            with self.subTest(t1=t1, t2=t2):
+                _, s = self.thicken(self.tube(), t1, t2, mid)
+                self.assertEqual(len(s.Faces), 4)
+                kinds = self.kinds(s)
+                self.assertEqual((kinds.get("Cylinder"), kinds.get("Plane")), (2, 1))
+                ring = math.pi * (ro * ro - ri * ri)
+                self.assertAlmostEqual(s.Volume, ring * self.L, delta=1e-6 * s.Volume)
+                area = 2 * math.pi * (ro + ri) * self.L + ring + self.wallArea(ri, ro)
+                self.assertAlmostEqual(s.Area, area, delta=1e-6 * area)
+
+    def testUnsplitEndIsUnchanged(self):
+        # an end in one edge has one wall already: the same faces, volume and names with the merge off
+        from unittest import mock
+
+        th, s = self.thicken(self.tube(split=False), 0.75, 0.75, 1.5)
+        names = [s.getElementMappedName("Face%d" % (k + 1)) for k in range(len(s.Faces))]
+        with mock.patch.object(S, "_merge_split_walls", lambda shape, faces: shape):
+            th.touch()
+            self.doc.recompute()
+            ref = th.Shape
+        self.assertEqual(len(s.Faces), 4)
+        self.assertEqual(len(ref.Faces), 4)
+        self.assertAlmostEqual(ref.Volume, s.Volume, delta=1e-9)
+        self.assertEqual([ref.getElementMappedName("Face%d" % (k + 1)) for k in range(len(ref.Faces))], names)
+
+    def testCornerKeepsTwoWalls(self):
+        # two half ellipses of different planes meet at a corner: not one smooth curve, so two walls stay (the
+        # lower one's two pieces, split by the seam, are one ellipse and join)
+        _, s = self.thicken(self.tube(split=False, corner=True), 0.75, 0.75, 1.5)
+        walls = [f for f in s.Faces if f.Surface.__class__.__name__ not in ("Cylinder", "Plane")]
+        self.assertEqual(len(walls), 2)
+        self.assertEqual(len(s.Faces), 5)
+
+    def testJoinedWallKeepsBothNames(self):
+        # every face is named, names are distinct and stable over a recompute, and the joined wall answers to
+        # both walls' names, so a reference to either finds it
+        th, s = self.thicken(self.tube(), 0.75, 0.75, 1.5)
+        names = [s.getElementMappedName("Face%d" % (k + 1)) for k in range(len(s.Faces))]
+        self.assertTrue(all(names))
+        self.assertEqual(len(set(names)), len(names))
+        self.assertTrue(all(s.getElementMappedName("Edge%d" % (k + 1)) for k in range(len(s.Edges))))
+        wall = next("Face%d" % (k + 1) for k, f in enumerate(s.Faces) if f.Surface.__class__.__name__ not in ("Cylinder", "Plane"))
+        self.assertEqual(len([n for n, e in s.ElementMap.items() if e == wall]), 2)
+        th.touch()
+        self.doc.recompute()
+        self.assertEqual([th.Shape.getElementMappedName("Face%d" % (k + 1)) for k in range(len(th.Shape.Faces))], names)
+
+    def testJoinedWallTakesALaterCut(self):
+        # a later boolean on the solid works: the half space x > 6 takes the end, the ring times (L - 6) by the rulings
+        _, s = self.thicken(self.tube(), 0.75, 0.75, 1.5)
+        half = Part.makeBox(100, 100, 100, App.Vector(6, -50, -50))
+        cut, common = s.cut(half), s.common(half)
+        self.assertEqual((len(cut.Solids), len(common.Solids)), (1, 1))
+        ring = math.pi * (4.75 ** 2 - 3.25 ** 2)
+        self.assertAlmostEqual(common.Volume, ring * (self.L - 6), delta=1e-6)
+        self.assertAlmostEqual(cut.Volume, ring * 6, delta=1e-6)
+
+    def testOneWallOnThePerFacePath(self):
+        # the tube with a horn bend before it (TestThickenSeamLeg's bore, its leg's end split as above): Thicken
+        # builds it face by face and fuses the pieces; the leg's oblique end is still one wall
+        V = App.Vector
+        box = Part.makeBox(60, 40, 30)
+        h = Part.makeBox(200, 200, 200, V(0, -100, -100))
+        h.Placement = App.Placement(V(50, 20, 8), App.Rotation(V(0, 0, 1), 30.0))
+        s = box.cut(h)
+        disc = Part.Face(Part.Wire(Part.makeCircle(4.0, V(20, 20, 12), V(0, 0, 1))))
+        top = Part.Face(Part.Wire(Part.makeCircle(4.0, V(20, 20, 30), V(0, 0, 1))))
+        s = s.cut(top.extrude(V(0, 0, -18))).cut(disc.revolve(V(24, 0, 12), V(0, -1, 0), 90))
+        s = s.cut(Part.makeCylinder(4.0, 80, V(24, 20, 8), V(1, 0, 0))).removeSplitter()
+        bore = [f for f in s.Faces if f.Surface.__class__.__name__ != "Plane"]
+        sheet = Part.Shell(bore)
+        end = [e for e in sheet.Edges if not e.Degenerated and e.Curve.__class__.__name__ == "Ellipse"]
+        self.assertEqual(len(end), 1)
+        leg = [f for f in bore if f.Surface.__class__.__name__ == "Cylinder" and abs(f.Surface.Axis.x) > 0.99][0]
+        seam = [e for e in leg.Edges if e.isSeam(leg)][0]
+        s0 = max((v.Point for v in seam.Vertexes), key=lambda q: q.x)
+        u = end[0].Curve.parameter(V(s0.x, 40 - s0.y, 16 - s0.z))
+        sheet = sheet.generalFuse([Part.Vertex(end[0].valueAt(u))])[0]
+        a = self.doc.addObject("Part::Feature", "Bore")
+        a.Shape = Part.Shell(sheet.Faces)
+        self.assertEqual(len([e for e in a.Shape.Edges if not e.Degenerated and e.Curve.__class__.__name__ == "Ellipse"]), 2)
+        _, res = self.thicken(a, 0.75, 0.0)
+        ends = [f for f in res.Faces if f.BoundBox.XMin > 45.0]
+        self.assertEqual(len(ends), 1)
+        self.assertAlmostEqual(res.Volume, 858.957221, delta=1e-3)  # TestThickenSeamLeg's horn bend (Onshape TK5)
+
+    def plateWithSplitHole(self, w, h, r):
+        """A w x h plate face with a hole of radius r at its centre, the hole two half circles of one circle"""
+        V = App.Vector
+        c = Part.Circle(V(w / 2, h / 2, 0), V(0, 0, 1), r)
+        outer = Part.makePolygon([V(0, 0, 0), V(w, 0, 0), V(w, h, 0), V(0, h, 0), V(0, 0, 0)])
+        hole = Part.Wire([Part.ArcOfCircle(c, 0, math.pi).toShape(), Part.ArcOfCircle(c, math.pi, 2 * math.pi).toShape()])
+        return Part.Face([outer, hole], "Part::FaceMakerBullseye")
+
+    def testWallsOnOneCylinderStayExact(self):
+        # review prthk-r1 T1: walls that already lie on one cylinder are Refine's, not rebuilt as a ruled B-spline:
+        # the hole's wall stays on the exact cylinder (radius 5) and its rims stay circles; volume (w h - pi r^2) t
+        a = self.doc.addObject("Part::Feature", "Plate")
+        a.Shape = self.plateWithSplitHole(40.0, 30.0, 5.0)
+        _, s = self.thicken(a, 3.0, 0.0)
+        kinds = [f.Surface.__class__.__name__ for f in s.Faces]
+        self.assertNotIn("BSplineSurface", kinds)
+        walls = [f for f in s.Faces if f.Surface.__class__.__name__ == "Cylinder"]
+        self.assertTrue(walls)
+        self.assertTrue(all(abs(f.Surface.Radius - 5.0) < 1e-9 for f in walls))
+        self.assertAlmostEqual(sum(f.Area for f in walls), 2 * math.pi * 5.0 * 3.0, delta=1e-6)
+        self.assertEqual(len([e for e in s.Edges if e.Curve.__class__.__name__ == "BSplineCurve"]), 0)
+        self.assertAlmostEqual(s.Volume, (40.0 * 30.0 - math.pi * 25.0) * 3.0, delta=1e-6)
+
+    def testRefinedUnionKeepsOneHoleWall(self):
+        # review prthk-r1 T1, the user's steps: a plate (6 thick) whose hole is two half circles, its top face
+        # thickened 3 up into the same Body with Refine on: the hole is one wall on the exact cylinder (radius 8),
+        # as in Onshape; volume (w h - pi r^2) 9
+        V = App.Vector
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        pf = self.doc.addObject("Part::Feature", "PlateShape")
+        pf.Shape = self.plateWithSplitHole(60.0, 40.0, 8.0).extrude(V(0, 0, 6))
+        body.BaseFeature = pf
+        self.doc.recompute()
+        top = [i + 1 for i, f in enumerate(pf.Shape.Faces) if isinstance(f.Surface, Part.Plane) and abs(f.CenterOfMass.z - 6) < 1e-9]
+        self.assertEqual(len(top), 1)
+        th = S.make_thicken(body, [(pf, "Face%d" % top[0])], 3.0, 0.0, name="Thk")
+        th.Refine = True
+        self.doc.recompute()
+        self.assertEqual(th.State, ["Up-to-date"], th.getStatusString())
+        s = th.Shape
+        self.assertTrue(s.isValid())
+        walls = [f for f in s.Faces if f.Surface.__class__.__name__ == "Cylinder"]
+        self.assertEqual(len(walls), 1)
+        self.assertAlmostEqual(walls[0].Surface.Radius, 8.0, delta=1e-9)
+        self.assertNotIn("BSplineSurface", [f.Surface.__class__.__name__ for f in s.Faces])
+        self.assertAlmostEqual(s.Volume, (60.0 * 40.0 - math.pi * 64.0) * 9.0, delta=1e-6)

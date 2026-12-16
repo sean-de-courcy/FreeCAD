@@ -965,6 +965,330 @@ def _merge_split_caps(shape, faces):
     return res
 
 
+def _mid(e):
+    return e.valueAt(0.5 * (e.FirstParameter + e.LastParameter))
+
+
+def _normal_on(face, p):
+    u, v = face.Surface.parameter(p)
+    return face.normalAt(u, v)
+
+
+def _free_edge_owners(faces):
+    """(edge, the sheet face it bounds) for every free boundary edge of the sheets."""
+    out = []
+    for group in _components(faces):
+        surf = _as_surface(group)
+        if surf.ShapeType == "Face":
+            surf = Part.Shell([surf])
+        for e in surf.getFreeEdges().Edges:
+            if e.Degenerated or e.Length <= TOL:
+                continue
+            owner = [f for f in group if any(e.isSame(x) for x in f.Edges)]
+            if not owner:
+                p = _mid(e)
+                owner = sorted(group, key=lambda f: f.distToShape(Part.Vertex(p))[0])[:1]
+            out.append((e, owner[0]))
+    return out
+
+
+def _same_conic(a, b):
+    """a and b are pieces of one circle or ellipse (centre, axis, radii and x axis within 1e-7), so their
+    images join into one smooth curve."""
+    ca, cb = a.Curve, b.Curve
+    if type(ca) is not type(cb) or not isinstance(ca, (Part.Circle, Part.Ellipse)):
+        return False
+    if (ca.Center - cb.Center).Length > 1e-7 or App.Vector(ca.Axis).cross(App.Vector(cb.Axis)).Length > 1e-7:
+        return False
+    if isinstance(ca, Part.Circle):
+        return abs(ca.Radius - cb.Radius) <= 1e-7
+    return (abs(ca.MajorRadius - cb.MajorRadius) <= 1e-7 and abs(ca.MinorRadius - cb.MinorRadius) <= 1e-7
+            and App.Vector(ca.XAxis).cross(App.Vector(cb.XAxis)).Length <= 1e-7)
+
+
+def _tangent_at_shared(a, b):
+    """True when a and b share a vertex and are tangent at every vertex they share (G1)."""
+    shared = [v for v in a.Vertexes if any(v.isSame(w) for w in b.Vertexes)]
+    if not shared:
+        return False
+    for v in shared:
+        ta = a.tangentAt(a.Curve.parameter(v.Point))
+        tb = b.tangentAt(b.Curve.parameter(v.Point))
+        if ta.Length <= TOL or tb.Length <= TOL or ta.cross(tb).Length > 1e-6 * ta.Length * tb.Length:
+            return False
+    return True
+
+
+def _one_analytic_surface(walls):
+    """True when every wall lies on one cylinder or one cone (the same axis line, radius or apex and angle,
+    within 1e-7): Refine joins such walls itself, on the exact surface; a ruled rebuild would replace that
+    surface by a B-spline that later Refines can't join to its neighbours (review prthk-r1 T1: a plate whose
+    hole is two arcs of one circle, thickened and fused)."""
+    first = walls[0].Surface
+    if not isinstance(first, (Part.Cylinder, Part.Cone)):
+        return False
+    ax = App.Vector(first.Axis)
+    for w in walls[1:]:
+        s = w.Surface
+        if type(s) is not type(first) or App.Vector(s.Axis).cross(ax).Length > 1e-7:
+            return False
+        if isinstance(first, Part.Cylinder):
+            d = App.Vector(s.Center) - App.Vector(first.Center)
+            if abs(s.Radius - first.Radius) > 1e-7 or d.cross(ax).Length > 1e-7 * max(1.0, d.Length):
+                return False
+        elif ((App.Vector(s.Apex) - App.Vector(first.Apex)).Length > 1e-7
+              or abs(abs(s.SemiAngle) - abs(first.SemiAngle)) > 1e-9):
+            return False
+    return True
+
+
+def _end_wall(shape, e, owner):
+    """Index of the shape's one non-planar face that is the end wall along the sheet's free edge e: it holds
+    e's midpoint and stands square to the sheet there (a lateral face lies along the sheet). None when there
+    is no such face or several."""
+    p = _mid(e)
+    n = _normal_on(owner, p)
+    hits = []
+    for k, f in enumerate(shape.Faces):
+        if isinstance(f.Surface, Part.Plane):
+            continue
+        bb = f.BoundBox
+        bb.enlarge(1e-3)
+        if not bb.isInside(p):
+            continue
+        d, pts, _ = f.distToShape(Part.Vertex(p))
+        if d > max(TOL, 1e-6 * e.Length):
+            continue
+        if abs(_normal_on(f, pts[0][0]).dot(n)) <= 1e-3:
+            hits.append(k)
+    return hits[0] if len(hits) == 1 else None
+
+
+def _wall_rims(wall, e, owner):
+    """The wall's two edges along e (its images on the two offsets: their ends lie by e's two different
+    vertices, a ruling's by one), the one along the sheet's normal first; None when it has not two."""
+    v1, v2 = e.Vertexes[0].Point, e.Vertexes[-1].Point
+    if (v1 - v2).Length <= TOL:
+        return None
+    rims = []
+    for x in wall.Edges:
+        if x.Degenerated:
+            continue
+        ends = [x.valueAt(x.FirstParameter), x.valueAt(x.LastParameter)]
+        near = [(q - v1).Length <= (q - v2).Length for q in ends]
+        if near[0] != near[1]:
+            rims.append(x)
+    if len(rims) != 2:
+        return None
+    p = _mid(e)
+    n = _normal_on(owner, p)
+    rims.sort(key=lambda x: -(_mid(x) - p).dot(n))
+    return rims
+
+
+def _chain_curve(curves):
+    """The B-spline curves, each starting where the one before ends, as one B-spline whose k-th piece is
+    curves[k] exactly, on the parameters [k, k+1] (a knot of full multiplicity between)."""
+    d = max(c.Degree for c in curves)
+    poles, weights, knots, mults = [], [], [], []
+    for k, c in enumerate(curves):
+        c = c.copy()
+        if c.isPeriodic():
+            c.setNotPeriodic()
+        if c.Degree < d:
+            c.increaseDegree(d)
+        ks = c.getKnots()
+        a, b = ks[0], ks[-1]
+        ks = [k + (x - a) / (b - a) for x in ks]
+        ms, ps, ws = list(c.getMultiplicities()), list(c.getPoles()), list(c.getWeights())
+        if k == 0:
+            poles, weights, knots, mults = ps, ws, ks, ms
+            continue
+        s = weights[-1] / ws[0]
+        ws = [w * s for w in ws]
+        poles[-1] = (poles[-1] + ps[0]) * 0.5
+        poles += ps[1:]
+        weights += ws[1:]
+        mults[-1] = d
+        knots += ks[1:]
+        mults += ms[1:]
+    out = Part.BSplineCurve()
+    out.buildFromPolesMultsKnots(poles, mults, knots, False, d, weights)
+    return out
+
+
+def _joined_wall(walls, chain, rims):
+    """One face for a chain of end walls (walls[k] along the free edge chain[k], in order, running as its
+    flag says): the ruled face between the chain's images on the two offsets (each wall's two rims), each
+    side joined into one curve that is the rims exactly (_chain_curve), facing as the walls do. None when the
+    rims don't run on from each other or the face doesn't hold the walls' area."""
+    curves = []
+    for side in (0, 1):
+        cs = []
+        for k, (e, flip) in enumerate(chain):
+            start = e.valueAt(e.LastParameter if flip else e.FirstParameter)
+            x = rims[k][side]
+            c = x.Curve.toBSpline(x.FirstParameter, x.LastParameter)
+            if (x.valueAt(x.FirstParameter) - start).Length > (x.valueAt(x.LastParameter) - start).Length:
+                c.reverse()
+            cs.append(c)
+        for c0, c1 in zip(cs, cs[1:]):
+            if (c0.EndPoint - c1.StartPoint).Length > TOL:
+                return None
+        curves.append(_chain_curve(cs))
+    ruled = Part.makeRuledSurface(Part.Edge(curves[0]), Part.Edge(curves[1]))
+    area = sum(w.Area for w in walls)
+    if len(ruled.Faces) != 1 or not ruled.isValid() or abs(ruled.Area - area) > TOL * max(1.0, area):
+        return None
+    face = ruled.Faces[0]
+    q = walls[0].distToShape(Part.Vertex(walls[0].CenterOfMass))[1][0][0]
+    if _normal_on(face, q).dot(_normal_on(walls[0], q)) < 0:
+        face.reverse()
+    return face
+
+
+def _same_edge(a, b):
+    """a and b are the same edge as geometry: length, midpoint and ends (a sewing keeps one of two)."""
+    size = max(1.0, a.Length)
+    if abs(a.Length - b.Length) > 1e-7 * size or (_mid(a) - _mid(b)).Length > 1e-7 * size:
+        return False
+    ea = sorted((tuple(v.Point) for v in a.Vertexes))
+    eb = sorted((tuple(v.Point) for v in b.Vertexes))
+    return len(ea) == len(eb) and all((App.Vector(*p) - App.Vector(*q)).Length <= 1e-7 * size for p, q in zip(ea, eb))
+
+
+def _copy_names(src, dst, skip):
+    """Every face, edge and vertex of dst that is one of src's (the same, or the same as geometry) gets that
+    element's mapped name; src faces whose indices are in skip are not matched."""
+    kinds = (("Face", src.Faces, dst.Faces, lambda f, g: f.isSame(g) or _same_face(f, g)),
+             ("Edge", src.Edges, dst.Edges, lambda f, g: f.isSame(g) or _same_edge(f, g)),
+             ("Vertex", src.Vertexes, dst.Vertexes,
+              lambda f, g: f.isSame(g) or (f.Point - g.Point).Length <= max(1e-7, min(f.Tolerance, g.Tolerance))))
+    for kind, old, new, same in kinds:
+        for j, x in enumerate(new):
+            hits = [i for i, y in enumerate(old) if not (kind == "Face" and i in skip) and same(y, x)]
+            if len(hits) != 1:
+                continue
+            name = src.getElementMappedName("%s%d" % (kind, hits[0] + 1))
+            if name:
+                dst.setElementName(element="%s%d" % (kind, j + 1), name=name, overwrite=True)
+
+
+def _merge_split_walls(shape, faces):
+    """One end wall per smooth boundary curve, on every path (ops#1303, ops#1432 lane): where a sheet's free
+    end is several edges of one circle or ellipse (an oblique end in two half-ellipses meeting at the seam),
+    OCC's offset gives a wall per edge, different surfaces that Refine never joins; Onshape has one. Each chain
+    of such walls along consecutive free edges that are pieces of one conic and tangent where they meet is
+    rebuilt as one ruled face between the chain's joined images on the two offsets (_joined_wall), sewn in
+    the walls' place; planar walls are _merge_split_caps's. No other face changes. Taken only when the
+    result is valid with the same solids, keeps volume, area and centre of mass within 1e-6, and every other
+    face is still there with its edge count; else the shape as it was. The sewing makes new elements, so
+    every element that is still there gets its name back (_copy_names) and the new face carries every
+    replaced wall's name."""
+    if len(shape.Solids) != 1 or not shape.Placement.isIdentity():
+        return shape
+    try:
+        free = _free_edge_owners(faces)
+    except Exception:
+        return shape
+    if len(free) < 2:
+        return shape
+    try:
+        F = shape.Faces
+        walls = [_end_wall(shape, e, o) for e, o in free]
+    except Exception:
+        return shape
+    counts = {}
+    for w in walls:
+        if w is not None:
+            counts[w] = counts.get(w, 0) + 1
+    ok = [w is not None and counts[w] == 1 for w in walls]
+    parent = list(range(len(free)))
+
+    def root(k):
+        while parent[k] != k:
+            k = parent[k]
+        return k
+
+    try:
+        for i in range(len(free)):
+            for j in range(i + 1, len(free)):
+                if not (ok[i] and ok[j]):
+                    continue
+                a, b = free[i][0], free[j][0]
+                if (_same_conic(a, b) and _tangent_at_shared(a, b)
+                        and any(x.isSame(y) for x in F[walls[i]].Edges for y in F[walls[j]].Edges)):
+                    parent[root(j)] = root(i)
+    except Exception:
+        return shape
+    groups = {}
+    for k in range(len(free)):
+        if ok[k]:
+            groups.setdefault(root(k), []).append(k)
+    groups = [g for g in groups.values() if len(g) > 1]
+    if not groups:
+        return shape
+    new_faces, names, merged, placed = [], [], set(), []
+    try:
+        for g in groups:
+            wire = Part.Wire([free[k][0] for k in g])
+            ordered = wire.OrderedEdges
+            idx = [next(k for k in g if free[k][0].isSame(x)) for x in ordered]
+            chain = [(free[k][0], x.Orientation == "Reversed") for k, x in zip(idx, ordered)]
+            ws = [F[walls[k]] for k in idx]
+            rims = [_wall_rims(F[walls[k]], free[k][0], free[k][1]) for k in idx]
+            if (any(r is None for r in rims) or any(isinstance(w.Surface, Part.Plane) for w in ws)
+                    or _one_analytic_surface(ws)):
+                continue
+            nf = _joined_wall(ws, chain, rims)
+            if nf is None:
+                continue
+            new_faces.append(nf)
+            placed.append(g)
+            # the primary name is the wall first in the shape's own face order, not in the wire's edge order
+            # (review prthk-r1 T2: an edit that redraws an arc can reorder the free edges)
+            names.append([n for n in (shape.getElementMappedName("Face%d" % (walls[k] + 1))
+                                      for k in sorted(idx, key=lambda k: walls[k])) if n])
+            merged.update(walls[k] for k in idx)
+        if not new_faces:
+            return shape
+        # each joined wall where its chain's first wall was: the faces keep their order (a later Refine's
+        # result can depend on it)
+        at = {min(walls[k] for k in g): nf for g, nf in zip(placed, new_faces)}
+        sewn = Part.Compound([at[k] if k in at else f.copy() for k, f in enumerate(F) if k not in merged or k in at])
+        sewn.sewShape(TOL)
+        if len(sewn.Shells) != 1 or sewn.Shells[0].getFreeEdges().Edges:
+            return shape
+        res = Part.Solid(sewn.Shells[0])
+        if res.Volume < 0:
+            res.reverse()
+        ref = shape.Solids[0]
+        size = max(1.0, abs(ref.Volume))
+        if (res.isNull() or not res.isValid() or len(res.Faces) != len(F) - len(merged) + len(new_faces)
+                or abs(res.Volume - ref.Volume) > TOL * size
+                or abs(res.Area - ref.Area) > TOL * max(1.0, ref.Area)
+                or (res.CenterOfMass - ref.CenterOfMass).Length > TOL * max(1.0, size ** (1.0 / 3.0))):
+            return shape
+        others = [f for k, f in enumerate(F) if k not in merged]
+        kept = _lateral_match(others, res)
+        if kept is None or kept != _lateral_match(others, shape):
+            return shape
+        if shape.ShapeType == "Compound":
+            res = Part.Compound([res])
+        if hasattr(shape, "Hasher"):
+            res.Hasher = shape.Hasher
+        _copy_names(shape, res, merged)
+        for nf, group_names in zip(new_faces, names):
+            k = [i for i, g in enumerate(res.Faces) if _same_face(g, nf)]
+            if len(k) != 1:
+                return shape
+            for j, name in enumerate(group_names):
+                res.setElementName(element="Face%d" % (k[0] + 1), name=name, overwrite=(j == 0))
+    except Exception:
+        return shape
+    return res
+
+
 def _check_edges(tool):
     """Every edge of the tool valid, and its box computable from the exact geometry (a copy without
     triangulation). An edge whose range lies outside its curve's, or reversed, makes the box fail
@@ -1283,7 +1607,7 @@ def thicken_tool(faces, t1, t2):
     tool = pieces[0]
     if len(pieces) > 1:
         tool = pieces[0].fuse(pieces[1:])
-    tool = _merge_split_caps(_plane_caps(tool), faces)
+    tool = _merge_split_walls(_merge_split_caps(_plane_caps(tool), faces), faces)
     _check_edges(tool)
     return tool
 
