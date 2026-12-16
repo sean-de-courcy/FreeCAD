@@ -53,10 +53,6 @@ class ShapeFix_Root;
 namespace Part
 {
 
-/** Names a boolean's result as `makeElementShape(maker, ...)` does, after joining the pieces of one
- * iso curve that the boolean split at a vertex of its own (FreeCAD-CH ops#1223 E2: a plane square
- * to an extruded ellipse whose range is centred on the ellipse's parameter origin). The join is
- * checked; when it fails its check the boolean's result is named as it is. */
 /** A boolean's history, with the faces OCCT left without one named from their source (ops#1303)
  *
  * OCCT's boolean can return a result face that is a trimmed piece of one input face while reporting
@@ -93,6 +89,10 @@ private:
     int count = 0;
 };
 
+/** Names a boolean's result as `makeElementShape(maker, ...)` does, after joining the pieces of one
+ * iso curve that the boolean split at a vertex of its own (FreeCAD-CH ops#1223 E2: a plane square
+ * to an extruded ellipse whose range is centred on the ellipse's parameter origin). The join is
+ * checked; when it fails its check the boolean's result is named as it is. */
 PartExport TopoShape& makeElementBooleanResult(
     TopoShape& result,
     BRepAlgoAPI_BooleanOperation& maker,

@@ -229,7 +229,10 @@ namespace
 // crosses the ellipse's parameter origin is one edge, not two: the two pieces and the vertex between
 // them are gone, the joined edge is named from both pieces' sources, and a later feature's face on
 // it is one face.
-constexpr int ForkNamingRevision = 28;
+// 29: ops#1303, a boolean input face that OCCT reports neither modified nor deleted, while a
+// trimmed piece of it is in the result, names that piece from the input face (it had a name built
+// from its edges), and the edges and faces named from it follow.
+constexpr int ForkNamingRevision = 29;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
 // references are indices into the file's table (NamingFormat 2).
