@@ -11034,7 +11034,8 @@ std::vector<std::string> plainNamesOf(const TopoShape& shape, const char* type, 
 // it ran), with its plain names and those of the picked edges (\a contour) that meet at it. A
 // vertex whose names can't be read is left out, so the solver's rule refuses it.
 // ops#1385 P2c: also each corner's point, its reach (the farthest from it of the ends of its crease:
-// \a result's edges between the rounds of two of its picked edges) and those ends' names.
+// \a result's edges between the rounds of two of its picked edges, nearer this corner than the
+// picked edges' other ends: review r2 T-b) and those ends' names.
 std::shared_ptr<const Data::MakerReplacements>
 mitreMap(const TopoShape& input,
          const TopoShape& result,
@@ -11063,6 +11064,9 @@ mitreMap(const TopoShape& input,
             continue;
         }
         Data::MakerReplacements::Vertex entry;
+        // The other ends of X's picked edges (review r2 T-b: two edges that meet at two corners
+        // have a crease at each; only the one nearer X is X's)
+        std::vector<gp_Pnt> otherEnds;
         for (int i = 1; i <= count; ++i) {
             if (touches(TopoDS::Vertex(input.getSubShape(TopAbs_VERTEX, i)), vertex.at)) {
                 entry.names = plainNamesOf(input, "Vertex", i);
@@ -11083,6 +11087,11 @@ mitreMap(const TopoShape& input,
             const int index = input.findShape(edge);
             if (index <= 0) {
                 continue;
+            }
+            for (const auto& end : {first, last}) {
+                if (!end.IsNull() && !touches(end, vertex.at)) {
+                    otherEnds.push_back(BRep_Tool::Pnt(end).Transformed(fromInput));
+                }
             }
             for (auto& name : plainNamesOf(input, "Edge", index)) {
                 if (std::find(entry.edges.begin(), entry.edges.end(), name) == entry.edges.end()) {
@@ -11122,6 +11131,16 @@ mitreMap(const TopoShape& input,
             TopoDS_Vertex first;
             TopoDS_Vertex last;
             TopExp::Vertices(TopoDS::Edge(bareResult.getSubShape(TopAbs_EDGE, i)), first, last);
+            if (first.IsNull() || last.IsNull()) {
+                continue;
+            }
+            const gp_Pnt ends[] = {BRep_Tool::Pnt(first), BRep_Tool::Pnt(last)};
+            const double nearX = std::min(ends[0].Distance(x), ends[1].Distance(x));
+            if (std::any_of(otherEnds.begin(), otherEnds.end(), [&](const gp_Pnt& other) {
+                    return std::min(ends[0].Distance(other), ends[1].Distance(other)) < nearX;
+                })) {
+                continue;
+            }
             for (const auto& v : {first, last}) {
                 if (v.IsNull()) {
                     continue;

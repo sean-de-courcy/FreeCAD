@@ -78,6 +78,11 @@ std::map<std::string, MigrationCounts> migrationCounts;
 // The objects edited since their document was opened (ElementSolverEdits.h), and the depth of
 // solveElementReferences() calls, whose writes aren't edits.
 std::map<const Document*, std::set<const DocumentObject*>> editsSinceOpen;
+// Design Q (ops#1385): the properties whose expressions ran since the open, and the objects whose
+// first run moved a restored value (editedSinceOpen() only)
+std::map<const Document*, std::set<std::pair<const DocumentObject*, const Property*>>>
+    expressionsRunSinceOpen;
+std::map<const Document*, std::set<const DocumentObject*>> expressionEditsSinceOpen;
 int solving = 0;
 
 // The digests of one recompute (PlacementDigestScope, ElementSolverEdits.h). A digest depends on
@@ -441,6 +446,50 @@ void forgetPlacementDigest(const void* obj)
 void forgetEditsSinceOpen(const Document* doc)
 {
     editsSinceOpen.erase(doc);
+    expressionsRunSinceOpen.erase(doc);
+    expressionEditsSinceOpen.erase(doc);
+}
+
+bool expressionRanSinceOpen(const DocumentObject* obj, const Property* prop)
+{
+    const Document* doc = obj ? obj->getDocument() : nullptr;
+    if (!doc) {
+        return true;
+    }
+    auto it = expressionsRunSinceOpen.find(doc);
+    return it != expressionsRunSinceOpen.end() && it->second.count({obj, prop}) != 0;
+}
+
+void noteExpressionsRan(const DocumentObject* obj, const std::vector<const Property*>& props,
+                        bool moved)
+{
+    const Document* doc = obj ? obj->getDocument() : nullptr;
+    if (!doc) {
+        return;
+    }
+    auto& ran = expressionsRunSinceOpen[doc];
+    for (const auto* prop : props) {
+        ran.emplace(obj, prop);
+    }
+    if (moved) {
+        expressionEditsSinceOpen[doc].insert(obj);
+    }
+}
+
+void forgetExpressionRunsOf(const DocumentObject* obj)
+{
+    // Its document may be gone already: every document's record
+    for (auto& [doc, ran] : expressionsRunSinceOpen) {
+        auto from = ran.lower_bound({obj, nullptr});
+        auto to = from;
+        while (to != ran.end() && to->first == obj) {
+            ++to;
+        }
+        ran.erase(from, to);
+    }
+    for (auto& [doc, edited] : expressionEditsSinceOpen) {
+        edited.erase(obj);
+    }
 }
 
 void noteEditSinceOpen(const DocumentObject* obj)
@@ -493,8 +542,13 @@ bool editedSinceOpen(const DocumentObject* feature)
         return false;
     }
     auto edited = [](const DocumentObject* obj) {
-        auto it = editsSinceOpen.find(obj->getDocument());
-        return it != editsSinceOpen.end() && it->second.count(obj) != 0;
+        for (const auto* record : {&editsSinceOpen, &expressionEditsSinceOpen}) {
+            auto it = record->find(obj->getDocument());
+            if (it != record->end() && it->second.count(obj) != 0) {
+                return true;
+            }
+        }
+        return false;
     };
     if (edited(feature)) {
         return true;

@@ -4154,11 +4154,6 @@ bool sameMakerTag(const std::string& a, const std::string& b)
     return !a.empty() && (x ? x == tagNumber(b) : a == b);
 }
 
-// R1-R4 of ops#1374 (`notes\sides-guard-3e-1374.md` 10.4) for a pick whose sides disagree with
-// the record's: true if the pick is the old vertex, with the corner blend its fillet no longer
-// builds (the old name's dropped linked name, made from a vertex the map lists) swapped for at
-// most one of that vertex's picked edges' rounds. R1's object test (a fillet, a map valid for its
-// shape) is the hook's; R5 (alone at the place) the caller's. \a text gets the evidence.
 // mitreReplaced()'s name relation (R3, R4; ops#1374): \a name is \a oldName with the corner blend
 // its maker no longer builds at a corner \a map lists dropped from its top section, at most a
 // round of that corner's picked edges added, and every other source kept. The blend and what took
@@ -4282,6 +4277,11 @@ std::optional<MitreSwap> mitreSwap(std::string_view oldName,
     return MitreSwap {d, added};
 }
 
+// R1-R4 of ops#1374 (`notes\sides-guard-3e-1374.md` 10.4) for a pick whose sides disagree with
+// the record's: true if the pick is the old vertex, with the corner blend its fillet no longer
+// builds (the old name's dropped linked name, made from a vertex the map lists) swapped for at
+// most one of that vertex's picked edges' rounds. R1's object test (a fillet, a map valid for its
+// shape) is the hook's; R5 (alone at the place) the caller's. \a text gets the evidence.
 bool mitreReplaced(const ElementFingerprint& saved,
                    const ElementFingerprint& pick,
                    const std::vector<std::string>& names,
