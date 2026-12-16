@@ -36,11 +36,12 @@ class DocumentObject;
  * 12, fork-1.0.1 to fork-1.0.3 are 13 (no bump followed fork-1.0.1 or fork-1.0.2), fork-1.0.4 to
  * fork-1.0.10 are 14 (no bump followed fork-1.0.4 to fork-1.0.9; ops#1049), fork-2.0.0 is 15
  * (ops#1338),
- * fork-2.1.0 and fork-2.2.0 are 16 (no bump followed fork-2.1.0; ops#1400). The release
+ * fork-2.1.0 and fork-2.2.0 are 16 (no bump followed fork-2.1.0; ops#1400), fork-2.3.0 is 17
+ * (ops#1419). The release
  * routine bumps it in the first commit after each release tag on the branch it was cut from, so a
  * release build carries its own number and every later build a higher one.
  */
-constexpr int ForkRelease = 17;
+constexpr int ForkRelease = 18;
 
 /// The `ForkRelease` \a doc was opened from, 0 for a file without one; this build's for a new
 /// document and after a save to the document's own file.

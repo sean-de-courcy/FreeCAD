@@ -672,7 +672,8 @@ names it.
 | `fix/i-upgrade-check-speed` | fix | ops#1449 | - | `integration` `154207baf7` | `f7c7f72f61` (fork PR 726), 2026-12-14 | never (fork fix) |
 | `fix/i1136-gypsum-24` | fix | ops#1431, ops#1136 | - | `integration` `f7c7f72f61` | `77a20034f0` (fork PR 727), 2026-12-15 | drop if upstream's fillet builds Onshape's creases around a ring of lofts that fan out; Corner2Part is on by default, `FREECAD_CH_C2P=off` turns it off |
 | `feat/gui-oneshot` | feat | ops#1419 | - | `integration` `eeef52e297` | `ca75a1607d` (fork PR 725), 2026-12-15 | never (fork GUI, notes/gui-oneshot-design.md) |
-| `fix/i1303-split-face-outline` | fix | ops#1303 | - | `integration` `77a20034f0` | (fork PR 728) | never (fork feature) |
+| `fix/i1303-split-face-outline` | fix | ops#1303 | - | `integration` `77a20034f0` | `2df586f8c5` (fork PR 728), 2026-12-15 | never (fork feature) |
+| `fix/i1419-release-18` | fix | ops#1419 | - | `integration` `2df586f8c5` | (fork PR 729) | never (fork stamp) |
 
 ## Fork-only commits in carried topics
 
