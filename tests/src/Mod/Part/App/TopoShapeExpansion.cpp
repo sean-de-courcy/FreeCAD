@@ -25,6 +25,10 @@
 #include <BRepAdaptor_CompCurve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Builder.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS_Compound.hxx>
+#include <gp.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -6098,6 +6102,182 @@ TEST_F(TopoShapeExpansionTest, makeElementCutNamesTwinPiecesOfASplitFaceByTheirP
     EXPECT_EQ(places, (std::set<std::string> {"0of2", "1of2"}));
     EXPECT_GT(movedElements(original, copy), 0);
     EXPECT_EQ(namesDiffer(copy, original), "");
+}
+
+namespace
+{
+/// A boolean's history with the Modified records of `hidden` left out, as OCCT left them out in
+/// HNY Duo's F016 (ops#1303): neither modified nor deleted.
+struct HidingMapper: TopoShape::Mapper
+{
+    HidingMapper(BRepBuilderAPI_MakeShape& maker, std::vector<TopoDS_Shape> hidden)
+        : inner(maker)
+        , hidden(std::move(hidden))
+    {}
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& shape) const override
+    {
+        for (const TopoDS_Shape& face : hidden) {
+            if (shape.IsSame(face)) {
+                _res.clear();
+                return _res;
+            }
+        }
+        return inner.modified(shape);
+    }
+    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& shape) const override
+    {
+        return inner.generated(shape);
+    }
+
+private:
+    MapperMaker inner;
+    std::vector<TopoDS_Shape> hidden;
+};
+
+/// The planar faces of `shape` in the plane z = `z` (their normal along Z), in order.
+std::vector<int> facesAtHeight(const TopoDS_Shape& shape, double z)
+{
+    std::vector<int> found;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i = 1; i <= faces.Extent(); ++i) {
+        BRepAdaptor_Surface surface(TopoDS::Face(faces(i)));
+        if (surface.GetType() == GeomAbs_Plane && surface.Plane().Axis().Direction().IsParallel(gp::DZ(), 1e-9)
+            && std::abs(surface.Plane().Location().Z() - z) < 1e-9) {
+            found.push_back(i);
+        }
+    }
+    return found;
+}
+
+/// The name of face `index` of `shape`.
+std::string faceName(const TopoShape& shape, int index)
+{
+    return shape.getMappedName(IndexedName::fromConst("Face", index)).toString();
+}
+
+/// The faces of `shape` at height `z` whose centroid has an X below `x`, then the others.
+std::vector<TopoDS_Shape> inputFacesAtHeight(const TopoDS_Shape& shape, double z)
+{
+    std::vector<TopoDS_Shape> found;
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    for (int i : facesAtHeight(shape, z)) {
+        found.push_back(faces(i));
+    }
+    return found;
+}
+}  // namespace
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesAFaceWithoutHistoryFromItsSourceV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 cut by a pocket 2 x 2 into its top face: the top face becomes a face with
+    //   a hole, on the same plane. A history without the top face's (or the bottom face's, which
+    //   the cut keeps as it is) Modified record names the trimmed top face from its edges only
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), 1L);
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(2.0, 2.0, 8.0), 2.0, 2.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> top = inputFacesAtHeight(box.getShape(), 10.0);
+    const std::vector<TopoDS_Shape> bottom = inputFacesAtHeight(box.getShape(), 0.0);
+    ASSERT_EQ(top.size(), 1);
+    ASSERT_EQ(bottom.size(), 1);
+    const std::vector<int> trimmed = facesAtHeight(cut.Shape(), 10.0);
+    ASSERT_EQ(trimmed.size(), 1);
+    const HidingMapper hiding(cut, {top.front(), bottom.front()});
+    const auto deleted = [&cut](const TopoDS_Shape& shape) { return cut.IsDeleted(shape) != Standard_False; };
+
+    // Act
+    TopoShape reference(App::HistoryAlgorithm::V2, 10L);
+    reference.makeShapeWithElementMap(cut.Shape(), MapperMaker(cut), {box, tool}, OpCodes::Cut);
+    TopoShape hidden(App::HistoryAlgorithm::V2, 10L);
+    hidden.makeShapeWithElementMap(cut.Shape(), hiding, {box, tool}, OpCodes::Cut);
+    const MapperOrphanFaces fallback(hiding, {box, tool}, cut.Shape(), deleted, true);
+    TopoShape named(App::HistoryAlgorithm::V2, 10L);
+    named.makeShapeWithElementMap(cut.Shape(), fallback, {box, tool}, OpCodes::Cut);
+
+    // Assert
+    //   without the record the trimmed face's name isn't the top face's; with the fallback it is,
+    //   and only the trimmed face is named by it
+    EXPECT_NE(faceName(hidden, trimmed.front()), faceName(reference, trimmed.front()));
+    EXPECT_EQ(fallback.named(), 1);
+    EXPECT_EQ(faceName(named, trimmed.front()), faceName(reference, trimmed.front()));
+    EXPECT_EQ(faceName(named, facesAtHeight(cut.Shape(), 0.0).front()),
+              faceName(reference, facesAtHeight(cut.Shape(), 0.0).front()));
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesTwoFacesWithoutHistoryOnOneSurfaceApartV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 with a slot across its top (x 4 to 6, 5 deep): two top faces on one
+    //   plane. Two pockets cut, one into each: each trimmed face lies on the surface of both top
+    //   faces, and only its own source holds its interior. Neither has its Modified record
+    const TopoDS_Shape slotted
+        = BRepAlgoAPI_Cut(
+              BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(),
+              BRepPrimAPI_MakeBox(gp_Pnt(4.0, -1.0, 5.0), 2.0, 12.0, 6.0).Shape()
+        )
+              .Shape();
+    TopoShape box(App::HistoryAlgorithm::V2, slotted, 1L);
+    const std::vector<TopoDS_Shape> top = inputFacesAtHeight(slotted, 10.0);
+    ASSERT_EQ(top.size(), 2);
+    TopLoc_Location at1;
+    TopLoc_Location at2;
+    ASSERT_EQ(BRep_Tool::Surface(TopoDS::Face(top[0]), at1), BRep_Tool::Surface(TopoDS::Face(top[1]), at2));
+    TopoDS_Compound pockets;
+    BRep_Builder builder;
+    builder.MakeCompound(pockets);
+    builder.Add(pockets, BRepPrimAPI_MakeBox(gp_Pnt(1.0, 2.0, 8.0), 2.0, 2.0, 4.0).Shape());
+    builder.Add(pockets, BRepPrimAPI_MakeBox(gp_Pnt(7.0, 2.0, 8.0), 2.0, 2.0, 4.0).Shape());
+    TopoShape tool(App::HistoryAlgorithm::V2, pockets, 2L);
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<int> trimmed = facesAtHeight(cut.Shape(), 10.0);
+    ASSERT_EQ(trimmed.size(), 2);
+    const HidingMapper hiding(cut, top);
+    const auto deleted = [&cut](const TopoDS_Shape& shape) { return cut.IsDeleted(shape) != Standard_False; };
+
+    // Act
+    TopoShape reference(App::HistoryAlgorithm::V2, 10L);
+    reference.makeShapeWithElementMap(cut.Shape(), MapperMaker(cut), {box, tool}, OpCodes::Cut);
+    const MapperOrphanFaces fallback(hiding, {box, tool}, cut.Shape(), deleted, true);
+    TopoShape named(App::HistoryAlgorithm::V2, 10L);
+    named.makeShapeWithElementMap(cut.Shape(), fallback, {box, tool}, OpCodes::Cut);
+
+    // Assert
+    //   each trimmed face has its own source's name, as with the record
+    EXPECT_EQ(fallback.named(), 2);
+    EXPECT_NE(faceName(reference, trimmed[0]), faceName(reference, trimmed[1]));
+    for (int face : trimmed) {
+        EXPECT_EQ(faceName(named, face), faceName(reference, face));
+    }
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAFaceWithoutHistoryAndImageAloneV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 cut by a slab over its whole top, 2 deep: the top face is gone. Its
+    //   history hidden and the face reported not deleted, nothing on its surface is left to name
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), 1L);
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(-1.0, -1.0, 8.0), 12.0, 12.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const HidingMapper hiding(cut, inputFacesAtHeight(box.getShape(), 10.0));
+
+    // Act
+    const MapperOrphanFaces fallback(hiding, {box, tool}, cut.Shape(), [](const TopoDS_Shape&) { return false; }, true);
+
+    // Assert
+    EXPECT_EQ(fallback.named(), 0);
 }
 
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)

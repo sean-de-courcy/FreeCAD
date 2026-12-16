@@ -108,6 +108,7 @@
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRepTools.hxx>
 #include <IntTools_Context.hxx>
+#include <IntTools_FClass2d.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_BooleanOperation.h>
@@ -17652,6 +17653,172 @@ struct MapperBooleanJoin: Part::TopoShape::Mapper
 };
 }  // namespace
 
+MapperOrphanFaces::MapperOrphanFaces(
+    const TopoShape::Mapper& inner,
+    const std::vector<TopoShape>& inputs,
+    const TopoDS_Shape& result,
+    const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+    bool toolsReversed
+)
+    : inner(inner)
+{
+    TopTools_IndexedMapOfShape resultFaces;
+    TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+    if (resultFaces.IsEmpty()) {
+        return;
+    }
+    // Claimed before naming starts: the naming goes input by input, so a later input's history
+    // isn't known when an earlier input's faces are named
+    std::vector<bool> claimed(resultFaces.Extent() + 1, false);
+    struct Orphan
+    {
+        TopoDS_Face face;
+        size_t input;
+    };
+    std::vector<Orphan> orphans;
+    TopTools_MapOfShape seen;
+    try {
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            TopTools_IndexedMapOfShape faces;
+            TopExp::MapShapes(inputs[i].getShape(), TopAbs_FACE, faces);
+            for (int j = 1; j <= faces.Extent(); ++j) {
+                const TopoDS_Shape& face = faces(j);
+                if (const int at = resultFaces.FindIndex(face)) {
+                    claimed[at] = true;
+                    continue;
+                }
+                const std::vector<TopoDS_Shape> made = inner.modified(face);
+                for (const TopoDS_Shape& image : made) {
+                    if (const int at = resultFaces.FindIndex(image)) {
+                        claimed[at] = true;
+                    }
+                }
+                if (made.empty() && seen.Add(face) && !isDeleted(face)) {
+                    orphans.push_back({TopoDS::Face(face), i});
+                }
+            }
+        }
+        if (orphans.empty()) {
+            return;
+        }
+        Handle(IntTools_Context) context = new IntTools_Context;
+        // Per unclaimed result face, the orphans it can be the image of
+        std::map<int, std::vector<size_t>> owners;
+        for (size_t o = 0; o < orphans.size(); ++o) {
+            const TopoDS_Face& source = orphans[o].face;
+            TopLoc_Location sourceAt;
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(source, sourceAt);
+            if (surface.IsNull()) {
+                continue;
+            }
+            Bnd_Box box;
+            BRepBndLib::Add(source, box);
+            const bool reversed = toolsReversed && orphans[o].input > 0;
+            for (int at = 1; at <= resultFaces.Extent(); ++at) {
+                if (claimed[at]) {
+                    continue;
+                }
+                const TopoDS_Face& face = TopoDS::Face(resultFaces(at));
+                TopLoc_Location faceAt;
+                if (BRep_Tool::Surface(face, faceAt) != surface || !faceAt.IsEqual(sourceAt)) {
+                    continue;
+                }
+                // The same surface and location: one side of it, the same parameters
+                if ((face.Orientation() == source.Orientation()) == reversed) {
+                    continue;
+                }
+                gp_Pnt point;
+                gp_Pnt2d uv;
+                if (BOPTools_AlgoTools3D::PointInFace(face, point, uv, context) != 0 || box.IsOut(point)) {
+                    continue;
+                }
+                if (context->FClass2d(source).Perform(uv) != TopAbs_IN) {
+                    continue;
+                }
+                owners[at].push_back(o);
+            }
+        }
+        for (const auto& [at, candidates] : owners) {
+            size_t first = candidates.front();
+            int ties = 0;
+            for (size_t o : candidates) {
+                if (orphans[o].input < orphans[first].input) {
+                    first = o;
+                    ties = 0;
+                }
+                else if (o != first && orphans[o].input == orphans[first].input) {
+                    ++ties;
+                }
+            }
+            if (ties) {
+                continue;
+            }
+            const TopoDS_Shape& source = orphans[first].face;
+            if (!images.IsBound(source)) {
+                images.Bind(source, TopTools_ListOfShape());
+            }
+            images.ChangeFind(source).Append(resultFaces(at));
+            ++count;
+            FC_LOG("boolean face " << at << " named from input " << orphans[first].input
+                                   << "'s face without history");
+        }
+    }
+    catch (const Standard_Failure& e) {
+        FC_LOG("Faces without history not matched: " << e.GetMessageString());
+        images.Clear();
+        count = 0;
+    }
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::modified(const TopoDS_Shape& s) const
+{
+    const std::vector<TopoDS_Shape>& made = inner.modified(s);
+    if (!made.empty() || images.IsEmpty()) {
+        return made;
+    }
+    _res.clear();
+    if (const TopTools_ListOfShape* found = images.Seek(s)) {
+        for (const TopoDS_Shape& image : *found) {
+            _res.push_back(image);
+        }
+    }
+    return _res;
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::generated(const TopoDS_Shape& s) const
+{
+    return inner.generated(s);
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::projected(const TopoDS_Shape& s) const
+{
+    return inner.projected(s);
+}
+
+namespace
+{
+/// \a maker's result, named by \a inner with the faces OCCT left without history (ops#1303)
+TopoShape& makeBooleanNamed(
+    TopoShape& result,
+    const TopoDS_Shape& shape,
+    const TopoShape::Mapper& inner,
+    BRepAlgoAPI_BooleanOperation& maker,
+    const std::vector<TopoShape>& inputs,
+    const char* op,
+    ElementMapPolicy elementMapPolicy
+)
+{
+    const MapperOrphanFaces mapper(
+        inner,
+        inputs,
+        shape,
+        [&maker](const TopoDS_Shape& s) { return maker.IsDeleted(s) != Standard_False; },
+        maker.Operation() == BOPAlgo_CUT
+    );
+    return result.makeShapeWithElementMap(shape, mapper, inputs, op, elementMapPolicy);
+}
+}  // namespace
+
 TopoShape& makeElementBooleanResult(
     TopoShape& result,
     BRepAlgoAPI_BooleanOperation& maker,
@@ -17670,11 +17837,13 @@ TopoShape& makeElementBooleanResult(
         join = IsoCurveJoin();
     }
     if (join.history.IsNull()) {
-        return result.makeElementShape(maker, inputs, op, elementMapPolicy);
+        return makeBooleanNamed(result, maker.Shape(), MapperMaker(maker), maker, inputs, op, elementMapPolicy);
     }
-    return result.makeShapeWithElementMap(
+    return makeBooleanNamed(
+        result,
         join.shape,
         MapperBooleanJoin(maker, join.history),
+        maker,
         inputs,
         op,
         elementMapPolicy
@@ -18037,7 +18206,7 @@ TopoShape& TopoShape::makeElementBoolean(
         // Named as with the merge off, then carried through the merge: every element the merge
         // leaves or replaces one to one keeps that name (review fx1082 r1, F1)
         TopoShape unmerged(Tag, Hasher);
-        unmerged.makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+        makeBooleanNamed(unmerged, mk->Shape(), MapperMaker(*mk), *mk, fixedInputs, op, elementMapPolicy);
         makeShapeWithElementMap(
             sliverMerged.shape,
             MapperSliverMerge(sliverMerged.images),
