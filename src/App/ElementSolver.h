@@ -777,6 +777,27 @@ AppExport PlaceVerdict placeVerdict(
     const MakerReplacements* replacements = nullptr
 );
 
+/** FreeCAD-CH ops#1385 (`notes\mitre-veto-1385.md`): true if the element a reference to
+ * \a oldName (record \a saved) held is one its maker's last build changed or dropped by mitring a
+ * corner, as \a map (the maker's MakerReplacements, valid for its shape now: the caller's R1
+ * object test) records it. L1: the maker's tag is in the record's marks. L2: the old element was
+ * made by the maker from a mitred vertex alone (the corner blend), names such an element in its
+ * own section (an edge or vertex of that blend), or was made from one of the picked edges that
+ * meet there alone (that edge's round). Never for a name in a copy context. A name test only:
+ * the caller asks it only of a reference with nothing at its saved place, and counts a round's
+ * (L2c) only where another reference shows that corner's blend (L2a, L2b): a round alone may have
+ * moved in a file saved already mitred. \a why, if given, gets the evidence, \a corner the
+ * map's vertex, \a blend whether L2a or L2b held.
+ */
+AppExport bool mitreLost(
+    const ElementFingerprint& saved,
+    std::string_view oldName,
+    const MakerReplacements& map,
+    std::string* why = nullptr,
+    std::size_t* corner = nullptr,
+    bool* blend = nullptr
+);
+
 /** T1''s test (ops#173) for an element named \a names: true if it lost one of the sources of
  * what \a oldName's maker made itself (a hole circle's own circle of its sketch, at the
  * reference-ID level), as another circle of the hole's sketch, cut by the same pocket, did. False
