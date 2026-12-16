@@ -62,7 +62,8 @@ namespace Part
  * result faces on the same surface handle and location that no input face's history or presence
  * claims, whose interior point lies inside the source face, with the source's orientation (a cut's
  * tools reversed). A result face two such sources could take goes to the lowest input; two of the
- * same input leave it to the edge-built name. Everything else is the inner mapper's.
+ * same input leave it to the edge-built name, as does a source with more than one such face (their
+ * piece counter would shift with an edit). Everything else is the inner mapper's.
  */
 struct PartExport MapperOrphanFaces: TopoShape::Mapper
 {
