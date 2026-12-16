@@ -79,11 +79,12 @@ def reopen(path):
         doc.getObject("Fillet").touch()
         doc.recompute()
     fillet = doc.getObject("Fillet")
-    res = {"faces": len(fillet.Shape.Faces), "datums": {}, "refs": {}}
+    res = {"faces": len(fillet.Shape.Faces), "datums": {}, "refs": {}, "at": {}}
     for obj in doc.Objects:
         if not obj.Name.startswith(("Point", "PlT")):
             continue
         res["datums"][obj.Name] = obj.isValid()
+        res["at"][obj.Name] = tuple(obj.Placement.Base)
         for row in FreeCAD.getReferenceReport(obj):
             res["refs"]["%s[%d]" % (obj.Name, row["index"])] = row["status"] == "broken"
     return res
@@ -168,6 +169,10 @@ class TestMitreVeto(unittest.TestCase):
         # where the mitre moved its index (both before and after ops#1385)
         points = lambda result: {n: ok for n, ok in result["datums"].items() if n.startswith("Point")}
         self.assertEqual(points(forced), points(normal))
+        # ...and each kept Point where the normal open puts it (review r1)
+        for name in kept:
+            for a, b in zip(forced["at"][name], normal["at"][name]):
+                self.assertAlmostEqual(a, b, places=6, msg=name)
         keptRefs = sorted(r for r, broken in normal["refs"].items() if not broken)
         self.assertEqual(
             sorted(r for r, broken in forced["refs"].items() if not broken), keptRefs

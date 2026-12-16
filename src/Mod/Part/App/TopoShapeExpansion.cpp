@@ -11033,12 +11033,26 @@ std::vector<std::string> plainNamesOf(const TopoShape& shape, const char* type, 
 // base vertex of \a input the construction mitred (\a vertices, every one in a class's scope when
 // it ran), with its plain names and those of the picked edges (\a contour) that meet at it. A
 // vertex whose names can't be read is left out, so the solver's rule refuses it.
+// ops#1385 P2c: also each corner's point, its reach (the farthest of \a result's new vertices whose
+// nearest end of a picked edge it is: the crease's ends) and those vertices' names.
 std::shared_ptr<const Data::MakerReplacements>
 mitreMap(const TopoShape& input,
+         const TopoShape& result,
          const std::vector<FilletFallback::MitreVertex>& vertices,
          const std::vector<TopoDS_Shape>& contour)
 {
     auto map = std::make_shared<Data::MakerReplacements>();
+    // In the frame getElementFingerprint() measures in: each shape's own location removed
+    const gp_Trsf fromInput = input.getShape().Location().Transformation().Inverted();
+    const TopoShape bareResult = result.located(TopLoc_Location());
+    // The result's round faces, each with the plain names it has (the reach below: the crease
+    // edges of a corner are those between rounds of its picked edges; review r1 skeptic)
+    std::vector<std::vector<std::string>> faceNames;
+    for (int i = 1, n = bareResult.countSubShapes(TopAbs_FACE); i <= n; ++i) {
+        faceNames.push_back(plainNamesOf(result, "Face", i));
+    }
+    // A frame that isn't the input's: no points (the solver then clears no vote)
+    const bool sameFrame = input.getShape().Location().IsEqual(result.getShape().Location());
     const int count = input.countSubShapes(TopAbs_VERTEX);
     auto touches = [](const TopoDS_Vertex& vertex, const gp_Pnt& at) {
         const double tolerance = std::max(BRep_Tool::Tolerance(vertex), Precision::Confusion());
@@ -11073,6 +11087,54 @@ mitreMap(const TopoShape& input,
             for (auto& name : plainNamesOf(input, "Edge", index)) {
                 if (std::find(entry.edges.begin(), entry.edges.end(), name) == entry.edges.end()) {
                     entry.edges.push_back(std::move(name));
+                }
+            }
+        }
+        // P2c: the corner's extent from the result: the ends of its crease, the edges between
+        // the rounds of two of its picked edges, and those ends' names
+        const gp_Pnt x = vertex.at.Transformed(fromInput);
+        // Which of X's picked edges a face is the round of (-1: none, or of several)
+        auto roundOf = [&](int face) {
+            int of = -1;
+            for (const auto& name : faceNames[face - 1]) {
+                for (std::size_t k = 0; k < entry.edges.size(); ++k) {
+                    if (Data::madeFromAlone(name, entry.edges[k])) {
+                        if (of >= 0 && of != int(k)) {
+                            return -1;
+                        }
+                        of = int(k);
+                    }
+                }
+            }
+            return of;
+        };
+        for (int i = 1, n = bareResult.countSubShapes(TopAbs_EDGE); i <= n && sameFrame; ++i) {
+            const auto faces = bareResult.findAncestors(bareResult.getSubShape(TopAbs_EDGE, i),
+                                                        TopAbs_FACE);
+            if (faces.size() != 2) {
+                continue;
+            }
+            const int a = roundOf(faces[0]);
+            const int b = roundOf(faces[1]);
+            if (a < 0 || b < 0 || a == b) {
+                continue;
+            }
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(TopoDS::Edge(bareResult.getSubShape(TopAbs_EDGE, i)), first, last);
+            for (const auto& v : {first, last}) {
+                if (v.IsNull()) {
+                    continue;
+                }
+                entry.at = Base::Vector3d(x.X(), x.Y(), x.Z());
+                entry.reach = std::max(entry.reach, BRep_Tool::Pnt(v).Distance(x));
+                const int index = bareResult.findShape(v);
+                for (auto& name : index > 0 ? plainNamesOf(result, "Vertex", index)
+                                            : std::vector<std::string>()) {
+                    if (std::find(entry.kept.begin(), entry.kept.end(), name)
+                        == entry.kept.end()) {
+                        entry.kept.push_back(std::move(name));
+                    }
                 }
             }
         }
@@ -11447,7 +11509,9 @@ TopoShape& TopoShape::makeElementFillet(
         if (finishConstruction(*this, *outcome, input, op)) {
             // What the mitres replaced, for PR 646's migration of saved references (ops#1374)
             FilletFallback::noteMitred(
-                mitreMap(input, creaseVertices, contourEdges.empty() ? edgeShapes : contourEdges)
+                mitreMap(
+                    input, *this, creaseVertices, contourEdges.empty() ? edgeShapes : contourEdges
+                )
             );
             mitreNote.keep = true;
             return *this;

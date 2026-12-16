@@ -13550,7 +13550,8 @@ struct MitreCorner
     std::string fa = boxElement(3, 'F');
     std::string fb = boxElement(5, 'F');
     std::string fc = boxElement(6, 'F');
-    Data::MakerReplacements map {{{{x}, {p, q}}}};
+    // (ops#1385 P2c: the corner 1 from the saved vertex at (0, 0, 10), its crease reaching 5)
+    Data::MakerReplacements map {{{{x}, {p, q}, Base::Vector3d(1, 0, 10), 5.0, {}}}};
 
     // Class A (29 of the 59): {a, b, round p, blend X} -> {a, b, round p, round q}, K 2
     std::string oldA() const
@@ -13806,7 +13807,8 @@ TEST(RefCompat, mitreLostTiesALossToAMitredCorner)
     EXPECT_NE(why.find("round of an edge"), std::string::npos) << why;
     EXPECT_FALSE(blend);
     // The second corner of a map: its index
-    Data::MakerReplacements two {{{{MitreCorner::boxElement(26, 'V')}, {}}, {{c.x}, {c.p, c.q}}}};
+    Data::MakerReplacements two {{{{MitreCorner::boxElement(26, 'V')}, {}},
+                                   {{c.x}, {c.p, c.q}, Base::Vector3d(1, 0, 10), 5.0, {}}}};
     EXPECT_TRUE(Data::mitreLost(saved, MitreCorner::blend(c.x), two, nullptr, &corner));
     EXPECT_EQ(corner, 1u);
 }
@@ -13833,6 +13835,54 @@ TEST(RefCompat, mitreLostNeedsTheMarkTheCornerAndTheMaker)
     // An empty record; the blend in a copy context (a binder's)
     EXPECT_FALSE(Data::mitreLost(ElementFingerprint {}, MitreCorner::blend(c.x), c.map));
     EXPECT_FALSE(Data::mitreLost(saved, copied(MitreCorner::blend(c.x), 40, "1", 'F'), c.map));
+}
+
+TEST(RefCompat, mitreLostRefusesACornerThatMoved)
+{
+    // ops#1385 P2c G (review r1 T1): the name tie holds, but the corner is no longer where the
+    // record puts it (an edit slid it 60 along x): the empty place may be the edit's, so it votes
+    MitreCorner c;
+    const auto saved = MitreCorner::savedA();
+    auto moved = c.map;
+    moved.vertices[0].at = Base::Vector3d(61, 0, 10);
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), moved));
+    EXPECT_FALSE(Data::mitreLost(saved, c.oldA(), moved));
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.q), moved));
+    // The whole part moved with the maker (the target's frame): the same corner, it holds
+    const Base::Placement back(Base::Vector3d(-60, 0, 0), Base::Rotation());
+    EXPECT_TRUE(
+        Data::mitreLost(saved, MitreCorner::blend(c.x), moved, nullptr, nullptr, nullptr, back)
+    );
+    // Just beyond the reach; and a map without the corner's point or reach (fails closed)
+    moved.vertices[0].at = Base::Vector3d(5.5, 0, 10);
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), moved));
+    moved.vertices[0].at.reset();
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), moved));
+    auto noReach = c.map;
+    noReach.vertices[0].reach = 0.0;
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), noReach));
+    // A blend's element needs every point of its record at the corner, a round some point
+    auto wide = saved;
+    wide.outline = {Base::Vector3d(0, 0, 10), Base::Vector3d(40, 0, 10)};
+    EXPECT_FALSE(Data::mitreLost(wide, MitreCorner::blend(c.x), c.map));
+    EXPECT_TRUE(Data::mitreLost(wide, MitreCorner::blend(c.q), c.map));
+}
+
+TEST(RefCompat, mitreLostSkipsAVertexTheMitreKeeps)
+{
+    // ops#1385 P2c K (review r1 T2): a crease vertex whose counterpart (the blend swapped for
+    // the round, mitreReplaced()'s relation) the mitre builds at the corner is kept, not lost:
+    // its empty place always votes. The blend itself and the other class still clear.
+    MitreCorner c;
+    const auto saved = MitreCorner::savedA();
+    auto keeps = c.map;
+    keeps.vertices[0].kept = {c.nowA()};
+    EXPECT_FALSE(Data::mitreLost(saved, c.oldA(), keeps));
+    EXPECT_TRUE(Data::mitreLost(saved, MitreCorner::blend(c.x), keeps));
+    EXPECT_TRUE(Data::mitreLost(saved, c.oldB(), keeps));
+    keeps.vertices[0].kept = {c.nowB()};
+    EXPECT_FALSE(Data::mitreLost(saved, c.oldB(), keeps));
+    EXPECT_TRUE(Data::mitreLost(saved, c.oldA(), keeps));
 }
 
 TEST(RefCompat, tier1RemnantOfAMergedEdgeBreaks)

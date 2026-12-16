@@ -4159,6 +4159,129 @@ bool sameMakerTag(const std::string& a, const std::string& b)
 // builds (the old name's dropped linked name, made from a vertex the map lists) swapped for at
 // most one of that vertex's picked edges' rounds. R1's object test (a fillet, a map valid for its
 // shape) is the hook's; R5 (alone at the place) the caller's. \a text gets the evidence.
+// mitreReplaced()'s name relation (R3, R4; ops#1374): \a name is \a oldName with the corner blend
+// its maker no longer builds at a corner \a map lists dropped from its top section, at most a
+// round of that corner's picked edges added, and every other source kept. The blend and what took
+// its place, if so. Shared with mitreLost()'s K (ops#1385 P2c).
+struct MitreSwap
+{
+    std::string dropped;
+    std::vector<std::string> added;
+};
+std::optional<MitreSwap> mitreSwap(std::string_view oldName,
+                                   const std::string& name,
+                                   const MakerReplacements& map)
+{
+    const std::string maker = NameAncestry::makerTag(oldName);
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    if (oldSections.empty()) {
+        return std::nullopt;
+    }
+    const auto oldCopies = copyContexts(oldName);
+    const DecodedMappedSection oldTop = decodeSection(oldSections.front());
+    const auto oldIds = sourceIds(knownSourcesOf(oldName));
+    auto has = [](const std::vector<std::string>& list, const std::string& x) {
+        return std::find(list.begin(), list.end(), x) != list.end();
+    };
+    auto reaches = [](const std::string& name, const std::string& ancestor) {
+        return NameAncestry::reaches(name, ancestor) != NameAncestry::Reach::None;
+    };
+    // R3: the same sections but the maker's, the same copies, the maker's section equal but
+    // for its linked names
+    const auto sections = NameAncestry::splitSections(name);
+    if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies
+        || !std::equal(sections.begin() + 1, sections.end(), oldSections.begin() + 1)) {
+        return std::nullopt;
+    }
+    DecodedMappedSection top = decodeSection(sections.front());
+    std::vector<std::string> dropped;
+    std::vector<std::string> added;
+    int linksKept = 0;
+    auto placeholder = [](const std::string& link) {
+        return link.empty() || link == Data::EMPTY_VALUE;
+    };
+    for (const auto& link : oldTop.linkedNames) {
+        if (placeholder(link)) {
+            continue;
+        }
+        if (has(top.linkedNames, link)) {
+            ++linksKept;
+        }
+        else {
+            dropped.push_back(link);
+        }
+    }
+    for (const auto& link : top.linkedNames) {
+        if (!placeholder(link) && !has(oldTop.linkedNames, link)) {
+            added.push_back(link);
+        }
+    }
+    top.linkedNames = oldTop.linkedNames;
+    if (!(top == oldTop) || dropped.size() != 1 || added.size() > 1 || linksKept < 2) {
+        return std::nullopt;
+    }
+    const std::string& d = dropped.front();
+    if (!sameMakerTag(NameAncestry::makerTag(d), maker)) {
+        return std::nullopt;
+    }
+    const auto dIds = sourceIds(knownSourcesOf(d));
+    if (dIds.empty()) {
+        return std::nullopt;
+    }
+    // The map's vertex the blend was made from: in D's ancestry, with D's sources
+    const MakerReplacements::Vertex* x = nullptr;
+    for (const auto& vertex : map.vertices) {
+        if (std::any_of(vertex.names.begin(), vertex.names.end(), [&](const auto& v) {
+                return reaches(d, v) && sourceIds(knownSourcesOf(v)) == dIds;
+            })) {
+            x = &vertex;
+            break;
+        }
+    }
+    if (!x) {
+        return std::nullopt;
+    }
+    // X's picked edges' sources: the only ones the pick may bring in
+    std::set<std::tuple<std::string, char, std::string>> edgeIds;
+    for (const auto& edge : x->edges) {
+        const auto ids = sourceIds(knownSourcesOf(edge));
+        edgeIds.insert(ids.begin(), ids.end());
+    }
+    if (!added.empty()) {
+        const std::string& a = added.front();
+        const auto aIds = sourceIds(knownSourcesOf(a));
+        if (!sameMakerTag(NameAncestry::makerTag(a), maker) || aIds.empty()
+            || std::none_of(x->edges.begin(), x->edges.end(), [&](const auto& edge) {
+                   const auto ids = sourceIds(knownSourcesOf(edge));
+                   return reaches(a, edge) && !ids.empty()
+                       && std::includes(ids.begin(), ids.end(), aIds.begin(), aIds.end());
+               })) {
+            return std::nullopt;
+        }
+    }
+    // R4: every old source but X's kept in this name, and nothing brought in but X's edges'
+    const auto ids = sourceIds(knownSourcesOf(name));
+    bool others = false;
+    bool lost = false;
+    for (const auto& id : oldIds) {
+        if (dIds.count(id)) {
+            continue;
+        }
+        others = true;
+        if (!ids.count(id)) {
+            lost = true;
+            break;
+        }
+    }
+    if (!others || lost
+        || std::any_of(ids.begin(), ids.end(), [&](const auto& id) {
+               return !oldIds.count(id) && !edgeIds.count(id);
+           })) {
+        return std::nullopt;
+    }
+    return MitreSwap {d, added};
+}
+
 bool mitreReplaced(const ElementFingerprint& saved,
                    const ElementFingerprint& pick,
                    const std::vector<std::string>& names,
@@ -4187,113 +4310,13 @@ bool mitreReplaced(const ElementFingerprint& saved,
     if (kept < 2) {
         return false;
     }
-    const auto oldSections = NameAncestry::splitSections(oldName);
-    if (oldSections.empty()) {
-        return false;
-    }
-    const auto oldCopies = copyContexts(oldName);
-    const DecodedMappedSection oldTop = decodeSection(oldSections.front());
-    const auto oldIds = sourceIds(knownSourcesOf(oldName));
-    auto has = [](const std::vector<std::string>& list, const std::string& x) {
-        return std::find(list.begin(), list.end(), x) != list.end();
-    };
-    auto reaches = [](const std::string& name, const std::string& ancestor) {
-        return NameAncestry::reaches(name, ancestor) != NameAncestry::Reach::None;
-    };
     for (const auto& name : names) {
-        // R3: the same sections but the maker's, the same copies, the maker's section equal but
-        // for its linked names
-        const auto sections = NameAncestry::splitSections(name);
-        if (sections.size() != oldSections.size() || copyContexts(name) != oldCopies
-            || !std::equal(sections.begin() + 1, sections.end(), oldSections.begin() + 1)) {
+        const auto swap = mitreSwap(oldName, name, map);
+        if (!swap) {
             continue;
         }
-        DecodedMappedSection top = decodeSection(sections.front());
-        std::vector<std::string> dropped;
-        std::vector<std::string> added;
-        int linksKept = 0;
-        auto placeholder = [](const std::string& link) {
-            return link.empty() || link == Data::EMPTY_VALUE;
-        };
-        for (const auto& link : oldTop.linkedNames) {
-            if (placeholder(link)) {
-                continue;
-            }
-            if (has(top.linkedNames, link)) {
-                ++linksKept;
-            }
-            else {
-                dropped.push_back(link);
-            }
-        }
-        for (const auto& link : top.linkedNames) {
-            if (!placeholder(link) && !has(oldTop.linkedNames, link)) {
-                added.push_back(link);
-            }
-        }
-        top.linkedNames = oldTop.linkedNames;
-        if (!(top == oldTop) || dropped.size() != 1 || added.size() > 1 || linksKept < 2) {
-            continue;
-        }
-        const std::string& d = dropped.front();
-        if (!sameMakerTag(NameAncestry::makerTag(d), maker)) {
-            continue;
-        }
-        const auto dIds = sourceIds(knownSourcesOf(d));
-        if (dIds.empty()) {
-            continue;
-        }
-        // The map's vertex the blend was made from: in D's ancestry, with D's sources
-        const MakerReplacements::Vertex* x = nullptr;
-        for (const auto& vertex : map.vertices) {
-            if (std::any_of(vertex.names.begin(), vertex.names.end(), [&](const auto& v) {
-                    return reaches(d, v) && sourceIds(knownSourcesOf(v)) == dIds;
-                })) {
-                x = &vertex;
-                break;
-            }
-        }
-        if (!x) {
-            continue;
-        }
-        // X's picked edges' sources: the only ones the pick may bring in
-        std::set<std::tuple<std::string, char, std::string>> edgeIds;
-        for (const auto& edge : x->edges) {
-            const auto ids = sourceIds(knownSourcesOf(edge));
-            edgeIds.insert(ids.begin(), ids.end());
-        }
-        if (!added.empty()) {
-            const std::string& a = added.front();
-            const auto aIds = sourceIds(knownSourcesOf(a));
-            if (!sameMakerTag(NameAncestry::makerTag(a), maker) || aIds.empty()
-                || std::none_of(x->edges.begin(), x->edges.end(), [&](const auto& edge) {
-                       const auto ids = sourceIds(knownSourcesOf(edge));
-                       return reaches(a, edge) && !ids.empty()
-                           && std::includes(ids.begin(), ids.end(), aIds.begin(), aIds.end());
-                   })) {
-                continue;
-            }
-        }
-        // R4: every old source but X's kept in this name, and nothing brought in but X's edges'
-        const auto ids = sourceIds(knownSourcesOf(name));
-        bool others = false;
-        bool lost = false;
-        for (const auto& id : oldIds) {
-            if (dIds.count(id)) {
-                continue;
-            }
-            others = true;
-            if (!ids.count(id)) {
-                lost = true;
-                break;
-            }
-        }
-        if (!others || lost
-            || std::any_of(ids.begin(), ids.end(), [&](const auto& id) {
-                   return !oldIds.count(id) && !edgeIds.count(id);
-               })) {
-            continue;
-        }
+        const std::string& d = swap->dropped;
+        const auto& added = swap->added;
         std::ostringstream corner;
         corner.imbue(std::locale::classic());
         if (const auto& at = saved.location ? saved.location : saved.center) {
@@ -4316,7 +4339,9 @@ bool mitreLost(const ElementFingerprint& saved,
                const MakerReplacements& map,
                std::string* why,
                std::size_t* corner,
-               bool* blend)
+               bool* blend,
+               const Base::Placement& makerToTarget,
+               double distance)
 {
     // A copy (a binder of the fillet's shape) is judged as R3 judges one: never by these names
     if (map.vertices.empty() || oldName.empty() || !saved.isValid()
@@ -4361,16 +4386,51 @@ bool mitreLost(const ElementFingerprint& saved,
         return true;
     };
     const DecodedMappedSection oldTop = decodeSection(oldSections.front());
+    // G (P2c, review r1 T1): the record's points, in its own frame (the placement stripped)
+    std::vector<Base::Vector3d> points;
+    for (const auto& p : {saved.center, saved.location, saved.inside}) {
+        if (p) {
+            points.push_back(*p);
+        }
+    }
+    points.insert(points.end(), saved.outline.begin(), saved.outline.end());
+    // The corner still where the record puts it: every point (\a all, a blend's element) or
+    // some point (a round, which runs along its whole edge) within the corner's reach
+    auto atCorner = [&](const MakerReplacements::Vertex& vertex, bool all) {
+        if (!vertex.at || !(vertex.reach > 0.0) || points.empty()) {
+            return false;
+        }
+        Base::Vector3d x = *vertex.at;
+        makerToTarget.multVec(x, x);
+        const double bound = vertex.reach + std::max(distance, 0.0);
+        auto within = [&](const Base::Vector3d& p) {
+            return Base::Distance(p, x) <= bound;
+        };
+        return all ? std::all_of(points.begin(), points.end(), within)
+                   : std::any_of(points.begin(), points.end(), within);
+    };
+    // K (P2c, review r1 T2): an element the mitre keeps at the corner, its counterpart there
+    auto keptThere = [&](const MakerReplacements::Vertex& vertex) {
+        return std::any_of(vertex.kept.begin(), vertex.kept.end(), [&](const auto& name) {
+            return mitreSwap(oldName, name, map).has_value();
+        });
+    };
     for (; at < map.vertices.size(); ++at) {
         const auto& vertex = map.vertices[at];
         for (const auto& v : vertex.names) {
             // L2a: the corner blend itself, made from the mitred vertex
             if (madeFrom(oldName, v)) {
+                if (!atCorner(vertex, true)) {
+                    return false;
+                }
                 return say("its fillet's corner blend at a corner the fillet now mitres", true);
             }
             // L2b: an element of that blend, which names it as one of its own
             for (const auto& link : oldTop.linkedNames) {
                 if (!link.empty() && link != Data::EMPTY_VALUE && madeFrom(link, v)) {
+                    if (!atCorner(vertex, true) || keptThere(vertex)) {
+                        return false;
+                    }
                     return say("an element of its fillet's corner blend at a corner the fillet "
                                "now mitres",
                                true);
@@ -4380,12 +4440,22 @@ bool mitreLost(const ElementFingerprint& saved,
         // L2c: the round of a picked edge that meets at the mitred vertex
         for (const auto& e : vertex.edges) {
             if (madeFrom(oldName, e)) {
+                if (!atCorner(vertex, false)) {
+                    return false;
+                }
                 return say("the round of an edge that meets at a corner its fillet now mitres",
                            false);
             }
         }
     }
     return false;
+}
+
+bool madeFromAlone(std::string_view name, const std::string& input)
+{
+    const auto ids = sourceIds(knownSourcesOf(name));
+    return !ids.empty() && NameAncestry::reaches(name, input) != NameAncestry::Reach::None
+        && sourceIds(knownSourcesOf(input)) == ids;
 }
 
 PlaceVerdict placeVerdict(const ElementFingerprint& saved,

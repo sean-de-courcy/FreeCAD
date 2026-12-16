@@ -41,6 +41,7 @@
 #include "ElementSolverEdits.h"
 #include "Expression.h"
 #include "GeoFeature.h"
+#include "GeoFeatureGroupExtension.h"
 #include "NameTable.h"
 #include "NamingRevision.h"
 #include "MappedElement.h"
@@ -2233,14 +2234,35 @@ bool solveElementReferences(DocumentObject* feature,
         // Plain, as the solver compares names (and the map holds them)
         const std::string oldName = plainName(held);
         MitreTie tie;
-        tie.map = replacementsOf(Data::NameAncestry::makerTag(oldName));
-        if (!tie.map
-            || !Data::mitreLost(recordOf(entry, entry.oldFingerprint, tolerances.angle),
-                                oldName,
-                                *tie.map,
-                                &tie.why,
-                                &tie.corner,
-                                &tie.blend)) {
+        const std::string makerTag = Data::NameAncestry::makerTag(oldName);
+        tie.map = replacementsOf(makerTag);
+        if (!tie.map) {
+            return std::nullopt;
+        }
+        // P2c: the map's corners are in the maker's frame: compared only where the target's is
+        // the same (the maker itself, or a feature beside it in one container with its
+        // placement, a PartDesign body's later feature; never the body or another container,
+        // whose frames the map doesn't know: skeptic, review r1)
+        const char* digits = makerTag.c_str() + (makerTag.rfind('-', 0) == 0 ? 1 : 0);
+        const auto* maker = dynamic_cast<const GeoFeature*>(
+            geo->getDocument()->getObjectByID(std::atol(digits)));
+        if (!maker
+            || (maker != geo
+                && (geo->hasExtension(GeoFeatureGroupExtension::getExtensionClassTypeId())
+                    || GeoFeatureGroupExtension::getGroupOfObject(geo)
+                        != GeoFeatureGroupExtension::getGroupOfObject(maker)
+                    || !geo->Placement.getValue().isSame(maker->Placement.getValue(), 1e-12)))) {
+            return std::nullopt;
+        }
+        const Base::Placement makerToTarget;
+        if (!Data::mitreLost(recordOf(entry, entry.oldFingerprint, tolerances.angle),
+                             oldName,
+                             *tie.map,
+                             &tie.why,
+                             &tie.corner,
+                             &tie.blend,
+                             makerToTarget,
+                             tolerances.distance)) {
             return std::nullopt;
         }
         return tie;
