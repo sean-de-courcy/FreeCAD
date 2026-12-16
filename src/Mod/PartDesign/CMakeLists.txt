@@ -93,6 +93,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestCorpusGate.py
     PartDesignTests/TestNamingSolver.py
     PartDesignTests/TestMergedRederive.py
+    PartDesignTests/TestMitreVeto.py
     PartDesignTests/TestNameGrowth.py
     PartDesignTests/TestRefineWholeNames.py
     PartDesignTests/TestNamingRewrite.py

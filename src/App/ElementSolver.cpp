@@ -4311,6 +4311,83 @@ bool mitreReplaced(const ElementFingerprint& saved,
 
 }  // namespace
 
+bool mitreLost(const ElementFingerprint& saved,
+               std::string_view oldName,
+               const MakerReplacements& map,
+               std::string* why,
+               std::size_t* corner,
+               bool* blend)
+{
+    // A copy (a binder of the fillet's shape) is judged as R3 judges one: never by these names
+    if (map.vertices.empty() || oldName.empty() || !saved.isValid()
+        || !copyContexts(oldName).empty()) {
+        return false;
+    }
+    // L1: the maker's tag in the record's marks, as R1
+    const std::string maker = NameAncestry::makerTag(oldName);
+    const auto makerNumber = tagNumber(maker);
+    if (!makerNumber || saved.marks.empty()
+        || std::none_of(saved.marks.begin(), saved.marks.end(), [&](const auto& mark) {
+               return mark.tag == *makerNumber;
+           })) {
+        return false;
+    }
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    if (oldSections.empty()) {
+        return false;
+    }
+    auto reaches = [](std::string_view name, const std::string& ancestor) {
+        return NameAncestry::reaches(name, ancestor) != NameAncestry::Reach::None;
+    };
+    // \a name was made by the maker from \a input alone: in its ancestry, with its sources
+    auto madeFrom = [&](std::string_view name, const std::string& input) {
+        if (!sameMakerTag(NameAncestry::makerTag(name), maker)) {
+            return false;
+        }
+        const auto ids = sourceIds(knownSourcesOf(name));
+        return !ids.empty() && reaches(name, input) && sourceIds(knownSourcesOf(input)) == ids;
+    };
+    std::size_t at = 0;
+    auto say = [&](const std::string& text, bool ofBlend) {
+        if (why) {
+            *why = text;
+        }
+        if (corner) {
+            *corner = at;
+        }
+        if (blend) {
+            *blend = ofBlend;
+        }
+        return true;
+    };
+    const DecodedMappedSection oldTop = decodeSection(oldSections.front());
+    for (; at < map.vertices.size(); ++at) {
+        const auto& vertex = map.vertices[at];
+        for (const auto& v : vertex.names) {
+            // L2a: the corner blend itself, made from the mitred vertex
+            if (madeFrom(oldName, v)) {
+                return say("its fillet's corner blend at a corner the fillet now mitres", true);
+            }
+            // L2b: an element of that blend, which names it as one of its own
+            for (const auto& link : oldTop.linkedNames) {
+                if (!link.empty() && link != Data::EMPTY_VALUE && madeFrom(link, v)) {
+                    return say("an element of its fillet's corner blend at a corner the fillet "
+                               "now mitres",
+                               true);
+                }
+            }
+        }
+        // L2c: the round of a picked edge that meets at the mitred vertex
+        for (const auto& e : vertex.edges) {
+            if (madeFrom(oldName, e)) {
+                return say("the round of an edge that meets at a corner its fillet now mitres",
+                           false);
+            }
+        }
+    }
+    return false;
+}
+
 PlaceVerdict placeVerdict(const ElementFingerprint& saved,
                           const ElementFingerprint& pick,
                           const std::vector<std::string>& names,

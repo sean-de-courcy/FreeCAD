@@ -8856,7 +8856,26 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 mitreRequest.vertexMitre = true;
                 mitreRequest.overhangFuzzy = false;
                 FilletFallback::Construction mitred;
-                if (FilletFallback::construct(
+                // Tests only (ops#1385): a file saved without the mitres, as a build before
+                // fork PR 646 saved it, for the naming migration's designed tests
+                static const bool noVertexMitre = [] {
+#ifdef _MSC_VER
+                    char* value = nullptr;
+                    std::size_t size = 0;
+                    if (_dupenv_s(&value, &size, "FREECAD_TEST_FILLET_NO_VERTEX_MITRE") != 0
+                        || !value) {
+                        return false;
+                    }
+                    std::free(value);
+                    return true;
+#else
+                    return std::getenv("FREECAD_TEST_FILLET_NO_VERTEX_MITRE") != nullptr;
+#endif
+                }();
+                if (noVertexMitre) {
+                    out.vertexMitreReason = "FREECAD_TEST_FILLET_NO_VERTEX_MITRE";
+                }
+                else if (FilletFallback::construct(
                         base,
                         contour,
                         mitreRequest,

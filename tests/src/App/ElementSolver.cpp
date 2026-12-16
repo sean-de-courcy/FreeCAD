@@ -13783,6 +13783,58 @@ TEST(RefCompat, mitreReplacedNotAloneOrTwinBreaks)
     EXPECT_EQ(twin.status, SolveStatus::Broken) << describe(twin);
 }
 
+TEST(RefCompat, mitreLostTiesALossToAMitredCorner)
+{
+    // ops#1385 (P2b): what the fillet's map accounts for when a forced migration finds nothing at a
+    // saved place: the corner blend made from X (L2a), an element of that blend (L2b: the old
+    // corner vertex names it), and the round of a picked edge meeting at X (L2c)
+    MitreCorner c;
+    const auto saved = MitreCorner::savedA();
+    std::string why;
+    std::size_t corner = 9;
+    bool blend = false;
+    EXPECT_TRUE(Data::mitreLost(saved, MitreCorner::blend(c.x), c.map, &why, &corner, &blend));
+    EXPECT_NE(why.find("corner blend"), std::string::npos) << why;
+    EXPECT_EQ(corner, 0u);
+    EXPECT_TRUE(blend);
+    blend = false;
+    EXPECT_TRUE(Data::mitreLost(saved, c.oldA(), c.map, &why, &corner, &blend));
+    EXPECT_NE(why.find("an element of"), std::string::npos) << why;
+    EXPECT_TRUE(blend);
+    // L2c: a round, which the batch counts only where a blend's loss shows the corner
+    EXPECT_TRUE(Data::mitreLost(saved, MitreCorner::blend(c.q), c.map, &why, &corner, &blend));
+    EXPECT_NE(why.find("round of an edge"), std::string::npos) << why;
+    EXPECT_FALSE(blend);
+    // The second corner of a map: its index
+    Data::MakerReplacements two {{{{MitreCorner::boxElement(26, 'V')}, {}}, {{c.x}, {c.p, c.q}}}};
+    EXPECT_TRUE(Data::mitreLost(saved, MitreCorner::blend(c.x), two, nullptr, &corner));
+    EXPECT_EQ(corner, 1u);
+}
+
+TEST(RefCompat, mitreLostNeedsTheMarkTheCornerAndTheMaker)
+{
+    MitreCorner c;
+    const auto saved = MitreCorner::savedA();
+    // L1: the fillet's tag not in the record's marks; no map entries
+    auto unmarked = saved;
+    unmarked.marks = {{10, -1}};
+    EXPECT_FALSE(Data::mitreLost(unmarked, MitreCorner::blend(c.x), c.map));
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), Data::MakerReplacements {}));
+    // L2: another corner mitred (X not in the map)
+    Data::MakerReplacements elsewhere {{{{MitreCorner::boxElement(26, 'V')}, {c.p, c.q}}}};
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), elsewhere));
+    EXPECT_FALSE(Data::mitreLost(saved, c.oldA(), elsewhere));
+    // L2: a blend made by another maker (a later feature's, tag 30); a face of the fillet made
+    // from X and another face; the round of an edge not picked at X; a vertex of a round only
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x, 30), c.map));
+    EXPECT_FALSE(Data::mitreLost(saved, generated({c.x, c.fa}, 20, "FLT", 'F'), c.map));
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(MitreCorner::boxElement(91, 'E')), c.map));
+    EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::vertex({c.fa, c.fb, MitreCorner::blend(c.p)}), c.map));
+    // An empty record; the blend in a copy context (a binder's)
+    EXPECT_FALSE(Data::mitreLost(ElementFingerprint {}, MitreCorner::blend(c.x), c.map));
+    EXPECT_FALSE(Data::mitreLost(saved, copied(MitreCorner::blend(c.x), 40, "1", 'F'), c.map));
+}
+
 TEST(RefCompat, tier1RemnantOfAMergedEdgeBreaks)
 {
     // B1's tier-1 screen (ops#1334 case 1, 682's LnE34): the reference's line edge is gone, the faces
