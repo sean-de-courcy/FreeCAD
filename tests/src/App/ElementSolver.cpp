@@ -13861,11 +13861,17 @@ TEST(RefCompat, mitreLostRefusesACornerThatMoved)
     auto noReach = c.map;
     noReach.vertices[0].reach = 0.0;
     EXPECT_FALSE(Data::mitreLost(saved, MitreCorner::blend(c.x), noReach));
-    // A blend's element needs every point of its record at the corner, a round some point
+    // A blend's element needs its record's centre at the corner (its outline may run past the
+    // crease: OCCT's corner blend face does, TestMitreVeto), a round some point of its record
     auto wide = saved;
     wide.outline = {Base::Vector3d(0, 0, 10), Base::Vector3d(40, 0, 10)};
+    EXPECT_TRUE(Data::mitreLost(wide, MitreCorner::blend(c.x), c.map));
+    wide.center = Base::Vector3d(40, 0, 10);
     EXPECT_FALSE(Data::mitreLost(wide, MitreCorner::blend(c.x), c.map));
     EXPECT_TRUE(Data::mitreLost(wide, MitreCorner::blend(c.q), c.map));
+    // Without a centre, every point of a blend's element
+    wide.center.reset();
+    EXPECT_FALSE(Data::mitreLost(wide, MitreCorner::blend(c.x), c.map));
 }
 
 TEST(RefCompat, mitreLostSkipsAVertexTheMitreKeeps)

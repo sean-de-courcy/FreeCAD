@@ -4394,8 +4394,10 @@ bool mitreLost(const ElementFingerprint& saved,
         }
     }
     points.insert(points.end(), saved.outline.begin(), saved.outline.end());
-    // The corner still where the record puts it: every point (\a all, a blend's element) or
-    // some point (a round, which runs along its whole edge) within the corner's reach
+    // The corner still where the record puts it: the centre (\a all, a blend's element; every
+    // point of a record with no centre) or some point (a round, which runs along its whole edge)
+    // within the corner's reach. Not every point of a blend's: OCCT's corner blend face runs
+    // past the mitre's crease (TestMitreVeto: to 14.6 from the corner, the reach 6.8)
     auto atCorner = [&](const MakerReplacements::Vertex& vertex, bool all) {
         if (!vertex.at || !(vertex.reach > 0.0) || points.empty()) {
             return false;
@@ -4406,6 +4408,9 @@ bool mitreLost(const ElementFingerprint& saved,
         auto within = [&](const Base::Vector3d& p) {
             return Base::Distance(p, x) <= bound;
         };
+        if (all && saved.center) {
+            return within(*saved.center);
+        }
         return all ? std::all_of(points.begin(), points.end(), within)
                    : std::any_of(points.begin(), points.end(), within);
     };

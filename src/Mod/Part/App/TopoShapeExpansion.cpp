@@ -11033,8 +11033,8 @@ std::vector<std::string> plainNamesOf(const TopoShape& shape, const char* type, 
 // base vertex of \a input the construction mitred (\a vertices, every one in a class's scope when
 // it ran), with its plain names and those of the picked edges (\a contour) that meet at it. A
 // vertex whose names can't be read is left out, so the solver's rule refuses it.
-// ops#1385 P2c: also each corner's point, its reach (the farthest of \a result's new vertices whose
-// nearest end of a picked edge it is: the crease's ends) and those vertices' names.
+// ops#1385 P2c: also each corner's point, its reach (the farthest from it of the ends of its crease:
+// \a result's edges between the rounds of two of its picked edges) and those ends' names.
 std::shared_ptr<const Data::MakerReplacements>
 mitreMap(const TopoShape& input,
          const TopoShape& result,

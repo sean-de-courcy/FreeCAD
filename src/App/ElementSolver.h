@@ -750,8 +750,8 @@ struct MakerReplacements
         /// ops#1385 P2c: the vertex's point in the fillet's input, its location removed (the
         /// frame getElementFingerprint() measures in); none in a map without geometry
         std::optional<Base::Vector3d> at;
-        /// The corner's extent: the largest distance from `at` of the result's new vertices whose
-        /// nearest end of a picked edge is this vertex (the ends of the crease the mitre built)
+        /// The corner's extent: the largest distance from `at` of the ends of its crease (the
+        /// result's edges between the rounds of two of its picked edges)
         double reach = 0.0;
         /// The plain names of those result vertices (what the mitre keeps or builds there)
         std::vector<std::string> kept;
@@ -797,8 +797,9 @@ AppExport PlaceVerdict placeVerdict(
  * moved in a file saved already mitred. \a why, if given, gets the evidence, \a corner the
  * map's vertex, \a blend whether L2a or L2b held. P2c (review r1): also G, the corner is still
  * where the record puts it: the map's `at`, taken into the target's frame by \a makerToTarget,
- * within its `reach` (+ \a distance) of every point of the record of a blend's element (L2a,
- * L2b) and of some point of a round's (L2c); never without `at` or a point. And K: an L2b element
+ * within its `reach` (+ \a distance) of the centre of the record of a blend's element (L2a,
+ * L2b; of every point where the record has no centre: an OCCT corner blend face runs past the
+ * crease) and of some point of a round's (L2c); never without `at` or a point. And K: an L2b element
  * whose mitre counterpart (mitreReplaced()'s name relation) is among the corner's `kept` names is
  * one the mitre keeps: never lost.
  */
