@@ -2274,8 +2274,10 @@ bool solveElementReferences(DocumentObject* feature,
         }
         MissingPlace place = missingPlace(entry);
         vote.edit = !place.exists || (place.saved.isValid() && !place.carried && place.one().empty());
-        if (vote.edit && place.saved.isValid() && !place.carried && place.places
-            && place.places->empty()) {
+        // (the index's own element at the place, not the one, is no empty place: it votes;
+        // review r1 T1)
+        if (vote.edit && place.saved.isValid() && !place.carried && !place.indexAtPlace
+            && place.places && place.places->empty()) {
             vote.mitreName = &entry.oldName;
         }
         return vote;
