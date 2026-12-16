@@ -2343,9 +2343,56 @@ bool solveElementReferences(DocumentObject* feature,
         }
         return *edited;
     };
-    auto editedBy = [&](const SolverEntry& entry) {
+    // R1 (ops#1374): the old name's maker, by its tag either sign, in the target's document; the
+    // hook answers only for a fillet with a map valid for its shape now
+    const std::function<const Data::MakerReplacements*(const std::string&)> replacementsOf =
+        [doc = geo->getDocument()](const std::string& makerTag) -> const Data::MakerReplacements* {
+        const char* digits = makerTag.c_str() + (makerTag.rfind('-', 0) == 0 ? 1 : 0);
+        if (!makerReplacementsFunction || !doc || *digits == 0 || std::strlen(digits) > 15
+            || std::strspn(digits, "0123456789") != std::strlen(digits)) {
+            return nullptr;
+        }
+        const auto* maker = doc->getObjectByID(std::atol(digits));
+        return maker ? makerReplacementsFunction(maker) : nullptr;
+    };
+    // P2b (ops#1385, `notes\mitre-veto-1385.md`): an empty place its maker's mitre accounts for
+    // (Data::mitreLost()) is that fillet's own change, recorded in its map, not an edit that may
+    // have moved another element onto a saved place. \a held is the entry's old name.
+    struct MitreTie
+    {
+        const Data::MakerReplacements* map = nullptr;
+        std::size_t corner = 0;
+        bool blend = false;
+        std::string why;
+    };
+    auto mitreTie = [&](const SolverEntry& entry, const std::string& held) -> std::optional<MitreTie> {
+        // Plain, as the solver compares names (and the map holds them)
+        const std::string oldName = plainName(held);
+        MitreTie tie;
+        tie.map = replacementsOf(Data::NameAncestry::makerTag(oldName));
+        if (!tie.map
+            || !Data::mitreLost(recordOf(entry, entry.oldFingerprint, tolerances.angle),
+                                oldName,
+                                *tie.map,
+                                &tie.why,
+                                &tie.corner,
+                                &tie.blend)) {
+            return std::nullopt;
+        }
+        return tie;
+    };
+    // Whether \a entry has nothing at its place (or no element at its index), and if so the
+    // name a mitre may account for it by: an empty place scanned as empty (an element there that
+    // isn't the one, or twins, are rule 2's and always vote)
+    struct Vote
+    {
+        bool edit = false;
+        const std::string* mitreName = nullptr;
+    };
+    auto voteOf = [&](const SolverEntry& entry) {
+        Vote vote;
         if (entry.guessed) {
-            return false;
+            return vote;
         }
         if (entry.kind == SolverEntry::Kind::Exact) {
             // Nothing where it was, neither its element nor another (a reorder empties no place;
@@ -2354,24 +2401,63 @@ bool solveElementReferences(DocumentObject* feature,
             Data::ElementFingerprint now;
             if (!saved.isValid() || !geo->getElementFingerprint(entry.oldIndex.c_str(), now)
                 || Data::atSamePlace(saved, now, diagonal, tolerances, continuationDistance)) {
-                return false;
+                return vote;
             }
             auto others = elementsAt(saved, entry.oldIndex, true);
-            return others && others->empty();
+            vote.edit = others && others->empty();
+            vote.mitreName = vote.edit ? &entry.exactName : nullptr;
+            return vote;
         }
         MissingPlace place = missingPlace(entry);
-        return !place.exists || (place.saved.isValid() && !place.carried && place.one().empty());
+        vote.edit = !place.exists || (place.saved.isValid() && !place.carried && place.one().empty());
+        if (vote.edit && place.saved.isValid() && !place.carried && place.places
+            && place.places->empty()) {
+            vote.mitreName = &entry.oldName;
+        }
+        return vote;
     };
     auto missingPlacesHold = [&]() {
         if (!placesHold) {
             placesHold = true;
+            // The corners whose blend an entry's loss shows (L2a, L2b), and the rounds' losses
+            // (L2c), which count only at such a corner: a round alone may have moved in a file
+            // saved already mitred (skeptic, ops#1385)
+            std::set<std::pair<const Data::MakerReplacements*, std::size_t>> blended;
+            std::vector<std::pair<const SolverEntry*, MitreTie>> rounds;
+            auto accounted = [&](const SolverEntry& entry, const MitreTie& tie) {
+                FC_LOG(referenceName(entry.prop) << "[" << entry.index << "]: nothing at its place: "
+                                                 << tie.why << ", so no edit (ops#1385)");
+            };
             for (const auto& owner : owners) {
                 for (const auto* entry : owner.second) {
-                    if (editedBy(*entry)) {
+                    const Vote vote = voteOf(*entry);
+                    if (!vote.edit) {
+                        continue;
+                    }
+                    const auto tie = vote.mitreName ? mitreTie(*entry, *vote.mitreName)
+                                                    : std::optional<MitreTie>();
+                    if (!tie) {
                         placesHold = false;
                         return false;
                     }
+                    if (tie->blend) {
+                        blended.emplace(tie->map, tie->corner);
+                        accounted(*entry, *tie);
+                    }
+                    else {
+                        rounds.emplace_back(entry, *tie);
+                    }
                 }
+            }
+            for (const auto& [entry, tie] : rounds) {
+                if (!blended.count({tie.map, tie.corner})) {
+                    FC_LOG(referenceName(entry->prop)
+                           << "[" << entry->index << "]: nothing at its place: " << tie.why
+                           << ", but no reference shows that corner's blend: an edit (ops#1385)");
+                    placesHold = false;
+                    return false;
+                }
+                accounted(*entry, tie);
             }
         }
         return *placesHold;
@@ -3429,19 +3515,7 @@ bool solveElementReferences(DocumentObject* feature,
             input.targetTag = namingTagOf(geo);  // FreeCAD-CH ops#654 S2
         }
         if (makerReplacementsFunction) {
-            // R1 (ops#1374): the old name's maker, by its tag either sign, in the target's
-            // document; the hook answers only for a fillet with a map valid for its shape now
-            const auto* doc = geo->getDocument();
-            input.replacementsOf =
-                [doc](const std::string& makerTag) -> const Data::MakerReplacements* {
-                const char* digits = makerTag.c_str() + (makerTag.rfind('-', 0) == 0 ? 1 : 0);
-                if (!doc || *digits == 0 || std::strlen(digits) > 15
-                    || std::strspn(digits, "0123456789") != std::strlen(digits)) {
-                    return nullptr;
-                }
-                const auto* maker = doc->getObjectByID(std::atol(digits));
-                return maker ? makerReplacementsFunction(maker) : nullptr;
-            };
+            input.replacementsOf = replacementsOf;
         }
         if (elementUpToPathFunction) {
             input.upToPathInside = [geo](const std::string& name,
