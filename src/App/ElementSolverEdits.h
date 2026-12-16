@@ -31,6 +31,16 @@ void noteEditSinceOpen(const DocumentObject* obj);
 /// \a prop of \a obj changed: an edit unless restored, recomputed, written by the reference
 /// solver, an output or transient (a placement counts, though it needs no recompute).
 void noteChangeSinceOpen(const DocumentObject* obj, const Property* prop);
+/// Design Q (ops#1385, `notes\mitre-veto-1385.md`): whether \a prop of \a obj has had its
+/// expression evaluated since \a obj's document was restored.
+bool expressionRanSinceOpen(const DocumentObject* obj, const Property* prop);
+/// \a obj's expressions evaluated \a props; \a moved: one changed a value it restored with (the
+/// first evaluation of that property since the open), which the file brings: an edit for
+/// editedSinceOpen(), not for editsSinceOpenNames().
+void noteExpressionsRan(const DocumentObject* obj, const std::vector<const Property*>& props,
+                        bool moved);
+/// \a obj is destroyed: its address may be reused (design Q's records)
+void forgetExpressionRunsOf(const DocumentObject* obj);
 /// Whether \a feature or anything it depends on was edited since its document was opened, or
 /// depends on another document's object (whose edits no record here shows).
 bool editedSinceOpen(const DocumentObject* feature);

@@ -23,9 +23,11 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <boost/graph/topological_sort.hpp>
 #include <boost/unordered/unordered_map.hpp>
 #include <boost_graph_adjacency_list.hpp>
@@ -35,6 +37,13 @@
 #include <App/Document.h>
 #include <App/DocumentObject.h>
 #include <App/DocumentObserver.h>
+#include <Base/Interpreter.h>
+#include <Base/MatrixPy.h>
+#include <Base/PlacementPy.h>
+#include <Base/Quantity.h>
+#include <Base/QuantityPy.h>
+#include <Base/RotationPy.h>
+#include <Base/VectorPy.h>
 #include <Base/Reader.h>
 #include <Base/Tools.h>
 #include <Base/Writer.h>
@@ -42,6 +51,7 @@
 
 #include "PropertyExpressionEngine.h"
 #include "ExpressionVisitors.h"
+#include "ElementSolverEdits.h"  // FreeCAD-CH (ops#1385)
 #include "Transactions.h"  // FreeCAD-CH (ops#152)
 #include "VariablePosition.h"  // FreeCAD-CH (ops#723)
 
@@ -427,6 +437,11 @@ void PropertyExpressionEngine::hasSetValue()
     PropertyExpressionContainer::hasSetValue();
 }
 
+namespace
+{
+bool valueMoved(const App::any& saved, const App::any& now);
+}
+
 void PropertyExpressionEngine::updateHiddenReference(const std::string& key)
 {
     if (!pimpl) {
@@ -451,8 +466,19 @@ void PropertyExpressionEngine::updateHiddenReference(const std::string& key)
             value = it->second.expression->getValueAsAny();
             // FreeCAD-CH (ops#319): as in execute(), compare the value the property would store.
             value = myProp->checkPathValue(var, value);
-            if (!isAnyEqual(value, myProp->getPathValue(var))) {
+            const App::any saved = myProp->getPathValue(var);
+            if (!isAnyEqual(value, saved)) {
+                // FreeCAD-CH (ops#1385, design Q): as in execute() (skeptic M1)
+                const auto* owner = freecad_cast<DocumentObject*>(getContainer());
+                const bool moved = owner && !myProp->testStatus(Property::Transient)
+                    && (myProp->getType() & Prop_Transient) == 0
+                    && !App::expressionRanSinceOpen(owner, myProp) && valueMoved(saved, value);
                 myProp->setPathValue(var, value);
+                App::noteExpressionsRan(owner, {myProp}, moved);
+            }
+            else {
+                App::noteExpressionsRan(freecad_cast<DocumentObject*>(getContainer()), {myProp},
+                                        false);
             }
         }
         catch (Base::Exception& e) {
@@ -732,6 +758,143 @@ PropertyExpressionEngine::computeEvaluationOrder(ExecuteOption option)
     return evaluationOrder;
 }
 
+namespace
+{
+// FreeCAD-CH (ops#1385, design Q): whether \a now moves a property from \a saved. A number within
+// 1e-9 relative (at least 1e-12) is the same value: a double saved with 16 digits may not
+// round-trip (Writer). A vector, placement, rotation, matrix or sequence is compared by its parts
+// (skeptic F1: exact comparison fails on every computed rotation after a save). Any other changed
+// value moves it.
+bool nearlyEqual(double a, double b)
+{
+    return std::abs(a - b) <= 1e-9 * std::max({1e-3, std::abs(a), std::abs(b)});
+}
+
+bool nearlyEqual(const Base::Vector3d& a, const Base::Vector3d& b)
+{
+    return nearlyEqual(a.x, b.x) && nearlyEqual(a.y, b.y) && nearlyEqual(a.z, b.z);
+}
+
+bool nearlyEqual(const Base::Rotation& a, const Base::Rotation& b)
+{
+    // q and -q are one rotation
+    double p[4];
+    double q[4];
+    a.getValue(p[0], p[1], p[2], p[3]);
+    b.getValue(q[0], q[1], q[2], q[3]);
+    const bool same = std::equal(p, p + 4, q, [](double x, double y) { return nearlyEqual(x, y); });
+    return same || std::equal(p, p + 4, q, [](double x, double y) { return nearlyEqual(x, -y); });
+}
+
+// The same value within the bounds above; nullopt: not a value compared by parts. Holds the GIL.
+std::optional<bool> sameByParts(PyObject* a, PyObject* b)
+{
+    auto both = [&](PyTypeObject* type) {
+        return PyObject_TypeCheck(a, type) && PyObject_TypeCheck(b, type);
+    };
+    if (both(&Base::PlacementPy::Type)) {
+        const auto& p = *static_cast<Base::PlacementPy*>(a)->getPlacementPtr();
+        const auto& q = *static_cast<Base::PlacementPy*>(b)->getPlacementPtr();
+        return nearlyEqual(p.getPosition(), q.getPosition())
+            && nearlyEqual(p.getRotation(), q.getRotation());
+    }
+    if (both(&Base::RotationPy::Type)) {
+        return nearlyEqual(*static_cast<Base::RotationPy*>(a)->getRotationPtr(),
+                           *static_cast<Base::RotationPy*>(b)->getRotationPtr());
+    }
+    if (both(&Base::VectorPy::Type)) {
+        return nearlyEqual(*static_cast<Base::VectorPy*>(a)->getVectorPtr(),
+                           *static_cast<Base::VectorPy*>(b)->getVectorPtr());
+    }
+    if (both(&Base::MatrixPy::Type)) {
+        const auto& m = *static_cast<Base::MatrixPy*>(a)->getMatrixPtr();
+        const auto& n = *static_cast<Base::MatrixPy*>(b)->getMatrixPtr();
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                if (!nearlyEqual(m[i][j], n[i][j])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    if (both(&Base::QuantityPy::Type)) {
+        return nearlyEqual(static_cast<Base::QuantityPy*>(a)->getQuantityPtr()->getValue(),
+                           static_cast<Base::QuantityPy*>(b)->getQuantityPtr()->getValue());
+    }
+    if (PyFloat_Check(a) && PyFloat_Check(b)) {
+        return nearlyEqual(PyFloat_AsDouble(a), PyFloat_AsDouble(b));
+    }
+    if ((PyTuple_Check(a) && PyTuple_Check(b)) || (PyList_Check(a) && PyList_Check(b))) {
+        const Py_ssize_t n = PySequence_Size(a);
+        if (n != PySequence_Size(b)) {
+            return false;
+        }
+        for (Py_ssize_t i = 0; i < n; ++i) {
+            Py::Object x(PySequence_GetItem(a, i), true);
+            Py::Object y(PySequence_GetItem(b, i), true);
+            const auto same = sameByParts(x.ptr(), y.ptr());
+            if (!same) {
+                // Not a part compared by its bounds: equal only if Python says so
+                const int equal = PyObject_RichCompareBool(x.ptr(), y.ptr(), Py_EQ);
+                if (equal < 0) {
+                    PyErr_Clear();
+                }
+                if (equal != 1) {
+                    return false;
+                }
+            }
+            else if (!*same) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return std::nullopt;
+}
+
+bool valueMoved(const App::any& saved, const App::any& now)
+{
+    try {
+        const double a = App::anyToQuantity(saved).getValue();
+        const double b = App::anyToQuantity(now).getValue();
+        return !nearlyEqual(a, b);
+    }
+    catch (...) {
+    }
+    Base::PyGILStateLocker lock;
+    try {
+        Py::Object a = App::pyObjectFromAny(saved);
+        Py::Object b = App::pyObjectFromAny(now);
+        const auto same = sameByParts(a.ptr(), b.ptr());
+        return !same || !*same;
+    }
+    catch (Py::Exception&) {
+        PyErr_Clear();
+    }
+    catch (...) {
+    }
+    return true;
+}
+
+// Records a run's evaluated properties and whether one moved, also when the run throws after
+// writing a value (skeptic M2)
+struct RunRecord
+{
+    const App::DocumentObject* object;
+    std::vector<const App::Property*> ran;
+    bool moved = false;
+    ~RunRecord()
+    {
+        try {
+            App::noteExpressionsRan(object, ran, moved);
+        }
+        catch (...) {
+        }
+    }
+};
+}  // namespace
+
 DocumentObjectExecReturn* App::PropertyExpressionEngine::execute(ExecuteOption option,
                                                                  bool* touched)
 {
@@ -795,6 +958,13 @@ DocumentObjectExecReturn* App::PropertyExpressionEngine::execute(ExecuteOption o
     std::clog << "Computing expressions for " << getName() << std::endl;
 #endif
 
+    // FreeCAD-CH (ops#1385, design Q): a property's first evaluation since the open that moves the
+    // value it restored with is an edit the file brings (the reference solver's veto,
+    // editedSinceOpen()). Recorded when the run ends, also by a throw.
+    RunRecord record {docObj, {}, false};
+    auto& ran = record.ran;
+    auto& moved = record.moved;
+
     /* Evaluate the expressions, and update properties */
     for (; it != evaluationOrder.end(); ++it) {
 
@@ -848,12 +1018,21 @@ DocumentObjectExecReturn* App::PropertyExpressionEngine::execute(ExecuteOption o
                 // property modification, i.e. do not touch unless value change
                 //
                 // if (option == ExecuteOnRestore && prop->testStatus(Property::EvalOnRestore))
+                ran.push_back(prop);
                 {
-                    if (isAnyEqual(value, prop->getPathValue(*it))) {
+                    const App::any saved = prop->getPathValue(*it);
+                    if (isAnyEqual(value, saved)) {
                         continue;
                     }
                     if (touched) {
                         *touched = true;
+                    }
+                    // A transient property restored no value
+                    if (!moved && !prop->testStatus(Property::Transient)
+                        && (prop->getType() & Prop_Transient) == 0
+                        && !App::expressionRanSinceOpen(docObj, prop)
+                        && valueMoved(saved, value)) {
+                        moved = true;
                     }
                 }
                 prop->setPathValue(*it, value);
