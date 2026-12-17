@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <limits>
 
@@ -4550,6 +4551,76 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
     }
     return taken;
 }
+
+// FreeCAD-CH (ops#1464): an arc that continues as the whole circle it lay on. A refine that merges
+// the faces a circle was split across fuses its arcs into one closed circle (ops#1428, PR 722) and
+// gives it the pieces' names, so a link to one piece now projects a `Circle` where the sketch saved
+// an `ArcOfCircle`. Onshape has the whole circle there, and a Use of it is a circle too. After the
+// pairing above, an old arc left over and a new circle left over pair when the circle is the arc's
+// (centre, radius and normal within the tolerance), each is the other's only such partner, and no
+// constraint uses the arc's start or end (`endsFree`): its ends are gone, so a constraint on them
+// can't carry over and still breaks (decision 150); the curve and the centre are the circle's.
+// The other way round too: a circle saved so continues as the arc again when Refine goes off (its
+// curve and centre constraints hold on the arc's circle; review r1 T1).
+std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
+                                const std::vector<const Part::Geometry*>& news,
+                                bool byHistory,
+                                const std::function<bool(std::size_t)>& endsFree)
+{
+    auto taken = pairGeometries(olds, news, byHistory);
+    if (!endsFree) {
+        return taken;
+    }
+    constexpr double tolerance = 10 * Precision::Confusion();
+    std::vector<bool> oldKept(olds.size(), false);
+    for (int j : taken) {
+        if (j >= 0) {
+            oldKept[j] = true;
+        }
+    }
+    // an arc and a circle of one circle, either way round: the arc whose circle the refine fused,
+    // and the circle it came apart into again (Refine off; review r1 T1)
+    auto onCircle = [&](std::size_t j, std::size_t k) {
+        const Part::GeomArcOfCircle* arc = freecad_cast<const Part::GeomArcOfCircle*>(olds[j]);
+        const Part::GeomCircle* circle = freecad_cast<const Part::GeomCircle*>(news[k]);
+        if (!arc || !circle) {
+            arc = freecad_cast<const Part::GeomArcOfCircle*>(news[k]);
+            circle = freecad_cast<const Part::GeomCircle*>(olds[j]);
+        }
+        if (!arc || !circle) {
+            return false;
+        }
+        auto a = arc->getAxisDirection();
+        auto b = circle->getAxisDirection();
+        if (a.Length() == 0.0 || b.Length() == 0.0) {
+            return false;
+        }
+        a.Normalize();
+        b.Normalize();
+        return (arc->getCenter() - circle->getCenter()).Length() <= tolerance
+            && std::abs(arc->getRadius() - circle->getRadius()) <= tolerance
+            && (a % b).Length() <= Precision::Angular();
+    };
+    std::map<std::size_t, std::vector<std::size_t>> perOld;
+    std::map<std::size_t, std::vector<std::size_t>> perNew;
+    for (std::size_t j = 0; j < olds.size(); ++j) {
+        if (oldKept[j] || !olds[j]) {
+            continue;
+        }
+        for (std::size_t k = 0; k < news.size(); ++k) {
+            if (taken[k] < 0 && onCircle(j, k)) {
+                perOld[j].push_back(k);
+                perNew[k].push_back(j);
+            }
+        }
+    }
+    for (const auto& [j, ks] : perOld) {
+        if (ks.size() == 1 && perNew[ks.front()].size() == 1 && endsFree(j)) {
+            taken[ks.front()] = static_cast<int>(j);
+        }
+    }
+    return taken;
+}
 }  // namespace
 
 void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd, bool typesOnly)
@@ -5519,7 +5590,36 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 for (std::size_t g = begin; g < end; ++g) {
                     news.push_back(geos[g].get());
                 }
-                const auto taken = pairGeometries(olds, news, byHistory);
+                // an old arc whose ends, length and span no constraint uses may continue as its
+                // whole circle, and a circle as its arc (ops#1464)
+                auto endsFree = [&](std::size_t j) {
+                    auto it = externalGeoMap.find(ids[j]);
+                    if (it == externalGeoMap.end()) {
+                        return false;
+                    }
+                    const int geoId = -static_cast<int>(it->second) - 1;
+                    for (const auto* constraint : Constraints.getValuesForce()) {
+                        for (int e = 0; constraint->hasElement(e); ++e) {
+                            const auto pos = constraint->getPosId(e);
+                            if (constraint->getGeoId(e) != geoId) {
+                                continue;
+                            }
+                            // its ends, or its length or span (a lone Distance or Angle, which
+                            // reads them; review r1 T2), or its middle (a Midpoint, which only
+                            // an arc has; review r2 F1)
+                            const bool lone = !constraint->hasElement(1)
+                                || constraint->getGeoId(1) == GeoEnum::GeoUndef;
+                            const auto type = constraint->Type;
+                            if (pos == PointPos::start || pos == PointPos::end
+                                || type == Sketcher::Midpoint
+                                || (lone && (type == Sketcher::Distance || type == Sketcher::Angle))) {
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                };
+                const auto taken = pairGeometries(olds, news, byHistory, endsFree);
                 std::vector<bool> kept(ids.size(), false);
                 for (std::size_t k = 0; k < news.size(); ++k) {
                     if (taken[k] >= 0) {
