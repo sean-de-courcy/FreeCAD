@@ -41,5 +41,7 @@ struct StepTime
 };
 /// The steps' totals in name order; `reset` clears them after reading
 PartExport std::vector<StepTime> stepTimes(bool reset);
+/// Adds count calls and no time to a named step: a counter (the faces a check skipped)
+PartExport void stepCount(const char* name, long count);
 
 }  // namespace Part::KernelBudget

@@ -86,6 +86,7 @@
 
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/StepTimes.h>
+#include <Mod/Part/App/ValidFaces.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/TopoShapeRepair.h>
 
@@ -582,6 +583,8 @@ struct Check
     TopoDS_Shape made;
     TopoDS_Shape removed;
     TopoDS_Shape faces;
+    // FREECAD_CH_VALID_INPUT_FACES=verify: the faces skipped as already checked (ops#1463 B)
+    TopoDS_Shape skipped;
     TopoDS_Shape solids;
     TopoDS_Shape base;
     // The cycle's faces where a sliver merge's were replaced by the Boolean's own (unmergedCycle())
@@ -600,6 +603,7 @@ struct Check
     bool hasChangedSolid {false};
     int facesChecked {0};
     int facesInvalid {0};
+    int skippedInvalid {0};
 
     // The faces it made and those it removed, reversed: they close up into one surface (the
     // unchanged faces cancel), whose divergence integral is the volume's change
@@ -672,6 +676,13 @@ struct Check
             ++facesChecked;
             if (!Part::KernelBudget::checkValid(it.Value())) {
                 ++facesInvalid;
+            }
+        }
+        facesStep.stop();
+        Part::KernelBudget::StepTimer verifyStep("check.facesSkippedVerify");
+        for (TopoDS_Iterator it(skipped); it.More(); it.Next()) {
+            if (!Part::KernelBudget::checkValid(it.Value())) {
+                ++skippedInvalid;
             }
         }
     }
@@ -1190,13 +1201,29 @@ std::string checkResult(
     observed.made = made;
     const bool roundsOrChamfers = feature.isDerivedFrom<Fillet>() || feature.isDerivedFrom<Chamfer>();
     // A fillet's and a chamfer's whole result is checked where they are built
+    // A face a Boolean's input check found valid in this recompute is skipped, and counted as
+    // checked (ops#1463 B, notes/boolean-speed-1463-design.md): here, before the copy, whose
+    // TShapes never match
+    const auto validFacesMode = Part::KernelBudget::validFacesMode();
+    const bool skipNoted = validFacesMode != Part::KernelBudget::ValidFacesMode::Off;
+    TopoDS_Compound skipped;
+    builder.MakeCompound(skipped);
+    int skippedCount = 0;
     if (!roundsOrChamfers) {
         for (const auto& [tshape, face] : resultFaces) {
             if (allFaces || changed.Contains(face)) {
+                if (skipNoted && Part::KernelBudget::notedValid(face)) {
+                    ++skippedCount;
+                    if (validFacesMode == Part::KernelBudget::ValidFacesMode::Verify) {
+                        builder.Add(skipped, face);
+                    }
+                    continue;
+                }
                 builder.Add(faces, face);
             }
         }
     }
+    Part::KernelBudget::stepCount("check.facesSkipped", skippedCount);
     int solidCount = 0;
     for (TopExp_Explorer it(checked, TopAbs_SOLID); it.More(); it.Next()) {
         ++solidCount;
@@ -1250,6 +1277,7 @@ std::string checkResult(
         builder.Add(all, made);
         builder.Add(all, removed);
         builder.Add(all, faces);
+        builder.Add(all, skipped);
         builder.Add(all, solids);
         if (unmerged) {
             builder.Add(all, cycleMade);
@@ -1265,6 +1293,8 @@ std::string checkResult(
         check->removed = copies.Value();
         copies.Next();
         check->faces = copies.Value();
+        copies.Next();
+        check->skipped = copies.Value();
         copies.Next();
         check->solids = copies.Value();
         copies.Next();
@@ -1288,6 +1318,18 @@ std::string checkResult(
             + number(Part::KernelBudget::limit())
             + " s, the time limit for one feature's geometry (Part preference GeometryTimeLimit)"
             + notBuilt;
+    }
+    // The skipped faces count as checked: an error's "N of the M faces" reads the same (ops#1463 B)
+    check->facesChecked += skippedCount;
+    if (check->skippedInvalid > 0) {
+        // verify: the check's own answer stands
+        Base::Console().error(
+            "valid input faces: %d of the %d faces %s skipped are invalid\n",
+            check->skippedInvalid,
+            skippedCount,
+            feature.getFullName().c_str()
+        );
+        check->facesInvalid += check->skippedInvalid;
     }
 
     const double before = check->baseVolume;
@@ -1485,6 +1527,8 @@ App::DocumentObjectExecReturn* Feature::recompute()
     refineNotes.erase(this);
     // The feature's execute and the check of its result share one deadline (kernel safety S1)
     Part::KernelBudget::Scope budget;
+    // A Boolean's inputs' faces checked valid in execute, for the result check (ops#1463 B)
+    Part::KernelBudget::ValidFacesScope validFaces;
     Part::KernelBudget::StepTimer executeStep("feature.execute");
     auto ret = Part::Feature::recompute();
     executeStep.stop();

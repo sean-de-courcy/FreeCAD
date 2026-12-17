@@ -182,6 +182,7 @@
 #include "FaceMakerBullseye.h"
 #include "Interface.h"
 #include "KernelBudget.h"
+#include "ValidFaces.h"
 #include "MassProperties.h"
 #include "WireJoiner.h"
 #include "modelRefine.h"
@@ -3607,6 +3608,9 @@ bool TopoShape::fix()
     if (this->_Shape.IsNull()) {
         return false;
     }
+    // It may change the shape it reads in place, which can share sub-shapes with faces a
+    // Boolean's input check noted as valid (ops#1463 B)
+    KernelBudget::forgetValidFaces();
 
     // First, we do fix regardless if the current shape is valid or not,
     // because not all problems that are handled by ShapeFix_Shape can be

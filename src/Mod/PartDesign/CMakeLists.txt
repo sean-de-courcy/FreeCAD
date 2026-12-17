@@ -143,6 +143,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestStudioHistory.py
     PartDesignTests/TestPieces.py
     PartDesignTests/TestBooleanScope.py
+    PartDesignTests/TestBooleanSpeed.py
     PartDesignTests/TestImportReferences.py
     PartDesignTests/TestStudioPatterns.py
     PartDesignTests/TestDerivedFiles.py

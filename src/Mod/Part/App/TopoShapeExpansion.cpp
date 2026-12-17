@@ -215,6 +215,7 @@
 #include "KernelBudget.h"
 #include "KernelBudgetUncounted.h"
 #include "StepTimes.h"
+#include "ValidFaces.h"
 #include "PrismUntilPick.h"
 #include "ProgressIndicator.h"
 #include "ShapeAnalysis_FreeBoundsFix.h"
@@ -17338,6 +17339,8 @@ TopoShape& TopoShape::makeElementBoolean(
 
     KernelBudget::StepTimer inputCheckStep("boolean.make.inputCheck");
     // The inputs' check runs on a worker under the feature's time limit (kernel safety S1)
+    // Read before the check: a repair on any thread after it voids the notes taken below (ops#1463 B)
+    const unsigned long repairsBeforeCheck = KernelBudget::validFacesGeneration();
     std::vector<TopoDS_Shape> toCheck;
     std::vector<std::size_t> checked;
     for (std::size_t k = 0; k < fixedInputs.size(); ++k) {
@@ -17449,10 +17452,13 @@ TopoShape& TopoShape::makeElementBoolean(
     afterStep.stop();
     KernelBudget::StepTimer namingStep("boolean.make.naming");
     SliverMerge sliverMerged;
+    bool sliverMergeRan = false;
     if (buildShell && sliverMerge == BooleanSliverMerge::Feature
         && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0
             || strcmp(maker, Part::OpCodes::Common) == 0)
         && mergeTolerantSliversEnabled()) {
+        // It grows the inputs' vertices' tolerances in place: their faces aren't noted below
+        sliverMergeRan = true;
         sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
     }
     if (!sliverMerged.shape.IsNull()) {
@@ -17492,6 +17498,14 @@ TopoShape& TopoShape::makeElementBoolean(
         // For PartDesign's volume check, which integrates the Boolean's own faces in place of
         // the merged ones (OCCT integrates those short: notes/sliver-merge-1082.md section 27)
         recordSliverMerge(sliverMerged, mk->Shape(), getShape());
+    }
+    // The checked inputs' faces, for the result check (ops#1463 B): only where none was repaired
+    // (a repair changes what it reads, which can share edges with another input) and no sliver
+    // merge ran; on this thread, after every run() above has returned
+    if (allValid && !sliverMergeRan) {
+        for (std::size_t k : checked) {
+            KernelBudget::noteValidFaces(fixedInputs[k].getShape(), repairsBeforeCheck);
+        }
     }
     if (inputsValid) {
         *inputsValid = allValid;
