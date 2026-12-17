@@ -28259,9 +28259,74 @@ std::string contractMeasure(
         const char* signText = convex > 0 && concave > 0 ? "mixed"
             : (convex > 0 ? (change <= 1e-6 ? "ok" : "WRONG")
                           : (concave > 0 ? (change >= -1e-6 ? "ok" : "WRONG") : "n/a"));
-        // Corners modelled above count as closed; the excess per end is over the rest
+        // A closed contour short of its expected change (fx 7, the closed-rim rows): the stations whose
+        // section is clipped, where the round's tangent line on a support (r cot(alpha/2) into it)
+        // lies off that support's face (a support narrower than the round, a boss's tapering side):
+        // the section there is not the full one, so a shortfall is no signal. Read only when short
+        int clippedStations = 0;
+        if (fillet && ends + openCorners == 0 && expectedKnown && std::abs(expected) > 1e-15
+            && 1 - change / expected > 1e-4) {
+            for (const auto& c : data) {
+                BRepAdaptor_Curve curve(c.edge);
+                const double first = curve.FirstParameter();
+                const double last = curve.LastParameter();
+                for (int k = 0; k < 9; ++k) {
+                    ContractWedge w;
+                    if (!contractWedge(c.edge,
+                                       c.s1,
+                                       c.s2,
+                                       first + (k + 0.5) / 9 * (last - first),
+                                       stepOf(curve),
+                                       w)
+                        || w.alpha < 1e-6 || w.into1.Magnitude() < 1e-12
+                        || w.into2.Magnitude() < 1e-12) {
+                        continue;
+                    }
+                    const double reach = size1 / std::tan(w.alpha / 2);
+                    bool off = false;
+                    for (int j = 0; j < 2 && !off; ++j) {
+                        const TopoDS_Face& support = j == 0 ? c.s1 : c.s2;
+                        const gp_Pnt q = w.point.Translated((j == 0 ? w.into1 : w.into2).Normalized() * reach);
+                        BRepExtrema_DistShapeShape onFace(BRepBuilderAPI_MakeVertex(q).Vertex(), support);
+                        GeomAPI_ProjectPointOnSurf onSurface(q, BRep_Tool::Surface(support));
+                        if (onFace.IsDone() && onFace.NbSolution() > 0 && onSurface.NbPoints() > 0
+                            && onFace.Value() > onSurface.LowerDistance() + 1e-3 * size1) {
+                            off = true;
+                        }
+                        // Or inside another contour edge's strip on the same support (rounds whose
+                        // footprints overlap, neighbouring bosses' feet: the fills intersect), an
+                        // edge not meeting this one (a corner's own overlap is modelled above)
+                        for (const auto& other : data) {
+                            if (off || other.edge.IsSame(c.edge)
+                                || (!other.s1.IsSame(support) && !other.s2.IsSame(support))) {
+                                continue;
+                            }
+                            TopoDS_Vertex a1, a2, b1, b2;
+                            TopExp::Vertices(c.edge, a1, a2);
+                            TopExp::Vertices(other.edge, b1, b2);
+                            if (a1.IsSame(b1) || a1.IsSame(b2) || a2.IsSame(b1) || a2.IsSame(b2)) {
+                                continue;
+                            }
+                            BRepExtrema_DistShapeShape toOther(BRepBuilderAPI_MakeVertex(q).Vertex(),
+                                                               other.edge);
+                            if (toOther.IsDone() && toOther.NbSolution() > 0
+                                && toOther.Value() < reach - 1e-3 * size1) {
+                                off = true;
+                            }
+                        }
+                    }
+                    clippedStations += off ? 1 : 0;
+                }
+            }
+        }
+        // Corners modelled above count as closed; the excess per end is over the rest; "c<n>": the
+        // clipped stations above
         out << '\t' << contour.size() << '\t' << (ends + openCorners == 0 ? "closed" : "open") << ends
-            << '+' << openCorners << '\t' << change << '\t' << (analytic ? "exact" : "adaptive") << '\t';
+            << '+' << openCorners;
+        if (clippedStations > 0) {
+            out << 'c' << clippedStations;
+        }
+        out << '\t' << change << '\t' << (analytic ? "exact" : "adaptive") << '\t';
         if (expectedKnown && std::abs(expected) > 1e-15) {
             const double scale = std::max(size1, chamferMode == 2 ? 0.0 : size2);
             out << expected << '\t' << change / expected << '\t'
@@ -28286,6 +28351,7 @@ std::string contractMeasure(
         if ((fillet && std::abs(size1 - size2) > 1e-9) || size1 <= 0) {
             out << "\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a";
             tail(0);
+            out << "\tn/a";
             return out.str();
         }
         const double r = size1;
@@ -28422,6 +28488,10 @@ std::string contractMeasure(
         double worstAngle = 0.0;
         double worstCentre = 0.0;
         double worstBall = 0.0;
+        // fx 7: the same on approximated new faces (B-spline, Bezier, offset: OCCT's own blend
+        // surfaces on curved rims), reported apart so they can be judged at their own tolerance
+        double approxCentre = 0.0;
+        double approxBall = 0.0;
         int worstEdge = 0;
         TopTools_IndexedMapOfShape baseEdges;
         TopExp::MapShapes(base, TopAbs_EDGE, baseEdges);
@@ -28432,6 +28502,12 @@ std::string contractMeasure(
             if (!baseImage(face).IsNull()) {
                 continue;
             }
+            const GeomAbs_SurfaceType faceType = BRepAdaptor_Surface(face, false).GetType();
+            const bool approximated = faceType == GeomAbs_BSplineSurface
+                || faceType == GeomAbs_BezierSurface || faceType == GeomAbs_OffsetSurface
+                || faceType == GeomAbs_OtherSurface;
+            double& faceCentre = approximated ? approxCentre : worstCentre;
+            double& faceBall = approximated ? approxBall : worstBall;
             // F's edges, each with the face across and its base image
             struct Across
             {
@@ -28878,6 +28954,7 @@ std::string contractMeasure(
                     }
                     const gp_Pnt centre = p.Translated(gp_Vec(nn) * (-s * r));
                     double best = -1.0;
+                    const TopoDS_Vertex centreVertex = BRepBuilderAPI_MakeVertex(centre).Vertex();
                     for (const Across* o : others) {
                         gp_Pnt n;
                         double d = 0.0;
@@ -28885,16 +28962,33 @@ std::string contractMeasure(
                             && (best < 0 || std::abs(d - r) < std::abs(best - r))) {
                             best = d;
                         }
+                        // The opposite rail itself (fx 7, the consumed side: where the round takes a
+                        // support's whole strip and meets an older round tangentially, the face across
+                        // is that round, whose untrimmed surface is no distance r from the centre). A
+                        // canal surface's rail is no nearer the centre than r, and at r in the section
+                        if (std::abs(best - r) > 1e-6 * r) {
+                            BRepExtrema_DistShapeShape toRail(centreVertex, o->edge);
+                            // Only the rail's point in this station's section (square to the
+                            // rail here): elsewhere along a long or curved rail some point may
+                            // be at r from a wrong centre
+                            if (toRail.IsDone() && toRail.NbSolution() > 0
+                                && tangent.Magnitude() > 1e-12
+                                && std::abs(gp_Vec(p, toRail.PointOnShape2(1)).Dot(gp_Dir(tangent)))
+                                    < 1e-2 * r
+                                && std::abs(toRail.Value() - r) < std::abs(best - r)) {
+                                best = toRail.Value();
+                            }
+                        }
                     }
                     if (best >= 0) {
-                        worstCentre = std::max(worstCentre, std::abs(best - r));
+                        faceCentre = std::max(faceCentre, std::abs(best - r));
                     }
                     else {
                         ++skipped;
                     }
                     double ball = 0.0;
                     if (contractBallError(face, centre, r, ball)) {
-                        worstBall = std::max(worstBall, ball);
+                        faceBall = std::max(faceBall, ball);
                     }
                     if (contractDebug()
                         && (ball > 0.05 * r || (best >= 0 && std::abs(best - r) > 0.05 * r))) {
@@ -28946,6 +29040,7 @@ std::string contractMeasure(
             << '\t' << worstAngle << "@Edge" << worstEdge << '\t' << worstCentre << '\t'
             << worstBall << '\t' << foreign;
         tail(cross);
+        out << '\t' << approxCentre << '/' << approxBall;
     }
     catch (const Standard_Failure& e) {
         out << "\terror: " << (e.GetMessageString() ? e.GetMessageString() : "OCCT");
