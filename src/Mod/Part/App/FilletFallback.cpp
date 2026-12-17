@@ -28467,6 +28467,50 @@ std::string contractMeasure(
                     owner = &c;
                 }
             }
+            // A one-rail face that is a round of about r (a cylinder, torus or sphere: the round
+            // clipped by a wall shorter than r, fx 5 class A): its one rail is still sampled, by
+            // angle and ball (no centre: the other support is not there), against the nearest
+            // contour edge whose support it borders
+            bool oneRailFace = false;
+            if (!owner && anySupport && fillet) {
+                BRepAdaptor_Surface surface(face, false);
+                double radius = -1.0;
+                switch (surface.GetType()) {
+                    case GeomAbs_Cylinder:
+                        radius = surface.Cylinder().Radius();
+                        break;
+                    case GeomAbs_Torus:
+                        radius = surface.Torus().MinorRadius();
+                        break;
+                    case GeomAbs_Sphere:
+                        radius = surface.Sphere().Radius();
+                        break;
+                    default:
+                        break;
+                }
+                if (radius > 0.8 * r && radius < 1.25 * r) {
+                    if (!inner) {
+                        inner = BRepBuilderAPI_MakeVertex(contractInnerPoint(face)).Vertex();
+                    }
+                    for (const auto& c : data) {
+                        bool one = false;
+                        bool two = false;
+                        borders(c, one, two);
+                        if (!(one || two)) {
+                            continue;
+                        }
+                        BRepExtrema_DistShapeShape d(*inner, c.edge);
+                        if (d.IsDone() && d.NbSolution() > 0 && d.Value() < nearest) {
+                            nearest = d.Value();
+                            owner = &c;
+                        }
+                    }
+                }
+                if (owner) {
+                    ++oneRail;
+                    oneRailFace = true;
+                }
+            }
             if (!owner) {
                 if (anySupport) {
                     ++oneRail;
@@ -28479,7 +28523,9 @@ std::string contractMeasure(
                 }
                 continue;
             }
-            ++owned;
+            if (!oneRailFace) {
+                ++owned;
+            }
             // The rails: F's edges against the two supports; the other support of a rail is the
             // face across F's opposite rail
             std::vector<const Across*> rail1;
@@ -28713,8 +28759,17 @@ std::string contractMeasure(
                             );
                         }
                     }
-                    ++samples;
                     const double angle = nf.Angle(nn) * 180 / M_PI;
+                    // On a roll-on image (a base face meeting a support G1, not the support
+                    // itself), a round that meets it at an angle is cut there, not rolled onto
+                    // it: an end trim (fx 5, classes B and C: the fill run off past a rim cut at
+                    // the side, a full-round end's round cut by the wall it runs on into), counted
+                    // with the cross stations
+                    if (angle > 0.6 && !a.image.IsSame(owner->s1) && !a.image.IsSame(owner->s2)) {
+                        ++cross;
+                        continue;
+                    }
+                    ++samples;
                     if (angle > worstAngle) {
                         worstAngle = angle;
                         worstEdge = baseEdges.FindIndex(owner->edge);
