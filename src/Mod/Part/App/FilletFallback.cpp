@@ -28403,17 +28403,30 @@ std::string contractMeasure(
         TopExp::MapShapesAndUniqueAncestors(result, TopAbs_EDGE, TopAbs_FACE, resultEdgeFaces);
         // The base face a result face is part of: the same face, or one on the same surface that
         // holds a point inside it (a new round coaxial with an older one is not that one)
-        std::vector<std::pair<TopoDS_Face, TopoDS_Face>> images;
+        TopTools_DataMapOfShapeShape images;
+        // Each base face's box, enlarged past the tolerances: an inner point of a result face lies on or
+        // within a tolerance of the base face holding it, so a base face whose box misses the result
+        // face's box holds none of its points (a 917-edge fillet had compared every pair)
+        std::vector<Bnd_Box> baseBoxes(baseFaces.Extent() + 1);
+        constexpr double boxMargin = 1e-3;
+        auto faceBox = [&](const TopoDS_Shape& f) {
+            Bnd_Box box;
+            BRepBndLib::Add(f, box, Standard_False);
+            box.Enlarge(boxMargin);
+            return box;
+        };
+        for (int i = 1; i <= baseFaces.Extent(); ++i) {
+            baseBoxes[i] = faceBox(baseFaces(i));
+        }
         auto baseImage = [&](const TopoDS_Face& face) -> TopoDS_Face {
             const int same = baseFaces.FindIndex(face);
             if (same > 0) {
                 return TopoDS::Face(baseFaces(same));
             }
-            for (const auto& known : images) {
-                if (known.first.IsSame(face)) {
-                    return known.second;
-                }
+            if (images.IsBound(face)) {
+                return TopoDS::Face(images.Find(face));
             }
+            const Bnd_Box box = faceBox(face);
             // Any of a grid of inner points (fx 2): a concave round's end face grows by its
             // section, and its middle can leave the base face
             TopoDS_Face found;
@@ -28457,6 +28470,9 @@ std::string contractMeasure(
             };
             for (int i = 1; i <= baseFaces.Extent() && found.IsNull(); ++i) {
                 const TopoDS_Face& b = TopoDS::Face(baseFaces(i));
+                if (box.IsOut(baseBoxes[i])) {
+                    continue;
+                }
                 if (!sameDomain(face, b) && !onSurfaceOf(b)) {
                     continue;
                 }
@@ -28470,11 +28486,11 @@ std::string contractMeasure(
                     }
                 }
             }
-            images.emplace_back(face, found);
+            images.Bind(face, found);
             return found;
         };
         // A base face meeting a support along a common edge G1 (the roll-on support)
-        auto tangentNeighbour = [&](const TopoDS_Face& face, const TopoDS_Face& support) {
+        auto tangentNeighbourOnce = [&](const TopoDS_Face& face, const TopoDS_Face& support) {
             if (face.IsSame(support)) {
                 return false;
             }
@@ -28500,6 +28516,26 @@ std::string contractMeasure(
                 }
             }
             return false;
+        };
+        // Asked for every new face's edge against every contour edge's supports: both are base faces,
+        // so the answer is kept by their indices and orientations (fx 10: a 917-edge fillet asked it
+        // about 13 million times, 290 s of its measure's 296)
+        std::map<std::pair<int, int>, bool> tangentKnown;
+        auto tangentNeighbour = [&](const TopoDS_Face& face, const TopoDS_Face& support) {
+            const int i = baseFaces.FindIndex(face);
+            const int j = baseFaces.FindIndex(support);
+            if (i == 0 || j == 0) {
+                return tangentNeighbourOnce(face, support);
+            }
+            // The normals compared depend on orientation: kept apart
+            const auto key = std::make_pair(2 * i + int(face.Orientation() == TopAbs_REVERSED),
+                                            2 * j + int(support.Orientation() == TopAbs_REVERSED));
+            if (const auto known = tangentKnown.find(key); known != tangentKnown.end()) {
+                return known->second;
+            }
+            const bool value = tangentNeighbourOnce(face, support);
+            tangentKnown.emplace(key, value);
+            return value;
         };
         // Which support of the contour edge a base image is: 1, 2 or 0
         auto supportOf = [&](const Contour& c, const TopoDS_Face& image) {
