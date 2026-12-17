@@ -132,6 +132,7 @@
 #include "MassProperties.h"
 #include "modelRefine.h"
 #include "KernelBudget.h"
+#include "StepTimes.h"
 
 
 using namespace ModelRefine;
@@ -4450,7 +4451,10 @@ bool FaceUniter::process()
     const Representations representations(input);
     refusedFaces.clear();
     for (int pass = 0;; ++pass) {
-        if (!processOnce()) {
+        Part::KernelBudget::StepTimer onceStep("refine.uniter.processOnce");
+        const bool once = processOnce();
+        onceStep.stop();
+        if (!once) {
             // every caller keeps the shell as it was, which the pass's face fixes changed in place
             // (ops#1432)
             tolerances.putBack();
@@ -4467,6 +4471,7 @@ bool FaceUniter::process()
             representations.putBack();
             bool valid = false;
             try {
+                Part::KernelBudget::StepTimer step("refine.uniter.inputCheck");
                 valid = BRepCheck_Analyzer(input).IsValid();
             }
             catch (Standard_Failure&) {
@@ -4475,7 +4480,9 @@ bool FaceUniter::process()
             passRepresentations.putBack();
             return valid;
         };
+        Part::KernelBudget::StepTimer badStep("refine.uniter.badMergeFaces");
         const FaceVectorType bad = badMergeFaces(inputWasValid);
+        badStep.stop();
         refusedFaces.insert(refusedFaces.end(), bad.begin(), bad.end());
         // each pass refuses at least one more group; FeatureRefine's check stays the backstop
         if (refusedFaces.size() == refused || pass >= 8) {
@@ -4717,6 +4724,7 @@ bool FaceUniter::processOnce()
     senseChecked = false;
     bool checkFinalShell = false;
     ModelRefine::FaceTypeSplitter splitter;
+    Part::KernelBudget::StepTimer typeStep("refine.once.typeSplit");
     splitter.addShell(workShell);
     std::vector<FaceTypedBase*>::iterator typeIt;
     for (typeIt = typeObjects.begin(); typeIt != typeObjects.end(); ++typeIt) {
@@ -4730,6 +4738,8 @@ bool FaceUniter::processOnce()
     // of their groups, unsewn (ops#1144)
     std::vector<std::pair<FaceVectorType, TopoDS_Face>> inPlace;
 
+    typeStep.stop();
+    Part::KernelBudget::StepTimer groupStep("refine.once.groups");
     ModelRefine::FaceAdjacencySplitter adjacencySplitter(workShell);
 
     for (typeIt = typeObjects.begin(); typeIt != typeObjects.end(); ++typeIt) {
@@ -4804,6 +4814,8 @@ bool FaceUniter::processOnce()
             }
         }
     }
+    groupStep.stop();
+    Part::KernelBudget::StepTimer assembleStep("refine.once.assemble");
     if (!facesToSew.empty() || !inPlace.empty()) {
         modifiedSignal = true;
         // every face of the shell is a merged one: the shell's sense is checked below
@@ -4847,7 +4859,10 @@ bool FaceUniter::processOnce()
             for (sewIt = facesToSew.begin(); sewIt != facesToSew.end(); ++sewIt) {
                 sew.Add(*sewIt);
             }
-            sew.Perform();
+            {
+                Part::KernelBudget::StepTimer sewStep("refine.once.sew");
+                sew.Perform();
+            }
 
             // update the list of modifications: every pair, not the first one sewing changed
             // (ops#1044). The first group's pairs were updated and every later group's kept
@@ -4980,16 +4995,21 @@ bool FaceUniter::processOnce()
         collectSeamEdges(workShell, map);
         // The fuse, checked (above, "The fuse of edges, checked"): run again without the edges
         // whose fused edge fails, until none does
+        Part::KernelBudget::StepTimer fuseStep("refine.once.fuseEdges");
         const Tolerances before(workShell);
         std::unique_ptr<BRepLib_FuseEdges> fuser;
         TopTools_DataMapIteratorOfDataMapOfShapeShape mapIt;
         while (true) {
+            Part::KernelBudget::StepTimer passStep("fuse.pass");
+            Part::KernelBudget::StepTimer findStep("fuse.find");
             fuser = std::make_unique<BRepLib_FuseEdges>(workShell);
             fuser->AvoidEdges(map);
             TopTools_DataMapOfIntegerListOfShape fusedEdges;
             TopTools_DataMapOfIntegerShape resultEdges;
             fuser->Edges(fusedEdges);
             fuser->ResultEdges(resultEdges);
+            findStep.stop();
+            Part::KernelBudget::StepTimer followStep("fuse.follows");
             const int avoided = map.Extent();
             auto avoid = [&map](const TopTools_ListOfShape& edges) {
                 TopTools_ListIteratorOfListOfShape member;
@@ -5023,6 +5043,7 @@ bool FaceUniter::processOnce()
                     avoid(group.Value());
                 }
             }
+            followStep.stop();
             if (map.Extent() != avoided) {
                 continue;
             }
@@ -5040,8 +5061,11 @@ bool FaceUniter::processOnce()
             if (!newFused.IsEmpty()) {
                 pristine.emplace(workShell);
             }
+            Part::KernelBudget::StepTimer facesStep("fuse.faces");
             TopTools_DataMapOfShapeShape fixedFaces;
             fuser->Faces(fixedFaces);
+            facesStep.stop();
+            Part::KernelBudget::StepTimer fixStep("fuse.faceFix");
             for (mapIt.Initialize(fixedFaces); mapIt.More(); mapIt.Next()) {
                 ShapeFix_Face faceFixer(TopoDS::Face(mapIt.Value()));
                 if (directFaces.Contains(mapIt.Key())) {
@@ -5054,6 +5078,8 @@ bool FaceUniter::processOnce()
                 }
                 faceFixer.Perform();
             }
+            fixStep.stop();
+            Part::KernelBudget::StepTimer raiseStep("fuse.raiseToGap");
             // Each fused edge's tolerance covers its gap on each fixed face, by the exact check:
             // fusedEdgeFollowsItsFaces() reads nine samples and allows growthAllowed(), and the
             // face fix leaves a gap a hair over the tolerance (ops#1223 class R: a hole's two
@@ -5086,6 +5112,8 @@ bool FaceUniter::processOnce()
                     }
                 }
             }
+            raiseStep.stop();
+            Part::KernelBudget::StepTimer grownStep("fuse.grown");
             // After them: no tolerance grew, of a fused edge or of anything the shape had
             std::vector<const TopTools_ListOfShape*> grown;
             bool newCircles = false;
@@ -5117,7 +5145,7 @@ bool FaceUniter::processOnce()
                         continue;
                     }
                     try {
-                        spoiled = !BRepCheck_Analyzer(face).IsValid();
+                        spoiled = !Part::KernelBudget::checkValid(face);
                     }
                     catch (const Standard_Failure&) {
                         spoiled = true;
@@ -5164,6 +5192,7 @@ bool FaceUniter::processOnce()
         TopTools_DataMapOfShapeShape affectedFaces;
         edgeFuse.Faces(affectedFaces);
         workShell = TopoDS::Shell(edgeFuse.Shape());
+        fuseStep.stop();
 
         // A difference of orientation between original and fused faces was previously detected
         // or every face was replaced, so sewing chose the shell's sense from the new faces alone
@@ -5193,6 +5222,7 @@ bool FaceUniter::processOnce()
                 }
             }
         }
+        Part::KernelBudget::StepTimer modsStep("refine.once.modifications");
         // update the list of modifications
         TopTools_DataMapOfShapeShape faceMap;
         edgeFuse.Faces(faceMap);

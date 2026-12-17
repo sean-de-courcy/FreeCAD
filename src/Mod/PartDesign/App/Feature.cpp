@@ -85,6 +85,7 @@
 #include <Base/Console.h>
 
 #include <Mod/Part/App/KernelBudget.h>
+#include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/TopoShapeRepair.h>
 
@@ -628,6 +629,7 @@ struct Check
 
     void run()
     {
+        Part::KernelBudget::StepTimer volumeStep("check.volumes");
         const bool anyMade = TopoDS_Iterator(made).More();
         change = volumeOf(cycle());
 
@@ -664,6 +666,8 @@ struct Check
             }
         }
 
+        volumeStep.stop();
+        Part::KernelBudget::StepTimer facesStep("check.faces");
         for (TopoDS_Iterator it(faces); it.More(); it.Next()) {
             ++facesChecked;
             if (!Part::KernelBudget::checkValid(it.Value())) {
@@ -1481,7 +1485,10 @@ App::DocumentObjectExecReturn* Feature::recompute()
     refineNotes.erase(this);
     // The feature's execute and the check of its result share one deadline (kernel safety S1)
     Part::KernelBudget::Scope budget;
+    Part::KernelBudget::StepTimer executeStep("feature.execute");
     auto ret = Part::Feature::recompute();
+    executeStep.stop();
+    Part::KernelBudget::StepTimer settleStep("feature.settle");
     bool checkedWhole = false;
     // An empty result of a feature whose base has a solid (ops#1065): the part ends, or the kernel
     // lost it. Whatever CheckResults says: nothing with no solid stays Valid with a shape
@@ -1510,6 +1517,7 @@ App::DocumentObjectExecReturn* Feature::recompute()
             ret = new App::DocumentObjectExecReturn(why, this);
         }
     }
+    settleStep.stop();
     // The operands serve the settle only: a pattern's copies aren't kept with the document (F5)
     forgetRemovalOperands();
     // FreeCAD-CH kernel safety S2: a result the kernel got wrong fails here, at its feature. A
@@ -1520,6 +1528,7 @@ App::DocumentObjectExecReturn* Feature::recompute()
         PostCondition::Observed observed;
         try {
             ResultCheck::stopIfPastTheLimit("The check of the result");
+            Part::KernelBudget::StepTimer checkStep("feature.checkResult");
             why = checkResult(*this, booleanInputsValid, lastVouched, checkedWhole, observed);
         }
         catch (const Base::Exception& e) {

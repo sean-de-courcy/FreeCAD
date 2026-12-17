@@ -49,6 +49,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -132,6 +133,7 @@
 
 #include "KernelBudget.h"
 #include "KernelBudgetUncounted.h"
+#include "StepTimes.h"
 #include "ProgressIndicator.h"
 
 
@@ -1434,6 +1436,57 @@ PhaseTimer::~PhaseTimer()
     if (outer) {
         phaseSeconds[index] += static_cast<double>(clockNanos() - began) * 1e-9;
     }
+}
+
+namespace
+{
+std::mutex& stepTimesMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+std::map<std::string, StepTime>& stepTimesMap()
+{
+    static std::map<std::string, StepTime> times;
+    return times;
+}
+}  // namespace
+
+StepTimer::StepTimer(const char* name)
+    : name(name)
+    , began(clockNanos())
+{}
+
+StepTimer::~StepTimer()
+{
+    stop();
+}
+
+void StepTimer::stop()
+{
+    if (!running) {
+        return;
+    }
+    running = false;
+    const double seconds = static_cast<double>(clockNanos() - began) * 1e-9;
+    std::lock_guard<std::mutex> lock(stepTimesMutex());
+    StepTime& time = stepTimesMap()[name];
+    time.name = name;
+    time.seconds += seconds;
+    ++time.calls;
+}
+
+std::vector<StepTime> stepTimes(bool reset)
+{
+    std::lock_guard<std::mutex> lock(stepTimesMutex());
+    std::vector<StepTime> result;
+    for (const auto& entry : stepTimesMap()) {
+        result.push_back(entry.second);
+    }
+    if (reset) {
+        stepTimesMap().clear();
+    }
+    return result;
 }
 
 Sampler::Sampler(double delay, double period)
