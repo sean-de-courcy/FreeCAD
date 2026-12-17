@@ -24,7 +24,7 @@
 "ListSwapTwinsDropA|pA|V2s": {"axes": ["M2", "X4"], "classes": ["C"], "expect": "BROKEN", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
 "ListSwapTwinsDropA|pB|V2s": {"axes": ["M2", "X4"], "classes": ["C"], "expect": "BROKEN", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
 "ListSwapTwinsDropA|pC|V2s": {"axes": ["M2", "X4"], "classes": ["C"], "expect": "BROKEN", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
-"ListSwapTwinsThickenA|cA|V2s": {"accepted": "decision 274", "axes": ["M2", "X4"], "classes": ["C"], "expect": "CORRECT", "expected": "guessed", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
+"ListSwapTwinsThickenA|cA|V2s": {"accepted": "decision 274", "axes": ["M2", "X4"], "classes": ["C"], "expect": "CORRECT", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
 "ListSwapTwinsThickenA|cB|V2s": {"axes": ["M2", "X4"], "classes": ["C"], "expect": "BROKEN", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
 "ListSwapTwinsThickenA|cC|V2s": {"axes": ["M2", "X4"], "classes": ["C"], "expect": "BROKEN", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
 "ListSwapTwinsThickenA|pA|V2s": {"accepted": "decision 274", "axes": ["M2", "X4"], "classes": ["C"], "expect": "CORRECT", "expected": "broken", "found_by": "design sf785", "issue": "ops#502", "tier": "F"},
