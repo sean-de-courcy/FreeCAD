@@ -9322,8 +9322,51 @@ std::vector<std::string> FilletFallback::contractVerdict(const std::string& meas
     return why;
 }
 
-std::string FilletFallback::contractUnmet(const TopoDS_Shape& result)
+namespace
 {
+/// \a shape's solids only, where it has solids and anything else (loose faces, wires, edges,
+/// vertices of a base with Allow Compound, which the repair drops): they are no part of the round,
+/// and a loose face the input holds and the result does not reads as a change in volume (fx 9,
+/// testFilletDropsTheLoosePartsOfABaseFeature)
+TopoDS_Shape contractSolids(const TopoDS_Shape& shape)
+{
+    if (shape.IsNull()) {
+        return shape;
+    }
+    TopTools_IndexedMapOfShape solids;
+    TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+    if (solids.IsEmpty()) {
+        return shape;
+    }
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    TopTools_IndexedMapOfShape inSolids;
+    TopTools_IndexedMapOfShape solidVertices;
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        TopExp::MapShapes(solids(i), TopAbs_FACE, inSolids);
+        TopExp::MapShapes(solids(i), TopAbs_VERTEX, solidVertices);
+    }
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+    if (faces.Extent() == inSolids.Extent() && vertices.Extent() == solidVertices.Extent()) {
+        return shape;
+    }
+    if (solids.Extent() == 1) {
+        return solids(1);
+    }
+    BRep_Builder builder;
+    TopoDS_Compound kept;
+    builder.MakeCompound(kept);
+    for (int i = 1; i <= solids.Extent(); ++i) {
+        builder.Add(kept, solids(i));
+    }
+    return kept;
+}
+}  // namespace
+
+std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
+{
+    const TopoDS_Shape result = contractSolids(input);
     if (!lastContract.set || result.IsNull()) {
         lastContract = ContractContext();
         return {};
@@ -9332,22 +9375,23 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& result)
     lastContract = ContractContext();
     const auto start = std::chrono::steady_clock::now();
     const double r = context.radius * contractScale();
+    const TopoDS_Shape inputSolids = contractSolids(context.input);
     std::string measures;
     std::vector<std::string> why;
     try {
         Part::SignalException sig;
-        measures = measureContractCopy(result, context.input, context.contour, true, r, r, -1, {});
+        measures = measureContractCopy(result, inputSolids, context.contour, true, r, r, -1, {});
         why = contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
         // rails, centre, ball and validity stay on what the feature gets (fx 9)
-        if (!context.returned.IsNull() && !context.returned.IsSame(result)
+        if (!context.returned.IsNull() && !context.returned.IsSame(input)
             && std::any_of(why.begin(), why.end(), [](const std::string& w) {
                    return w == "sign" || w == "rho";
                })) {
             const std::string returned = measureContractCopy(
-                context.returned,
-                context.input,
+                contractSolids(context.returned),
+                inputSolids,
                 context.contour,
                 true,
                 r,
