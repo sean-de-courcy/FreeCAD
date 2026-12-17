@@ -4560,6 +4560,8 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
 // (centre, radius and normal within the tolerance), each is the other's only such partner, and no
 // constraint uses the arc's start or end (`endsFree`): its ends are gone, so a constraint on them
 // can't carry over and still breaks (decision 150); the curve and the centre are the circle's.
+// The other way round too: a circle saved so continues as the arc again when Refine goes off (its
+// curve and centre constraints hold on the arc's circle; review r1 T1).
 std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
                                 const std::vector<const Part::Geometry*>& news,
                                 bool byHistory,
@@ -4576,9 +4578,15 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
             oldKept[j] = true;
         }
     }
+    // an arc and a circle of one circle, either way round: the arc whose circle the refine fused,
+    // and the circle it came apart into again (Refine off; review r1 T1)
     auto onCircle = [&](std::size_t j, std::size_t k) {
-        auto* arc = freecad_cast<const Part::GeomArcOfCircle*>(olds[j]);
-        auto* circle = freecad_cast<const Part::GeomCircle*>(news[k]);
+        const Part::GeomArcOfCircle* arc = freecad_cast<const Part::GeomArcOfCircle*>(olds[j]);
+        const Part::GeomCircle* circle = freecad_cast<const Part::GeomCircle*>(news[k]);
+        if (!arc || !circle) {
+            arc = freecad_cast<const Part::GeomArcOfCircle*>(news[k]);
+            circle = freecad_cast<const Part::GeomCircle*>(olds[j]);
+        }
         if (!arc || !circle) {
             return false;
         }
@@ -5582,8 +5590,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 for (std::size_t g = begin; g < end; ++g) {
                     news.push_back(geos[g].get());
                 }
-                // an old arc whose ends no constraint uses may continue as its whole circle
-                // (ops#1464)
+                // an old arc whose ends, length and span no constraint uses may continue as its
+                // whole circle, and a circle as its arc (ops#1464)
                 auto endsFree = [&](std::size_t j) {
                     auto it = externalGeoMap.find(ids[j]);
                     if (it == externalGeoMap.end()) {
@@ -5593,8 +5601,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                     for (const auto* constraint : Constraints.getValuesForce()) {
                         for (int e = 0; constraint->hasElement(e); ++e) {
                             const auto pos = constraint->getPosId(e);
-                            if (constraint->getGeoId(e) == geoId
-                                && (pos == PointPos::start || pos == PointPos::end)) {
+                            if (constraint->getGeoId(e) != geoId) {
+                                continue;
+                            }
+                            // its ends, or its length or span (a lone Distance or Angle, which
+                            // reads them; review r1 T2)
+                            const bool lone = !constraint->hasElement(1)
+                                || constraint->getGeoId(1) == GeoEnum::GeoUndef;
+                            const auto type = constraint->Type;
+                            if (pos == PointPos::start || pos == PointPos::end
+                                || (lone && (type == Sketcher::Distance || type == Sketcher::Angle))) {
                                 return false;
                             }
                         }

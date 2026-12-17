@@ -140,6 +140,33 @@ class TestSketchExternalArcToCircle(unittest.TestCase):
         end = self.sketch.Geometry[line].EndPoint
         self.assertAlmostEqual((end - V(20, 20, 0)).Length, R, delta=1e-5)
 
+    def testRefineBackOffKeepsTheArc(self):
+        """The circle saved so continues as the arc again when Refine goes off."""
+        line = self.sketch.addGeometry(Part.LineSegment(V(35, 20, 0), V(28, 20, 0)))
+        self.sketch.addConstraint(Sketcher.Constraint("PointOnObject", line, 2, -3))
+        self.doc.recompute()
+        self.refineOn()
+        self.assertIsInstance(self.external(), Part.Circle)
+        self.boss.Refine = False
+        self.doc.recompute()
+        self.assertTrue(self.sketch.isValid(), self.sketch.getStatusString())
+        self.assertNotIn("lost", self.sketch.getStatusString())
+        self.assertIsInstance(self.external(), Part.ArcOfCircle)
+        kept = self.sketch.Constraints[-1]
+        self.assertEqual((kept.Type, kept.First, kept.Second), ("PointOnObject", line, -3))
+
+    def testTheArcsLengthStillFails(self):
+        """A reference length of the arc reads its ends: it can't carry over."""
+        length = self.external().length()
+        reference = self.sketch.addConstraint(Sketcher.Constraint("Distance", -3, length))
+        self.sketch.setDriving(reference, False)
+        self.doc.recompute()
+        self.assertTrue(self.sketch.isValid(), self.sketch.getStatusString())
+
+        self.refineOn()
+        self.assertFalse(self.sketch.isValid())
+        self.assertIn("lost", self.sketch.getStatusString())
+
     def testCentreOfTheArcContinues(self):
         line = self.sketch.addGeometry(Part.LineSegment(V(35, 5, 0), V(20, 20, 0)))
         self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 2, -3, 3))
