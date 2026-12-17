@@ -27745,6 +27745,34 @@ bool contractBallError(const TopoDS_Face& face, const gp_Pnt& centre, double r, 
                 + std::hypot(radial - t.MajorRadius(), along);
             return true;
         }
+        case GeomAbs_SurfaceOfRevolution: {
+            // A circular generatrix (a torus as a surface of revolution, possibly a spindle one,
+            // its circle's centre nearer the axis than its radius: fx 6, the labyrinths' tight
+            // corners): in closed form, like the torus. A projection onto the untrimmed surface
+            // reaches its far half across the axis
+            Handle(Adaptor3d_Curve) generatrix = surface.BasisCurve();
+            const gp_Ax1 axis = surface.AxeOfRevolution();
+            const auto inMeridian = [&](const gp_Circ& c) {
+                // the circle's plane holds the axis
+                const gp_Dir n = c.Axis().Direction();
+                return std::abs(n.Dot(axis.Direction())) < 1e-9
+                    && std::abs(gp_Vec(c.Location(), axis.Location()).Dot(gp_Vec(n))) < 1e-7;
+            };
+            if (!generatrix.IsNull() && generatrix->GetType() == GeomAbs_Circle
+                && inMeridian(generatrix->Circle())) {
+                const gp_Circ g = generatrix->Circle();
+                const gp_Vec toG(axis.Location(), g.Location());
+                const gp_Vec dir(axis.Direction());
+                const double gAlong = toG.Dot(dir);
+                const double gRadial = (toG - dir * gAlong).Magnitude();
+                const gp_Vec v(axis.Location(), centre);
+                const double along = v.Dot(dir);
+                const double radial = (v - dir * along).Magnitude();
+                error = std::abs(g.Radius() - r) + std::hypot(radial - gRadial, along - gAlong);
+                return true;
+            }
+            [[fallthrough]];
+        }
         default: {
             gp_Pnt n;
             double d = 0.0;
@@ -28523,6 +28551,43 @@ std::string contractMeasure(
                 }
                 continue;
             }
+            // An older blend's corner (fx 6, the XL Atta outer fillets): a face owned by topology
+            // that is a round of another radius, the radius of a base blend (cylinder or torus) it
+            // borders, is that blend's continuation round the new round's end, not this contour's
+            // round: counted with the one-rail faces, not sampled
+            if (!oneRailFace && fillet) {
+                const auto roundRadius = [](const TopoDS_Face& f) {
+                    BRepAdaptor_Surface s(f, false);
+                    switch (s.GetType()) {
+                        case GeomAbs_Cylinder:
+                            return s.Cylinder().Radius();
+                        case GeomAbs_Torus:
+                            return s.Torus().MinorRadius();
+                        case GeomAbs_Sphere:
+                            return s.Sphere().Radius();
+                        default:
+                            return -1.0;
+                    }
+                };
+                const double own = roundRadius(face);
+                bool olderBlend = false;
+                if (own > 0 && std::abs(own - r) > 0.2 * r) {
+                    for (const auto& a : around) {
+                        if (a.image.IsNull() || a.image.ShapeType() != TopAbs_FACE) {
+                            continue;
+                        }
+                        const double theirs = roundRadius(TopoDS::Face(a.image));
+                        if (theirs > 0 && std::abs(theirs - own) <= 1e-6 * std::max(1.0, own)) {
+                            olderBlend = true;
+                            break;
+                        }
+                    }
+                }
+                if (olderBlend) {
+                    ++oneRail;
+                    continue;
+                }
+            }
             if (!oneRailFace) {
                 ++owned;
             }
@@ -28830,6 +28895,30 @@ std::string contractMeasure(
                     double ball = 0.0;
                     if (contractBallError(face, centre, r, ball)) {
                         worstBall = std::max(worstBall, ball);
+                    }
+                    if (contractDebug()
+                        && (ball > 0.05 * r || (best >= 0 && std::abs(best - r) > 0.05 * r))) {
+                        BRepAdaptor_Surface own(face, false);
+                        BRepAdaptor_Surface across(a.face, false);
+                        std::fprintf(
+                            stderr,
+                            "FLDBG-CB face %d type %d side %d edge %d at %.2f angle %.4f centre %.4g "
+                            "ball %.4g across-type %d image-same %d s %d p %.6g %.6g %.6g\n",
+                            faceNumber,
+                            static_cast<int>(own.GetType()),
+                            which,
+                            baseEdges.FindIndex(owner->edge),
+                            at,
+                            angle,
+                            best >= 0 ? std::abs(best - r) : -1.0,
+                            ball,
+                            static_cast<int>(across.GetType()),
+                            a.image.IsSame(a.face) ? 1 : 0,
+                            s,
+                            p.X(),
+                            p.Y(),
+                            p.Z()
+                        );
                     }
                     else {
                         ++skipped;
