@@ -8802,6 +8802,9 @@ struct ContractContext
 {
     bool set {false};
     TopoDS_Shape input;
+    /// The shape makeElementFillet() returned: where the feature's repair changed it (dropped a
+    /// fin or loose parts), sign and rho are read on this one (fx 9)
+    TopoDS_Shape returned;
     std::vector<TopoDS_Shape> contour;
     double radius {0.0};
     std::string by;
@@ -9168,6 +9171,7 @@ private:
                 lastContract.set = true;
                 lastContract.input = lastInput.IsNull() ? base : lastInput;
                 lastContract.contour = lastInput.IsNull() ? edges : lastContour;
+                lastContract.returned = shape;
                 lastContract.radius = size1;
                 lastContract.by = by;
                 lastContract.selected = edges.size();
@@ -9334,6 +9338,41 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& result)
         Part::SignalException sig;
         measures = measureContractCopy(result, context.input, context.contour, true, r, r, -1, {});
         why = contractVerdict(measures, r);
+        // The repair dropped a fin or loose parts that the input has too: the change in volume is
+        // the round's on the shape makeElementFillet returned, so sign and rho are read there;
+        // rails, centre, ball and validity stay on what the feature gets (fx 9)
+        if (!context.returned.IsNull() && !context.returned.IsSame(result)
+            && std::any_of(why.begin(), why.end(), [](const std::string& w) {
+                   return w == "sign" || w == "rho";
+               })) {
+            const std::string returned = measureContractCopy(
+                context.returned,
+                context.input,
+                context.contour,
+                true,
+                r,
+                r,
+                -1,
+                {}
+            );
+            const std::vector<std::string> whyReturned = contractVerdict(returned, r);
+            if (whyReturned.empty() || whyReturned.front() != "unmeasured") {
+                why.erase(
+                    std::remove_if(
+                        why.begin(),
+                        why.end(),
+                        [](const std::string& w) { return w == "sign" || w == "rho"; }
+                    ),
+                    why.end()
+                );
+                for (const auto& w : whyReturned) {
+                    if (w == "sign" || w == "rho") {
+                        why.push_back(w);
+                    }
+                }
+                measures += "\treturned\t" + returned;
+            }
+        }
     }
     catch (...) {
         why = {"unmeasured"};

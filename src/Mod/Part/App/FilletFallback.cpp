@@ -28683,6 +28683,16 @@ std::string contractMeasure(
                             return s.Torus().MinorRadius();
                         case GeomAbs_Sphere:
                             return s.Sphere().Radius();
+                        // A circle revolved or swept (fx 9, the gate's MitreRunOnHexagon: OCCT's
+                        // run-on continues an older rim round the new round's corner as a
+                        // revolution of the rim's section)
+                        case GeomAbs_SurfaceOfRevolution:
+                        case GeomAbs_SurfaceOfExtrusion: {
+                            const auto curve = s.BasisCurve();
+                            return !curve.IsNull() && curve->GetType() == GeomAbs_Circle
+                                ? curve->Circle().Radius()
+                                : -1.0;
+                        }
                         default:
                             return -1.0;
                     }
