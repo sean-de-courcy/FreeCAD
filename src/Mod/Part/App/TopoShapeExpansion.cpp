@@ -9282,7 +9282,12 @@ std::vector<std::string> FilletFallback::contractVerdict(const std::string& meas
     const auto rho = contractNumber(f[9]);
     int own[3] = {0, 0, 0};
     if (std::count(f[12].begin(), f[12].end(), '/') == 2) {
-        std::sscanf(f[12].c_str(), "%d/%d/%d", &own[0], &own[1], &own[2]);  // NOLINT
+        const char* at = f[12].c_str();
+        for (int& n : own) {
+            char* end = nullptr;
+            n = static_cast<int>(std::strtol(at, &end, 10));
+            at = *end == '/' ? end + 1 : end;
+        }
     }
     const double tolerance = own[1] == 0 && own[2] == 0 ? contractRim : 1e-2;
     bool clippedStations = false;
