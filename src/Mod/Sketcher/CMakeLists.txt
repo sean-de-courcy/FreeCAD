@@ -28,6 +28,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchMissingExternal.py
     SketcherTests/TestSketchD4Solve.py
     SketcherTests/TestSketchExternalTypes.py
+    SketcherTests/TestSketchExternalArcToCircle.py
     SketcherTests/TestSketchCarbonCopyElements.py
     SketcherTests/TestSketchCornerSteps.py
     SketcherTests/TestSketchTrimSplit.py

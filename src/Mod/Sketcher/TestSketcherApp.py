@@ -46,6 +46,7 @@ from SketcherTests.TestSketchMissingExternal import (
 from SketcherTests.TestSketchD4Solve import TestSketchDatumAtScale, TestSketchAngleCycle  # ops#656 D4
 from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypes
 from SketcherTests.TestSketchExternalTypes import TestSketchImplicitExternals  # ops#634
+from SketcherTests.TestSketchExternalArcToCircle import TestSketchExternalArcToCircle  # ops#1464
 from SketcherTests.TestSketchCarbonCopyElements import TestSketchCarbonCopyElements
 from SketcherTests.TestSketchCarbonCopyElements import TestCarbonCopySelfReference
 from SketcherTests.TestSketchCarbonCopyElements import TestCarbonCopyFlipped
