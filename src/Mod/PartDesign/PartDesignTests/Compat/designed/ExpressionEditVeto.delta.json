@@ -1,0 +1,25 @@
+{
+ "approved": "c909 (FreeCAD Coordinator), 2026-12-16 21:27Z, merge class: coordinator under WORKFLOW 2's compat-change policy (a silent wrong becomes a visible break, toward Onshape, which never keeps a misplaced reference); review r4 MERGE",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "ReviewSlide", "review": "r1", "integration": "wrong", "here": "broken"},
+  {"case": "R2Slide", "review": "r2", "integration": "wrong", "here": "broken"},
+  {"case": "R2StaticNoVoters", "review": "r2", "integration": "wrong", "here": "broken"},
+  {"case": "R3StaticNoVoters", "review": "r3", "integration": "wrong", "here": "broken"},
+  {"case": "R3Slide", "review": "r3", "integration": "wrong", "here": "broken"},
+  {"case": "R3ConsistentNoVoters", "review": "r3", "integration": "wrong", "here": "broken"},
+  {"case": "R4SheetRewrite", "review": "r4", "integration": "wrong", "here": "broken"}
+ ],
+ "format": 1,
+ "issue": "ops#1385",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1385",
+  "objectTypes": ["App::PropertyExpressionEngine (any object with expressions)", "PartDesign features referenced through the element solver"],
+  "release": "the first release after fork PR 731 merges",
+  "text": "Under a naming migration, a reference to a feature that an expression moved after the open (a saved value the expression disagrees with) now breaks, as on a normal open, instead of binding to whatever now sits at its old place. Re-pick it."
+ },
+ "releaseNote": "Opening a file whose saved values its expressions disagree with, under a naming migration, breaks the references the expression moved instead of keeping them silently at their old place.",
+ "why": "Design Q (notes/mitre-veto-1385.md in the ops repo): the first expression run since the open that changes a restored value marks the object edited for the migration veto, so the solver no longer keeps its place picks. No corpus model changes result (Tier F ledger and Compat.TestCompatCorpus unchanged on 5b0ca99f95), so this file sits outside the generation folders and lists the designed wrong -> broken cases instead: they live on the review's side (work/pri1385-r3-review in the ops repo), not in the corpus. This folder holds the records of compat-change PRs that move no corpus model; the gate does not read it."
+}

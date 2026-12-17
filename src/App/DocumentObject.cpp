@@ -97,6 +97,8 @@ DocumentObject::~DocumentObject()
     forgetElementReferencesTo(this);
     // Its address may be reused within the recompute (ops#640)
     forgetPlacementDigestOf(this);
+    // ...and design Q's records of its expressions (ops#1385)
+    forgetExpressionRunsOf(this);
     if (!PythonObject.is(Py::_None())) {
         Base::PyGILStateLocker lock;
         // Remark: The API of Py::Object has been changed to set whether the wrapper owns the passed
