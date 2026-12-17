@@ -8795,13 +8795,138 @@ struct DressUpOutcome
     std::string reason;
 };
 
-/** The dress-up contract's report-only run (notes/fillet-contract-design.md, ops#1303): where the
- * environment variable FREECAD_CH_FILLET_CONTRACT names a file, every fillet and chamfer appends
+/** What a constant-radius fillet's outermost makeElementFillet() on this thread left for the
+ * feature's verdict (FilletFallback::contractUnmet(), ops#1303 step 8): the route's input, the
+ * contour (the selection on it plus the maker's contours) and the radius measured against */
+struct ContractContext
+{
+    bool set {false};
+    TopoDS_Shape input;
+    std::vector<TopoDS_Shape> contour;
+    double radius {0.0};
+    std::string by;
+    std::size_t selected {0};
+};
+thread_local ContractContext lastContract;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// An environment variable's value, empty when unset
+std::string contractEnv(const char* name)
+{
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, name) != 0 || !value) {
+        return {};
+    }
+    std::string result(value);
+    std::free(value);
+    return result;
+#else
+    const char* value = std::getenv(name);  // NOLINT(concurrency-mt-unsafe)
+    return value ? std::string(value) : std::string();
+#endif
+}
+
+/// The report file (FREECAD_CH_FILLET_CONTRACT), empty when unset
+const std::string& contractPath()
+{
+    static const std::string value = contractEnv("FREECAD_CH_FILLET_CONTRACT");
+    return value;
+}
+
+/// The fillet's contract is enforced (step 8), unless FREECAD_CH_FILLET_CONTRACT_ENFORCE is 0
+/// (diagnostic runs only)
+bool contractEnforced()
+{
+    static const bool value = contractEnv("FREECAD_CH_FILLET_CONTRACT_ENFORCE") != "0";
+    return value;
+}
+
+/// FREECAD_CH_FILLET_CONTRACT_SCALE: the sizes measured against, times this (the sensitivity
+/// runs: a round built at 1.05 r measured as one of r); default 1
+double contractScale()
+{
+    static const double value = [] {
+        const std::string p = contractEnv("FREECAD_CH_FILLET_CONTRACT_SCALE");
+        const double v = p.empty() ? 1.0 : std::atof(p.c_str());
+        return v > 0 ? v : 1.0;
+    }();
+    return value;
+}
+
+/** FilletFallback::contractMeasure() of \a shape against \a from on exact copies of both and of
+ * the contour (one copy keeps the faces they share), so that nothing the feature goes on to use is
+ * touched, under KernelBudget::UncountedTime, a null-page read caught; never throws. The sizes
+ * are as measured against (scaled by the caller). */
+std::string measureContractCopy(
+    const TopoDS_Shape& shape,
+    const TopoDS_Shape& from,
+    const std::vector<TopoDS_Shape>& contour,
+    bool fillet,
+    double size1,
+    double size2,
+    int chamferMode,
+    const std::vector<double>& distances
+)
+{
+    // Not counted against the feature's time limit, so no later rung runs differently
+    const KernelBudget::UncountedTime uncounted;
+    try {
+        BRep_Builder builder;
+        TopoDS_Compound pair;
+        builder.MakeCompound(pair);
+        builder.Add(pair, from);
+        builder.Add(pair, shape);
+        for (const auto& edge : contour) {
+            builder.Add(pair, edge);
+        }
+        const TopoDS_Shape copy = KernelBudget::exactCopy(pair);
+        std::vector<TopoDS_Shape> parts;
+        for (TopoDS_Iterator it(copy); it.More(); it.Next()) {
+            parts.push_back(it.Value());
+        }
+        if (parts.size() != contour.size() + 2) {
+            return "copy failed";
+        }
+        std::string measures = "copy failed";
+        const std::vector<TopoDS_Shape> copiedContour(parts.begin() + 2, parts.end());
+        // A read of the null page in OCCT is its error, not a crash (on Windows no other guard
+        // runs here)
+        KernelBudget::NullRead read = KernelBudget::NullRead::None;
+        KernelBudget::buildCatchingNullReads(
+            [&] {
+                measures = FilletFallback::contractMeasure(
+                    parts[1],
+                    parts[0],
+                    copiedContour,
+                    fillet,
+                    size1,
+                    size2,
+                    fillet ? -1 : chamferMode,
+                    distances
+                );
+            },
+            read
+        );
+        if (read != KernelBudget::NullRead::None) {
+            return "measure read null";
+        }
+        return measures;
+    }
+    catch (...) {
+        return "measure faulted";
+    }
+}
+
+/** The dress-up contract's run (notes/fillet-contract-design.md, ops#1303). Report-only where the
+ * environment variable FREECAD_CH_FILLET_CONTRACT names a file: every fillet and chamfer appends
  * one line per OCCT build (buildDressUp(): its result as the maker made it, measured at once on an
  * exact copy, with today's predictors' flags) and one for what it returned, with the
- * post-condition's measures (FilletFallback::contractMeasure()). It never throws and never changes
- * a result or a route; its time counts toward the feature's limit (logged per line). Unset,
- * nothing runs.
+ * post-condition's measures (FilletFallback::contractMeasure()). For a constant-radius fillet,
+ * always (step 8): the outermost scope leaves the route's input and contour for the feature's
+ * verdict on what it gets (FilletFallback::contractUnmet()), nothing measured here. It never
+ * throws and never changes a result or a route; its time doesn't count toward the feature's
+ * limit (logged per line).
  */
 class ContractScope
 {
@@ -8815,7 +8940,7 @@ public:
         double size2,
         int chamferMode
     )
-        : on(!path().empty())
+        : on(!path().empty() || (fillet && contractEnforced()))
         , result(result)
         , fillet(fillet)
         , size1(size1)
@@ -8823,6 +8948,10 @@ public:
         , chamferMode(chamferMode)
         , exceptions(std::uncaught_exceptions())
     {
+        // A new outermost fillet or chamfer: an earlier one's context is never judged on its result
+        if (!innermost) {
+            lastContract = ContractContext();
+        }
         if (!on) {
             return;
         }
@@ -8875,40 +9004,14 @@ public:
     }
 
 private:
-    /// An environment variable's value, empty when unset
-    static std::string envValue(const char* name)
-    {
-#ifdef _MSC_VER
-        char* value = nullptr;
-        std::size_t size = 0;
-        if (_dupenv_s(&value, &size, name) != 0 || !value) {
-            return {};
-        }
-        std::string result(value);
-        std::free(value);
-        return result;
-#else
-        const char* value = std::getenv(name);  // NOLINT(concurrency-mt-unsafe)
-        return value ? std::string(value) : std::string();
-#endif
-    }
-
     static const std::string& path()
     {
-        static const std::string value = envValue("FREECAD_CH_FILLET_CONTRACT");
-        return value;
+        return contractPath();
     }
 
-    /// FREECAD_CH_FILLET_CONTRACT_SCALE: the sizes measured against, times this (the sensitivity
-    /// runs: a round built at 1.05 r measured as one of r); default 1
     static double scale()
     {
-        static const double value = [] {
-            const std::string p = envValue("FREECAD_CH_FILLET_CONTRACT_SCALE");
-            const double v = p.empty() ? 1.0 : std::atof(p.c_str());
-            return v > 0 ? v : 1.0;
-        }();
-        return value;
+        return contractScale();
     }
 
     static std::string flags(const DressUpOutcome& out)
@@ -8954,58 +9057,22 @@ private:
         const std::vector<double>& distances = {}
     ) const
     {
-        // Not counted against the feature's time limit, so no later rung runs differently
-        const KernelBudget::UncountedTime uncounted;
         const auto start = std::chrono::steady_clock::now();
-        // On exact copies of the base and the result together (one copy keeps the faces they
-        // share), so that nothing the feature goes on to use is touched
-        BRep_Builder builder;
-        TopoDS_Compound pair;
-        builder.MakeCompound(pair);
-        builder.Add(pair, from);
-        builder.Add(pair, shape);
-        for (const auto& edge : contour) {
-            builder.Add(pair, edge);
-        }
-        const TopoDS_Shape copy = KernelBudget::exactCopy(pair);
-        std::vector<TopoDS_Shape> parts;
-        for (TopoDS_Iterator it(copy); it.More(); it.Next()) {
-            parts.push_back(it.Value());
-        }
-        std::string measures = "copy failed";
+        // Measured against sizes scaled for the sensitivity runs
         std::vector<double> scaled = distances;
         for (double& d : scaled) {
             d *= scale();
         }
-        if (parts.size() == contour.size() + 2) {
-            const std::vector<TopoDS_Shape> copiedContour(parts.begin() + 2, parts.end());
-            // A read of the null page in OCCT is its error, not a crash (on Windows no other
-            // guard runs here); measured against sizes scaled for the sensitivity runs
-            KernelBudget::NullRead read = KernelBudget::NullRead::None;
-            try {
-                KernelBudget::buildCatchingNullReads(
-                    [&] {
-                        measures = FilletFallback::contractMeasure(
-                            parts[1],
-                            parts[0],
-                            copiedContour,
-                            fillet,
-                            size1 * scale(),
-                            chamferMode == 2 ? size2 : size2 * scale(),
-                            fillet ? -1 : chamferMode,
-                            scaled
-                        );
-                    },
-                    read
-                );
-            }
-            catch (...) {
-                measures = "measure faulted";
-            }
-            if (read != KernelBudget::NullRead::None) {
-                measures = "measure read null";
-            }
-        }
+        const std::string measures = measureContractCopy(
+            shape,
+            from,
+            contour,
+            fillet,
+            size1 * scale(),
+            chamferMode == 2 ? size2 : size2 * scale(),
+            chamferMode,
+            scaled
+        );
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start
         )
@@ -9076,12 +9143,15 @@ private:
         lastContour = contour;
         lastDistances = distances;
         raws.push_back(raw);
-        rows += head(which.c_str(), "occt", labels) + '\t' + measure(raw, input, contour, distances)
-            + '\n';
+        if (!path().empty()) {
+            rows += head(which.c_str(), "occt", labels) + '\t'
+                + measure(raw, input, contour, distances) + '\n';
+        }
     }
 
     void writeFinal()
     {
+        const bool report = !path().empty();
         if (std::uncaught_exceptions() > exceptions) {
             rows += head("final", "error", lastLabels) + '\n';
         }
@@ -9091,12 +9161,28 @@ private:
                 return shape.IsSame(raw);
             });
             const char* by = same ? "occt" : (lastConstructed ? "constructed" : "other");
+            // Step 8: what the feature's verdict measures its result against, from the outermost
+            // constant-radius fillet only
+            if (fillet && depth == 0 && contractEnforced() && std::abs(size1 - size2) <= 1e-9
+                && size1 > 0) {
+                lastContract.set = true;
+                lastContract.input = lastInput.IsNull() ? base : lastInput;
+                lastContract.contour = lastInput.IsNull() ? edges : lastContour;
+                lastContract.radius = size1;
+                lastContract.by = by;
+                lastContract.selected = edges.size();
+            }
             // OCCT's result after the fork's own steps on it (seam joins, canonical faces) is
             // measured again: it is what the feature gets
-            rows += head("final", by, lastLabels) + '\t'
-                + (lastInput.IsNull() ? measure(shape, base, edges)
-                                      : measure(shape, lastInput, lastContour, lastDistances))
-                + '\n';
+            if (report) {
+                rows += head("final", by, lastLabels) + '\t'
+                    + (lastInput.IsNull() ? measure(shape, base, edges)
+                                          : measure(shape, lastInput, lastContour, lastDistances))
+                    + '\n';
+            }
+        }
+        if (!report) {
+            return;
         }
         static std::mutex lock;
         const std::lock_guard<std::mutex> guard(lock);
@@ -9127,6 +9213,189 @@ private:
 };
 
 thread_local ContractScope* ContractScope::innermost = nullptr;
+
+/// One field of a contract line as a number (the part before an "@"), or none ("n/a", text)
+std::optional<double> contractNumber(const std::string& field)
+{
+    const std::string text = field.substr(0, field.find('@'));
+    if (text.empty()) {
+        return std::nullopt;
+    }
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() + text.size() || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+}  // namespace
+
+std::vector<std::string> FilletFallback::contractVerdict(const std::string& measures, double radius)
+{
+    std::vector<std::string> f;
+    std::size_t from = 0;
+    while (true) {
+        const std::size_t tab = measures.find('\t', from);
+        f.push_back(measures.substr(from, tab == std::string::npos ? std::string::npos : tab - from));
+        if (tab == std::string::npos) {
+            break;
+        }
+        from = tab + 1;
+    }
+    const bool error = std::any_of(f.begin(), f.end(), [](const std::string& x) {
+        return x.rfind("error", 0) == 0;
+    });
+    // Up to the sampled columns and the section's; a measure that could not run is no verdict
+    if (error || f.size() < 22 || (f[0] != "valid" && f[0] != "invalid")) {
+        return {"unmeasured"};
+    }
+    const double scale = std::max(radius, 1.0);
+    std::vector<std::string> why;
+    const auto angle = contractNumber(f[17]);
+    const auto centre = contractNumber(f[18]);
+    const auto ball = contractNumber(f[19]);
+    if (angle && *angle > contractAngle) {
+        why.emplace_back("angle");
+    }
+    if (centre && *centre > contractAnalytic * scale) {
+        why.emplace_back("centre");
+    }
+    if (ball && *ball > contractAnalytic * scale) {
+        why.emplace_back("ball");
+    }
+    // Approximated new faces (B-spline blends), judged at 1e-2 r (fx 7)
+    if (f.size() > 24 && std::count(f[24].begin(), f[24].end(), '/') == 1) {
+        const std::size_t slash = f[24].find('/');
+        const auto approxCentre = contractNumber(f[24].substr(0, slash));
+        const auto approxBall = contractNumber(f[24].substr(slash + 1));
+        if (approxCentre && *approxCentre > contractApproximated * scale) {
+            why.emplace_back("centre~");
+        }
+        if (approxBall && *approxBall > contractApproximated * scale) {
+            why.emplace_back("ball~");
+        }
+    }
+    // rho on closed contours straight in the section; one-sided where a face is one-rail or
+    // unowned (class A: a wall shorter than the round) or stations are clipped ("c<n>", fx 7)
+    const bool straight = f[21] != "curved";
+    const auto rho = contractNumber(f[9]);
+    int own[3] = {0, 0, 0};
+    if (std::count(f[12].begin(), f[12].end(), '/') == 2) {
+        std::sscanf(f[12].c_str(), "%d/%d/%d", &own[0], &own[1], &own[2]);  // NOLINT
+    }
+    const double tolerance = own[1] == 0 && own[2] == 0 ? contractRim : 1e-2;
+    bool clippedStations = false;
+    if (const std::size_t plus = f[5].rfind('+'); plus != std::string::npos) {
+        const std::size_t c = f[5].find('c', plus);
+        clippedStations = c != std::string::npos && c > plus + 1 && c + 1 < f[5].size()
+            && std::all_of(f[5].begin() + static_cast<std::ptrdiff_t>(plus) + 1,
+                           f[5].begin() + static_cast<std::ptrdiff_t>(c),
+                           [](char x) { return std::isdigit(static_cast<unsigned char>(x)); })
+            && std::all_of(f[5].begin() + static_cast<std::ptrdiff_t>(c) + 1, f[5].end(), [](char x) {
+                   return std::isdigit(static_cast<unsigned char>(x));
+               });
+    }
+    const bool clipped = own[1] > 0 || own[2] > 0 || clippedStations;
+    if (f[5].rfind("closed", 0) == 0 && straight && rho
+        && (*rho - 1 > tolerance || (!clipped && 1 - *rho > tolerance))) {
+        why.emplace_back("rho");
+    }
+    if (f[11] == "WRONG") {
+        why.emplace_back("sign");
+    }
+    if (f[2] != "agree") {
+        why.emplace_back("disagree");
+    }
+    if (f[0] != "valid" || f[1] != "valid") {
+        why.emplace_back("invalid");
+    }
+    return why;
+}
+
+std::string FilletFallback::contractUnmet(const TopoDS_Shape& result)
+{
+    if (!lastContract.set || result.IsNull()) {
+        lastContract = ContractContext();
+        return {};
+    }
+    const ContractContext context = std::move(lastContract);
+    lastContract = ContractContext();
+    const auto start = std::chrono::steady_clock::now();
+    const double r = context.radius * contractScale();
+    std::string measures;
+    std::vector<std::string> why;
+    try {
+        Part::SignalException sig;
+        measures = measureContractCopy(result, context.input, context.contour, true, r, r, -1, {});
+        why = contractVerdict(measures, r);
+    }
+    catch (...) {
+        why = {"unmeasured"};
+    }
+    if (!contractPath().empty()) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start
+        )
+                            .count();
+        std::ostringstream line;
+        line.precision(6);
+        line << "fillet\t0\tverdict\t" << context.by << '\t' << context.selected << '\t'
+             << context.radius << '\t' << context.radius << '\t';
+        for (std::size_t i = 0; i < why.size(); ++i) {
+            line << (i ? "," : "") << why[i];
+        }
+        line << (why.empty() ? "-" : "") << '\t' << measures << '\t' << ms << "ms\n";
+        static std::mutex lock;
+        const std::lock_guard<std::mutex> guard(lock);
+        std::ofstream file(contractPath(), std::ios::app);
+        file << line.str();
+    }
+    if (why.empty() || why.front() == "unmeasured") {
+        return {};
+    }
+    std::vector<std::string> said;
+    for (const auto& w : why) {
+        if (w == "angle") {
+            said.emplace_back("its round does not meet a face it joins tangentially");
+        }
+        else if ((w == "centre" || w == "centre~")
+                 && std::find(said.begin(), said.end(), "its round is not a ball's of its radius")
+                     == said.end()) {
+            said.emplace_back("its round is not a ball's of its radius");
+        }
+        else if ((w == "ball" || w == "ball~")
+                 && std::find(said.begin(), said.end(), "its round is off the ball's surface")
+                     == said.end()) {
+            said.emplace_back("its round is off the ball's surface");
+        }
+        else if (w == "rho") {
+            said.emplace_back("the material it changes along a closed edge loop is not the round's");
+        }
+        else if (w == "sign") {
+            said.emplace_back("it adds material where its edges call for removing it, or the reverse");
+        }
+        else if (w == "disagree" || w == "invalid") {
+            if (std::find(said.begin(), said.end(), "its result is not a valid solid") == said.end()) {
+                said.emplace_back("its result is not a valid solid");
+            }
+        }
+    }
+    std::string text = "The fillet's result is not the round of its radius: ";
+    for (std::size_t i = 0; i < said.size(); ++i) {
+        text += (i ? "; " : "") + said[i];
+    }
+    return text + " (dress-up contract: " + [&] {
+        std::string list;
+        for (std::size_t i = 0; i < why.size(); ++i) {
+            list += (i ? "," : "") + why[i];
+        }
+        return list;
+    }() + ")";
+}
+
+namespace
+{
 
 /** Builds a fillet or chamfer maker under the feature's time limit, on a worker thread
  * (KernelBudget::run()): OCCT's build, the checks of its result, and where OCCT failed or built

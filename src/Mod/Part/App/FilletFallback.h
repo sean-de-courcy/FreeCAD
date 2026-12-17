@@ -863,6 +863,33 @@ PartExport std::string contractMeasure(
     const std::vector<double>& distances = {}
 );
 
+/// The dress-up contract's tolerances (notes/fillet-contract-design.md sections 2, 7 and 13): the rail
+/// angle in degrees; the centre and ball errors over max(r, 1) on analytic and on approximated new
+/// faces; |rho - 1| on a closed contour whose new faces are all owned
+constexpr double contractAngle = 0.6;
+constexpr double contractAnalytic = 1e-3;
+constexpr double contractApproximated = 1e-2;
+constexpr double contractRim = 1e-4;
+
+/** The contract's verdict on a fillet's contractMeasure() line (ops#1303 step 8; the report run's
+ * summarize2.py "why"): the measures past their tolerance, of "angle", "centre", "ball", "centre~"
+ * and "ball~" (approximated faces), "rho" (a closed contour straight in the section; one-sided where
+ * a new face is one-rail or unowned or stations are clipped), "sign", "disagree", "invalid". Empty
+ * when it meets the definition; {"unmeasured"} when the measure could not run. ε on open contours is
+ * not judged: the wedge estimate misses the corners (section 12), so a round that ignores a blend
+ * on an open contour (class D, ops#1461) is not caught.
+ */
+PartExport std::vector<std::string> contractVerdict(const std::string& measures, double radius);
+
+/** The verdict on \a result, the shape a fillet feature gets (after Part::checkDressUp()'s repair,
+ * c909: a repaired result passes only if the same measure reads it at the floor), measured against
+ * the input and contour that the outermost constant-radius makeElementFillet() on this thread left,
+ * which it consumes. Empty when it meets the definition, when nothing was left (variable radius, a
+ * chamfer, a shape not built by makeElementFillet) or when the measure could not run; else the
+ * feature's error. Never throws. With FREECAD_CH_FILLET_CONTRACT set, a "verdict" line is appended.
+ */
+PartExport std::string contractUnmet(const TopoDS_Shape& result);
+
 /** Whether one of a fillet's edges is a concave arc ending at a vertex of 4 edges where its tangent
  * chain turns convex (Nest Cover #151; the construction's VertexClass::Overflow). OCCT stops its
  * contour there and builds ends Onshape doesn't (oracle 17 Q-OVF: a valid solid, 2 faces too many,

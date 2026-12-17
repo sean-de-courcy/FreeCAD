@@ -190,6 +190,14 @@ App::DocumentObjectExecReturn* Fillet::execute()
         if (!Part::checkDressUp(res, baseTopoShape)) {
             return new App::DocumentObjectExecReturn("Resulting shape is invalid");
         }
+        // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
+        // repaired result passes only where it reads as the round, c909); one radius only
+        if (sameRadii && !edgeShapes.empty()) {
+            if (const std::string unmet = FilletFallback::contractUnmet(res.getShape());
+                !unmet.empty()) {
+                return new App::DocumentObjectExecReturn(unmet);
+            }
+        }
         double largest = 0.0;
         double smallest = std::numeric_limits<double>::max();
         for (const auto& [radius1, radius2] : radii) {

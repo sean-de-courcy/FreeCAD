@@ -27900,6 +27900,18 @@ std::string contractMeasure(
 {
     std::ostringstream out;
     out.precision(6);
+    // The volume columns under d1 on each support (fx 8), put in for the marker on return
+    int assignment = 0;
+    int swapVotes = 0;
+    std::string volumes = "n/a\tn/a\tn/a";
+    std::string swappedVolumes = volumes;
+    auto finish = [&]() {
+        std::string text = out.str();
+        if (const std::size_t at = text.find('\x01'); at != std::string::npos) {
+            text.replace(at, 1, assignment == 1 ? swappedVolumes : volumes);
+        }
+        return text;
+    };
     try {
         // 1. Validity, the narrowed check against the whole one
         const bool narrow = KernelBudget::checkValidChanged(result, base);
@@ -27984,6 +27996,13 @@ std::string contractMeasure(
         int concave = 0;
         const double d1 = size1;
         const double chamferD2 = chamferMode == 0 ? size1 : size2;
+        // Two unlike distances (or distance and angle): which support takes d1 is read from the
+        // result's rails (a flipped chamfer's d1 is on the edge's second face, fx 8), so the
+        // expected change is summed under both assignments and the rails' choice is reported
+        const bool twoSided = !fillet
+            && (chamferMode == 2 || (chamferMode == 1 && std::abs(size1 - size2) > 1e-9));
+        bool swapDistances = false;
+        double expectedSwapped = 0.0;
         static const double gaussX[5] = {-0.906179845938664, -0.538469310105683, 0.0,
                                          0.538469310105683, 0.906179845938664};
         static const double gaussW[5] = {0.236926885056189, 0.478628670499366, 0.568888888888889,
@@ -28021,9 +28040,10 @@ std::string contractMeasure(
                     d2 = d1 * std::sin(phi) / std::sin(w.alpha + phi);
                 }
                 area = 0.5 * e1 * d2 * std::sin(w.alpha);
-                // The triangle's centroid; d1 taken on the edge's first face (a flipped
-                // chamfer's is not read)
-                offset = (w.into1 * e1 + w.into2 * d2) / 3;
+                // The triangle's centroid; d1 on the edge's first face, or on its second where
+                // swapped (the angle then at that face)
+                offset = swapDistances ? (w.into2 * e1 + w.into1 * d2) / 3
+                                       : (w.into1 * e1 + w.into2 * d2) / 3;
             }
             g = w.point.Translated(offset);
             if (curved) {
@@ -28087,6 +28107,15 @@ std::string contractMeasure(
                     (s > 0 ? convex : concave) += 1;
                     const double speed = g0.Distance(g1) / (2 * h);
                     expected += -s * area * speed * gaussW[q] * piece / 2;
+                    if (twoSided) {
+                        swapDistances = true;
+                        const bool known = section(c, at - h, step, g0, unused, s0, nullptr, nullptr)
+                            && section(c, at + h, step, g1, unused, s1, nullptr, nullptr);
+                        swapDistances = false;
+                        expectedSwapped += known
+                            ? -s * area * g0.Distance(g1) / (2 * h) * gaussW[q] * piece / 2
+                            : -s * area * speed * gaussW[q] * piece / 2;
+                    }
                 }
             }
         }
@@ -28246,6 +28275,7 @@ std::string contractMeasure(
                 correction = -at[0].s * (7 * M_PI / 12 - 2) * size1 * size1 * size1;
             }
             expected += correction;
+            expectedSwapped += correction;
             ++modelled;
         }
         const int openCorners = std::max(0, corners - modelled);
@@ -28327,17 +28357,29 @@ std::string contractMeasure(
             out << 'c' << clippedStations;
         }
         out << '\t' << change << '\t' << (analytic ? "exact" : "adaptive") << '\t';
-        if (expectedKnown && std::abs(expected) > 1e-15) {
-            const double scale = std::max(size1, chamferMode == 2 ? 0.0 : size2);
-            out << expected << '\t' << change / expected << '\t'
-                << (ends + openCorners > 0 && scale > 0
-                        ? (std::abs(change) - std::abs(expected))
-                            / ((ends + openCorners) * scale * scale * scale)
-                        : 0.0);
+        std::string volumeText[2];
+        for (int k = 0; k < 2; ++k) {
+            const double e = k == 0 || !twoSided ? expected : expectedSwapped;
+            std::ostringstream text;
+            text.precision(6);
+            if (expectedKnown && std::abs(e) > 1e-15) {
+                const double scale = std::max(size1, chamferMode == 2 ? 0.0 : size2);
+                text << e << '\t' << change / e << '\t'
+                     << (ends + openCorners > 0 && scale > 0
+                             ? (std::abs(change) - std::abs(e))
+                                 / ((ends + openCorners) * scale * scale * scale)
+                             : 0.0);
+            }
+            else {
+                text << "n/a\tn/a\tn/a";
+            }
+            volumeText[k] = text.str();
         }
-        else {
-            out << "n/a\tn/a\tn/a";
-        }
+        // A marker, replaced on return by the assignment the rails read (0 unless swapped)
+        out << '\x01';
+        assignment = 0;
+        volumes = volumeText[0];
+        swappedVolumes = volumeText[1];
         out << '\t' << signText;
 
         // Appended columns (fx 2): the section (straight or curved, where rho is no measure), the
@@ -28352,7 +28394,7 @@ std::string contractMeasure(
             out << "\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a\tn/a";
             tail(0);
             out << "\tn/a";
-            return out.str();
+            return finish();
         }
         const double r = size1;
         TopTools_IndexedMapOfShape baseFaces;
@@ -29028,6 +29070,10 @@ std::string contractMeasure(
             if (!fillet && samples > 0) {
                 // The better assignment of this face's distances
                 const int k = chamferDist[0] <= chamferDist[1] ? 0 : 1;
+                // The volume columns follow the faces' assignment (fx 8)
+                if (std::abs(chamferDist[0] - chamferDist[1]) > 1e-9 * std::max(1.0, size1)) {
+                    swapVotes += k == 1 ? 1 : -1;
+                }
                 if (chamferDist[k] > worstCentre) {
                     worstCentre = chamferDist[k];
                     worstEdge = chamferEdge[k];
@@ -29035,6 +29081,7 @@ std::string contractMeasure(
                 worstAngle = std::max(worstAngle, chamferAngle[k]);
             }
         }
+        assignment = swapVotes > 0 ? 1 : 0;
         out << '\t' << owned << '/' << oneRail << '/' << unowned << '\t' << unownedArea << '\t'
             << rails << '/' << samples << '/' << skipped << '\t' << exempt << '\t' << sideDisagree
             << '\t' << worstAngle << "@Edge" << worstEdge << '\t' << worstCentre << '\t'
@@ -29054,7 +29101,7 @@ std::string contractMeasure(
     catch (...) {
         out << "\terror";
     }
-    return out.str();
+    return finish();
 }
 
 namespace

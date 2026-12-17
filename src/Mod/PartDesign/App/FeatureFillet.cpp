@@ -592,6 +592,12 @@ App::DocumentObjectExecReturn* Fillet::build()
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
             );
         }
+        // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
+        // repaired result passes only where it reads as the round, c909). Not after an arc's
+        // run-on, which changed the shape past the round's definition
+        const std::string unmet = !edges.empty() && arcRunOns.empty()
+            ? Part::FilletFallback::contractUnmet(shape.getShape())
+            : std::string();
         // OCCT fills a recess its band crosses, in a valid solid (ops#393)
         if (!edges.empty()) {
             ResultCheck::stopIfPastTheLimit("The fillet's check for a filled recess");
@@ -617,8 +623,10 @@ App::DocumentObjectExecReturn* Fillet::build()
         // refused, so the exact construction is asked; its result stands only where it passes
         // the same checks. Only where OCCT built it and nothing else changed the shape; where the
         // construction refuses or throws, the check's error stands
+        // A result that is not the round of its radius takes the same road (ops#1303 step 8)
         bool rebuilt = false;
-        if (!lost.empty() && !recorder.built() && runOut.empty() && arcRunOns.empty()) {
+        if ((!lost.empty() || !unmet.empty()) && !recorder.built() && runOut.empty()
+            && arcRunOns.empty()) {
             ResultCheck::stopIfPastTheLimit("The fillet's exact construction after its check");
             TopoShape again = makeTopoShape();
             try {
@@ -634,6 +642,7 @@ App::DocumentObjectExecReturn* Fillet::build()
             auto mitredAgain = Part::FilletFallback::takeMitred();
             rebuilt = recorder.built() && !again.isNull()
                 && Part::checkDressUp(again, baseShape, Part::LooseParts::drop)
+                && Part::FilletFallback::contractUnmet(again.getShape()).empty()
                 && Part::filledPocket(again, baseShape, edges, radius).empty()
                 && (recorder.rolledOn()
                     || Part::lostMaterial(again, baseShape, edges, radius).empty());
@@ -644,6 +653,9 @@ App::DocumentObjectExecReturn* Fillet::build()
         }
         if (!lost.empty() && !rebuilt) {
             return new App::DocumentObjectExecReturn("The fillet " + lost);
+        }
+        if (!unmet.empty() && !rebuilt) {
+            return new App::DocumentObjectExecReturn(unmet);
         }
         // OCCT bridges a hole or pocket the band crosses with a B-spline (ops#604 gap 3a)
         if (!edges.empty()) {
