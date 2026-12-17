@@ -5605,11 +5605,13 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                                 continue;
                             }
                             // its ends, or its length or span (a lone Distance or Angle, which
-                            // reads them; review r1 T2)
+                            // reads them; review r1 T2), or its middle (a Midpoint, which only
+                            // an arc has; review r2 F1)
                             const bool lone = !constraint->hasElement(1)
                                 || constraint->getGeoId(1) == GeoEnum::GeoUndef;
                             const auto type = constraint->Type;
                             if (pos == PointPos::start || pos == PointPos::end
+                                || type == Sketcher::Midpoint
                                 || (lone && (type == Sketcher::Distance || type == Sketcher::Angle))) {
                                 return false;
                             }

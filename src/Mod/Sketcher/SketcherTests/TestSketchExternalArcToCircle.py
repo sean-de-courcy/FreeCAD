@@ -6,8 +6,10 @@ Since the refine fuses a circle split into arcs on faces it merges (ops#1428), a
 resolves to the fused circle: the projection gives a `Circle` where the sketch saved an
 `ArcOfCircle`. The arc continues as the circle when no constraint uses its start or end: a point
 on its curve, or its centre, holds on the whole circle (Onshape has the whole circle there, and a
-Use of it is a circle). A constraint on an end can't carry over: that sketch still fails, naming
-the lost geometry (decision 150).
+Use of it is a circle). A constraint on an end, on the middle, or on the length or span can't
+carry over: that sketch still fails, naming the lost geometry (decision 150). The other way round
+too: a projected circle that its source now gives as an arc of the same circle (Refine back off,
+or an edit that cuts the rim) continues as the arc under the same rule.
 
 The model: a 40 x 40 x 10 block, then two pads from z = 10, each a half disk of radius R about
 (20, 20), x >= 20 and x <= 20, 5 high. Refine off, the boss's foot rim at z = 10 is two arcs; the
@@ -151,9 +153,38 @@ class TestSketchExternalArcToCircle(unittest.TestCase):
         self.doc.recompute()
         self.assertTrue(self.sketch.isValid(), self.sketch.getStatusString())
         self.assertNotIn("lost", self.sketch.getStatusString())
-        self.assertIsInstance(self.external(), Part.ArcOfCircle)
+        arc = self.external()
+        self.assertIsInstance(arc, Part.ArcOfCircle)
+        middle = arc.value((arc.FirstParameter + arc.LastParameter) / 2)
+        self.assertGreater(middle.x, 20 + TOL, "the link resolves to the piece at x >= 20 again")
         kept = self.sketch.Constraints[-1]
         self.assertEqual((kept.Type, kept.First, kept.Second), ("PointOnObject", line, -3))
+
+    def testTheArcsSpanStillFails(self):
+        """A reference span of the arc (a lone Angle) reads its ends: it can't carry over."""
+        arc = self.external()
+        span = arc.LastParameter - arc.FirstParameter
+        reference = self.sketch.addConstraint(Sketcher.Constraint("Angle", -3, span))
+        self.sketch.setDriving(reference, False)
+        self.doc.recompute()
+        self.assertTrue(self.sketch.isValid(), self.sketch.getStatusString())
+
+        self.refineOn()
+        self.assertFalse(self.sketch.isValid())
+        self.assertIn("lost", self.sketch.getStatusString())
+
+    def testTheArcsMidpointStillFails(self):
+        """A point at the arc's middle (Midpoint, which only an arc has) can't carry over."""
+        arc = self.external()
+        middle = arc.value((arc.FirstParameter + arc.LastParameter) / 2)
+        line = self.sketch.addGeometry(Part.LineSegment(V(38, 38, 0), middle))
+        self.sketch.addConstraint(Sketcher.Constraint("Midpoint", line, 2, -3))
+        self.doc.recompute()
+        self.assertTrue(self.sketch.isValid(), self.sketch.getStatusString())
+
+        self.refineOn()
+        self.assertFalse(self.sketch.isValid())
+        self.assertIn("lost", self.sketch.getStatusString())
 
     def testTheArcsLengthStillFails(self):
         """A reference length of the arc reads its ends: it can't carry over."""

@@ -6,6 +6,8 @@
   {"case": "TestSketchExternalArcToCircle.testPointOnTheArcContinuesOnTheCircle", "integration": "broken", "here": "right"},
   {"case": "TestSketchExternalArcToCircle.testCentreOfTheArcContinues", "integration": "broken", "here": "right"},
   {"case": "TestSketchExternalArcToCircle.testRefineBackOffKeepsTheArc", "integration": "broken", "here": "right"},
+  {"case": "TestSketchExternalArcToCircle.testTheArcsSpanStillFails", "integration": "broken", "here": "broken"},
+  {"case": "TestSketchExternalArcToCircle.testTheArcsMidpointStillFails", "integration": "broken", "here": "broken"},
   {"case": "TestSketchExternalArcToCircle.testAConstraintOnTheArcsEndStillFails", "integration": "broken", "here": "broken"},
   {"case": "TestSketchExternalArcToCircle.testTheArcsLengthStillFails", "integration": "broken", "here": "broken"}
  ],
@@ -16,8 +18,8 @@
   "issue": "ops#1464",
   "objectTypes": ["Sketcher::SketchObject (external geometry projected from an arc that a refine fuses into its whole circle)"],
   "release": "the first release after this PR merges",
-  "text": "A sketch that projected one arc of a circle, which a refined feature now fuses into the whole circle (ops#1428), builds again: the arc continues as the circle, and back as the arc when Refine goes off, keeping the constraints on its curve and centre. A constraint on the arc's ends, length or span still breaks the sketch, naming the lost geometry."
+  "text": "A sketch that projected one arc of a circle, which a refined feature now fuses into the whole circle (ops#1428), builds again: the arc continues as the circle, and back as the arc when Refine goes off, keeping the constraints on its curve and centre. A constraint on the arc's ends, middle, length or span still breaks the sketch, naming the lost geometry."
  },
  "releaseNote": "Sketches that projected one piece of a circle that a refined feature now makes whole (for example the Vial Well studios) build again, with the projected piece becoming the whole circle.",
- "why": "fork-2.0.0 saved these sketches with an ArcOfCircle; since PR 722's refine the link gives a Circle and the type-only pairing lost it ('External geometry lost'). A result change from failure to solid, toward Onshape (R3). No corpus model is known to change; this folder holds records of compat-change PRs that move no corpus model."
+ "why": "fork-2.0.0 saved these sketches with an ArcOfCircle; since PR 722's refine the link gives a Circle and the type-only pairing lost it ('External geometry lost'). A result change from failure to solid, toward Onshape (R3). No corpus model is known to change; this folder holds records of compat-change PRs that move no corpus model. The rule runs both ways: a projected circle that its source now gives as an arc of the same circle (Refine back off, or an edit that cuts the rim) continues as the arc instead of failing, under the same constraint rule (review r2)."
 }
