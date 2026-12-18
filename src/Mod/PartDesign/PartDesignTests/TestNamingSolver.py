@@ -1336,8 +1336,8 @@ class TestNamingSolver(unittest.TestCase):
         before = fillet.Base[1]
         self.assertEqual(before, concave.one(bossPad.Shape))
         volume = fillet.Shape.Volume
-        [sub] = self.savedSubs(doc, "Fillet", "Base")
-        original = sub["orig"]
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        original = saved["orig"]
         plate.Length = 10.5
         doc.recompute()
         self.assertTrue(fillet.isValid())
@@ -1355,6 +1355,40 @@ class TestNamingSolver(unittest.TestCase):
         self.assertEqual(entry["guess_kind"], "tier3")
         [sub] = self.savedSubs(doc, "Fillet", "Base")
         self.assertEqual(sub["orig"], original)
+        # the record as it was, its alternatives too, with nothing of the edit left
+        self.assertEqual(sub, saved)
+
+    def testGuessReturnsToTheElementItHeldAfterReopening(self):
+        """ops#1468: the element held before the edit is saved with the record, so the undo
+        brings the reference back after the document is saved and opened again."""
+        # Arrange
+        doc = self.newDocument()
+        plate, bossPad, fillet = self.guessedConcaveFillet(doc)
+        concave = edge("line", direction=X, through=(20, 15, 10))
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        plateName = plate.Name
+        plate.Length = 10.5
+        doc.recompute()
+        folder = tempfile.mkdtemp(prefix="NamingSolver")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "Edited.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        doc = App.openDocument(path)
+        self.documents.append(doc.Name)
+
+        # Act
+        doc.getObject(plateName).Length = 10
+        doc.recompute()
+
+        # Assert
+        fillet = doc.getObject("Fillet")
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], concave.one(doc.getObject("BossPad").Shape))
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        self.assertEqual(sub, saved)
 
     def testWarningAndRecordAreReopened(self):
         """Saved and opened again, the fillet shows its warning before any recompute, and the

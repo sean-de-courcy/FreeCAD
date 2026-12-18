@@ -59,6 +59,30 @@ struct GuessRecord
     /// fingerprint is the picked element's.
     std::string origFingerprint;
 
+    /// An element the reference held under this record before a later re-pick moved it on
+    /// (ops#1468): its bare mapped name and index, its fingerprint as saved then, and the record
+    /// it had there (kind and alternatives; the original is the record's own). When an edit is
+    /// undone, the probe returns the reference to the newest one whose name gives an element
+    /// agreeing with its fingerprint again, with the record it had there; the original's probe
+    /// wins over them. Newest first, at most `maxHeld`. Saved as `held`, `hfp`, `hkind` and
+    /// `halt`, then `held1`... for the older ones.
+    struct Held
+    {
+        std::string name;
+        std::string index;
+        std::string fingerprint;
+        std::string kind;
+        std::vector<Alternative> alternatives;
+
+        bool operator==(const Held& other) const
+        {
+            return name == other.name && index == other.index && fingerprint == other.fingerprint
+                && kind == other.kind && alternatives == other.alternatives;
+        }
+    };
+    static constexpr std::size_t maxHeld = 3;
+    std::vector<Held> held;
+
     bool empty() const
     {
         return kind.empty();
@@ -67,7 +91,60 @@ struct GuessRecord
     bool operator==(const GuessRecord& other) const
     {
         return kind == other.kind && origName == other.origName && origIndex == other.origIndex
-            && alternatives == other.alternatives && origFingerprint == other.origFingerprint;
+            && alternatives == other.alternatives && origFingerprint == other.origFingerprint
+            && held == other.held;
+    }
+
+    /// The record the reference had when it held `held[level]`: its kind and alternatives, the
+    /// same original, and the levels older than it.
+    GuessRecord restoredAt(std::size_t level) const
+    {
+        GuessRecord record;
+        if (level >= held.size()) {
+            return record;
+        }
+        record.kind = held[level].kind;
+        record.origName = origName;
+        record.origIndex = origIndex;
+        record.origFingerprint = origFingerprint;
+        record.alternatives = held[level].alternatives;
+        record.held.assign(held.begin() + static_cast<std::ptrdiff_t>(level) + 1, held.end());
+        return record;
+    }
+
+    /// Records \a level as the newest element held, dropping the oldest beyond `maxHeld`.
+    void pushHeld(Held level)
+    {
+        held.insert(held.begin(), std::move(level));
+        if (held.size() > maxHeld) {
+            held.resize(maxHeld);
+        }
+    }
+
+    /// `;<name>.<index>`, or the index alone (the `orig` and `held` attributes' form).
+    static std::string namedText(const std::string& name, const std::string& index)
+    {
+        return name.empty() ? index : ";" + name + "." + index;
+    }
+
+    /// The name and index of a `namedText()`.
+    static void parseNamed(const std::string& text, std::string& name, std::string& index)
+    {
+        name.clear();
+        index.clear();
+        if (!text.empty() && text.front() == ';') {
+            auto dot = text.rfind('.');
+            if (dot != std::string::npos && dot > 0) {
+                name = text.substr(1, dot - 1);
+                index = text.substr(dot + 1);
+            }
+            else {
+                name = text.substr(1);
+            }
+        }
+        else {
+            index = text;
+        }
     }
     bool operator!=(const GuessRecord& other) const
     {
@@ -77,12 +154,17 @@ struct GuessRecord
     /// The `orig` attribute: the original in shadow form, `;<name>.<index>`, or the index alone.
     std::string origText() const
     {
-        return origName.empty() ? origIndex : ";" + origName + "." + origIndex;
+        return namedText(origName, origIndex);
     }
 
     /// The `alt` attribute: `index|role|distance` per alternative, joined by `,` (the distance
     /// with 6 significant digits, empty when unknown).
     std::string altText() const
+    {
+        return altTextOf(alternatives);
+    }
+
+    static std::string altTextOf(const std::vector<Alternative>& alternatives)
     {
         std::string text;
         for (const auto& alternative : alternatives) {
@@ -99,31 +181,10 @@ struct GuessRecord
         return text;
     }
 
-    /// The record read back from its attributes; empty if \a kind is.
-    static GuessRecord fromAttributes(const std::string& kind,
-                                      const std::string& orig,
-                                      const std::string& alt,
-                                      const std::string& ofp = std::string())
+    /// The alternatives of an `alt` attribute.
+    static std::vector<Alternative> parseAlternatives(const std::string& alt)
     {
-        GuessRecord record;
-        if (kind.empty()) {
-            return record;
-        }
-        record.kind = kind;
-        record.origFingerprint = ofp;
-        if (!orig.empty() && orig.front() == ';') {
-            auto dot = orig.rfind('.');
-            if (dot != std::string::npos && dot > 0) {
-                record.origName = orig.substr(1, dot - 1);
-                record.origIndex = orig.substr(dot + 1);
-            }
-            else {
-                record.origName = orig.substr(1);
-            }
-        }
-        else {
-            record.origIndex = orig;
-        }
+        std::vector<Alternative> alternatives;
         std::size_t start = 0;
         while (start < alt.size()) {
             std::size_t end = alt.find(',', start);
@@ -151,8 +212,25 @@ struct GuessRecord
                     }
                 }
             }
-            record.alternatives.push_back(std::move(alternative));
+            alternatives.push_back(std::move(alternative));
         }
+        return alternatives;
+    }
+
+    /// The record read back from its attributes; empty if \a kind is.
+    static GuessRecord fromAttributes(const std::string& kind,
+                                      const std::string& orig,
+                                      const std::string& alt,
+                                      const std::string& ofp = std::string())
+    {
+        GuessRecord record;
+        if (kind.empty()) {
+            return record;
+        }
+        record.kind = kind;
+        record.origFingerprint = ofp;
+        parseNamed(orig, record.origName, record.origIndex);
+        record.alternatives = parseAlternatives(alt);
         return record;
     }
 };
