@@ -6531,6 +6531,181 @@ TEST(SolveOwner, closedTwinOfAnotherFeatureAtThePlaceBreaks)
 namespace
 {
 
+// ops#1464, the top-rim gap: a round boss made by two half-disk pads, each refined, had its top
+// rim in two arcs named from the same two faces (the top disk and the side), told apart only by
+// their order: `_;<top>,<side>;11;RFI;0;E;<k>of2;UPP,ORD;_`. The reference was saved on the
+// arc -90..90 (radius 10 about (0, 0, 20)). A later refine fuses the rim into one closed edge
+// named from the same faces, with no counter and no ORD: `..;RFI;0;E;0;UPP;_`.
+const std::string rimTopFace = section({}, {sketchEdge(1)}, 7, "XTR", 0, 'F', {"UPP"});
+const std::string rimSideFace = section({}, {sketchEdge(2)}, 7, "XTR", 0, 'F', {"PRJ"});
+
+std::string rimJoinName(const std::string& counter,
+                        const std::vector<std::string>& flags,
+                        const std::string& tag = "11")
+{
+    return Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                std::vector<std::string> {rimTopFace, rimSideFace},
+                                                tag,
+                                                "RFI",
+                                                "0",
+                                                'E',
+                                                counter,
+                                                flags,
+                                                std::vector<std::string> {});
+}
+
+// The rim now: \a rim's name and fingerprint as Edge1, and the boss's foot circle (a sketch
+// edge's name) as Edge3.
+SolveInput rimRejoin(const std::string& rim, const ElementFingerprint& rimNow)
+{
+    const Base::Vector3d centre(0, 0, 20);
+    SolveInput input;
+    input.diagonal = std::sqrt(20.0 * 20 + 20 * 20 + 20 * 20);
+    input.pool["Edge"] = {
+        element("Edge1", {rim}),
+        element("Edge3", {sketchEdge(4, 9)}),
+    };
+    input.entries = {missing(rimJoinName("0of2", {"UPP", "ORD"}), "Edge")};
+    auto& saved = input.entries[0].fingerprint;
+    saved = arcOf(10, -90, 90, centre);
+    saved.twinCount = 2;
+    saved.twinCentroid = centre;
+    measure(input,
+            {{"Edge1", rimNow}, {"Edge3", arcOf(10, 0, 360, Base::Vector3d(0, 0, 10))}},
+            nullptr);
+    return input;
+}
+
+}  // namespace
+
+TEST(SolveOwner, orderedTwinJoinedIntoOneEdgeIsARejoin)
+{
+    // The twins fused into one closed edge on the saved curve, holding the saved arc: the old
+    // element joined again (ops#1165), as one structural candidate.
+    const auto circle = arcOf(10, 0, 360, Base::Vector3d(0, 0, 20));
+    auto input = rimRejoin(rimJoinName("0", {"UPP"}), circle);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge1");
+    //   the twin's sibling counter (`1of2`) joined the same way
+    input.entries[0].oldName = rimJoinName("1of2", {"UPP", "ORD"});
+    outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge1");
+    //   with guesses on, a rejoin guess that keeps the original name
+    input.guess = true;
+    outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
+    EXPECT_EQ(outcome.guessKind, "rejoin");
+    EXPECT_EQ(outcome.element, "Edge1");
+}
+
+TEST(SolveOwner, orderedTwinJoinedOffTheSavedCurveBreaks)
+{
+    // The joined edge not on the saved curve (another radius; another height): no rejoin.
+    auto outcome = Data::solveOwner(
+        rimRejoin(rimJoinName("0", {"UPP"}), arcOf(12, 0, 360, Base::Vector3d(0, 0, 20))))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    outcome = Data::solveOwner(
+        rimRejoin(rimJoinName("0", {"UPP"}), arcOf(10, 0, 360, Base::Vector3d(0, 0, 25))))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, orderedTwinJoinedShortOfTheSavedArcBreaks)
+{
+    // The joined edge on the saved curve but not holding all of the saved arc (0..180): no rejoin.
+    auto outcome = Data::solveOwner(
+        rimRejoin(rimJoinName("0", {"UPP"}), arcOf(10, 0, 180, Base::Vector3d(0, 0, 20))))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, orderedTwinJoinNamedOtherwiseIsNoRejoin)
+{
+    // Not the twins' join: another feature's tag, other flags than the old ones without ORD, a
+    // counter left (`0of2` without ORD), or a member of the old group still there.
+    const auto circle = arcOf(10, 0, 360, Base::Vector3d(0, 0, 20));
+    for (const auto& rim : {rimJoinName("0", {"UPP"}, "12"),
+                            rimJoinName("0", {"UPP", "MOD"}),
+                            rimJoinName("0of2", {"UPP"})}) {
+        auto outcome = Data::solveOwner(rimRejoin(rim, circle))[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << rim << ": " << describe(outcome);
+    }
+    auto input = rimRejoin(rimJoinName("0", {"UPP"}), circle);
+    input.pool["Edge"].push_back(element("Edge5", {rimJoinName("1of2", {"UPP", "ORD"})}));
+    measure(input,
+            {{"Edge1", circle},
+             {"Edge3", arcOf(10, 0, 360, Base::Vector3d(0, 0, 10))},
+             {"Edge5", arcOf(10, 90, 270, Base::Vector3d(0, 0, 20))}},
+            nullptr);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_NE(outcome.element, "Edge1") << describe(outcome);
+}
+
+TEST(SolveOwner, orderedTwinJoinAcrossTheSeamAndOfThreeWithOneLeft)
+{
+    // The saved arc crossing the circle's seam (300..60): the whole circle holds it.
+    const Base::Vector3d centre(0, 0, 20);
+    const auto circle = arcOf(10, 0, 360, centre);
+    auto input = rimRejoin(rimJoinName("0", {"UPP"}), circle);
+    input.entries[0].fingerprint = arcOf(10, -60, 60, centre);
+    input.entries[0].fingerprint.twinCount = 2;
+    input.entries[0].fingerprint.twinCentroid = centre;
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge1");
+    //   a group of three, two fused (the join holds the saved arc) and the third left: a member
+    //   of the group is still there, so no rejoin
+    input.entries[0].oldName = rimJoinName("0of3", {"UPP", "ORD"});
+    input.pool["Edge"].push_back(element("Edge5", {rimJoinName("2of3", {"UPP", "ORD"})}));
+    measure(input,
+            {{"Edge1", arcOf(10, -60, 180, centre)},
+             {"Edge3", arcOf(10, 0, 360, Base::Vector3d(0, 0, 10))},
+             {"Edge5", arcOf(10, 180, 300, centre)}},
+            nullptr);
+    outcome = Data::solveOwner(input)[0];
+    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
+}
+
+TEST(SolveOwner, orderedTwinLinePiecesJoinedAgainIsARejoin)
+{
+    // Lines: two collinear ORD pieces (a far edge split by a hole) made whole again; the
+    // reference saved on the piece 0..4 of a line along x at y = 0, z = 5
+    SolveInput input;
+    input.diagonal = 30.0;
+    const auto line = [](double from, double to) {
+        return fingerprint('E',
+                           "Line",
+                           to - from,
+                           Base::Vector3d((from + to) / 2, 0, 5),
+                           Base::Vector3d(1, 0, 0));
+    };
+    input.pool["Edge"] = {element("Edge1", {rimJoinName("0", {"UPP"})}),
+                          element("Edge3", {sketchEdge(4, 9)})};
+    input.entries = {missing(rimJoinName("0of2", {"UPP", "ORD"}), "Edge")};
+    input.entries[0].fingerprint = line(0, 4);
+    input.entries[0].fingerprint.twinCount = 2;
+    measure(input,
+            {{"Edge1", line(0, 10)},
+             {"Edge3",
+              fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge1");
+    //   the line moved off the saved one (y = 1): no rejoin
+    measure(input,
+            {{"Edge1",
+              fingerprint('E', "Line", 10, Base::Vector3d(5, 1, 5), Base::Vector3d(1, 0, 0))},
+             {"Edge3",
+              fingerprint('E', "Line", 10, Base::Vector3d(5, 10, 5), Base::Vector3d(1, 0, 0))}},
+            nullptr);
+    outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+namespace
+{
+
 // PR 340 round 4: twins of one far cap (the ORD flag), told apart by the duplicate counter
 // `count (count - 1) / 2 + place`, each at its place now; the reference was saved on the twin
 // with counter \a savedCounter at \a saved, and its name now holds the twin with that counter.
