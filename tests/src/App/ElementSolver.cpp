@@ -6616,7 +6616,83 @@ TEST(SolveOwner, sourceTwinAloneAtItsPlaceAfterTheCountChanged)
     auto outcome = Data::solveOwner(ribbedRimFillet())[0];
     EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
     EXPECT_EQ(outcome.element, "Edge101");
-    EXPECT_NE(outcome.evidence.find("alone at its place"), std::string::npos) << describe(outcome);
+    EXPECT_GE(outcome.tier, 2) << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("source twin renamed: Edge101 alone at its place"),
+              std::string::npos)
+        << describe(outcome);
+    // Warned as fix 3a is, never quiet: the group's other members listed with the role the
+    // batch's reboundInPlace() refuses
+    std::vector<std::string> renamed;
+    for (std::size_t c = 0; c < outcome.candidates.size(); ++c) {
+        if (outcome.candidateRoles[c] == "renamed") {
+            renamed.push_back(outcome.candidates[c]);
+        }
+    }
+    std::sort(renamed.begin(), renamed.end());
+    EXPECT_EQ(renamed, (std::vector<std::string> {"Edge103", "Edge5", "Edge7", "Edge9"}))
+        << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCount)
+{
+    // The count the record's (five postfix and order twins of a half arc then, five closed twins
+    // now) but the groups not the same, so the pick's offset from the centroid is not the saved
+    // one: the place and the sides decide, warned (ops#1464, the review's ribs at 30 and 60).
+    auto input = ribbedRimFillet();
+    auto& saved = input.entries[0].fingerprint;
+    saved.twinCount = 5;
+    // the saved offset is Edge9's from the group's centroid now, so Edge9 is nearer it than the
+    // pick
+    const Base::Vector3d centre(0, 0, 20);
+    const Base::Vector3d now = (*arcOf(10, 0, 55, centre).center + *arcOf(10, 55, 60, centre).center
+                                + *arcOf(10, 60, 120, centre).center
+                                + *arcOf(10, 120, 125, centre).center
+                                + *arcOf(10, 125, 360, centre).center)
+        / 5.0;
+    saved.twinCentroid = *saved.center - (*arcOf(10, 55, 60, centre).center - now);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge101");
+    EXPECT_NE(outcome.evidence.find("(5 saved, 5 now)"), std::string::npos) << describe(outcome);
+}
+
+TEST(SolveOwner, orderedSourceTwinAloneAtItsPlaceAfterTheCountChanged)
+{
+    // The old piece itself an order twin (`1of3;MOD,ORD`: ribs at 0 and 90 left the half arc in
+    // three pieces, the review's four ribs): the same rule binds it, warned, and tier 1's partner
+    // is evidenced by its top, the old one's plus CLS, only for the pick that rule bound.
+    auto input = ribbedRimFillet();
+    input.entries[0].oldName = rimFillet(rimPiece, "1of3", {"MOD", "ORD"});
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge101");
+    EXPECT_NE(outcome.evidence.find("source twin renamed"), std::string::npos) << describe(outcome);
+    EXPECT_NE(std::find(outcome.candidateRoles.begin(), outcome.candidateRoles.end(), "renamed"),
+              outcome.candidateRoles.end())
+        << describe(outcome);
+}
+
+TEST(SolveOwner, orderedPieceMovedAmongClosedTwinsBreaks)
+{
+    // The same old order twin, the cuts moved: no source twin rule, and an old ORD top is no
+    // closed-twin evidence on its own.
+    auto input = ribbedRimFillet(70, 120);
+    input.entries[0].oldName = rimFillet(rimPiece, "1of3", {"MOD", "ORD"});
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinOfAMirrorCopyAtThePlaceBreaks)
+{
+    // The twin at the place is a mirror's copy (a copy section the old name lacks): sources,
+    // maker, sides and place agree, the copy contexts don't (review c2f33 skeptic, 1).
+    auto input = ribbedRimFillet();
+    const std::string copy = piece(rimTwinOf5(2), 40, "TRF", 1, 'E');
+    input.pool["Edge"][3] = element("Edge101", {copy});
+    input.entries[0].nameMatches.push_back(copy);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find("source twin renamed"), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinMovedAfterTheCountChangedBreaks)
