@@ -34,6 +34,7 @@
 #include <Base/Parameter.h>
 #include <Mod/Part/App/modelRefine.h>
 
+#include <Mod/Part/App/StepTimes.h>
 #include "FeatureRefine.h"
 #include "FeaturePy.h"
 #include "ResultCheck.h"
@@ -155,9 +156,11 @@ TopoShape FeatureRefine::refineShapeIfActive(
             }
             return refinedShape;
         }
+        Part::KernelBudget::StepTimer validStep("refine.resultValid");
         if (refinedShape.isValid()) {
             return refinedShape;
         }
+        validStep.stop();
         if (!oldShape.isValid()) {
             booleanInputsValid = false;
             return refinedShape;

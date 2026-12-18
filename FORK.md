@@ -677,7 +677,8 @@ names it.
 | `fix/i1303-thicken-split-walls` | fix | ops#1303 | - | `integration` `2df586f8c5` | `9e4ec61016` (fork PR 730), 2026-12-16 | never (fork feature) |
 | `fix/i1385-expression-edit` | fix | ops#1385 | - | `integration` `9e4ec61016` | `0eadf8059a` (fork PR 731), 2026-12-16 | never (fork feature) |
 | `fix/i1464-arc-to-circle` | fix | ops#1464 | - | `integration` `0eadf8059a` | `8498462ea1` (fork PR 732), 2026-12-17 | never (fork feature) |
-| `feat/i1303-fillet-contract-report` | feat | ops#1303 | - | `integration` `0eadf8059a` | (fork PR 734) | never (fork feature) |
+| `feat/i1303-fillet-contract-report` | feat | ops#1303 | - | `integration` `0eadf8059a` | `1ba3a52e55` (fork PR 734), 2026-12-17 | never (fork feature) |
+| `fix/i1463-boolean-speed` | fix | ops#1463 | - | `integration` `1ba3a52e55` | (fork PR 733) | never (fork fix; the refine's spoiled check by `checkValid`, the result check skips input faces checked valid; `FREECAD_CH_VALID_INPUT_FACES=off\|verify`) |
 
 ## Fork-only commits in carried topics
 

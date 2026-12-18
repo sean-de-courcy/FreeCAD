@@ -102,6 +102,7 @@
 #include "edgecluster.h"
 #include "FaceMaker.h"
 #include "KernelBudget.h"
+#include "StepTimes.h"
 #include "GeometryCurvePy.h"
 #include "GeometryPy.h"
 #include "ImportIges.h"
@@ -543,6 +544,12 @@ public:
             "(s), the samples, `top` as [(function, samples it was on the stack in)] most first, "
             "`self` as [(innermost function, samples)], `phases` as {phase: seconds on this thread} "
             "and `text`, the whole as one line. None without a kernelSampleBegin()."
+        );
+        add_varargs_method(
+            "stepTimes",
+            &Module::stepTimes,
+            "stepTimes(reset=False) -- The named steps' wall times since the start or the last reset "
+            "(FreeCAD-CH, ops#1463): {step: (seconds, calls)}; `reset` clears them after reading."
         );
         add_varargs_method(
             "refineCounters",
@@ -1235,6 +1242,21 @@ private:
         }
         result.setItem("phases", phases);
         result.setItem("text", Py::String(KernelBudget::describe(report)));
+        return result;
+    }
+    Py::Object stepTimes(const Py::Tuple& args)
+    {
+        PyObject* reset = Py_False;
+        if (!PyArg_ParseTuple(args.ptr(), "|O!", &PyBool_Type, &reset)) {
+            throw Py::Exception();
+        }
+        Py::Dict result;
+        for (const auto& step : Part::KernelBudget::stepTimes(reset == Py_True)) {
+            Py::Tuple entry(2);
+            entry.setItem(0, Py::Float(step.seconds));
+            entry.setItem(1, Py::Long(step.calls));
+            result.setItem(step.name, entry);
+        }
         return result;
     }
     Py::Object refineCounters(const Py::Tuple& args)

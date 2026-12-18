@@ -214,6 +214,8 @@
 #include "PipeShellApproximation.h"
 #include "KernelBudget.h"
 #include "KernelBudgetUncounted.h"
+#include "StepTimes.h"
+#include "ValidFaces.h"
 #include "PrismUntilPick.h"
 #include "ProgressIndicator.h"
 #include "ShapeAnalysis_FreeBoundsFix.h"
@@ -15822,15 +15824,25 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
     // only cylinder groups were kept split (ops#1323): the fallback must merge more than the uniter
     bool refusedOnly = false;
     try {
+        KernelBudget::StepTimer copyStep("refine.copy");
         input.setShape(BRepBuilderAPI_Copy(shape.getShape(), false).Shape(), false);
+        copyStep.stop();
+        KernelBudget::StepTimer uniterStep("refine.uniter");
         MyRefineMaker mkRefine(input.getShape());
+        uniterStep.stop();
+        KernelBudget::StepTimer mapStep("refine.map");
         GenericShapeMapper mapper;
         mkRefine.populate(mapper);
         mapper.init(input, mkRefine.Shape());
         makeShapeWithElementMap(mkRefine.Shape(), mapper, {input}, op);
+        mapStep.stop();
+        KernelBudget::StepTimer namesStep("refine.wholeNames");
         restoreWholeFaceNamesSafely(*this, input, mapper);
+        namesStep.stop();
+        KernelBudget::StepTimer orientStep("refine.orientation");
         // For some reason, refine operation may reverse the solid
         fixSolidOrientation();
+        orientStep.stop();
         if (isClosed() == closed) {
             if (!mkRefine.skippedShells() && !mkRefine.refusedCylinders()) {
                 return *this;
@@ -15876,6 +15888,7 @@ TopoShape& TopoShape::makeElementRefine(const TopoShape& shape, const char* op, 
         return value && std::string(value) == "off";
 #endif
     }();
+    KernelBudget::StepTimer fallbackStep("refine.fallback");
     try {
         if (fallbackOff) {
             throw Standard_Failure("refine fallback off");
@@ -17324,7 +17337,10 @@ TopoShape& TopoShape::makeElementBoolean(
 
     std::vector<TopoShape> fixedInputs = inputs;
 
+    KernelBudget::StepTimer inputCheckStep("boolean.make.inputCheck");
     // The inputs' check runs on a worker under the feature's time limit (kernel safety S1)
+    // Read before the check: a repair on any thread after it voids the notes taken below (ops#1463 B)
+    const unsigned long repairsBeforeCheck = KernelBudget::validFacesGeneration();
     std::vector<TopoDS_Shape> toCheck;
     std::vector<std::size_t> checked;
     for (std::size_t k = 0; k < fixedInputs.size(); ++k) {
@@ -17361,6 +17377,7 @@ TopoShape& TopoShape::makeElementBoolean(
         }
     }
 
+    inputCheckStep.stop();
     int i = -1;
     for (auto& shape : fixedInputs) {
         if (++i == 0) {
@@ -17389,11 +17406,14 @@ TopoShape& TopoShape::makeElementBoolean(
         : strcmp(maker, Part::OpCodes::Section) == 0          ? "The section"
                                                               : "The fuse";
     // It reads its inputs in place: after a timeout it is waited for until OCCT reads the cancel
+    KernelBudget::StepTimer buildStep("boolean.make.build");
     KernelBudget::run(
         what,
         [mk](const Message_ProgressRange& range) { mk->Build(range); },
         KernelBudget::Inputs::Shared
     );
+    buildStep.stop();
+    KernelBudget::StepTimer afterStep("boolean.make.heal");
     if (Base::Sequencer().wasCanceled()) {
         FC_THROWM(Base::CADKernelError, "User aborted");
     }
@@ -17429,11 +17449,16 @@ TopoShape& TopoShape::makeElementBoolean(
     }
     // The faces Onshape's Boolean never makes, between two sides crossing within a few micrometres
     // (ops#1082, off by default): named once, from the Boolean's history and the merge's
+    afterStep.stop();
+    KernelBudget::StepTimer namingStep("boolean.make.naming");
     SliverMerge sliverMerged;
+    bool sliverMergeRan = false;
     if (buildShell && sliverMerge == BooleanSliverMerge::Feature
         && (strcmp(maker, Part::OpCodes::Fuse) == 0 || strcmp(maker, Part::OpCodes::Cut) == 0
             || strcmp(maker, Part::OpCodes::Common) == 0)
         && mergeTolerantSliversEnabled()) {
+        // It grows the inputs' vertices' tolerances in place: their faces aren't noted below
+        sliverMergeRan = true;
         sliverMerged = mergeTolerantSlivers(mk->Shape(), fixedInputs, *mk);
     }
     if (!sliverMerged.shape.IsNull()) {
@@ -17463,13 +17488,24 @@ TopoShape& TopoShape::makeElementBoolean(
         setShape(withSpotCorners(getShape(), spots), false);
     }
 
+    namingStep.stop();
+    KernelBudget::StepTimer shellStep("boolean.make.shell");
     if (buildShell) {
         makeElementShell(true, nullptr, elementMapPolicy);
     }
+    shellStep.stop();
     if (!sliverMerged.shape.IsNull()) {
         // For PartDesign's volume check, which integrates the Boolean's own faces in place of
         // the merged ones (OCCT integrates those short: notes/sliver-merge-1082.md section 27)
         recordSliverMerge(sliverMerged, mk->Shape(), getShape());
+    }
+    // The checked inputs' faces, for the result check (ops#1463 B): only where none was repaired
+    // (a repair changes what it reads, which can share edges with another input) and no sliver
+    // merge ran; on this thread, after every run() above has returned
+    if (allValid && !sliverMergeRan) {
+        for (std::size_t k : checked) {
+            KernelBudget::noteValidFaces(fixedInputs[k].getShape(), repairsBeforeCheck);
+        }
     }
     if (inputsValid) {
         *inputsValid = allValid;

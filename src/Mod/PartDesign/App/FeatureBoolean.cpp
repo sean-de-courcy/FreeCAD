@@ -51,6 +51,7 @@
 #include <App/PropertyLinks.h>
 #include <App/SuppressibleExtension.h>
 #include <Base/Tools.h>
+#include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/modelRefine.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
 
@@ -120,6 +121,7 @@ constexpr const char* mergeFrames = "MergeFrames";
 // rank 3b: a Union fuses what touches)
 bool shapesTouch(const TopoShape& one, const TopoShape& other)
 {
+    Part::KernelBudget::StepTimer boxStep("touch.box");
     Bnd_Box oneBox;
     Bnd_Box otherBox;
     BRepBndLib::Add(one.getShape(), oneBox, /*useTriangulation=*/false);
@@ -128,9 +130,13 @@ bool shapesTouch(const TopoShape& one, const TopoShape& other)
     if (oneBox.IsOut(otherBox)) {
         return false;
     }
+    boxStep.stop();
+    Part::KernelBudget::StepTimer distanceStep("touch.distance");
     if (FeatureAddSub::distanceWithinConfusion(one.getShape(), other.getShape())) {
         return true;
     }
+    distanceStep.stop();
+    Part::KernelBudget::StepTimer insideStep("touch.inside");
     // Surfaces apart: one solid may still hold the other whole
     auto inside = [](const TopoShape& inner, const TopoShape& outer) {
         TopExp_Explorer vertex(inner.getShape(), TopAbs_VERTEX);
@@ -542,6 +548,7 @@ App::DocumentObjectExecReturn* Boolean::execute()
         // apart from all of it stays a part of its own (hands-on A-2' b)
         std::vector<bool> joined(tools.size(), false);
         {
+            Part::KernelBudget::StepTimer touchStep("boolean.touch");
             std::vector<const TopoShape*> fused {&shapes.front()};
             for (bool grew = true; grew;) {
                 grew = false;
@@ -612,6 +619,7 @@ App::DocumentObjectExecReturn* Boolean::execute()
         }
 
         try {
+            Part::KernelBudget::StepTimer makeStep("boolean.make");
             // Without a BaseFeature, the base is a tool Body's shape, and booleanInputCheck()
             // checks it
             result = makeResultShape(baseTopShape)
@@ -636,6 +644,7 @@ App::DocumentObjectExecReturn* Boolean::execute()
 
     // What Onshape says, or leaves, when a Boolean changes nothing (ops#640 rank 3b)
     std::string note;
+    Part::KernelBudget::StepTimer unchangedStep("boolean.unchanged");
     if (plain && hadTools) {
         std::vector<TopoShape> toolShapes(shapes.begin() + 1, shapes.end());
         if (type == "Common" && (apart || result.countSubShapes(TopAbs_SOLID) == 0)) {
@@ -667,7 +676,11 @@ App::DocumentObjectExecReturn* Boolean::execute()
         }
     }
 
-    result = refineShapeIfActive(result);
+    unchangedStep.stop();
+    {
+        Part::KernelBudget::StepTimer refineStep("boolean.refine");
+        result = refineShapeIfActive(result);
+    }
 
     if (!isSingleSolidRuleSatisfied(result.getShape())) {
         return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(

@@ -37,6 +37,7 @@
 
 
 #include <App/FeaturePythonPyImp.h>
+#include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/modelRefine.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
 #include <GProp_GProps.hxx>
@@ -818,6 +819,7 @@ bool FeatureAddSub::shapesTouch(const TopoDS_Shape& tool, const TopoDS_Shape& pa
     if (toolBox.IsOut(partBox)) {
         return false;
     }
+    Part::KernelBudget::StepTimer step("touch.shapesTouch");
     return distanceWithinConfusion(tool, part);
 }
 
@@ -889,10 +891,13 @@ bool FeatureAddSub::distanceWithinConfusion(const TopoDS_Shape& one, const TopoD
     BRepBndLib::Add(other, otherBox, /*useTriangulation=*/false);
     oneBox.Enlarge(Precision::Confusion());
     int budget = contactPairBudget;
+    Part::KernelBudget::StepTimer contactStep("touch.edgeMeetsFace");
     if (!oneBox.IsOut(otherBox)
         && (edgeMeetsFace(one, other, budget) || edgeMeetsFace(other, one, budget))) {
         return true;
     }
+    contactStep.stop();
+    Part::KernelBudget::StepTimer exactStep("touch.exactDistance");
     BRepExtrema_DistShapeShape distance(one, other);
     return distance.IsDone() && distance.Value() <= Precision::Confusion();
 }

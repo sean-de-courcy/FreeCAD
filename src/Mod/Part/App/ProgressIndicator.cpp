@@ -46,9 +46,11 @@
 #include <unordered_set>
 #include <utility>
 #include <thread>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -124,6 +126,8 @@
 #include <Message_ProgressRange.hxx>
 #include <Message_ProgressScope.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopLoc_Location.hxx>
+#include <gp_Trsf.hxx>
 
 #include <App/Application.h>
 #include <Base/Console.h>
@@ -132,6 +136,8 @@
 
 #include "KernelBudget.h"
 #include "KernelBudgetUncounted.h"
+#include "StepTimes.h"
+#include "ValidFaces.h"
 #include "ProgressIndicator.h"
 
 
@@ -1434,6 +1440,190 @@ PhaseTimer::~PhaseTimer()
     if (outer) {
         phaseSeconds[index] += static_cast<double>(clockNanos() - began) * 1e-9;
     }
+}
+
+namespace
+{
+std::mutex& stepTimesMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+std::map<std::string, StepTime>& stepTimesMap()
+{
+    static std::map<std::string, StepTime> times;
+    return times;
+}
+}  // namespace
+
+StepTimer::StepTimer(const char* name)
+    : name(name)
+    , began(clockNanos())
+{}
+
+StepTimer::~StepTimer()
+{
+    stop();
+}
+
+void StepTimer::stop()
+{
+    if (!running) {
+        return;
+    }
+    running = false;
+    const double seconds = static_cast<double>(clockNanos() - began) * 1e-9;
+    std::lock_guard<std::mutex> lock(stepTimesMutex());
+    StepTime& time = stepTimesMap()[name];
+    time.name = name;
+    time.seconds += seconds;
+    ++time.calls;
+}
+
+std::vector<StepTime> stepTimes(bool reset)
+{
+    std::lock_guard<std::mutex> lock(stepTimesMutex());
+    std::vector<StepTime> result;
+    for (const auto& entry : stepTimesMap()) {
+        result.push_back(entry.second);
+    }
+    if (reset) {
+        stepTimesMap().clear();
+    }
+    return result;
+}
+
+void stepCount(const char* name, long count)
+{
+    if (count <= 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(stepTimesMutex());
+    StepTime& time = stepTimesMap()[name];
+    time.name = name;
+    time.calls += count;
+}
+
+namespace
+{
+std::atomic<unsigned long> validFacesRepairs {0};
+
+struct NotedFace
+{
+    TopoDS_Shape face;
+    unsigned long generation {0};
+};
+
+/// This thread's notes (ops#1463 B), by TShape; the handles keep each TShape alive, so no
+/// address is reused while noted
+thread_local std::unordered_multimap<const TopoDS_TShape*, NotedFace> notedFaces;
+thread_local int validFacesDepth = 0;
+
+std::string validFacesModeText()
+{
+#ifdef _MSC_VER
+    char* value = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&value, &size, "FREECAD_CH_VALID_INPUT_FACES") != 0 || !value) {
+        return {};
+    }
+    std::string text(value);
+    std::free(value);
+    return text;
+#else
+    const char* value = std::getenv("FREECAD_CH_VALID_INPUT_FACES");
+    return value ? std::string(value) : std::string();
+#endif
+}
+
+// The same transform: one datum, or the same matrix (PartDesign's results share their inputs'
+// TShapes under other location datums; as Feature.cpp's sameTransform)
+bool sameMatrix(const TopLoc_Location& a, const TopLoc_Location& b)
+{
+    if (a.IsEqual(b)) {
+        return true;
+    }
+    const gp_Trsf& ta = a.Transformation();
+    const gp_Trsf& tb = b.Transformation();
+    for (int row = 1; row <= 3; ++row) {
+        for (int col = 1; col <= 4; ++col) {
+            const double tolerance = col == 4 ? 1e-9 : 1e-12;
+            if (std::abs(ta.Value(row, col) - tb.Value(row, col)) > tolerance) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+}  // namespace
+
+ValidFacesScope::ValidFacesScope()
+{
+    ++validFacesDepth;
+}
+
+ValidFacesScope::~ValidFacesScope()
+{
+    // Any scope's end clears: a nested recompute's end loses the outer one's notes, which is safe
+    --validFacesDepth;
+    notedFaces.clear();
+}
+
+ValidFacesMode validFacesMode()
+{
+    static const ValidFacesMode mode = [] {
+        const std::string text = validFacesModeText();
+        if (text == "off") {
+            return ValidFacesMode::Off;
+        }
+        if (text == "verify") {
+            return ValidFacesMode::Verify;
+        }
+        return ValidFacesMode::On;
+    }();
+    return mode;
+}
+
+unsigned long validFacesGeneration()
+{
+    return validFacesRepairs.load();
+}
+
+void noteValidFaces(const TopoDS_Shape& shape, unsigned long generation)
+{
+    if (validFacesDepth <= 0 || shape.IsNull() || validFacesMode() == ValidFacesMode::Off
+        || generation != validFacesRepairs.load()) {
+        return;
+    }
+    long count = 0;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+        notedFaces.emplace(it.Current().TShape().get(), NotedFace {it.Current(), generation});
+        ++count;
+    }
+    stepCount("validFaces.noted", count);
+}
+
+bool notedValid(const TopoDS_Shape& face)
+{
+    if (validFacesDepth <= 0 || notedFaces.empty() || face.IsNull()) {
+        return false;
+    }
+    const unsigned long now = validFacesRepairs.load();
+    auto range = notedFaces.equal_range(face.TShape().get());
+    for (auto it = range.first; it != range.second; ++it) {
+        const TopoDS_Shape& noted = it->second.face;
+        if (it->second.generation == now && noted.Orientation() == face.Orientation()
+            && sameMatrix(noted.Location(), face.Location())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void forgetValidFaces()
+{
+    ++validFacesRepairs;
+    notedFaces.clear();
 }
 
 Sampler::Sampler(double delay, double period)
