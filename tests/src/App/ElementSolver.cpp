@@ -6528,6 +6528,138 @@ TEST(SolveOwner, closedTwinOfAnotherFeatureAtThePlaceBreaks)
     EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
 }
 
+TEST(SolveOwner, closedTwinAtItsPlaceKeepsTheSamePlaceLevel)
+{
+    // Review prc2f32s-r1 T2: the closed twin at the saved place is no order sibling of the old
+    // name (its lower sections differ), so it is I-S6's pick: found by geometry among tier 1's
+    // survivors, with no twin clause, and the batch may give it the same-place level (it shares
+    // the old name's origin), never a warning-free bind off the place (the moved case breaks).
+    const auto input = fusedRimFillet();
+    auto outcome = Data::solveOwner(input)[0];
+    ASSERT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge101");
+    EXPECT_GE(outcome.tier, 2) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find("twin"), std::string::npos) << describe(outcome);
+    EXPECT_FALSE(Data::isTwinName(rimTwinOf3(1), input.entries[0].oldName));
+    EXPECT_TRUE(Data::mayBeQuietAtPlace({rimTwinOf3(1)}, input.entries[0].oldName, true));
+}
+
+namespace
+{
+
+// ops#1464, review prc2f32o-r1's ribbed boss: as fusedRimFillet(), but the ribs' fuse cuts the
+// fused circle into five CLS twins (the short arcs under the two ribs among them) where the
+// record counted three postfix twins of the old piece. The old name and its twins are gone (a
+// source twin, named anew), and the group's count changed, so the order test can't place the
+// pick; the twin at 60..120 holds the saved place alone, its sides the record's.
+std::string rimTwinOf5(int k)
+{
+    return rimFillet(rimCircle, std::to_string(k) + "of5", {"MOD", "ORD", "CLS"});
+}
+
+std::vector<ElementFingerprint::Side> rimArcSides(char curve = '-')
+{
+    ElementFingerprint::Side top;
+    top.direction = Base::Vector3d(0, 0, 1);
+    ElementFingerprint::Side wall;
+    wall.curve = curve;
+    return {top, wall};
+}
+
+SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-')
+{
+    const Base::Vector3d centre(0, 0, 20);
+    SolveInput input;
+    input.diagonal = std::sqrt(30.0 * 30 + 30 * 30 + 20 * 20);
+    input.pool["Edge"] = {
+        element("Edge5", {rimTwinOf5(4)}),
+        element("Edge7", {rimTwinOf5(0)}),
+        element("Edge9", {rimTwinOf5(1)}),
+        element("Edge101", {rimTwinOf5(2)}),
+        element("Edge103", {rimTwinOf5(3)}),
+    };
+    std::vector<std::string> twins;
+    for (int k = 0; k < 5; ++k) {
+        twins.push_back(rimTwinOf5(k));
+    }
+    input.entries = {missing(rimFillet(rimPiece, "0", {"MOD"}), "Edge", twins)};
+    auto& saved = input.entries[0].fingerprint;
+    saved = arcOf(10, 60, 120, centre);
+    saved.twinCount = 3;
+    saved.twinCentroid = (*arcOf(10, 0, 60, centre).center + *arcOf(10, 60, 120, centre).center
+                          + *arcOf(10, 120, 180, centre).center)
+        / 3.0;
+    saved.sides = rimArcSides();
+    auto pick = arcOf(10, from, to, centre);
+    pick.sides = rimArcSides(nowCurve);
+    auto withSides = [](ElementFingerprint fp) {
+        fp.sides = rimArcSides();
+        return fp;
+    };
+    measure(input,
+            {{"Edge7", withSides(arcOf(10, 0, 55, centre))},
+             {"Edge9", withSides(arcOf(10, 55, from, centre))},
+             {"Edge101", pick},
+             {"Edge103", withSides(arcOf(10, to, 125, centre))},
+             {"Edge5", withSides(arcOf(10, 125, 360, centre))}},
+            nullptr);
+    return input;
+}
+
+}  // namespace
+
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceAfterTheCountChanged)
+{
+    // Broken on integration ("out of its twins' saved order (3 twins saved, 5 now)"): the twin
+    // at the saved place, alone there in the whole pool and with the record's sides, is the
+    // element, its count changed by the ribs' short arcs (ops#1464).
+    auto outcome = Data::solveOwner(ribbedRimFillet())[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge101");
+    EXPECT_NE(outcome.evidence.find("alone at its place"), std::string::npos) << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinMovedAfterTheCountChangedBreaks)
+{
+    // The cuts moved (the twin at 70..120): none holds the saved place, the order test stands.
+    auto outcome = Data::solveOwner(ribbedRimFillet(70, 120))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinAtItsPlaceWithOtherSidesBreaks)
+{
+    // At the place, but its sides aren't the record's (CC1's other crossing, its side reversed):
+    // the order test stands.
+    auto outcome = Data::solveOwner(ribbedRimFillet(60, 120, '+'))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinSharingItsPlaceAfterTheCountChangedBreaks)
+{
+    // A compound's coincident edge at the saved place too: the place is not the twin's alone.
+    auto input = ribbedRimFillet();
+    const Base::Vector3d centre(0, 0, 20);
+    input.pool["Edge"].push_back(
+        element("Edge200", {section({}, {sketchEdge(9, 30)}, 31, "XTR", 0, 'E', {"PRJ"})}));
+    auto other = arcOf(10, 60, 120, centre);
+    other.sides = rimArcSides();
+    auto fingerprints = input.fingerprintOf;
+    input.fingerprintOf = [fingerprints, other](const std::string& index) {
+        return index == "Edge200" ? other : fingerprints(index);
+    };
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
+TEST(SolveOwner, sourceTwinWithoutSidesAfterTheCountChangedBreaks)
+{
+    // A record without sides (an older one): nothing stands in for the order test.
+    auto input = ribbedRimFillet();
+    input.entries[0].fingerprint.sides.clear();
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+}
+
 namespace
 {
 
