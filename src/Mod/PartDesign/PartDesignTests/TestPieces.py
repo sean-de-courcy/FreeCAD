@@ -441,6 +441,99 @@ class TestPieces(unittest.TestCase):
         self.assertAlmostEqual(right.Shape.BoundBox.XMax, 20, places=6)
         self.assertGreater(left.Shape.Volume, right.Shape.Volume)
 
+    # ------------------------------------------------------------------------------- ops#1470
+    END = [(0, 10), (-2, 5), (0, 0)]  # the left end made a notch: x -2 at y 5
+
+    def roundCutBar(self):
+        """A bar P x 0..100, y 0..10, z 0..10, padded from a sketch of four lines (g1 bottom, g2
+        right, g3 top, g4 left), split by a round Pocket E r 6 at (30, 5) through it. The round
+        cut's walls tell nothing apart (an order on a closed face), so each piece is told apart
+        only by faces of P's pad."""
+        import Sketcher
+
+        self.doc = App.newDocument("TestPieces")
+        self.doc.UndoMode = 1
+        self.S = self.doc.addObject("App::Part", "S")
+        body = self.doc.addObject("PartDesign::Body", "P")
+        self.S.addObject(body)
+        sk = sketch(body, "PSk", xyPlane(body))
+        points = [V(0, 0, 0), V(100, 0, 0), V(100, 10, 0), V(0, 10, 0)]
+        for i in range(4):
+            sk.addGeometry(Part.LineSegment(points[i], points[(i + 1) % 4]))
+        for i in range(4):
+            sk.addConstraint(Sketcher.Constraint("Coincident", i, 2, (i + 1) % 4, 1))
+        pad(body, "PPad", sk, 10)
+        self.doc.recompute()
+        self.list = studioList(self.doc)
+        PartDesign.studioReconcile(self.list)
+        cut = studioSketch(self.doc, self.S, "ESk", (), z=10, circles=((30, 5, 6),))
+        e = makeOwner(self.doc, self.S, "Pocket", "E", cut, ("P",), Length=11)
+        self.doc.recompute()
+        return sk, e
+
+    def notchEnd(self, sk):
+        """Replace P's left end (g4) by two new lines through (-2, 5): every face of the left
+        piece that told it apart names g4 (its end, the caps listing all four edges, the long
+        sides' pieces ending at g4's vertices)."""
+        self.doc.openTransaction("notch")
+        sk.delGeometry(3)
+        for a, b in zip(self.END, self.END[1:]):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+        self.doc.commitTransaction()
+        self.doc.recompute()
+
+    def expectedHalves(self, notched):
+        """The two pieces as solids built here: the bar (notched or not) less the cylinder."""
+        points = [V(0, 0, 0), V(100, 0, 0), V(100, 10, 0)] + (
+            [V(x, y, 0) for x, y in self.END] if notched else [V(0, 10, 0), V(0, 0, 0)]
+        )
+        bar = Part.Face(Part.makePolygon(points)).extrude(V(0, 0, 10))
+        cut = bar.cut(Part.makeCylinder(6, 12, V(30, 5, -1)))
+        return sorted(cut.Solids, key=lambda s: s.BoundBox.XMin)
+
+    def testAPieceKeepsItsPartWhenAnEditRenamesEveryFaceThatToldItApart(self):
+        """ops#1470: the left piece's witness names all name g4; once g4 is replaced none of them
+        is on any solid, but the piece is still there: it keeps its part (by the sources of its
+        names: g1's and g3's vertices at x 0 are on it alone), the right piece keeps its own, and
+        the split holds."""
+        sk, e = self.roundCutBar()
+        left, right = self.leftRight(self.command(e))
+        before = self.expectedHalves(False)
+        self.assertVolume(left, before[0].Volume)
+        self.notchEnd(sk)
+        names = self.faceNames(self.step(e, self.doc.getObject("P")).Shape)
+        self.assertFalse(
+            [w for w in left.StudioPieceWitness if App.expandMappedName(w[2:]) in names],
+            "the probe must leave the left piece no witness name",
+        )
+        self.assertValid(self.step(e, left), self.step(e, right))
+        after = self.expectedHalves(True)
+        self.assertVolume(left, after[0].Volume)
+        self.assertVolume(right, after[1].Volume)
+        self.assertAlmostEqual(left.Shape.BoundBox.XMin, -2, places=6)
+        self.assertAlmostEqual(right.Shape.BoundBox.XMax, 100, places=6)
+
+    def testTheSameEditAndRestoreGiveTheSameResultEveryTime(self):
+        """ops#1469: the notch edit and its undo, run three times on fresh models, end the same
+        each time, and the restore gives back the split's first result."""
+        results = []
+        for run in range(3):
+            sk, e = self.roundCutBar()
+            left, right = self.leftRight(self.command(e))
+            self.notchEnd(sk)
+            edited = [round(b.Shape.Volume, 6) for b in (left, right)]
+            self.doc.undo()
+            self.doc.recompute()
+            restored = [round(b.Shape.Volume, 6) for b in (left, right)]
+            self.assertValid(self.step(e, left), self.step(e, right))
+            results.append((edited, restored))
+            App.closeDocument(self.doc.Name)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], results[2])
+        before = self.expectedHalves(False)
+        for got, want in zip(results[0][1], before):
+            self.assertAlmostEqual(got, want.Volume, places=6)
+
     def testHoleSplitSketchTurnedKeepsTheSides(self):
         """A hole r 8 at (50, 5) through the bar splits it; a Pocket G (x 10..20 or 80..90, y 2..8,
         2 deep) scoped to E:1 and a sketch on E:1's top. E's circle turned about its centre by
