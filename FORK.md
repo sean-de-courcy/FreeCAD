@@ -676,7 +676,8 @@ names it.
 | `fix/i1419-release-18` | fix | ops#1419 | - | `integration` `2df586f8c5` | `faf22785b9` (fork PR 729), 2026-12-15 | never (fork stamp) |
 | `fix/i1303-thicken-split-walls` | fix | ops#1303 | - | `integration` `2df586f8c5` | `9e4ec61016` (fork PR 730), 2026-12-16 | never (fork feature) |
 | `fix/i1385-expression-edit` | fix | ops#1385 | - | `integration` `9e4ec61016` | `0eadf8059a` (fork PR 731), 2026-12-16 | never (fork feature) |
-| `fix/i1464-arc-to-circle` | fix | ops#1464 | - | `integration` `0eadf8059a` | (fork PR 732) | never (fork feature) |
+| `fix/i1464-arc-to-circle` | fix | ops#1464 | - | `integration` `0eadf8059a` | `8498462ea1` (fork PR 732), 2026-12-17 | never (fork feature) |
+| `feat/i1303-fillet-contract-report` | feat | ops#1303 | - | `integration` `0eadf8059a` | (fork PR 734) | never (fork feature) |
 
 ## Fork-only commits in carried topics
 

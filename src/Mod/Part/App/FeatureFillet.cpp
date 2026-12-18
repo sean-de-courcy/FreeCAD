@@ -256,6 +256,15 @@ App::DocumentObjectExecReturn* Fillet::execute()
             }
             res = exact;
         }
+        // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
+        // repaired result passes only where it reads as the round, c909) and after the lost and
+        // bridged checks, whose errors come first (fx 9); one radius only
+        if (sameRadii && !edgeShapes.empty()) {
+            if (const std::string unmet = FilletFallback::contractUnmet(res.getShape());
+                !unmet.empty()) {
+                return new App::DocumentObjectExecReturn(unmet);
+            }
+        }
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
         recorder.report(Label.getValue());
         // Before Shape.setValue(): the references that target the fillet are solved in it

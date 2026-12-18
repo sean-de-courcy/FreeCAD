@@ -131,6 +131,7 @@
 #include <Base/Parameter.h>
 
 #include "KernelBudget.h"
+#include "KernelBudgetUncounted.h"
 #include "ProgressIndicator.h"
 
 
@@ -1649,6 +1650,23 @@ std::string Scope::fired() const
 bool pastDeadline()
 {
     return scopeDepth > 0 && !onWorker && scopeOverLimit();
+}
+
+UncountedTime::UncountedTime()
+    : active(scopeDepth > 0 && !onWorker)
+{
+    if (active) {
+        cpu = ownCpuSeconds();
+        wall = Clock::now();
+    }
+}
+
+UncountedTime::~UncountedTime()
+{
+    if (active && scopeDepth > 0) {
+        scopeCpuStart += std::max(0.0, ownCpuSeconds() - cpu);
+        scopeDeadline += Clock::now() - wall;
+    }
 }
 
 bool inScope()

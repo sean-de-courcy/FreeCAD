@@ -6141,4 +6141,73 @@ TEST_F(FilletFallbackTest, roundOnAnExtrudedWallIsPreferred)
     TopoShape onCylinder = edgeBetween(quarter, {10, 0, 0}, {10, 0, 20});
     EXPECT_FALSE(FF::preferConstruction(quarter.getShape(), {onCylinder.getShape()}, fillet(2)));
 }
+
+// ops#1303 step 8: the dress-up contract's verdict (notes/fillet-contract-design.md sections 2, 7,
+// 13). A box's edge rounded by r reads at the floor; measured as a round of 1.05 r its ball is off
+// by about 0.05 r and is caught.
+TEST_F(FilletFallbackTest, contractVerdictOnABoxEdge)
+{
+    TopoShape base(box(30, 20, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {30, 0, 10})};
+    TopoShape result;
+    result.makeElementFillet(base, edges, 2, 2);
+    ASSERT_FALSE(result.isNull());
+    // What the outermost makeElementFillet left is the feature's verdict: met
+    EXPECT_EQ(FF::contractUnmet(result.getShape()), "");
+    const std::vector<TopoDS_Shape> contour {edges.front().getShape()};
+    const std::string right
+        = FF::contractMeasure(result.getShape(), base.getShape(), contour, true, 2, 2, -1);
+    EXPECT_TRUE(FF::contractVerdict(right, 2).empty()) << right;
+    const std::string wrong
+        = FF::contractMeasure(result.getShape(), base.getShape(), contour, true, 2.1, 2.1, -1);
+    const auto why = FF::contractVerdict(wrong, 2.1);
+    EXPECT_NE(std::find(why.begin(), why.end(), "ball"), why.end()) << wrong;
+    // A chamfer after it leaves nothing for the fillet's verdict
+    result.makeElementFillet(base, edges, 2, 2);
+    TopoShape chamfered;
+    chamfered.makeElementChamfer(base, edges, Part::ChamferType::equalDistance, 2, 2);
+    EXPECT_EQ(FF::contractUnmet(result.getShape()), "");
+}
+
+// The verdict's rules on lines as contractMeasure() writes them (fields in its order)
+TEST_F(FilletFallbackTest, contractVerdictRules)
+{
+    // narrow, full, agree, solids, edges, contour, dV, exact, expected, rho, eps, sign,
+    // owned/one-rail/unowned, area, rails, exempt, side, angle, centre, ball, foreign, section,
+    // modelled, cross, approximated centre/ball
+    auto line = [](const std::string& contour,
+                   double rho,
+                   const std::string& own,
+                   double angle,
+                   double centre,
+                   const std::string& approx,
+                   const std::string& section = "straight") {
+        std::ostringstream out;
+        out << "valid\tvalid\tagree\t1\t4\t" << contour << "\t-1\texact\t-1\t" << rho
+            << "\t0\tright\t" << own << "\t0\t8/40/0\t0\t0\t" << angle << "@Edge3\t" << centre
+            << "\t0\t0\t" << section << "\t0\t0\t" << approx;
+        return out.str();
+    };
+    using V = std::vector<std::string>;
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0", 1.00001, "4/0/0", 1e-6, 0, "0/0"), 2), V());
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0", 0.999, "4/0/0", 0, 0, "0/0"), 2), V {"rho"});
+    // One-sided where a face is one-rail (class A) or stations are clipped (fx 7)
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0", 0.97, "0/3/3", 0, 0, "0/0"), 2), V());
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0", 1.02, "0/3/3", 0, 0, "0/0"), 2), V {"rho"});
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0c32", 0.85, "6/0/0", 0, 0, "0/0"), 2), V());
+    // Not on an open contour, nor on a section curved in its plane
+    EXPECT_EQ(FF::contractVerdict(line("open2+0", 1.5, "1/0/0", 0, 0, "0/0"), 2), V());
+    EXPECT_EQ(FF::contractVerdict(line("closed0+0", 1.05, "4/0/0", 0, 0, "0/0", "curved"), 2), V());
+    EXPECT_EQ(
+        FF::contractVerdict(line("open2+0", 1, "1/0/0", 0.7, 0.0021, "0/0"), 2),
+        (V {"angle", "centre"})
+    );
+    // Approximated faces at 1e-2 r
+    EXPECT_EQ(FF::contractVerdict(line("open2+0", 1, "1/0/0", 0, 0, "0.009/0.009"), 1), V());
+    EXPECT_EQ(
+        FF::contractVerdict(line("open2+0", 1, "1/0/0", 0, 0, "0.011/0.009"), 1),
+        (V {"centre~"})
+    );
+    EXPECT_EQ(FF::contractVerdict("valid\tvalid\tagree\t1\terror: OCCT", 2), V {"unmeasured"});
+}
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
