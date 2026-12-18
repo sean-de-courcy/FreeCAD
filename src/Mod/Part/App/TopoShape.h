@@ -2300,6 +2300,10 @@ public:
      * @param inputsValid: if given, set to whether a boolean ran with every input valid as given
      *                     (a vouched-for first argument counts as valid); false when an input was
      *                     invalid, for any other maker, and when no boolean ran (one input).
+     * @param vouchedTools: tools the caller vouches for (ops#1463 C1): an input after the first
+     *                      argument equal to one of them (TopoDS_Shape::IsEqual) isn't checked or
+     *                      fixed and counts as valid; FREECAD_CH_VALID_INPUT_FACES=verify checks it
+     *                      anyway and logs a disagreement.
      *
      * @return The original content of this TopoShape is discarded and replaced
      *         with the new shape built by the shape maker. The function
@@ -2315,7 +2319,8 @@ public:
         ElementMapPolicy elementMapPolicy = ElementMapPolicy::Propagate,
         BooleanInputCheck inputCheck = BooleanInputCheck::All,
         bool* inputsValid = nullptr,
-        BooleanSliverMerge sliverMerge = BooleanSliverMerge::Off
+        BooleanSliverMerge sliverMerge = BooleanSliverMerge::Off,
+        const std::vector<TopoDS_Shape>* vouchedTools = nullptr
     );
     /** Generalized shape making with mapped element name from shape history
      *

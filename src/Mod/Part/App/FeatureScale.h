@@ -68,6 +68,8 @@ public:
     /// recalculate the feature
     App::DocumentObjectExecReturn* execute() override;
     short mustExecute() const override;
+    /// At a uniform factor of 1, the copy made of a source that vouched for its shape (ops#1463 C1)
+    TopoDS_Shape validShape() const override;
     /// returns the type name of the view provider
     const char* getViewProviderName() const override
     {
@@ -85,6 +87,13 @@ public:
     static TopoShape scaleShape(const TopoShape& source, const ScaleParameters& params);
     static TopoShape uniformScale(const TopoShape& source, const double& factor);
     static TopoShape nonuniformScale(const TopoShape& source, const Scale::ScaleParameters& params);
+    /// A factor of exactly 1 on a single solid: KernelBudget::exactSolidCopy() with the source's
+    /// element map; null for anything else (ops#1463 C1)
+    static TopoShape identityCopy(const TopoShape& source);
+
+private:
+    // The last execute's copy, when its source vouched for the shape it copied (ops#1463 C1)
+    TopoDS_Shape validCopy;
 };
 
 }  // namespace Part

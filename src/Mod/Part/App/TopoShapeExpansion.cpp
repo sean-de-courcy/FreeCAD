@@ -17130,7 +17130,8 @@ TopoShape& TopoShape::makeElementBoolean(
     ElementMapPolicy elementMapPolicy,
     BooleanInputCheck inputCheck,
     bool* inputsValid,
-    BooleanSliverMerge sliverMerge
+    BooleanSliverMerge sliverMerge,
+    const std::vector<TopoDS_Shape>* vouchedTools
 )
 {
     if (inputsValid) {
@@ -17343,6 +17344,11 @@ TopoShape& TopoShape::makeElementBoolean(
     const unsigned long repairsBeforeCheck = KernelBudget::validFacesGeneration();
     std::vector<TopoDS_Shape> toCheck;
     std::vector<std::size_t> checked;
+    // Tools vouched for (ops#1463 C1); under verify they are checked too, and only logged
+    std::vector<std::size_t> vouchedToolInputs;
+    std::vector<std::size_t> verified;
+    std::vector<TopoDS_Shape> toVerify;
+    const bool verifyVouched = KernelBudget::validFacesMode() == KernelBudget::ValidFacesMode::Verify;
     for (std::size_t k = 0; k < fixedInputs.size(); ++k) {
         if (fixedInputs[k].isNull()) {
             FC_THROWM(NullShapeException, "Null input shape");
@@ -17351,12 +17357,43 @@ TopoShape& TopoShape::makeElementBoolean(
         // BRepCheck_Analyzer, and a PartDesign feature's base can be the output of its own boolean
         const bool vouchedFor = inputCheck == BooleanInputCheck::Tools
             && static_cast<int>(k) < firstArgumentInputs;
-        if (!vouchedFor) {
+        // A tool the caller vouches for (ops#1463 C1): the shape as given, or a child of it as a
+        // Fuse expands a compound (a PartDesign shape is a compound of its one solid)
+        const TopoDS_Shape& input = fixedInputs[k].getShape();
+        const bool vouchedTool = !vouchedFor && vouchedTools
+            && static_cast<int>(k) >= firstArgumentInputs
+            && std::any_of(vouchedTools->begin(), vouchedTools->end(), [&](const TopoDS_Shape& s) {
+                   if (s.IsEqual(input)) {
+                       return true;
+                   }
+                   if (s.ShapeType() != TopAbs_COMPOUND) {
+                       return false;
+                   }
+                   for (TopoDS_Iterator it(s); it.More(); it.Next()) {
+                       if (it.Value().IsEqual(input)) {
+                           return true;
+                       }
+                   }
+                   return false;
+               });
+        if (vouchedTool) {
+            vouchedToolInputs.push_back(k);
+            if (verifyVouched) {
+                toVerify.push_back(KernelBudget::exactCopy(fixedInputs[k].getShape()));
+                verified.push_back(k);
+            }
+        }
+        else if (!vouchedFor) {
             // An exact copy: an abandoned check reads nothing the document changes, and a valid
             // input checks valid (BRepBuilderAPI_Copy's copy of a valid face can fail, kernel-4)
             toCheck.push_back(KernelBudget::exactCopy(fixedInputs[k].getShape()));
             checked.push_back(k);
         }
+    }
+    // After the checked ones: validity is read by position below
+    toCheck.insert(toCheck.end(), toVerify.begin(), toVerify.end());
+    if (!vouchedToolInputs.empty()) {
+        KernelBudget::stepCount("boolean.make.vouchedTools", static_cast<long>(vouchedToolInputs.size()));
     }
     auto validity = std::make_shared<std::vector<char>>(toCheck.size(), 1);
     if (!toCheck.empty()) {
@@ -17374,6 +17411,12 @@ TopoShape& TopoShape::makeElementBoolean(
         if (!(*validity)[k]) {
             allValid = false;
             fixedInputs[checked[k]].fix();
+        }
+    }
+    for (std::size_t k = 0; k < verified.size(); ++k) {
+        if (!(*validity)[checked.size() + k]) {
+            FC_ERR("FREECAD_CH_VALID_INPUT_FACES=verify: a vouched tool (input " << verified[k]
+                   << ") checks invalid (ops#1463 C1)");
         }
     }
 
@@ -17504,6 +17547,10 @@ TopoShape& TopoShape::makeElementBoolean(
     // merge ran; on this thread, after every run() above has returned
     if (allValid && !sliverMergeRan) {
         for (std::size_t k : checked) {
+            KernelBudget::noteValidFaces(fixedInputs[k].getShape(), repairsBeforeCheck);
+        }
+        // A vouched tool's faces as a checked input's: the same evidence as the base's (ops#310)
+        for (std::size_t k : vouchedToolInputs) {
             KernelBudget::noteValidFaces(fixedInputs[k].getShape(), repairsBeforeCheck);
         }
     }

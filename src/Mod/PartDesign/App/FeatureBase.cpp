@@ -219,6 +219,23 @@ short int FeatureBase::mustExecute() const
 }
 
 
+TopoDS_Shape FeatureBase::validShape() const
+{
+    // A link resolves to what it shows; one that scales or mirrors gives a copy, no partner
+    const App::DocumentObject* base = BaseFeature.getValue();
+    const auto* feature
+        = base ? freecad_cast<const Part::Feature*>(base->getLinkedObject(true)) : nullptr;
+    if (!feature || !isValid() || Suppressed.getValue()) {
+        return {};
+    }
+    const TopoDS_Shape valid = feature->validShape();
+    const TopoDS_Shape& shape = Shape.getShape().getShape();
+    if (valid.IsNull() || !shape.IsPartner(valid) || shape.Orientation() != valid.Orientation()) {
+        return {};
+    }
+    return shape;
+}
+
 App::DocumentObjectExecReturn* FeatureBase::execute()
 {
     // A Derived feature's member whose source part is gone (deleted, or left with no solid) fails

@@ -74,6 +74,9 @@ public:
     void onChanged(const App::Property* prop) override;
     App::DocumentObjectExecReturn* execute() override;
     void onDocumentRestored() override;
+    /// Its BaseFeature's valid shape, passed through: while Shape is a partner of it, in the same
+    /// orientation (ops#1463 C1)
+    TopoDS_Shape validShape() const override;
 
 private:
     void trySetBaseFeatureOfBody();

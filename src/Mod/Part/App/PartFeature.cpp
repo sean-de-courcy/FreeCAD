@@ -3535,6 +3535,11 @@ const bool elementCacheWithinRegistered
     = (App::setElementCacheWithinFunction(&elementCacheWithinOf), true);
 }  // namespace
 
+TopoDS_Shape Feature::validShape() const
+{
+    return {};
+}
+
 TopLoc_Location Feature::getLocation() const
 {
     Base::Placement pl = this->Placement.getValue();

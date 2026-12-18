@@ -51,6 +51,7 @@
 #include <App/PropertyLinks.h>
 #include <App/SuppressibleExtension.h>
 #include <Base/Tools.h>
+#include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/modelRefine.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
@@ -618,6 +619,20 @@ App::DocumentObjectExecReturn* Boolean::execute()
             );
         }
 
+        // A tool whose Body vouches for the shape as given, moved rigidly, isn't checked again
+        // (ops#1463 C1): a Part Pattern's copies of a part its own recompute checked. A copy
+        // made on the way (a scale, a mirror) is no partner of it
+        std::vector<TopoDS_Shape> vouchedTools;
+        for (std::size_t i = 0; i < tools.size(); ++i) {
+            const TopoDS_Shape& given = shapes[i + 1].getShape();
+            const auto* feature
+                = freecad_cast<const Part::Feature*>(tools[i]->getLinkedObject(true));
+            const TopoDS_Shape valid = feature ? feature->validShape() : TopoDS_Shape();
+            if (!valid.IsNull() && given.IsPartner(valid) && given.Orientation() == valid.Orientation()
+                && Part::KernelBudget::rigidLocation(given.Location())) {
+                vouchedTools.push_back(given);
+            }
+        }
         try {
             Part::KernelBudget::StepTimer makeStep("boolean.make");
             // Without a BaseFeature, the base is a tool Body's shape, and booleanInputCheck()
@@ -631,7 +646,8 @@ App::DocumentObjectExecReturn* Boolean::execute()
                              Part::ElementMapPolicy::Propagate,
                              booleanInputCheck(),
                              &booleanInputsValid,
-                             Part::BooleanSliverMerge::Feature
+                             Part::BooleanSliverMerge::Feature,
+                             &vouchedTools
                          );
         }
         catch (Standard_Failure& e) {

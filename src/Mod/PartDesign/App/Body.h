@@ -68,6 +68,8 @@ public:
     //@{
     /// recalculate the feature
     App::DocumentObjectExecReturn* execute() override;
+    /// The copy of a Tip (a FeatureBase) that vouched for its shape, while Shape is it (ops#1463 C1)
+    TopoDS_Shape validShape() const override;
     short mustExecute() const override;
 
     /// returns the type name of the view provider
@@ -279,6 +281,8 @@ private:
     /// The Tip's shape that execute() last copied, before the placement bake (ops#127, R7): a
     /// Tip whose shape is the same doesn't rewrite Shape
     Part::TopoShape lastTipShape;
+    /// The exact copy execute() last made of a Tip that vouched for its shape (ops#1463 C1)
+    TopoDS_Shape validCopy;
 };
 
 }  // namespace PartDesign

@@ -127,6 +127,7 @@
 #include <TopoDS_Wire.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
 #include <Message_ProgressRange.hxx>
 #include <Message_ProgressScope.hxx>
 #include <TopoDS_Shape.hxx>
@@ -2336,6 +2337,88 @@ TopoDS_Shape exactCopy(const TopoDS_Shape& shape)
     TopoDS_Shape copy;
     BinTools::Read(copy, stream);
     return copy;
+}
+
+bool rigidLocation(const TopLoc_Location& location)
+{
+    if (location.IsIdentity()) {
+        return true;
+    }
+    const gp_Trsf& trsf = location.Transformation();
+    return trsf.ScaleFactor() > 0.0 && std::abs(trsf.ScaleFactor() - 1.0) <= 1e-12
+        && trsf.HVectorialPart().Determinant() > 0.0;
+}
+
+namespace
+{
+bool exactSolidCopyEnabled()
+{
+    static const bool enabled = [] {
+        std::string text;
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_EXACT_SCALE_COPY") == 0 && value) {
+            text = value;
+            std::free(value);
+        }
+#else
+        if (const char* value = std::getenv("FREECAD_CH_EXACT_SCALE_COPY")) {
+            text = value;
+        }
+#endif
+        return text != "off";
+    }();
+    return enabled;
+}
+}  // namespace
+
+TopoDS_Shape exactSolidCopy(const TopoDS_Shape& solid)
+{
+    if (solid.IsNull() || !exactSolidCopyEnabled() || !rigidLocation(solid.Location())) {
+        return {};
+    }
+    // A PartDesign feature's shape is a compound that holds its one solid
+    if (solid.ShapeType() == TopAbs_COMPOUND) {
+        TopoDS_Iterator it(solid);
+        if (!it.More() || it.Value().ShapeType() != TopAbs_SOLID) {
+            return {};
+        }
+        it.Next();
+        if (it.More()) {
+            return {};
+        }
+    }
+    else if (solid.ShapeType() != TopAbs_SOLID) {
+        return {};
+    }
+    const TopLoc_Location location = solid.Location();
+    const TopoDS_Shape copy = exactCopy(solid.Located(TopLoc_Location()));
+    if (copy.IsNull() || copy.ShapeType() != solid.ShapeType()) {
+        return {};
+    }
+    BRep_Builder builder;
+    TopoDS_Shape wrapped;
+    if (copy.ShapeType() == TopAbs_COMPOUND) {
+        TopoDS_Compound compound;
+        builder.MakeCompound(compound);
+        wrapped = compound;
+    }
+    else {
+        TopoDS_Solid made;
+        builder.MakeSolid(made);
+        wrapped = made;
+    }
+    for (TopoDS_Iterator it(copy, /*cumOri=*/false, /*cumLoc=*/false); it.More(); it.Next()) {
+        builder.Add(wrapped, it.Value().Moved(location));
+    }
+    wrapped.Orientable(copy.Orientable());
+    wrapped.Closed(copy.Closed());
+    wrapped.Infinite(copy.Infinite());
+    wrapped.Convex(copy.Convex());
+    wrapped.Checked(copy.Checked());
+    wrapped.Orientation(solid.Orientation());
+    return wrapped;
 }
 
 bool isValid(const TopoDS_Shape& shape, const char* what)

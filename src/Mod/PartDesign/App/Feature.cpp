@@ -2487,6 +2487,15 @@ TopLoc_Location Feature::getInverseLocation(const TopoShape& base) const
     return location.Inverted();
 }
 
+TopoDS_Shape Feature::validShape() const
+{
+    const TopoDS_Shape& shape = Shape.getShape().getShape();
+    if (!isValid() || vouchedShape.IsNull() || !shape.IsPartner(vouchedShape)) {
+        return {};
+    }
+    return shape;
+}
+
 Part::BooleanInputCheck Feature::booleanInputCheck() const
 {
     // Evidence, not the feature's type: the base is vouched for only while its Shape is the one

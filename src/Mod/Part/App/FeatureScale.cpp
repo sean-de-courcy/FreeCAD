@@ -34,6 +34,7 @@
 #include <Base/Exception.h>
 
 #include "FeatureScale.h"
+#include "KernelBudget.h"
 #include "TopoShapeOpCode.h"
 
 using namespace Part;
@@ -112,6 +113,12 @@ TopoShape Scale::uniformScale(const TopoShape& source, const double& factor)
     //    Base::Console().message("FS::uniformScale()\n");
     // With the source's element map, here and in nonuniformScale(): a bare shape left references
     // to the result going by index (ops#453)
+    if (factor == 1.0) {
+        TopoShape copy = identityCopy(source);
+        if (!copy.isNull()) {
+            return copy;
+        }
+    }
     TopoShape transTopo;
     try {
         gp_Trsf scaleTransform;
@@ -123,6 +130,30 @@ TopoShape Scale::uniformScale(const TopoShape& source, const double& factor)
         return {};
     }
     return transTopo;
+}
+
+TopoShape Scale::identityCopy(const TopoShape& source)
+{
+    // An exact copy, not BRepBuilderAPI_Transform's modifier copy (which can rebuild a valid
+    // B-spline face invalid, kernel-4): the source's evidence then holds for the copy. The source's
+    // top location is kept under a new top, so the Scale's Placement composes with it as before
+    // (Part::Feature::onChanged replaces the top location)
+    const TopoDS_Shape copy = KernelBudget::exactSolidCopy(source.getShape());
+    if (copy.IsNull()) {
+        return {};
+    }
+    TopoShape result(source);
+    result.setShape(copy, false);
+    return result;
+}
+
+TopoDS_Shape Scale::validShape() const
+{
+    const TopoDS_Shape& shape = Shape.getShape().getShape();
+    if (!isValid() || validCopy.IsNull() || !shape.IsPartner(validCopy)) {
+        return {};
+    }
+    return shape;
 }
 
 TopoShape Scale::nonuniformScale(const TopoShape& source, const Scale::ScaleParameters& params)
@@ -154,12 +185,28 @@ App::DocumentObjectExecReturn* Scale::execute()
         return new App::DocumentObjectExecReturn("No object linked");
     }
 
+    validCopy.Nullify();
     try {
         Scale::ScaleParameters params = computeFinalParameters();
-        TopoShape result = scaleShape(
-            Feature::getTopoShape(link, ShapeOption::ResolveLink | ShapeOption::Transform),
-            params
-        );
+        const TopoShape source
+            = Feature::getTopoShape(link, ShapeOption::ResolveLink | ShapeOption::Transform);
+        TopoShape result;
+        bool vouched = false;
+        if (params.uniform && params.uniformScale == 1.0) {
+            result = identityCopy(source);
+            if (!result.isNull()) {
+                // The source's evidence covers the shape it gave: a link that scales or mirrors
+                // copies, which is no partner of it (ops#1463 C1)
+                const auto* sourceFeature
+                    = freecad_cast<const Part::Feature*>(link->getLinkedObject(true));
+                const TopoDS_Shape valid = sourceFeature ? sourceFeature->validShape() : TopoDS_Shape();
+                vouched = !valid.IsNull() && source.getShape().IsPartner(valid)
+                    && source.getShape().Orientation() == valid.Orientation();
+            }
+        }
+        if (result.isNull()) {
+            result = scaleShape(source, params);
+        }
         // The result is a copy of the source with the source's names. In V2 they get a copy
         // section with this feature's ID (CPY;1), as a second side's do (FeatureExtrude.cpp):
         // otherwise a shape holding the source and the copy, or two Scales of one source, told
@@ -173,6 +220,9 @@ App::DocumentObjectExecReturn* Scale::execute()
             result.appendElementSection(getID(), OpCodes::Copy, "1");
         }
         this->Shape.setValue(result);
+        if (vouched) {
+            validCopy = this->Shape.getShape().getShape();
+        }
         return App::DocumentObject::StdReturn;
     }
     catch (Standard_Failure& e) {

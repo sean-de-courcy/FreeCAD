@@ -125,6 +125,11 @@ public:
 
     TopLoc_Location getLocation() const;
 
+    /** The shape this feature knows to be valid, or null (ops#1463 C1): evidence from its last
+     * recompute, kept only while Shape is still a partner of it (the same TShape; undo, a reopen
+     * or a shape set from Python make another). Nothing persists across a reopen. */
+    virtual TopoDS_Shape validShape() const;
+
     DocumentObject* getSubObject(
         const char* subname,
         PyObject** pyObj,

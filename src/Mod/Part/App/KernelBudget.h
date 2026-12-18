@@ -23,6 +23,7 @@
 
 class Message_ProgressRange;
 class TopoDS_Shape;
+class TopLoc_Location;
 class TopoDS_Shell;
 class BRepCheck_Shell;
 
@@ -147,6 +148,18 @@ PartExport double optionalLimit();
  * exact: a valid B-spline face of a cut by a degenerate ellipsoid came out "unorientable" from it,
  * also with its geometry copied (kernel-4). Costs what the shape's size does. */
 PartExport TopoDS_Shape exactCopy(const TopoDS_Shape& shape);
+
+/** Whether a location is a rigid motion: scale factor 1, no reflection (ops#1463 C1). */
+PartExport bool rigidLocation(const TopLoc_Location& location);
+
+/** An identity copy of a single solid, or of a compound that holds only one solid (a PartDesign
+ * feature's shape), that a feature may vouch for as its source's (ops#1463 C1):
+ * the solid without its top location, copied by exactCopy(), under a new solid that holds each
+ * of the copy's children (in iterator order, INTERNAL ones too) moved by that location, with the
+ * solid's orientation and flags. Sub-shapes keep their order, so an element map carries over by
+ * index. Null for anything else (other compounds, several solids, a location that isn't rigid), or when
+ * FREECAD_CH_EXACT_SCALE_COPY=off (read once). */
+PartExport TopoDS_Shape exactSolidCopy(const TopoDS_Shape& solid);
 
 /** BRepCheck_Analyzer(shape).IsValid() under the limit, on an exact copy of the shape. */
 PartExport bool isValid(const TopoDS_Shape& shape, const char* what = "Shape check");

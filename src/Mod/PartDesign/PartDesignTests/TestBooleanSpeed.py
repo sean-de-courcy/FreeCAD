@@ -6,6 +6,8 @@
 # B: the result check skips the faces of a Boolean's inputs that its input check found valid in the
 #    same recompute (notes/boolean-speed-1463-design.md in the ops repo). Never where an input was
 #    repaired, or where the sliver merge ran.
+# C1: a factor-1 Part::Scale (an Onshape Part Pattern's copy) is an exact copy that carries its
+#    source's evidence through its tool Body: the Boolean doesn't check it again (TestPatternCopies).
 #
 # Designed geometry only. Under FREECAD_CH_CHECK_BY_EDGES=verify (A) and
 # FREECAD_CH_VALID_INPUT_FACES=verify (B) the suites log any difference ("check by faces:",
@@ -263,6 +265,240 @@ class TestBooleanSpeed(unittest.TestCase):
         self.assertGreater(len(top[0].Edges), 200)
         volume = 3 * (100 * 40 - 4 * math.pi * 0.25 - math.pi * 4 - polygonArea(240, 4))
         self.assertAlmostEqual(shape.Volume, volume, delta=1e-6 * volume)
+
+
+# --------------------------------------------------------------------------------- C1
+def plate(doc, name, holes=(20, 15), placement=None):
+    """A Body: a 3 mm plate 64 by 49 whose sketch is offset and turned, with columns x rows holes
+    of r 0.6 on a 3 mm grid pocketed through it (a Pocket's own boolean, of valid inputs, vouches
+    for its shape). The Body has its own Placement."""
+    body = doc.addObject("PartDesign::Body", name)
+    body.Placement = placement or App.Placement(App.Vector(7, -3, 2), App.Rotation(App.Vector(0, 0, 1), 20))
+    sketch = body.newObject("Sketcher::SketchObject", name + "S")
+    sketch.MapMode = "Deactivated"
+    sketch.Placement = App.Placement(App.Vector(3, 4, 0), App.Rotation(App.Vector(0, 0, 1), 15))
+    c = [App.Vector(0, 0, 0), App.Vector(64, 0, 0), App.Vector(64, 49, 0), App.Vector(0, 49, 0)]
+    sketch.addGeometry([Part.LineSegment(c[k], c[(k + 1) % 4]) for k in range(4)])
+    pad = body.newObject("PartDesign::Pad", name + "P")
+    pad.Profile = sketch
+    pad.Length = 3
+    holeSketch = body.newObject("Sketcher::SketchObject", name + "H")
+    holeSketch.MapMode = "Deactivated"
+    holeSketch.Placement = App.Placement(App.Vector(3, 4, 3), App.Rotation(App.Vector(0, 0, 1), 15))
+    columns, rows = holes
+    holeSketch.addGeometry([Part.Circle(App.Vector(3 + 3 * i, 3 + 3 * j, 0), App.Vector(0, 0, 1), 0.6)
+                            for i in range(columns) for j in range(rows)])
+    pocket = body.newObject("PartDesign::Pocket", name + "K")
+    pocket.Profile = holeSketch
+    pocket.Type = "ThroughAll"
+    pocket.Refine = False
+    return body, pocket
+
+
+def patternCopy(doc, name, source, placement, factor=1.0):
+    """What the rebuild writes for an Onshape Part Pattern copy: a uniform Part::Scale of the
+    source as a tool Body's BaseFeature."""
+    scale = doc.addObject("Part::Scale", name + "Sc")
+    scale.Base = source
+    scale.Uniform = True
+    scale.UniformScale = factor
+    scale.Placement = placement
+    body = doc.addObject("PartDesign::Body", name)
+    body.BaseFeature = scale
+    return scale, body
+
+
+TURN = App.Placement(App.Vector(30, 10, 0), App.Rotation(App.Vector(0, 0, 1), 90))
+SHIFT = App.Placement(App.Vector(12, 6, 1), App.Rotation(App.Vector(1, 1, 0), 30))
+
+
+class TestPatternCopies(unittest.TestCase):
+    """C1 (ops#1463): a factor-1 Part::Scale is an exact copy that carries its source's evidence
+    through its tool Body, so a Boolean does not check it again."""
+
+    def setUp(self):
+        self.doc = App.newDocument("TestPatternCopies")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def assertSound(self, feature):
+        self.assertNotIn("Invalid", feature.State, feature.getStatusString())
+        self.assertNotIn("Error", feature.State, feature.getStatusString())
+        self.assertTrue(feature.Shape.isValid())
+        self.assertEqual(len(feature.Shape.Solids), 1)
+
+    def pattern(self, factor=1.0, second=None):
+        body, pocket = plate(self.doc, "S")
+        self.doc.recompute()
+        scales, tools = [], []
+        for k, placement in enumerate([TURN, second or SHIFT]):
+            scale, tool = patternCopy(self.doc, "T%d" % k, pocket, placement, factor)
+            scales.append(scale)
+            tools.append(tool)
+        boolean = fuse(body, tools, name="F")
+        return body, pocket, scales, tools, boolean
+
+    def testT1CopiesVouched(self):
+        """T1: the fuse is sound, neither copy is checked again, and the result check skips their
+        faces; each copy is its source moved: same faces in the same order, same names."""
+        body, pocket, scales, tools, boolean = self.pattern()
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 2, counts)
+        self.assertGreater(counts.get("check.facesSkipped", 0), 0, counts)
+        source = pocket.Shape
+        self.assertGreater(len(source.Faces), 300)
+        for scale in scales:
+            copy = scale.Shape
+            self.assertTrue(copy.isValid())
+            self.assertEqual(len(copy.Faces), len(source.Faces))
+            moved = source.transformGeometry(scale.Placement.toMatrix())
+            self.assertAlmostEqual(copy.Volume, source.Volume, delta=1e-9 * source.Volume)
+            for a, b in ((copy.BoundBox.XMin, moved.BoundBox.XMin), (copy.BoundBox.YMax, moved.BoundBox.YMax),
+                         (copy.BoundBox.ZMin, moved.BoundBox.ZMin)):
+                self.assertAlmostEqual(a, b, delta=1e-7)
+            for a, b in zip(copy.Faces, moved.Faces):
+                self.assertLess(a.CenterOfMass.distanceToPoint(b.CenterOfMass), 1e-7)
+            # transformGeometry() rebuilds the surfaces, so the integration differs a little
+            self.assertLess((copy.Solids[0].CenterOfMass - moved.Solids[0].CenterOfMass).Length, 1e-4)
+            names = [n for n in copy.ElementReverseMap if n.startswith("Face")]
+            self.assertEqual(len(names), len(source.Faces))
+        # both copies overlap the source
+        self.assertGreater(boolean.Shape.Volume, source.Volume)
+
+    def testT2NotExactlyOne(self):
+        """T2: at a factor of 1.0000001 the copy carries no evidence, and is checked."""
+        body, pocket, scales, tools, boolean = self.pattern(factor=1.0000001)
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 0, counts)
+
+    def testT3NotPassedThrough(self):
+        """T3: a tool Body with a feature after its BaseFeature, and a copy of a mirror of the
+        source, are checked."""
+        body, pocket = plate(self.doc, "S")
+        self.doc.recompute()
+        scale, extra = patternCopy(self.doc, "T0", pocket, TURN)
+        boss = extra.newObject("Sketcher::SketchObject", "T0B")
+        boss.MapMode = "Deactivated"
+        boss.addGeometry(Part.Circle(App.Vector(0, 0, 0), App.Vector(0, 0, 1), 2))
+        pad = extra.newObject("PartDesign::Pad", "T0P")
+        pad.Profile = boss
+        pad.Length = 8
+        mirror = self.doc.addObject("Part::Mirroring", "M")
+        mirror.Source = pocket
+        mirror.Normal = App.Vector(1, 0, 0)
+        mirror.Base = App.Vector(0, 0, 0)
+        mirrored = patternCopy(self.doc, "T1", mirror, TURN)[1]
+        boolean = fuse(body, [extra, mirrored], name="F")
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 0, counts)
+
+    def testT4SourceNotVouched(self):
+        """T4: a copy of a source with no evidence (a Part box) is checked."""
+        body, pocket = plate(self.doc, "S")
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 20, 20, 20
+        tool = patternCopy(self.doc, "T0", box, TURN)[1]
+        boolean = fuse(body, [tool], name="F")
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 0, counts)
+
+    def testT5Chain(self):
+        """T5: a copy of a copy carries the evidence through the chain."""
+        body, pocket = plate(self.doc, "S")
+        self.doc.recompute()
+        first = patternCopy(self.doc, "T0", pocket, TURN)[0]
+        tool = patternCopy(self.doc, "T1", first, App.Placement(App.Vector(5, 0, 0), App.Rotation()))[1]
+        boolean = fuse(body, [tool], name="F")
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 1, counts)
+
+    def testT6VerifyAgrees(self):
+        """T6: under FREECAD_CH_VALID_INPUT_FACES=verify the vouched copies are checked anyway; the
+        fuse is as T1's (a disagreement is logged as an error)."""
+        if os.environ.get("FREECAD_CH_VALID_INPUT_FACES") != "verify":
+            self.skipTest("FREECAD_CH_VALID_INPUT_FACES is not verify")
+        body, pocket, scales, tools, boolean = self.pattern()
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 2, counts)
+
+    def testT7Reopen(self):
+        """T7: after a reopen there is no evidence until the source recomputes: the Boolean alone
+        checks the copies, with the same result; a recompute from the source vouches again."""
+        body, pocket, scales, tools, boolean = self.pattern()
+        self.doc.recompute()
+        volume, faces = boolean.Shape.Volume, len(boolean.Shape.Faces)
+        names = sorted(n for n in boolean.Shape.ElementReverseMap if n.startswith("Face"))
+        path = os.path.join(App.getUserCachePath() if hasattr(App, "getUserCachePath")
+                            else App.getTempPath(), "TestPatternCopies.FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        boolean = self.doc.getObject("F")
+        boolean.touch()
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 0, counts)
+        self.assertAlmostEqual(boolean.Shape.Volume, volume, delta=1e-9 * volume)
+        self.assertEqual(len(boolean.Shape.Faces), faces)
+        self.assertEqual(sorted(n for n in boolean.Shape.ElementReverseMap if n.startswith("Face")), names)
+        self.doc.getObject("SK").touch()
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 2, counts)
+        self.assertAlmostEqual(boolean.Shape.Volume, volume, delta=1e-9 * volume)
+        os.remove(path)
+
+    def testT9UndoRedo(self):
+        """T9: undo and redo give back shapes that are not the recorded ones: checked again."""
+        self.doc.UndoMode = 1
+        body, pocket, scales, tools, boolean = self.pattern()
+        self.doc.recompute()
+        self.doc.openTransaction("move")
+        scales[0].Placement = App.Placement(App.Vector(31, 10, 0), TURN.Rotation)
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.doc.undo()
+        boolean.touch()
+        counts = steps(self.doc)
+        self.assertSound(boolean)
+        self.assertLessEqual(counts.get("boolean.make.vouchedTools", 0), 2, counts)
+
+    def testT10ShapeSetFromPython(self):
+        """T10: a tool Body's Shape set from Python is not its record: the Boolean, recomputed
+        alone, checks it."""
+        body, pocket, scales, tools, boolean = self.pattern()
+        self.doc.recompute()
+        tools[0].Shape = tools[0].Shape.copy()
+        Part.stepTimes(True)
+        boolean.recompute()
+        counts = {name: calls for name, (seconds, calls) in Part.stepTimes(True).items()}
+        self.assertSound(boolean)
+        self.assertEqual(counts.get("boolean.make.vouchedTools", 0), 1, counts)
+
+    def testT11Link(self):
+        """T11: a copy of a Link to the source vouches at the Link's scale 1, not at 2."""
+        body, pocket = plate(self.doc, "S")
+        self.doc.recompute()
+        results = []
+        for scaleFactor in (1, 2):
+            link = self.doc.addObject("App::Link", "L%d" % scaleFactor)
+            link.LinkedObject = pocket
+            link.ScaleVector = App.Vector(scaleFactor, scaleFactor, scaleFactor)
+            tool = patternCopy(self.doc, "T%d" % scaleFactor, link, TURN)[1]
+            boolean = fuse(body, [tool], name="F%d" % scaleFactor)
+            counts = steps(self.doc)
+            self.assertSound(boolean)
+            results.append(counts.get("boolean.make.vouchedTools", 0))
+            body.removeObject(boolean)
+            self.doc.removeObject(boolean.Name)
+        self.assertEqual(results, [1, 0])
 
 
 if __name__ == "__main__":

@@ -41,6 +41,8 @@
 #include <Base/Placement.h>
 #include <Base/Tools.h>
 
+#include <Mod/Part/App/KernelBudget.h>
+
 #include "Body.h"
 #include "BodyPy.h"
 #include "FeatureBase.h"
@@ -1719,6 +1721,15 @@ void Body::reorderObject(const std::vector<App::DocumentObject*>& objs,
 }
 
 
+TopoDS_Shape Body::validShape() const
+{
+    const TopoDS_Shape& shape = Shape.getShape().getShape();
+    if (!isValid() || validCopy.IsNull() || !shape.IsPartner(validCopy)) {
+        return {};
+    }
+    return shape;
+}
+
 App::DocumentObjectExecReturn* Body::execute()
 {
     Part::BodyBase::execute();
@@ -1771,12 +1782,30 @@ App::DocumentObjectExecReturn* Body::execute()
             return App::DocumentObject::StdReturn;
         }
         lastTipShape = tipShape;
+        validCopy.Nullify();
 
-        // We should hide here the transformation of the baseFeature
+        // We should hide here the transformation of the baseFeature. A pass-through of a shape
+        // its source vouched for (a Part Pattern's copy, ops#1463 C1) is copied exactly, so the
+        // evidence holds for the Body's shape and a Boolean using the Body as a tool need not
+        // check it again: the copy keeps the Tip's location under a new top
+        TopoDS_Shape exact;
+        if (tip->isDerivedFrom<FeatureBase>()) {
+            const TopoDS_Shape valid = static_cast<Part::Feature*>(tip)->validShape();
+            if (!valid.IsNull() && tipShape.getShape().IsPartner(valid)) {
+                exact = Part::KernelBudget::exactSolidCopy(tipShape.getShape());
+            }
+        }
+        if (!exact.IsNull()) {
+            tipShape.setShape(exact, false);
+            Shape.setValue(tipShape);
+            validCopy = Shape.getShape().getShape();
+            return App::DocumentObject::StdReturn;
+        }
         tipShape.transformShape(tipShape.getTransform(), true);
     }
     else {
         lastTipShape = Part::TopoShape();
+        validCopy.Nullify();
     }
 
     Shape.setValue(tipShape);
