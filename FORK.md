@@ -679,6 +679,7 @@ names it.
 | `fix/i1464-arc-to-circle` | fix | ops#1464 | - | `integration` `0eadf8059a` | `8498462ea1` (fork PR 732), 2026-12-17 | never (fork feature) |
 | `feat/i1303-fillet-contract-report` | feat | ops#1303 | - | `integration` `0eadf8059a` | `1ba3a52e55` (fork PR 734), 2026-12-17 | never (fork feature) |
 | `fix/i1463-boolean-speed` | fix | ops#1463 | - | `integration` `1ba3a52e55` | (fork PR 733) | never (fork fix; the refine's spoiled check by `checkValid`, the result check skips input faces checked valid; `FREECAD_CH_VALID_INPUT_FACES=off\|verify`) |
+| `fix/i1463-c2` | fix | ops#1463 | - | `integration` `c589410c4a` | (fork PR pending) | never (fork fix; kernel-9's by-parts check batches the holes clear of a planar face's outer wire in rectangles; counter `check.interiorHoles`) |
 
 ## Fork-only commits in carried topics
 
