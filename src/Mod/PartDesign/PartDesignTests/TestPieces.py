@@ -513,6 +513,57 @@ class TestPieces(unittest.TestCase):
         self.assertAlmostEqual(left.Shape.BoundBox.XMin, -2, places=6)
         self.assertAlmostEqual(right.Shape.BoundBox.XMax, 100, places=6)
 
+    def testBothEndsReplacedKeepBothPieces(self):
+        """ops#1470, two records placed by their names' sources at once: both ends of the bar
+        replaced (g4 by the notch, g2 by two lines through x 102 at y 5); each piece keeps its own
+        side, by the corners its long sides still end at (g1v1 and g3v2 left, g1v2 and g3v1
+        right)."""
+        sk, e = self.roundCutBar()
+        left, right = self.leftRight(self.command(e))
+        self.notchEnd(sk)
+        self.doc.openTransaction("notch right")
+        sk.delGeometry(1)  # g2, the right end (the notch's lines took new ids)
+        for a, b in (((100, 0), (102, 5)), ((102, 5), (100, 10))):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertValid(self.step(e, left), self.step(e, right))
+        points = [V(0, 0, 0), V(100, 0, 0), V(102, 5, 0), V(100, 10, 0)]
+        points += [V(x, y, 0) for x, y in self.END]
+        bar = Part.Face(Part.makePolygon(points)).extrude(V(0, 0, 10))
+        halves = sorted(
+            bar.cut(Part.makeCylinder(6, 12, V(30, 5, -1))).Solids, key=lambda s: s.BoundBox.XMin
+        )
+        self.assertVolume(left, halves[0].Volume)
+        self.assertVolume(right, halves[1].Volume)
+
+    def testALostPieceTakesNoSolidAPieceHoldsByName(self):
+        """ops#1470's fallback never takes a solid from a record matched by name (review fxpc-s1
+        2): three pieces by round cuts at x 30 and x 70; the left end replaced and the second
+        cut made a hole inside the bar (r 4): the left piece keeps the left solid by its names'
+        sources; the right piece holds the merged solid by name, and the middle piece, whose
+        names the resized cut renamed, is not given it (it holds nothing, loudly, as before the
+        fallback)."""
+        sk, e = self.roundCutBar()
+        cut = e.Profile[0] if isinstance(e.Profile, tuple) else e.Profile
+        cut.addGeometry(Part.Circle(V(70, 5, 0), V(0, 0, 1), 6))
+        self.doc.recompute()
+        made = sorted(self.command(e), key=lambda b: b.Shape.BoundBox.XMin)
+        self.assertEqual(len(made), 3)
+        self.notchEnd(sk)
+        self.doc.openTransaction("hole")
+        circle = cut.Geometry[1]
+        circle.Radius = 4
+        cut.Geometry = [cut.Geometry[0], circle]
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertValid(self.step(e, made[0]), self.step(e, made[2]))
+        self.assertAlmostEqual(made[0].Shape.BoundBox.XMin, -2, places=6)
+        self.assertAlmostEqual(made[2].Shape.BoundBox.XMin, 33.32, places=1)
+        self.assertAlmostEqual(made[2].Shape.BoundBox.XMax, 100, places=6)
+        self.assertFalse(self.step(e, made[1]).isValid())
+        self.assertIn("holds nothing", self.step(e, made[1]).getStatusString())
+
     def testTheSameEditAndRestoreGiveTheSameResultEveryTime(self):
         """ops#1469: the notch edit and its undo, run three times on fresh models, end the same
         each time, and the restore gives back the split's first result."""

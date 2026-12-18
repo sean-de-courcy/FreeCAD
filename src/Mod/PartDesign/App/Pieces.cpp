@@ -299,48 +299,60 @@ std::vector<std::string> scoredNames(const std::vector<std::string>& witness)
     return out;
 }
 
-/** The records that no solid scores above zero (lost, the others' solids in solids), placed by
- * the sources of their witness names where the names themselves are gone (ops#1470): an edit of a
- * sketch renames every face that names a replaced edge, and a cap names all of its profile's
- * edges, so one new edge can rename every face that told a piece apart, though the piece is
- * still there. A node of a name's ancestry (NameAncestry, the sketch's vertex and edge ids as
- * leaves: `g1v1@<sketch>`) tells a record apart when no other record's witness has it, and a
- * solid when no other solid's names have it; a lost record goes to the solid that holds strictly
- * the most of its own, none on a tie. Its score stays zero, so a record matched by name beats it
- * for the same solid. Order-free: sets of node strings */
+/** The records of a split that no solid scores above zero (lost; the others' solids in
+ * solids), placed by the sources of their witness names where the names themselves are gone
+ * (ops#1470): an edit of a sketch renames every face that names a replaced edge, and a cap names
+ * all of its profile's edges, so one new edge can rename every face that told a piece apart,
+ * though the piece is still there. The sources are the sketch ids at the leaves of the names'
+ * ancestry (NameAncestry's ReferenceIds: `g1v1@<sketch>`, a vertex of g1). A leaf tells a record
+ * apart when no other record's witness has it, and a solid when no other solid's names have it.
+ * A lost record goes to the solid that holds strictly the most of its own leaves, none on a tie,
+ * and only to a solid no record holds by name and no other lost record picks: the fallback never
+ * takes a piece from a record matched by name nor makes two records share one (the partial
+ * unsplit, Q14e, stays the name match's). Its score stays zero. Only a split of two or more
+ * records into two or more solids: with one, every leaf is its own (review fxpc-s1 1).
+ * Order-free: sets of strings */
 void placeByAncestry(const Part::TopoShape& source,
                      const std::vector<Body*>& records,
                      const std::vector<std::size_t>& lost,
                      std::vector<int>& solids)
 {
+    if (records.size() < 2 || source.countSubShapes(TopAbs_SOLID) < 2) {
+        return;
+    }
     Data::NameAncestry ancestry(Data::OverlapMeasure::ReferenceIds);
-    auto nodes = [&ancestry](const auto& names) {
+    // A Reference ID leaf's node string starts with a control character (internReferenceId())
+    auto leaves = [&ancestry](const auto& names) {
         std::set<std::string> out;
         for (const auto& name : names) {
             for (auto& node : ancestry.ancestorNames(name)) {
-                out.insert(std::move(node));
+                if (!node.empty() && node.front() == '\x1f') {
+                    out.insert(std::move(node));
+                }
             }
         }
         return out;
     };
     std::vector<std::set<std::string>> perSolid;
     for (const auto& names : solidNames(source)) {
-        perSolid.push_back(nodes(names));
+        perSolid.push_back(leaves(names));
     }
     perSolid = uniqueOf(std::move(perSolid));
     std::vector<std::set<std::string>> perRecord;
     for (const auto record : records) {
-        perRecord.push_back(nodes(scoredNames(record->StudioPieceWitness.getValues())));
+        perRecord.push_back(leaves(scoredNames(record->StudioPieceWitness.getValues())));
     }
     perRecord = uniqueOf(std::move(perRecord));
+    std::map<int, int> picked;  // solid: how many lost records pick it
+    std::vector<std::pair<std::size_t, int>> picks;
     for (const auto r : lost) {
         int at = -1;
         std::size_t high = 0;
         bool tie = false;
         for (std::size_t j = 0; j < perSolid.size(); ++j) {
             const auto hits = static_cast<std::size_t>(
-                std::ranges::count_if(perRecord[r], [&](const std::string& node) {
-                    return perSolid[j].count(node) > 0;
+                std::ranges::count_if(perRecord[r], [&](const std::string& leaf) {
+                    return perSolid[j].count(leaf) > 0;
                 })
             );
             if (hits > high) {
@@ -352,7 +364,13 @@ void placeByAncestry(const Part::TopoShape& source,
                 tie = true;
             }
         }
-        if (at >= 0 && !tie) {
+        if (at >= 0 && !tie && std::ranges::find(solids, at) == solids.end()) {
+            ++picked[at];
+            picks.emplace_back(r, at);
+        }
+    }
+    for (const auto& [r, at] : picks) {
+        if (picked[at] == 1) {
             solids[r] = at;
         }
     }
