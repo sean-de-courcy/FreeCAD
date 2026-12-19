@@ -8749,7 +8749,13 @@ struct DressUpOutcome
 {
     bool failed {false};
     bool thin {false};
+    /// The result is invalid: as cut where touchCut holds a cut, else OCCT's own result
     bool invalid {false};
+    /// OCCT's result with the touches of its edges cut (Part::cutTouches(), ops#1471), measured in
+    /// place of OCCT's own so that both sides of a touch take the same route; empty without one
+    Part::TouchCut touchCut;
+    /// OCCT's own result, uncut, is invalid
+    bool rawInvalid {false};
     /// A chamfer whose edge ends in a cusp (FilletFallback::endsInCusp()), whether OCCT's result
     /// is valid or not: the exact construction, or an error that names the edge (kernel layer
     /// step 1, ops#640)
@@ -9659,6 +9665,16 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             // A face of zero width (ops#298): the exact construction builds it at the limit
             out.thin = !out.failed && !FilletFallback::thinFace(maker->Shape(), base).IsNull();
             out.invalid = !out.failed && !out.thin && builtInvalid(*maker, base);
+            out.rawInvalid = out.invalid;
+            // ops#1471: the touches cut first, and the result measured as cut, so that OCCT's
+            // invalid result where the band's edge touches a hole exactly (made valid by the cut)
+            // goes the way its valid result a little off the touch goes
+            if (!out.failed && !out.thin) {
+                out.touchCut = Part::cutTouches(maker->Shape(), base);
+                if (out.touchCut.count) {
+                    out.invalid = !KernelBudget::checkValidChanged(out.touchCut.shape, base);
+                }
+            }
             // Case Base #76: at a cusp OCCT's chamfer can be valid and wrong (oracle 17 Q-CUSP:
             // removing ten times Onshape's volume, a face running out of the body)
             out.cusp = !out.failed && !out.thin && request.kind == FilletFallback::Kind::Chamfer
@@ -9671,7 +9687,12 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             // the preferred construction above refused, its reason stands)
             out.reflexFirst = reflex && !out.failed && !out.thin && !out.invalid && !out.turns;
             if (!out.failed && !out.thin && !out.invalid && !out.cusp && !out.turns && !out.ring) {
-                out.wrongWay = FilletFallback::wrongWay(maker->Shape(), base, edges, request);
+                out.wrongWay = FilletFallback::wrongWay(
+                    out.touchCut.count ? out.touchCut.shape : maker->Shape(),
+                    base,
+                    edges,
+                    request
+                );
             }
             // ops#990: the feature refused OCCT's valid result on an earlier build
             out.refused = refusedScope && !out.failed && !out.thin && !out.invalid;
@@ -11850,24 +11871,33 @@ struct MapperTouchCut: TopoShape::Mapper
     }
 };
 
-/** Names a dress-up maker's result, its touches cut first where it has any (ops#1471): one form
- * and one set of names whichever side of a touch the input's last bits fall on. Returns whether
- * it cut, and then \a cut holds the cut */
+/** Names a dress-up maker's result, its touches cut first where buildDressUp() cut any
+ * (ops#1471): one form and one set of names whichever side of a touch the input's last bits fall
+ * on. Returns whether the result is the cut one: where naming it fails, OCCT's result uncut, as
+ * before the cut */
 bool nameDressUpResult(
     TopoShape& result,
     BRepBuilderAPI_MakeShape& maker,
     const TopoShape& input,
     const char* op,
-    Part::TouchCut& cut
+    const Part::TouchCut& cut
 )
 {
-    cut = Part::cutTouches(maker.Shape(), input.getShape());
-    if (!cut.count) {
-        result.makeElementShape(maker, input, op);
-        return false;
+    if (cut.count) {
+        try {
+            result.makeShapeWithElementMap(cut.shape, MapperTouchCut(maker, cut), {input}, op);
+            return true;
+        }
+        catch (const Standard_Failure& e) {
+            FC_WARN("Dress-up result with its touches cut not named, kept uncut: "
+                    << e.GetMessageString());
+        }
+        catch (const Base::Exception& e) {
+            FC_WARN("Dress-up result with its touches cut not named, kept uncut: " << e.what());
+        }
     }
-    result.makeShapeWithElementMap(cut.shape, MapperTouchCut(maker, cut), {input}, op);
-    return true;
+    result.makeElementShape(maker, input, op);
+    return false;
 }
 }  // namespace
 
@@ -12311,7 +12341,8 @@ TopoShape& TopoShape::makeElementFillet(
         };
         if (!second->failed && !second->thin && !second->invalid && !second->turns
             && !second->ring && !second->reflexFirst && second->wrongWay.empty() && !second->constructed
-            && (outcome->failed || closedValid(again->Shape()))) {
+            && (outcome->failed
+                || closedValid(second->touchCut.count ? second->touchCut.shape : again->Shape()))) {
             mkFillet = again;
             input = againInput;
             inputEdges = againEdges;
@@ -12538,11 +12569,11 @@ TopoShape& TopoShape::makeElementFillet(
             );
         }
     }
-    // ops#1471: the touches cut before the naming. A result the cut makes valid (OCCT's invalid
-    // result where the band's edge touches a hole exactly) goes on as a valid one
-    Part::TouchCut touchCut;
+    // ops#1471: the touches buildDressUp() cut, before the naming. Where naming the cut result
+    // failed, OCCT's uncut result: invalid as it was, it gets no corrections
+    const Part::TouchCut& touchCut = outcome->touchCut;
     const bool touchesCut = nameDressUpResult(*this, *mkFillet, input, op, touchCut);
-    const bool invalid = outcome->invalid && !touchesCut;
+    const bool invalid = touchesCut ? outcome->invalid : outcome->rawInvalid;
     {
         // The selection's blend faces, and the rest of each contour's after them
         std::vector<TopoDS_Shape> selected;
@@ -13131,9 +13162,8 @@ TopoShape& TopoShape::makeElementChamfer(
                 );
             }
         }
-        // ops#1471: the touches cut before the naming, as the fillet's
-        Part::TouchCut touchCut;
-        nameDressUpResult(*this, mkChamfer, input, op, touchCut);
+        // ops#1471: the touches buildDressUp() cut, before the naming, as the fillet's
+        nameDressUpResult(*this, mkChamfer, input, op, outcome->touchCut);
         return *this;
     }
     return *this;  // not reached: the second pass has no setbacks that differ

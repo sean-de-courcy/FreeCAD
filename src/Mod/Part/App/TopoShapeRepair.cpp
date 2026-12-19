@@ -473,8 +473,9 @@ constexpr double touchSpread = 0.1;
 
 // How far a touch's vertex may reach to take in where its edges meet: where they cross twice a
 // depth d below Precision::Confusion(), about sqrt(2 r d) for a radius r (3.2e-6 at d=1e-12,
-// r=5); also the bound on the tolerance the cut gives the vertex
-constexpr double touchReach = 1e-4;
+// r=5, the most a test measures: three times that); also the bound on the tolerance the cut
+// gives the vertex
+constexpr double touchReach = 1e-5;
 
 bool leavesAtOnce(const TopoDS_Edge& edge, double param, const TopoDS_Edge& other)
 {

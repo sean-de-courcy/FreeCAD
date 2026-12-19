@@ -33,6 +33,33 @@ def channel(dz):
     return u.cut(Part.makeCylinder(5, 120, V(-60, 0, 23 + dz), V(1, 0, 0)))
 
 
+def roundedChannel(dz):
+    """The channel with its floor/wall rounds of radius 8 drawn in its profile (no dress-up), the
+    hole cut at 23 + dz: a base whose touches are its own"""
+    c = 8 * 0.5**0.5
+    profile = Part.Wire(
+        [
+            Part.makePolygon([V(32, -25, 10), V(-32, -25, 10)]),
+            Part.Arc(V(-32, -25, 10), V(-32 - c, -25, 18 - c), V(-40, -25, 18)).toShape(),
+            Part.makePolygon(
+                [
+                    V(-40, -25, 18),
+                    V(-40, -25, 40),
+                    V(-50, -25, 40),
+                    V(-50, -25, 0),
+                    V(50, -25, 0),
+                    V(50, -25, 40),
+                    V(40, -25, 40),
+                    V(40, -25, 18),
+                ]
+            ),
+            Part.Arc(V(40, -25, 18), V(32 + c, -25, 18 - c), V(32, -25, 10)).toShape(),
+        ]
+    )
+    u = Part.Face(profile).extrude(V(0, 50, 0))
+    return u.cut(Part.makeCylinder(5, 120, V(-60, 0, 23 + dz), V(1, 0, 0)))
+
+
 def footEdges(shape):
     """The floor/wall lines, z=10 at x=+-40"""
     names = []
@@ -146,12 +173,11 @@ class TestFilletTouch(unittest.TestCase):
                 self.checkTouch(fillet, dz, points=points)
 
     def testBaseTouchLeftAlone(self):
-        """A touch the base already has, unsplit, stays as the base has it: the channel rounded by
-        OCCT alone at dz=1e-9 (both touches apart, no vertex there), then a fillet or chamfer on an
-        outer bottom edge far from them gives OCCT's own result on that base"""
-        dz = 1e-9
-        raw = channel(dz)
-        raw = raw.makeFillet(8, [raw.Edges[int(n[4:]) - 1] for n in footEdges(raw)])
+        """A touch the base already has, unsplit, stays as the base has it: the channel with its
+        rounds of radius 8 in its profile, the hole cut at dz=1e-9 (both touches apart, no vertex
+        there), then a fillet or chamfer on an outer bottom edge far from them gives OCCT's own
+        result on that base"""
+        raw = roundedChannel(1e-9)
         touched = lambda s: [
             p for p in TOUCH_POINTS if any(v.Point.distanceToPoint(p) < 1e-6 for v in s.Vertexes)
         ]
