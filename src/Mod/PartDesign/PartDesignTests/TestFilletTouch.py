@@ -156,18 +156,24 @@ class TestFilletTouch(unittest.TestCase):
             p for p in TOUCH_POINTS if any(v.Point.distanceToPoint(p) < 1e-6 for v in s.Vertexes)
         ]
         self.assertEqual(touched(raw), [])
+        # The base's touches are real: the band's edge and the hole's circle within Confusion there
+        for point in TOUCH_POINTS:
+            vertex = Part.Vertex(point)
+            close = [e for e in raw.Edges if e.distToShape(vertex)[0] < 1e-7]
+            self.assertEqual(len(close), 2, "edges at %s" % point)
+            self.assertLess(close[0].distToShape(close[1])[0], 1e-7)
         far = [
             i
             for i, e in enumerate(raw.Edges)
             if e.BoundBox.ZMax < 1e-9 and abs(e.BoundBox.XMin - 50) < 1e-9 and e.BoundBox.XLength < 1e-9
         ]
         self.assertEqual(len(far), 1)
-        for kind in ("Fillet", "Chamfer", "Part::Fillet"):
+        for kind in ("Fillet", "Chamfer", "Part::Fillet", "Part::Chamfer"):
             with self.subTest(kind=kind):
                 base = self.doc.addObject("Part::Feature", "Rounded")
                 base.Shape = raw
-                if kind == "Part::Fillet":
-                    feature = self.doc.addObject("Part::Fillet", "PartFillet")
+                if kind.startswith("Part::"):
+                    feature = self.doc.addObject(kind, "PartDressUp")
                     feature.Base = base
                     feature.Edges = [(far[0] + 1, 2.0, 2.0)]
                 else:
@@ -184,7 +190,7 @@ class TestFilletTouch(unittest.TestCase):
                 shape = feature.Shape
                 self.assertTrue(shape.isValid())
                 self.assertEqual(touched(shape), [])
-                plain = (raw.makeChamfer if kind == "Chamfer" else raw.makeFillet)(2, [raw.Edges[far[0]]])
+                plain = (raw.makeChamfer if kind.endswith("Chamfer") else raw.makeFillet)(2, [raw.Edges[far[0]]])
                 self.assertEqual(
                     (len(shape.Faces), len(shape.Edges), len(shape.Vertexes)),
                     (len(plain.Faces), len(plain.Edges), len(plain.Vertexes)),

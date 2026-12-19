@@ -519,13 +519,12 @@ bool shareVertex(const TopoDS_Edge& first, const TopoDS_Edge& second)
     return false;
 }
 
-// The touch of two edges of a face, if they come within Precision::Confusion() of each other at one
-// isolated point inside both
-std::optional<Touch> touchOf(const TopoDS_Edge& first, const TopoDS_Edge& second)
+// The touch of two edges of a face, if they come within \a within of each other at one isolated
+// point inside both
+std::optional<Touch> touchOf(const TopoDS_Edge& first, const TopoDS_Edge& second, double within)
 {
     BRepExtrema_DistShapeShape distance(first, second);
-    if (!distance.IsDone() || distance.NbSolution() < 1
-        || distance.Value() > Precision::Confusion()) {
+    if (!distance.IsDone() || distance.NbSolution() < 1 || distance.Value() > within) {
         return std::nullopt;
     }
     // Solutions spread apart: the edges run along each other
@@ -556,11 +555,18 @@ std::optional<Touch> touchOf(const TopoDS_Edge& first, const TopoDS_Edge& second
 // How near a touch of the base's is to one of the result's for the two to be the same touch
 constexpr double touchMatch = 1e-6;
 
-// The touches in the planar faces of \a shape. \a edges is the shape's edge map, which the
-// touches index. With \a at, only the faces whose box holds one of its points are searched
+// How far apart the base's two edges may be for a touch of the base's: looser than the result's
+// Precision::Confusion(), so that a base touch just outside it, which the dress-up's copy and rebuild
+// can move just inside, is still the base's
+constexpr double baseTouchWithin = 10.0 * Precision::Confusion();
+
+// The touches in the planar faces of \a shape, edges within \a within of each other. \a edges is
+// the shape's edge map, which the touches index. With \a at, only the faces whose box holds one
+// of its points are searched
 std::vector<Touch> touchesIn(
     const TopoDS_Shape& shape,
     const TopTools_IndexedMapOfShape& edges,
+    double within,
     const std::vector<gp_Pnt>* at = nullptr
 )
 {
@@ -594,7 +600,7 @@ std::vector<Touch> touchesIn(
             }
             Bnd_Box box;
             BRepBndLib::Add(edge, box);
-            box.Enlarge(Precision::Confusion());
+            box.Enlarge(within);
             inFace.push_back(edges.FindIndex(edge));
             boxes.push_back(box);
         }
@@ -610,7 +616,7 @@ std::vector<Touch> touchesIn(
                 if (shareVertex(first, second)) {
                     continue;
                 }
-                if (auto touch = touchOf(first, second)) {
+                if (auto touch = touchOf(first, second, within)) {
                     touch->first = a;
                     touch->second = b;
                     touches.push_back(*touch);
@@ -711,7 +717,7 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
     std::vector<Touch> touches;
     try {
         TopExp::MapShapes(shape.getShape(), TopAbs_EDGE, edges);
-        touches = touchesIn(shape.getShape(), edges);
+        touches = touchesIn(shape.getShape(), edges, Precision::Confusion());
         if (!touches.empty()) {
             // A touch the base already has is left alone: the dress-ups run on a copy of the base
             // (FilletFallback::makerInput()), so the base's are told by where they are
@@ -721,7 +727,7 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
             }
             TopTools_IndexedMapOfShape baseEdges;
             TopExp::MapShapes(base.getShape(), TopAbs_EDGE, baseEdges);
-            const std::vector<Touch> before = touchesIn(base.getShape(), baseEdges, &points);
+            const std::vector<Touch> before = touchesIn(base.getShape(), baseEdges, baseTouchWithin, &points);
             touches.erase(
                 std::remove_if(
                     touches.begin(),
