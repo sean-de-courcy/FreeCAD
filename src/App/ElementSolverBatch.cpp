@@ -1348,6 +1348,16 @@ void keepHeld(GuessRecord& record, const SolverEntry& entry, const std::string& 
     record.pushHeld(std::move(level));
 }
 
+// Whether \a entry is a piece of a provisional pick that an edit split (ops#1468): its record, an
+// expansion's, keeps the element the pick held before, and that is the element the pieces expanded
+// from (their `from`), so the pieces merging back give that element again.
+bool heldBeforeSplit(const SolverEntry& entry)
+{
+    const GuessRecord& guess = entry.guess;
+    return (guess.kind == "expanded" || guess.kind == "continued") && !guess.held.empty()
+        && !entry.from.empty() && plainName(guess.held.front().name) == plainName(entry.from);
+}
+
 // The record of a provisional resolution of \a entry (ops#127): the original is the entry's, with
 // its saved fingerprint (ops#133), or the record's when the reference holds one already.
 GuessRecord guessRecordFor(const SolverEntry& entry, const char* kind)
@@ -1778,8 +1788,13 @@ bool rebuildSubList(const std::vector<SolverResolution>& resolutions,
                     }
                     else if (!held(resolution->sub, resolution->shadow)) {
                         // One sub: an element another reference holds isn't written again (the
-                        // Opus verification of fork PR 249 round 1, finding 3)
-                        add(resolution->sub, resolution->shadow, {}, froms[i], resolution->guess);
+                        // Opus verification of fork PR 249 round 1, finding 3). Pieces merged
+                        // back (ops#1468) leave their `from`.
+                        add(resolution->sub,
+                            resolution->shadow,
+                            {},
+                            resolution->clearFrom ? std::string() : froms[i],
+                            resolution->guess);
                     }
                     break;
                 case Status::Removed:
@@ -3667,6 +3682,9 @@ bool solveElementReferences(DocumentObject* feature,
                 resolution.from = mapForm(outcome.from);
                 resolution.guess =
                     guessRecordFor(entry, outcome.tier == 4 ? "continued" : "expanded");
+                // A provisional pick split: the element it held, with its record, so that the
+                // pieces merging back give the reference its record again (ops#1468)
+                keepHeld(resolution.guess, entry, std::string());
                 for (std::size_t p = 0; p < outcome.elements.size(); ++p) {
                     SolverResolution piece;
                     resolutionFor(entry, outcome.elements[p], mapForm(outcome.names[p]), piece);
@@ -3706,6 +3724,13 @@ bool solveElementReferences(DocumentObject* feature,
                         }
                         resolution.guess.alternatives.push_back(std::move(alternative));
                     }
+                    item.kind = resolution.guess.kind;
+                }
+                else if (outcome.collapsed && heldBeforeSplit(entry)) {
+                    // The pieces of a provisional pick merged back into the element it held
+                    // (ops#1468): the reference has the record it had there again
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = entry.guess.restoredAt(0);
                     item.kind = resolution.guess.kind;
                 }
                 else if (!entry.guess.empty() && !outcome.collapsed
