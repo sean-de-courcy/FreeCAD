@@ -1299,6 +1299,97 @@ class TestNamingSolver(unittest.TestCase):
         [sub] = self.savedSubs(doc, "Fillet", "Base")
         self.assertNotIn("guess", sub)
 
+    def guessedConcaveFillet(self, doc):
+        """A plate (0..40 x 0..20, 10 high), a boss (5..35 x 5..15, 5 high) drawn on its top, and
+        a fillet, radius 1, on the concave edge where the boss's back face meets the plate (y = 15,
+        z = 10). The boss's sketch is then drawn again with new geometry IDs: the reference is
+        found again by geometry and holds the new sketch edge's name with a record of the old
+        one, which never comes back. The edge's name comes from the sketch because the sketch
+        lies in the plate's top."""
+        body = models.body(doc)
+        plate = models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 40, 20), body), 10)
+        boss = models.sketch(doc, "Boss", models.rectangle(5, 5, 35, 15), body, z=10)
+        bossPad = models.pad(body, boss, 5, name="BossPad")
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (bossPad, edge("line", direction=X, through=(20, 15, 10)).one(bossPad.Shape))
+        fillet.Radius = 1
+        doc.recompute()
+        boss.deleteAllGeometry()
+        boss.addGeometry(models.polygon([(35, 15), (5, 15), (5, 5), (35, 5)]), False)
+        doc.recompute()
+        self.assertTrue(fillet.isValid())
+        [entry] = App.getReferenceReport(fillet)
+        self.assertEqual(entry["guess_kind"], "tier3")
+        return plate, bossPad, fillet
+
+    def testGuessReturnsToTheElementItHeldBeforeAnEdit(self):
+        """ops#1468: an edit and its undo give the model back. The plate grows 0.5 mm, past tier
+        3's reach (d_max 0.47 here): the boss's sketch now lies inside the plate, the concave
+        edge comes from the fusion and the sketch edge's name is gone, so the guessed reference
+        is solved again (a wide guess). Restoring the height brings the sketch edge's name back
+        at its place: the reference returns to it, with the record it had before the edit."""
+        # Arrange
+        doc = self.newDocument()
+        plate, bossPad, fillet = self.guessedConcaveFillet(doc)
+        concave = edge("line", direction=X, through=(20, 15, 10))
+        before = fillet.Base[1]
+        self.assertEqual(before, concave.one(bossPad.Shape))
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        original = saved["orig"]
+        plate.Length = 10.5
+        doc.recompute()
+        self.assertTrue(fillet.isValid())
+
+        # Act
+        plate.Length = 10
+        doc.recompute()
+
+        # Assert
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], concave.one(bossPad.Shape))
+        self.assertEqual(fillet.Base[1], before)
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [entry] = App.getReferenceReport(fillet)
+        self.assertEqual(entry["guess_kind"], "tier3")
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        self.assertEqual(sub["orig"], original)
+        # the record as it was, its alternatives too, with nothing of the edit left
+        self.assertEqual(sub, saved)
+
+    def testGuessReturnsToTheElementItHeldAfterReopening(self):
+        """ops#1468: the element held before the edit is saved with the record, so the undo
+        brings the reference back after the document is saved and opened again."""
+        # Arrange
+        doc = self.newDocument()
+        plate, bossPad, fillet = self.guessedConcaveFillet(doc)
+        concave = edge("line", direction=X, through=(20, 15, 10))
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        plateName = plate.Name
+        plate.Length = 10.5
+        doc.recompute()
+        folder = tempfile.mkdtemp(prefix="NamingSolver")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "Edited.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        doc = App.openDocument(path)
+        self.documents.append(doc.Name)
+
+        # Act
+        doc.getObject(plateName).Length = 10
+        doc.recompute()
+
+        # Assert
+        fillet = doc.getObject("Fillet")
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], concave.one(doc.getObject("BossPad").Shape))
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        self.assertEqual(sub, saved)
+
     def testWarningAndRecordAreReopened(self):
         """Saved and opened again, the fillet shows its warning before any recompute, and the
         report lists the reference with its original."""

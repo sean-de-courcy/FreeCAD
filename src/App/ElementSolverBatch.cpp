@@ -1314,6 +1314,40 @@ bool madeByItsTarget(const SolverEntry& entry)
         && !last.hasMapperFlag(Data::MAPPER_FLAG_MODIFIED);
 }
 
+// A re-pick of a reference that holds a record (ops#1468): the new \a record keeps the element
+// the reference held, its fingerprint and its record, so that the probe can return it there once
+// the edit is undone (its name gives it again where it was). Not from a missing name, nor for
+// records no probe returns (a split or a continuation expanded, an index carry, a rejection).
+void keepHeld(GuessRecord& record, const SolverEntry& entry, const std::string& picked)
+{
+    if (entry.guess.empty() || entry.guessed || record.origName.empty()) {
+        return;
+    }
+    const std::string& kind = entry.guess.kind;
+    if (kind == "expanded" || kind == "continued" || kind == "index" || kind == "rejected") {
+        return;
+    }
+    const std::string& name = entry.oldName.empty() ? entry.exactName : entry.oldName;
+    // The element held: a missing entry's stored index (an element gone, so any pick differs,
+    // even one under the same number); an exact entry's index as stored, the pick moving only
+    // if it is another element than the one the name gives now
+    const bool exact = entry.kind == SolverEntry::Kind::Exact;
+    const std::string& index =
+        exact && !entry.storedIndex.empty() ? entry.storedIndex : entry.oldIndex;
+    if (name.empty() || Data::hasMissingElement(name.c_str()) || index.empty()
+        || Data::hasMissingElement(index.c_str()) || entry.oldFingerprint.empty()
+        || (exact && picked == entry.oldIndex) || name == record.origName) {
+        return;
+    }
+    GuessRecord::Held level;
+    level.name = name;
+    level.index = index;
+    level.fingerprint = entry.oldFingerprint;
+    level.kind = kind;
+    level.alternatives = entry.guess.alternatives;
+    record.pushHeld(std::move(level));
+}
+
 // The record of a provisional resolution of \a entry (ops#127): the original is the entry's, with
 // its saved fingerprint (ops#133), or the record's when the reference holds one already.
 GuessRecord guessRecordFor(const SolverEntry& entry, const char* kind)
@@ -1324,6 +1358,7 @@ GuessRecord guessRecordFor(const SolverEntry& entry, const char* kind)
         guess.origName = entry.guess.origName;
         guess.origIndex = entry.guess.origIndex;
         guess.origFingerprint = entry.guess.origFingerprint;
+        guess.held = entry.guess.held;
     }
     else {
         guess.origName = entry.oldName.empty() ? entry.exactName : entry.oldName;
@@ -1910,7 +1945,7 @@ bool solveElementReferences(DocumentObject* feature,
         }
         // Whether the target's frame moved since the record, for every entry (a missing one's
         // picks are judged by it too): the reference's record, a snap-back probe's original
-        const std::string& record = entry.guessed ? entry.guess.origFingerprint
+        const std::string& record = entry.guessed ? entry.probeFingerprint()
                                                   : entry.oldFingerprint;
         if (framedRecord(record)) {
             if (!frameRead) {
@@ -2509,20 +2544,29 @@ bool solveElementReferences(DocumentObject* feature,
             // record saved before ops#133 has no original fingerprint: a piece's never snaps
             // back by name, the others do as they did. A reverse update leaves it for the next.
             std::set<std::pair<const PropertyLinkBase*, int>> snapped;
+            // Per reference, the probe it snaps back to: the original's, else the newest element
+            // held before a later re-pick that is back (ops#1468)
+            std::map<std::pair<const PropertyLinkBase*, int>, const SolverEntry*> backTo;
+            auto better = [](const SolverEntry* a, const SolverEntry* b) {
+                // the original's (-1) first, then the newest level
+                return a->heldLevel < b->heldLevel;
+            };
             for (const auto* entry : entries) {
                 if (!entry->guessed || reverse) {
                     continue;
                 }
-                if (!entry->oldIndex.empty()) {
+                const bool held = entry->heldLevel >= 0;
+                if (!held && !entry->oldIndex.empty()) {
                     originalNow[{entry->prop, entry->index}] = entry->oldIndex;
                 }
                 bool back = false;
                 // (read mapped when the chain moved as one piece, decision 218)
-                const auto original = recordOf(*entry, entry->guess.origFingerprint, tolerances.angle);
+                const auto original = recordOf(*entry, entry->probeFingerprint(), tolerances.angle);
                 if (!original.isValid()) {
-                    // By its name alone: not on a pass-through (ops#549)
-                    back = entry->guess.origFingerprint.empty() && entry->guess.kind != "piece"
-                        && entry->guess.kind != "equivalent"
+                    // By its name alone: not on a pass-through (ops#549); an element held is
+                    // never taken back without its fingerprint
+                    back = !held && entry->guess.origFingerprint.empty()
+                        && entry->guess.kind != "piece" && entry->guess.kind != "equivalent"
                         && passThroughOf(*entry) == PassThrough::None;
                 }
                 else if (entry->turned || entry->frame) {
@@ -2539,22 +2583,39 @@ bool solveElementReferences(DocumentObject* feature,
                 if (!back) {
                     FC_LOG(
                         referenceName(entry->prop)
-                        << "[" << entry->index << "]: the original " << entry->guess.origIndex
-                        << "'s name gives " << entry->oldIndex << ", not the original as saved; "
+                        << "[" << entry->index << "]: the "
+                        << (held ? "element held before, " + entry->guess.held[static_cast<std::size_t>(entry->heldLevel)].index
+                                 : "original " + entry->guess.origIndex)
+                        << "'s name gives " << entry->oldIndex << ", not that element as saved; "
                         << entry->guessedIndex << " is kept"
                     );
                     continue;
                 }
-                // The original is back: the reference snaps back to it, its record goes and its
-                // fingerprint is measured anew.
+                auto& best = backTo[{entry->prop, entry->index}];
+                if (!best || better(entry, best)) {
+                    best = entry;
+                }
+            }
+            for (const auto& [key, entry] : backTo) {
                 SolverResolution resolution;
                 resolutionFor(*entry, entry->oldIndex, entry->exactName, resolution);
+                if (entry->heldLevel >= 0) {
+                    // An element held before a re-pick is back: the reference returns to it with
+                    // the record it had there (its warning, alternatives and older levels)
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess =
+                        entry->guess.restoredAt(static_cast<std::size_t>(entry->heldLevel));
+                }
+                // (The original is back: the reference snaps back to it, its record goes and its
+                // fingerprint is measured anew.)
                 resolutions[entry->prop].push_back(resolution);
-                snapped.emplace(entry->prop, entry->index);
+                snapped.insert(key);
                 FC_LOG(
                     referenceName(entry->prop)
                     << "[" << entry->index << "]: " << entry->guessedIndex << " -> "
-                    << entry->oldIndex << " (the original " << entry->guess.origIndex << " is back)"
+                    << entry->oldIndex
+                    << (entry->heldLevel >= 0 ? " (an element held before a re-pick is back)"
+                                              : " (the original is back)")
                 );
             }
             entries.erase(
@@ -3633,6 +3694,7 @@ bool solveElementReferences(DocumentObject* feature,
                     resolution.status = SolverResolution::Status::Guessed;
                     resolution.guess =
                         guessRecordFor(entry, outcome.tier == 2 ? "tier2" : "tier3");
+                    keepHeld(resolution.guess, entry, outcome.element);
                     for (std::size_t c = 0; c < outcome.candidates.size(); ++c) {
                         GuessRecord::Alternative alternative;
                         alternative.index = outcome.candidates[c];
@@ -3684,6 +3746,7 @@ bool solveElementReferences(DocumentObject* feature,
                 resolutionFor(entry, outcome.element, mapForm(outcome.name), resolution);
                 resolution.status = SolverResolution::Status::Guessed;
                 resolution.guess = guessRecordFor(entry, outcome.guessKind.c_str());
+                keepHeld(resolution.guess, entry, outcome.element);
                 for (std::size_t c = 1; c < outcome.candidates.size(); ++c) {
                     GuessRecord::Alternative alternative;
                     alternative.index = outcome.candidates[c];

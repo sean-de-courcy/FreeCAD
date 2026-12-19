@@ -680,7 +680,8 @@ names it.
 | `feat/i1303-fillet-contract-report` | feat | ops#1303 | - | `integration` `0eadf8059a` | `1ba3a52e55` (fork PR 734), 2026-12-17 | never (fork feature) |
 | `fix/i1463-boolean-speed` | fix | ops#1463 | - | `integration` `1ba3a52e55` | `c589410c4a` (fork PR 733), 2026-12-18 | never (fork fix; the refine's spoiled check by `checkValid`, the result check skips input faces checked valid; `FREECAD_CH_VALID_INPUT_FACES=off\|verify`) |
 | `fix/i1463-c2` | fix | ops#1463 | - | `integration` `c589410c4a` | `ea729343c8` (fork PR 735), 2026-12-18 | never (fork fix; kernel-9's by-parts check batches the holes clear of a planar face's outer wire in rectangles; counter `check.interiorHoles`) |
-| `fix/i1464-rim-names` | fix | ops#1464 | - | `integration` `c589410c4a` | (fork PR 736) | never (fork fix; an ordered twin group joined back into one edge is the old element joined again, and a closed edge's twin at the saved place is the old split's piece) |
+| `fix/i1464-rim-names` | fix | ops#1464 | - | `integration` `c589410c4a` | `afe7b78b46` (fork PR 736), 2026-12-19 | never (fork fix; an ordered twin group joined back into one edge is the old element joined again, and a closed edge's twin at the saved place is the old split's piece) |
+| `fix/i1468-restore-rebound` | fix | ops#1468 | - | `integration` `ea729343c8` | (fork PR 737) | never (fork fix; a guessed reference keeps the elements it held before re-picks and an undo returns it there) |
 
 ## Fork-only commits in carried topics
 
