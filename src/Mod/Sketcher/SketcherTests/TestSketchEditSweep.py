@@ -458,9 +458,10 @@ class TestSketchEditSweep(unittest.TestCase):
             with self.subTest(variant=variant):
                 self._extSweep(variant, self.TURNS, False)
 
-    # ops#1455 1b: from the drawn geometry no solver converges for a turn of about 90 degrees or
-    # more about a point other than the held one; the conflict path then reports -3 or -4. The
-    # same turn in smaller steps, or from the solution placed by hand, solves.
+    # ops#1455 1b: an external line turned by 90 degrees or more reads as reversed (its direction
+    # against the old one, SketchObjectExternal.cpp), so the Tangent's saved side is read again
+    # from the arc's old place and flips when that place is across the turned line; the solve
+    # then reports -3 or -4. Smaller steps, or the arc placed at the solution by hand, solve.
     def _wideTurns(self, variant):
         sk = self._probeAExternal(variant)
         return self._run(
@@ -487,6 +488,42 @@ class TestSketchEditSweep(unittest.TestCase):
     @unittest.expectedFailure
     def testProbeAExternalWideTurnsPointOn(self):
         self.assertEqual(self._wideTurns("pointon"), [])
+
+    # The same flip with one free DoF is silent: an arc from an external line's end, Coincident,
+    # Tangent and a Radius (its end free). The line moved (7, 3) and turned -90 or 180 degrees
+    # about (10, 0) solves 0 with the arc mirrored across the line (ops#1455 1b).
+    def _freeEndTurns(self):
+        src = self.doc.addObject("Part::Feature", "L1")
+        src.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(src.Name, "Edge1")
+        sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(10, 10, 0), V(0, 0, 1), 10), -math.pi / 2, 0.0)
+        )
+        C = Sketcher.Constraint
+        sk.addConstraint([C("Coincident", 0, 1, -3, 2), C("Tangent", 0, -3), C("Radius", 0, 10)])
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        bad = []
+        for deg in (30, 120, -90, 180):
+            at = App.Placement(V(7, 3, 0), App.Rotation(V(0, 0, 1), deg), V(10, 0, 0))
+            src.Placement = at
+            self.doc.recompute()
+            rc = sk.solve()
+            arc = sk.Geometry[0]
+            off = max(
+                (arc.Center - at.multVec(V(10, 10, 0))).Length,
+                (arc.StartPoint - at.multVec(V(10, 0, 0))).Length,
+                abs(arc.Radius - 10),
+            )
+            if rc != 0 or not off < 1e-6:
+                bad.append((deg, rc, round(off, 3)))
+        return bad
+
+    @unittest.expectedFailure
+    def testProbeAExternalFreeEndTurns(self):
+        self.assertEqual(self._freeEndTurns(), [])
 
 
 if __name__ == "__main__":
