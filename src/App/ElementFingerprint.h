@@ -241,7 +241,7 @@ struct AppExport ElementFingerprint
     /// an older record (version 8 or lower).
     int codeSiblings = 0;
     /// A twin edge's end faces (version 10, ops#1472, `notes/rim-twin-ends-1472.md` D1): for each of
-    /// its two ends, in the edge's vertex order, the sorted digests (nameDigest()) of every name of
+    /// its two ends, from its outline's start to its end, the sorted digests (nameDigest()) of every name of
     /// every face of the target that holds that end and not the edge: what cut the edge there.
     /// Taken only for an edge with two or more twins and two distinct ends, each with 1 to
     /// MaxEndFaces digests; empty otherwise and in an older record.

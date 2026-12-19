@@ -6801,18 +6801,29 @@ TEST(SolveOwner, sourceTwinWithAFaceAtBothSavedEndsBreaks)
 namespace
 {
 
-// ribbedRimFillet() with an edge Edge300 outside the pick's group, named \a name, between the
-// pick's ribs (its ends turned)
-SolveInput withEdgeBetweenTheRibs(const std::string& name)
+// ribbedRimFillet() with an edge Edge300 outside the pick's group (another pad's rim, so no twin
+// of it), measured off the place (the bottom rim's arc), between the pick's ribs (its ends turned);
+// \a flags its rim section's flags (PRJ: the far end)
+SolveInput withEdgeBetweenTheRibs(const std::vector<std::string>& flags)
 {
     auto input = ribbedRimFillet();
-    input.pool["Edge"].push_back(element("Edge300", {name}));
+    const std::string other = rimFillet(section({}, {sketchEdge(5)}, 8, "XTR", 0, 'E', flags), "0", {"MOD"});
+    input.pool["Edge"].push_back(element("Edge300", {other}));
     auto ends = input.endFacesOf;
     input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
         if (index == "Edge300") {
             return {{ribAt(120)}, {ribAt(60)}};
         }
         return ends(index);
+    };
+    auto measured = input.fingerprintOf;
+    input.fingerprintOf = [measured](const std::string& index) {
+        if (index == "Edge300") {
+            auto fp = runs(arcOf(10, 60, 120, Base::Vector3d(0, 0, 0)), 120, 60, Base::Vector3d(0, 0, 0));
+            fp.sides = rimArcSides();
+            return fp;
+        }
+        return measured(index);
     };
     return input;
 }
@@ -6823,8 +6834,9 @@ TEST(SolveOwner, sourceTwinWhoseEndFacesAnotherFarEdgeHoldsBreaks)
 {
     // Review c2f34 skeptic, F2: an edge outside the pick's group, named as the old one could be
     // (its copies, the far-end flag: the far rim brought down by the pads reversed), has the same
-    // end faces. The ends are tested over the whole pool.
-    expectOrderBreak(Data::solveOwner(withEdgeBetweenTheRibs(rimFillet(rimCircle, "0of2", {"MOD", "ORD", "CLS"})))[0]);
+    // end faces. The ends are tested over the pool's edges like the old name (review c2f34 r1, 1:
+    // fails without that loop).
+    expectOrderBreak(Data::solveOwner(withEdgeBetweenTheRibs({"PRJ"}))[0]);
 }
 
 TEST(SolveOwner, sourceTwinWhoseEndFacesANearEdgeHoldsBindsWarned)
@@ -6832,8 +6844,23 @@ TEST(SolveOwner, sourceTwinWhoseEndFacesANearEdgeHoldsBindsWarned)
     // The ribs cut the boss's whole height (ops#1464's ribbed boss), so the near rim's piece
     // between the same ribs has the same end faces; it has no far-end flag, so it can't be the old
     // element and is no rival.
-    const std::string nearPiece = section({}, {sketchEdge(1)}, 7, "XTR", 0, 'E', {});
-    expectRenamedBind(Data::solveOwner(withEdgeBetweenTheRibs(nearPiece))[0]);
+    expectRenamedBind(Data::solveOwner(withEdgeBetweenTheRibs({}))[0]);
+}
+
+TEST(SolveOwner, sourceTwinWhoseEndsHoldBothSavedEndsBreaks)
+{
+    // Review c2f34 r1, 5: each of the pick's ends now holds both saved ends' faces, so neither
+    // pairing tells the hand.
+    auto input = ribbedRimFillet();
+    auto ends = input.endFacesOf;
+    input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
+        if (index == "Edge101") {
+            const auto both = endOf({ribAt(60), ribAt(120)});
+            return {both, both};
+        }
+        return ends(index);
+    };
+    expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
 TEST(SolveOwner, sourceTwinWithoutTheOldFarEndFlagBreaks)
@@ -6863,9 +6890,8 @@ TEST(SolveOwner, sourceTwinWithoutTheOldFarEndFlagBreaks)
         twins.push_back(near5(k));
     }
     input.entries[0].nameMatches = twins;
-    const auto outcome = Data::solveOwner(input)[0];
-    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
-    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
+    // Pinned to the order test's break (review c2f34 r1, 2: fails without the flag test)
+    expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
 TEST(SolveOwner, sourceTwinWhoseEndFacesAnotherTwinHoldsTooBreaks)

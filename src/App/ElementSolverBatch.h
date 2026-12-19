@@ -420,8 +420,8 @@ AppExport bool elementTwinCentroid(
  */
 AppExport int elementCodeSiblings(const GeoFeature* geo, const char* element);
 
-/** The faces of \a geo's shape at each end of the edge \a element (`Edge7`), in the edge's vertex
- * order: per end, the faces holding that vertex and not the edge (index names, ops#1472). False for
+/** The faces of \a geo's shape at each end of the edge \a element (`Edge7`), from its
+ * outline's start (`pointsAlong()`) to its end: per end, the faces holding that vertex and not the edge (index names, ops#1472). False for
  * another element type, an edge without two distinct ends, or when it can't be told. Part sets it;
  * without it no edge has end faces.
  */

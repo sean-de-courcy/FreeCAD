@@ -7718,12 +7718,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // a mirror's arc moved onto the place keeps sources, maker, sides and place) with the old
         // name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings its near rim to
         // where the far one was, same source and maker): one that could be the old element
+        std::optional<std::pair<std::vector<std::pair<std::string, std::string>>, bool>> oldIdentity;
         auto likeOldName = [&](int position) {
+            if (!oldIdentity) {
+                oldIdentity.emplace(copyContexts(oldName), hasFarEndInLineage(oldName));
+            }
             const auto& names = pool.elements[position].names;
-            const auto contexts = copyContexts(oldName);
-            const bool farEnd = hasFarEndInLineage(oldName);
             return std::any_of(names.begin(), names.end(), [&](const auto& n) {
-                return copyContexts(n) == contexts && hasFarEndInLineage(n) == farEnd;
+                return copyContexts(n) == oldIdentity->first && hasFarEndInLineage(n) == oldIdentity->second;
             });
         };
         // The pick at \a position could be the old element by name (likeOldName()), holds the
@@ -7803,19 +7805,40 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     && ((straight && within(survivors[0], now[0]) && within(survivors[1], now[1]))
                         || (crossed && within(survivors[0], now[1]) && within(survivors[1], now[0])));
             };
-            // The pick's pairing: its outline's start nearer the saved start than its end is
+            // The pick's pairing: its outline's start nearer the saved start than its end is, by
+            // more than d_max (an edge whose ends nearly meet pairs by noise: review c2f34 r1, 6).
+            // It holds the survivors in that pairing only (r1, 5: both ends now holding both
+            // saved ends' faces tell nothing of the hand).
             const Base::Vector3d& start = saved->outline.front();
             const Base::Vector3d& finish = saved->outline.back();
-            const double straight = Base::Distance(own.outline.front(), start) + Base::Distance(own.outline.back(), finish);
-            const double crossed = Base::Distance(own.outline.front(), finish) + Base::Distance(own.outline.back(), start);
-            if (straight == crossed
-                || !holds(input.endFacesOf(pool.elements[position].index), straight < crossed, crossed < straight)) {
+            const double straight = Base::Distance(own.outline.front(), start)
+                + Base::Distance(own.outline.back(), finish);
+            const double crossed = Base::Distance(own.outline.front(), finish)
+                + Base::Distance(own.outline.back(), start);
+            const auto pickEnds = input.endFacesOf(pool.elements[position].index);
+            if (std::abs(straight - crossed) <= input.tolerances.distance * input.diagonal
+                || !holds(pickEnds, straight < crossed, crossed < straight)
+                || holds(pickEnds, crossed < straight, straight < crossed)) {
                 return false;
             }
+            // A rival whose ends can't be measured (an end with no named face, or over
+            // MaxEndFaces) refuses too, if it is open (review c2f34 r1, 4); a closed edge has no
+            // ends to hold
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
-                if (static_cast<int>(k) != position && likeOldName(static_cast<int>(k))
-                    && holds(input.endFacesOf(pool.elements[k].index), true, true)) {
+                if (static_cast<int>(k) == position || !likeOldName(static_cast<int>(k))) {
+                    continue;
+                }
+                const auto ends = input.endFacesOf(pool.elements[k].index);
+                if (holds(ends, true, true)) {
                     return false;
+                }
+                if (ends.empty()) {
+                    const auto& outline = fingerprintOf(pool.elements[k]).outline;
+                    if (outline.size() >= 2
+                        && Base::Distance(outline.front(), outline.back())
+                            > input.tolerances.distance * input.diagonal) {
+                        return false;
+                    }
                 }
             }
             return true;
