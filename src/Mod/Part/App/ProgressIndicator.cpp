@@ -51,6 +51,7 @@
 #include <condition_variable>
 #include <exception>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -105,13 +106,16 @@
 #include <BRepCheck_Wire.hxx>
 #include <BRepLib_MakePolygon.hxx>
 #include <BRepTools.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box2d.hxx>
+#include <Geom2d_Curve.hxx>
 #include <Geom_Surface.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_ProgramError.hxx>
+#include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -2657,21 +2661,9 @@ bool faceValidByParts(const TopoDS_Face& face)
             holes.push_back(it.Value());
         }
     }
-    // The holes in batches with the outer wire: the holes' own checks, their orientation, inside
-    // the outer wire, and each two holes of a batch
-    for (std::size_t first = 0; first < holes.size(); first += holesPerPart) {
-        TopoDS_Face part = TopoDS::Face(face.EmptyCopied());
-        BRep_Builder builder;
-        builder.Add(part, outer);
-        for (std::size_t k = first; k < std::min(holes.size(), first + holesPerPart); ++k) {
-            builder.Add(part, holes[k]);
-        }
-        if (!wholeFaceValid(part)) {
-            return false;
-        }
-    }
-    // Two holes whose boxes in the parameters overlap, each two once (a sweep along u): crossing
-    // or nested holes overlap there. The margin, a millionth of the face's span, only adds pairs
+    // Two holes whose boxes in the parameters overlap are checked together below (a sweep along
+    // u): crossing or nested holes overlap there. The margin, a millionth of the face's span,
+    // only adds pairs
     Bnd_Box2d all;
     BRepTools::AddUVBounds(face, all);
     double u0 = 0;
@@ -2697,26 +2689,11 @@ bool faceValidByParts(const TopoDS_Face& face)
         box.Get(b.u0, b.v0, b.u1, b.v1);
         boxes.push_back({b.u0 - margin, b.v0 - margin, b.u1 + margin, b.v1 + margin, k});
     }
-    std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.u0 < b.u0; });
-    // On a plane a pair's part holds a rectangle around the two holes as its outer wire, not the
-    // face's (ops#1103). The part only has to find two holes that cross, touch or nest, which
-    // OCCT finds between the holes alone; each hole already met the real outer wire in its batch.
-    // The real one was checked again from nothing in every pair's part (its edges projected onto
-    // the plane, its classifier): a plate of 900 holes with a 1000-edge outline took 190 s.
-    // Other surfaces keep the real outer wire (a rectangle in the parameters is not one there).
     const bool onPlane = BRepAdaptor_Surface(face, Standard_False).GetType() == GeomAbs_Plane;
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);  // located, as the holes
-    auto pairValid = [&](const Box& a, const Box& b) {
-        const TopoDS_Shape& first = holes[a.hole];
-        const TopoDS_Shape& second = holes[b.hole];
-        if (!onPlane || surface.IsNull()) {
-            return partValid(face, {&outer, &first, &second});
-        }
-        double bu0 = std::min(a.u0, b.u0);
-        double bv0 = std::min(a.v0, b.v0);
-        double bu1 = std::max(a.u1, b.u1);
-        double bv1 = std::max(a.v1, b.v1);
-        // Wide enough that the rectangle never touches a hole: a tenth of the pair's span
+    // On a plane a part may hold a rectangle around its holes as its outer wire, not the face's
+    // (ops#1103): wide enough that it never touches a hole, a tenth of the holes' span
+    auto rectangle = [&](double bu0, double bv0, double bu1, double bv1) -> TopoDS_Shape {
         const double grow = std::max(0.1 * std::hypot(bu1 - bu0, bv1 - bv0), margin);
         bu0 -= grow;
         bv0 -= grow;
@@ -2733,18 +2710,239 @@ bool faceValidByParts(const TopoDS_Face& face)
             Standard_True
         );
         if (!polygon.IsDone()) {
-            return partValid(face, {&outer, &first, &second});
+            return {};
         }
         TopoDS_Shape box = polygon.Wire();
         if (face.Orientation() == TopAbs_REVERSED) {
             box.Reverse();
+        }
+        return box;
+    };
+    // Interior holes (ops#1463 C2): on a plane, a hole whose box, grown by its largest tolerance,
+    // meets no outer-wire edge's box grown by the edge's, and a point of which classifies strictly
+    // inside the outer wire, can neither cross the outer wire (OCCT's wire crossing test reads the
+    // pcurves at 1e-10, the tolerances only excuse shared vertices) nor lie outside it (it is
+    // connected and doesn't meet it). What a part with the real outer wire adds over a rectangle
+    // is only those two, so its batches take a rectangle: a batch of 30 such holes in a 300-edge
+    // outline took 0.13-0.16 s with it, 0.016 s without
+    std::vector<char> interior(holes.size(), 0);
+    if (onPlane && !surface.IsNull()) {
+        std::vector<Bnd_Box2d> outerBoxes;
+        for (TopoDS_Iterator it(outer); it.More(); it.Next()) {
+            if (it.Value().ShapeType() != TopAbs_EDGE) {
+                outerBoxes.clear();
+                break;
+            }
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Value());
+            Bnd_Box2d box;
+            BRepTools::AddUVBounds(face, edge, box);
+            if (box.IsVoid()) {
+                outerBoxes.clear();
+                break;
+            }
+            double tolerance = BRep_Tool::Tolerance(edge);
+            for (TopoDS_Iterator vertex(edge); vertex.More(); vertex.Next()) {
+                if (vertex.Value().ShapeType() == TopAbs_VERTEX) {
+                    tolerance = std::max(tolerance, BRep_Tool::Tolerance(TopoDS::Vertex(vertex.Value())));
+                }
+            }
+            box.Enlarge(tolerance + margin);
+            outerBoxes.push_back(box);
+        }
+        // As OCCT's ClassifyWires classifies: a forward copy holding the outer wire alone, as the
+        // face's own TShape holds it (a reversed face's composed wire would read as a hole)
+        const TopoDS_Wire outerForward = BRepTools::OuterWire(TopoDS::Face(face.Oriented(TopAbs_FORWARD)));
+        TopoDS_Face outerOnly = TopoDS::Face(face.EmptyCopied());
+        outerOnly.Orientation(TopAbs_FORWARD);
+        BRep_Builder builder;
+        if (!outerForward.IsNull()) {
+            builder.Add(outerOnly, outerForward);
+        }
+        std::unique_ptr<BRepTopAdaptor_FClass2d> classifier;
+        if (!outerBoxes.empty() && !outerForward.IsNull()) {
+            classifier = std::make_unique<BRepTopAdaptor_FClass2d>(outerOnly, Precision::PConfusion());
+            if (classifier->PerformInfinitePoint() != TopAbs_OUT) {
+                classifier.reset();
+            }
+        }
+        for (std::size_t k = 0; classifier && k < holes.size(); ++k) {
+            const TopoDS_Shape& hole = holes[k];
+            if (hole.Orientation() != TopAbs_FORWARD && hole.Orientation() != TopAbs_REVERSED) {
+                continue;
+            }
+            double tolerance = 0.0;
+            TopoDS_Edge first;
+            bool plain = true;
+            for (TopoDS_Iterator edge(hole); edge.More() && plain; edge.Next()) {
+                if (edge.Value().ShapeType() != TopAbs_EDGE) {
+                    plain = false;
+                    break;
+                }
+                if (first.IsNull()) {
+                    first = TopoDS::Edge(edge.Value());
+                }
+                tolerance = std::max(tolerance, BRep_Tool::Tolerance(TopoDS::Edge(edge.Value())));
+                for (TopoDS_Iterator vertex(edge.Value()); vertex.More(); vertex.Next()) {
+                    if (vertex.Value().ShapeType() == TopAbs_VERTEX) {
+                        tolerance = std::max(tolerance, BRep_Tool::Tolerance(TopoDS::Vertex(vertex.Value())));
+                    }
+                }
+            }
+            if (!plain || first.IsNull()) {
+                continue;
+            }
+            Bnd_Box2d box;
+            box.Update(boxes[k].u0, boxes[k].v0, boxes[k].u1, boxes[k].v1);
+            box.Enlarge(tolerance);
+            if (std::ranges::any_of(outerBoxes, [&box](const Bnd_Box2d& edgeBox) {
+                    return !box.IsOut(edgeBox);
+                })) {
+                continue;
+            }
+            double f = 0;
+            double l = 0;
+            const Handle(Geom2d_Curve) pcurve = BRep_Tool::CurveOnSurface(first, face, f, l);
+            if (pcurve.IsNull()) {
+                continue;
+            }
+            if (classifier->Perform(pcurve->Value(0.5 * (f + l))) == TopAbs_IN) {
+                interior[k] = 1;
+            }
+        }
+    }
+    // The batches: interior holes by position (strips along u, then along v; ties by index), so
+    // neighbours share a batch and fewer pairs cross batches; the others in their order, with the
+    // outer wire. Each hole's batch is recorded for the pairs below
+    std::vector<std::size_t> batchOf(holes.size(), 0);
+    std::vector<std::vector<std::size_t>> withOuter;
+    std::vector<std::vector<std::size_t>> inRectangle;
+    {
+        std::vector<std::size_t> inner;
+        std::vector<std::size_t> rest;
+        for (std::size_t k = 0; k < holes.size(); ++k) {
+            (interior[k] ? inner : rest).push_back(k);
+        }
+        for (std::size_t first = 0; first < rest.size(); first += holesPerPart) {
+            withOuter.emplace_back(
+                rest.begin() + static_cast<std::ptrdiff_t>(first),
+                rest.begin() + static_cast<std::ptrdiff_t>(std::min(rest.size(), first + holesPerPart))
+            );
+        }
+        if (!inner.empty()) {
+            auto centreU = [&boxes](std::size_t k) { return 0.5 * (boxes[k].u0 + boxes[k].u1); };
+            auto centreV = [&boxes](std::size_t k) { return 0.5 * (boxes[k].v0 + boxes[k].v1); };
+            double lo = centreU(inner.front());
+            double hi = lo;
+            for (std::size_t k : inner) {
+                lo = std::min(lo, centreU(k));
+                hi = std::max(hi, centreU(k));
+            }
+            const auto strips = static_cast<double>(std::max<std::size_t>(
+                1,
+                static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(inner.size()) / holesPerPart)))
+            ));
+            const double width = (hi - lo) / strips;
+            auto strip = [&](std::size_t k) {
+                return width > 0 ? std::min(strips - 1, std::floor((centreU(k) - lo) / width)) : 0.0;
+            };
+            std::ranges::sort(inner, [&](std::size_t a, std::size_t b) {
+                const double sa = strip(a);
+                const double sb = strip(b);
+                if (sa != sb) {
+                    return sa < sb;
+                }
+                if (centreV(a) != centreV(b)) {
+                    return centreV(a) < centreV(b);
+                }
+                return a < b;
+            });
+            for (std::size_t first = 0; first < inner.size(); first += holesPerPart) {
+                inRectangle.emplace_back(
+                    inner.begin() + static_cast<std::ptrdiff_t>(first),
+                    inner.begin() + static_cast<std::ptrdiff_t>(std::min(inner.size(), first + holesPerPart))
+                );
+            }
+        }
+        std::size_t id = 0;
+        for (const auto* batches : {&withOuter, &inRectangle}) {
+            for (const auto& batch : *batches) {
+                for (std::size_t k : batch) {
+                    batchOf[k] = id;
+                }
+                ++id;
+            }
+        }
+        stepCount("check.interiorHoles", static_cast<long>(inner.size()));
+    }
+    // The batches with the outer wire: the holes' own checks, their orientation, inside the outer
+    // wire, and each two holes of a batch. With none, the outer wire alone
+    for (const auto& batch : withOuter) {
+        TopoDS_Face part = TopoDS::Face(face.EmptyCopied());
+        BRep_Builder builder;
+        builder.Add(part, outer);
+        for (std::size_t k : batch) {
+            builder.Add(part, holes[k]);
+        }
+        if (!wholeFaceValid(part)) {
+            return false;
+        }
+    }
+    if (withOuter.empty() && !partValid(face, {&outer})) {
+        return false;
+    }
+    // The interior batches in a rectangle around each: the holes' own checks, their orientation
+    // and each two holes of a batch
+    for (const auto& batch : inRectangle) {
+        double bu0 = boxes[batch.front()].u0;
+        double bv0 = boxes[batch.front()].v0;
+        double bu1 = boxes[batch.front()].u1;
+        double bv1 = boxes[batch.front()].v1;
+        for (std::size_t k : batch) {
+            bu0 = std::min(bu0, boxes[k].u0);
+            bv0 = std::min(bv0, boxes[k].v0);
+            bu1 = std::max(bu1, boxes[k].u1);
+            bv1 = std::max(bv1, boxes[k].v1);
+        }
+        TopoDS_Face part = TopoDS::Face(face.EmptyCopied());
+        BRep_Builder builder;
+        const TopoDS_Shape box = rectangle(bu0, bv0, bu1, bv1);
+        builder.Add(part, box.IsNull() ? TopoDS_Shape(outer) : box);
+        for (std::size_t k : batch) {
+            builder.Add(part, holes[k]);
+        }
+        if (!wholeFaceValid(part)) {
+            return false;
+        }
+    }
+    std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.u0 < b.u0; });
+    // On a plane a pair's part holds a rectangle around the two holes as its outer wire, not the
+    // face's (ops#1103). The part only has to find two holes that cross, touch or nest, which
+    // OCCT finds between the holes alone; each hole met the real outer wire in its batch, or was
+    // shown clear of it and inside it. The real one was checked again from nothing in every
+    // pair's part (its edges projected onto the plane, its classifier): a plate of 900 holes with
+    // a 1000-edge outline took 190 s. Other surfaces keep the real outer wire (a rectangle in the
+    // parameters is not one there).
+    auto pairValid = [&](const Box& a, const Box& b) {
+        const TopoDS_Shape& first = holes[a.hole];
+        const TopoDS_Shape& second = holes[b.hole];
+        if (!onPlane || surface.IsNull()) {
+            return partValid(face, {&outer, &first, &second});
+        }
+        const TopoDS_Shape box = rectangle(
+            std::min(a.u0, b.u0),
+            std::min(a.v0, b.v0),
+            std::max(a.u1, b.u1),
+            std::max(a.v1, b.v1)
+        );
+        if (box.IsNull()) {
+            return partValid(face, {&outer, &first, &second});
         }
         return partValid(face, {&box, &first, &second});
     };
     for (std::size_t a = 0; a < boxes.size(); ++a) {
         for (std::size_t b = a + 1; b < boxes.size() && boxes[b].u0 <= boxes[a].u1; ++b) {
             if (boxes[b].v0 > boxes[a].v1 || boxes[a].v0 > boxes[b].v1
-                || boxes[a].hole / holesPerPart == boxes[b].hole / holesPerPart) {
+                || batchOf[boxes[a].hole] == batchOf[boxes[b].hole]) {
                 continue;  // apart, or checked together in their batch
             }
             if (!pairValid(boxes[a], boxes[b])) {

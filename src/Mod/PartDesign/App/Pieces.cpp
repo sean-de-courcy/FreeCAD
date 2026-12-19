@@ -173,13 +173,11 @@ Part::TopoShape inDocument(Part::TopoShape shape, const Body* body)
     return shape;
 }
 
-/// Every mapped name of each face of source, expanded, per solid; then only the names on one
-/// solid alone
-std::vector<std::set<std::string>> uniqueNames(const Part::TopoShape& source)
+/// Every mapped name of each face of source, expanded, per solid
+std::vector<std::set<std::string>> solidNames(const Part::TopoShape& source)
 {
     const std::vector<Part::TopoShape> solids = source.getSubTopoShapes(TopAbs_SOLID);
     std::vector<std::set<std::string>> out(solids.size());
-    std::map<std::string, int> count;
     const auto& table = Data::NameTable::instance();
     for (std::size_t j = 0; j < solids.size(); ++j) {
         for (TopExp_Explorer it(solids[j].getShape(), TopAbs_FACE); it.More(); it.Next()) {
@@ -192,7 +190,16 @@ std::vector<std::set<std::string>> uniqueNames(const Part::TopoShape& source)
                 out[j].insert(table.toPlain(name.toString()));
             }
         }
-        for (const auto& name : out[j]) {
+    }
+    return out;
+}
+
+/// The names of each solid of names (solidNames()) on that solid alone
+std::vector<std::set<std::string>> uniqueOf(std::vector<std::set<std::string>> out)
+{
+    std::map<std::string, int> count;
+    for (const auto& names : out) {
+        for (const auto& name : names) {
             ++count[name];
         }
     }
@@ -202,6 +209,13 @@ std::vector<std::set<std::string>> uniqueNames(const Part::TopoShape& source)
         }
     }
     return out;
+}
+
+/// Every mapped name of each face of source, expanded, per solid; then only the names on one
+/// solid alone
+std::vector<std::set<std::string>> uniqueNames(const Part::TopoShape& source)
+{
+    return uniqueOf(solidNames(source));
 }
 
 std::set<std::string> faceNames(const Part::TopoShape& shape)
@@ -262,6 +276,108 @@ Score scoreOf(const std::vector<std::string>& witness, const std::set<std::strin
         }
     }
     return {hits[0], hits[1], hits[2]};
+}
+
+/// The witness entries scoreOf() counts, expanded
+std::vector<std::string> scoredNames(const std::vector<std::string>& witness)
+{
+    std::vector<std::string> out;
+    const auto& table = Data::NameTable::instance();
+    for (const auto& entry : witness) {
+        if (entry.size() < 3 || entry[0] < '1' || entry[0] > '3') {
+            continue;
+        }
+        std::string name = table.toPlain(std::string_view(entry).substr(2));
+        if (entry[0] != '2') {
+            const std::size_t sections = Data::MappedName::getDecodedMappedName(name).size();
+            if (placedByOrder(name, entry[0] == '1' || sections == 0 ? 0 : sections - 1)) {
+                continue;
+            }
+        }
+        out.push_back(std::move(name));
+    }
+    return out;
+}
+
+/** The records of a split that no solid scores above zero (lost; the others' solids in
+ * solids), placed by the sources of their witness names where the names themselves are gone
+ * (ops#1470): an edit of a sketch renames every face that names a replaced edge, and a cap names
+ * all of its profile's edges, so one new edge can rename every face that told a piece apart,
+ * though the piece is still there. The sources are the sketch ids at the leaves of the names'
+ * ancestry (NameAncestry's ReferenceIds: `g1v1@<sketch>`, a vertex of g1). A leaf tells a record
+ * apart when no other record's witness has it, and a solid when no other solid's names have it.
+ * A lost record goes to the solid that holds strictly the most of its own leaves, none on a tie,
+ * and only to a solid no record holds by name and no other lost record picks: the fallback never
+ * takes a piece from a record matched by name nor makes two records share one. Its score stays
+ * zero, and matchPieces decides a partial unsplit (Q14e) on the name matches alone, so the
+ * fallback only gives a lost record its solid (review fxp2-r1). Only a split (not leftovers) of
+ * two or more records into two or more solids: with one, every leaf is its own (review fxpc-s1
+ * 1). Leaves are the reference IDs (internReferenceId: `\x1f`, then a context, if any, and the
+ * id), those inside a copy or a link included. The solid side keeps order-placed names (solidNames),
+ * the record side only scored witnesses (scoredNames): a leaf can only miss, never match
+ * falsely. Order-free: sets of strings */
+void placeByAncestry(const Part::TopoShape& source,
+                     const std::vector<Body*>& records,
+                     const std::vector<std::size_t>& lost,
+                     std::vector<int>& solids)
+{
+    if (records.size() < 2 || source.countSubShapes(TopAbs_SOLID) < 2) {
+        return;
+    }
+    Data::NameAncestry ancestry(Data::OverlapMeasure::ReferenceIds);
+    // A Reference ID leaf's node string starts with a control character (internReferenceId())
+    auto leaves = [&ancestry](const auto& names) {
+        std::set<std::string> out;
+        for (const auto& name : names) {
+            for (auto& node : ancestry.ancestorNames(name)) {
+                if (!node.empty() && node.front() == '\x1f') {
+                    out.insert(std::move(node));
+                }
+            }
+        }
+        return out;
+    };
+    std::vector<std::set<std::string>> perSolid;
+    for (const auto& names : solidNames(source)) {
+        perSolid.push_back(leaves(names));
+    }
+    perSolid = uniqueOf(std::move(perSolid));
+    std::vector<std::set<std::string>> perRecord;
+    for (const auto record : records) {
+        perRecord.push_back(leaves(scoredNames(record->StudioPieceWitness.getValues())));
+    }
+    perRecord = uniqueOf(std::move(perRecord));
+    std::map<int, int> picked;  // solid: how many lost records pick it
+    std::vector<std::pair<std::size_t, int>> picks;
+    for (const auto r : lost) {
+        int at = -1;
+        std::size_t high = 0;
+        bool tie = false;
+        for (std::size_t j = 0; j < perSolid.size(); ++j) {
+            const auto hits = static_cast<std::size_t>(
+                std::ranges::count_if(perRecord[r], [&](const std::string& leaf) {
+                    return perSolid[j].count(leaf) > 0;
+                })
+            );
+            if (hits > high) {
+                high = hits;
+                at = static_cast<int>(j);
+                tie = false;
+            }
+            else if (hits == high && hits > 0) {
+                tie = true;
+            }
+        }
+        if (at >= 0 && !tie && std::ranges::find(solids, at) == solids.end()) {
+            ++picked[at];
+            picks.emplace_back(r, at);
+        }
+    }
+    for (const auto& [r, at] : picks) {
+        if (picked[at] == 1) {
+            solids[r] = at;
+        }
+    }
 }
 
 bool touchesAny(const Part::TopoShape& solid, const std::vector<Part::TopoShape>& bases, bool join)
@@ -519,6 +635,7 @@ PieceMatch matchPieces(const Part::TopoShape& source, const std::vector<Body*>& 
     std::vector<std::vector<Score>> scores(records.size());
     bool ambiguous = false;
     std::vector<Score> best(records.size(), Score {0, 0, 0});
+    std::vector<std::size_t> lost;
     for (std::size_t r = 0; r < records.size(); ++r) {
         const auto witness = records[r]->StudioPieceWitness.getValues();
         int at = -1;
@@ -539,14 +656,24 @@ PieceMatch matchPieces(const Part::TopoShape& source, const std::vector<Body*>& 
             }
         }
         if (at < 0) {
-            out.why[r] = "None of the faces that told " + quoted(records[r])
-                + " apart is on a piece any more: it holds nothing";
+            lost.push_back(r);
         }
         else if (ties > 0) {
             ambiguous = true;
         }
         else {
             out.solids[r] = at;
+        }
+    }
+    // The solids held by name: a partial unsplit is judged on these, not on the fallback's
+    const std::vector<int> byName = out.solids;
+    if (split && !lost.empty() && !ambiguous) {
+        placeByAncestry(source, records, lost, out.solids);
+    }
+    for (const auto r : lost) {
+        if (out.solids[r] < 0) {
+            out.why[r] = "None of the faces that told " + quoted(records[r])
+                + " apart is on a piece any more: it holds nothing";
         }
     }
     if (ambiguous) {
@@ -560,10 +687,11 @@ PieceMatch matchPieces(const Part::TopoShape& source, const std::vector<Body*>& 
     // A partial unsplit (Onshape Q14e): a split source of two or more solids, each held by a
     // record, some by several. Quiet: the highest score holds it (a tie: the first record), the
     // others are absorbed into it, and picks of them resolve to it (10.12 amendment). With a
-    // solid unheld the rule below stays (the maker is loud through unclaimedSplit anyway)
+    // solid unheld by name the rule below stays (the maker is loud through unclaimedSplit anyway;
+    // a solid only the ancestry fallback placed does not make the unsplit quiet: ops#1470)
     const bool partial = split && count > 1 && [&]() {
         for (int j = 0; j < count; ++j) {
-            if (std::ranges::find(out.solids, j) == out.solids.end()) {
+            if (std::ranges::find(byName, j) == byName.end()) {
                 return false;
             }
         }

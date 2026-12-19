@@ -638,7 +638,121 @@ class PairPartsChecks:
         self.assertEqual(self.verdicts(self.pair_plate(holes)), (False, False))
 
 
-class KernelCheckTest(PairPartsChecks, unittest.TestCase):
+def subdivided_polygon(corners, per, z=0.0):
+    """A closed polygon through corners, each side in per collinear segments (per: a number, or
+    one per side)"""
+    points = []
+    for k in range(len(corners)):
+        a, b = V(*corners[k], z), V(*corners[(k + 1) % len(corners)], z)
+        n = per[k] if isinstance(per, (list, tuple)) else per
+        points += [a + (b - a) * (s / n) for s in range(n)]
+    return Part.makePolygon(points + [points[0]])
+
+
+class InteriorHoleChecks:
+    """ops#1463 cut C2: on a plane, a batch of holes clear of the outer wire (their boxes meet no
+    outline edge's box, and a point of each classifies inside the outline) is checked inside a
+    rectangle instead of the outer wire: with an outline of 300 edges a batch took 0.13-0.16 s
+    with it and 0.016 s without. Holes near the outline keep it. The verdicts must stay
+    BRepCheck_Analyzer's; check.interiorHoles counts the holes batched in rectangles. Mixed into
+    KernelCheckTest (needs verdicts, pair_plate, pair_holes)."""
+
+    def interior_count(self, shape):
+        Part.stepTimes(True)
+        verdict = Part.kernelCheck(shape)
+        return verdict, Part.stepTimes(False).get("check.interiorHoles", (0.0, 0))[1]
+
+    def notch_plate(self, holes):
+        """The pair plate's rectangle with a notch cut down from its top side, between x 100 and
+        140 and down to y 120: a concave outline of 280 edges"""
+        w, h = self.pair_width, self.pair_height
+        corners = [(0, 0), (w, 0), (w, h), (140, h), (140, 120), (100, 120), (100, h), (0, h)]
+        return Part.Face(Part.Plane(), [subdivided_polygon(corners, 35)] + holes)
+
+    def chamfer_plate(self, holes):
+        """The pair plate's rectangle with its lower left corner cut by a long slanted side, whose
+        box covers the holes near that corner"""
+        w, h = self.pair_width, self.pair_height
+        corners = [(60, 0), (w, 0), (w, h), (0, h), (0, 60)]
+        return Part.Face(Part.Plane(), [subdivided_polygon(corners, [75, 75, 75, 74, 1])] + holes)
+
+    def chamfer_holes(self):
+        """The pair holes clear of the slanted side (centre at least a radius and a margin inside)"""
+        r = 0.45 * STAGGER_PITCH
+        return [circle_wire(x, y, r) for x, y in staggered_centres() if x + y > 60 + 1.5 * r * 1.42]
+
+    def testInteriorValidPlateBatchesEveryHoleInRectangles(self):
+        self.assertEqual(self.verdicts(self.pair_plate()), (True, True))
+        self.assertEqual(self.interior_count(self.pair_plate()), (True, len(staggered_centres())))
+
+    def testInteriorHoleInTheNotchFails(self):
+        """Inside the outline's box, clear of every outline edge's box, outside the outline"""
+        holes = [h for h, (x, y) in zip(self.pair_holes(), staggered_centres()) if not (90 < x < 150 and y > 110)]
+        self.assertEqual(self.verdicts(self.notch_plate(holes)), (True, True))
+        holes.append(circle_wire(120.0, self.pair_height - 20.0, 5.0))
+        self.assertEqual(self.verdicts(self.notch_plate(holes)), (False, False))
+        solid = self.notch_plate(holes).extrude(V(0, 0, 5))  # its bottom face reversed
+        self.assertEqual(self.verdicts(solid), (False, False))
+
+    def testHoleWhoseBoxHoldsTheOutlineFails(self):
+        holes = self.pair_holes()
+        holes.append(circle_wire(self.pair_width / 2, self.pair_height / 2, self.pair_width))
+        self.assertEqual(self.verdicts(self.pair_plate(holes)), (False, False))
+
+    def testHoleTouchingTheOutlineReadsAsTheAnalyzer(self):
+        r = 3.0
+        for gap in (1e-8, 1e-6, -1e-8):
+            holes = self.pair_holes()
+            holes.append(circle_wire(self.pair_width / 2 + 1.0, r + gap, r))
+            kernel, analyzer = self.verdicts(self.pair_plate(holes))
+            self.assertEqual(kernel, analyzer, "gap %g" % gap)
+
+    def testHolesNearASlantedSideKeepTheOutline(self):
+        """Holes inside the slanted side's box are checked with the real outline, and valid"""
+        holes = self.chamfer_holes()
+        self.assertEqual(self.verdicts(self.chamfer_plate(holes)), (True, True))
+        verdict, interior = self.interior_count(self.chamfer_plate(holes))
+        self.assertTrue(verdict)
+        self.assertGreater(interior, 0)
+        self.assertLess(interior, len(holes))
+        solid = self.chamfer_plate(holes).extrude(V(0, 0, 5))
+        self.assertEqual(self.verdicts(solid), (True, True))
+
+    def testInteriorHoleCrossingAHoleNearTheOutlineFails(self):
+        """One of the two in a batch with the outline, the other in a rectangle batch"""
+        holes = self.chamfer_holes()
+        near = min(range(len(holes)), key=lambda k: holes[k].BoundBox.XMin + holes[k].BoundBox.YMin)
+        c = holes[near].BoundBox.Center
+        holes.append(circle_wire(c.x + 0.6 * STAGGER_PITCH, c.y + 0.3 * STAGGER_PITCH, 0.3 * STAGGER_PITCH))
+        self.assertEqual(self.verdicts(self.chamfer_plate(holes)), (False, False))
+
+    def testCrossingInteriorHolesFailInOneAndInTwoBatches(self):
+        x, y = staggered_centres()[400]
+        extra = circle_wire(x + 0.3 * STAGGER_PITCH, y, 0.3 * STAGGER_PITCH)
+        holes = self.pair_holes()
+        holes.insert(401, extra)  # in the crossed hole's batch, as the holes are given
+        self.assertEqual(self.verdicts(self.pair_plate(holes)), (False, False))
+        holes = self.pair_holes()
+        holes.append(extra)  # given last: batched by position, it may land in another batch
+        self.assertEqual(self.verdicts(self.pair_plate(holes)), (False, False))
+        solid = self.pair_plate(holes).extrude(V(0, 0, 5))
+        self.assertEqual(self.verdicts(solid), (False, False))
+
+    def testCrossingHolesAtEveryGapNearABatchEdgeFail(self):
+        """One row of 320 holes: batched by position, consecutive holes share a batch except at
+        its edges. A small hole crossing two neighbours, at each gap from the 20th to the 40th:
+        some of them straddle two batches, where only the pairs find them"""
+        pitch, r = 10.0, 3.0
+        row = [circle_wire(pitch * (i + 1), 10.0, r) for i in range(320)]
+        rect = subdivided_polygon([(0, 0), (pitch * 321, 0), (pitch * 321, 20), (0, 20)], 75)
+        self.assertEqual(self.verdicts(Part.Face(Part.Plane(), [rect] + row)), (True, True))
+        for gap in range(20, 41):
+            cross = circle_wire(pitch * (gap + 1.5), 10.0, 0.5 * pitch - r + 0.5)
+            face = Part.Face(Part.Plane(), [rect] + row + [cross])
+            self.assertEqual(self.verdicts(face), (False, False), "gap %d" % gap)
+
+
+class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
     """Part.kernelCheck, the shape check of kernel safety (kernel-9, ops#640): BRepCheck_Analyzer's
     verdict, in time that grows with a face's holes and not with their square. OCCT 8.0.1 compares
     each two wires of a face: a plate with 3600 holes took about 25 s per face, and a Pocket of 25
