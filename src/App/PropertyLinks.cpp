@@ -1349,6 +1349,11 @@ static std::string elementFingerprint(App::DocumentObject* feature,
     if (elementTwinCentroid(geo, elementName.oldName.c_str(), centroid, count)) {
         if (count >= 2) {
             fingerprint.twinCentroid = centroid;
+            // A twin edge's end faces, what cut it at each end (ops#1472): the solver's test for
+            // a twin named anew in another grouping at its place
+            if (fingerprint.type == 'E') {
+                fingerprint.ends = elementEndFaces(geo, elementName.oldName.c_str());
+            }
         }
         fingerprint.twinCount = count;
     }

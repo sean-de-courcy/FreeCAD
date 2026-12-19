@@ -6566,6 +6566,42 @@ std::vector<ElementFingerprint::Side> rimArcSides(char curve = '-')
     return {top, wall};
 }
 
+// The end faces (ops#1472) as digests: the rib faces at 0, 55, 60, 120 and 125 degrees, and the
+// half arc's old top face, renamed by the refine
+std::uint64_t ribAt(int degrees)
+{
+    return ElementFingerprint::nameDigest("rib" + std::to_string(degrees));
+}
+const std::uint64_t renamedTop = ElementFingerprint::nameDigest("oldTop");
+
+std::vector<std::uint64_t> endOf(std::vector<std::uint64_t> digests)
+{
+    std::sort(digests.begin(), digests.end());
+    return digests;
+}
+
+// The pieces' end faces now: each piece between the ribs at its two ends
+void ribEnds(SolveInput& input)
+{
+    input.endFacesOf = [](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
+        static const std::map<std::string, std::pair<int, int>> ends {
+            {"Edge7", {0, 55}},
+            {"Edge9", {55, 60}},
+            {"Edge101", {60, 120}},
+            {"Edge103", {120, 125}},
+            {"Edge5", {125, 0}},
+        };
+        const auto it = ends.find(index);
+        if (it == ends.end()) {
+            return {};
+        }
+        return {{ribAt(it->second.first)}, {ribAt(it->second.second)}};
+    };
+    input.holdsFaceDigest = [](std::uint64_t digest) {
+        return digest != renamedTop;
+    };
+}
+
 SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-')
 {
     const Base::Vector3d centre(0, 0, 20);
@@ -6590,6 +6626,9 @@ SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-
                           + *arcOf(10, 120, 180, centre).center)
         / 3.0;
     saved.sides = rimArcSides();
+    // Its end faces (ops#1472): the ribs at 60 and 120, and the renamed top at each end
+    saved.ends = {endOf({ribAt(60), renamedTop}), endOf({ribAt(120), renamedTop})};
+    ribEnds(input);
     auto pick = arcOf(10, from, to, centre);
     pick.sides = rimArcSides(nowCurve);
     auto withSides = [](ElementFingerprint fp) {
@@ -6608,25 +6647,117 @@ SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-
 
 }  // namespace
 
-TEST(SolveOwner, sourceTwinAloneAtItsPlaceAfterTheCountChangedBreaks)
+namespace
 {
-    // The twin at the saved place, alone there in the whole pool and with the record's sides,
-    // after the ribs' short arcs changed its group's count (ops#1464): it breaks at the order
-    // test ("out of its twins' saved order (3 twins saved, 5 now)"). A bind by place and sides
-    // was withdrawn (review pr740-r1): the same input is what a turn of the ribs by one spacing
-    // gives, where the twin now at the place is the neighbouring piece, and the record names no
-    // neighbours to tell the two apart. A loud break, never a warned wrong bind.
-    auto outcome = Data::solveOwner(ribbedRimFillet())[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
-    EXPECT_NE(outcome.evidence.find("out of its twins' saved order"), std::string::npos)
+
+const char* const orderBreak = "out of its twins' saved order";
+const char* const renamedBind = "source twin renamed";
+
+// The bind of a source twin at its place (ops#1472): resolved to the pick, warned with its clause,
+// its group listed with the role `renamed`, which the batch never makes quiet
+void expectRenamedBind(const SolveOutcome& outcome, const char* element = "Edge101")
+{
+    ASSERT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, element);
+    EXPECT_NE(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
+    EXPECT_NE(std::find(outcome.candidateRoles.begin(), outcome.candidateRoles.end(), "renamed"),
+              outcome.candidateRoles.end())
         << describe(outcome);
 }
 
-TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCountBreaks)
+// The order test's break, no bind
+void expectOrderBreak(const SolveOutcome& outcome)
 {
-    // The count the record's (five postfix and order twins of a half arc then, five closed twins
-    // now) but the groups not the same, so the pick's offset from the centroid is not the saved
-    // one: it breaks at the order test (the review's ribs at 30 and 60; review pr740-r1).
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_NE(outcome.evidence.find(orderBreak), std::string::npos) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
+}
+
+}  // namespace
+
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceWithItsEndFacesBindsWarned)
+{
+    // The twin at the saved place, alone there in the whole pool, with the record's sides, after
+    // the ribs' short arcs changed its group's count (ops#1464): the order test can't place it
+    // ("3 twins saved, 5 now"). Its end faces now hold the record's surviving ones (the ribs at 60
+    // and 120; the renamed top is gone) and no other twin's do (ops#1472 D2): bound, warned.
+    expectRenamedBind(Data::solveOwner(ribbedRimFillet())[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithoutEndsInTheRecordBreaks)
+{
+    // A record without end faces (one written before ops#1472): the order test's break, as before.
+    // Review pr740-r1's ribs turned one spacing give this same input with no ends to tell them apart.
+    auto input = ribbedRimFillet();
+    input.entries[0].fingerprint.ends.clear();
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithoutTheEndFacesCallbackBreaks)
+{
+    // No end faces measured now (another caller): no bind.
+    auto input = ribbedRimFillet();
+    input.endFacesOf = nullptr;
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWhoseSavedEndFacesBoundAnotherPieceBreaks)
+{
+    // Review pr740-r1: the ribs turned one spacing with the refine. The record's ribs now bound
+    // another piece (here the ribs at 55 and 60, Edge9's), and the piece at the place is congruent
+    // with the saved sides: the end faces tell the motion from a renaming.
+    auto input = ribbedRimFillet();
+    input.entries[0].fingerprint.ends = {endOf({ribAt(55), renamedTop}), endOf({ribAt(60)})};
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithOneEndFaceAtThePlaceBreaks)
+{
+    // One end's rib is the pick's (60), the other's is a neighbour's (125): every survivor must be
+    // at the paired end.
+    auto input = ribbedRimFillet();
+    input.entries[0].fingerprint.ends = {endOf({ribAt(60)}), endOf({ribAt(120), ribAt(125)})};
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithAnEndWithoutSurvivorBreaks)
+{
+    // A rib redrawn (named anew) at one end: that end keeps no survivor.
+    auto input = ribbedRimFillet();
+    input.entries[0].fingerprint.ends = {endOf({ribAt(60)}), endOf({renamedTop})};
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithItsEndsReversedBinds)
+{
+    // The edge's vertex order reversed since: the ends pair the other way round.
+    auto input = ribbedRimFillet();
+    auto& ends = input.entries[0].fingerprint.ends;
+    std::swap(ends[0], ends[1]);
+    expectRenamedBind(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWhoseEndFacesAnotherTwinHoldsTooBreaks)
+{
+    // A face that ends every piece (one face crossing them all): another twin holds the
+    // survivors as well, so the end faces don't single the pick out.
+    auto input = ribbedRimFillet();
+    auto ends = input.endFacesOf;
+    input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
+        if (index == "Edge9") {
+            return {endOf({ribAt(55), ribAt(60), ribAt(120)}), {ribAt(60)}};
+        }
+        return ends(index);
+    };
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCountBindsWarned)
+{
+    // The count is the record's (five postfix and order twins of a half arc then, five closed
+    // twins now) but the groups are not the same, so the pick's offset from the centroid is not the
+    // saved one: the order test can't place it (the review's ribs at 30 and 60; review pr740-r1).
+    // The end faces single it out.
     auto input = ribbedRimFillet();
     auto& saved = input.entries[0].fingerprint;
     saved.twinCount = 5;
@@ -6639,18 +6770,21 @@ TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCountBreaks)
                                 + *arcOf(10, 125, 360, centre).center)
         / 5.0;
     saved.twinCentroid = *saved.center - (*arcOf(10, 55, 60, centre).center - now);
-    auto outcome = Data::solveOwner(input)[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    expectRenamedBind(Data::solveOwner(input)[0]);
+    saved.ends.clear();
+    expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
-TEST(SolveOwner, orderedSourceTwinAloneAtItsPlaceAfterTheCountChangedBreaks)
+TEST(SolveOwner, orderedSourceTwinAloneAtItsPlaceWithItsEndFacesBindsWarned)
 {
     // The old piece itself an order twin (`1of3;MOD,ORD`: ribs at 0 and 90 left the half arc in
-    // three pieces, the review's four ribs): it breaks too, and no closed twin of it binds quietly.
+    // three pieces, the review's four ribs): bound by its end faces, warned; without them it
+    // breaks, and no closed twin of it binds quietly.
     auto input = ribbedRimFillet();
     input.entries[0].oldName = rimFillet(rimPiece, "1of3", {"MOD", "ORD"});
-    auto outcome = Data::solveOwner(input)[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    expectRenamedBind(Data::solveOwner(input)[0]);
+    input.entries[0].fingerprint.ends.clear();
+    expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
 TEST(SolveOwner, orderedPieceMovedAmongClosedTwinsBreaks)
@@ -6661,34 +6795,33 @@ TEST(SolveOwner, orderedPieceMovedAmongClosedTwinsBreaks)
     input.entries[0].oldName = rimFillet(rimPiece, "1of3", {"MOD", "ORD"});
     auto outcome = Data::solveOwner(input)[0];
     EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinOfAMirrorCopyAtThePlaceBreaks)
 {
     // The twin at the place is a mirror's copy (a copy section the old name lacks): sources,
-    // maker, sides and place agree, the copy contexts don't (review c2f33 skeptic, 1).
+    // maker, sides, place and end faces agree, the copy contexts don't (review c2f33 skeptic, 1).
     auto input = ribbedRimFillet();
     const std::string copy = piece(rimTwinOf5(2), 40, "TRF", 1, 'E');
     input.pool["Edge"][3] = element("Edge101", {copy});
     input.entries[0].nameMatches.push_back(copy);
     auto outcome = Data::solveOwner(input)[0];
-    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
-    EXPECT_EQ(outcome.evidence.find("source twin renamed"), std::string::npos) << describe(outcome);
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinMovedAfterTheCountChangedBreaks)
 {
     // The cuts moved (the twin at 70..120): none holds the saved place, the order test stands.
-    auto outcome = Data::solveOwner(ribbedRimFillet(70, 120))[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    expectOrderBreak(Data::solveOwner(ribbedRimFillet(70, 120))[0]);
 }
 
 TEST(SolveOwner, sourceTwinAtItsPlaceWithOtherSidesBreaks)
 {
-    // At the place, but its sides aren't the record's (CC1's other crossing, its side reversed):
-    // the order test stands.
-    auto outcome = Data::solveOwner(ribbedRimFillet(60, 120, '+'))[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    // At the place with its end faces, but its sides aren't the record's (CC1's other crossing,
+    // its side reversed): the order test stands.
+    expectOrderBreak(Data::solveOwner(ribbedRimFillet(60, 120, '+'))[0]);
 }
 
 TEST(SolveOwner, sourceTwinSharingItsPlaceAfterTheCountChangedBreaks)
@@ -6706,15 +6839,15 @@ TEST(SolveOwner, sourceTwinSharingItsPlaceAfterTheCountChangedBreaks)
     };
     auto outcome = Data::solveOwner(input)[0];
     EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinWithoutSidesAfterTheCountChangedBreaks)
 {
-    // A record without sides (an older one): nothing stands in for the order test.
+    // A record without sides: the end faces alone don't stand in for the order test.
     auto input = ribbedRimFillet();
     input.entries[0].fingerprint.sides.clear();
-    auto outcome = Data::solveOwner(input)[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
 namespace

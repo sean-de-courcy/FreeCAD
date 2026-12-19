@@ -186,6 +186,10 @@ struct AppExport ElementFingerprint
     /// more is written so; every other record keeps its version. An older build reads it as no
     /// fingerprint.
     static constexpr int VersionWithCodeSiblings = 9;
+    /// The text form of a twin edge's record with its end faces (ops#1472): version 9's fields,
+    /// the count `_` where there is none, then the ends. Only an edge whose record has two ends is
+    /// written so; an older build reads it as no fingerprint.
+    static constexpr int VersionWithEnds = 10;
 
     /// An up-to face a far piece lies on (version 6): the object that owns it, by its name in its
     /// document, the face's bounding box and area in that object's own frame (its placement
@@ -236,6 +240,19 @@ struct AppExport ElementFingerprint
     /// dropping them from tier 1. 0 for every element without an identity code in its name, and in
     /// an older record (version 8 or lower).
     int codeSiblings = 0;
+    /// A twin edge's end faces (version 10, ops#1472, `notes/rim-twin-ends-1472.md` D1): for each of
+    /// its two ends, in the edge's vertex order, the sorted digests (nameDigest()) of every name of
+    /// every face of the target that holds that end and not the edge: what cut the edge there.
+    /// Taken only for an edge with two or more twins and two distinct ends, each with 1 to
+    /// MaxEndFaces digests; empty otherwise and in an older record.
+    std::vector<std::vector<std::uint64_t>> ends;
+    /// At most this many digests at one end: the writer takes none past it, the reader takes more as
+    /// a malformed field.
+    static constexpr std::size_t MaxEndFaces = 32;
+    /// The digest of an element name for `ends`: 64-bit FNV-1a over its bytes.
+    static std::uint64_t nameDigest(std::string_view name);
+    /// Whether \a ends is as version 10 writes it: two ends, each sorted, unique, 1 to MaxEndFaces.
+    static bool validEnds(const std::vector<std::vector<std::uint64_t>>& ends);
     /// The element's outline (version 5, PR 366 round 5; in the frame of `center`): a line's two
     /// ends, a curve's points along it from end to end, a face's outer boundary convex about its
     /// plane, in order round it. Empty for a vertex and in an older fingerprint.
@@ -440,7 +457,8 @@ struct AppExport ElementFingerprint
             && a.twinCentroid == b.twinCentroid && a.twinCount == b.twinCount
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
-            && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings;
+            && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings
+            && a.ends == b.ends;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {
