@@ -217,6 +217,46 @@ def _nameKept(path, objectName, propertyName="AttachmentSupport"):
                for sub in subs)
 
 
+def _nameDropped(path, objectName, propertyName="AttachmentSupport"):
+    """Whether every saved sub of the property is broken (`?`) with no mapped name left."""
+    subs = _subsOf(path, objectName, propertyName)
+    if not subs:
+        return None
+    return all(sub["sub"].startswith("?")
+               and not any(";" in sub.get(k, "") for k in ("shadow", "shadowed"))
+               for sub in subs)
+
+
+def _editObject(path, objectName, edit):
+    """Rewrites the saved data block of `objectName` in Document.xml with `edit(block)`."""
+    work = path + ".tmp"
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(work, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename == "Document.xml":
+                text = data.decode("utf-8")
+                start = text.index('<Object name="%s"' % objectName, text.index("<ObjectData"))
+                end = text.index("</Object>", start)
+                block = edit(text[start:end])
+                text = text[:start] + block + text[end:]
+                data = text.encode("utf-8")
+            dst.writestr(item, data)
+    os.replace(work, path)
+
+
+def _suppress(path, objectName):
+    """Saves `objectName` suppressed, as if suppressed after its references were taken."""
+    import re
+
+    def edit(block):
+        prop = re.search(r'<Property name="Suppressed"[^>]*>\s*<Bool value="false"\s*/>', block)
+        assert prop, (objectName, "Suppressed")
+        return (block[:prop.start()] + prop.group(0).replace('"false"', '"true"')
+                + block[prop.end():])
+
+    _editObject(path, objectName, edit)
+
+
 def _rewrite(path, old, new, objectName):
     """Gives the reference of `objectName` the saved name `new` in place of `old` (a revision that
     hands an element's old name to another element)."""
@@ -363,6 +403,20 @@ class TestKeepTheName(unittest.TestCase):
         self.assertBuilt(res["then"], "collide: after the fix")
         self.assertEqual(res["then"]["objects"]["Top"]["report"], clean["objects"]["Top"]["report"],
                          res["then"]["objects"]["Top"])
+
+    def testASuppressionSwitchDropsTheName(self):
+        # Not K: Late saved suppressed (its references were taken unsuppressed). Rule PT refuses
+        # Top's name, which the pass-through gives the base's top face 4 mm below, under the
+        # suppression switch, not a failure: the name is dropped, as before ops#1385 (b)
+        self.always = {"MW_COLLIDE": "1"}
+        path, _ = self.saved("switch")
+        _suppress(path, "Late")
+        after = os.path.join(self.work, "switch-after.FCStd")
+        res = self.open("switch-open", path, save=after)["open"]
+        self.assertTrue(res["objects"]["Late"]["valid"], res["objects"]["Late"])
+        self.assertFalse(res["objects"]["Top"]["valid"], res["objects"]["Top"])
+        self.assertIn("broken", res["objects"]["Top"].get("report", []), res["objects"]["Top"])
+        self.assertTrue(_nameDropped(after, "Top"), _subsOf(after, "Top", "AttachmentSupport"))
 
     def testAKeptNameWhileTheCauseStays(self):
         # The kept name is one the pass-through gives the base's top face: while Late still fails,
