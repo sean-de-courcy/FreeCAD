@@ -584,6 +584,13 @@ static std::vector<std::size_t> matchOrdinals(const std::vector<App::DocumentObj
 // (ops#124 L4). A destroyed property leaves the map.
 static std::unordered_map<const PropertyLinkBase*, std::set<std::string>> _PassedRefs;
 
+// The documents whose references the running end-of-open update takes, with the properties
+// registered again during the open and those queued for the consumer pass (ops#1463,
+// updateElementReferencesAtOpen()); null: every reference (updateAllElementReferences() alone).
+static const std::unordered_set<const App::Document*>* _OpenScope = nullptr;
+// What the last updateAllElementReferences() took (lastOpenReferenceUpdate())
+static App::OpenReferenceUpdate _LastOpenUpdate;
+
 // The properties destroyed while updateAllElementReferences() runs (one set per running call): a
 // reference update can destroy another property (a handler), whose pointer is then skipped
 static std::vector<std::unordered_set<const PropertyLinkBase*>*> _DestroyedWatches;
@@ -1049,8 +1056,34 @@ void PropertyLinkBase::updateElementReferences(DocumentObject* feature, bool rev
 void PropertyLinkBase::updateAllElementReferences(bool reverse)
 {
     // The end of an open: the references registered again during it are among those updated
-    // below (ops#120)
+    // below (ops#120). In an open's scope (ops#1463) they are taken whatever their documents,
+    // as are the links queued for the consumer pass.
+    const auto scope = _OpenScope;
+    std::unordered_set<const PropertyLinkBase*> reregistered;
+    if (scope) {
+        reregistered.insert(_ResolveAfterRestore.begin(), _ResolveAfterRestore.end());
+        reregistered.insert(_ConsumerPassLinks.begin(), _ConsumerPassLinks.end());
+    }
     _ResolveAfterRestore.clear();
+    auto inScope = [&](const DocumentObject* feature, const PropertyLinkBase* prop) {
+        if (!scope || reregistered.count(prop) != 0 || scope->count(feature->getDocument()) != 0) {
+            return true;
+        }
+        auto owner = freecad_cast<DocumentObject*>(prop->getContainer());
+        return owner && scope->count(owner->getDocument()) != 0;
+    };
+    App::OpenReferenceUpdate counts;
+    std::set<std::string> owners;
+    struct Record
+    {
+        App::OpenReferenceUpdate& counts;
+        std::set<std::string>& owners;
+        ~Record()
+        {
+            counts.documents.assign(owners.begin(), owners.end());
+            _LastOpenUpdate = std::move(counts);
+        }
+    } record {counts, owners};
     // Updating a reference can register or unregister references, which
     // changes _ElementRefMap. So iterate over a snapshot, and skip the
     // properties that have left the map since it was taken.
@@ -1095,6 +1128,16 @@ void PropertyLinkBase::updateAllElementReferences(bool reverse)
             auto it = _ElementRefMap.find(feature);
             if (it == _ElementRefMap.end() || it->second.count(prop) == 0) {
                 continue;
+            }
+            if (!inScope(feature, prop)) {
+                ++counts.skipped;
+                continue;
+            }
+            ++counts.taken;
+            if (auto owner = freecad_cast<DocumentObject*>(prop->getContainer())) {
+                if (owner->getDocument()) {
+                    owners.insert(owner->getDocument()->getName());
+                }
             }
             const bool inPass = pass && prop->getContainer() && feature->isAttachedToDocument()
                 && takesConsumerPass(prop, feature, true);
@@ -7216,6 +7259,33 @@ std::map<long, long> closureMarks(DocumentObject* target)
     return marks;
 }
 }  // namespace
+
+void App::updateElementReferencesAtOpen(const std::vector<Document*>& opened)
+{
+    std::unordered_set<const Document*> scope(opened.begin(), opened.end());
+    // A document reverted with an older naming revision takes its consumer pass at the next
+    // open's end (endOpenedWithOlderNaming() then ends it for every document)
+    for (auto doc : App::GetApplication().getDocuments()) {
+        if (App::openedWithOlderNaming(doc)) {
+            scope.insert(doc);
+        }
+    }
+    struct Scope
+    {
+        const std::unordered_set<const Document*>* previous = _OpenScope;
+        ~Scope()
+        {
+            _OpenScope = previous;
+        }
+    } restore;
+    _OpenScope = &scope;
+    PropertyLinkBase::updateAllElementReferences();
+}
+
+const App::OpenReferenceUpdate& App::lastOpenReferenceUpdate()
+{
+    return _LastOpenUpdate;
+}
 
 void App::resolveReregisteredReferences()
 {

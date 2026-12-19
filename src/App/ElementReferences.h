@@ -2,11 +2,37 @@
 
 #pragma once
 
+#include <cstddef>
+#include <string>
+#include <vector>
+
 namespace App
 {
 
 class Document;
 class DocumentObject;
+
+/** The end of an open (Application::openDocuments(), ops#1463): updates the element references
+ * that the open can have made stale, not the whole session's. Those are the pairs of the
+ * registry whose producer or owner is in \a opened or in a document still
+ * openedWithOlderNaming() (its consumer pass is pending), and the properties registered again
+ * during the open or queued for the consumer pass. The other pairs' producer and owner weren't
+ * restored, and a shape set outside its own document's restore updates the references into it
+ * at once (GeoFeature::onChanged()). Defined in PropertyLinks.cpp
+ * (notes/scoped-open-reference-update.md).
+ */
+void updateElementReferencesAtOpen(const std::vector<Document*>& opened);
+
+/// What the last PropertyLinkBase::updateAllElementReferences() took (ops#1463)
+struct OpenReferenceUpdate
+{
+    std::size_t taken = 0;    ///< (producer, property) pairs updated
+    std::size_t skipped = 0;  ///< pairs left out of the open's scope
+    std::vector<std::string> documents;  ///< the documents owning a pair taken, sorted
+};
+
+/// The last update's counts, for the tests (FreeCAD.getOpenReferenceUpdate())
+const OpenReferenceUpdate& lastOpenReferenceUpdate();
 
 /** Drops \a feature from the element reference registry (ops#119, ops#120).
  *

@@ -512,6 +512,14 @@ def getEditsSinceOpen(doc: Document, /) -> list[str]:
     """
     ...
 
+def getOpenReferenceUpdate() -> dict[str, Any]:
+    """What the last end-of-open element reference update took (ops#1463): `taken` and
+    `skipped`, its (producer, property) pairs, and `documents`, the sorted names of the documents
+    owning a pair it took. An open takes the references owned by or pointing into the documents
+    it restored, and those registered again during it; the rest of the session's are skipped.
+    """
+    ...
+
 def checkVariableName(
     name: str, holder: DocumentObject | str | None = None, /
 ) -> str:
