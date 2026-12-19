@@ -6798,13 +6798,15 @@ TEST(SolveOwner, sourceTwinWithAFaceAtBothSavedEndsBreaks)
     expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
-TEST(SolveOwner, sourceTwinWhoseEndFacesAnEdgeOutsideItsGroupHoldsBreaks)
+namespace
 {
-    // Review c2f34 skeptic, F2: a two-sided rib pad touches the top and the bottom rim, so the
-    // bottom piece between the same ribs, in no group of the pick's, has the same end faces. The
-    // ends are tested over the whole pool.
+
+// ribbedRimFillet() with an edge Edge300 outside the pick's group, named \a name, between the
+// pick's ribs (its ends turned)
+SolveInput withEdgeBetweenTheRibs(const std::string& name)
+{
     auto input = ribbedRimFillet();
-    input.pool["Edge"].push_back(element("Edge300", {"bottomRimPiece"}));
+    input.pool["Edge"].push_back(element("Edge300", {name}));
     auto ends = input.endFacesOf;
     input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
         if (index == "Edge300") {
@@ -6812,7 +6814,26 @@ TEST(SolveOwner, sourceTwinWhoseEndFacesAnEdgeOutsideItsGroupHoldsBreaks)
         }
         return ends(index);
     };
-    expectOrderBreak(Data::solveOwner(input)[0]);
+    return input;
+}
+
+}  // namespace
+
+TEST(SolveOwner, sourceTwinWhoseEndFacesAnotherFarEdgeHoldsBreaks)
+{
+    // Review c2f34 skeptic, F2: an edge outside the pick's group, named as the old one could be
+    // (its copies, the far-end flag: the far rim brought down by the pads reversed), has the same
+    // end faces. The ends are tested over the whole pool.
+    expectOrderBreak(Data::solveOwner(withEdgeBetweenTheRibs(rimFillet(rimCircle, "0of2", {"MOD", "ORD", "CLS"})))[0]);
+}
+
+TEST(SolveOwner, sourceTwinWhoseEndFacesANearEdgeHoldsBindsWarned)
+{
+    // The ribs cut the boss's whole height (ops#1464's ribbed boss), so the near rim's piece
+    // between the same ribs has the same end faces; it has no far-end flag, so it can't be the old
+    // element and is no rival.
+    const std::string nearPiece = section({}, {sketchEdge(1)}, 7, "XTR", 0, 'E', {});
+    expectRenamedBind(Data::solveOwner(withEdgeBetweenTheRibs(nearPiece))[0]);
 }
 
 TEST(SolveOwner, sourceTwinWithoutTheOldFarEndFlagBreaks)

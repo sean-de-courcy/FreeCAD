@@ -2280,14 +2280,15 @@ bool isMarkedPiece(std::string_view name)
     });
 }
 
-/* True if a section of \a name has the PRJ flag: an element an extrusion or a revolution made at
- * its far end (ops#1472, review c2f34 skeptic F2), the near end's partner.
+/* True if a section of \a name's lineage (walkLineage()) has the PRJ flag: an element an
+ * extrusion or a revolution made at its far end, or one made from such (ops#1472, review c2f34
+ * skeptic F2), the near end's partner. The lineage, not the top-level sections: a refine renames
+ * the far rim of a pad (`{Pad2};RFI;...;UPP`) and keeps the far face's PRJ in a linked name only.
  */
-bool hasFarEndSection(std::string_view name)
+bool hasFarEndInLineage(std::string_view name)
 {
-    const auto sections = NameAncestry::splitSections(name);
-    return std::any_of(sections.begin(), sections.end(), [](std::string_view section) {
-        return decodeSection(section).hasMapperFlag(MAPPER_FLAG_PROJECTION);
+    return walkLineage(name, false, [](const DecodedMappedSection& section, bool) {
+        return section.hasMapperFlag(MAPPER_FLAG_PROJECTION);
     });
 }
 
@@ -7713,23 +7714,27 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 + std::to_string(saved->twinCount) + " twins saved, "
                 + std::to_string(group.size()) + " now)";
         };
-        // The pick at \a position has a name in the old name's copies, holds the saved place alone
-        // in the whole pool (any element of the type, not only tier 1's survivors), and the
-        // record's sides and its own are both present and agree (fix 3a's test,
+        // An element at \a position has a name in the old name's copies (review c2f33 skeptic, 1:
+        // a mirror's arc moved onto the place keeps sources, maker, sides and place) with the old
+        // name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings its near rim to
+        // where the far one was, same source and maker): one that could be the old element
+        auto likeOldName = [&](int position) {
+            const auto& names = pool.elements[position].names;
+            const auto contexts = copyContexts(oldName);
+            const bool farEnd = hasFarEndInLineage(oldName);
+            return std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                return copyContexts(n) == contexts && hasFarEndInLineage(n) == farEnd;
+            });
+        };
+        // The pick at \a position could be the old element by name (likeOldName()), holds the
+        // saved place alone in the whole pool (any element of the type, not only tier 1's
+        // survivors), and the record's sides and its own are both present and agree (fix 3a's test,
         // TwinPick::Renumbered).
         auto sourceTwinAtPlace = [&](int position) {
             if (!saved || saved->sides.empty()) {
                 return false;
             }
-            // In the old name's copies (review c2f33 skeptic, 1: a mirror's arc moved onto the
-            // place keeps sources, maker, sides and place)
-            // with the old name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings
-            // its near rim to where the far one was, same source and maker)
-            const auto& names = pool.elements[position].names;
-            const bool farEnd = hasFarEndSection(oldName);
-            if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-                    return copyContexts(n) == copyContexts(oldName) && hasFarEndSection(n) == farEnd;
-                })) {
+            if (!likeOldName(position)) {
                 return false;
             }
             const ElementFingerprint& own = fingerprintOf(pool.elements[position]);
@@ -7755,7 +7760,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // digest some face of the target has now; the pick's ends, paired with the saved ones by
         // its outline's ends (handed: review c2f34 skeptic, F1's posts turned a half turn), each
         // hold all their end's survivors; and no other edge of the pool holds them in either
-        // pairing (F2: a rival in another group). A rigid motion of the set by one spacing brings
+        // pairing among the elements that could be the old one by name (likeOldName(); F2: the far
+        // rim brought down by the pads reversed; the near rim's pieces between the same full-height
+        // ribs are no rivals). A rigid motion of the set by one spacing brings
         // the saved ends' faces to another piece; a redrawn cut leaves an end without a survivor.
         auto endsSingleOut = [&](int position) {
             if (!saved || saved->ends.size() != 2 || saved->outline.size() < 2 || !input.endFacesOf
@@ -7806,7 +7813,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return false;
             }
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
-                if (static_cast<int>(k) != position && holds(input.endFacesOf(pool.elements[k].index), true, true)) {
+                if (static_cast<int>(k) != position && likeOldName(static_cast<int>(k))
+                    && holds(input.endFacesOf(pool.elements[k].index), true, true)) {
                     return false;
                 }
             }

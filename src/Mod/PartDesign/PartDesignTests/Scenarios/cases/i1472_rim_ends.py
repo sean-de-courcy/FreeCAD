@@ -594,24 +594,23 @@ class EndRibAddedBesideRefined(EndsBase):
 
 
 class EndPostsSwappedRefined(EndsBase):
-    """Review c2f 34 skeptic, F1: round posts at 30 and 60 in place of the ribs, then refine on and
-    the two posts' circles swapped in the sketch (each post's faces now at the other end of the
-    piece). The end faces pair by the edge's outline, so the swapped faces must not bind: broken."""
+    """Review c2f 34 skeptic, F1: refine on and the two ribs swapped in the sketch, each rib's lines
+    moved onto the other's with their geometry IDs, mirrored, so each rib's face toward the piece
+    is now at the piece's other end (two posts turned a half turn). The end faces pair by the
+    edge's outline, so the swapped faces must not bind: broken. (Round posts would be closer to the
+    review's words, but the fillet can't end on them before any edit.)"""
 
     expectBroken = True
 
-    def centres(self, R):
-        return [V(R * math.cos(math.radians(a)), R * math.sin(math.radians(a)), 0) for a in self.ribs]
-
-    def cutters(self, R):
-        return [Part.Circle(c, V(0, 0, 1), R * 0.2) for c in self.centres(R)]
-
     def edit(self, doc):
         doc.Pad2.Refine = self.refineAfter
-        first, second = self.centres(self.s(self.radius))
+        R = self.s(self.radius)
+        first, second = (rib(angle, R * 0.9, R * 1.5, R * 0.2) for angle in self.ribs)
         sk = doc.Ribs
-        sk.moveGeometry(0, 3, second)
-        sk.moveGeometry(1, 3, first)
+        for k in range(4):
+            for index, line in ((k, second[(k + 2) % 4]), (4 + k, first[(k + 2) % 4])):
+                sk.moveGeometry(index, 1, line.StartPoint)
+                sk.moveGeometry(index, 2, line.EndPoint)
         self.edited = True
 
 
