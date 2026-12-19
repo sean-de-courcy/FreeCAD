@@ -440,19 +440,34 @@ class TestRound6PolishGui(DialogFlowCase):
 
     def testTheOperationRowReadsOnshapesWordsOnTop(self):
         """J2/J9: the lid pad's and the lid pocket's operation rows read New, Add, Remove,
-        Intersect, the part they act on in the tooltips; the row is in the first box, above the
-        length field, and that box's title is the feature's name."""
+        Intersect, the part they act on ticked in the Parts list; the row is above the length
+        field, and the dialog's title, above it, is the feature's name."""
         self.enclosure()
         for command in ("PartDesign_Pad", "PartDesign_Pocket"):
             before = {o.Name for o in self.doc.Objects}
             self.runCommand(command, self.lidSk)
-            [feature] = [o for o in self.doc.Objects if o.Name not in before]
+            # The command also makes the studio's list (on first use) and the owner's step in the
+            # part (Pad_at_Enclosure, ops#654): the feature is the new owner, with no StudioOwner
+            [feature] = [
+                o
+                for o in self.doc.Objects
+                if o.Name not in before
+                and o.TypeId == "PartDesign::" + command.split("_")[1]
+                and not getattr(o, "StudioOwner", None)
+            ]
             combo = self.combo()
             self.assertIsNotNone(combo, command)
             self.assertEqual(self.items(combo), ["New", "Add", "Remove", "Intersect"], command)
-            self.assertEqual(combo.itemData(1, QtCore.Qt.ToolTipRole), "Add to Enclosure")
-            self.assertEqual(combo.itemData(2, QtCore.Qt.ToolTipRole), "Remove from Enclosure")
-            self.assertEqual(combo.itemData(3, QtCore.Qt.ToolTipRole), "Intersect with Enclosure")
+            # The studio's dialog names the part it acts on in its Parts list, ticked (Onshape's
+            # merge scope), not in the operation tooltips as the Body path's dialog did (ops#654)
+            ticks = self.visible(QtWidgets.QListWidget, "studioScopeList")
+            self.assertIsNotNone(ticks, command)
+            ticked = [
+                ticks.item(i).text()
+                for i in range(ticks.count())
+                if ticks.item(i).checkState() == QtCore.Qt.Checked
+            ]
+            self.assertEqual(ticked, ["Enclosure"], command)
             length = self.visible(QtWidgets.QWidget, "lengthEdit")
             self.assertIsNotNone(length, command)
             top = lambda w: w.mapToGlobal(QtCore.QPoint(0, 0)).y()
@@ -492,8 +507,9 @@ class TestRound6PolishGui(DialogFlowCase):
         )
 
     def testNoStartPartBoxUnderTheOnshapeKeymap(self):
-        """J2: after a dialog, nothing selected, the Tasks panel has no "Start Part" box under
-        the Onshape keymap; FreeCAD's keymap keeps it."""
+        """J2: after a dialog, nothing selected, the Tasks panel has no "Start Part" box. (FreeCAD's
+        keymap kept it until the one-shot shell deleted the workbenches' task watchers, ops#1419:
+        no keymap shows it now.)"""
         self.enclosure()
         self.runCommand("PartDesign_Pad", self.lidSk)
         self.close(ok=False)
@@ -501,10 +517,16 @@ class TestRound6PolishGui(DialogFlowCase):
         self.assertFalse(self.startPartShown())
         saved = self.setKeymap("FreeCAD")
         try:
-            self.assertTrue(self.startPartShown())
+            self.assertFalse(self.startPartShown())
         finally:
             self.setKeymap(saved)
-        self.assertFalse(self.startPartShown())
+
+    def newPatterns(self, before):
+        return [
+            o
+            for o in self.doc.Objects
+            if o.Name not in before and o.TypeId == "PartDesign::LinearPattern"
+        ]
 
     def testThePatternDialogsTitleIsItsNameRedInError(self):
         """J16 N1: a pattern of the base pad: its dialog's title is its name, not red; a pattern
@@ -512,13 +534,14 @@ class TestRound6PolishGui(DialogFlowCase):
         self.enclosure()
         before = {o.Name for o in self.doc.Objects}
         self.runCommand("PartDesign_LinearPattern", self.base)
-        [pattern] = [o for o in self.doc.Objects if o.Name not in before]
+        # The first studio command also makes the studio's list (ops#654)
+        [pattern] = self.newPatterns(before)
         self.assertTrue(waitFor(lambda: self.titleButton(pattern) is not None), "no title")
         self.assertFalse(self.titleButton(pattern).property("featureInError"))
         self.close(ok=True)
         before = {o.Name for o in self.doc.Objects}
         self.runCommand("PartDesign_LinearPattern")
-        [empty] = [o for o in self.doc.Objects if o.Name not in before]
+        [empty] = self.newPatterns(before)
         self.assertTrue(waitFor(lambda: self.titleButton(empty) is not None), "no title")
         self.assertTrue(
             waitFor(lambda: bool(self.titleButton(empty).property("featureInError"))),

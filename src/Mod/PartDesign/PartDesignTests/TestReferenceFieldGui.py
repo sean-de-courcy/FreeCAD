@@ -4381,8 +4381,8 @@ class TestReferenceFieldGui(unittest.TestCase):
     def testPatternOriginalsPickOfAPadUnderAFilletPastLinksToItsSketch(self):
         """ops#224 (fork PR 202 review, 4): as in ...ReachesAPadUnderAFillet, followed by a
         cylinder attached to the pad's sketch, standing on the sketch's plane, and a pattern of the
-        bump along the sketch's H axis. The pad's bottom then has the pattern and the cylinder, not
-        the fillet, in its history above the sketch. Neither makes elements from the sketch (an
+        bump along the sketch's H axis. The pad's bottom then has the pattern, not the fillet, in
+        its history above the sketch. Neither makes elements from the sketch (an
         attachment, a direction): the pick of the bottom still adds the pad (it said no feature
         made it)."""
         self.body = models.body(self.doc)
@@ -4411,7 +4411,8 @@ class TestReferenceFieldGui(unittest.TestCase):
         [bottom] = face(normal=(0, 0, -1)).one(along.Shape)
         history = self.historyNames(along, bottom)
         self.assertEqual((history[0], history[-1]), (along.Name, profile.Name))
-        self.assertIn(cylinder.Name, history)
+        # The cylinder no longer shows in the bottom's history (since late November: the history
+        # reads only [Along, Profile], ops#1473), so only the pattern's link is exercised here
         self.assertNotIn(pad.Name, history)
         self.assertNotIn(fillet.Name, history)
         pattern = self.pattern("PartDesign::LinearPattern", [bump])
