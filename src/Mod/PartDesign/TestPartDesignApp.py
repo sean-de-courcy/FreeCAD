@@ -181,6 +181,7 @@ from PartDesignTests.TestNamingRList import TestNamingRList  # FreeCAD-CH, ops#5
 from PartDesignTests.TestNamingSolver import TestNamingSolver  # FreeCAD-CH, ops#7
 from PartDesignTests.TestMergedRederive import TestMergedRederive  # FreeCAD-CH, ops#1378
 from PartDesignTests.TestMitreVeto import TestMitreVeto  # FreeCAD-CH, ops#1385
+from PartDesignTests.TestKeepTheName import TestKeepTheName  # FreeCAD-CH, ops#1385 (b)
 from PartDesignTests.TestNameGrowth import TestNameGrowth  # FreeCAD-CH, ops#640
 from PartDesignTests.TestRefineWholeNames import TestRefineWholeNames  # FreeCAD-CH, ops#806
 from PartDesignTests.TestNamingRewrite import TestNamingRewrite  # FreeCAD-CH, ops#504
