@@ -55,6 +55,16 @@ def _label(edit):
     return str(edit)
 
 
+def _arcOff(arc, centre, radius, start, end):
+    """How far an arc is from the one with this centre and radius from `start` to `end`."""
+    return max(
+        (arc.Center - centre).Length,
+        abs(arc.Radius - radius),
+        (arc.StartPoint - V(start[0], start[1], 0)).Length,
+        (arc.EndPoint - V(end[0], end[1], 0)).Length,
+    )
+
+
 def _nearest(sk, x, y):
     best = None
     for i, g in enumerate(sk.Geometry):
@@ -73,10 +83,10 @@ class TestSketchEditSweep(unittest.TestCase):
 
     # the sweep
 
-    def _sweep(self, sk, edits, apply, check, base, cumulative, closed=True):
-        """Apply each edit (from the base, or after the previous one); collect the failing steps.
-        `closed`: the edges form one closed wire (True), one open wire (False), or a T-joint the
-        point checks cover (None)."""
+    def _run(self, sk, edits, apply, check, base, cumulative, closed=True):
+        """Apply each edit (from the base, or after the previous one); return the failing steps as
+        (edit, solve code, offset, wire kept, edge count). `closed`: the edges form one closed wire
+        (True), one open wire (False), or a T-joint the point checks cover (None)."""
         bad = []
         edges = len(sk.Geometry)
         for edit in edits:
@@ -87,18 +97,22 @@ class TestSketchEditSweep(unittest.TestCase):
                 worst = check(sk, edit)
                 kept = closed is None or _wireKept(sk, closed)
                 if rc != 0 or not worst < TOL or not kept or len(sk.Geometry) != edges:
-                    bad.append(
-                        "{}: solve {}, off {:.3g}, wire {}, edges {}".format(
-                            _label(edit), rc, worst, kept, len(sk.Geometry)
-                        )
-                    )
+                    bad.append((_label(edit), rc, worst, kept, len(sk.Geometry)))
             except Exception as e:
-                bad.append("{}: {}".format(_label(edit), repr(e)[:120]))
+                bad.append((_label(edit), repr(e)[:120], None, None, None))
             if not cumulative:
                 apply(sk, base)
                 self.doc.recompute()
+        return bad
+
+    def _sweep(self, *args, **kwargs):
+        bad = self._run(*args, **kwargs)
         self.maxDiff = None
-        self.assertEqual(bad, [], "{} of {} steps fail".format(len(bad), len(edits)))
+        self.assertEqual(
+            ["{}: solve {}, off {}, wire {}, edges {}".format(*b) for b in bad],
+            [],
+            "{} of {} steps fail".format(len(bad), len(args[1])),
+        )
 
     def _trim(self, sk, picks):
         for x, y in picks:
@@ -154,11 +168,14 @@ class TestSketchEditSweep(unittest.TestCase):
             (xi, -math.sqrt(r1 * r1 - xi * xi)),
         ]
         worst = _endsAt(sk, joints)
+        # each arc by its own ends (counter-clockwise), so its complement cannot pass
+        arcs = {
+            True: (V(0, 0, 0), r1, joints[0], joints[2]),
+            False: (V(d, 0, 0), r2, joints[2], joints[1]),
+        }
         for g in sk.Geometry:
             if isinstance(g, Part.ArcOfCircle):
-                near1 = g.Center.Length < 1.0
-                centre, radius = (V(0, 0, 0), r1) if near1 else (V(d, 0, 0), r2)
-                worst = max(worst, (g.Center - centre).Length, abs(g.Radius - radius))
+                worst = max(worst, _arcOff(g, *arcs[g.Center.x < d / 2]))
         return worst
 
     @staticmethod
@@ -245,10 +262,14 @@ class TestSketchEditSweep(unittest.TestCase):
         c = math.sqrt(1 - s * s)
         joints = [(r1 * s, r1 * c), (d + r2 * s, r2 * c), (r1 * s, -r1 * c), (d + r2 * s, -r2 * c)]
         worst = _endsAt(sk, joints)
+        # each arc by its own ends (counter-clockwise), so its complement cannot pass
+        arcs = {
+            True: (V(0, 0, 0), r1, joints[0], joints[2]),
+            False: (V(d, 0, 0), r2, joints[3], joints[1]),
+        }
         for g in sk.Geometry:
             if isinstance(g, Part.ArcOfCircle):
-                centre, radius = (V(0, 0, 0), r1) if g.Center.x < d / 2 else (V(d, 0, 0), r2)
-                worst = max(worst, (g.Center - centre).Length, abs(g.Radius - radius))
+                worst = max(worst, _arcOff(g, *arcs[g.Center.x < d / 2]))
         return worst
 
     def testSlotFromBase(self):
@@ -437,21 +458,35 @@ class TestSketchEditSweep(unittest.TestCase):
             with self.subTest(variant=variant):
                 self._extSweep(variant, self.TURNS, False)
 
-    # ops#1455 1b: at the drawn geometry the diagnosis calls a turn of 90 degrees or more about a
-    # point other than the held one conflicting (-3, -4); a diagnosis at the solution solves it.
-    @unittest.expectedFailure
-    def testProbeAExternalWideTurns(self):
+    # ops#1455 1b: from the drawn geometry no solver converges for a turn of about 90 degrees or
+    # more about a point other than the held one; the conflict path then reports -3 or -4. The
+    # same turn in smaller steps, or from the solution placed by hand, solves.
+    def _wideTurns(self, variant):
+        sk = self._probeAExternal(variant)
+        return self._run(
+            sk,
+            self.WIDE_TURNS,
+            self._extApply(False),
+            self._extCheck,
+            App.Placement(),
+            False,
+            False,
+        )
+
+    def testProbeAExternalWideTurnsAreLoud(self):
+        """Today's failure is a reported conflict, never a silent wrong solve."""
         for variant in ("coincident", "pointon"):
-            sk = self._probeAExternal(variant)
-            self._sweep(
-                sk,
-                self.WIDE_TURNS,
-                self._extApply(False),
-                self._extCheck,
-                App.Placement(),
-                False,
-                closed=False,
-            )
+            with self.subTest(variant=variant):
+                for label, rc, worst, kept, edges in self._wideTurns(variant):
+                    self.assertIn(rc, (-3, -4), label)
+
+    @unittest.expectedFailure
+    def testProbeAExternalWideTurnsCoincident(self):
+        self.assertEqual(self._wideTurns("coincident"), [])
+
+    @unittest.expectedFailure
+    def testProbeAExternalWideTurnsPointOn(self):
+        self.assertEqual(self._wideTurns("pointon"), [])
 
 
 if __name__ == "__main__":
