@@ -1328,14 +1328,20 @@ void keepHeld(GuessRecord& record, const SolverEntry& entry, const std::string& 
         return;
     }
     const std::string& name = entry.oldName.empty() ? entry.exactName : entry.oldName;
-    if (name.empty() || Data::hasMissingElement(name.c_str()) || entry.oldIndex.empty()
-        || Data::hasMissingElement(entry.oldIndex.c_str()) || entry.oldFingerprint.empty()
-        || picked == entry.oldIndex || name == record.origName) {
+    // The element held: a missing entry's stored index (an element gone, so any pick differs,
+    // even one under the same number); an exact entry's index as stored, the pick moving only
+    // if it is another element than the one the name gives now
+    const bool exact = entry.kind == SolverEntry::Kind::Exact;
+    const std::string& index =
+        exact && !entry.storedIndex.empty() ? entry.storedIndex : entry.oldIndex;
+    if (name.empty() || Data::hasMissingElement(name.c_str()) || index.empty()
+        || Data::hasMissingElement(index.c_str()) || entry.oldFingerprint.empty()
+        || (exact && picked == entry.oldIndex) || name == record.origName) {
         return;
     }
     GuessRecord::Held level;
     level.name = name;
-    level.index = entry.oldIndex;
+    level.index = index;
     level.fingerprint = entry.oldFingerprint;
     level.kind = kind;
     level.alternatives = entry.guess.alternatives;

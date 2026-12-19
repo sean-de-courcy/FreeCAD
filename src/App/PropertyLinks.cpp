@@ -3610,10 +3610,14 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                 heldElement ? held.substr(0, heldElement - held.c_str()) : std::string();
             // The original's probe, then one per element held before a later re-pick
             // (ops#1468), newest first; the batch prefers the original's
+            bool originalGivesHeld = false;
             for (int level = -1; level < static_cast<int>(guess->held.size()); ++level) {
                 const auto* heldLevel =
                     level < 0 ? nullptr : &guess->held[static_cast<std::size_t>(level)];
-                if (heldLevel && (heldLevel->name.empty() || heldLevel->fingerprint.empty())) {
+                if (heldLevel
+                    && (originalGivesHeld || heldLevel->name.empty()
+                        || heldLevel->fingerprint.empty())) {
+                    // (the original's name giving the element held: the reference stays there)
                     continue;
                 }
                 App::PropertyLinkBase::ShadowSub found;
@@ -3642,6 +3646,9 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                 // the element held. The batch snaps the reference back only if that element agrees
                 // with the original's saved fingerprint; the name alone can give a piece of the
                 // original, the one that kept its name, when the pick is another piece (ops#133).
+                if (!heldLevel && index && heldElement && std::strcmp(index, heldElement) == 0) {
+                    originalGivesHeld = true;
+                }
                 if (index && index[0] && !Data::hasMissingElement(index)
                     && !(heldElement && std::strcmp(index, heldElement) == 0)) {
                     App::SolverEntry probe;
