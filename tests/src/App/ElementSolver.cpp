@@ -6608,36 +6608,25 @@ SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-
 
 }  // namespace
 
-TEST(SolveOwner, sourceTwinAloneAtItsPlaceAfterTheCountChanged)
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceAfterTheCountChangedBreaks)
 {
-    // Broken on integration ("out of its twins' saved order (3 twins saved, 5 now)"): the twin
-    // at the saved place, alone there in the whole pool and with the record's sides, is the
-    // element, its count changed by the ribs' short arcs (ops#1464).
+    // The twin at the saved place, alone there in the whole pool and with the record's sides,
+    // after the ribs' short arcs changed its group's count (ops#1464): it breaks at the order
+    // test ("out of its twins' saved order (3 twins saved, 5 now)"). A bind by place and sides
+    // was withdrawn (review pr740-r1): the same input is what a turn of the ribs by one spacing
+    // gives, where the twin now at the place is the neighbouring piece, and the record names no
+    // neighbours to tell the two apart. A loud break, never a warned wrong bind.
     auto outcome = Data::solveOwner(ribbedRimFillet())[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
-    EXPECT_EQ(outcome.element, "Edge101");
-    EXPECT_GE(outcome.tier, 2) << describe(outcome);
-    EXPECT_NE(outcome.evidence.find("source twin renamed: Edge101 alone at its place"),
-              std::string::npos)
-        << describe(outcome);
-    // Warned as fix 3a is, never quiet: the group's other members listed with the role the
-    // batch's reboundInPlace() refuses
-    std::vector<std::string> renamed;
-    for (std::size_t c = 0; c < outcome.candidates.size(); ++c) {
-        if (outcome.candidateRoles[c] == "renamed") {
-            renamed.push_back(outcome.candidates[c]);
-        }
-    }
-    std::sort(renamed.begin(), renamed.end());
-    EXPECT_EQ(renamed, (std::vector<std::string> {"Edge103", "Edge5", "Edge7", "Edge9"}))
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_NE(outcome.evidence.find("out of its twins' saved order"), std::string::npos)
         << describe(outcome);
 }
 
-TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCount)
+TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCountBreaks)
 {
     // The count the record's (five postfix and order twins of a half arc then, five closed twins
     // now) but the groups not the same, so the pick's offset from the centroid is not the saved
-    // one: the place and the sides decide, warned (ops#1464, the review's ribs at 30 and 60).
+    // one: it breaks at the order test (the review's ribs at 30 and 60; review pr740-r1).
     auto input = ribbedRimFillet();
     auto& saved = input.entries[0].fingerprint;
     saved.twinCount = 5;
@@ -6651,25 +6640,17 @@ TEST(SolveOwner, sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCount)
         / 5.0;
     saved.twinCentroid = *saved.center - (*arcOf(10, 55, 60, centre).center - now);
     auto outcome = Data::solveOwner(input)[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
-    EXPECT_EQ(outcome.element, "Edge101");
-    EXPECT_NE(outcome.evidence.find("(5 saved, 5 now)"), std::string::npos) << describe(outcome);
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
 }
 
-TEST(SolveOwner, orderedSourceTwinAloneAtItsPlaceAfterTheCountChanged)
+TEST(SolveOwner, orderedSourceTwinAloneAtItsPlaceAfterTheCountChangedBreaks)
 {
     // The old piece itself an order twin (`1of3;MOD,ORD`: ribs at 0 and 90 left the half arc in
-    // three pieces, the review's four ribs): the same rule binds it, warned, and tier 1's partner
-    // is evidenced by its top, the old one's plus CLS, only for the pick that rule bound.
+    // three pieces, the review's four ribs): it breaks too, and no closed twin of it binds quietly.
     auto input = ribbedRimFillet();
     input.entries[0].oldName = rimFillet(rimPiece, "1of3", {"MOD", "ORD"});
     auto outcome = Data::solveOwner(input)[0];
-    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
-    EXPECT_EQ(outcome.element, "Edge101");
-    EXPECT_NE(outcome.evidence.find("source twin renamed"), std::string::npos) << describe(outcome);
-    EXPECT_NE(std::find(outcome.candidateRoles.begin(), outcome.candidateRoles.end(), "renamed"),
-              outcome.candidateRoles.end())
-        << describe(outcome);
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
 }
 
 TEST(SolveOwner, orderedPieceMovedAmongClosedTwinsBreaks)

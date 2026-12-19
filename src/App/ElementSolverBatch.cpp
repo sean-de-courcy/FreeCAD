@@ -3845,10 +3845,9 @@ bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessReco
         return false;
     }
     // Another element sat at the saved place beside the pick (ops#1334 fix 3b: coincident twins
-    // renamed together, the rank kept by one), or the pick is a source twin bound by its place
-    // and sides after its group was renamed (ops#1464, role `renamed`): never quiet
+    // renamed together, the rank kept by one): never quiet
     if (std::any_of(guess.alternatives.begin(), guess.alternatives.end(), [](const auto& alternative) {
-            return alternative.role == "place" || alternative.role == "renamed";
+            return alternative.role == "place";
         })) {
         return false;
     }
