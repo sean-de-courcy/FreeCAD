@@ -1,0 +1,458 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH (ops#1455 part 2, B1): sweeps of dimension edits on designed sketches.
+# Each sketch is swept twice: every step from the base (a fresh edit of the drawn sketch) and
+# cumulatively (each step from the previous one). A step passes when the solve returns 0, the
+# profile keeps its topology (one closed wire, the same edge count) and every defining point is
+# where the geometry puts it, within 1e-6. Designed geometry only
+# (notes/sketcher-robustness-1455.md):
+# - TwoCircles: two circles (r 10 at x 0 and 15) and a line at height h, trimmed to one closed
+#   profile (an arc of each circle and the line); r1, r2 and h are edited.
+# - Slot: two circles and two edge-tangent lines trimmed to a slot; r1, r2 and the centre distance.
+# - Probe A: an arc tangent to two lines with its ends on theirs (a tangency at a held point):
+#   as sketch lines with dimensions (edited), and as externals moved rigidly.
+# A failing class known today is an expected failure with its cause on one line.
+
+import math
+import unittest
+
+import FreeCAD as App
+import Part
+import Sketcher
+
+V = App.Vector
+TOL = 1e-6
+
+
+def _q(value):
+    return App.Units.Quantity("%.12g mm" % value)
+
+
+def _wireKept(sk, closed):
+    """One connected wire of the sketch's edges, closed when the profile is."""
+    edges = [g.toShape() for i, g in enumerate(sk.Geometry) if not sk.getConstruction(i)]
+    try:
+        clusters = Part.sortEdges(edges)
+        return len(clusters) == 1 and (not closed or Part.Wire(clusters[0]).isClosed())
+    except Exception:
+        return False
+
+
+def _endsAt(sk, points):
+    """The worst distance from each expected joint to the second-nearest edge end: every joint
+    must be met by two ends."""
+    ends = [p for g in sk.Geometry for p in (g.StartPoint, g.EndPoint)]
+    worst = 0.0
+    for x, y in points:
+        ds = sorted((p - V(x, y, 0)).Length for p in ends)
+        worst = max(worst, ds[1])
+    return worst
+
+
+def _label(edit):
+    if isinstance(edit, App.Placement):
+        turn = math.degrees(edit.Rotation.Angle) * (1 if edit.Rotation.Axis.z >= 0 else -1)
+        return "move ({:g}, {:g}) turn {:g}".format(edit.Base.x, edit.Base.y, turn)
+    return str(edit)
+
+
+def _nearest(sk, x, y):
+    best = None
+    for i, g in enumerate(sk.Geometry):
+        d = g.toShape().distToShape(Part.Vertex(V(x, y, 0)))[0]
+        if best is None or d < best[0]:
+            best = (d, i)
+    return best
+
+
+class TestSketchEditSweep(unittest.TestCase):
+    def setUp(self):
+        self.doc = App.newDocument("SketchEditSweep")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    # the sweep
+
+    def _sweep(self, sk, edits, apply, check, base, cumulative, closed=True):
+        """Apply each edit (from the base, or after the previous one); collect the failing steps.
+        `closed`: the edges form one closed wire (True), one open wire (False), or a T-joint the
+        point checks cover (None)."""
+        bad = []
+        edges = len(sk.Geometry)
+        for edit in edits:
+            try:
+                apply(sk, edit)
+                self.doc.recompute()
+                rc = sk.solve()
+                worst = check(sk, edit)
+                kept = closed is None or _wireKept(sk, closed)
+                if rc != 0 or not worst < TOL or not kept or len(sk.Geometry) != edges:
+                    bad.append(
+                        "{}: solve {}, off {:.3g}, wire {}, edges {}".format(
+                            _label(edit), rc, worst, kept, len(sk.Geometry)
+                        )
+                    )
+            except Exception as e:
+                bad.append("{}: {}".format(_label(edit), repr(e)[:120]))
+            if not cumulative:
+                apply(sk, base)
+                self.doc.recompute()
+        self.maxDiff = None
+        self.assertEqual(bad, [], "{} of {} steps fail".format(len(bad), len(edits)))
+
+    def _trim(self, sk, picks):
+        for x, y in picks:
+            d, gi = _nearest(sk, x, y)
+            self.assertLess(d, 0.05, "pick ({}, {})".format(x, y))
+            sk.trim(gi, V(x, y, 0))
+            self.doc.recompute()
+
+    # Sean's first test: two circles and a line trimmed to one closed profile
+
+    TWO_CIRCLES_BASE = (10.0, 10.0, 5.0)
+
+    def _twoCircles(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        c1 = sk.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 10))
+        c2 = sk.addGeometry(Part.Circle(V(15, 0, 0), V(0, 0, 1), 10))
+        ln = sk.addGeometry(Part.LineSegment(V(-20, 5, 0), V(35, 5, 0)))
+        C = Sketcher.Constraint
+        sk.addConstraint(
+            [
+                C("Coincident", c1, 3, -1, 1),
+                C("PointOnObject", c2, 3, -1),
+                C("DistanceX", -1, 1, c2, 3, 15.0),
+                C("Radius", c1, 10.0),
+                C("Radius", c2, 10.0),
+                C("Horizontal", ln),
+                C("Distance", -1, 1, ln, 5.0),
+            ]
+        )
+        self.doc.recompute()
+        # the overhangs, the arcs above the line, the arcs inside the other circle
+        self._trim(sk, [(-15, 5), (30, 5), (0, 10), (8.2, 5.75), (15, 10), (10, 0), (5, 0)])
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(len(sk.Geometry), 3)
+        self.assertTrue(_wireKept(sk, True))
+        rads = [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"]
+        dist = [i for i, c in enumerate(sk.Constraints) if c.Type == "Distance"]
+        self.assertEqual((len(rads), len(dist)), (2, 1))
+        self._tc = (rads[0], rads[1], dist[0])
+        return sk
+
+    def _twoCirclesApply(self, sk, edit):
+        for index, value in zip(self._tc, edit):
+            sk.setDatum(index, _q(value))
+
+    @staticmethod
+    def _twoCirclesCheck(sk, edit, d=15.0):
+        r1, r2, h = edit
+        xi = (d * d + r1 * r1 - r2 * r2) / (2 * d)
+        joints = [
+            (-math.sqrt(r1 * r1 - h * h), h),
+            (d + math.sqrt(r2 * r2 - h * h), h),
+            (xi, -math.sqrt(r1 * r1 - xi * xi)),
+        ]
+        worst = _endsAt(sk, joints)
+        for g in sk.Geometry:
+            if isinstance(g, Part.ArcOfCircle):
+                near1 = g.Center.Length < 1.0
+                centre, radius = (V(0, 0, 0), r1) if near1 else (V(d, 0, 0), r2)
+                worst = max(worst, (g.Center - centre).Length, abs(g.Radius - radius))
+        return worst
+
+    @staticmethod
+    def _twoCirclesEdits():
+        edits = []
+        for r1 in (7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 14.0):
+            for r2 in (8.0, 10.0, 12.0):
+                for h in (0.5, 3.0, 5.0, 6.0):
+                    if h >= min(r1, r2) - 0.2:
+                        continue
+                    xi = (225 + r1 * r1 - r2 * r2) / 30.0
+                    if abs(xi) >= r1 or r1 + r2 <= 15.2:
+                        continue
+                    if h >= math.sqrt(r1 * r1 - xi * xi) - 0.2:  # below the upper intersection
+                        continue
+                    edits.append((r1, r2, h))
+        return edits
+
+    def testTwoCirclesFromBase(self):
+        sk = self._twoCircles()
+        edits = self._twoCirclesEdits()
+        self.assertEqual(len(edits), 66)
+        self._sweep(
+            sk, edits, self._twoCirclesApply, self._twoCirclesCheck, self.TWO_CIRCLES_BASE, False
+        )
+
+    def testTwoCirclesCumulative(self):
+        sk = self._twoCircles()
+        self._sweep(
+            sk, self._twoCirclesEdits(), self._twoCirclesApply, self._twoCirclesCheck, None, True
+        )
+
+    # Sean's second test: a slot from two circles and two tangent lines
+
+    SLOT_BASE = (5.0, 5.0, 30.0)
+    SLOT_EDITS = [
+        (5, 5, 25),
+        (5, 5, 40),
+        (6, 6, 30),
+        (4, 4, 30),
+        (5, 6, 30),
+        (6, 4, 30),
+        (8, 3, 30),
+        (3, 8, 20),
+        (5, 5, 12),
+    ]
+
+    def _slot(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        c1 = sk.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 5))
+        c2 = sk.addGeometry(Part.Circle(V(30, 0, 0), V(0, 0, 1), 5))
+        l1 = sk.addGeometry(Part.LineSegment(V(-10, 5, 0), V(40, 5, 0)))
+        l2 = sk.addGeometry(Part.LineSegment(V(-10, -5, 0), V(40, -5, 0)))
+        C = Sketcher.Constraint
+        sk.addConstraint(
+            [
+                C("Coincident", c1, 3, -1, 1),
+                C("PointOnObject", c2, 3, -1),
+                C("DistanceX", -1, 1, c2, 3, 30.0),
+                C("Radius", c1, 5.0),
+                C("Radius", c2, 5.0),
+            ]
+            + [C("Tangent", ln, c) for ln in (l1, l2) for c in (c1, c2)]
+        )
+        self.doc.recompute()
+        # the line overhangs, then the circles' inner halves
+        self._trim(sk, [(-8, 5), (38, 5), (-8, -5), (38, -5), (5, 0), (25, 0)])
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(len(sk.Geometry), 4)
+        self.assertTrue(_wireKept(sk, True))
+        rads = [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"]
+        dx = [i for i, c in enumerate(sk.Constraints) if c.Type == "DistanceX"]
+        self._sl = (rads[0], rads[1], dx[0])
+        return sk
+
+    def _slotApply(self, sk, edit):
+        for index, value in zip(self._sl, edit):
+            sk.setDatum(index, _q(value))
+
+    @staticmethod
+    def _slotCheck(sk, edit):
+        r1, r2, d = edit
+        s = (r1 - r2) / d
+        c = math.sqrt(1 - s * s)
+        joints = [(r1 * s, r1 * c), (d + r2 * s, r2 * c), (r1 * s, -r1 * c), (d + r2 * s, -r2 * c)]
+        worst = _endsAt(sk, joints)
+        for g in sk.Geometry:
+            if isinstance(g, Part.ArcOfCircle):
+                centre, radius = (V(0, 0, 0), r1) if g.Center.x < d / 2 else (V(d, 0, 0), r2)
+                worst = max(worst, (g.Center - centre).Length, abs(g.Radius - radius))
+        return worst
+
+    def testSlotFromBase(self):
+        sk = self._slot()
+        self._sweep(sk, self.SLOT_EDITS, self._slotApply, self._slotCheck, self.SLOT_BASE, False)
+
+    def testSlotCumulative(self):
+        sk = self._slot()
+        self._sweep(sk, self.SLOT_EDITS, self._slotApply, self._slotCheck, None, True)
+
+    # Probe A with dimensions: L1 from the origin along x (length a), an arc of radius r from L1's
+    # end, tangent to L1 and to L2, L2 going up from the arc's end (length b). Every joint is a
+    # Coincident (or a PointOnObject) plus an edge Tangent: a tangency at a held point.
+
+    A_BASE = (10.0, 10.0, 10.0)
+    A_EDITS = [
+        (12, 10, 10),
+        (8, 10, 10),
+        (10, 6, 10),
+        (10, 15, 10),
+        (10, 10, 4),
+        (10, 10, 25),
+        (20, 3, 7),
+        (5, 20, 15),
+    ]
+
+    def _probeA(self, variant):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        l1 = sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)))
+        arc = sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(10, 10, 0), V(0, 0, 1), 10), -math.pi / 2, 0.0)
+        )
+        l2 = sk.addGeometry(Part.LineSegment(V(20, 10, 0), V(20, 20, 0)))
+        C = Sketcher.Constraint
+        cs = [
+            C("Coincident", l1, 1, -1, 1),
+            C("Horizontal", l1),
+            C("Vertical", l2),
+            C("Radius", arc, 10.0),
+            C("DistanceY", l2, 1, l2, 2, 10.0),
+            C("Tangent", arc, l1),
+            C("Coincident", arc, 2, l2, 1),
+            C("Tangent", arc, l2),
+        ]
+        if variant == "coincident":
+            cs += [C("Coincident", arc, 1, l1, 2), C("DistanceX", l1, 1, l1, 2, 10.0)]
+        else:  # the arc's start on L1 (as Trim leaves it), placed by its own dimension
+            cs += [
+                C("PointOnObject", arc, 1, l1),
+                C("DistanceX", -1, 1, arc, 1, 10.0),
+                C("DistanceX", l1, 1, l1, 2, 25.0),
+            ]
+        sk.addConstraint(cs)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(sk.DoF, 0)
+        self._a = (
+            [i for i, c in enumerate(sk.Constraints) if c.Type == "DistanceX"][0],
+            [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"][0],
+            [i for i, c in enumerate(sk.Constraints) if c.Type == "DistanceY"][0],
+        )
+        return sk
+
+    def _aApply(self, sk, edit):
+        for index, value in zip(self._a, edit):
+            sk.setDatum(index, _q(value))
+
+    @staticmethod
+    def _aCheck(sk, edit):
+        a, r, b = edit
+        arc = sk.Geometry[1]
+        want = [
+            (arc.Center, V(a, r, 0)),
+            (arc.StartPoint, V(a, 0, 0)),
+            (arc.EndPoint, V(a + r, r, 0)),
+            (sk.Geometry[2].StartPoint, V(a + r, r, 0)),
+            (sk.Geometry[2].EndPoint, V(a + r, r + b, 0)),
+        ]
+        return max([(got - exp).Length for got, exp in want] + [abs(arc.Radius - r)])
+
+    def _aSweep(self, variant, cumulative):
+        sk = self._probeA(variant)
+        wire = False if variant == "coincident" else None  # pointon: the arc starts inside L1
+        self._sweep(
+            sk, self.A_EDITS, self._aApply, self._aCheck, self.A_BASE, cumulative, closed=wire
+        )
+
+    def testProbeAFromBase(self):
+        self._aSweep("coincident", False)
+
+    def testProbeACumulative(self):
+        self._aSweep("coincident", True)
+
+    def testProbeAPointOnFromBase(self):
+        self._aSweep("pointon", False)
+
+    def testProbeAPointOnCumulative(self):
+        self._aSweep("pointon", True)
+
+    # Probe A with externals: the lines are another feature's edges, moved rigidly (the edit is
+    # the motion); the arc must follow by the same motion.
+
+    MOVES = [
+        App.Placement(V(0.1, 0.05, 0), App.Rotation()),
+        App.Placement(V(3.0, -2.0, 0), App.Rotation()),
+        App.Placement(V(2.0, 0, 0), App.Rotation()),
+        App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 2)),
+        App.Placement(V(0.1, 0.1, 0), App.Rotation(V(0, 0, 1), 1)),
+        App.Placement(V(-4.0, 6.0, 0), App.Rotation(V(0, 0, 1), -15)),
+    ]
+    TURNS = [App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), deg)) for deg in (30, 60, 89)]
+    WIDE_TURNS = [
+        App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), deg)) for deg in (90, 135, 180)
+    ]
+
+    def _probeAExternal(self, variant):
+        self._src = []
+        for name, a, b in (("L1", V(0, 0, 0), V(10, 0, 0)), ("L2", V(20, 10, 0), V(20, 20, 0))):
+            f = self.doc.addObject("Part::Feature", name)
+            f.Shape = Part.LineSegment(a, b).toShape()
+            self._src.append(f)
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(self._src[0].Name, "Edge1")
+        sk.addExternal(self._src[1].Name, "Edge1")
+        sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(10, 10, 0), V(0, 0, 1), 10), -math.pi / 2, 0.0)
+        )
+        C = Sketcher.Constraint
+        first = (
+            C("Coincident", 0, 1, -3, 2)
+            if variant == "coincident"
+            else C("PointOnObject", 0, 1, -3)
+        )
+        sk.addConstraint(
+            [first, C("Tangent", 0, -3), C("Coincident", 0, 2, -4, 1), C("Tangent", 0, -4)]
+        )
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self._at = App.Placement()
+        return sk
+
+    def _extApply(self, cumulative):
+        def apply(sk, move):
+            self._at = move.multiply(self._at) if cumulative else move
+            for f in self._src:
+                f.Placement = self._at
+
+        return apply
+
+    def _extCheck(self, sk, move):
+        arc = sk.Geometry[0]
+        want = [
+            (arc.Center, V(10, 10, 0)),
+            (arc.StartPoint, V(10, 0, 0)),
+            (arc.EndPoint, V(20, 10, 0)),
+        ]
+        return max(
+            [(got - self._at.multVec(exp)).Length for got, exp in want] + [abs(arc.Radius - 10)]
+        )
+
+    def _extSweep(self, variant, moves, cumulative):
+        sk = self._probeAExternal(variant)
+        self._sweep(
+            sk,
+            moves,
+            self._extApply(cumulative),
+            self._extCheck,
+            App.Placement(),
+            cumulative,
+            closed=False,
+        )
+
+    def testProbeAExternalFromBase(self):
+        for variant in ("coincident", "pointon"):
+            with self.subTest(variant=variant):
+                self._extSweep(variant, self.MOVES, False)
+
+    def testProbeAExternalCumulative(self):
+        for variant in ("coincident", "pointon"):
+            with self.subTest(variant=variant):
+                self._extSweep(variant, self.MOVES, True)
+
+    def testProbeAExternalTurns(self):
+        for variant in ("coincident", "pointon"):
+            with self.subTest(variant=variant):
+                self._extSweep(variant, self.TURNS, False)
+
+    # ops#1455 1b: at the drawn geometry the diagnosis calls a turn of 90 degrees or more about a
+    # point other than the held one conflicting (-3, -4); a diagnosis at the solution solves it.
+    @unittest.expectedFailure
+    def testProbeAExternalWideTurns(self):
+        for variant in ("coincident", "pointon"):
+            sk = self._probeAExternal(variant)
+            self._sweep(
+                sk,
+                self.WIDE_TURNS,
+                self._extApply(False),
+                self._extCheck,
+                App.Placement(),
+                False,
+                closed=False,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
