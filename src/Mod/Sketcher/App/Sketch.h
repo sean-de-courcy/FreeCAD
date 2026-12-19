@@ -434,6 +434,10 @@ public:
     int addPerpendicularConstraint(int geoId1, PointPos pos1, int geoId2, PointPos pos2, int geoId3);
     /// add a tangency constraint between two geometries
     int addTangentConstraint(int geoId1, int geoId2, ConstraintOrientation orientation);
+    /// FreeCAD-CH (ops#1453): an edge-to-edge tangency given to the solver as angle-via-point at
+    /// the solver point @p pointId the two curves already share. -1 when the pair or the drawn
+    /// angle does not allow it (the caller then adds the edge form).
+    int addTangentAtContactPoint(int geoId1, int geoId2, ConstraintOrientation orientation, int pointId);
     int addTangentLineAtBSplineKnotConstraint(
         int checkedlinegeoId,
         int checkedbsplinegeoId,
@@ -660,6 +664,13 @@ private:
     int ConstraintsCounter;
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
+    /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
+    /// with the solver point their tangency is given at. Built once per setUpSketch.
+    std::map<const Constraint*, int> tangentContactPoints;
+    void buildTangentContactPoints(
+        const std::vector<Constraint*>& constraintList,
+        const std::vector<bool>& unenforceableConstraints
+    );
     std::vector<int> Redundant;
     std::vector<int> PartiallyRedundant;
     std::vector<int> MalformedConstraints;
