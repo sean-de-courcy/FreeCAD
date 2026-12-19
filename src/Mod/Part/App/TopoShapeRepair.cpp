@@ -467,11 +467,20 @@ struct Touch
 
 // Whether \a edge runs clear of \a other a short way off \a param on both sides: the touch is one
 // isolated point, not a stretch the two edges run along within the tolerance
+// How far along the edges leavesAtOnce() looks at most, and so how far apart the solutions of a
+// touch's distance may spread
+constexpr double touchSpread = 0.1;
+
+// How far a touch's vertex may reach to take in where its edges meet: where they cross twice a
+// depth d below Precision::Confusion(), about sqrt(2 r d) for a radius r (3.2e-6 at d=1e-12,
+// r=5); also the bound on the tolerance the cut gives the vertex
+constexpr double touchReach = 1e-4;
+
 bool leavesAtOnce(const TopoDS_Edge& edge, double param, const TopoDS_Edge& other)
 {
     const BRepAdaptor_Curve curve(edge);
     const double length = GCPnts_AbscissaPoint::Length(curve);
-    const double step = std::min(0.05 * length, 0.1);
+    const double step = std::min(0.05 * length, touchSpread);
     if (!(step > 10.0 * Precision::Confusion())) {
         return false;
     }
@@ -527,23 +536,42 @@ std::optional<Touch> touchOf(const TopoDS_Edge& first, const TopoDS_Edge& second
     if (!distance.IsDone() || distance.NbSolution() < 1 || distance.Value() > within) {
         return std::nullopt;
     }
-    // Solutions spread apart: the edges run along each other
-    const gp_Pnt at = distance.PointOnShape1(1);
-    for (int i = 2; i <= distance.NbSolution(); ++i) {
-        if (distance.PointOnShape1(i).Distance(at) > 10.0 * Precision::Confusion()) {
+    // At a tangency the solutions spread along the edges where they lie within the tolerance of
+    // each other (about sqrt(2 r tolerance)), and where one edge dips into the other by less than
+    // the tolerance they cross twice (dz=-1e-12 in TestFilletTouch, ops#1471): the touch is the
+    // middle of the solutions, its reach (the vertex's tolerance) takes them all in. Solutions
+    // further apart than touchReach are a second contact or a stretch the edges run along
+    gp_XYZ sum(0.0, 0.0, 0.0);
+    for (int i = 1; i <= distance.NbSolution(); ++i) {
+        if (distance.SupportTypeShape1(i) != BRepExtrema_IsOnEdge
+            || distance.SupportTypeShape2(i) != BRepExtrema_IsOnEdge) {
             return std::nullopt;
         }
-    }
-    if (distance.SupportTypeShape1(1) != BRepExtrema_IsOnEdge
-        || distance.SupportTypeShape2(1) != BRepExtrema_IsOnEdge) {
-        return std::nullopt;
+        sum += distance.PointOnShape1(i).XYZ() + distance.PointOnShape2(i).XYZ();
     }
     Touch touch;
-    distance.ParOnEdgeS1(1, touch.onFirst);
-    distance.ParOnEdgeS2(1, touch.onSecond);
-    touch.gap = distance.Value();
-    const gp_Pnt other = distance.PointOnShape2(1);
-    touch.point = gp_Pnt((at.XYZ() + other.XYZ()) / 2.0);
+    touch.point = gp_Pnt(sum / (2.0 * distance.NbSolution()));
+    for (int i = 1; i <= distance.NbSolution(); ++i) {
+        touch.gap = std::max(
+            {touch.gap,
+             distance.PointOnShape1(i).Distance(touch.point),
+             distance.PointOnShape2(i).Distance(touch.point)}
+        );
+    }
+    if (touch.gap > touchReach) {
+        return std::nullopt;
+    }
+    const TopoDS_Vertex middle = BRepBuilderAPI_MakeVertex(touch.point).Vertex();
+    for (const auto& [edge, param] :
+         {std::pair<const TopoDS_Edge*, double*>(&first, &touch.onFirst),
+          std::pair<const TopoDS_Edge*, double*>(&second, &touch.onSecond)}) {
+        BRepExtrema_DistShapeShape onEdge(middle, *edge);
+        if (!onEdge.IsDone() || onEdge.NbSolution() < 1
+            || onEdge.SupportTypeShape2(1) != BRepExtrema_IsOnEdge) {
+            return std::nullopt;
+        }
+        onEdge.ParOnEdgeS2(1, *param);
+    }
     if (!clearOfEnds(first, touch.point) || !clearOfEnds(second, touch.point)
         || !leavesAtOnce(first, touch.onFirst, second)
         || !leavesAtOnce(second, touch.onSecond, first)) {
@@ -676,17 +704,18 @@ std::vector<TopoDS_Edge> cutEdge(
     return pieces;
 }
 
-// The reshape's history, with a cut edge's pieces in their order along the edge: the pieces of one
+// The cut's history, with a cut edge's pieces in their order along the edge: the pieces of one
 // edge are twins, named `<k>of<n>` in the order the mapper gives them (ops#1060)
 struct CutHistory: MapperHistory
 {
-    std::vector<std::pair<TopoDS_Shape, std::vector<TopoDS_Shape>>> cut;
-    explicit CutHistory(const Handle(BRepTools_ReShape) & reshape)
-        : MapperHistory(reshape)
+    const TouchCut& touchCut;
+    explicit CutHistory(const TouchCut& touchCut)
+        : MapperHistory(touchCut.reshape)
+        , touchCut(touchCut)
     {}
     const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
     {
-        for (const auto& [edge, pieces] : cut) {
+        for (const auto& [edge, pieces] : touchCut.cut) {
             if (edge.IsSame(s)) {
                 _res = pieces;
                 return _res;
@@ -702,12 +731,42 @@ void warnSplitKept(const char* why)
             << why);
 }
 
+int countOf(const TopoDS_Shape& shape, TopAbs_ShapeEnum type)
+{
+    TopTools_IndexedMapOfShape found;
+    TopExp::MapShapes(shape, type, found);
+    return found.Extent();
+}
+
 }  // namespace
 
-int splitTouches(TopoShape& shape, const TopoShape& base)
+std::vector<TopoDS_Shape> TouchCut::image(const TopoDS_Shape& s) const
 {
-    if (shape.isNull() || base.isNull()) {
-        return 0;
+    for (const auto& [edge, pieces] : cut) {
+        if (edge.IsSame(s)) {
+            return pieces;
+        }
+    }
+    if (!reshape.IsNull()) {
+        const Handle(BRepTools_History) history = reshape->History();
+        if (!history.IsNull()) {
+            if (history->IsRemoved(s)) {
+                return {};
+            }
+            const TopTools_ListOfShape& now = history->Modified(s);
+            if (!now.IsEmpty()) {
+                return {now.begin(), now.end()};
+            }
+        }
+    }
+    return {s};
+}
+
+TouchCut cutTouches(const TopoDS_Shape& shape, const TopoDS_Shape& base)
+{
+    TouchCut none;
+    if (shape.IsNull() || base.IsNull()) {
+        return none;
     }
     const auto warnNotSplit = [](const char* why) {
         FC_WARN("Dress-up result whose touching edges can't be split: " << why);
@@ -716,8 +775,8 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
     TopTools_IndexedMapOfShape edges;
     std::vector<Touch> touches;
     try {
-        TopExp::MapShapes(shape.getShape(), TopAbs_EDGE, edges);
-        touches = touchesIn(shape.getShape(), edges, Precision::Confusion());
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        touches = touchesIn(shape, edges, Precision::Confusion());
         if (!touches.empty()) {
             // A touch the base already has is left alone: the dress-ups run on a copy of the base
             // (FilletFallback::makerInput()), so the base's are told by where they are
@@ -726,8 +785,8 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
                 points.push_back(touch.point);
             }
             TopTools_IndexedMapOfShape baseEdges;
-            TopExp::MapShapes(base.getShape(), TopAbs_EDGE, baseEdges);
-            const std::vector<Touch> before = touchesIn(base.getShape(), baseEdges, baseTouchWithin, &points);
+            TopExp::MapShapes(base, TopAbs_EDGE, baseEdges);
+            const std::vector<Touch> before = touchesIn(base, baseEdges, baseTouchWithin, &points);
             touches.erase(
                 std::remove_if(
                     touches.begin(),
@@ -744,17 +803,16 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
     }
     catch (const Standard_Failure& e) {
         warnNotSplit(e.GetMessageString());
-        return 0;
+        return none;
     }
     catch (const std::exception& e) {
         warnNotSplit(e.what());
-        return 0;
+        return none;
     }
     if (touches.empty()) {
-        return 0;
+        return none;
     }
-    TopoShape joined(shape.Tag, shape.Hasher, shape.getHistoryAlgorithm());
-    int touchCount = 0;
+    TouchCut made;
     try {
         // Each touch's vertex, in the shape's frame, with a tolerance covering the gap and both edges
         // (a vertex's tolerance is never below its edges'); the cuts of each edge, along it
@@ -784,12 +842,11 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
             builder.MakeVertex(vertex, touch.point, tolerance);
             cuts[touch.first].emplace_back(touch.onFirst, vertex);
             cuts[touch.second].emplace_back(touch.onSecond, vertex);
-            ++touchCount;
+            ++made.count;
         }
-        Handle(ShapeBuild_ReShape) reshape = new ShapeBuild_ReShape();
+        made.reshape = new ShapeBuild_ReShape();
         // An edge is replaced where it lies: one TShape at two locations (placed copies) is two edges
-        reshape->ModeConsiderLocation() = Standard_True;
-        CutHistory history(reshape);
+        made.reshape->ModeConsiderLocation() = Standard_True;
         BRep_Builder wires;
         for (auto& [index, at] : cuts) {
             std::sort(at.begin(), at.end(), [](const auto& a, const auto& b) {
@@ -802,24 +859,48 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
             for (const auto& piece : pieces) {
                 wires.Add(wire, piece);
             }
-            reshape->Replace(edge.Oriented(TopAbs_FORWARD), wire);
-            history.cut.emplace_back(edge, std::vector<TopoDS_Shape>(pieces.begin(), pieces.end()));
+            made.reshape->Replace(edge.Oriented(TopAbs_FORWARD), wire);
+            made.cut.emplace_back(edge, std::vector<TopoDS_Shape>(pieces.begin(), pieces.end()));
         }
-        const TopoDS_Shape result = reshape->Apply(shape.getShape());
-        const auto count = [&result](TopAbs_ShapeEnum type) {
-            TopTools_IndexedMapOfShape found;
-            TopExp::MapShapes(result, type, found);
-            return found.Extent();
-        };
-        if (result.IsNull() || !BRepCheck_Analyzer(result).IsValid()
-            || count(TopAbs_FACE) != static_cast<int>(shape.countSubShapes(TopAbs_FACE))
-            || count(TopAbs_EDGE) != static_cast<int>(shape.countSubShapes(TopAbs_EDGE)) + 2 * touchCount
-            || count(TopAbs_VERTEX)
-                != static_cast<int>(shape.countSubShapes(TopAbs_VERTEX)) + touchCount) {
+        made.shape = made.reshape->Apply(shape);
+        if (made.shape.IsNull() || !BRepCheck_Analyzer(made.shape).IsValid()
+            || countOf(made.shape, TopAbs_FACE) != countOf(shape, TopAbs_FACE)
+            || countOf(made.shape, TopAbs_EDGE) != countOf(shape, TopAbs_EDGE) + 2 * made.count
+            || countOf(made.shape, TopAbs_VERTEX) != countOf(shape, TopAbs_VERTEX) + made.count) {
             FC_LOG("Dress-up result whose touching edges can't be split: kept as it is");
-            return 0;
+            return none;
         }
-        joined.makeShapeWithElementMap(result, history, {shape});
+    }
+    catch (const Standard_Failure& e) {
+        warnNotSplit(e.GetMessageString());
+        return none;
+    }
+    catch (const std::exception& e) {
+        warnNotSplit(e.what());
+        return none;
+    }
+    catch (...) {
+        warnNotSplit("unknown exception");
+        return none;
+    }
+    return made;
+}
+
+int splitTouches(TopoShape& shape, const TopoShape& base)
+{
+    if (shape.isNull() || base.isNull()) {
+        return 0;
+    }
+    const TouchCut touchCut = cutTouches(shape.getShape(), base.getShape());
+    if (!touchCut.count) {
+        return 0;
+    }
+    const auto warnNotSplit = [](const char* why) {
+        FC_WARN("Dress-up result whose touching edges can't be split: " << why);
+    };
+    TopoShape joined(shape.Tag, shape.Hasher, shape.getHistoryAlgorithm());
+    try {
+        joined.makeShapeWithElementMap(touchCut.shape, CutHistory(touchCut), {shape});
     }
     catch (const Standard_Failure& e) {
         warnNotSplit(e.GetMessageString());
@@ -857,7 +938,7 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
         }
     }
     shape = joined;
-    return touchCount;
+    return touchCut.count;
 }
 
 namespace

@@ -10,10 +10,12 @@
 
 #include <TopoDS_Vertex.hxx>
 
+#include <ShapeBuild_ReShape.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopTools_DataMapOfShapeListOfShape.hxx>
 
 #include <Mod/Part/PartGlobal.h>
+
 
 class BRepBuilderAPI_MakeShape;
 
@@ -75,6 +77,24 @@ PartExport bool fixKeepingNames(TopoShape& shape, const TopoShape& before);
  * @return the number of touches split (0: \a shape unchanged)
  */
 PartExport int splitTouches(TopoShape& shape, const TopoShape& base);
+
+/** The touches of splitTouches() cut in a shape, without its names (FreeCAD-CH, ops#1471): the
+ * same touches, the same rules and the same check of the result. \a count is 0 where there is no
+ * touch to cut or the cut doesn't stand, and \a shape then is null.
+ */
+struct PartExport TouchCut
+{
+    TopoDS_Shape shape;
+    int count = 0;
+    Handle(ShapeBuild_ReShape) reshape;
+    /// Each edge cut, with its pieces in their order along it
+    std::vector<std::pair<TopoDS_Shape, std::vector<TopoDS_Shape>>> cut;
+    /// What a sub-shape of the shape cut is in \a shape: a cut edge's pieces, a rebuilt face, wire
+    /// or shell, or itself
+    std::vector<TopoDS_Shape> image(const TopoDS_Shape& s) const;
+};
+
+PartExport TouchCut cutTouches(const TopoDS_Shape& shape, const TopoDS_Shape& base);
 
 /// What checkDressUp() does with the base's faces, wires, edges and vertices outside its shells
 enum class LooseParts
