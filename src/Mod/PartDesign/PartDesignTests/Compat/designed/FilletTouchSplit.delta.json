@@ -1,0 +1,59 @@
+{
+ "approved": "pending: FreeCAD Coordinator (c909's ruling 12-19: B, the counts-only fix, now; the canonical names are the follow-up item A)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFilletTouch.testFilletTouchesTheHole",
+   "integration": "broken",
+   "here": "right",
+   "note": "dz=1e-9 and 1e-8 gave 4 edges and 2 vertices fewer than dz=0 on integration"
+  },
+  {
+   "case": "TestFilletTouch.testPartFilletOnAPlacedBase",
+   "integration": "broken",
+   "here": "right"
+  },
+  {
+   "case": "TestFilletTouch.testNamesRepeat",
+   "integration": "broken",
+   "here": "right",
+   "note": "on integration dz=1e-9 has no touch vertex (checkTouch fails before the names)"
+  },
+  {
+   "case": "TestFilletTouch.testFilletClearOfTheHole",
+   "integration": "right",
+   "here": "right"
+  },
+  {
+   "case": "TestFilletTouch.testChamferTouchesTheHole",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: the chamfer's dz set is all on dz=0's route; from 1e-9 up and at -1e-8 the chamfer fails before the step (ops#1471 step 2)"
+  },
+  {
+   "case": "TestFilletTouch.testNamesKeptAcrossAnEdit",
+   "integration": "right",
+   "here": "right"
+  },
+  {
+   "case": "TestFilletTouch.testNamesKeptAcrossTheTouch",
+   "integration": "broken",
+   "here": "broken",
+   "note": "expected failure: the touch's 4 edge pieces and its vertex are named by route; the canonical names are ops#1471's follow-up"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Chamfer, Part Fillet and Chamfer, whose band edge touches another edge of a planar face within Precision::Confusion"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "Where a fillet's or chamfer's band edge touches another edge of a planar face it changed (for example tangent to a hole's circle on the same wall) within the modelling tolerance, the result now always has the touch's vertex: both edges are split there with one shared vertex, as the kernel already built it on one side of the touch. Before, last-bit noise of the input (an edit and its undo) chose between that form and one with 2 edges and 1 vertex fewer per touch, which renumbered the features after it. A file saved in the form without the vertex recomputes with it; the split pieces' names can differ from those of the same model built on the other side of the touch (follow-up)."
+ },
+ "releaseNote": "A fillet or chamfer whose edge just touches a hole on the same face now gives the same edges every time, instead of switching between two forms after an edit and its undo.",
+ "why": "fork PR (ops#1471) adds Part::splitTouches (src/Mod/Part/App/TopoShapeRepair.cpp) after checkDressUp in PartDesign Fillet and Chamfer and Part Fillet and Chamfer: two edges of a planar face the dress-up made, at least one of them the dress-up's, that come within Precision::Confusion of each other at one isolated point inside both are split there at one shared vertex, kept only if valid with one vertex and two edges more per touch. No corpus model changes result (TestCompatCorpus 27 OK; Tier F on the PR), so this record lists the designed cases; the gate does not read this folder."
+}
