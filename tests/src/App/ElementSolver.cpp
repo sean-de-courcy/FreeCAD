@@ -6602,6 +6602,18 @@ void ribEnds(SolveInput& input)
     };
 }
 
+// An arc's outline (version 5) reduced to its two ends, \a from to \a to degrees: the end faces
+// pair by it (review c2f34 skeptic, F1)
+ElementFingerprint runs(ElementFingerprint fp, double from, double to, const Base::Vector3d& centre)
+{
+    auto at = [&](double degrees) {
+        const double a = degrees * Pi / 180;
+        return centre + Base::Vector3d(std::cos(a), std::sin(a), 0) * 10;
+    };
+    fp.outline = {at(from), at(to)};
+    return fp;
+}
+
 SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-')
 {
     const Base::Vector3d centre(0, 0, 20);
@@ -6620,7 +6632,7 @@ SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-
     }
     input.entries = {missing(rimFillet(rimPiece, "0", {"MOD"}), "Edge", twins)};
     auto& saved = input.entries[0].fingerprint;
-    saved = arcOf(10, 60, 120, centre);
+    saved = runs(arcOf(10, 60, 120, centre), 60, 120, centre);
     saved.twinCount = 3;
     saved.twinCentroid = (*arcOf(10, 0, 60, centre).center + *arcOf(10, 60, 120, centre).center
                           + *arcOf(10, 120, 180, centre).center)
@@ -6629,7 +6641,7 @@ SolveInput ribbedRimFillet(double from = 60, double to = 120, char nowCurve = '-
     // Its end faces (ops#1472): the ribs at 60 and 120, and the renamed top at each end
     saved.ends = {endOf({ribAt(60), renamedTop}), endOf({ribAt(120), renamedTop})};
     ribEnds(input);
-    auto pick = arcOf(10, from, to, centre);
+    auto pick = runs(arcOf(10, from, to, centre), from, to, centre);
     pick.sides = rimArcSides(nowCurve);
     auto withSides = [](ElementFingerprint fp) {
         fp.sides = rimArcSides();
@@ -6728,13 +6740,111 @@ TEST(SolveOwner, sourceTwinWithAnEndWithoutSurvivorBreaks)
     expectOrderBreak(Data::solveOwner(input)[0]);
 }
 
-TEST(SolveOwner, sourceTwinWithItsEndsReversedBinds)
+TEST(SolveOwner, sourceTwinWithItsEndsSwappedBreaks)
 {
-    // The edge's vertex order reversed since: the ends pair the other way round.
+    // Review c2f34 skeptic, F1: two round posts at the piece's ends turned a half turn about the
+    // boss axis bring each post to the other end. The saved ends are paired by the outline, so the
+    // swapped faces no longer stand at their ends: broken.
     auto input = ribbedRimFillet();
     auto& ends = input.entries[0].fingerprint.ends;
     std::swap(ends[0], ends[1]);
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinRunningTheOtherWayBinds)
+{
+    // The pick's edge runs the other way now (its outline from 120 to 60, its ends measured in that
+    // order): the outline pairs the saved start with its end, and it binds.
+    auto input = ribbedRimFillet();
+    const Base::Vector3d centre(0, 0, 20);
+    auto measured = input.fingerprintOf;
+    input.fingerprintOf = [measured, centre](const std::string& index) {
+        auto fp = measured(index);
+        if (index == "Edge101") {
+            fp = runs(arcOf(10, 60, 120, centre), 120, 60, centre);
+            fp.sides = rimArcSides();
+        }
+        return fp;
+    };
+    auto ends = input.endFacesOf;
+    input.endFacesOf = [ends](const std::string& index) {
+        auto now = ends(index);
+        if (index == "Edge101") {
+            std::swap(now[0], now[1]);
+        }
+        return now;
+    };
     expectRenamedBind(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithAFaceAtBothSavedEndsBreaks)
+{
+    // Review c2f34 skeptic, F1's variant: one elliptical wall cuts the rim at both ends of every
+    // piece, so a face at both saved ends tells neither the pairing nor the piece.
+    auto input = ribbedRimFillet();
+    const auto wall = ElementFingerprint::nameDigest("wall");
+    input.entries[0].fingerprint.ends = {endOf({ribAt(60), wall}), endOf({ribAt(120), wall})};
+    auto ends = input.endFacesOf;
+    input.holdsFaceDigest = [](std::uint64_t digest) {
+        return digest != renamedTop;
+    };
+    input.endFacesOf = [ends, wall](const std::string& index) {
+        auto now = ends(index);
+        for (auto& end : now) {
+            end = endOf({end.front(), wall});
+        }
+        return now;
+    };
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWhoseEndFacesAnEdgeOutsideItsGroupHoldsBreaks)
+{
+    // Review c2f34 skeptic, F2: a two-sided rib pad touches the top and the bottom rim, so the
+    // bottom piece between the same ribs, in no group of the pick's, has the same end faces. The
+    // ends are tested over the whole pool.
+    auto input = ribbedRimFillet();
+    input.pool["Edge"].push_back(element("Edge300", {"bottomRimPiece"}));
+    auto ends = input.endFacesOf;
+    input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
+        if (index == "Edge300") {
+            return {{ribAt(120)}, {ribAt(60)}};
+        }
+        return ends(index);
+    };
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithoutTheOldFarEndFlagBreaks)
+{
+    // Review c2f34 skeptic, F2: the pads reversed bring the near rim to where the far rim was; its
+    // pieces have the same source and maker but no PRJ section. No bind.
+    auto input = ribbedRimFillet();
+    const std::string nearCircle = section({},
+                                           {sketchEdge(1), sketchEdge(2), sketchEdge(3), sketchEdge(4)},
+                                           7,
+                                           "XTR",
+                                           0,
+                                           'E',
+                                           {});
+    auto near5 = [&](int k) {
+        return rimFillet(nearCircle, std::to_string(k) + "of5", {"MOD", "ORD", "CLS"});
+    };
+    input.pool["Edge"] = {
+        element("Edge5", {near5(4)}),
+        element("Edge7", {near5(0)}),
+        element("Edge9", {near5(1)}),
+        element("Edge101", {near5(2)}),
+        element("Edge103", {near5(3)}),
+    };
+    std::vector<std::string> twins;
+    for (int k = 0; k < 5; ++k) {
+        twins.push_back(near5(k));
+    }
+    input.entries[0].nameMatches = twins;
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinWhoseEndFacesAnotherTwinHoldsTooBreaks)

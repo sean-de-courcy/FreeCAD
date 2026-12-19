@@ -1604,6 +1604,12 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             // recomputed too: a digest already holds the edit
             now.frame = old.frame;
             now.sources = old.sources;
+            // A record written before the end faces (ops#1472, review c2f34 skeptic F4) takes them
+            // with the rest at the end of the recompute: without this the first edit of an older
+            // file would write the whole record from the model still to be recomputed
+            if (old.ends.empty()) {
+                now.ends.clear();
+            }
             compareTimer.reset();
             if (now == old && recordPending(closure)) {
                 _HeldFingerprints.insert(this);

@@ -2280,6 +2280,17 @@ bool isMarkedPiece(std::string_view name)
     });
 }
 
+/* True if a section of \a name has the PRJ flag: an element an extrusion or a revolution made at
+ * its far end (ops#1472, review c2f34 skeptic F2), the near end's partner.
+ */
+bool hasFarEndSection(std::string_view name)
+{
+    const auto sections = NameAncestry::splitSections(name);
+    return std::any_of(sections.begin(), sections.end(), [](std::string_view section) {
+        return decodeSection(section).hasMapperFlag(MAPPER_FLAG_PROJECTION);
+    });
+}
+
 /* The marks of \a name's marked piece, the connected elements of its first section that is one
  * (PR 366 round 5); empty for none. Two pieces of one edge on one face of the up-to shape share
  * them, told apart by their counters.
@@ -7712,9 +7723,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             // In the old name's copies (review c2f33 skeptic, 1: a mirror's arc moved onto the
             // place keeps sources, maker, sides and place)
+            // with the old name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings
+            // its near rim to where the far one was, same source and maker)
             const auto& names = pool.elements[position].names;
+            const bool farEnd = hasFarEndSection(oldName);
             if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-                    return copyContexts(n) == copyContexts(oldName);
+                    return copyContexts(n) == copyContexts(oldName) && hasFarEndSection(n) == farEnd;
                 })) {
                 return false;
             }
@@ -7735,14 +7749,21 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             return true;
         };
-        // The record's end faces single the pick out among \a group (ops#1472,
-        // `notes/rim-twin-ends-1472.md` D2, conditions 2-4): the record has two ends; each keeps a
-        // survivor, a saved digest some face of the target has now; in one pairing of the saved ends
-        // with the pick's ends now, each saved end's survivors are all at the paired end; and no
-        // other member of the group passes that. A rigid motion of the set by one spacing brings the
-        // saved ends' faces to another piece; a redrawn cut leaves an end without a survivor.
-        auto endsSingleOut = [&](int position, const std::vector<int>& group) {
-            if (!saved || saved->ends.size() != 2 || !input.endFacesOf || !input.holdsFaceDigest) {
+        // The record's end faces single the pick out in the whole pool (ops#1472,
+        // `notes/rim-twin-ends-1472.md` D2, conditions 2-4): the record has two ends, measured in
+        // the order of its outline, and no saved digest at both; each keeps a survivor, a saved
+        // digest some face of the target has now; the pick's ends, paired with the saved ones by
+        // its outline's ends (handed: review c2f34 skeptic, F1's posts turned a half turn), each
+        // hold all their end's survivors; and no other edge of the pool holds them in either
+        // pairing (F2: a rival in another group). A rigid motion of the set by one spacing brings
+        // the saved ends' faces to another piece; a redrawn cut leaves an end without a survivor.
+        auto endsSingleOut = [&](int position) {
+            if (!saved || saved->ends.size() != 2 || saved->outline.size() < 2 || !input.endFacesOf
+                || !input.holdsFaceDigest) {
+                return false;
+            }
+            const ElementFingerprint& own = fingerprintOf(pool.elements[position]);
+            if (own.outline.size() < 2) {
                 return false;
             }
             std::vector<std::vector<std::uint64_t>> survivors;
@@ -7758,25 +7779,38 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 survivors.push_back(std::move(kept));
             }
-            auto holds = [&](int k) {
-                const auto now = input.endFacesOf(pool.elements[k].index);
-                if (now.size() != 2) {
-                    return false;
-                }
-                auto within = [](const std::vector<std::uint64_t>& kept, const std::vector<std::uint64_t>& end) {
-                    return std::all_of(kept.begin(), kept.end(), [&](std::uint64_t digest) {
-                        return std::binary_search(end.begin(), end.end(), digest);
-                    });
-                };
-                return (within(survivors[0], now[0]) && within(survivors[1], now[1]))
-                    || (within(survivors[0], now[1]) && within(survivors[1], now[0]));
-            };
-            if (!holds(position)) {
+            // A face at both saved ends (one wall cutting the edge at both) says nothing of the
+            // pairing
+            if (std::any_of(saved->ends[0].begin(), saved->ends[0].end(), [&](std::uint64_t digest) {
+                    return std::binary_search(saved->ends[1].begin(), saved->ends[1].end(), digest);
+                })) {
                 return false;
             }
-            return std::none_of(group.begin(), group.end(), [&](int k) {
-                return k != position && holds(k);
-            });
+            auto within = [](const std::vector<std::uint64_t>& kept, const std::vector<std::uint64_t>& end) {
+                return std::all_of(kept.begin(), kept.end(), [&](std::uint64_t digest) {
+                    return std::binary_search(end.begin(), end.end(), digest);
+                });
+            };
+            auto holds = [&](const std::vector<std::vector<std::uint64_t>>& now, bool straight, bool crossed) {
+                return now.size() == 2
+                    && ((straight && within(survivors[0], now[0]) && within(survivors[1], now[1]))
+                        || (crossed && within(survivors[0], now[1]) && within(survivors[1], now[0])));
+            };
+            // The pick's pairing: its outline's start nearer the saved start than its end is
+            const Base::Vector3d& start = saved->outline.front();
+            const Base::Vector3d& finish = saved->outline.back();
+            const double straight = Base::Distance(own.outline.front(), start) + Base::Distance(own.outline.back(), finish);
+            const double crossed = Base::Distance(own.outline.front(), finish) + Base::Distance(own.outline.back(), start);
+            if (straight == crossed
+                || !holds(input.endFacesOf(pool.elements[position].index), straight < crossed, crossed < straight)) {
+                return false;
+            }
+            for (std::size_t k = 0; k < pool.elements.size(); ++k) {
+                if (static_cast<int>(k) != position && holds(input.endFacesOf(pool.elements[k].index), true, true)) {
+                    return false;
+                }
+            }
+            return true;
         };
         // The rule applied to the pick at \a position, chosen among \a rest: true if the entry
         // broke (a trade: the pick first, role `place` where the old element was, else
@@ -7832,7 +7866,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 // The record's end faces must single it out too (ops#1472): review pr740-r1's ribs
                 // turned one spacing bring a congruent piece to the place with the saved sides.
                 else if (!groupNow.empty() && sourceTwinAtPlace(position)
-                         && endsSingleOut(position, groupNow)) {
+                         && endsSingleOut(position)) {
                     state.renumbered = position;
                     state.twinRenumbered = false;
                     state.renamedPick = position;

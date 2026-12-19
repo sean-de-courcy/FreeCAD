@@ -1385,7 +1385,7 @@ bool elementHoldsPoint(
 const bool elementHoldsPointRegistered = (App::setElementHoldsPointFunction(&elementHoldsPoint), true);
 
 // The faces at each end of an edge of Shape (App::ElementEndFacesFunction, ops#1472): per end
-// vertex, in the edge's own vertex order, the faces holding it and not the edge. A closed edge or
+// vertex, from the start of the edge's outline (pointsAlong()) to its end, the faces holding it and not the edge. A closed edge or
 // one with a missing end has none.
 bool elementEndFaces(
     const App::GeoFeature* geo,
@@ -1412,6 +1412,16 @@ bool elementEndFaces(
         TopExp::Vertices(TopoDS::Edge(sub), first, last);
         if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
             return false;
+        }
+        // In the order of the edge's outline (pointsAlong(), the fingerprint's): the solver pairs
+        // the ends by it (review c2f34 skeptic, F1)
+        const auto points = pointsAlong(TopoDS::Edge(sub));
+        if (points.size() < 2) {
+            return false;
+        }
+        if (Base::Distance(toVector(BRep_Tool::Pnt(last).XYZ()), points.front())
+            < Base::Distance(toVector(BRep_Tool::Pnt(first).XYZ()), points.front())) {
+            std::swap(first, last);
         }
         const auto own = shape.findAncestors(sub, TopAbs_FACE);
         for (const TopoDS_Vertex& vertex : {first, last}) {
