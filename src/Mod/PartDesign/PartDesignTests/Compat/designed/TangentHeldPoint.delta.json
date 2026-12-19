@@ -1,0 +1,27 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: an edit that opened the profile now solves, toward Onshape, whose coincident + tangent pair solves every consistent edit; review r1 MERGE)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestSketchRedundancy.testSharedPointTangencyIsNotRedundant", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchRedundancy.testSharedPointTangencyFollowsATranslation", "integration": "broken", "here": "right"},
+  {"case": "TestSketchRedundancy.testRedundantPairFollowsRigidMotions", "integration": "broken", "here": "right"},
+  {"case": "TestSketchRedundancy.testExternalVertexPairAtRest", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchRedundancy.testExternalVertexPairFollowsRigidMotions", "integration": "broken", "here": "right"},
+  {"case": "TestSketchRedundancy.testArcArcJointStaysTangent", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchRedundancy.testDragKeepsTheTangency", "integration": "broken", "here": "right"},
+  {"case": "TestSketchRedundancy.testUnderDefinedArcKeepsItsFreeEnd", "integration": "wrong", "here": "right"},
+  {"case": "HeldTangentFollowsPad", "review": "r1", "integration": "wrong", "here": "right"}
+ ],
+ "format": 1,
+ "issue": "ops#1453",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1453",
+  "objectTypes": ["Sketcher::SketchObject (an edge Tangent between a line, circle or arc pair whose curves share a held point)"],
+  "release": "the first release after the fix/i1453-tangent-held-point PR merges",
+  "text": "A tangency at a point the two curves already share is no longer counted as redundant: the sketch's DoF, its redundant list and its marks change, and edits of such sketches (moving the projected geometry, changing a radius, dragging) solve exactly instead of leaving the arc behind or drifting by up to about 1e-5."
+ },
+ "releaseNote": "A tangency at a shared point no longer counts as redundant: DoF and the redundant list change, and edits of such sketches solve exactly.",
+ "why": "Design part 1a (notes/sketcher-robustness-1455.md in the ops repo): at a held shared point the edge tangency is a linear combination of the point's coincidence rows, so the QR diagnosis dropped it or called the set conflicting; the solver now gets it as angle-via-point at that point, saved constraints unchanged. No corpus model changes result (Compat.TestCompatCorpus OK, 27 tests, and the Tier F ledger on c2a3993356), so this record sits outside the generation folders and lists the designed cases instead (the review case lives in work/pr1453-r1-review in the ops repo). This folder holds the records of compat-change PRs that move no corpus model; the gate does not read it."
+}
