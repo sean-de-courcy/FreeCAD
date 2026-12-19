@@ -2614,6 +2614,10 @@ bool solveElementReferences(DocumentObject* feature,
             for (const auto& [key, entry] : backTo) {
                 SolverResolution resolution;
                 resolutionFor(*entry, entry->oldIndex, entry->exactName, resolution);
+                // Back on the element a split expanded from (a piece re-picked since, ops#1468):
+                // the split's `from` goes, or a later solve would collapse it again, recordless
+                resolution.clearFrom = !entry->from.empty()
+                    && plainName(entry->from) == plainName(entry->exactName);
                 if (entry->heldLevel >= 0) {
                     // An element held before a re-pick is back: the reference returns to it with
                     // the record it had there (its warning, alternatives and older levels)
