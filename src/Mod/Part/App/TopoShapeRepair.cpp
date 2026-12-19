@@ -553,27 +553,32 @@ std::optional<Touch> touchOf(const TopoDS_Edge& first, const TopoDS_Edge& second
     return touch;
 }
 
-// The touches in the planar faces of \a shape that \a base doesn't have, between two edges of which
-// at least one is the dress-up's (not in \a base): a tangency the base already had is left alone.
-// \a edges is the shape's edge map, which the touches index
+// How near a touch of the base's is to one of the result's for the two to be the same touch
+constexpr double touchMatch = 1e-6;
+
+// The touches in the planar faces of \a shape. \a edges is the shape's edge map, which the
+// touches index. With \a at, only the faces whose box holds one of its points are searched
 std::vector<Touch> touchesIn(
     const TopoDS_Shape& shape,
-    const TopoDS_Shape& base,
-    const TopTools_IndexedMapOfShape& edges
+    const TopTools_IndexedMapOfShape& edges,
+    const std::vector<gp_Pnt>* at = nullptr
 )
 {
-    TopTools_IndexedMapOfShape facesBefore;
-    TopExp::MapShapes(base, TopAbs_FACE, facesBefore);
-    TopTools_IndexedMapOfShape edgesBefore;
-    TopExp::MapShapes(base, TopAbs_EDGE, edgesBefore);
     std::vector<Touch> touches;
     std::set<std::pair<int, int>> pairs;  // a pair found in one face isn't searched again in another
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     for (int f = 1; f <= faces.Extent(); ++f) {
         const TopoDS_Face& face = TopoDS::Face(faces(f));
-        if (facesBefore.Contains(face)) {
-            continue;
+        if (at) {
+            Bnd_Box box;
+            BRepBndLib::Add(face, box);
+            box.Enlarge(touchMatch);
+            if (std::none_of(at->begin(), at->end(), [&box](const gp_Pnt& p) {
+                    return !box.IsOut(p);
+                })) {
+                continue;
+            }
         }
         if (BRepAdaptor_Surface(face, false).GetType() != GeomAbs_Plane) {
             continue;
@@ -602,8 +607,7 @@ std::vector<Touch> touchesIn(
                 }
                 const TopoDS_Edge& first = TopoDS::Edge(edges(a));
                 const TopoDS_Edge& second = TopoDS::Edge(edges(b));
-                if ((edgesBefore.Contains(first) && edgesBefore.Contains(second))
-                    || shareVertex(first, second)) {
+                if (shareVertex(first, second)) {
                     continue;
                 }
                 if (auto touch = touchOf(first, second)) {
@@ -643,8 +647,14 @@ std::vector<TopoDS_Edge> cutEdge(
         builder.Add(part, head);
         builder.Add(part, tail);
         builder.Range(part, at, upTo);
-        builder.UpdateVertex(head, at, part, BRep_Tool::Tolerance(head));
-        builder.UpdateVertex(tail, upTo, part, BRep_Tool::Tolerance(tail));
+        // The edge's own end vertices keep their parameters on its curves, which the piece shares:
+        // only a cut's new vertex gets them, so a split that is rejected leaves the shape as it was
+        if (!head.IsSame(start)) {
+            builder.UpdateVertex(head, at, part, BRep_Tool::Tolerance(head));
+        }
+        if (!tail.IsSame(end)) {
+            builder.UpdateVertex(tail, upTo, part, BRep_Tool::Tolerance(tail));
+        }
         return TopoDS::Edge(part.Located(location));
     };
     std::vector<TopoDS_Edge> pieces;
@@ -696,11 +706,35 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
     const auto warnNotSplit = [](const char* why) {
         FC_WARN("Dress-up result whose touching edges can't be split: " << why);
     };
+    KernelBudget::stopIfPastDeadline("The search for a dress-up's touching edges");
     TopTools_IndexedMapOfShape edges;
     std::vector<Touch> touches;
     try {
         TopExp::MapShapes(shape.getShape(), TopAbs_EDGE, edges);
-        touches = touchesIn(shape.getShape(), base.getShape(), edges);
+        touches = touchesIn(shape.getShape(), edges);
+        if (!touches.empty()) {
+            // A touch the base already has is left alone: the dress-ups run on a copy of the base
+            // (FilletFallback::makerInput()), so the base's are told by where they are
+            std::vector<gp_Pnt> points;
+            for (const auto& touch : touches) {
+                points.push_back(touch.point);
+            }
+            TopTools_IndexedMapOfShape baseEdges;
+            TopExp::MapShapes(base.getShape(), TopAbs_EDGE, baseEdges);
+            const std::vector<Touch> before = touchesIn(base.getShape(), baseEdges, &points);
+            touches.erase(
+                std::remove_if(
+                    touches.begin(),
+                    touches.end(),
+                    [&before](const Touch& touch) {
+                        return std::any_of(before.begin(), before.end(), [&touch](const Touch& old) {
+                            return old.point.Distance(touch.point) <= touchMatch;
+                        });
+                    }
+                ),
+                touches.end()
+            );
+        }
     }
     catch (const Standard_Failure& e) {
         warnNotSplit(e.GetMessageString());
@@ -747,6 +781,8 @@ int splitTouches(TopoShape& shape, const TopoShape& base)
             ++touchCount;
         }
         Handle(ShapeBuild_ReShape) reshape = new ShapeBuild_ReShape();
+        // An edge is replaced where it lies: one TShape at two locations (placed copies) is two edges
+        reshape->ModeConsiderLocation() = Standard_True;
         CutHistory history(reshape);
         BRep_Builder wires;
         for (auto& [index, at] : cuts) {

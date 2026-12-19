@@ -145,6 +145,51 @@ class TestFilletTouch(unittest.TestCase):
                 self.doc.recompute()
                 self.checkTouch(fillet, dz, points=points)
 
+    def testBaseTouchLeftAlone(self):
+        """A touch the base already has, unsplit, stays as the base has it: the channel rounded by
+        OCCT alone at dz=1e-9 (both touches apart, no vertex there), then a fillet or chamfer on an
+        outer bottom edge far from them gives OCCT's own result on that base"""
+        dz = 1e-9
+        raw = channel(dz)
+        raw = raw.makeFillet(8, [raw.Edges[int(n[4:]) - 1] for n in footEdges(raw)])
+        touched = lambda s: [
+            p for p in TOUCH_POINTS if any(v.Point.distanceToPoint(p) < 1e-6 for v in s.Vertexes)
+        ]
+        self.assertEqual(touched(raw), [])
+        far = [
+            i
+            for i, e in enumerate(raw.Edges)
+            if e.BoundBox.ZMax < 1e-9 and abs(e.BoundBox.XMin - 50) < 1e-9 and e.BoundBox.XLength < 1e-9
+        ]
+        self.assertEqual(len(far), 1)
+        for kind in ("Fillet", "Chamfer", "Part::Fillet"):
+            with self.subTest(kind=kind):
+                base = self.doc.addObject("Part::Feature", "Rounded")
+                base.Shape = raw
+                if kind == "Part::Fillet":
+                    feature = self.doc.addObject("Part::Fillet", "PartFillet")
+                    feature.Base = base
+                    feature.Edges = [(far[0] + 1, 2.0, 2.0)]
+                else:
+                    body = self.doc.addObject("PartDesign::Body", "Body")
+                    body.BaseFeature = base
+                    feature = body.newObject("PartDesign::" + kind, kind)
+                    feature.Base = (base, ["Edge%d" % (far[0] + 1)])
+                    if kind == "Fillet":
+                        feature.Radius = 2
+                    else:
+                        feature.Size = 2
+                self.doc.recompute()
+                self.assertNotIn("Invalid", feature.State, feature.getStatusString())
+                shape = feature.Shape
+                self.assertTrue(shape.isValid())
+                self.assertEqual(touched(shape), [])
+                plain = (raw.makeChamfer if kind == "Chamfer" else raw.makeFillet)(2, [raw.Edges[far[0]]])
+                self.assertEqual(
+                    (len(shape.Faces), len(shape.Edges), len(shape.Vertexes)),
+                    (len(plain.Faces), len(plain.Edges), len(plain.Vertexes)),
+                )
+
     def testChamferNamesKept(self):
         """The chamfer's names across the dz it builds at"""
         base, chamfer = self.dressUp("Chamfer", 0.0)
