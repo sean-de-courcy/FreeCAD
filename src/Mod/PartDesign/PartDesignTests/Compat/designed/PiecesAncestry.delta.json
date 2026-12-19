@@ -3,20 +3,45 @@
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
-  {"case": "TestPieces.testAPieceKeepsItsPartWhenAnEditRenamesEveryFaceThatToldItApart", "integration": "broken", "here": "right"},
-  {"case": "TestPieces.testBothEndsReplacedKeepBothPieces", "integration": "right", "here": "right"},
-  {"case": "TestPieces.testALostPieceTakesNoSolidAPieceHoldsByName", "integration": "broken", "here": "broken", "note": "the lost middle piece stays loud ('holds nothing'), as on integration; the fallback takes no solid a record holds by name"},
-  {"case": "TestPieces.testTheSameEditAndRestoreGiveTheSameResultEveryTime", "integration": "broken", "here": "right"}
+  {
+   "case": "TestPieces.testAPieceKeepsItsPartWhenAnEditRenamesEveryFaceThatToldItApart",
+   "integration": "broken",
+   "here": "right"
+  },
+  {
+   "case": "TestPieces.testBothEndsReplacedKeepBothPieces",
+   "integration": "right",
+   "here": "right"
+  },
+  {
+   "case": "TestPieces.testALostPieceTakesNoSolidAPieceHoldsByName",
+   "integration": "broken",
+   "here": "broken",
+   "note": "the lost middle piece stays loud ('holds nothing'), as on integration; the fallback takes no solid a record holds by name"
+  },
+  {
+   "case": "TestPieces.testAFallbackPlacedPieceLeavesAnUnsplitAsByName",
+   "integration": "broken",
+   "here": "broken",
+   "note": "the left piece's part: broken on integration, right here; the merged solid is settled as on integration (strict score, loud), never by Q14e's quiet absorption (review fxp2-r1)"
+  },
+  {
+   "case": "TestPieces.testTheSameEditAndRestoreGiveTheSameResultEveryTime",
+   "integration": "broken",
+   "here": "right"
+  }
  ],
  "format": 1,
  "issue": "ops#1470",
  "label": "compat-change",
  "registry": {
   "issue": "ops#1470",
-  "objectTypes": ["PartDesign features split into pieces (Pieces records) whose every witness name a sketch edit renamed"],
+  "objectTypes": [
+   "PartDesign features split into pieces (Pieces records) whose every witness name a sketch edit renamed"
+  ],
   "release": "the first release after fork PR 739 merges",
-  "text": "A split whose piece lost every name that told it apart from its siblings (a sketch edit replaced the profile edge those names came from) no longer fails all its pieces ('splits into N pieces, M are parts'): the lost piece is placed on the solid that shares the most of its names' sketch sources, and the split keeps its pieces. A file saved in the failing state recomputes into its pieces."
+  "text": "A split whose piece lost every name that told it apart from its siblings (a sketch edit replaced the profile edge those names came from) no longer fails all its pieces ('splits into N pieces, M are parts'): the lost piece is placed on the solid that shares strictly the most of its names' sketch sources with no tie, only on a solid no other piece holds by name and no other lost piece picks. Nothing else changes: leftovers are not placed this way, and pieces whose solids merged are settled as before. A file saved in the failing state recomputes into its pieces."
  },
  "releaseNote": "A part split into pieces (for example by a round pocket) keeps its pieces when a sketch edit replaces the edge that told one piece apart, instead of failing them all.",
- "why": "fork PR 739 adds placeByAncestry to matchPieces (src/Mod/PartDesign/App/Pieces.cpp): a record that scores no witness by name is placed by the reference-ID leaves its scored witness names share uniquely with one solid. A result change from failure to solid (R3). No corpus model changes result (TestCompatCorpus 27 OK; Tier F on the PR), so this record sits outside the generation folders and lists the designed cases; this folder holds records of compat-change PRs that move no corpus model and the gate does not read it."
+ "why": "fork PR 739 adds placeByAncestry to matchPieces (src/Mod/PartDesign/App/Pieces.cpp): a record that scores no witness by name is placed by the reference-ID leaves its scored witness names share uniquely with one solid; only for splits, and a partial unsplit (Q14e) is judged on the name matches alone (review fxp2-r1). A result change from failure to solid (R3). No corpus model changes result (TestCompatCorpus 27 OK; Tier F on the PR), so this record sits outside the generation folders and lists the designed cases; this folder holds records of compat-change PRs that move no corpus model and the gate does not read it."
 }

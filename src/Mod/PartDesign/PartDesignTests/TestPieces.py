@@ -564,6 +564,40 @@ class TestPieces(unittest.TestCase):
         self.assertFalse(self.step(e, made[1]).isValid())
         self.assertIn("holds nothing", self.step(e, made[1]).getStatusString())
 
+    def testAFallbackPlacedPieceLeavesAnUnsplitAsByName(self):
+        """ops#1470, review fxp2-r1: a solid only the fallback placed does not make a partial
+        unsplit (Q14e) quiet. Three pieces by the round cut at x 30 and a square one x 66..74
+        through the bar; the left end replaced and the square cut shortened to y -1..6, so the
+        middle and right pieces' solids merge, each still told apart by its own wall of the square
+        cut: the left piece keeps the left solid by its names' sources, and the merged solid is
+        settled as when the left solid is unheld (no piece quietly absorbed into another)."""
+        from PartDesignTests.TestStudio import rect
+
+        sk, e = self.roundCutBar()
+        cut = e.Profile[0] if isinstance(e.Profile, tuple) else e.Profile
+        rect(cut, 66, -1, 74, 11)
+        self.doc.recompute()
+        made = sorted(self.command(e), key=lambda b: b.Shape.BoundBox.XMin)
+        self.assertEqual(len(made), 3)
+        self.notchEnd(sk)
+        self.doc.openTransaction("shorten")
+        geo = list(cut.Geometry)
+        geo[2] = Part.LineSegment(V(74, -1, 0), V(74, 6, 0))
+        geo[3] = Part.LineSegment(V(74, 6, 0), V(66, 6, 0))
+        geo[4] = Part.LineSegment(V(66, 6, 0), V(66, -1, 0))
+        cut.Geometry = geo
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertValid(self.step(e, made[0]), self.step(e, made[2]))
+        self.assertAlmostEqual(made[0].Shape.BoundBox.XMin, -2, places=6)
+        self.assertAlmostEqual(made[2].Shape.BoundBox.XMin, 33.32, places=1)
+        self.assertAlmostEqual(made[2].Shape.BoundBox.XMax, 100, places=6)
+        middle = self.step(e, made[1])
+        self.assertFalse(middle.isValid())
+        # the rule for a split with a solid unheld (loud), not the quiet absorption of Q14e
+        self.assertIn("(the split is gone)", middle.getStatusString())
+        self.assertNotIn("(its cut is gone)", middle.getStatusString())
+
     def testTheSameEditAndRestoreGiveTheSameResultEveryTime(self):
         """ops#1469: the notch edit and its undo, run three times on fresh models, end the same
         each time, and the restore gives back the split's first result."""

@@ -308,10 +308,14 @@ std::vector<std::string> scoredNames(const std::vector<std::string>& witness)
  * apart when no other record's witness has it, and a solid when no other solid's names have it.
  * A lost record goes to the solid that holds strictly the most of its own leaves, none on a tie,
  * and only to a solid no record holds by name and no other lost record picks: the fallback never
- * takes a piece from a record matched by name nor makes two records share one (the partial
- * unsplit, Q14e, stays the name match's). Its score stays zero. Only a split of two or more
- * records into two or more solids: with one, every leaf is its own (review fxpc-s1 1).
- * Order-free: sets of strings */
+ * takes a piece from a record matched by name nor makes two records share one. Its score stays
+ * zero, and matchPieces decides a partial unsplit (Q14e) on the name matches alone, so the
+ * fallback only gives a lost record its solid (review fxp2-r1). Only a split (not leftovers) of
+ * two or more records into two or more solids: with one, every leaf is its own (review fxpc-s1
+ * 1). Leaves are top-level reference IDs only: a leaf inside a context (a copy or a link, a
+ * `\x1e` node) tells nothing apart here. The solid side keeps order-placed names (solidNames),
+ * the record side only scored witnesses (scoredNames): a leaf can only miss, never match
+ * falsely. Order-free: sets of strings */
 void placeByAncestry(const Part::TopoShape& source,
                      const std::vector<Body*>& records,
                      const std::vector<std::size_t>& lost,
@@ -661,7 +665,9 @@ PieceMatch matchPieces(const Part::TopoShape& source, const std::vector<Body*>& 
             out.solids[r] = at;
         }
     }
-    if (!lost.empty() && !ambiguous) {
+    // The solids held by name: a partial unsplit is judged on these, not on the fallback's
+    const std::vector<int> byName = out.solids;
+    if (split && !lost.empty() && !ambiguous) {
         placeByAncestry(source, records, lost, out.solids);
     }
     for (const auto r : lost) {
@@ -681,10 +687,11 @@ PieceMatch matchPieces(const Part::TopoShape& source, const std::vector<Body*>& 
     // A partial unsplit (Onshape Q14e): a split source of two or more solids, each held by a
     // record, some by several. Quiet: the highest score holds it (a tie: the first record), the
     // others are absorbed into it, and picks of them resolve to it (10.12 amendment). With a
-    // solid unheld the rule below stays (the maker is loud through unclaimedSplit anyway)
+    // solid unheld by name the rule below stays (the maker is loud through unclaimedSplit anyway;
+    // a solid only the ancestry fallback placed does not make the unsplit quiet: ops#1470)
     const bool partial = split && count > 1 && [&]() {
         for (int j = 0; j < count; ++j) {
-            if (std::ranges::find(out.solids, j) == out.solids.end()) {
+            if (std::ranges::find(byName, j) == byName.end()) {
                 return false;
             }
         }
