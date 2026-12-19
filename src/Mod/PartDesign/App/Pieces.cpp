@@ -312,8 +312,8 @@ std::vector<std::string> scoredNames(const std::vector<std::string>& witness)
  * zero, and matchPieces decides a partial unsplit (Q14e) on the name matches alone, so the
  * fallback only gives a lost record its solid (review fxp2-r1). Only a split (not leftovers) of
  * two or more records into two or more solids: with one, every leaf is its own (review fxpc-s1
- * 1). Leaves are top-level reference IDs only: a leaf inside a context (a copy or a link, a
- * `\x1e` node) tells nothing apart here. The solid side keeps order-placed names (solidNames),
+ * 1). Leaves are the reference IDs (internReferenceId: `\x1f`, then a context, if any, and the
+ * id), those inside a copy or a link included. The solid side keeps order-placed names (solidNames),
  * the record side only scored witnesses (scoredNames): a leaf can only miss, never match
  * falsely. Order-free: sets of strings */
 void placeByAncestry(const Part::TopoShape& source,

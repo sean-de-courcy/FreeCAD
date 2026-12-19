@@ -10,20 +10,21 @@
   },
   {
    "case": "TestPieces.testBothEndsReplacedKeepBothPieces",
-   "integration": "right",
-   "here": "right"
+   "integration": "broken",
+   "here": "right",
+   "note": "both records keep no witness name (asserted), so integration fails both ('holds nothing'); review fxp2-r2"
   },
   {
    "case": "TestPieces.testALostPieceTakesNoSolidAPieceHoldsByName",
    "integration": "broken",
-   "here": "broken",
-   "note": "the lost middle piece stays loud ('holds nothing'), as on integration; the fallback takes no solid a record holds by name"
+   "here": "right",
+   "note": "the left piece: broken on integration, right here; the lost middle piece stays loud ('holds nothing') by design, as on integration: the fallback takes no solid a record holds by name"
   },
   {
    "case": "TestPieces.testAFallbackPlacedPieceLeavesAnUnsplitAsByName",
    "integration": "broken",
-   "here": "broken",
-   "note": "the left piece's part: broken on integration, right here; the merged solid is settled as on integration (strict score, loud), never by Q14e's quiet absorption (review fxp2-r1)"
+   "here": "right",
+   "note": "the left piece: broken on integration, right here; the merged solid stays loud by design, settled as on integration (strict score), never by Q14e's quiet absorption (review fxp2-r1)"
   },
   {
    "case": "TestPieces.testTheSameEditAndRestoreGiveTheSameResultEveryTime",

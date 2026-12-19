@@ -527,6 +527,12 @@ class TestPieces(unittest.TestCase):
             sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
         self.doc.commitTransaction()
         self.doc.recompute()
+        names = self.faceNames(self.step(e, self.doc.getObject("P")).Shape)
+        for piece in (left, right):
+            self.assertFalse(
+                [w for w in piece.StudioPieceWitness if App.expandMappedName(w[2:]) in names],
+                "the probe must leave neither piece a witness name",
+            )
         self.assertValid(self.step(e, left), self.step(e, right))
         points = [V(0, 0, 0), V(100, 0, 0), V(102, 5, 0), V(100, 10, 0)]
         points += [V(x, y, 0) for x, y in self.END]
