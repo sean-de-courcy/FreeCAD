@@ -1431,6 +1431,26 @@ void migrationBrokenFor(const SolverEntry& entry, SolverResolution& resolution)
     resolution.sub = resolution.shadow.oldName;
 }
 
+// A naming migration's broken reference on a target that failed in this recompute, or is built
+// on such a failure, which the reference's record wasn't taken under (ops#1385 (b), notes\
+// keep-the-name-1385.md): the shape it was judged on is not its record's model, so the refusal
+// says nothing about its name. Missing at its stored index, as migrationBrokenFor(), but the name
+// stays, as a failure without a migration leaves it: once the target builds, the forward lookup
+// finds it again and its fingerprint (always valid here) judges the hit.
+void keptNameBrokenFor(const SolverEntry& entry, SolverResolution& resolution)
+{
+    resolution.status = SolverResolution::Status::Broken;
+    resolution.prop = entry.prop;
+    resolution.index = entry.index;
+    const std::string& index = entry.storedIndex.empty() ? entry.oldIndex : entry.storedIndex;
+    resolution.shadow.newName = entry.prefix + Data::ComplexGeoData::elementMapPrefix()
+        + entry.exactName + "." + index;
+    resolution.shadow.oldName = entry.prefix + Data::MISSING_PREFIX + index;
+    resolution.sub = entry.sub == resolution.shadow.newName ? resolution.shadow.newName
+                                                            : resolution.shadow.oldName;
+    resolution.guess = entry.guess;
+}
+
 // Whether \a motion moves anything (ops#557, decision 218): its position beyond ε (\a distance
 // times max(1, \a diagonal)) or its rotation beyond \a angle. A frame or a chain that didn't move
 // leaves the record as it is.
@@ -2806,11 +2826,20 @@ bool solveElementReferences(DocumentObject* feature,
                         continue;
                     }
                     SolverResolution resolution;
-                    migrationBrokenFor(*entry, resolution);
+                    // A failure keeps the name of a reference with a record (ops#1385 (b));
+                    // a suppression switch, or no record to check it by later, drops it
+                    const bool keepName = rule == PassThrough::Failure && saved.isValid();
+                    if (keepName) {
+                        keptNameBrokenFor(*entry, resolution);
+                    }
+                    else {
+                        migrationBrokenFor(*entry, resolution);
+                    }
                     resolutions[entry->prop].push_back(resolution);
                     ReferenceReport::Entry item;
                     item.status = ReferenceReport::Status::Broken;
-                    item.evidence = passThroughEvidence(*entry, rule);
+                    item.evidence = passThroughEvidence(*entry, rule)
+                        + (keepName ? "; its name is kept for when it builds" : "");
                     item.candidates.emplace_back(hit, nameAt(hit));
                     item.candidateRoles.emplace_back("pass-through");
                     item.candidateDistances.push_back(std::numeric_limits<double>::quiet_NaN());
