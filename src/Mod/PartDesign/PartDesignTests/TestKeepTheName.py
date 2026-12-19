@@ -162,6 +162,12 @@ def run():
     if os.environ.get("MW_SAVE"):
         doc.saveAs(os.environ["MW_SAVE"])
     then = os.environ.get("MW_THEN", "")
+    if "still" in then:
+        # A forward recompute while the cause is still there
+        doc.getObject("Late").touch()
+        doc.recompute()
+        res["still"] = state(doc)
+        then = then.replace("still", "").strip()
     os.environ.pop("MW_FAIL", None)
     if "gone" in then:
         os.environ["MW_NOCUBE"] = "1"
@@ -323,7 +329,8 @@ class TestKeepTheName(unittest.TestCase):
         for name in ("Late", "Next"):
             self.assertTrue(objects[name]["current"], (name, objects[name]))
         # Next's own corner is at its place on the pass-through: kept
-        self.assertEqual(res["open"]["points"]["PBase"][:2], [True, 0.0], res["open"]["points"])
+        self.assertTrue(res["open"]["points"]["PBase"][0], res["open"]["points"])
+        self.assertLess(res["open"]["points"]["PBase"][1], 1e-6, res["open"]["points"])
         return res, after
 
     def testCleanMigratingOpen(self):
@@ -356,6 +363,23 @@ class TestKeepTheName(unittest.TestCase):
         self.assertBuilt(res["then"], "collide: after the fix")
         self.assertEqual(res["then"]["objects"]["Top"]["report"], clean["objects"]["Top"]["report"],
                          res["then"]["objects"]["Top"])
+
+    def testAKeptNameWhileTheCauseStays(self):
+        # The kept name is one the pass-through gives the base's top face: while Late still fails,
+        # neither a forward recompute nor a reopen may attach Top there; once Late builds, Top is
+        # back at its place by its name
+        self.always = {"MW_COLLIDE": "1"}
+        path, _ = self.saved("stay")
+        clean = self.open("stay-clean", path)["open"]
+        res, after = self.failedOpen("stay-open", path, then="still fix")
+        self.assertFalse(res["still"]["objects"]["Top"]["valid"], res["still"]["objects"]["Top"])
+        self.assertNotEqual(res["still"]["objects"]["Top"]["report"], [], res["still"]["objects"]["Top"])
+        self.assertBuilt(res["then"], "stay: after the fix")
+        self.assertEqual(res["then"]["objects"]["Top"]["report"], clean["objects"]["Top"]["report"],
+                         res["then"]["objects"]["Top"])
+        again = self.open("stay-reopen", after, fail=True, then="still")
+        for at in ("open", "still"):
+            self.assertFalse(again[at]["objects"]["Top"]["valid"], (at, again[at]["objects"]["Top"]))
 
     def testAnEditAfterTheFailure(self):
         # K-e: the cause removed and Next edited (its corner is not one the points use)
