@@ -1390,6 +1390,107 @@ class TestNamingSolver(unittest.TestCase):
         [sub] = self.savedSubs(doc, "Fillet", "Base")
         self.assertEqual(sub, saved)
 
+    def guessHeldThroughAMove(self, after):
+        """ops#1468: the plate grows 0.5 mm, so the guessed reference holds a wide guess with the
+        element it held before. The fillet is then moved, to just after the plate (its Base is
+        re-targeted to the plate) or before it (its Base has nowhere to go and is parked); the
+        document is saved and opened again, the fillet goes back after the boss, and the plate's
+        height comes back: the reference returns to the element it held before the edit, with
+        that element's record. The held stack travels in the re-target record and in the parked
+        line."""
+        doc = self.newDocument()
+        plate, bossPad, fillet = self.guessedConcaveFillet(doc)
+        body = bossPad.getParentGeoFeatureGroup()
+        concave = edge("line", direction=X, through=(20, 15, 10))
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        plate.Length = 10.5
+        doc.recompute()
+        body.reorderObject([fillet], plate, after)
+        doc.recompute()
+        if after:
+            # the re-target record saves the held element with the record it carries
+            [moved] = self.savedSubs(doc, "Fillet", "Base")
+            self.assertEqual(moved["rtheld"], moved["held"])
+            self.assertEqual(moved["rthkind"], "tier3")
+        names = body.Name, plate.Name
+        folder = tempfile.mkdtemp(prefix="NamingSolver")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "Moved.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        doc = App.openDocument(path)
+        self.documents.append(doc.Name)
+        body, plate = (doc.getObject(name) for name in names)
+        fillet, bossPad = doc.getObject("Fillet"), doc.getObject("BossPad")
+        body.reorderObject([fillet], bossPad, True)
+        doc.recompute()
+
+        plate.Length = 10
+        doc.recompute()
+
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], concave.one(bossPad.Shape))
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        self.assertEqual(sub, saved)
+
+    def testGuessReturnsAfterARetargetIsSavedAndUndone(self):
+        self.guessHeldThroughAMove(True)
+
+    def testGuessReturnsAfterAParkIsSavedAndUndone(self):
+        self.guessHeldThroughAMove(False)
+
+    def testGuessKeepsItsRecordWhenASplitIsUndone(self):
+        """ops#1468: a guessed reference that an edit splits comes back with its record when the
+        edit is undone. A slot in the plate's top, before the boss, moves 1.5 mm towards the boss
+        and cuts under the concave edge (y = 15, z = 10, x 5..35) at x 19..21: the edge splits
+        and the reference holds its pieces. Moving the slot back merges the pieces into the
+        edge: the reference holds it again with the guess record it had, original included."""
+        # Arrange
+        doc = self.newDocument()
+        body = models.body(doc)
+        models.pad(body, models.sketch(doc, "Profile", models.rectangle(0, 0, 40, 20), body), 10)
+        slot = models.sketch(doc, "Slot", models.rectangle(19, 16, 21, 18), body, z=10)
+        models.pocket(body, slot, 1)
+        boss = models.sketch(doc, "Boss", models.rectangle(5, 5, 35, 15), body, z=10)
+        bossPad = models.pad(body, boss, 5, name="BossPad")
+        doc.recompute()
+        concave = edge("line", direction=X, through=(10, 15, 10))
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (bossPad, concave.one(bossPad.Shape))
+        fillet.Radius = 1
+        doc.recompute()
+        boss.deleteAllGeometry()
+        boss.addGeometry(models.polygon([(35, 15), (5, 15), (5, 5), (35, 5)]), False)
+        doc.recompute()
+        [entry] = App.getReferenceReport(fillet)
+        self.assertEqual(entry["guess_kind"], "tier3")
+        before = fillet.Base[1]
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        slot.Placement = App.Placement(App.Vector(0, -1.5, 10), App.Rotation())
+        doc.recompute()
+        [entry] = App.getReferenceReport(fillet)
+        self.assertEqual(entry["guess_kind"], "expanded")
+        self.assertEqual(len(fillet.Base[1]), 3)
+
+        # Act
+        slot.Placement = App.Placement(App.Vector(0, 0, 10), App.Rotation())
+        doc.recompute()
+
+        # Assert
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], before)
+        self.assertEqual(fillet.Base[1], concave.one(bossPad.Shape))
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [entry] = App.getReferenceReport(fillet)
+        self.assertEqual(entry["guess_kind"], "tier3")
+        self.assertIn("Warning", fillet.State)
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        # the record as it was, with nothing of the split left (no `from`)
+        self.assertEqual(sub, saved)
+
     def testWarningAndRecordAreReopened(self):
         """Saved and opened again, the fillet shows its warning before any recompute, and the
         report lists the reference with its original."""
