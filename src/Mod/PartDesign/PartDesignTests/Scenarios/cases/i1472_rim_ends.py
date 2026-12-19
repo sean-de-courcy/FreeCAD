@@ -89,10 +89,7 @@ class RimRefineBase(Scenario):
         s2 = m.sketch(doc, "Half2", halfDisk(R, -1), body)
         p2 = m.pad(body, s2, H, "Pad2")
         p2.Refine = self.refineBefore
-        geometry = []
-        for angle in self.ribs:
-            geometry += rib(angle, R * 0.9, R * 1.5, R * 0.2)
-        s3 = m.sketch(doc, "Ribs", geometry, body)
+        s3 = m.sketch(doc, "Ribs", self.cutters(R), body)
         p3 = m.pad(body, s3, H, "Ribs")
         p3.Refine = False
         doc.recompute()
@@ -100,6 +97,12 @@ class RimRefineBase(Scenario):
         fillet.Base = (p3, self.names(p3, self.target()))
         fillet.Radius = self.s(self.size)
         self.ref("fillet", fillet, "Base", self.expect, LooseFilleted(self.s(self.size)))
+
+    def cutters(self, R):
+        geometry = []
+        for angle in self.ribs:
+            geometry += rib(angle, R * 0.9, R * 1.5, R * 0.2)
+        return geometry
 
     def edit(self, doc):
         doc.Pad2.Refine = self.refineAfter
@@ -587,4 +590,38 @@ class EndRibAddedBesideRefined(EndsBase):
         doc.Pad2.Refine = self.refineAfter
         R = self.s(self.radius)
         doc.Ribs.addGeometry(rib(90, R * 0.9, R * 1.5, R * 0.2), False)
+        self.edited = True
+
+
+class EndPostsSwappedRefined(EndsBase):
+    """Review c2f 34 skeptic, F1: round posts at 30 and 60 in place of the ribs, then refine on and
+    the two posts' circles swapped in the sketch (each post's faces now at the other end of the
+    piece). The end faces pair by the edge's outline, so the swapped faces must not bind: broken."""
+
+    expectBroken = True
+
+    def centres(self, R):
+        return [V(R * math.cos(math.radians(a)), R * math.sin(math.radians(a)), 0) for a in self.ribs]
+
+    def cutters(self, R):
+        return [Part.Circle(c, V(0, 0, 1), R * 0.2) for c in self.centres(R)]
+
+    def edit(self, doc):
+        doc.Pad2.Refine = self.refineAfter
+        first, second = self.centres(self.s(self.radius))
+        sk = doc.Ribs
+        sk.moveGeometry(0, 3, second)
+        sk.moveGeometry(1, 3, first)
+        self.edited = True
+
+
+class EndBossTurnedRefined(EndsBase):
+    """Review c2f 34 skeptic's judgment call: both boss sketches turned 180 degrees under the fixed
+    ribs, then refine on. The piece between the same ribs is now the other half's arc; it is the
+    reference's place and its end faces are the record's, so it resolves (warned)."""
+
+    def edit(self, doc):
+        doc.Pad2.Refine = self.refineAfter
+        for sk in (doc.Half1, doc.Half2):
+            sk.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 180))
         self.edited = True
