@@ -297,8 +297,7 @@ class Card(QtWidgets.QFrame):
         show = self.has_dialog() and self.shell.workspace_shown()
         forms.release_gone(self.tv)
         self.form = forms.attach(self.tv.currentWidget()) if show else None
-        if show:
-            self._tidy()
+        # (the title and the lists are tidied by `fit`, which every branch that shows calls)
         if show and not self.isVisible():
             self.place()
             self.show()
@@ -364,14 +363,18 @@ class Card(QtWidgets.QFrame):
             return
         title = forms.tidy(panel)
         box = None
-        for candidate in util.descendants(panel, QtWidgets.QDialogButtonBox):
-            # by its C++ class: a wrapper kept for a deleted button box can come back standing
-            # for the widget that took its address (seen with the Assembly dialogs; its
-            # buttons() then crashes)
-            if not candidate.inherits("QDialogButtonBox"):
-                continue
-            if candidate.parentWidget() is not None and candidate.parentWidget().parentWidget() is panel:
-                box = candidate
+        # the panel's own buttons sit in a child of the panel: two short walks, not one through
+        # the whole dialog (this runs four times a second while the card shows)
+        holders = util.descendants(panel, QtWidgets.QWidget, direct=True)
+        for holder in holders:
+            for candidate in util.descendants(holder, QtWidgets.QDialogButtonBox, direct=True):
+                # by its C++ class: a wrapper kept for a deleted button box can come back standing
+                # for the widget that took its address (seen with the Assembly dialogs; its
+                # buttons() then crashes)
+                if candidate.inherits("QDialogButtonBox"):
+                    box = candidate
+                    break
+            if box is not None:
                 break
         self.grip.set_box(box)
         error = False
