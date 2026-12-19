@@ -1,0 +1,27 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-18 (ops#1464 comment 7856465157: delta.json approved under WORKFLOW 2's compat-change policy: a broken edge reference resolves again, warned, to the unchanged edge alone at its place, toward Onshape)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "SolveOwner.sourceTwinAloneAtItsPlaceAfterTheCountChanged", "integration": "broken (out of its twins' saved order)", "here": "right, warned (source twin renamed)"},
+  {"case": "SolveOwner.sourceTwinAloneAtItsPlaceInAnotherGroupingOfTheSameCount", "integration": "broken", "here": "right, warned"},
+  {"case": "SolveOwner.orderedSourceTwinAloneAtItsPlaceAfterTheCountChanged", "integration": "broken", "here": "right, warned"},
+  {"case": "SolveOwner.orderedPieceMovedAmongClosedTwinsBreaks", "integration": "broken", "here": "broken"},
+  {"case": "SolveOwner.sourceTwinOfAMirrorCopyAtThePlaceBreaks", "integration": "broken", "here": "broken"},
+  {"case": "SolveOwner.sourceTwinMovedAfterTheCountChangedBreaks", "integration": "broken", "here": "broken"},
+  {"case": "SolveOwner.sourceTwinAtItsPlaceWithOtherSidesBreaks", "integration": "broken", "here": "broken"},
+  {"case": "SolveOwner.sourceTwinSharingItsPlaceAfterTheCountChangedBreaks", "integration": "broken", "here": "broken"},
+  {"case": "SolveOwner.sourceTwinWithoutSidesAfterTheCountChangedBreaks", "integration": "broken", "here": "broken"}
+ ],
+ "format": 1,
+ "issue": "ops#1464",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1464",
+  "objectTypes": ["any feature with an edge reference to one piece of an edge whose twin group (its pieces' count or grouping) changed while that piece stayed where it was"],
+  "release": "the first release after this PR merges",
+  "text": "An edge reference to one twin of a split edge, whose group of twins now has another count or grouping (for example a rim cut by ribs, after a refine turned two half arcs into one circle), resolves to the piece at the saved place, with a warning, when that piece is alone there, has the saved copy contexts and keeps its saved sides. Otherwise it stays broken."
+ },
+ "releaseNote": "A fillet, chamfer or sketch that used one piece of a rim cut by ribs finds that piece again, with a warning, after a refine changes how the rim's pieces are counted, instead of reporting a missing edge.",
+ "why": "Since PR 722's refine, a boss rim fused into one circle before ribs cut it names its pieces as the circle's twins, where the saved file named them as the half arcs' twins. The twin order test traded the piece away although it is unchanged and alone at its place, so the reference broke ('out of its twins' saved order'). The solver now resolves it, warned, when the piece is alone at its place with its saved sides and copy contexts. A result change from broken to resolved, toward Onshape (R3). No corpus model changes; the PR's new ribbed-rim corpus cases are new entries."
+}
