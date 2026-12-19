@@ -34,6 +34,18 @@ ROW_HEIGHT = 24
 EYE_WIDTH = 24
 
 
+# the row fields `_refill` writes alone; any other change makes the row anew
+_LIGHT = {"held", "edit", "eye", "tip"}
+
+
+def _bar_at(keys, entries):
+    """Where the bar's row is, if there is one bar and the entries are known."""
+    if entries is None or len(entries) != len(keys):
+        return None
+    at = [i for i, e in enumerate(entries) if e["kind"] == "bar"]
+    return at[0] if len(at) == 1 else None
+
+
 def rows_api():
     try:
         import PartDesignGui
@@ -299,6 +311,7 @@ class FeaturesView(QtWidgets.QWidget):
         self.doc_name = ""
         self.studio_name = ""
         self._keys = None
+        self._written = None  # (the keys, the entries the rows were last written from)
         self._syncing = False
         self._covers = {}
         self._marks = {}
@@ -559,7 +572,10 @@ class FeaturesView(QtWidgets.QWidget):
             return
         old_keys = self._keys
         same_count = old_keys is not None and len(entries) == self.list.count() == len(old_keys)
+        # the entries the rows were last written from, while they still stand for `_keys`
+        old_entries = self._written[1] if self._written is not None and self._written[0] is old_keys else None
         self._keys = keys
+        self._written = (keys, entries)
         self._syncing = True
         try:
             if not same_count:
@@ -577,12 +593,23 @@ class FeaturesView(QtWidgets.QWidget):
                 # and close move the bar and change a row or two; making all sixty anew cost
                 # as much as the dialog's own form). A row of another kind or name is a new item.
                 selected = set(self.selected_names())
+                old_keys = list(old_keys)
+                old_entries = list(old_entries) if old_entries is not None and len(old_entries) == len(entries) else None
+                # the bar moved (a dialog's open and close): its own item moves first, so the rows
+                # between keep theirs and are only re-marked as held or not
+                was, now = _bar_at(old_keys, old_entries), _bar_at(keys, entries)
+                if was is not None and now is not None and was != now and self.list.item(was).data(KIND) == "bar":
+                    self.list.insertItem(now, self.list.takeItem(was))
+                    old_keys.insert(now, old_keys.pop(was))
+                    old_entries.insert(now, old_entries.pop(was))
                 for i, e in enumerate(entries):
                     if old_keys[i] == keys[i]:
                         continue
                     item = self.list.item(i)
                     if item.data(KIND) == e["kind"] and item.data(NAME) == e.get("name", ""):
-                        self._fill(item, e, doc)
+                        old = old_entries[i] if old_entries is not None else None
+                        if old is None or not self._refill(item, old, e):
+                            self._fill(item, e, doc)
                         continue
                     self.list.takeItem(i)
                     item = QtWidgets.QListWidgetItem()
@@ -594,6 +621,27 @@ class FeaturesView(QtWidgets.QWidget):
             self._syncing = False
         self.apply_filter()
         self.sync_selection()
+
+    def _refill(self, item, old, e):
+        """Write only what changed of a row that changed only in the roles drawn from the
+        item's data (held, being edited, the eye, the tooltip). False: the row needs `_fill`."""
+        if e["kind"] not in ("feature", "default") or old.get("kind") != e["kind"]:
+            return False
+        changed = {k for k in set(old) | set(e) if k != "covers" and old.get(k) != e.get(k)}
+        if not changed <= _LIGHT:
+            return False
+        if "held" in changed:
+            item.setData(HELD, bool(e.get("held", False)))
+        if "edit" in changed:
+            item.setData(EDITED, bool(e.get("edit", False)))
+        if "eye" in changed:
+            item.setData(EYE, int(e.get("eye", 0)))
+        if "tip" in changed:
+            item.setToolTip(e.get("tip", ""))
+        mark = self._mark_of(e.get("name"))
+        if item.data(MARK) != mark:
+            item.setData(MARK, mark)
+        return True
 
     def _fill(self, item, e, doc):
         kind = e["kind"]
