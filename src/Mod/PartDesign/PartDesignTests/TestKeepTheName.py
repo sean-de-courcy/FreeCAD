@@ -26,6 +26,13 @@ import FreeCAD
 import Part
 
 
+def _faceAt(shape, z, area):
+    hits = [i for i, f in enumerate(shape.Faces)
+            if abs(f.CenterOfMass.z - z) < 1e-6 and abs(f.Area - area) < 1e-6]
+    assert len(hits) == 1, (z, area, hits)
+    return "Face%d" % (hits[0] + 1)
+
+
 class LateCube:
     def __init__(self, obj):
         obj.Proxy = self
@@ -40,7 +47,15 @@ class LateCube:
             return
         cube = Part.makeBox(4, 4, 4, FreeCAD.Vector(18, 18, 10))
         obj.AddSubShape = cube
-        obj.Shape = base.fuse(cube).removeSplitter()
+        shape = base.fuse(cube).removeSplitter()
+        if os.environ.get("MW_COLLIDE"):
+            # The cube's top face takes the name of the base's top face (z 10), which the fuse
+            # changed: the pass-through carries that name at another place (rule PT's C1)
+            name = base.getElementMappedName(_faceAt(base, 10, 1600))
+            shape.setElementName(element=_faceAt(shape, 14, 16),
+                                 name=name[0] if isinstance(name, (list, tuple)) else name,
+                                 overwrite=True)
+        obj.Shape = shape
 
     def dumps(self):
         return None
@@ -181,8 +196,8 @@ def _subsOf(path, objectName, propertyName):
             continue
         for prop in obj.iter("Property"):
             if prop.get("name") == propertyName:
-                return [dict(e.attrib) for e in prop.iter() if "value" in e.attrib
-                        and e.tag in ("Sub", "SubName", "LinkSub")]
+                # PropertyLinkSubList::Save: <Link obj= sub= [shadowed=|shadow=] [fp=] .../>
+                return [dict(e.attrib) for e in prop.iter("Link") if "sub" in e.attrib]
     return []
 
 
@@ -191,7 +206,9 @@ def _nameKept(path, objectName, propertyName="AttachmentSupport"):
     subs = _subsOf(path, objectName, propertyName)
     if not subs:
         return None
-    return all(any(";" in v for k, v in sub.items() if k != "value") for sub in subs)
+    return all(sub["sub"].startswith("?")
+               and any(";" in sub.get(k, "") for k in ("shadow", "shadowed"))
+               for sub in subs)
 
 
 def _rewrite(path, old, new, objectName):
@@ -220,6 +237,7 @@ class TestKeepTheName(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.mkdtemp(prefix="keep-the-name-")
         self.addCleanup(shutil.rmtree, self.work, True)
+        self.always = {}  # set in every child run of the test
         with open(os.path.join(self.work, "mwlate.py"), "w", encoding="utf-8") as fh:
             fh.write(_MODULE)
 
@@ -234,6 +252,7 @@ class TestKeepTheName(unittest.TestCase):
         for key in list(full):
             if key.startswith("MW_") or key == "FREECAD_TEST_NAMING_REVISION_OFFSET":
                 full.pop(key)
+        full.update(self.always)
         full.update(env)
         full["MW_OUT"] = out
         full["MW_DIR"] = self.work
@@ -265,7 +284,8 @@ class TestKeepTheName(unittest.TestCase):
         for name, (valid, off, _) in built["points"].items():
             self.assertTrue(valid, (name, built))
             self.assertLess(off, 1e-6, (name, built))
-        self.assertIsNotNone(built["pin"], built)
+        if not sheet:  # the sheet in error fails the sketch that reads it, and so the pad
+            self.assertIsNotNone(built["pin"], built)
         return path, built
 
     def open(self, tag, path, forced=True, fail=False, then="", save=None):
@@ -320,6 +340,22 @@ class TestKeepTheName(unittest.TestCase):
         for name in ("PLate", "PNext", "Top"):
             self.assertTrue(_nameKept(after, name), (name, _subsOf(after, name, "AttachmentSupport")))
         self.assertBuilt(res["then"], "keep: after the fix")
+
+    def testANameThePassThroughCarriesElsewhere(self):
+        # K-a at site S1 (rule PT): Top's face has a name that the pass-through gives the base's
+        # top face, 4 mm below. The migration judges that hit on the pass-through and refuses it;
+        # the name is kept (without the rule it is dropped), so once Late builds Top resolves by
+        # its name at its place, as in a clean migrating open: not by an index retry
+        self.always = {"MW_COLLIDE": "1"}
+        path, _ = self.saved("collide")
+        clean = self.open("collide-clean", path)["open"]
+        self.assertBuilt(clean, "collide: clean")
+        res, after = self.failedOpen("collide-open", path, then="fix")
+        self.assertFalse(res["open"]["objects"]["Top"]["valid"], res["open"]["objects"]["Top"])
+        self.assertTrue(_nameKept(after, "Top"), _subsOf(after, "Top", "AttachmentSupport"))
+        self.assertBuilt(res["then"], "collide: after the fix")
+        self.assertEqual(res["then"]["objects"]["Top"]["report"], clean["objects"]["Top"]["report"],
+                         res["then"]["objects"]["Top"])
 
     def testAnEditAfterTheFailure(self):
         # K-e: the cause removed and Next edited (its corner is not one the points use)
