@@ -682,7 +682,8 @@ names it.
 | `fix/i1463-c2` | fix | ops#1463 | - | `integration` `c589410c4a` | `ea729343c8` (fork PR 735), 2026-12-18 | never (fork fix; kernel-9's by-parts check batches the holes clear of a planar face's outer wire in rectangles; counter `check.interiorHoles`) |
 | `fix/i1464-rim-names` | fix | ops#1464 | - | `integration` `c589410c4a` | `afe7b78b46` (fork PR 736), 2026-12-19 | never (fork fix; an ordered twin group joined back into one edge is the old element joined again, and a closed edge's twin at the saved place is the old split's piece) |
 | `fix/i1468-restore-rebound` | fix | ops#1468 | - | `integration` `ea729343c8` | `bffec4921d` (fork PR 737), 2026-12-19 | never (fork fix; a guessed reference keeps the elements it held before re-picks and an undo returns it there) |
-| `fix/i1468-held-followups` | fix | ops#1468 | fork PR 737 | `integration` `ea729343c8` | (fork PR 738) | never (fork fix; split, retargeted and parked guesses keep what they held) |
+| `fix/i1468-held-followups` | fix | ops#1468 | fork PR 737 | `integration` `ea729343c8` | `dfb44a96f4` (fork PR 738), 2026-12-19 | never (fork fix; split, retargeted and parked guesses keep what they held) |
+| `fix/i1470-piece-witness` | fix | ops#1470 | - | `integration` `ea729343c8` | (fork PR 739) | never (fork fix; a split keeps a piece whose witnesses an edit renamed) |
 
 ## Fork-only commits in carried topics
 
