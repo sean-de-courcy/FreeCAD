@@ -265,6 +265,12 @@ App::DocumentObjectExecReturn* Fillet::execute()
                 return new App::DocumentObjectExecReturn(unmet);
             }
         }
+        // ops#1471: one topology where the band's edge touches another edge within the tolerance;
+        // not with a mitre's record, which names the shape as it is (ops#1374)
+        if (!edgeShapes.empty()
+            && !(mitred && !mitredShape.IsNull() && res.getShape().IsPartner(mitredShape))) {
+            Part::splitTouches(res, baseTopoShape);
+        }
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
         recorder.report(Label.getValue());
         // Before Shape.setValue(): the references that target the fillet are solved in it

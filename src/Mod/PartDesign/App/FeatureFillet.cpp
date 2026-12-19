@@ -736,6 +736,12 @@ App::DocumentObjectExecReturn* Fillet::build()
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
             );
         }
+        // ops#1471: a band's edge that touches another edge within the tolerance gets one
+        // topology, the two split at a shared vertex, whichever side of the touch the input's last
+        // bits fall on. Not with a mitre's record, which names the shape as it is (ops#1374)
+        if (!edges.empty() && !mitred) {
+            Part::splitTouches(shape, baseShape);
+        }
         // store shape before refinement
         if (reapplying) {
             // ops#951: the pattern instance's undecided merged face is said on the pattern's fillet;
