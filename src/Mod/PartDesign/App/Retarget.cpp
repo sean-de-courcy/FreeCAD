@@ -156,8 +156,55 @@ std::string unescapeField(const std::string& text)
     return out;
 }
 
+/// The elements a guess record held before later re-picks (ops#1468), newest first, as one field
+/// of a parked line: per level its `;<name>.<index>`, fingerprint, kind and alternatives, each
+/// escaped, all joined by `|`.
+std::string heldField(const App::GuessRecord& guess)
+{
+    std::string text;
+    for (const auto& held : guess.held) {
+        for (const std::string& part : {App::GuessRecord::namedText(held.name, held.index),
+                                        held.fingerprint,
+                                        held.kind,
+                                        App::GuessRecord::altTextOf(held.alternatives)}) {
+            if (!text.empty()) {
+                text += '|';
+            }
+            text += escapeField(part);
+        }
+    }
+    return text;
+}
+
+/// The levels of a heldField() into \a guess.
+void readHeldField(const std::string& text, App::GuessRecord& guess)
+{
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        auto bar = text.find('|', start);
+        parts.push_back(unescapeField(text.substr(start, bar - start)));
+        if (bar == std::string::npos) {
+            break;
+        }
+        start = bar + 1;
+    }
+    guess.held.clear();
+    for (std::size_t i = 0; i + 3 < parts.size() && guess.held.size() < App::GuessRecord::maxHeld;
+         i += 4) {
+        App::GuessRecord::Held held;
+        App::GuessRecord::parseNamed(parts[i], held.name, held.index);
+        held.fingerprint = parts[i + 1];
+        held.kind = parts[i + 2];
+        held.alternatives = App::GuessRecord::parseAlternatives(parts[i + 3]);
+        if (!held.kind.empty()) {
+            guess.held.push_back(std::move(held));
+        }
+    }
+}
+
 /// One parked item: a link entry (`link|<property>|<T>|<sub>|<shadow new>|<shadow old>|<fp>|
-/// <position>`, then `|<guess>|<orig>|<alt>[|<orig fp>]` when it has a guess record), a sketch's
+/// <position>`, then `|<guess>|<orig>|<alt>[|<orig fp>[|<held>]]` when it has a guess record), a sketch's
 /// projection parked in place (`extgeo|`, the same fields, then `|<type>|<ids>` before the guess
 /// fields, ops#131; each Id followed by its kind, `p` or `i`, when it has one, ops#264; the type
 /// followed by `g` while it waits to be decided, ops#287) or an expression (`expr|<path>|<T>|<text>`). `<T>` is the object's name and,
@@ -210,8 +257,11 @@ struct ParkedItem
             if (!guess.empty()) {
                 ss << '|' << escapeField(guess.kind) << '|' << escapeField(guess.origText()) << '|'
                    << escapeField(guess.altText());
-                if (!guess.origFingerprint.empty()) {
+                if (!guess.origFingerprint.empty() || !guess.held.empty()) {
                     ss << '|' << escapeField(guess.origFingerprint);  // ops#133
+                }
+                if (!guess.held.empty()) {
+                    ss << '|' << escapeField(heldField(guess));  // ops#1468
                 }
             }
         }
@@ -273,7 +323,7 @@ struct ParkedItem
         const std::size_t base = fields[0] == "extgeo" ? 10 : 8;
         if ((fields[0] == "link" || fields[0] == "extgeo")
             && (fields.size() == base || fields.size() == base + 3
-                || fields.size() == base + 4)) {
+                || fields.size() == base + 4 || fields.size() == base + 5)) {
             item.extgeo = fields[0] == "extgeo";
             item.property = fields[1];
             item.setTarget(fields[2]);
@@ -312,8 +362,11 @@ struct ParkedItem
                     fields[base],
                     fields[base + 1],
                     fields[base + 2],
-                    fields.size() == base + 4 ? fields[base + 3] : std::string()
+                    fields.size() >= base + 4 ? fields[base + 3] : std::string()
                 );
+                if (fields.size() == base + 5) {
+                    readHeldField(fields[base + 4], item.guess);
+                }
             }
             return item;
         }

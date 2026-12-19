@@ -4192,6 +4192,62 @@ void PropertyLinkBase::_getLinksTo(std::vector<App::ObjectIdentifier>& identifie
 #define ATTR_RETARGET_GUESS_ALT "rtalt"
 #define ATTR_RETARGET_GUESS_OFP "rtofp"
 
+// The elements a guess record held before later re-picks (ops#1468), newest first, as
+// attributes `<prefix>held`, `<prefix>hfp`, `<prefix>hkind`, `<prefix>halt`, then the same with 1,
+// 2 for the older ones: a reference's own record (no prefix) and the record a reorder's re-target
+// record carries (`rt`). Builds before ops#1468 ignore them.
+static void writeHeldLevels(Base::Writer& writer, const GuessRecord& guess, const char* prefix)
+{
+    for (std::size_t level = 0; level < guess.held.size(); ++level) {
+        const auto& held = guess.held[level];
+        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
+        writer.Stream() << "\" " << prefix << "held" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(
+                               GuessRecord::namedText(held.name, held.index))
+                        << "\" " << prefix << "hfp" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(held.fingerprint)
+                        << "\" " << prefix << "hkind" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(held.kind);
+        const std::string alternatives = GuessRecord::altTextOf(held.alternatives);
+        if (!alternatives.empty()) {
+            writer.Stream() << "\" " << prefix << "halt" << suffix << "=\""
+                            << Base::Persistence::encodeAttribute(alternatives);
+        }
+    }
+}
+
+// The levels writeHeldLevels() wrote, into \a record; the names remapped on import as the
+// original's are.
+static void readHeldLevels(Base::XMLReader& reader, GuessRecord& record, const std::string& prefix)
+{
+    record.held.clear();
+    for (std::size_t level = 0; level < GuessRecord::maxHeld; ++level) {
+        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
+        const std::string heldAttr = prefix + "held" + suffix;
+        const std::string kindAttr = prefix + "hkind" + suffix;
+        if (!reader.hasAttribute(heldAttr.c_str()) || !reader.hasAttribute(kindAttr.c_str())) {
+            break;
+        }
+        std::string named = reader.getAttribute<const char*>(heldAttr.c_str());
+        if (auto* remap = Data::NameRemap::active()) {
+            remap->remapSubName(named);  // as the original
+        }
+        GuessRecord::Held held;
+        GuessRecord::parseNamed(named, held.name, held.index);
+        held.kind = reader.getAttribute<const char*>(kindAttr.c_str());
+        const std::string fpAttr = prefix + "hfp" + suffix;
+        if (reader.hasAttribute(fpAttr.c_str())) {
+            held.fingerprint = reader.getAttribute<const char*>(fpAttr.c_str());
+        }
+        const std::string altAttr = prefix + "halt" + suffix;
+        if (reader.hasAttribute(altAttr.c_str())) {
+            held.alternatives =
+                GuessRecord::parseAlternatives(reader.getAttribute<const char*>(altAttr.c_str()));
+        }
+        record.held.push_back(std::move(held));
+    }
+}
+
 // The reorder's re-target record of reference i (ops#127, notes/reorder-rollback-design.md 3.4),
 // written in every document: where the reference was and what it named there.
 static void writeRetargetRecord(Base::Writer& writer,
@@ -4229,6 +4285,7 @@ static void writeRetargetRecord(Base::Writer& writer,
             writer.Stream() << "\" " ATTR_RETARGET_GUESS_OFP "=\""
                             << Base::Persistence::encodeAttribute(record.guess.origFingerprint);
         }
+        writeHeldLevels(writer, record.guess, "rt");  // ops#1468
     }
 }
 
@@ -4296,6 +4353,7 @@ static RetargetRecord readRetargetRecord(Base::XMLReader& reader, const Property
             attribute(ATTR_RETARGET_GUESS_ALT),
             attribute(ATTR_RETARGET_GUESS_OFP)
         );
+        readHeldLevels(reader, record.guess, "rt");  // ops#1468
     }
     return record;
 }
@@ -4311,10 +4369,6 @@ static RetargetRecord readRetargetRecord(Base::XMLReader& reader, const Property
 #define ATTR_ORIG "orig"
 #define ATTR_ALT "alt"
 #define ATTR_ORIG_FINGERPRINT "ofp"
-#define ATTR_HELD "held"
-#define ATTR_HELD_FINGERPRINT "hfp"
-#define ATTR_HELD_KIND "hkind"
-#define ATTR_HELD_ALT "halt"
 
 static void writeGuessRecord(Base::Writer& writer,
                              const std::vector<ElementRecords>& records,
@@ -4338,22 +4392,7 @@ static void writeGuessRecord(Base::Writer& writer,
     // The elements held before later re-picks (ops#1468), newest first: `held`, `hfp`,
     // `hkind`, `halt`, then the same with 1, 2 for the older ones. Builds before ops#1468
     // ignore them.
-    for (std::size_t level = 0; level < guess.held.size(); ++level) {
-        const auto& held = guess.held[level];
-        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
-        writer.Stream() << "\" " ATTR_HELD << suffix << "=\""
-                        << Base::Persistence::encodeAttribute(
-                               GuessRecord::namedText(held.name, held.index))
-                        << "\" " ATTR_HELD_FINGERPRINT << suffix << "=\""
-                        << Base::Persistence::encodeAttribute(held.fingerprint)
-                        << "\" " ATTR_HELD_KIND << suffix << "=\""
-                        << Base::Persistence::encodeAttribute(held.kind);
-        const std::string alternatives = GuessRecord::altTextOf(held.alternatives);
-        if (!alternatives.empty()) {
-            writer.Stream() << "\" " ATTR_HELD_ALT << suffix << "=\""
-                            << Base::Persistence::encodeAttribute(alternatives);
-        }
-    }
+    writeHeldLevels(writer, guess, "");
 }
 
 static GuessRecord readGuessRecord(Base::XMLReader& reader)
@@ -4374,31 +4413,7 @@ static GuessRecord readGuessRecord(Base::XMLReader& reader)
             ? reader.getAttribute<const char*>(ATTR_ORIG_FINGERPRINT)
             : ""
     );
-    for (std::size_t level = 0; level < GuessRecord::maxHeld; ++level) {
-        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
-        const std::string heldAttr = ATTR_HELD + suffix;
-        const std::string kindAttr = ATTR_HELD_KIND + suffix;
-        if (!reader.hasAttribute(heldAttr.c_str()) || !reader.hasAttribute(kindAttr.c_str())) {
-            break;
-        }
-        std::string named = reader.getAttribute<const char*>(heldAttr.c_str());
-        if (auto* remap = Data::NameRemap::active()) {
-            remap->remapSubName(named);  // as the original
-        }
-        GuessRecord::Held held;
-        GuessRecord::parseNamed(named, held.name, held.index);
-        held.kind = reader.getAttribute<const char*>(kindAttr.c_str());
-        const std::string fpAttr = ATTR_HELD_FINGERPRINT + suffix;
-        if (reader.hasAttribute(fpAttr.c_str())) {
-            held.fingerprint = reader.getAttribute<const char*>(fpAttr.c_str());
-        }
-        const std::string altAttr = ATTR_HELD_ALT + suffix;
-        if (reader.hasAttribute(altAttr.c_str())) {
-            held.alternatives =
-                GuessRecord::parseAlternatives(reader.getAttribute<const char*>(altAttr.c_str()));
-        }
-        record.held.push_back(std::move(held));
-    }
+    readHeldLevels(reader, record, "");
     return record;
 }
 

@@ -1390,6 +1390,57 @@ class TestNamingSolver(unittest.TestCase):
         [sub] = self.savedSubs(doc, "Fillet", "Base")
         self.assertEqual(sub, saved)
 
+    def guessHeldThroughAMove(self, after):
+        """ops#1468: the plate grows 0.5 mm, so the guessed reference holds a wide guess with the
+        element it held before. The fillet is then moved, to just after the plate (its Base is
+        re-targeted to the plate) or before it (its Base has nowhere to go and is parked); the
+        document is saved and opened again, the fillet goes back after the boss, and the plate's
+        height comes back: the reference returns to the element it held before the edit, with
+        that element's record. The held stack travels in the re-target record and in the parked
+        line."""
+        doc = self.newDocument()
+        plate, bossPad, fillet = self.guessedConcaveFillet(doc)
+        body = bossPad.getParentGeoFeatureGroup()
+        concave = edge("line", direction=X, through=(20, 15, 10))
+        volume = fillet.Shape.Volume
+        [saved] = self.savedSubs(doc, "Fillet", "Base")
+        plate.Length = 10.5
+        doc.recompute()
+        body.reorderObject([fillet], plate, after)
+        doc.recompute()
+        if after:
+            # the re-target record saves the held element with the record it carries
+            [moved] = self.savedSubs(doc, "Fillet", "Base")
+            self.assertEqual(moved["rtheld"], moved["held"])
+            self.assertEqual(moved["rthkind"], "tier3")
+        names = body.Name, plate.Name
+        folder = tempfile.mkdtemp(prefix="NamingSolver")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "Moved.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        doc = App.openDocument(path)
+        self.documents.append(doc.Name)
+        body, plate = (doc.getObject(name) for name in names)
+        fillet, bossPad = doc.getObject("Fillet"), doc.getObject("BossPad")
+        body.reorderObject([fillet], bossPad, True)
+        doc.recompute()
+
+        plate.Length = 10
+        doc.recompute()
+
+        self.assertTrue(fillet.isValid())
+        self.assertEqual(fillet.Base[1], concave.one(bossPad.Shape))
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, places=6)
+        [sub] = self.savedSubs(doc, "Fillet", "Base")
+        self.assertEqual(sub, saved)
+
+    def testGuessReturnsAfterARetargetIsSavedAndUndone(self):
+        self.guessHeldThroughAMove(True)
+
+    def testGuessReturnsAfterAParkIsSavedAndUndone(self):
+        self.guessHeldThroughAMove(False)
+
     def testGuessKeepsItsRecordWhenASplitIsUndone(self):
         """ops#1468: a guessed reference that an edit splits comes back with its record when the
         edit is undone. A slot in the plate's top, before the boss, moves 1.5 mm towards the boss
