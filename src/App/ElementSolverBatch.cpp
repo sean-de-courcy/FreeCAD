@@ -1831,6 +1831,12 @@ bool fingerprintsAgree(const Data::ElementFingerprint& saved,
     return true;
 }
 
+namespace
+{
+std::vector<std::vector<std::uint64_t>>
+measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare);
+}
+
 bool solveElementReferences(DocumentObject* feature,
                             const std::vector<PropertyLinkBase*>& props,
                             bool reverse,
@@ -3258,7 +3264,7 @@ bool solveElementReferences(DocumentObject* feature,
         // A twin edge's end faces and the target's face names (ops#1472), for a source twin at its
         // place; the names' digests are read once, on first use
         input.endFacesOf = [geo](const std::string& index) {
-            return elementEndFaces(geo, index.c_str());
+            return measureEndFaces(geo, index.c_str(), true);
         };
         input.holdsFaceDigest = [geo, digests = std::make_shared<std::optional<std::set<std::uint64_t>>>()](
                                     std::uint64_t digest) {
@@ -4209,7 +4215,14 @@ bool elementTwinCentroid(const GeoFeature* geo, const char* element, Base::Vecto
     return true;
 }
 
-std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
+namespace
+{
+// The end faces of \a element as elementEndFaces() measures them; with \a keepBare an end with
+// no face but the edge's own (a smooth vertex: the seam splitting a circle) is kept as an empty
+// end, so only an edge that can't be measured (none, closed, or over MaxEndFaces) has no ends
+// (review c2f34 r1, 4: such an edge holds no saved end and is no rival)
+std::vector<std::vector<std::uint64_t>>
+measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare)
 {
     const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
     const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
@@ -4227,12 +4240,18 @@ std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, c
                 digests.insert(Data::ElementFingerprint::nameDigest(plainName(mapped.first.toString())));
             }
         }
-        if (digests.empty() || digests.size() > Data::ElementFingerprint::MaxEndFaces) {
+        if ((digests.empty() && !keepBare) || digests.size() > Data::ElementFingerprint::MaxEndFaces) {
             return {};
         }
         ends.emplace_back(digests.begin(), digests.end());
     }
     return ends;
+}
+}  // namespace
+
+std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
+{
+    return measureEndFaces(geo, element, false);
 }
 
 std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)

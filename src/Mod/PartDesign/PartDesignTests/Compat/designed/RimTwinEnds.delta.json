@@ -59,6 +59,16 @@
    "here": "broken"
   },
   {
+   "case": "SolveOwner.sourceTwinWithAFarEdgeWhoseEndsCantBeMeasuredBreaks",
+   "integration": "broken",
+   "here": "broken"
+  },
+  {
+   "case": "SolveOwner.sourceTwinWithAFarEdgeBareAtAnEndBindsWarned",
+   "integration": "broken",
+   "here": "right, warned (source twin renamed)"
+  },
+  {
    "case": "SolveOwner.sourceTwinWhoseEndsHoldBothSavedEndsBreaks",
    "integration": "broken",
    "here": "broken"

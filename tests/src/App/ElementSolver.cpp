@@ -6803,16 +6803,19 @@ namespace
 
 // ribbedRimFillet() with an edge Edge300 outside the pick's group (another pad's rim, so no twin
 // of it), measured off the place (the bottom rim's arc), between the pick's ribs (its ends turned);
-// \a flags its rim section's flags (PRJ: the far end)
-SolveInput withEdgeBetweenTheRibs(const std::vector<std::string>& flags)
+// \a flags its rim section's flags (PRJ: the far end), \a edgeEnds its end faces now (by default
+// the pick's ribs, its outline running the other way)
+SolveInput withEdgeBetweenTheRibs(const std::vector<std::string>& flags,
+                                  std::optional<std::vector<std::vector<std::uint64_t>>> edgeEnds = std::nullopt)
 {
     auto input = ribbedRimFillet();
     const std::string other = rimFillet(section({}, {sketchEdge(5)}, 8, "XTR", 0, 'E', flags), "0", {"MOD"});
     input.pool["Edge"].push_back(element("Edge300", {other}));
     auto ends = input.endFacesOf;
-    input.endFacesOf = [ends](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
+    const auto edgeNow = edgeEnds ? *edgeEnds : std::vector<std::vector<std::uint64_t>> {{ribAt(120)}, {ribAt(60)}};
+    input.endFacesOf = [ends, edgeNow](const std::string& index) -> std::vector<std::vector<std::uint64_t>> {
         if (index == "Edge300") {
-            return {{ribAt(120)}, {ribAt(60)}};
+            return edgeNow;
         }
         return ends(index);
     };
@@ -6845,6 +6848,21 @@ TEST(SolveOwner, sourceTwinWhoseEndFacesANearEdgeHoldsBindsWarned)
     // between the same ribs has the same end faces; it has no far-end flag, so it can't be the old
     // element and is no rival.
     expectRenamedBind(Data::solveOwner(withEdgeBetweenTheRibs({}))[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithAFarEdgeWhoseEndsCantBeMeasuredBreaks)
+{
+    // Review c2f34 r1, 4: an open edge like the old name whose end faces can't be measured (over
+    // MaxEndFaces) could hold the saved ends: no bind.
+    expectOrderBreak(Data::solveOwner(withEdgeBetweenTheRibs({"PRJ"}, std::vector<std::vector<std::uint64_t>> {}))[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithAFarEdgeBareAtAnEndBindsWarned)
+{
+    // An edge like the old name with no face at one end but its own (the seam's smooth vertex
+    // splitting a rim: the corpus's ribbed bosses) holds no saved end there and is no rival.
+    expectRenamedBind(
+        Data::solveOwner(withEdgeBetweenTheRibs({"PRJ"}, std::vector<std::vector<std::uint64_t>> {{}, {ribAt(60)}}))[0]);
 }
 
 TEST(SolveOwner, sourceTwinWhoseEndsHoldBothSavedEndsBreaks)
