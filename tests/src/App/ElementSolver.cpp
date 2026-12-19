@@ -6924,7 +6924,10 @@ TEST(SolveOwner, sourceTwinOfAMirrorCopyAtThePlaceBreaks)
 TEST(SolveOwner, sourceTwinMovedAfterTheCountChangedBreaks)
 {
     // The cuts moved (the twin at 70..120): none holds the saved place, the order test stands.
-    expectOrderBreak(Data::solveOwner(ribbedRimFillet(70, 120))[0]);
+    // It breaks plainly ambiguous, as before ops#1472: the end faces bind nothing.
+    auto outcome = Data::solveOwner(ribbedRimFillet(70, 120))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(outcome.evidence.find(renamedBind), std::string::npos) << describe(outcome);
 }
 
 TEST(SolveOwner, sourceTwinAtItsPlaceWithOtherSidesBreaks)

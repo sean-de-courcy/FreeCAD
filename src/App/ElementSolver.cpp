@@ -7779,10 +7779,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 survivors.push_back(std::move(kept));
             }
-            // A face at both saved ends (one wall cutting the edge at both) says nothing of the
-            // pairing
-            if (std::any_of(saved->ends[0].begin(), saved->ends[0].end(), [&](std::uint64_t digest) {
-                    return std::binary_search(saved->ends[1].begin(), saved->ends[1].end(), digest);
+            // A surviving face at both saved ends (one wall cutting the edge at both) says nothing
+            // of the pairing; one gone since (the refine's renamed top) says nothing at all
+            if (std::any_of(survivors[0].begin(), survivors[0].end(), [&](std::uint64_t digest) {
+                    return std::binary_search(survivors[1].begin(), survivors[1].end(), digest);
                 })) {
                 return false;
             }
