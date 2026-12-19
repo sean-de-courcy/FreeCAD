@@ -217,10 +217,19 @@ class TestFilletTouch(unittest.TestCase):
             self.doc.recompute()
             self.assertEqual(names(fillet.Shape), before, "recompute %d" % (i + 1))
 
-    def namesAcross(self, dzs):
+    def namesAcross(self, dzs, skipTouches=False):
         base, fillet = self.dressUp("Fillet", 0.0)
         self.checkTouch(fillet, 0.0)
         before = names(fillet.Shape)
+        if skipTouches:
+            # The touches' own elements: the vertex at each touch point and the 4 edge pieces at it
+            shape = fillet.Shape
+            for point in TOUCH_POINTS:
+                vertex = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < 1e-6][0]
+                del before[key("Vertex", vertex)]
+                for edge in shape.Edges:
+                    if any(v.isSame(vertex) for v in edge.Vertexes):
+                        del before[key("Edge", edge)]
         for dz in dzs + (0.0,):
             with self.subTest(dz=dz):
                 base.Shape = channel(dz)
@@ -234,6 +243,12 @@ class TestFilletTouch(unittest.TestCase):
         """The base edited by a sub-tolerance amount that stays on dz=0's route (the repair): every
         element keeps its names (an index may differ; a reference follows the name)"""
         self.namesAcross((1e-12, -1e-12, 1e-10))
+
+    def testNamesKeptOnTheSplitRoute(self):
+        """The base edited across the touch onto the route where the split is this step's
+        (dz=1e-9, 1e-8): every element but the touches' own keeps its names (the guard on the rest
+        of the model that testNamesKeptAcrossTheTouch's expected failure can't give)"""
+        self.namesAcross((1e-9, 1e-8), skipTouches=True)
 
     @unittest.expectedFailure
     def testNamesKeptAcrossTheTouch(self):

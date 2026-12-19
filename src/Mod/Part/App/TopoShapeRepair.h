@@ -63,9 +63,9 @@ PartExport bool fixKeepingNames(TopoShape& shape, const TopoShape& before);
  * vertex, not along a stretch; seams and degenerate edges skipped) is split there, both edges at
  * one new vertex, in the whole shape; an edge with several touches is cut at each. The split
  * stands only if the result is valid with the same faces and one vertex and two edges more per
- * touch; the pieces are named from the
- * edges they split in their order along the edge, the rest keeps its names as fixKeepingNames()
- * does (a failure to rename keeps the split). A result that already has the vertex finds no touch.
+ * touch; the pieces are named from the edges they split in their order along the edge, the rest
+ * keeps its names as fixKeepingNames() does (a failure to rename keeps the split). A result that
+ * already has the vertex finds no touch.
  * A touch \a base already has, unsplit at the same point (its edges within 10 times
  * Precision::Confusion()), is left alone: the dress-ups run on a copy of the base, so it is told by
  * where it is. So a base touch on a face the dress-up rebuilds keeps the form OCCT gives it there,
