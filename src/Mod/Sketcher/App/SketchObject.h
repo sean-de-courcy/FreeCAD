@@ -1395,6 +1395,7 @@ private:
     {
         TopoDS_Shape sub;       ///< the source sub-shape as read, before externalFrame()
         Base::Placement frame;  ///< Plm^-1 * externalFrame * the sub-shape's location
+        Base::Placement sketch;  ///< Plm, the sketch's own placement then
         /// the link's lines as written to ExternalGeo, by geometry id
         std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
         /// the sides of the signed constraints touching the link, by constraint index
@@ -1403,7 +1404,8 @@ private:
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
     /// The same sides keyed by what each constraint is (its type and elements), which deleting
-    /// or adding another constraint does not shift
+    /// or adding another constraint does not shift. The key's text is part of option B's file
+    /// format (notes/sketcher-lineage-in-file-1455.md, its version v): change it only with v
     std::vector<std::pair<std::string, int>> signedSideTagsOf(const std::string& ref) const;
     /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
     std::vector<std::pair<int, const Constraint*>> signedConstraintsOf(const std::string& ref) const;
@@ -1435,6 +1437,10 @@ private:
         std::vector<std::pair<std::string, int>> sides;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
+    /// The Ids of the external geometry link @p ref gave
+    std::vector<long> idsOf(const std::string& ref) const;
+    /// A link is trusted (lineage) when it gave geometry and all its Ids are trusted
+    bool trusted(const std::string& ref) const;
     /// Takes the trust from the links @p constr references (a side written by today's rule)
     void distrustLinksOf(const Constraint& constr);
 

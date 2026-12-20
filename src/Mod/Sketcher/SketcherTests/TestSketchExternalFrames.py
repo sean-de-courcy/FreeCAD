@@ -78,7 +78,8 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.assertLess((got - want).Length, 1e-6, f"{label}: centre {got}, want {want}")
 
     def testSourceTurnedOverAboutX(self):
-        """A source turned over in 3D: its projection is mirrored, and so is the circle (D4a-c)"""
+        """A source turned over in 3D: its projection is mirrored, and so is the circle (D4a-c); a line
+        on the turn's axis is rolled about itself and keeps its side (case 32)"""
         flip = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
         for label, a, b in (
             ("on its carrier", V(0, 0, 0), V(10, 0, 0)),
@@ -90,9 +91,23 @@ class TestSketchExternalFrames(unittest.TestCase):
                 c0 = V(sk.Geometry[i].Center)
                 f.Placement = flip
                 self.doc.recompute()
-                self._assertAt(sk, i, flat(flip.multVec(c0)), label)
+                # a line on its carrier is rolled about itself: every vertex stays, the sides are
+                # kept (case 32)
+                want = c0 if label == "on its carrier" else flat(flip.multVec(c0))
+                self._assertAt(sk, i, want, label)
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(f.Name)
+
+    def testLineRolledAboutItself(self):
+        """A single line rolled 180 degrees about itself (a datum line whose attachment flips):
+        the move fixes every vertex of the source, nothing lies off the line to say the plane
+        turned over, so the side is kept (case 32, option B design section 8 (i))"""
+        a, b = V(2, 1, 0), V(12, 3, 0)
+        f, sk, i = self._model(a, b)
+        c0 = V(sk.Geometry[i].Center)
+        f.Placement = App.Placement(V(0, 0, 0), App.Rotation(b - a, 180), a)
+        self.doc.recompute()
+        self._assertAt(sk, i, c0, "rolled")
 
     def testSourceTurnedInPlane(self):
         """Wide turns of the source by its Placement: the circle follows the turn"""
