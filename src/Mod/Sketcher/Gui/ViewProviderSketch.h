@@ -128,13 +128,17 @@ class ViewProviderSketchCommandConstraintsAttorney;
  * - notApplied: the constraints the conflict path left out of a solve that then succeeded;
  * - quietRepeats: the solve was accepted and no redundant constraint was left out, so every repeat
  *   holds (ops#656) and is drawn as a normal constraint, as Onshape adds it silently (PL1d);
- * - red: conflicting and malformed, and the redundant ones unless quietRepeats.
+ * - red: conflicting and malformed, and the redundant ones unless quietRepeats;
+ * - conflicts: what the constraint list marks "(conflict)": the conflicting ones and the repeats a
+ *   solve left out because they did not hold; not the malformed ones (C5 as today), nor the repeats
+ *   of a solve that failed or was not run.
  */
 struct SolverMarks
 {
     std::set<int> notApplied;
     std::set<int> red;
     std::set<int> conflicting;
+    std::set<int> conflicts;
     bool quietRepeats = false;
 };
 

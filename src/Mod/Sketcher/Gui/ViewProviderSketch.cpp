@@ -6139,6 +6139,12 @@ SolverMarks ViewProviderSketch::solverMarks() const
     if (!marks.quietRepeats) {
         marks.red.insert(redundant.begin(), redundant.end());
     }
+    marks.conflicts = marks.conflicting;
+    for (int index : redundant) {
+        if (marks.notApplied.contains(index)) {
+            marks.conflicts.insert(index);
+        }
+    }
     return marks;
 }
 

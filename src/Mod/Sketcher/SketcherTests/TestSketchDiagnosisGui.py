@@ -247,6 +247,59 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.assertNotIn(line, red)
         self.assertEqual(red, self.geometry_of(conflicting))
 
+    def testMalformedRowIsNoConflict(self):
+        """C5 as today: a malformed constraint (a Midpoint on a lone point) fails the solve; its row
+        is listed as it is today, with no "(conflict)" and no red"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        point = self.sketch.addGeometry(Part.Point(V(3, 3, 0)), False)
+        malformed = self.sketch.addConstraint(Sketcher.Constraint("Midpoint", point, 1, line))
+        self.enter()
+        self.assertEqual(list(self.sketch.MalformedConstraints), [malformed + 1])
+        rows = self.open_constraint_list()
+        item = rows.item(malformed)
+        self.assertNotIn("(conflict", item.text())
+        self.assertNotIn("not applied", item.text())
+        self.assertNotEqual(item.foreground().color().name().lower(), "#cd0000")
+
+    def testRepeatOfAFailedSolveIsNoConflict(self):
+        """A solve that fails and is not solved around (a malformed constraint beside C1's line):
+        the repeat stays red as today, but its row is no conflict and was not left out"""
+        line = self.repeated_line()
+        point = self.sketch.addGeometry(Part.Point(V(3, 30, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Midpoint", point, 1, line))
+        self.enter()
+        self.assertTrue(self.sketch.MalformedConstraints)
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+        self.assertIn(line, self.red_curves())
+        rows = self.open_constraint_list()
+        for i in range(2):
+            self.assertNotIn("(conflict", rows.item(i).text())
+            self.assertNotIn("not applied", rows.item(i).text())
+            self.assertNotEqual(rows.item(i).foreground().color().name().lower(), "#cd0000")
+
+    def testRepeatAddedWithoutASolveStopsBeingQuiet(self):
+        """keepSolveVerdictHonest: a line solved and accepted at 10 long, then an unmanaged change
+        adds a Distance 10 + 5e-7 with no solve. The new Distance is a repeat that misses the
+        1e-7 bar at the line as drawn, so the last solve's verdict no longer stands: the line is
+        red, no quiet link; the row is no conflict (the solver has not left it out)"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 1, -1, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0))
+        self.enter()
+        self.assertEqual(self.red_curves(), set())
+        self.sketch.Constraints = list(self.sketch.Constraints) + [
+            Sketcher.Constraint("Distance", line, 10.0 + 5e-7)
+        ]
+        self.flush_gui(150)
+        self.assertEqual(list(self.sketch.RedundantConstraints), [4])
+        self.assertAlmostEqual(self.sketch.Geometry[line].length(), 10.0, places=9)
+        self.assertEqual(self.red_curves(), {line})
+        links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
+        self.assertFalse(any(link.isVisible() for link in links))
+        rows = self.open_constraint_list()
+        self.assertNotIn("(conflict", rows.item(3).text())
+
     def testFreeCADKeymapKeepsItsMarks(self):
         """The FreeCAD keymap: C1's repeat shows FreeCAD's redundant state, no quiet link"""
         self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
@@ -257,3 +310,8 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.assertIn("Redundant", status.text())
         links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
         self.assertFalse(any(link.isVisible() for link in links))
+        rows = self.open_constraint_list()
+        for i in range(rows.count()):
+            self.assertNotIn("(conflict", rows.item(i).text())
+            self.assertNotIn("not applied", rows.item(i).text())
+            self.assertNotEqual(rows.item(i).foreground().color().name().lower(), "#cd0000")

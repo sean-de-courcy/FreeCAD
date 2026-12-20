@@ -314,13 +314,13 @@ public:
             // FreeCAD-CH (ops#1455 PR 4, 3c): what the last solve did with it, under Onshape's keymap
             if (Gui::ForkKeymap::isOnshape()) {
                 const SolverMarks marks = sketchView->solverMarks();
-                const bool red = marks.red.contains(ConstraintNbr);
+                const bool conflict = marks.conflicts.contains(ConstraintNbr);
                 const bool notApplied = marks.notApplied.contains(ConstraintNbr);
-                if (red && notApplied) {
+                if (conflict && notApplied) {
                     name += QStringLiteral(" (%1)").arg(
                         QCoreApplication::translate("ConstraintItem", "conflict, not applied"));
                 }
-                else if (red) {
+                else if (conflict) {
                     name += QStringLiteral(" (%1)").arg(
                         QCoreApplication::translate("ConstraintItem", "conflict"));
                 }
@@ -333,7 +333,7 @@ public:
             return name;
         }
         else if (role == Qt::ForegroundRole && Gui::ForkKeymap::isOnshape()
-                 && sketchView->solverMarks().red.contains(ConstraintNbr)) {
+                 && sketchView->solverMarks().conflicts.contains(ConstraintNbr)) {
             return QBrush(QColor(0xCD, 0x00, 0x00));  // Onshape's conflict red (PL1d)
         }
         else if (role == Qt::DecorationRole) {
