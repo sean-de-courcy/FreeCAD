@@ -523,6 +523,31 @@ class TestSketchExternalFrames(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    def testSavedUnrecomputedThenTurned(self):
+        """The source turned 135 degrees and the file saved before a recompute, reopened and
+        recomputed (today's rule, the design's row: not asserted), then turned another 120: the
+        first recompute's link keeps no record, so the second one reads the side again as today
+        and lands on the turn's image (review prsk5-r2 R2-E)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        f.Placement = at
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "unrecomputed.FCStd")
+        try:
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            self.doc.recompute()
+            self.assertEqual(sk.solve(), 0)
+            at = App.Placement(V(0, 0, 0), App.Rotation(Z, 120)).multiply(at)
+            f.Placement = at
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "second turn")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def testSourceTilted(self):
         """A source tilted 30 degrees about an axis in the sketch's plane (its move does not map
         the plane onto itself): today's rule; the circle stays at 5 from the new projection,

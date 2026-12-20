@@ -6159,8 +6159,33 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     if (oriented) {
         *oriented = true;
     }
-    // the frames read this time, for the next rebuild
+    // the frames read this time, for the next rebuild. A link that got today's rule while its
+    // lines changed keeps none: today's side may be the wrong one, and a decided next rebuild
+    // would keep it where today's rule reads it again (reviews prsk5-r1 C2, r2 R2-E)
+    auto linesChanged = [&](const std::string& ref) {
+        for (const auto& geo : ExternalGeo.getValues()) {
+            if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
+                continue;
+            }
+            auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
+            if (!line) {
+                continue;
+            }
+            const long id = GeometryFacade::getId(geo);
+            auto start = previousLineEnds.find(id);
+            auto along = previousLineDirections.find(id);
+            if (start == previousLineEnds.end() || along == previousLineDirections.end()
+                || (line->getStartPoint() - start->second).Length() > 1e-9
+                || (line->getEndPoint() - line->getStartPoint() - along->second).Length() > 1e-9) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (const auto& [ref, frame] : framesNow) {
+        if (decided.count(ref) == 0 && linesChanged(ref)) {
+            continue;
+        }
         keepExternalFrame(ref, framesRead[ref].first, frame);
     }
 

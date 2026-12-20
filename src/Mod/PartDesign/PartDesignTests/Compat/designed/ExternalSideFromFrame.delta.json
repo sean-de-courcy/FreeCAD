@@ -18,6 +18,7 @@
   {"case": "TestSketchExternalFrames.testBoxMovedByPlacement", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testPadRecomputedUnchanged", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testReopenThenTwoWideTurns", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSavedUnrecomputedThenTurned", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testSourceTilted", "integration": "right", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalFreeEndTurns", "integration": "wrong", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalWideTurnsSidesKept", "integration": "broken", "here": "right"}
