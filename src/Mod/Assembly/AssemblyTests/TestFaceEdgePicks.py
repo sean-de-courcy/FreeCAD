@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH (ops#1381): a joint picked on a circle's centre within a face (a reference
+# [part, ["FaceN", "EdgeK"]]) keeps the same circle when the part's faces and edges renumber.
+#
+# Designed geometry: studio A is a PartDesign Body: an AdditiveBox 40 x 20 x 10 at the origin,
+# then two AdditiveCylinder bosses on its top face, P (radius 4, height 5, axis at x 10, y 10)
+# and Q (radius 3, height 5, axis at x 30, y 10). A's top face (z 10) has four straight edges
+# and the two circles where the bosses stand. Studio C is a box 20 x 10 x 5. The assembly
+# grounds A and fastens C's top-face centre onto the centre of P's circle within A's top face:
+# C's top-face centre at (10, 10, 10). The renumbering: a Notch (SubtractiveBox 6 x 6 x 4 at
+# A's corner x 34..40, y 14..20, z 6..10), inserted after the box, before the bosses. It changes
+# A's face and edge numbering and adds edges to the top face. Expected, geometrically: C's
+# top-face centre stays at (10, 10, 10), the centre of P's circle, not Q's (30, 10, 10).
+
+import os
+import tempfile
+import unittest
+
+import FreeCAD as App
+
+import JointObject
+import UtilsAssembly
+
+V = App.Vector
+TOL = 1e-6
+P_CENTRE = V(10, 10, 10)
+
+
+class TestFaceEdgePicks(unittest.TestCase):
+    def setUp(self):
+        self.doc = App.newDocument(self.__class__.__name__)
+        self.files = []
+
+    def tearDown(self):
+        for name in list(App.listDocuments()):
+            if name.startswith(self.__class__.__name__):
+                App.closeDocument(name)
+        for path in self.files:
+            if os.path.exists(path):
+                os.remove(path)
+
+    # ---- the model
+
+    def build(self, legacy=False, split=False):
+        doc = self.doc
+        pdoc = self.doc
+        if split:  # the studio in a file of its own, saved first (an XLink needs its owner saved)
+            pdoc = App.newDocument(self.__class__.__name__ + "Studio")
+            self.pdoc = pdoc
+        self.bodyA = pdoc.addObject("PartDesign::Body", "PartA")
+        box = self.bodyA.newObject("PartDesign::AdditiveBox", "BoxA")
+        box.Length, box.Width, box.Height = 40, 20, 10
+        for name, r, x in (("BossP", 4, 10), ("BossQ", 3, 30)):
+            boss = self.bodyA.newObject("PartDesign::AdditiveCylinder", name)
+            boss.Radius, boss.Height = r, 5
+            boss.Placement = App.Placement(V(x, 10, 10), App.Rotation())
+        self.bodyC = pdoc.addObject("PartDesign::Body", "PartC")
+        boxC = self.bodyC.newObject("PartDesign::AdditiveBox", "BoxC")
+        boxC.Length, boxC.Width, boxC.Height = 20, 10, 5
+
+        if split:
+            pdoc.recompute()
+            self.studioPath = self.tempPath("Studio")
+            pdoc.saveAs(self.studioPath)
+            self.asmPath = self.tempPath("Asm")
+            doc.saveAs(self.asmPath)
+        self.asm = doc.addObject("Assembly::AssemblyObject", "Assembly")
+        self.asm.Type = "Assembly"
+        self.joints = self.asm.newObject("Assembly::JointGroup", "Joints")
+        self.a = self.asm.newObject("App::Link", "A")
+        self.a.LinkedObject = self.bodyA
+        self.c = self.asm.newObject("App::Link", "C")
+        self.c.LinkedObject = self.bodyC
+        self.c.Placement = App.Placement(V(60, 0, 0), App.Rotation())
+        doc.recompute()
+        self.assertAlmostEqual(self.bodyA.Shape.Volume, 8000 + 80 * 3.141592653589793 + 45 * 3.141592653589793, 6)
+
+        ground = self.joints.newObject("App::FeaturePython", "GroundA")
+        JointObject.GroundedJoint(ground, self.a)
+        topA = self.topFace(self.bodyA.Shape)
+        topC = self.faceAt(self.bodyC.Shape, 5)
+        pick = self.circlePick(self.a, topA)
+        self.joint = self.joints.newObject("App::FeaturePython", "Fastened")
+        JointObject.Joint(self.joint, 0)
+        self.joint.Proxy.setJointConnectors(
+            self.joint, [[self.c, [topC, topC]], [self.a, [topA, pick]]]
+        )
+        if legacy:
+            self.toLegacy()
+        else:
+            doc.recompute()
+        self.assertNear(self.cTop(), P_CENTRE, "C on P's circle centre before the edit")
+
+    def toLegacy(self):
+        """The joint as the build before the fix saved it: the edge counted within the face, no
+        marker (the converter's way c-axis and the dialog wrote this form)."""
+        if "FaceEdgeNames" not in self.joint.PropertiesList:
+            return  # the build before the fix: its picks are face-local already
+        for name in ("Reference1", "Reference2"):
+            ref = getattr(self.joint, name)
+            obj, subs = ref[0], list(ref[1])
+            face = UtilsAssembly.getElementName(subs[0])
+            edge = UtilsAssembly.getElementName(subs[1])
+            if not face.startswith("Face") or not edge.startswith("Edge"):
+                continue
+            shape = obj.LinkedObject.Shape
+            f = shape.getElement(face)
+            e = shape.getElement(edge)
+            local = [i for i, fe in enumerate(f.Edges, 1) if fe.isSame(e)]
+            if not local:
+                continue
+            subs[1] = subs[1][: len(subs[1]) - len(edge)] + "Edge" + str(local[0])
+            # as the old build saved it: assigned without the joint's recompute (which would read
+            # the face-local name the new way, before any save)
+            self.joint.Proxy.convertingFaceEdges = True
+            try:
+                setattr(self.joint, name, [obj, subs])
+            finally:
+                self.joint.Proxy.convertingFaceEdges = False
+        for prop in ("FaceEdgeNames", "FaceLocalEdge1", "FaceLocalEdge2"):
+            self.joint.setPropertyStatus(prop, "-LockDynamic")
+            self.assertTrue(self.joint.removeProperty(prop), prop)
+
+    @staticmethod
+    def faceAt(shape, z):
+        found = [
+            f"Face{i}"
+            for i, f in enumerate(shape.Faces, 1)
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(f.CenterOfMass.z - z) < 1e-6
+            and f.normalAt(0, 0).z > 0.5
+        ]
+        assert len(found) == 1, found
+        return found[0]
+
+    def topFace(self, shape):
+        """A's top face: the planar upward face at z 10 (with the two circles)."""
+        return self.faceAt(shape, 10)
+
+    def circlePick(self, link, face):
+        """The name the dialog stores for P's circle centre on @face (its connector list)."""
+        cands = UtilsAssembly.connectorCandidates([link, [face, face]])
+        names = [n for p, n, k in cands if k == "circle" and (p - P_CENTRE).Length < TOL]
+        self.assertEqual(len(names), 1, cands)
+        return names[0]
+
+    def cTop(self):
+        return self.c.Placement.multVec(V(10, 5, 5))
+
+    def assertNear(self, got, expected, what):
+        self.assertLess((got - expected).Length, TOL, f"{what}: {got}, expected {expected}")
+
+    def renumber(self):
+        before = [e.hashCode() for e in self.bodyA.Shape.Edges]
+        notch = self.bodyA.Document.addObject("PartDesign::SubtractiveBox", "Notch")
+        self.bodyA.insertObject(notch, self.bodyA.Document.getObject("BoxA"), True)
+        notch.Length, notch.Width, notch.Height = 6, 6, 4
+        notch.Placement = App.Placement(V(34, 14, 6), App.Rotation())
+        self.bodyA.Document.recompute()
+        if self.bodyA.Document is not self.doc and self.doc.Name in App.listDocuments():
+            self.doc.recompute()
+        self.assertEqual(len(self.bodyA.Shape.getElement(self.topFace(self.bodyA.Shape)).Edges), 8)
+        self.assertNotEqual(len(before), len(self.bodyA.Shape.Edges), "the notch renumbers A")
+
+    def check(self, what):
+        self.assertNear(self.cTop(), P_CENTRE, what + " (before the recompute)")
+        self.doc.recompute()
+        self.assertTrue(self.joint.isValid(), f"{what}: " + self.joint.getStatusString())
+        self.assertEqual(self.asm.solve(), 0, what)
+        self.assertNear(self.cTop(), P_CENTRE, what)
+
+    def tempPath(self, what):
+        path = os.path.join(
+            os.path.realpath(tempfile.gettempdir()), f"{self.__class__.__name__}{what}_{os.getpid()}.FCStd"
+        )
+        self.files.append(path)
+        return path
+
+    def saveAndReopen(self):
+        path = self.tempPath("")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        self.asm = self.doc.getObject("Assembly")
+        self.joint = self.doc.getObject("Fastened")
+        self.bodyA = self.doc.getObject("PartA")
+        self.c = self.doc.getObject("C")
+
+    # ---- the cases
+
+    def testNewPickKeepsItsCircleAfterARenumbering(self):
+        self.build()
+        self.renumber()
+        self.check("after the notch")
+
+    def testNewPickKeepsItsCircleAfterReopenAndRenumbering(self):
+        self.build()
+        self.saveAndReopen()
+        self.check("after reopen")
+        self.renumber()
+        self.check("after reopen and the notch")
+
+    def testLegacyPickOpensTheSameAndThenFollows(self):
+        """A file saved with the face-local form opens on the same circle (R3) and, migrated,
+        keeps it through a later renumbering."""
+        self.build(legacy=True)
+        self.saveAndReopen()
+        self.check("legacy file reopened")
+        self.renumber()
+        self.check("legacy file reopened, then the notch")
+
+    def testLegacyPickInAStudioRenumberedWhileClosed(self):
+        """The CH-CAD case: the assembly saved with the face-local form, then the studio's file
+        renumbered and saved while the assembly is closed. On open, the face's name follows the
+        face; the joint must keep P's circle (today: the edge name follows an unrelated edge)."""
+        self.build(legacy=True, split=True)
+        self.doc.save()
+        self.pdoc.save()
+        App.closeDocument(self.doc.Name)
+        self.doc = self.pdoc
+        self.bodyA = self.pdoc.getObject("PartA")
+        self.renumber()
+        self.pdoc.save()
+        App.closeDocument(self.pdoc.Name)
+        self.doc = App.openDocument(self.asmPath)
+        self.asm = self.doc.getObject("Assembly")
+        self.joint = self.doc.getObject("Fastened")
+        self.c = self.doc.getObject("C")
+        self.doc.recompute()
+        self.check("legacy assembly opened on a renumbered studio")

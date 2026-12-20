@@ -180,6 +180,45 @@ def isMissingReference(ref):
 def hasMissingReference(joint):
     return any(isMissingReference(getattr(joint, n, None)) for n in ("Reference1", "Reference2"))
 
+def faceLocalEdgeName(ref):
+    """FreeCAD-CH (ops#1381): the "EdgeK" of a Face + Edge pick, else "" (a joint saved before
+    ops#1381 holds there the K-th edge of the face)."""
+    if not UtilsAssembly.isRefValid(ref, 2):
+        return ""
+    elt = UtilsAssembly.getElementName(ref[1][0])
+    vtx = UtilsAssembly.getElementName(ref[1][1])
+    if UtilsAssembly.extract_type_and_number(elt)[0] != "Face":
+        return ""
+    if UtilsAssembly.extract_type_and_number(vtx)[0] != "Edge":
+        return ""
+    return vtx
+
+
+def withEdgeName(ref, edgeName):
+    """@ref with its second name's element replaced by @edgeName (its path kept)."""
+    sub = ref[1][1]
+    head, dot, _ = sub.rpartition(".")
+    return [ref[0], [ref[1][0], head + dot + edgeName] + list(ref[1][2:])]
+
+
+def convertedFaceLocalRef(ref, saved):
+    """FreeCAD-CH (ops#1381): @ref with the face's @saved edge ("EdgeK", counted in the face)
+    named by the object's name of that edge; None while the face or its edge does not resolve."""
+    if not faceLocalEdgeName(ref):
+        return None
+    obj = UtilsAssembly.getObject(ref)
+    shape = obj.Shape if obj is not None else None  # one copy (a Link's Shape is new at each read)
+    if shape is None or shape.isNull():
+        return None
+    try:
+        face = shape.getElement(UtilsAssembly.getElementName(ref[1][0]))
+        edge = face.getElement(saved)
+    except Exception:
+        return None
+    name = UtilsAssembly.findEdgeNameInObject(edge, shape)
+    return withEdgeName(ref, name) if name else None
+
+
 class Joint:
     def __init__(self, joint, type_index):
         joint.Proxy = self
@@ -201,7 +240,94 @@ class Joint:
         self.setJointConnectors(joint, [])
 
     def onDocumentRestored(self, joint):
+        legacy = not hasattr(joint, "FaceEdgeNames")
         self.createProperties(joint)
+        if legacy:
+            self.keepFaceLocalEdges(joint)
+
+    def keepFaceLocalEdges(self, joint):
+        """FreeCAD-CH (ops#1381): a joint saved before ops#1381 names a Face pick's edge by its
+        index within the face. Here, at restore, the names are still as saved (the reference
+        property updates them afterwards, to the part's numbering now, and maps the face right but
+        the edge as the object's): keep each pick's saved index; convertFaceLocalEdges turns it
+        into the object's name of the edge once the face resolves."""
+        for i in (1, 2):
+            saved = faceLocalEdgeName(getattr(joint, f"Reference{i}", None))
+            if saved:
+                setattr(joint, f"FaceLocalEdge{i}", saved)
+
+    def convertFaceLocalEdges(self, joint):
+        """FreeCAD-CH (ops#1381): each pick kept face-local (keepFaceLocalEdges) is stored by the
+        object's name of its edge, when its face resolves and the connector stays where it is. One
+        that does not resolve yet (its part's document not loaded, its face gone) stays kept."""
+        for i in (1, 2):
+            prop, name = f"FaceLocalEdge{i}", f"Reference{i}"
+            if not getattr(joint, prop, ""):
+                continue
+            ref = getattr(joint, name, None)
+            saved = self.keptFaceEdge(joint, ref, i - 1) if faceLocalEdgeName(ref) else ""
+            new = convertedFaceLocalRef(ref, saved) if saved else None
+            if new is None:
+                continue
+            try:
+                before = UtilsAssembly.findPlacement(withEdgeName(ref, saved), False, True)
+                after = UtilsAssembly.findPlacement(new)
+            except Exception:
+                continue
+            if not before.isSame(after, 1e-9):
+                continue
+            self.convertingFaceEdges = True
+            try:
+                setattr(joint, name, new)
+                setattr(joint, prop, "")
+            finally:
+                self.convertingFaceEdges = False
+
+    def placementRef(self, joint, ref, index):
+        """FreeCAD-CH (ops#1381): (ref, faceLocal) for UtilsAssembly.findPlacement: a pick still
+        kept face-local is read with its kept index (keptFaceEdge) on the face its first name
+        gives now."""
+        saved = getattr(joint, f"FaceLocalEdge{index + 1}", "")
+        if saved and faceLocalEdgeName(ref):
+            return withEdgeName(ref, self.keptFaceEdge(joint, ref, index)), True
+        return ref, False
+
+    def keptFaceEdge(self, joint, ref, index):
+        """FreeCAD-CH (ops#1381): the face's edge a kept pick means. The saved index is the face's
+        edge when it was saved; a renumbering since (the part's file rebuilt, another build) can
+        change the face's own edge order. The joint saved its connector (Placement1/2), so the
+        face's edge that gives that connector again is the one picked: it is kept instead, when
+        the saved index does not give it. When none does (the part was edited) the saved index
+        stays, as before ops#1381."""
+        prop = f"FaceLocalEdge{index + 1}"
+        saved = getattr(joint, prop, "")
+        if getattr(self, "resolvingFaceEdge", False) or getattr(joint, f"Detach{index + 1}", False):
+            return saved
+        obj = UtilsAssembly.getObject(ref)
+        try:
+            count = len(obj.Shape.getElement(UtilsAssembly.getElementName(ref[1][0])).Edges)
+        except Exception:
+            return saved
+        stored = getattr(joint, f"Placement{index + 1}")
+        ignoreVertex = joint.JointType == "Distance"
+        self.resolvingFaceEdge = True
+        try:
+            matches = []
+            for name in [saved] + [f"Edge{i}" for i in range(1, count + 1) if f"Edge{i}" != saved]:
+                try:
+                    raw = UtilsAssembly.findPlacement(withEdgeName(ref, name), ignoreVertex, True)
+                    plc = self.applyOffset(joint, raw, index)
+                except Exception:
+                    continue
+                if plc.isSame(stored, 1e-6):
+                    matches.append(name)
+                    break
+        finally:
+            self.resolvingFaceEdge = False
+        if matches and matches[0] != saved:
+            setattr(joint, prop, matches[0])
+            return matches[0]
+        return saved
 
     def createProperties(self, joint):
         self.migrationScript(joint)
@@ -306,6 +432,36 @@ class Joint:
                 locked=True,
             )
             joint.setPropertyStatus("PicksSwapped", ["Hidden"])
+
+        # FreeCAD-CH (ops#1381, notes/assembly-face-local-edge-1381.md): a Face + "EdgeN" pick names
+        # the object's EdgeN, the name the reference property tracks when the part renumbers (before,
+        # the face's N-th edge). FaceLocalEdge1/2 keep a pick saved the old way until converted.
+        if not hasattr(joint, "FaceEdgeNames"):
+            joint.addProperty(
+                "App::PropertyInteger",
+                "FaceEdgeNames",
+                "Joint",
+                QT_TRANSLATE_NOOP(
+                    "App::Property",
+                    "1: a face pick's edge is named as the part's edge (ops#1381)",
+                ),
+                locked=True,
+            )
+            joint.setPropertyStatus("FaceEdgeNames", ["Hidden"])
+            joint.FaceEdgeNames = 1
+        for i in (1, 2):
+            if not hasattr(joint, f"FaceLocalEdge{i}"):
+                joint.addProperty(
+                    "App::PropertyString",
+                    f"FaceLocalEdge{i}",
+                    f"Joint Connector {i}",
+                    QT_TRANSLATE_NOOP(
+                        "App::Property",
+                        "The face's edge of a pick saved before ops#1381, until converted",
+                    ),
+                    locked=True,
+                )
+                joint.setPropertyStatus(f"FaceLocalEdge{i}", ["Hidden"])
 
         # FreeCAD-CH (ops#683, design C2): Onshape's Reorient secondary axis, quarter turns about the
         # second connector's Z taken before the flip and the offset (Offset2's rotation is the
@@ -820,6 +976,8 @@ class Joint:
         # during loading the onchanged may be triggered before full init.
         if App.isRestoring():
             return
+        if getattr(self, "convertingFaceEdges", False):
+            return  # ops#1381: the same connector renamed; nothing moves
 
         if prop == "JointType":
             newType = joint.JointType
@@ -880,6 +1038,7 @@ class Joint:
             if isMissingReference(ref):
                 raise Exception(missingReferenceMessage(joint, ref, which))
 
+        self.convertFaceLocalEdges(joint)  # ops#1381
         self.updateJCSPlacements(joint)
 
     def setJointConnectors(self, joint, refs):
@@ -889,6 +1048,12 @@ class Joint:
         # FreeCAD-CH (ops#826): the stored pair before this call (saved with the joint)
         name = lambda ref: ref[0].Name if ref and ref[0] is not None else None
         prev1, prev2 = name(getattr(joint, "Reference1", None)), name(getattr(joint, "Reference2", None))
+        # FreeCAD-CH (ops#1381): the picks given are named the new way (the producers'); a pick
+        # still kept face-local is converted first, and the kept index goes with the old picks
+        self.convertFaceLocalEdges(joint)
+        for i in (1, 2):
+            if getattr(joint, f"FaceLocalEdge{i}", ""):
+                setattr(joint, f"FaceLocalEdge{i}", "")
 
         if len(refs) >= 1:
             joint.Reference1 = refs[0]
@@ -964,8 +1129,11 @@ class Joint:
 
     def findPlacement(self, joint, ref, index=0):
         ignoreVertex = joint.JointType == "Distance"
-        plc = UtilsAssembly.findPlacement(ref, ignoreVertex)
+        ref, faceLocal = self.placementRef(joint, ref, index)  # ops#1381
+        plc = UtilsAssembly.findPlacement(ref, ignoreVertex, faceLocal)
+        return self.applyOffset(joint, plc, index)
 
+    def applyOffset(self, joint, plc, index):
         # We apply the attachment offsets.
         if index == 0:
             plc = plc * joint.Offset1
@@ -1002,7 +1170,8 @@ class Joint:
         if not UtilsAssembly.isRefValid(ref1, 2) or not UtilsAssembly.isRefValid(ref2, 2):
             return False
         ignoreVertex = joint.JointType == "Distance"
-        plc1 = UtilsAssembly.findPlacement(ref1, ignoreVertex) * joint.Offset1
+        placeRef1, faceLocal1 = self.placementRef(joint, ref1, 0)  # ops#1381
+        plc1 = UtilsAssembly.findPlacement(placeRef1, ignoreVertex, faceLocal1) * joint.Offset1
         z1 = UtilsAssembly.getJcsGlobalPlc(plc1, ref1).Rotation.multVec(App.Vector(0, 0, 1))
         jcs2 = UtilsAssembly.getJcsGlobalPlc(plc2, ref2)
         flip = App.Placement(App.Vector(), App.Rotation(App.Vector(1, 0, 0), 180))
@@ -1171,6 +1340,10 @@ class Joint:
             ref1 = joint.Reference1
             joint.Reference1 = joint.Reference2
             joint.Reference2 = ref1
+            if hasattr(joint, "FaceLocalEdge1"):  # ops#1381: a kept index goes with its pick
+                kept1 = joint.FaceLocalEdge1
+                joint.FaceLocalEdge1 = joint.FaceLocalEdge2
+                joint.FaceLocalEdge2 = kept1
 
             plc1 = joint.Placement1
             joint.Placement1 = joint.Placement2
@@ -2507,6 +2680,9 @@ class TaskAssemblyCreateJoint(QtCore.QObject):
         self.refs = []
         self.presel_ref = None
 
+        # FreeCAD-CH (ops#1381): the panel's picks are named the new way
+        if hasattr(self.joint.Proxy, "convertFaceLocalEdges"):
+            self.joint.Proxy.convertFaceLocalEdges(self.joint)
         ref1 = self.joint.Reference1
         ref2 = self.joint.Reference2
 
