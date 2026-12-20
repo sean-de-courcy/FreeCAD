@@ -588,7 +588,7 @@ static std::unordered_map<const PropertyLinkBase*, std::set<std::string>> _Passe
 // registered again during the open and those queued for the consumer pass (ops#1463,
 // updateElementReferencesAtOpen()); null: every reference (updateAllElementReferences() alone).
 static const std::unordered_set<const App::Document*>* _OpenScope = nullptr;
-// What the last updateAllElementReferences() took (lastOpenReferenceUpdate())
+// What the last updateAllElementReferences() took, scoped or not (lastOpenReferenceUpdate())
 static App::OpenReferenceUpdate _LastOpenUpdate;
 
 // The properties destroyed while updateAllElementReferences() runs (one set per running call): a
@@ -1873,8 +1873,12 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
         if (elementName.oldName.size()) {
             shadow.oldName.swap(elementName.oldName);
         }
-        if (!feature && !geo) {
-            // A registration (no feature) whose path doesn't resolve
+        if (!geo) {
+            // A registration (no feature) whose path doesn't resolve; or an update of feature's
+            // references whose path no longer reaches it (a document on the path closed, its
+            // registration kept): feature changed and the index was left behind, so the next
+            // attach registers it again and the end of that open resolves it (ops#1463, review
+            // r2 F1: the scoped update takes neither end of such a reference)
             registerAtNextAttach(this, subname);
         }
         return false;

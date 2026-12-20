@@ -18,12 +18,15 @@ class DocumentObject;
  * openedWithOlderNaming() (its consumer pass is pending), and the properties registered again
  * during the open or queued for the consumer pass. The other pairs' producer and owner weren't
  * restored, and a shape set outside its own document's restore updates the references into it
- * at once (GeoFeature::onChanged()). Defined in PropertyLinks.cpp
+ * at once (GeoFeature::onChanged()); a reference whose path didn't resolve then is queued for
+ * the next attach and so registered again during the open that brings the path back (review r2
+ * F1). Defined in PropertyLinks.cpp
  * (notes/scoped-open-reference-update.md).
  */
 void updateElementReferencesAtOpen(const std::vector<Document*>& opened);
 
-/// What the last PropertyLinkBase::updateAllElementReferences() took (ops#1463)
+/// What the last PropertyLinkBase::updateAllElementReferences() took (ops#1463): the end of an
+/// open or of a Revert's Document::restore() (scoped), or a direct call (every pair)
 struct OpenReferenceUpdate
 {
     std::size_t taken = 0;    ///< (producer, property) pairs updated
