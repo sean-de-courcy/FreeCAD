@@ -1,0 +1,28 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: a file now saves, per trusted external link, the record that lets a reopened sketch keep a dimension's side when the edge's source moves, as in the session that made it and as in Onshape; files without the record keep today's rule)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestSketchExternalFrames.testReopenThenTwoWideTurns", "integration": "wrong first turn, right second", "here": "right, right (case 1)"},
+  {"case": "TestSketchExternalFrames.testReopenWithoutLineageThenTwoWideTurns", "integration": "wrong first turn, right second", "here": "the same (no saved lineage: an older file, case 17)"},
+  {"case": "TestSketchExternalFrames.testReopenThenTurnedOverAboutX", "integration": "wrong", "here": "right (case 2)"},
+  {"case": "TestSketchExternalFrames.testSavedUnrecomputedThenReopenedDecides", "integration": "wrong first, right second", "here": "right, right (cases 7, 9: the saved record is the last rebuild's)"},
+  {"case": "TestSketchExternalFrames.testReopenThenBoxTurnedOver", "integration": "wrong", "here": "right (case 5: a re-made source with the saved digests)"},
+  {"case": "TestSketchExternalFrames.testSourceRemadeBeforeSaveLosesLineage", "integration": "today's", "here": "today's (case 25: the whole source's digest differs)"},
+  {"case": "TestSketchExternalFrames.testLineageOfAnotherVersionOrTruncatedArmsNothing", "integration": "wrong first turn", "here": "the same (cases 27, 35)"},
+  {"case": "TestSketchExternalFrames.testCopiedSketchArmsNothing", "integration": "n/a", "here": "nothing armed (case 22)"},
+  {"case": "TestSketchExternalFrames.testLineageWrittenForTrustedLinksOnly", "integration": "n/a", "here": "an entry per trusted link only (case 11)"},
+  {"case": "TestSketchExternalFrames.testLineageArmedAndDigestsKeptAcrossSave", "integration": "n/a", "here": "the digests equal after a save and an open (raw feature, Part::Box, Pad; probe P3)"}
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": ["Sketcher::SketchObject (a signed Distance or Tangent on an external line added and saved by this build, after the file is reopened)"],
+  "release": "the first release after the fix/i1455-lineage-in-file PR merges",
+  "text": "A sketch saves, for each projected edge whose dimensions' sides the session could vouch for, what it last read of the edge's source (hidden property ExternalLineage). After reopening the file, such a dimension keeps its side when the source is turned or turned over, as it did before the save. Files made before this build have no such record: their links keep the earlier rule until re-added. A source changed in its own shape before the save, a pasted sketch, or a record from another format version keeps the earlier rule. An older build ignores the property and drops it on save."
+ },
+ "releaseNote": "Dimensions to projected edges keep their side after a file is reopened, when the edges were added with this build: turning or turning over the edge's source no longer mirrors them. Edges added with an earlier build keep the earlier rule until re-added.",
+ "why": "Design notes/sketcher-lineage-in-file-1455.md (option B, Fable GO): at the end of each rebuild that reads its sources, a trusted link's record (its frame, lines, sides, and 64-bit digests of its sub-shape and its whole source) is written to ExternalLineage; an open arms the entries the restored sketch still matches, and the first rebuild uses them only when the sources' digests are the saved ones. The digest also stands in for TShape identity in-session (a re-executed source with the same geometry), the skeptic's finding 1. Files without the property (every file of the first release) arm nothing, so their results are unchanged: corpus entries 0."
+}

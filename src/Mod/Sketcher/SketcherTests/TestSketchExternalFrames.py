@@ -561,15 +561,32 @@ class TestSketchExternalFrames(unittest.TestCase):
 
     def testReopenThenTwoWideTurns(self):
         """Saved, reopened, then the source turned 135 and another 120 degrees, one recompute
-        each. A link present at open is not trusted (its saved side may be a wrong fallback of
-        an earlier session), so both turns are today's: the first mirrors, as on integration
-        (debt until the lineage is saved, option B), the second reads the side again and lands
-        on the turn's image (review prsk5-r1 C2)"""
+        each. The link's lineage is saved with it (ops#1455 option B, case 1): the open arms it,
+        and both turns land on the turn's image (on integration the first mirrors)"""
         f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
         c0 = V(sk.Geometry[i].Center)
         folder = self._reopen("frames")
         try:
             f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+            f.Placement = at
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "first turn")
+            self._secondTurn(f, sk, i, c0, at, "second turn")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testReopenWithoutLineageThenTwoWideTurns(self):
+        """The same file without its saved lineage (as a build before option B writes it, case
+        17): a link present at open is not trusted (its saved side may be a wrong fallback of
+        an earlier session), so both turns are today's: the first mirrors, as on integration,
+        the second reads the side again and lands on the turn's image (review prsk5-r1 C2)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        folder = self._reopenEdited("stripped", self._stripLineage)
+        try:
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            self.assertEqual(self._lineage(sk), [])
             at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
             f.Placement = at
             self.doc.recompute()
@@ -935,6 +952,268 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.assertAlmostEqual(abs(c.x), 5.0, 6)
         self.assertEqual(c.x > 0, side0)
         self.assertAlmostEqual(c.y, line.EndPoint.y / 2, 6)
+
+    # FreeCAD-CH ops#1455 option B: each trusted link's lineage saved in the file
+    # (notes/sketcher-lineage-in-file-1455.md; the case numbers are its section 7's)
+
+    def _lineage(self, sk):
+        return list(sk.ExternalLineage)
+
+    def _digests(self, sk):
+        """Per entry: its ref and its source's two digests (the entry's last two tokens)"""
+        return [(e.split(" ")[0], e.split(" ")[-2:]) for e in self._lineage(sk)[1:]]
+
+    def _reopenEdited(self, name, edit):
+        """As _reopen, with the file's Document.xml passed through edit before the open"""
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, name + ".FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        with zipfile.ZipFile(path) as z:
+            items = [(n, z.read(n)) for n in z.namelist()]
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for n, data in items:
+                z.writestr(n, edit(data) if n == "Document.xml" else data)
+        self.doc = App.openDocument(path)
+        return folder
+
+    @staticmethod
+    def _stripLineage(xml):
+        """A build without the property: an unknown property is skipped on open"""
+        out = xml.replace(b'name="ExternalLineage"', b'name="ExternalLineageGone"')
+        assert out != xml
+        return out
+
+    @staticmethod
+    def _lineageVersion(xml):
+        out = re.sub(
+            rb'(<Property name="ExternalLineage".*?<String value=")v1(")',
+            rb"\1v0\2",
+            xml,
+            count=1,
+            flags=re.S,
+        )
+        assert out != xml
+        return out
+
+    @staticmethod
+    def _lineageTruncated(xml):
+        out = re.sub(
+            rb'(<Property name="ExternalLineage".*?<String value="v1"/>\s*<String value="[^"]*?)'
+            rb'[^"]{20}(")',
+            rb"\1\2",
+            xml,
+            count=1,
+            flags=re.S,
+        )
+        assert out != xml
+        return out
+
+    def testLineageWrittenForTrustedLinksOnly(self):
+        """A link added and recomputed is trusted: one entry after the version; one whose side
+        today's rule wrote (a fallback) has none (case 11)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        lineage = self._lineage(sk)
+        self.assertEqual(len(lineage), 2, lineage)
+        self.assertEqual(lineage[0], "v1")
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("SketchExternalFrames")
+        self._addedThenMoved()
+        self.assertEqual(self._lineage(self.doc.getObject("Sketch")), [])
+
+    def testLineageArmedAndDigestsKeptAcrossSave(self):
+        """The digests of a raw feature, a Part::Box and a Pad in a Body are the same after a
+        save and an open (probe P3): the open keeps every entry, and a recompute that changes
+        nothing writes the same digests"""
+
+        def raw():
+            return self._source("L1", V(2, 1, 0), V(12, 3, 0)), "Edge1"
+
+        def box():
+            b = self.doc.addObject("Part::Box", "Box")
+            b.Length, b.Width, b.Height = 10, 4, 2
+            self.doc.recompute()
+            edge = [
+                k
+                for k, e in enumerate(b.Shape.Edges)
+                if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+                == {(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)}
+            ][0]
+            return b, f"Edge{edge + 1}"
+
+        def pad():
+            body = self.doc.addObject("PartDesign::Body", "Body")
+            s1 = body.newObject("Sketcher::SketchObject", "S1")
+            pts = [V(0, 0, 0), V(10, 0, 0), V(10, 4, 0), V(0, 4, 0)]
+            for k in range(4):
+                s1.addGeometry(Part.LineSegment(pts[k], pts[(k + 1) % 4]))
+            p = body.newObject("PartDesign::Pad", "Pad")
+            p.Profile = s1
+            p.Length = 3
+            self.doc.recompute()
+            edge = [
+                k
+                for k, e in enumerate(p.Shape.Edges)
+                if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+                == {(0.0, 0.0, 3.0), (10.0, 0.0, 3.0)}
+            ][0]
+            return p, f"Edge{edge + 1}"
+
+        for name, make in (("raw", raw), ("box", box), ("pad", pad)):
+            with self.subTest(source=name):
+                App.closeDocument(self.doc.Name)
+                self.doc = App.newDocument("SketchExternalFrames")
+                src, sub = make()
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                self.doc.recompute()
+                sk.addExternal(src.Name, sub)
+                self.doc.recompute()
+                self._circle(sk, -3)
+                self.doc.recompute()
+                saved = self._lineage(sk)
+                self.assertEqual(len(saved), 2, f"{name}: {saved}")
+                digests = self._digests(sk)
+                folder = self._reopen("digests" + name)
+                try:
+                    sk = self.doc.getObject("Sketch")
+                    self.assertEqual(self._lineage(sk), saved, f"{name}: not armed")
+                    src = self.doc.getObject(src.Name)
+                    src.touch()
+                    sk.touch()
+                    self.doc.recompute()
+                    self.assertEqual(self._digests(sk), digests, name)
+                finally:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+    def testReopenThenTurnedOverAboutX(self):
+        """Saved, reopened, the source turned over about the X axis (case 2): the circle follows
+        the reflection (on integration and with the lineage only in session: 10 off)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        folder = self._reopen("turnedover")
+        try:
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            at = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+            f.Placement = at
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "turned over")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testSavedUnrecomputedThenReopenedDecides(self):
+        """The source turned 135 degrees and the file saved before a recompute (cases 7, 9):
+        the saved record is the last rebuild's, so the recompute after the open is a decided
+        step from it and lands on the turn's image, and so does another 120"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        f.Placement = at
+        folder = self._reopen("unrecomputed")
+        try:
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "after the open")
+            self._secondTurn(f, sk, i, c0, at, "second turn")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testReopenThenBoxTurnedOver(self):
+        """A Part::Box source (re-made on every recompute, a new TShape), reopened, then turned
+        over about X (case 5): its digests are the saved ones, so the turn-over is decided and
+        the circle mirrors with the edge's side (today's leaves it, the line being unchanged)"""
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 4, 2
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        sk.Placement = App.Placement(V(0, 0, 2), App.Rotation())
+        self.doc.recompute()
+        edge = [
+            k
+            for k, e in enumerate(box.Shape.Edges)
+            if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+            == {(0.0, 0.0, 2.0), (10.0, 0.0, 2.0)}
+        ][0]
+        sk.addExternal(box.Name, f"Edge{edge + 1}")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        folder = self._reopen("box")
+        try:
+            box, sk = self.doc.getObject("Box"), self.doc.getObject("Sketch")
+            box.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+            self.doc.recompute()
+            self._assertAt(sk, i, V(c0.x, -c0.y, 0), "box turned over")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testSourceRemadeBeforeSaveLosesLineage(self):
+        """A Part::Box whose Width changed and saved unrecomputed (case 25): the linked edge is
+        the same but the whole source is not, so after the open the recompute keeps today's
+        rule and the link loses its trust (no entry left)"""
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 4, 2
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        edge = [
+            k
+            for k, e in enumerate(box.Shape.Edges)
+            if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+            == {(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)}
+        ][0]
+        sk.addExternal(box.Name, f"Edge{edge + 1}")
+        self.doc.recompute()
+        self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(len(self._lineage(sk)), 2)
+        box.Width = 6
+        folder = self._reopen("remade")
+        try:
+            sk = self.doc.getObject("Sketch")
+            self.assertEqual(len(self._lineage(sk)), 2, "armed at open")
+            self.doc.recompute()
+            self.assertEqual(self._lineage(sk), [])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testLineageOfAnotherVersionOrTruncatedArmsNothing(self):
+        """An entry 0 of another version, or an entry that does not parse whole (cases 27, 35):
+        the open drops the property and the first turn is today's (it mirrors)"""
+        for name, edit in (("version", self._lineageVersion), ("truncated", self._lineageTruncated)):
+            with self.subTest(edit=name):
+                App.closeDocument(self.doc.Name)
+                self.doc = App.newDocument("SketchExternalFrames")
+                f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+                c0 = V(sk.Geometry[i].Center)
+                folder = self._reopenEdited(name, edit)
+                try:
+                    f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+                    self.assertEqual(self._lineage(sk), [], name)
+                    at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+                    f.Placement = at
+                    self.doc.recompute()
+                    self.assertEqual(sk.solve(), 0)
+                    got = (sk.Geometry[i].Center - flat(at.multVec(c0))).Length
+                    self.assertAlmostEqual(got, 10.0, 6, name)
+                finally:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+    def testCopiedSketchArmsNothing(self):
+        """A sketch copied with its source, and alone, into another document (case 22): the copy
+        is restored while the target imports, so its property is emptied and nothing is armed"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        self.assertEqual(len(self._lineage(sk)), 2)
+        for name, objs in (("with source", [f, sk]), ("alone", [sk])):
+            with self.subTest(copy=name):
+                other = App.newDocument("SketchExternalFramesCopy")
+                try:
+                    copies = other.copyObject(objs, False)
+                    copies = copies if isinstance(copies, (list, tuple)) else [copies]
+                    sketches = [o for o in copies if o.isDerivedFrom("Sketcher::SketchObject")]
+                    self.assertEqual(len(sketches), 1)
+                    self.assertEqual(self._lineage(sketches[0]), [], name)
+                finally:
+                    App.closeDocument(other.Name)
 
 
 if __name__ == "__main__":

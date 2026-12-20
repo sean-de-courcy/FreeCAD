@@ -24,6 +24,9 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
+
 #include <App/FeaturePython.h>
 #include <App/IndexedName.h>
 #include <App/PropertyFile.h>
@@ -107,6 +110,11 @@ public:
     /// source's container into this sketch's (Attacher::linkFrame); empty when every source is
     /// in this sketch's container (FreeCAD-CH ops#331)
     App::PropertyPlacementList ExternalFrames;
+    /// FreeCAD-CH (ops#1455 option B): per trusted link, what its last rebuild read (its frame,
+    /// lines, sides and the digests of its source), so a link keeps its lineage across a save
+    /// and an open (notes/sketcher-lineage-in-file-1455.md). Entry 0 is the format's version;
+    /// empty when no link is trusted
+    App::PropertyStringList ExternalLineage;
     App::PropertyLinkListHidden Exports;
     Part::PropertyGeometryList ExternalGeo;
     App::PropertyBool FullyConstrained;
@@ -1391,15 +1399,25 @@ private:
 
     /// FreeCAD-CH (ops#1455 1b revision 3): per link, what its last rebuild read, so the next
     /// one can tell a motion of the source's frame from a change of its shape. Transient.
+    /// The digests of a link's source (option B): its sub-shape without its location, and the
+    /// whole source without its top location. Equal digests stand for the same source across
+    /// a re-execution or an open, where the TShape is new
+    using SourceDigests = std::pair<std::uint64_t, std::uint64_t>;
     struct ExternalFrameRecord
     {
-        TopoDS_Shape sub;       ///< the source sub-shape as read, before externalFrame()
+        TopoDS_Shape sub;       ///< the source sub-shape as read, before externalFrame(); null
+                                ///< for a record restored from ExternalLineage
+        TopoDS_Shape whole;     ///< the resolved source's whole shape (the sub-shape for a datum)
         Base::Placement frame;  ///< Plm^-1 * externalFrame * the sub-shape's location
         Base::Placement sketch;  ///< Plm, the sketch's own placement then
+        Base::Placement location;  ///< the sub-shape's location then
         /// the link's lines as written to ExternalGeo, by geometry id
         std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
         /// the sides of the signed constraints touching the link, by constraint index
         std::vector<std::pair<int, int>> sides;
+        /// none when the source holds geometry the digest does not cover
+        std::optional<SourceDigests> digests;
+        bool fromFile = false;  ///< restored from ExternalLineage, not read in this session
     };
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
@@ -1407,6 +1425,8 @@ private:
     /// and positions), which deleting or adding another constraint or geometry does not shift. The key's text is part of option B's file
     /// format (notes/sketcher-lineage-in-file-1455.md, its version v): change it only with v
     std::vector<std::pair<std::string, int>> signedSideTagsOf(const std::string& ref) const;
+    /// The key of one signed constraint in signedSideTagsOf() (part of option B's format)
+    std::string sideTagOf(const Constraint& constr) const;
     /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
     std::vector<std::pair<int, const Constraint*>> signedConstraintsOf(const std::string& ref) const;
     /// The frame of a link's sub-shape in this sketch's coordinates (Plm^-1 * externalFrame *
@@ -1417,7 +1437,22 @@ private:
     /// stand now
     void keepExternalFrame(const std::string& ref,
                            const TopoDS_Shape& sub,
-                           const Base::Placement& frame);
+                           const TopoDS_Shape& whole,
+                           const Base::Placement& frame,
+                           const std::optional<SourceDigests>& digests);
+    /// FreeCAD-CH (ops#1455 option B): writes ExternalLineage from the records of the trusted
+    /// links, where they and the frames seen are final (the end of a rebuild that reads its
+    /// sources, the end of execute()'s turn-over inversion)
+    void writeExternalLineage();
+    /// On open (onDocumentRestored): each entry of ExternalLineage that the sketch as restored
+    /// still matches (the link's Ids, lines, other geometry and sides) becomes a pending record
+    /// and frame seen, and its link is trusted; the first rebuild that reads the sources
+    /// decides with it when the sources' digests are the saved ones. Any other entry, an entry
+    /// of another version, a paste or a sketch saved in error arms nothing
+    void armExternalLineage();
+    /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
+    /// (a rebuild while the document is restoring)
+    void dropPendingLineage();
     /// FreeCAD-CH (ops#1455 1b revision 3, lineage): the Ids of the external geometry whose
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
@@ -1431,10 +1466,13 @@ private:
     /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
     struct ExternalFrameSeen
     {
-        TopoDS_Shape sub;
+        TopoDS_Shape sub;  ///< null when restored from ExternalLineage
+        TopoDS_Shape whole;
         Base::Placement frame;
         /// keyed by constraint content, so a constraint deleted elsewhere keeps the evidence
         std::vector<std::pair<std::string, int>> sides;
+        std::optional<SourceDigests> digests;  ///< for a trusted link
+        bool fromFile = false;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// The Ids of the external geometry link @p ref gave
