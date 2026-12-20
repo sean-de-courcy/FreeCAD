@@ -2194,11 +2194,13 @@ bool isClosedTwin(std::string_view name)
 
 /* True if \a candidate's top section is \a oldName's but for the closed edge's twin marks (ops#1464):
  * the same op code and iteration tag, its flags the old ones plus ORD and CLS, the old top no twin.
+ * With \a orderedOld, the old top may be an ORD twin (no CLS) too, its flags then the old ones plus
+ * CLS: for a pick the source twin rule bound warned (c2f 33, the ribbed boss's ORD rim pieces).
  * A refine that fused an edge's pieces into one closed edge has a later fillet or cut place the
  * pieces it makes as twins from the seam (`<k>of<n>;MOD,ORD,CLS`), where the piece it split
  * before gave `0;MOD`. Such a twin is the old element only where it holds the old place unchanged.
  */
-bool topAgreesButClosedTwin(std::string_view oldName, std::string_view candidate)
+bool topAgreesButClosedTwin(std::string_view oldName, std::string_view candidate, bool orderedOld = false)
 {
     const auto oldSections = NameAncestry::splitSections(oldName);
     const auto candidateSections = NameAncestry::splitSections(candidate);
@@ -2208,7 +2210,7 @@ bool topAgreesButClosedTwin(std::string_view oldName, std::string_view candidate
     const DecodedMappedSection& oldTop = decodeSection(oldSections.back());
     const DecodedMappedSection& top = decodeSection(candidateSections.back());
     if (oldTop.opCode != top.opCode || oldTop.iterationTag != top.iterationTag
-        || oldTop.hasMapperFlag(orderedFlag) || oldTop.hasMapperFlag(closedTwinFlag)
+        || (oldTop.hasMapperFlag(orderedFlag) && !orderedOld) || oldTop.hasMapperFlag(closedTwinFlag)
         || !top.hasMapperFlag(orderedFlag) || !top.hasMapperFlag(closedTwinFlag)) {
         return false;
     }
@@ -2275,6 +2277,18 @@ bool isMarkedPiece(std::string_view name)
         return (decoded.elementType == 'F' || decoded.elementType == 'E')
             && decoded.hasMapperFlag(MAPPER_FLAG_PROJECTION)
             && decoded.hasMapperFlag(MAPPER_FLAG_MODIFIED) && !decoded.connectedElements.empty();
+    });
+}
+
+/* True if a section of \a name's lineage (walkLineage()) has the PRJ flag: an element an
+ * extrusion or a revolution made at its far end, or one made from such (ops#1472, review c2f34
+ * skeptic F2), the near end's partner. The lineage, not the top-level sections: a refine renames
+ * the far rim of a pad (`{Pad2};RFI;...;UPP`) and keeps the far face's PRJ in a linked name only.
+ */
+bool hasFarEndInLineage(std::string_view name)
+{
+    return walkLineage(name, false, [](const DecodedMappedSection& section, bool) {
+        return section.hasMapperFlag(MAPPER_FLAG_PROJECTION);
     });
 }
 
@@ -6010,6 +6024,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // Coincident twins renamed together (ops#1334 fix 3b): the ones at the place beside the
         // pick at renumbered, listed with the role `place` (never quiet in the batch)
         std::vector<int> rankedTwins;
+        // A source twin alone at its place after its group was renamed (ops#1464): the pick and
+        // its group's other members, listed with the role `renamed` (never quiet in the batch)
+        int renamedPick = -1;
+        std::vector<int> renamedGroup;
         // The IDX source's elements, and whether they replaced the other candidates (tier 2
         // agreed with one of them at least).
         std::set<int> fromIndex;
@@ -7448,6 +7466,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             state.geometryEvidence = "tier 3, at the same place: coincident twins renamed together, " + pool.elements[pick].index
                 + " kept the old rank";
             state.renumbered = pick;
+            state.renamedPick = -1;
             state.twinRenumbered = false;
             state.rankedTwins.clear();
             std::string twins;
@@ -7630,8 +7649,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // 2e). An old element's twin is twinBreaks()'s. The callers run the twin clause's source
         // checks first.
         // \a noTwin, if given, is set where the break is round 2e's stop below, which
-        // `integration` lacks.
-        auto orderBreaks = [&](int position, bool* noTwin = nullptr) -> std::string {
+        // `integration` lacks. \a groupNow, if given, is set to the pick's measured group where
+        // the break is the order test's (the group's size or the pick's offset).
+        auto orderBreaks = [&](int position, bool* noTwin = nullptr,
+                               std::vector<int>* groupNow = nullptr) -> std::string {
             if (!saved || saved->twinCount < 2 || !saved->center || !saved->twinCentroid
                 || twinPick(position) != TwinPick::NotTwin) {
                 return {};
@@ -7686,9 +7707,149 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             if (!trade) {
                 return {};
             }
+            if (groupNow && measured) {
+                *groupNow = group;
+            }
             return pool.elements[position].index + " is out of its twins' saved order ("
                 + std::to_string(saved->twinCount) + " twins saved, "
                 + std::to_string(group.size()) + " now)";
+        };
+        // An element at \a position has a name in the old name's copies (review c2f33 skeptic, 1:
+        // a mirror's arc moved onto the place keeps sources, maker, sides and place) with the old
+        // name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings its near rim to
+        // where the far one was, same source and maker): one that could be the old element
+        std::optional<std::pair<std::vector<std::pair<std::string, std::string>>, bool>> oldIdentity;
+        // Each element's answer is kept (review pr745-r1, 2: the rivals' test asks it per pick)
+        std::vector<signed char> likeOld;
+        auto likeOldName = [&](int position) {
+            if (!oldIdentity) {
+                oldIdentity.emplace(copyContexts(oldName), hasFarEndInLineage(oldName));
+                likeOld.assign(pool.elements.size(), -1);
+            }
+            signed char& known = likeOld[position];
+            if (known < 0) {
+                const auto& names = pool.elements[position].names;
+                known = std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return copyContexts(n) == oldIdentity->first && hasFarEndInLineage(n) == oldIdentity->second;
+                }) ? 1 : 0;
+            }
+            return known == 1;
+        };
+        // The pick at \a position could be the old element by name (likeOldName()), holds the
+        // saved place alone in the whole pool (any element of the type, not only tier 1's
+        // survivors), and the record's sides and its own are both present and agree (fix 3a's test,
+        // TwinPick::Renumbered).
+        auto sourceTwinAtPlace = [&](int position) {
+            if (!saved || saved->sides.empty()) {
+                return false;
+            }
+            if (!likeOldName(position)) {
+                return false;
+            }
+            const ElementFingerprint& own = fingerprintOf(pool.elements[position]);
+            if (own.sides.empty() || !sidesAgree(saved->sides, own.sides, input.tolerances.angle)
+                || !atSamePlace(*saved, own, input.diagonal, input.tolerances, input.continuationDistance)) {
+                return false;
+            }
+            for (std::size_t k = 0; k < pool.elements.size(); ++k) {
+                if (static_cast<int>(k) != position
+                    && atSamePlace(*saved,
+                                   fingerprintOf(pool.elements[k]),
+                                   input.diagonal,
+                                   input.tolerances,
+                                   input.continuationDistance)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // The record's end faces single the pick out in the whole pool (ops#1472,
+        // `notes/rim-twin-ends-1472.md` D2, conditions 2-4): the record has two ends, measured in
+        // the order of its outline, and no saved digest at both; each keeps a survivor, a saved
+        // digest some face of the target has now; the pick's ends, paired with the saved ones by
+        // its outline's ends (handed: review c2f34 skeptic, F1's posts turned a half turn), each
+        // hold all their end's survivors; and no other edge of the pool holds them in either
+        // pairing among the elements that could be the old one by name (likeOldName(); F2: the far
+        // rim brought down by the pads reversed; the near rim's pieces between the same full-height
+        // ribs are no rivals). A rigid motion of the set by one spacing brings
+        // the saved ends' faces to another piece; a redrawn cut leaves an end without a survivor.
+        auto endsSingleOut = [&](int position) {
+            if (!saved || saved->ends.size() != 2 || saved->outline.size() < 2 || !input.endFacesOf
+                || !input.holdsFaceDigest) {
+                return false;
+            }
+            const ElementFingerprint& own = fingerprintOf(pool.elements[position]);
+            if (own.outline.size() < 2) {
+                return false;
+            }
+            std::vector<std::vector<std::uint64_t>> survivors;
+            for (const auto& end : saved->ends) {
+                std::vector<std::uint64_t> kept;
+                for (const std::uint64_t digest : end) {
+                    if (input.holdsFaceDigest(digest)) {
+                        kept.push_back(digest);
+                    }
+                }
+                if (kept.empty()) {
+                    return false;
+                }
+                survivors.push_back(std::move(kept));
+            }
+            // A surviving face at both saved ends (one wall cutting the edge at both) says nothing
+            // of the pairing; one gone since (the refine's renamed top) says nothing at all
+            if (std::any_of(survivors[0].begin(), survivors[0].end(), [&](std::uint64_t digest) {
+                    return std::binary_search(survivors[1].begin(), survivors[1].end(), digest);
+                })) {
+                return false;
+            }
+            auto within = [](const std::vector<std::uint64_t>& kept, const std::vector<std::uint64_t>& end) {
+                return std::all_of(kept.begin(), kept.end(), [&](std::uint64_t digest) {
+                    return std::binary_search(end.begin(), end.end(), digest);
+                });
+            };
+            auto holds = [&](const std::vector<std::vector<std::uint64_t>>& now, bool straight, bool crossed) {
+                return now.size() == 2
+                    && ((straight && within(survivors[0], now[0]) && within(survivors[1], now[1]))
+                        || (crossed && within(survivors[0], now[1]) && within(survivors[1], now[0])));
+            };
+            // The pick's pairing: its outline's start nearer the saved start than its end is, by
+            // more than d_max (an edge whose ends nearly meet pairs by noise: review c2f34 r1, 6).
+            // It holds the survivors in that pairing only (r1, 5: both ends now holding both
+            // saved ends' faces tell nothing of the hand).
+            const Base::Vector3d& start = saved->outline.front();
+            const Base::Vector3d& finish = saved->outline.back();
+            const double straight = Base::Distance(own.outline.front(), start)
+                + Base::Distance(own.outline.back(), finish);
+            const double crossed = Base::Distance(own.outline.front(), finish)
+                + Base::Distance(own.outline.back(), start);
+            const auto pickEnds = input.endFacesOf(pool.elements[position].index);
+            if (std::abs(straight - crossed) <= input.tolerances.distance * input.diagonal
+                || !holds(pickEnds, straight < crossed, crossed < straight)
+                || holds(pickEnds, crossed < straight, straight < crossed)) {
+                return false;
+            }
+            // A rival whose ends can't be measured (an end with no named face, or over
+            // MaxEndFaces) refuses too, if it is open (review c2f34 r1, 4); a closed edge has no
+            // ends to hold
+            for (std::size_t k = 0; k < pool.elements.size(); ++k) {
+                if (static_cast<int>(k) == position || !likeOldName(static_cast<int>(k))) {
+                    continue;
+                }
+                const auto ends = input.endFacesOf(pool.elements[k].index);
+                if (holds(ends, true, true)) {
+                    return false;
+                }
+                // (refused unless its outline shows it closed: review pr745-r1, 7)
+                if (ends.empty()) {
+                    const auto& outline = fingerprintOf(pool.elements[k]).outline;
+                    if (outline.size() < 2
+                        || Base::Distance(outline.front(), outline.back())
+                            > input.tolerances.distance * input.diagonal) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         };
         // The rule applied to the pick at \a position, chosen among \a rest: true if the entry
         // broke (a trade: the pick first, role `place` where the old element was, else
@@ -7700,6 +7861,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             if (verdict == TwinPick::Pure) {
                 state.renumbered = position;
                 state.twinRenumbered = false;  // only a Renumbered pick lifts the sibling break
+                state.renamedPick = -1;
                 state.renumberedClause = "; twin renumbered: " + index + " at its place among "
                     + std::to_string(twinsNow);
                 return false;
@@ -7707,12 +7869,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             if (verdict == TwinPick::SameRank) {
                 state.renumbered = position;
                 state.twinRenumbered = false;
+                state.renamedPick = -1;
                 state.renumberedClause = "; twin kept its rank among " + std::to_string(twinsNow);
                 return false;
             }
             if (verdict == TwinPick::Renumbered) {
                 state.renumbered = position;
                 state.twinRenumbered = true;
+                state.renamedPick = -1;
                 state.renumberedClause = "; twin renumbered: " + index + " alone at its place, its sides kept ("
                     + std::to_string(saved->twinCount) + " saved, " + std::to_string(twinsNow) + " now)";
                 return false;
@@ -7722,9 +7886,42 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             std::string renamedOrder;
             if (verdict == TwinPick::NotTwin && sourceTwin(pool.elements[position].names)) {
                 bool noTwin = false;
-                renamedOrder = orderBreaks(position, &noTwin);
+                std::vector<int> groupNow;
+                renamedOrder = orderBreaks(position, &noTwin, &groupNow);
                 if (noTwin) {
                     renamedOrder.clear();
+                }
+                // A source twin out of the order test (its group's count or its offset), alone
+                // at the saved place in the whole pool, in the old name's copies, with the
+                // record's sides (ops#1464, review prc2f32o-r1's ribbed boss: a rim piece now one
+                // of five closed twins where the record counted three, or as many in another
+                // grouping): fix 3a's conditions (TwinPick::Renumbered), the sides standing in for
+                // the order test, whose group is not the record's. CC1's other crossing has a side
+                // reversed; a compound's coincident edge shares the place; a pattern or mirror
+                // copy has other copy contexts. Warned as 3a is, never quiet: the group is listed
+                // with the role `renamed`. Only at the ties among tier 1's survivors: the
+                // geometry-only path runs orderBreaks() first (PLAN decision 155). Not a counter
+                // sibling, so twinRenumbered stays false.
+                // The record's end faces must single it out too (ops#1472): review pr740-r1's ribs
+                // turned one spacing bring a congruent piece to the place with the saved sides.
+                // The record's ends and the callbacks are tested first: an older record has none
+                // and skips the pool scans (review pr745-r1, 3)
+                else if (!groupNow.empty() && saved && saved->ends.size() == 2 && input.endFacesOf
+                         && input.holdsFaceDigest && sourceTwinAtPlace(position)
+                         && endsSingleOut(position)) {
+                    state.renumbered = position;
+                    state.twinRenumbered = false;
+                    state.renamedPick = position;
+                    state.renamedGroup.clear();
+                    for (int k : groupNow) {
+                        if (k != position) {
+                            state.renamedGroup.push_back(k);
+                        }
+                    }
+                    state.renumberedClause = "; source twin renamed: " + index
+                        + " alone at its place, its sides and end faces kept (" + std::to_string(saved->twinCount)
+                        + " saved, " + std::to_string(groupNow.size()) + " now)";
+                    return false;
                 }
             }
             if (verdict != TwinPick::Trade && renamedOrder.empty()) {
@@ -8767,7 +8964,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 const auto& names = state.pool->elements[position].names;
                 if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-                        return topAgreesButClosedTwin(state.oldName, n)
+                        // An old ORD twin only where the source twin rule bound the pick, by
+                        // its place and sides, warned (state.renamedPick)
+                        return topAgreesButClosedTwin(state.oldName,
+                                                  n,
+                                                  position == state.renamedPick
+                                                      && position == state.renumbered)
                             && copyContexts(n) == copyContexts(state.oldName)
                             && (state.matchedNames.count(n) > 0 || related(n));
                     })) {
@@ -8991,6 +9193,24 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         if (at != candidates.end()) {
                             state.outcome.candidateRoles[at - candidates.begin()] = "place";
                         }
+                    }
+                    if (k == state.renamedPick) {
+                        // A renamed source twin's group (ops#1464): the role the batch never
+                        // makes quiet, on the members listed already too
+                        std::vector<int> unlisted;
+                        for (int twin : state.renamedGroup) {
+                            auto& candidates = state.outcome.candidates;
+                            const auto at = std::find(candidates.begin(),
+                                                      candidates.end(),
+                                                      state.pool->elements[twin].index);
+                            if (at != candidates.end()) {
+                                state.outcome.candidateRoles[at - candidates.begin()] = "renamed";
+                            }
+                            else {
+                                unlisted.push_back(twin);
+                            }
+                        }
+                        listCandidates(state, unlisted, "renamed");
                     }
                 }
             }

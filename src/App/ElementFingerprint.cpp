@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -383,6 +384,26 @@ std::string ElementFingerprint::formatNumber(double value)
     return stream.str();
 }
 
+std::uint64_t ElementFingerprint::nameDigest(std::string_view name)
+{
+    std::uint64_t digest = DigestSeed;
+    for (char c : name) {
+        digest ^= static_cast<unsigned char>(c);
+        digest *= 1099511628211ULL;
+    }
+    return digest;
+}
+
+bool ElementFingerprint::validEnds(const std::vector<std::vector<std::uint64_t>>& ends)
+{
+    return ends.size() == 2 && std::all_of(ends.begin(), ends.end(), [](const auto& end) {
+               return !end.empty() && end.size() <= MaxEndFaces
+                   && std::adjacent_find(end.begin(), end.end(), [](auto a, auto b) {
+                          return a >= b;
+                      }) == end.end();
+           });
+}
+
 void ElementFingerprint::foldDigest(std::uint64_t& digest, std::string_view text)
 {
     auto fold = [&digest](std::string_view part) {
@@ -475,14 +496,18 @@ std::string ElementFingerprint::toString() const
            });
     // Version 8 for a record with its target's frame or sources (ops#557): version 7's fields,
     // the frame and the sources
-    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1;
+    // Version 10 for a twin edge's record with its end faces (ops#1472): version 9's fields, then
+    // the ends
+    const bool withEnds = type == 'E' && validEnds(ends);
+    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds;
     // Version 9 for a record of an element with code siblings (ops#1334): version 8's fields, then
     // the count
-    const bool withCodes = codeSiblings >= 1;
+    const bool withCodes = codeSiblings >= 1 || withEnds;
     // Version 7 for any element with sides or marks (ops#526 D2), a vertex included
     const bool withSides = !sides.empty() || !marks.empty() || marksPartial || withFrame;
     std::string text = std::to_string(
-        withCodes        ? VersionWithCodeSiblings
+        withEnds         ? VersionWithEnds
+            : withCodes  ? VersionWithCodeSiblings
             : withFrame  ? VersionWithFrame
             : withSides  ? VersionWithSides
             : withUpTo   ? VersionWithUpTo
@@ -637,7 +662,25 @@ std::string ElementFingerprint::toString() const
         if (withCodes) {
             // Version 9: the count of code siblings (ops#1334)
             text += fieldDelimiter;
-            text += 'c' + std::to_string(codeSiblings);
+            text += codeSiblings >= 1 ? 'c' + std::to_string(codeSiblings) : std::string(emptyField);
+        }
+        if (withEnds) {
+            // Version 10: the end faces, `/` between the ends (ops#1472)
+            text += fieldDelimiter;
+            text += 'e';
+            char hex[17];
+            for (std::size_t end = 0; end < ends.size(); ++end) {
+                if (end > 0) {
+                    text += '/';
+                }
+                for (std::size_t k = 0; k < ends[end].size(); ++k) {
+                    if (k > 0) {
+                        text += listDelimiter;
+                    }
+                    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(ends[end][k]));
+                    text += hex;
+                }
+            }
         }
         return text;
     }
@@ -670,10 +713,13 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
     // Version 5 with or without the inside point (round 6); version 6 with both fields (ops#522)
     const bool withUpTo = fields.size() == fieldCount + 6
         && fields[0] == std::to_string(VersionWithUpTo) && (fields[1] == "F" || fields[1] == "E");
+    // Version 10: version 9's fields, the count or `_`, and a twin edge's ends (ops#1472)
+    const bool withEnds = fields.size() == fieldCount + 12
+        && fields[0] == std::to_string(VersionWithEnds) && fields[1] == "E";
     // Version 9: version 8's fields and the count of code siblings (ops#1334)
-    const bool withCodes = fields.size() == fieldCount + 11
-        && fields[0] == std::to_string(VersionWithCodeSiblings)
-        && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V");
+    const bool withCodes = withEnds
+        || (fields.size() == fieldCount + 11 && fields[0] == std::to_string(VersionWithCodeSiblings)
+            && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V"));
     // Version 8: version 7's fields and the frame (ops#557)
     const bool withFrame = withCodes
         || (fields.size() == fieldCount + 10 && fields[0] == std::to_string(VersionWithFrame)
@@ -821,7 +867,7 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             }
         }
         // Version 9: `c<count>`, 1 or more (ops#1334)
-        if (withCodes) {
+        if (withCodes && !(withEnds && fields[17] == emptyField)) {
             const std::string_view field = fields[17];
             int count = 0;
             if (field.size() < 2 || field.size() > 6 || field[0] != 'c'
@@ -837,6 +883,34 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
                 return {};
             }
             result.codeSiblings = count;
+        }
+        // Version 10: `e<hex>,.../<hex>,...`, two ends, each sorted and unique (ops#1472)
+        if (withEnds) {
+            const std::string_view field = fields[18];
+            if (field.size() < 2 || field[0] != 'e') {
+                return {};
+            }
+            for (auto part : split(field.substr(1), '/')) {
+                std::vector<std::uint64_t> end;
+                for (auto item : split(part, listDelimiter)) {
+                    if (item.size() != 16) {
+                        return {};
+                    }
+                    std::uint64_t value = 0;
+                    for (char c : item) {
+                        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                        if (d < 0) {
+                            return {};
+                        }
+                        value = (value << 4) | static_cast<std::uint64_t>(d);
+                    }
+                    end.push_back(value);
+                }
+                result.ends.push_back(std::move(end));
+            }
+            if (!validEnds(result.ends)) {
+                return {};
+            }
         }
     }
     result.type = fields[1][0];
