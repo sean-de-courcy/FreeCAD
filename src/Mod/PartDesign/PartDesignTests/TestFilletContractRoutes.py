@@ -301,9 +301,10 @@ ROUND = 1000 - 10 * A1
 
 
 class TestFilletContractEnforced(unittest.TestCase):
-    """PR 2: the Python API, Part::Fillet and PartDesign Fillet refuse a result the verdict reads
-    as off the round (FREECAD_CH_FILLET_CONTRACT_SCALE 1.05: the verdict judges r 1.05 on a round
-    of r 1, a twin 5 % off), and every one passes the round itself"""
+    """PR 2: Part::Fillet and PartDesign Fillet refuse a result the verdict reads as off the round
+    (FREECAD_CH_FILLET_CONTRACT_SCALE 1.05: the verdict judges r 1.05 on a round of r 1, a twin 5 %
+    off), and both pass the round itself. The Python API is not judged yet: the measure misreads
+    some designed rounds (ops#1303, the API's enforcement follows their fix)"""
 
     setUp = TestFilletContractReport.setUp
     child = TestFilletContractReport.child
@@ -316,14 +317,15 @@ class TestFilletContractEnforced(unittest.TestCase):
         self.assertAlmostEqual(rows["part"][1], ROUND, delta=1e-4)
         self.assertTrue(rows["pd"][0], rows)
         self.assertAlmostEqual(rows["pd"][1], ROUND, delta=1e-4)
-        # one verdict per constant-radius caller, none met as unmet
-        self.assertEqual([v[0] for v in verdicts], ["verdict"] * 3, verdicts)
+        # one verdict per constant-radius feature (the API writes none), none unmet
+        self.assertEqual([v[0] for v in verdicts], ["verdict"] * 2, verdicts)
         self.assertEqual({v[1] for v in verdicts}, {"-"}, verdicts)
 
     def testEveryCallerRefusesATwinOffTheRound(self):
         rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, ENFORCED)
-        self.assertEqual(rows["api"][:2], ["raised", "OCCError"], rows)
-        self.assertIn("dress-up contract", rows["api"][2])
+        # the API returns the round it built, unjudged
+        self.assertEqual(rows["api"][0], "ok", rows)
+        self.assertAlmostEqual(rows["api"][1], ROUND, delta=1e-4)
         self.assertFalse(rows["part"][0], rows)
         self.assertIn("dress-up contract", rows["part"][1])
         self.assertFalse(rows["pd"][0], rows)

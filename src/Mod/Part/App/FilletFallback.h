@@ -888,8 +888,9 @@ PartExport std::vector<std::string> contractVerdict(const std::string& measures,
  * which it consumes. Empty when it meets the definition or when nothing was left (variable radius,
  * a chamfer, a shape not built by makeElementFillet); else the feature's error, also where the
  * measure could not run (ops#1303 step 9 PR 2: "unmeasured" is no pass). Never throws. With
- * FREECAD_CH_FILLET_CONTRACT set, a "verdict" line is appended. The fillet features and
- * TopoShape.makeFillet() call it on what they return.
+ * FREECAD_CH_FILLET_CONTRACT set, a "verdict" line is appended. The fillet features call it on
+ * what they return; TopoShape.makeFillet() does not yet (ops#1303: the measure misreads some
+ * designed rounds, so the Python API's enforcement waits for their fix).
  */
 PartExport std::string contractUnmet(const TopoDS_Shape& result);
 
