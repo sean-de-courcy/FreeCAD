@@ -2602,12 +2602,19 @@ SketchObject::signedSidesOf(const std::string& ref) const
     return sides;
 }
 
-std::vector<std::pair<boost::uuids::uuid, int>>
+std::vector<std::pair<std::string, int>>
 SketchObject::signedSideTagsOf(const std::string& ref) const
 {
-    std::vector<std::pair<boost::uuids::uuid, int>> sides;
+    std::vector<std::pair<std::string, int>> sides;
     for (const auto& [at, constr] : signedConstraintsOf(ref)) {
-        sides.emplace_back(constr->tag, static_cast<int>(constr->Orientation.toUnderlyingType()));
+        std::string key = std::to_string(static_cast<int>(constr->Type));
+        for (std::size_t index = 0; constr->hasElement(index); ++index) {
+            const auto element = constr->getElement(index);
+            key += " " + std::to_string(element.GeoId) + ","
+                + std::to_string(static_cast<int>(element.Pos));
+        }
+        sides.emplace_back(std::move(key),
+                           static_cast<int>(constr->Orientation.toUnderlyingType()));
     }
     std::sort(sides.begin(), sides.end());
     return sides;

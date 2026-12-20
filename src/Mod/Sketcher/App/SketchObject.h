@@ -1402,8 +1402,9 @@ private:
     };
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
-    /// The same sides by constraint tag, which a deletion or an insertion does not shift
-    std::vector<std::pair<boost::uuids::uuid, int>> signedSideTagsOf(const std::string& ref) const;
+    /// The same sides keyed by what each constraint is (its type and elements), which deleting
+    /// or adding another constraint does not shift
+    std::vector<std::pair<std::string, int>> signedSideTagsOf(const std::string& ref) const;
     /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
     std::vector<std::pair<int, const Constraint*>> signedConstraintsOf(const std::string& ref) const;
     /// The frame of a link's sub-shape in this sketch's coordinates (Plm^-1 * externalFrame *
@@ -1430,8 +1431,8 @@ private:
     {
         TopoDS_Shape sub;
         Base::Placement frame;
-        /// by constraint tag, so a constraint deleted elsewhere does not drop the evidence
-        std::vector<std::pair<boost::uuids::uuid, int>> sides;
+        /// keyed by constraint content, so a constraint deleted elsewhere keeps the evidence
+        std::vector<std::pair<std::string, int>> sides;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// Takes the trust from the links @p constr references (a side written by today's rule)
