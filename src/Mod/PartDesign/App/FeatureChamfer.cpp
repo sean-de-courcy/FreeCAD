@@ -477,6 +477,11 @@ App::DocumentObjectExecReturn* Chamfer::build()
                     QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
                 );
             }
+            // ops#1471: one topology where the band's edge touches another edge within the
+            // tolerance (see Fillet::execute())
+            if (!passEdges.empty()) {
+                Part::splitTouches(shape, TopShape);
+            }
             if (reapplying) {
                 auto owner = freecad_cast<Chamfer*>(const_cast<DressUp*>(dressUpTriedFor(this)));
                 // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease, said as
