@@ -1100,8 +1100,9 @@ class TestTopologicalNamingProblem(unittest.TestCase):
     def dressUpTangentToHole(self, kind, scale=1):
         """A block 0..20 x 0..20, 10 high; a hole through it at (10, 3), radius 2; a dress-up of
         size 1 on the block's top front edge, whose inner edge on the top face (y = 1) is tangent
-        to the hole. OCCT's result is invalid there, and the dress-up repairs it (ops#168). Every
-        length times `scale`. Returns (the hole, the dress-up)."""
+        to the hole. OCCT's result is invalid there; the dress-up cuts the touch before the naming
+        (ops#1471, which replaced the repair of ops#168 on this route). Every length times
+        `scale`. Returns (the hole, the dress-up)."""
         doc = self.Doc
         doc.HistoryAlgorithm = "V2"
         doc.InternNames = False  # plain names as text (ops#6 Q6)
@@ -1147,12 +1148,18 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         dress-up's tag)."""
         return f";{dress.Shape.Tag};MAK;"
 
+    def cutMark(self, dress):
+        """The section the halves of a cut touch have (ops#1471): the dress-up's own edge under
+        its tag, as one of two twins (`<k>of2`)."""
+        return re.compile(rf";{dress.Shape.Tag};[A-Z]+;[^;]*;E;[^;]*of2;")
+
     def assertRepaired(self, dress, scale=1):
-        """The repair's mark (ops#168), so that the test can't pass on a dress-up OCCT got right:
-        the top face's boundary has a vertex at the tangent point (10, 1, 10), which splits its
-        edge along y = 1 in two, and both halves have the repair's own names (a `MAK` section
-        under the dress-up's tag), which no name of the dress-up has without the repair. Returns
-        the names of the two halves."""
+        """The cut's mark, so that the test can't pass on a dress-up OCCT got right: the top
+        face's boundary has a vertex at the tangent point (10, 1, 10), which splits its edge along
+        y = 1 in two, and both halves are named as the two twins of the dress-up's edge (the
+        touch is cut before the naming, ops#1471; before it the repair named them, `MAK`,
+        ops#168), which no name of the dress-up has without the touch. Neither half has a
+        name from the repair. Returns the names of the two halves."""
         s = scale
         top = harness.face("plane", normal=App.Vector(0, 0, 1), through=(0, 0, 10 * s))
         face = dress.Shape.getElement(top.one(dress.Shape)[0])
@@ -1165,7 +1172,9 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         self.assertEqual(len(halves), 2, "the edge along y = 1 isn't split")
         names = [dress.Shape.getElementMappedName(name) for name in halves]
         for name in names:
-            self.assertIn(self.repairMark(dress), name, "the half has no name from the repair")
+            self.assertRegex(name, self.cutMark(dress), "the half isn't named from the cut")
+            self.assertNotIn(self.repairMark(dress), name, "the half has a name from the repair")
+        self.assertNotEqual(names[0], names[1])
         return names
 
     def edgesAlongTheTangent(self, dress, scale=1):
@@ -1177,11 +1186,10 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         return [f"Edge{i}" for i in indexes]
 
     def repairKeepsTheNames(self, kind, scale=1):
-        """The dress-up repaired at the tangency keeps the block's names; after the hole's radius
-        2 -> 1.5 (no tangency, no repair) the names are the same. The halves of the split edge
-        don't carry the name the whole edge has without the repair: they match no element of
-        the shape before the repair, so they keep the repair's names. Without the repair, no
-        name has the repair's section."""
+        """The dress-up cut at the tangency keeps the block's names; after the hole's radius
+        2 -> 1.5 (no tangency, no cut) the names are the same. The halves of the split edge
+        don't carry the name the whole edge has without the touch: they are its twins. No name
+        has the repair's section (ops#168's route is replaced by the cut, ops#1471)."""
         hole, dress = self.dressUpTangentToHole(kind, scale)
         halves = self.assertRepaired(dress, scale)
         self.assertBlockFacesKeepTheirNames(hole, dress, scale)
