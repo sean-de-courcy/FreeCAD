@@ -5,17 +5,17 @@
  "designedCases": [
   {
    "case": "i1355_sibling_picks.TaperDeleteAKeep (+Near) cone_point",
-   "integration": "wrong (silent)",
+   "integration": "wrong (silent, tier 1: 'sources overlap'), on integration 423efa8e2c",
    "here": "broken (Onshape: ERROR)"
   },
   {
    "case": "i1355_sibling_picks.RevConeSteppedTwin cone_point",
-   "integration": "guessed-wrong",
+   "integration": "guessed-wrong (G2, 'redrawn in the same source'), on integration 423efa8e2c",
    "here": "broken (Onshape: ERROR)"
   },
   {
    "case": "i1355_sibling_picks.RevConeTwinResloped cone_point (control: redrawn line)",
-   "integration": "guessed-wrong",
+   "integration": "guessed-wrong (G2, 'redrawn in the same source'), on integration 423efa8e2c",
    "here": "broken-"
   },
   {
@@ -25,8 +25,8 @@
   },
   {
    "case": "i1355_sibling_picks.TwoRimsWallADeleted wall_point",
-   "integration": "broken",
-   "here": "broken"
+   "integration": "guessed-wrong (warned: the other hole's wall), on integration 423efa8e2c; broken on bec6f90267",
+   "here": "broken (Onshape: ERROR)"
   },
   {
    "case": "i1355_sibling_picks.TaperRedrawAFarKeep, TwoRimsRuledARedrawn (controls)",
