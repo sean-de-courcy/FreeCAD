@@ -28,6 +28,7 @@ import unittest
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
+import shiboken6
 from PySide6 import QtCore, QtWidgets
 
 from chshell import formcheck as fc
@@ -65,6 +66,18 @@ def count(w, n):
 
 def texts(lw):
     return [lw.item(i).text() for i in range(lw.count())]
+
+
+class PendingAtRestore:
+    """Document observer: whether any of `timers` is still running at each property change of
+    `doc` (the abort of a Cancel restoring the properties)"""
+
+    def __init__(self, doc, timers):
+        self.doc, self.timers, self.seen = doc, timers, []
+
+    def slotChangedObject(self, obj, prop):
+        if obj.Document == self.doc:
+            self.seen.append(any(shiboken6.isValid(t) and t.isActive() for t in self.timers))
 
 
 class Case(unittest.TestCase):
@@ -170,6 +183,44 @@ class Case(unittest.TestCase):
         self.assertNotEqual(changed, [], "nothing was changed")
         self.assertEqual(mine, alone)
         self.assertEqual([name.split(".", 1)[1] for name in mine], list(leaves))
+
+    def pendingUpdates(self):
+        """The open dialog's debounced updates still to fire (the panels' single-shot timers)"""
+        page = fc.panel()
+        if page is None:
+            return []
+        return [
+            t
+            for t in page.findChildren(QtCore.QTimer)
+            if t.isActive() and t.isSingleShot() and t.parent() is not None
+            and t.parent().metaObject().className().endswith("Parameters")
+        ]
+
+    def assertAFastCancelRestores(self, change, pending=True):
+        """Open, change a field and Cancel at once, inside the dialog's update delay (ops#1477):
+        Cancel drops the pending update before it takes the changes back (left pending, it fired
+        inside the cancel's own recompute and the nested recompute of the feature hung FreeCAD, as
+        the face pattern's did, ops#1473); the dialog closes and every property is back.
+
+        The update's state is read while the abort restores the properties: the click deletes the
+        panel, and its timer with it, before any event is pumped, so a timer that fired too late
+        could not be seen after the click."""
+        before = fc.snapshot(*self.watched())
+        fc.edit(self.feature)
+        change()  # no events pumped from here to Cancel's click
+        timers = self.pendingUpdates()
+        if pending:
+            self.assertNotEqual(timers, [], "no update is pending at Cancel: the test misses the race")
+        watch = PendingAtRestore(self.doc, timers)
+        App.addDocumentObserver(watch)
+        try:
+            self.assertTrue(fc.cancel())
+        finally:
+            App.removeDocumentObserver(watch)
+        self.assertIsNone(fc.panel(), "the dialog is still open")
+        self.assertNotEqual(watch.seen, [], "Cancel restored nothing")
+        self.assertFalse(any(watch.seen), "the update was still pending while Cancel took the changes back")
+        self.assertEqual(fc.differences(before, fc.snapshot(*self.watched())), [])
 
     def assertAttachesToANewFeature(self, type_id, *picks):
         """The command on a selection: the creation dialog has the same form, whole; Cancel
@@ -381,6 +432,13 @@ class TestCardFormLinearPatternGui(Case):
 
         self.assertCancelRestores(self.tickSecond, cancel=cancel)
 
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            under(self.ONE, "spinOccurrences").setValue(4 - 2**31)
+            forms.set_value(under(self.ONE, "spinSpacing"), 8.0)
+
+        self.assertAFastCancelRestores(change)
+
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::LinearPattern")
 
@@ -480,6 +538,12 @@ class TestCardFormPolarPatternGui(Case):
 
         self.assertCancelRestores(change)
 
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            under(self.ONE, "spinOccurrences").setValue(3 - 2**31)
+
+        self.assertAFastCancelRestores(change)
+
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::PolarPattern")
 
@@ -536,6 +600,14 @@ class TestCardFormMirrorGui(Case):
             fc.put("checkBoxReapply", True)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        """The mirror recomputes at once: nothing is pending, Cancel still restores"""
+
+        def change():
+            forms.set_value(fc.widget("comboPlane"), fc.widget("comboPlane").findText("Base XZ-plane"))
+
+        self.assertAFastCancelRestores(change, pending=False)
 
     def testTheFormAttachesToANewMirror(self):
         self.assertAttachesToANewFeature("PartDesign::Mirrored")
@@ -632,6 +704,12 @@ class TestCardFormCurvePatternGui(Case):
             fc.put("comboOrientation", 1)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            forms.set_value(fc.widget("spinOccurrences"), 3)
+
+        self.assertAFastCancelRestores(change)
 
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::CurvePattern")
@@ -754,6 +832,15 @@ class TestCardFormMultiTransformGui(Case):
             fc.put("checkBoxReapply", True)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        """The step's panel holds the pending update; Cancel while the step is edited"""
+
+        def change():
+            self.editStep(0)
+            under("subFeatureWidget", "spinOccurrences").setValue(3 - 2**31)
+
+        self.assertAFastCancelRestores(change)
 
     def testTheFormAttachesToANewMultiTransform(self):
         self.assertAttachesToANewFeature("PartDesign::MultiTransform")

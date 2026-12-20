@@ -644,6 +644,8 @@ bool TaskDlgTransformedParameters::accept()
 
 bool TaskDlgTransformedParameters::reject()
 {
+    // A pending update must not fire while Cancel takes the changes back (ops#1477)
+    parameter->stopPendingUpdate();
     // ensure that we are not in selection mode
     parameter->exitSelectionMode();
     return TaskDlgFeatureParameters::reject();

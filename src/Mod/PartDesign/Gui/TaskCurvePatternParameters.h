@@ -49,6 +49,7 @@ public:
     void apply() override;
     void onReferencesRepaired() override;
     std::vector<ReferenceField*> pathFields() const;
+    void stopPendingUpdate() override;
 
 private Q_SLOTS:
     void onUpdateView(bool on) override;

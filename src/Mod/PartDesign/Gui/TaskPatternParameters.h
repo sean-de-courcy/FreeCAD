@@ -69,6 +69,7 @@ public:
     void apply() override;
     void onReferencesRepaired() override;
     void cancelReferencePick() override;
+    void stopPendingUpdate() override;
 
 protected:
     void onSelectionChanged(const Gui::SelectionChanges& msg) override;

@@ -93,6 +93,12 @@ public:
     /// Exit the selection mode of the associated task panel
     void exitSelectionMode();
 
+    /// Drop a pending debounced recompute (Cancel: the changes are taken back). A panel with an
+    /// update timer overrides it; left pending, the timer fires inside the cancel's own recompute
+    /// and the nested recompute of the same feature hangs FreeCAD (ops#1477, as ops#1473).
+    virtual void stopPendingUpdate()
+    {}
+
     /// A reference was repaired in the dialog's References panel (ops#127): widgets that show a
     /// link property read it again, so that OK doesn't write the old value back.
     virtual void onReferencesRepaired()

@@ -403,6 +403,7 @@ void TaskFacePatternParameters::apply()
     if (updateTimer && updateTimer->isActive()) {
         updateTimer->stop();
         recomputeFeature();
+        hideOnError();
     }
     if (getReferences().empty()) {
         std::string text = tr("Empty face pattern created").toStdString();

@@ -64,6 +64,7 @@ public:
     void apply() override;
     /// Also the sub-task's pending pick, while its sub-feature exists (ops#186).
     void cancelReferencePick() override;
+    void stopPendingUpdate() override;
 
     /// Return the currently active subFeature
     PartDesign::Transformed* getSubFeature()

@@ -548,6 +548,13 @@ void TaskPatternParameters::onUpdateView(bool on)
     }
 }
 
+void TaskPatternParameters::stopPendingUpdate()
+{
+    if (updateViewTimer) {
+        updateViewTimer->stop();
+    }
+}
+
 void TaskPatternParameters::kickUpdateViewTimer() const
 {
     updateViewTimer->start();
