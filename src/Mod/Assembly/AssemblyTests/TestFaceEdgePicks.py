@@ -333,6 +333,70 @@ class TestFaceEdgePicks(unittest.TestCase):
             UtilsAssembly.findPlacement(ref, False, faceLocal).Base, V(15, 10, 10), "D's pick"
         )
 
+    def testRepickOtherKeepsAnUnresolvedLegacyPickLoud(self):
+        """Review pr-pre-push r3 (R3-transient): A (bosses x 10, 22, 34) and D (bosses R x 15,
+        S x 45, grounded); a Fastened joint from D at R's circle centre to A at the third boss's,
+        saved legacy. That boss deleted (A's pick gone: loud), then only D's pick re-picked (at S)
+        through setJointConnectors, A's passed back unchanged. Expected, as before ops#1381: the
+        joint stays in error (no re-bind on a connector this build wrote). (The dialog's presolve
+        moves A from the gone pick's last connector, on the build before ops#1381 too: not
+        checked here.)"""
+        doc = self.doc
+
+        def body(name, xs):
+            b = doc.addObject("PartDesign::Body", name)
+            box = b.newObject("PartDesign::AdditiveBox", "Box" + name)
+            box.Length, box.Width, box.Height = 60, 20, 10
+            for boss, x in xs:
+                c = b.newObject("PartDesign::AdditiveCylinder", boss)
+                c.Radius, c.Height = 3, 5
+                c.Placement = App.Placement(V(x, 10, 10), App.Rotation())
+            return b
+
+        bodyA = body("PartA", (("BossP", 10), ("BossM", 22), ("BossQ", 34)))
+        bodyD = body("PartD", (("BossR", 15), ("BossS", 45)))
+        self.asm = doc.addObject("Assembly::AssemblyObject", "Assembly")
+        self.asm.Type = "Assembly"
+        self.joints = self.asm.newObject("Assembly::JointGroup", "Joints")
+        a = self.asm.newObject("App::Link", "A")
+        a.LinkedObject = bodyA
+        d = self.asm.newObject("App::Link", "D")
+        d.LinkedObject = bodyD
+        doc.recompute()
+        ground = self.joints.newObject("App::FeaturePython", "GroundD")
+        JointObject.GroundedJoint(ground, d)
+
+        def pick(link, centre):
+            self.target = centre
+            top = self.topFace(link.LinkedObject.Shape)
+            return [link, [top, self.circlePick(link, top)]]
+
+        self.joint = self.joints.newObject("App::FeaturePython", "Fastened")
+        JointObject.Joint(self.joint, 0)
+        self.joint.Proxy.setJointConnectors(
+            self.joint, [pick(d, V(15, 10, 10)), pick(a, V(34, 10, 10))]
+        )
+        doc.recompute()
+        self.asm.solve()
+        self.toLegacy()
+        self.saveAndReopen()
+        doc = self.doc
+        bodyA = doc.getObject("PartA")
+        bodyA.removeObject(doc.getObject("BossQ"))
+        doc.removeObject("BossQ")
+        doc.recompute()
+        self.joint.touch()
+        doc.recompute()
+        a, d = doc.getObject("A"), doc.getObject("D")
+        refA = [r for r in (self.joint.Reference1, self.joint.Reference2) if r[0].Name == "A"][0]
+        try:
+            self.joint.Proxy.setJointConnectors(self.joint, [pick(d, V(45, 10, 10)), refA])
+        except Exception:
+            pass  # A's pick is gone: loud
+        doc.recompute()
+        self.asm.solve()
+        self.assertFalse(self.joint.isValid(), "a gone legacy pick re-bound on a connector this build wrote")
+
     def testLegacyPickInAStudioRenumberedWhileClosed(self):
         """The CH-CAD case: the assembly saved with the face-local form, then the studio's file
         renumbered and saved while the assembly is closed. On open, the face's name follows the

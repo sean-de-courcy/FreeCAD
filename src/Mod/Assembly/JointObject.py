@@ -180,6 +180,11 @@ def isMissingReference(ref):
 def hasMissingReference(joint):
     return any(isMissingReference(getattr(joint, n, None)) for n in ("Reference1", "Reference2"))
 
+# FreeCAD-CH (ops#1381): FaceLocalEdge1/2 hold "EdgeK", a face index saved before ops#1381 and not
+# yet checked against the saved connector, or SETTLED + "EdgeK" once checked (keptFaceEdge)
+SETTLED = "="
+
+
 def faceLocalEdgeName(ref):
     """FreeCAD-CH (ops#1381): the "EdgeK" of a Face + Edge pick, else "" (a joint saved before
     ops#1381 holds there the K-th edge of the face)."""
@@ -303,9 +308,20 @@ class Joint:
         another circle now where it was: the picked one is followed); two edges giving the
         connector: the saved index stays."""
         prop = f"FaceLocalEdge{index + 1}"
-        saved = getattr(joint, prop, "")
-        if getattr(self, "resolvingFaceEdge", False) or getattr(joint, f"Detach{index + 1}", False):
+        value = getattr(joint, prop, "")
+        saved = value[len(SETTLED) :] if value.startswith(SETTLED) else value
+        # decided once, at the first read after the open, while Placement1/2 are still the
+        # connector the file saved; later reads (whose placements this build wrote) never re-match
+        # (review r3, R3-transient)
+        if value.startswith(SETTLED) or getattr(self, "resolvingFaceEdge", False):
             return saved
+        if getattr(joint, f"Detach{index + 1}", False):
+            return saved
+
+        def settle(name):
+            setattr(joint, prop, SETTLED + name)
+            return name
+
         obj = UtilsAssembly.getObject(ref)
         try:
             count = len(obj.Shape.getElement(UtilsAssembly.getElementName(ref[1][0])).Edges)
@@ -330,21 +346,19 @@ class Joint:
 
         self.resolvingFaceEdge = True
         try:
-            if gives(saved):
-                return saved
+            savedGives = gives(saved)
             names = [f"Edge{i}" for i in range(1, count + 1) if f"Edge{i}" != saved]
-            matches = [name for name in names if gives(name)]
+            matches = [] if savedGives else [name for name in names if gives(name)]
         finally:
             self.resolvingFaceEdge = False
-        if len(matches) != 1 or kind(matches[0]) is None or kind(matches[0]) == kind(saved):
-            return saved
+        if savedGives or len(matches) != 1 or kind(matches[0]) is None or kind(matches[0]) == kind(saved):
+            return settle(saved)
         App.Console.PrintWarning(
             f"{joint.Label}: the face's {saved} of a pick saved before ops#1381 is now a "
             f"{kind(saved) or 'missing edge'}; the face was renumbered, so its {matches[0]}, which "
             f"gives the joint's saved connector, is kept instead.\n"
         )
-        setattr(joint, prop, matches[0])
-        return matches[0]
+        return settle(matches[0])
 
     def createProperties(self, joint):
         self.migrationScript(joint)
