@@ -686,7 +686,8 @@ names it.
 | `fix/i1470-piece-witness` | fix | ops#1470 | - | `integration` `ea729343c8` | `81346e7567` (fork PR 739), 2026-12-19 | never (fork fix; a split keeps a piece whose witnesses an edit renamed) |
 | `fix/i1453-tangent-held-point` | fix | ops#1453 | - | `integration` `afe7b78b46` | `423efa8e2c` (fork PR 742), 2026-12-19 | never (fork fix; an edge tangency at a held shared point goes to the solver as angle-via-point) |
 | `fix/i1473-gui-suites` | fix | ops#1473 | - | `integration` `dfb44a96f4` | `89e4ab6a7b` (fork PR 751), 2026-12-20 | never (fork GUI fix; the face pattern dialog's OK or Cancel right after a change no longer hangs; an elided preview warning goes with its dialog; stale GUI tests updated) |
-| `fix/i1477-transformed-reject-timer` | fix | ops#1477 | - | `fix/i1473-gui-suites` `95f4676603` | (fork PR 754) | never (fork GUI fix; Cancel right after a change in a pattern dialog drops its pending update first) |
+| `fix/i1477-transformed-reject-timer` | fix | ops#1477 | - | `fix/i1473-gui-suites` `95f4676603` | `afeb6bf405` (fork PR 754), 2026-12-20 | never (fork GUI fix; Cancel right after a change in a pattern dialog drops its pending update first) |
+| `fix/i1434-dialog-open-speed` | fix | ops#1434 | - | `integration` `afe7b78b46` | (fork PR 744) | never (fork GUI speed-up: a dialog's open and Cancel move only the bar's row in the Features list; the card tidies with one walk) |
 
 ## Fork-only commits in carried topics
 

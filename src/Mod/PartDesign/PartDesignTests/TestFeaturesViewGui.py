@@ -386,6 +386,30 @@ class TestFeaturesViewGui(unittest.TestCase):
         self.assertEqual(self.doc.UndoCount, undo)
         self.assertIn("while a dialog or an edit is open", self.message())
 
+    def testEditMovesOnlyTheBarRow(self):
+        """Entering and leaving edit moves the bar: the rows it passes keep their items,
+        and only their held state is written (ops#1434)."""
+        labels = [label for label in self.expected if label != "|"]
+        # the items themselves, held here (marking them with setData would count as a rename)
+        items = {label: self.item(label) for label in labels}
+        pump()
+        guiDoc = Gui.getDocument(self.doc.Name)
+        guiDoc.setEdit(self.padA, 0)
+        self.assertTrue(waitFor(lambda: self.rows().index("|") < len(labels)), self.rows())
+        bar = self.rows().index("|")
+        self.assertEqual([r for r in self.rows() if r != "|"], labels)
+        for i, label in enumerate(labels):
+            self.assertIs(self.item(label), items[label], "%s was made anew" % label)
+            if i < bar:
+                self.assertFalse(self.held(label), label)
+        # what is held below the bar is featureRows' word (PocketB, Body2's tip, is not)
+        self.assertTrue(self.held("Pocket1"))
+        guiDoc.resetEdit()
+        self.assertTrue(waitFor(lambda: self.rows() == self.expected), self.rows())
+        for label in labels:
+            self.assertIs(self.item(label), items[label], "%s was made anew" % label)
+            self.assertFalse(self.held(label), label)
+
     # ---------------------------------------------------------------------------- selection
 
     def testSelectionBothWays(self):

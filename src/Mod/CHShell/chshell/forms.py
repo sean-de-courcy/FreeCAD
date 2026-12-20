@@ -1369,7 +1369,8 @@ def tidy(panel):
         if not frame.isHidden():
             frame.hide()
         break
-    lists = [lw for name in FITTED_LISTS for lw in util.descendants(panel, QtWidgets.QListWidget, name)]
+    # one walk for all the names (a walk per name cost the card 2 ms each time it tidied)
+    lists = [lw for lw in util.descendants(panel, QtWidgets.QListWidget) if lw.objectName() in FITTED_LISTS]
     for lw in lists:
         rows = max(1, min(lw.count(), 6))
         row = lw.sizeHintForRow(0) if lw.count() else lw.fontMetrics().height() + 6
