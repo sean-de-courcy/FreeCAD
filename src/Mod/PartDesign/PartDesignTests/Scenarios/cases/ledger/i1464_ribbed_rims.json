@@ -1,0 +1,10 @@
+{
+"entries": {
+"RimLonePieceRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"},
+"RimLonePieceUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"},
+"RimPieceBetweenRibsRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"},
+"RimPieceBetweenRibsUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"},
+"RimPieceSymmetricRibsRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"},
+"RimPieceSymmetricRibsUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review prc2f32o-r1", "issue": "ops#1464", "tier": "F"}
+}
+}
