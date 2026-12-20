@@ -63,6 +63,7 @@ from SketcherTests.TestSketchRound3Gui import (  # FreeCAD-CH, ops#640 (sketch r
     TestSketchModelArcMidpointOnFaceGui,
     TestSketchConflictKeptGui,
     TestSketchOverdefinedRedGui,
+    TestSketchQuietRepeatGui,  # FreeCAD-CH, ops#1455 PR 4
     TestSketchOnshapeConstraintsGui,
     TestSketchOnshapeShapesGui,
 )
@@ -124,6 +125,7 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
     and TestSketchModelInferenceOnFaceGui
     and TestSketchConflictKeptGui
     and TestSketchOverdefinedRedGui
+    and TestSketchQuietRepeatGui
     and TestSketchOnshapeConstraintsGui
     and TestSketchOnshapeShapesGui
     and TestSketchToolbarFeaturesGui

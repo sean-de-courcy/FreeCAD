@@ -476,9 +476,23 @@ class TestSketchConflictKeptGui(Round3GuiCase):
 
 class TestSketchOverdefinedRedGui(Round3GuiCase):
     """Rank 51: only the over-defined entities are red, not the whole sketch orange (gap S31).
-    Line 0 carries two Horizontal constraints (one redundant); lines 1 and 2 are free."""
+    Line 0 carries two Horizontal constraints (one redundant); lines 1 and 2 are free.
+
+    Pinned to the FreeCAD keymap (ops#1455 PR 4, c909 12-20): a repeat that holds is added
+    silently under Onshape's (PL1d; TestSketchQuietRepeatGui below), so here the stock path keeps
+    upstream's whole sketch in its invalid colour. Rank 51's red-only-the-conflict under Onshape's
+    keymap is TestSketchDiagnosisGui's testConflictLinkSelectsAndListsIt."""
 
     RED = (0.87, 0.12, 0.12)
+    KEYMAP = "FreeCAD"
+
+    @staticmethod
+    def invalid_colour():
+        """The invalid sketch's colour: the preferences', else the default orange #FF6D00"""
+        packed = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/View").GetUnsigned(
+            "InvalidSketchColor", 0xFF6D00FF
+        )
+        return tuple(((packed >> shift) & 0xFF) / 255.0 for shift in (24, 16, 8))
 
     @staticmethod
     def edge_colour():
@@ -491,6 +505,7 @@ class TestSketchOverdefinedRedGui(Round3GuiCase):
 
     def setUp(self):
         super().setUp()
+        self.set_param("User parameter:BaseApp/Preferences/General", "String", "Keymap", self.KEYMAP)
         self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)))
         self.sketch.addGeometry(Part.LineSegment(V(0, 5, 0), V(10, 8, 0)))
         self.sketch.addGeometry(Part.LineSegment(V(0, 9, 0), V(4, 12, 0)))
@@ -517,9 +532,27 @@ class TestSketchOverdefinedRedGui(Round3GuiCase):
         return all(abs(a - e) < 0.02 for a, e in zip(colour, expected))
 
     def test_only_the_redundant_line_is_red(self):
+        """The FreeCAD keymap: upstream's mark, the whole redundant sketch in the invalid colour"""
         colours = self.curve_colours()
-        self.assertEqual(sum(self.near(c, self.RED) for c in colours), 1, colours)
-        self.assertEqual(sum(self.near(c, self.edge_colour()) for c in colours), 2, colours)
+        self.assertEqual(sum(self.near(c, self.invalid_colour()) for c in colours), 3, colours)
+        self.assertEqual(sum(self.near(c, self.RED) for c in colours), 0, colours)
+
+
+class TestSketchQuietRepeatGui(TestSketchOverdefinedRedGui):
+    """Rank 51's sketch under Onshape's keymap (ops#1455 PR 4): the second Horizontal repeats the
+    first and holds, so it is added silently, as Onshape adds it (PL1d): no line red, all three
+    in their own colour"""
+
+    KEYMAP = "Onshape"
+
+    def test_only_the_redundant_line_is_red(self):
+        """Not run here: the FreeCAD keymap's expectation"""
+
+    def test_a_repeat_that_holds_is_quiet(self):
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+        colours = self.curve_colours()
+        self.assertEqual(sum(self.near(c, self.RED) for c in colours), 0, colours)
+        self.assertEqual(sum(self.near(c, self.edge_colour()) for c in colours), 3, colours)
 
 
 class TestSketchOnshapeConstraintsGui(Round3GuiCase):

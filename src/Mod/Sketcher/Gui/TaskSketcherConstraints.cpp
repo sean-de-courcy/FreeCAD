@@ -1671,13 +1671,10 @@ void TaskSketcherConstraints::processSelectionBuffer()
     }
     ui->listWidgetConstraints->selectionModel()->select(selectionObj, QItemSelectionModel::Select);
 
-    // Scroll only if single item selected
-    if (selectionBuffer.size() == 1 && selectionBuffer[0].select) {
-        SketcherGui::scrollTo(ui->listWidgetConstraints, ui->listWidgetConstraints->row(selectionBuffer[0].item), true);
-    }
-    else if (Gui::ForkKeymap::isOnshape()) {
-        // FreeCAD-CH (ops#1455 PR 4, 3a): several selected at once (the conflict link selects its
-        // constraints): the list shows the first of them, which becomes its current row
+    if (Gui::ForkKeymap::isOnshape()) {
+        // FreeCAD-CH (ops#1455 PR 4, 3a): what was just selected, one or several at once (the
+        // conflict link selects its constraints): the list shows the first of them, which becomes
+        // its current row
         int first = -1;
         for (const auto& update : selectionBuffer) {
             const int row = ui->listWidgetConstraints->row(update.item);
@@ -1689,6 +1686,10 @@ void TaskSketcherConstraints::processSelectionBuffer()
             ui->listWidgetConstraints->setCurrentRow(first, QItemSelectionModel::NoUpdate);
             SketcherGui::scrollTo(ui->listWidgetConstraints, first, true);
         }
+    }
+    // Scroll only if single item selected
+    else if (selectionBuffer.size() == 1 && selectionBuffer[0].select) {
+        SketcherGui::scrollTo(ui->listWidgetConstraints, ui->listWidgetConstraints->row(selectionBuffer[0].item), true);
     }
 
     if (specialFilterMode == SpecialFilterType::Selected) {
