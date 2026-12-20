@@ -8819,6 +8819,9 @@ struct ContractContext
     std::size_t selected {0};
 };
 thread_local ContractContext lastContract;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/// The context the last verdict on this thread consumed, kept for the feature's later replacements
+/// of the shape it judged (step 9: report-only verdicts on them; cleared by the next outermost scope)
+thread_local ContractContext judgedContract;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// An environment variable's value, empty when unset
 std::string contractEnv(const char* name)
@@ -8962,6 +8965,7 @@ public:
         // A new outermost fillet or chamfer: an earlier one's context is never judged on its result
         if (!innermost) {
             lastContract = ContractContext();
+            judgedContract = ContractContext();
         }
         if (!on) {
             return;
@@ -9154,6 +9158,9 @@ private:
         lastContour = contour;
         lastDistances = distances;
         raws.push_back(raw);
+        inputs.push_back(input);
+        contours.push_back(contour);
+        distanceSets.push_back(distances);
         if (!path().empty()) {
             rows += head(which.c_str(), "occt", labels) + '\t'
                 + measure(raw, input, contour, distances) + '\n';
@@ -9172,6 +9179,7 @@ private:
                 return shape.IsSame(raw);
             });
             const char* by = same ? "occt" : (lastConstructed ? "constructed" : "other");
+            takeAttemptOf(shape);
             // Step 8: what the feature's verdict measures its result against, from the outermost
             // constant-radius fillet only
             if (fillet && depth == 0 && contractEnforced() && std::abs(size1 - size2) <= 1e-9
@@ -9215,7 +9223,42 @@ private:
     int depth {0};
     int attempts {0};
     ContractScope* outer {nullptr};
+    /// ops#1303 step 9: the attempt the result came from, so a rejected later attempt (the
+    /// reverse-order retry on its own copy) is never what the result is measured against: the
+    /// attempt whose raw result shares the most faces with it, else the last one, as before (a
+    /// result that shares no face with any, the construction's)
+    void takeAttemptOf(const TopoDS_Shape& shape)
+    {
+        if (raws.empty()) {
+            return;
+        }
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        std::size_t best = raws.size() - 1;
+        int most = 0;
+        for (std::size_t k = 0; k < raws.size(); ++k) {
+            if (shape.IsSame(raws[k])) {
+                best = k;
+                break;
+            }
+            int shared = 0;
+            for (TopExp_Explorer xf(raws[k], TopAbs_FACE); xf.More(); xf.Next()) {
+                shared += faces.Contains(xf.Current()) ? 1 : 0;
+            }
+            if (shared > most) {
+                most = shared;
+                best = k;
+            }
+        }
+        lastInput = inputs[best];
+        lastContour = contours[best];
+        lastDistances = distanceSets[best];
+    }
+
     std::vector<TopoDS_Shape> raws;
+    std::vector<TopoDS_Shape> inputs;
+    std::vector<std::vector<TopoDS_Shape>> contours;
+    std::vector<std::vector<double>> distanceSets;
     TopoDS_Shape lastInput;
     std::vector<TopoDS_Shape> lastContour;
     std::vector<double> lastDistances;
@@ -9372,15 +9415,35 @@ TopoDS_Shape contractSolids(const TopoDS_Shape& shape)
 }
 }  // namespace
 
-std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
+namespace
 {
+
+/// FREECAD_CH_FILLET_CONTRACT_ENFORCE=all: every verdict written is enforced, an unmeasured one
+/// too (step 9; trial runs only: its verdict lines are a later PR's change list)
+bool contractEnforceAll()
+{
+    static const bool value = contractEnv("FREECAD_CH_FILLET_CONTRACT_ENFORCE") == "all";
+    return value;
+}
+
+/// The verdict on \a input against \a context, its report line labelled \a label. \a late: a
+/// shape the feature made after the verdict, so the returned-shape rule (fx 9) does not apply;
+/// \a roundOnly: its change in volume is not the round's (a run-out cut), so sign and rho are
+/// not judged. \a unmeasured is set where the measure could not run.
+std::string contractJudge(
+    const ContractContext& context,
+    const TopoDS_Shape& input,
+    const char* label,
+    bool late,
+    bool roundOnly,
+    bool& unmeasured
+)
+{
+    unmeasured = false;
     const TopoDS_Shape result = contractSolids(input);
-    if (!lastContract.set || result.IsNull()) {
-        lastContract = ContractContext();
+    if (result.IsNull()) {
         return {};
     }
-    const ContractContext context = std::move(lastContract);
-    lastContract = ContractContext();
     const auto start = std::chrono::steady_clock::now();
     const double r = context.radius * contractScale();
     const TopoDS_Shape inputSolids = contractSolids(context.input);
@@ -9389,11 +9452,11 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
     try {
         Part::SignalException sig;
         measures = measureContractCopy(result, inputSolids, context.contour, true, r, r, -1, {});
-        why = contractVerdict(measures, r);
+        why = FilletFallback::contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
         // rails, centre, ball and validity stay on what the feature gets (fx 9)
-        if (!context.returned.IsNull() && !context.returned.IsSame(input)
+        if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
             && std::any_of(why.begin(), why.end(), [](const std::string& w) {
                    return w == "sign" || w == "rho";
                })) {
@@ -9407,7 +9470,7 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
                 -1,
                 {}
             );
-            const std::vector<std::string> whyReturned = contractVerdict(returned, r);
+            const std::vector<std::string> whyReturned = FilletFallback::contractVerdict(returned, r);
             if (whyReturned.empty() || whyReturned.front() != "unmeasured") {
                 why.erase(
                     std::remove_if(
@@ -9429,6 +9492,16 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
     catch (...) {
         why = {"unmeasured"};
     }
+    if (roundOnly) {
+        why.erase(
+            std::remove_if(
+                why.begin(),
+                why.end(),
+                [](const std::string& w) { return w == "sign" || w == "rho"; }
+            ),
+            why.end()
+        );
+    }
     if (!contractPath().empty()) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start
@@ -9436,7 +9509,7 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
                             .count();
         std::ostringstream line;
         line.precision(6);
-        line << "fillet\t0\tverdict\t" << context.by << '\t' << context.selected << '\t'
+        line << "fillet\t0\t" << label << '\t' << context.by << '\t' << context.selected << '\t'
              << context.radius << '\t' << context.radius << '\t';
         for (std::size_t i = 0; i < why.size(); ++i) {
             line << (i ? "," : "") << why[i];
@@ -9448,6 +9521,7 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
         file << line.str();
     }
     if (why.empty() || why.front() == "unmeasured") {
+        unmeasured = !why.empty();
         return {};
     }
     std::vector<std::string> said;
@@ -9488,6 +9562,50 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
         }
         return list;
     }() + ")";
+}
+
+const char* const contractUnmeasuredText
+    = "The fillet's result could not be checked against the round of its radius (dress-up "
+      "contract: unmeasured)";
+}  // namespace
+
+std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
+{
+    if (!lastContract.set || contractSolids(input).IsNull()) {
+        lastContract = ContractContext();
+        return {};
+    }
+    ContractContext context = std::move(lastContract);
+    lastContract = ContractContext();
+    bool unmeasured = false;
+    std::string text = contractJudge(context, input, "verdict", false, false, unmeasured);
+    // ops#1303 step 9: kept for the route's later verdicts only where they run (a normal run
+    // holds no shape past the feature's verdict)
+    judgedContract = !contractPath().empty() || contractEnforceAll() ? std::move(context)
+                                                                     : ContractContext();
+    if (unmeasured && contractEnforceAll()) {
+        return contractUnmeasuredText;
+    }
+    return text;
+}
+
+void FilletFallback::contractForget()
+{
+    judgedContract = ContractContext();
+}
+
+std::string FilletFallback::contractLate(const TopoDS_Shape& shape, const char* route, bool roundOnly)
+{
+    if (!judgedContract.set || (contractPath().empty() && !contractEnforceAll())) {
+        return {};
+    }
+    bool unmeasured = false;
+    const std::string label = std::string("verdict-") + route;
+    std::string text = contractJudge(judgedContract, shape, label.c_str(), true, roundOnly, unmeasured);
+    if (!contractEnforceAll()) {
+        return {};
+    }
+    return unmeasured ? std::string(contractUnmeasuredText) : text;
 }
 
 namespace

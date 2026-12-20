@@ -2192,6 +2192,34 @@ bool isClosedTwin(std::string_view name)
     });
 }
 
+/* True if \a candidate's top section is \a oldName's but for the closed edge's twin marks (ops#1464):
+ * the same op code and iteration tag, its flags the old ones plus ORD and CLS, the old top no twin.
+ * A refine that fused an edge's pieces into one closed edge has a later fillet or cut place the
+ * pieces it makes as twins from the seam (`<k>of<n>;MOD,ORD,CLS`), where the piece it split
+ * before gave `0;MOD`. Such a twin is the old element only where it holds the old place unchanged.
+ */
+bool topAgreesButClosedTwin(std::string_view oldName, std::string_view candidate)
+{
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    const auto candidateSections = NameAncestry::splitSections(candidate);
+    if (oldSections.empty() || candidateSections.empty()) {
+        return false;
+    }
+    const DecodedMappedSection& oldTop = decodeSection(oldSections.back());
+    const DecodedMappedSection& top = decodeSection(candidateSections.back());
+    if (oldTop.opCode != top.opCode || oldTop.iterationTag != top.iterationTag
+        || oldTop.hasMapperFlag(orderedFlag) || oldTop.hasMapperFlag(closedTwinFlag)
+        || !top.hasMapperFlag(orderedFlag) || !top.hasMapperFlag(closedTwinFlag)) {
+        return false;
+    }
+    std::vector<std::string> flags = oldTop.mapperFlags;
+    flags.emplace_back(orderedFlag);
+    flags.emplace_back(closedTwinFlag);
+    std::sort(flags.begin(), flags.end());
+    flags.erase(std::unique(flags.begin(), flags.end()), flags.end());
+    return flags == sortedFlags(top);
+}
+
 /* True if the last section of \a name carries a role in its Index (A2's crossing roles, `in` and
  * `out`: Data::isRoleValue()): the side its edge goes to, which an edit that draws the edge the
  * other way flips, so that a lone crossing takes its twin's role (PR 390 round 2d).
@@ -3307,6 +3335,26 @@ bool hitWithinOldEdge(
 namespace
 {
 
+/* True if \a now lies on the saved edge's curve (a line or a circle, OldExtent) and holds all of
+ * its saved extent: a join the old element is in again (ops#1464).
+ */
+bool holdsOldEdge(
+    const ElementFingerprint& saved,
+    const ElementFingerprint& now,
+    double diagonal,
+    const GeometryTolerances& tolerances,
+    double distance
+)
+{
+    const double eps = distance * std::max(1.0, diagonal);
+    auto extent = OldExtent::of(saved, eps, tolerances, &now);
+    if (!extent) {
+        return false;
+    }
+    auto range = extent->interval(now);
+    return range && extent->overlap(*range) >= extent->length - eps;
+}
+
 bool isPlane(const ElementFingerprint& fp)
 {
     return fp.isValid() && fp.type == 'F' && fp.kind == "Plane" && fp.size && fp.center
@@ -3798,6 +3846,50 @@ std::optional<std::pair<long, long>> rankOf(const std::string& count)
         return std::nullopt;
     }
     return std::make_pair(std::stol(count.substr(0, of)), std::stol(count.substr(of + 2)));
+}
+
+}  // namespace
+
+namespace
+{
+
+/* True if \a name is \a oldName's ordered twin group joined back into one element (ops#1464):
+ * \a oldName's top section carries ORD and A2's `<k>of<n>` counter (n >= 2), no closed edge's
+ * mark; \a name's top is the same section with no counter and its flags the old ones without
+ * ORD; every section below the top is the same. A refine named a rim's two arcs from the same
+ * two faces, told apart only by their order; a later refine fuses them into one closed edge named
+ * from those faces alone. Only the name: the caller checks that it holds the old element's extent.
+ */
+bool isOrderedTwinJoinOf(std::string_view name, std::string_view oldName)
+{
+    const auto sections = NameAncestry::splitSections(name);
+    const auto oldSections = NameAncestry::splitSections(oldName);
+    if (sections.empty() || sections.size() != oldSections.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i + 1 < sections.size(); ++i) {
+        if (sections[i] != oldSections[i]) {
+            return false;
+        }
+    }
+    const DecodedMappedSection& top = decodeSection(sections.back());
+    const DecodedMappedSection& oldTop = decodeSection(oldSections.back());
+    const auto rank = rankOf(oldTop.duplicateCount);
+    if (!rank || rank->second < 2 || !oldTop.hasMapperFlag(orderedFlag)
+        || oldTop.hasMapperFlag(closedTwinFlag) || top.hasMapperFlag(orderedFlag)
+        || top.hasMapperFlag(closedTwinFlag)
+        || !(top.duplicateCount.empty() || top.duplicateCount == "0"
+             || top.duplicateCount == Data::EMPTY_VALUE)
+        || top.opCode != oldTop.opCode || top.iterationTag != oldTop.iterationTag
+        || top.index != oldTop.index || top.elementType != oldTop.elementType
+        || top.referenceIDs != oldTop.referenceIDs || top.linkedNames != oldTop.linkedNames
+        || top.connectedElements != oldTop.connectedElements) {
+        return false;
+    }
+    std::vector<std::string> flags = top.mapperFlags;
+    flags.emplace_back(orderedFlag);
+    std::sort(flags.begin(), flags.end());
+    return flags == sortedFlags(oldTop);
 }
 
 }  // namespace
@@ -6306,6 +6398,38 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     std::map<std::pair<const Pool*, std::string>, std::vector<signed char>> lineageMakers;
     std::vector<signed char> noMaker;
 
+    // FreeCAD-CH (ops#1464): the one element an ordered twin group was joined back into (a
+    // refine's rim arcs named from the same two faces, fused into one closed edge by a later
+    // refine): its name the old one's but for the counter and ORD (isOrderedTwinJoinOf()), no
+    // member of the old group left in the pool, and on the saved curve holding the saved extent.
+    // It is the old element joined again on one curve (ops#1165), not its twin.
+    auto orderedTwinRejoin = [&](const Pool& pool,
+                                 int k,
+                                 std::string_view oldName,
+                                 const ElementFingerprint* saved) {
+        const auto& names = pool.elements[k].names;
+        if (!saved || saved->type != 'E' || oldName.empty()
+            || std::none_of(names.begin(), names.end(), [&](const auto& n) {
+                   return isOrderedTwinJoinOf(n, oldName);
+               })) {
+            return false;
+        }
+        for (std::size_t j = 0; j < pool.elements.size(); ++j) {
+            const auto& others = pool.elements[j].names;
+            if (static_cast<int>(j) != k
+                && std::any_of(others.begin(), others.end(), [&](const auto& n) {
+                       // the old name itself (in any spelling) or one of its twins
+                       return sameUpToOrder(n, oldName, true);
+                   })) {
+                return false;
+            }
+        }
+        return holdsOldEdge(*saved,
+                            fingerprintOf(pool.elements[k]),
+                            input.diagonal,
+                            input.tolerances,
+                            input.continuationDistance);
+    };
     for (auto& [key, members] : groups) {
         GroupState& state = states.emplace_back();
         state.members = &members;
@@ -6935,7 +7059,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool joined = std::any_of(names.begin(), names.end(), [&](const auto& n) {
                 return NameAncestry::isUnjoinedPieceOf(n, oldName)
                     || NameAncestry::isRejoinOf(n, oldName);
-            });
+            }) || orderedTwinRejoin(pool, k, oldName, savedFingerprint(members));
             if (!joined && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                     return isTwinName(n, oldName);
                 })) {
@@ -7248,7 +7372,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                        return NameAncestry::isPieceOf(n, oldName)
                            || NameAncestry::isIndexPieceOf(n, oldName)
                            || NameAncestry::isRejoinOf(n, oldName);
-                   });
+                   })
+                || orderedTwinRejoin(pool, k, oldName, saved);
             const ElementFingerprint& own = fingerprintOf(pool.elements[k]);
             if (!exempt && intrinsicAgrees(*saved, own, input.tolerances)) {
                 const bool there
@@ -7905,9 +8030,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 })) {
                 splitUnjoined = true;
             }
-            if (!piece && std::any_of(names.begin(), names.end(), [&](const auto& n) {
-                    return NameAncestry::isRejoinOf(n, oldName);
-                })) {
+            // An ordered twin group joined back into one edge is the old element joined again
+            // too (ops#1464)
+            if (!piece
+                && (std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                        return NameAncestry::isRejoinOf(n, oldName);
+                    })
+                    || orderedTwinRejoin(pool, k, oldName, saved))) {
                 rejoins.push_back(k);
             }
             (piece ? pieces : others).push_back(k);
@@ -8627,8 +8756,44 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 sameSource = sameSource && standing == 1;
             }
+            // A closed edge's twin that a name match found, its top the old name's but for the
+            // twin marks, in the old name's copies, holding the saved place unchanged and alone
+            // there (ops#1464):
+            // a refine fused the pieces, so the split the old name was made by is counted from
+            // the seam now. Moved, or another listed element at the place too, it is no evidence.
+            auto closedTwinAtPlace = [&](int position) {
+                if (!state.saved) {
+                    return false;
+                }
+                const auto& names = state.pool->elements[position].names;
+                if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
+                        return topAgreesButClosedTwin(state.oldName, n)
+                            && copyContexts(n) == copyContexts(state.oldName)
+                            && (state.matchedNames.count(n) > 0 || related(n));
+                    })) {
+                    return false;
+                }
+                auto atPlace = [&](int e) {
+                    return atSamePlace(*state.saved,
+                                       fingerprintOf(state.pool->elements[e]),
+                                       input.diagonal,
+                                       input.tolerances,
+                                       input.continuationDistance);
+                };
+                // Alone at the place in the whole pool, not only among tier 1's survivors: a
+                // compound's coincident edge (review c2f31 skeptic, 2)
+                if (!atPlace(position)) {
+                    return false;
+                }
+                for (std::size_t e = 0; e < state.pool->elements.size(); ++e) {
+                    if (static_cast<int>(e) != position && atPlace(static_cast<int>(e))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
             bool evidenced = k >= 0
-                && (state.geometric || sameSource || state.rejoined
+                && (state.geometric || sameSource || state.rejoined || closedTwinAtPlace(k)
                     || (state.indexed && state.fromIndex.count(k) > 0)
                     || (derivedPartner
                             ? state.geometryTier == 3
