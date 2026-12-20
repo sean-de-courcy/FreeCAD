@@ -1066,8 +1066,9 @@ class Joint:
         name = lambda ref: ref[0].Name if ref and ref[0] is not None else None
         prev1, prev2 = name(getattr(joint, "Reference1", None)), name(getattr(joint, "Reference2", None))
         # FreeCAD-CH (ops#1381): the picks given are named the new way (the producers'), except
-        # a stored pick passed back unchanged (the panel's), which keeps its kept face index; a
-        # pick still kept face-local is converted first
+        # a stored pick passed back unchanged (the panel's), which keeps its kept face index
+        # (restoreKept, once the picks are assigned and ordered); a pick still kept face-local is
+        # converted first
         self.convertFaceLocalEdges(joint)
         kept = {}
         for i in (1, 2):
@@ -1076,12 +1077,24 @@ class Joint:
                 if old is not None and old[0] is not None:
                     kept[(old[0].Name, tuple(old[1]))] = getattr(joint, f"FaceLocalEdge{i}")
                 setattr(joint, f"FaceLocalEdge{i}", "")
-        for i, ref in enumerate(refs[:2], 1):
-            if ref and ref[0] is not None and (ref[0].Name, tuple(ref[1])) in kept:
-                setattr(joint, f"FaceLocalEdge{i}", kept[(ref[0].Name, tuple(ref[1]))])
+
+        def restoreKept():
+            # by value, after every assignment and swap: a kept index is never in another pick's
+            # slot while a recompute reads it (review r2, R2-swapkept)
+            restored = False
+            for i in (1, 2):
+                ref = getattr(joint, f"Reference{i}", None)
+                key = (ref[0].Name, tuple(ref[1])) if ref and ref[0] is not None else None
+                if key in kept:
+                    setattr(joint, f"FaceLocalEdge{i}", kept[key])
+                    restored = True
+            if restored:
+                joint.recompute()
 
         if len(refs) >= 1:
             joint.Reference1 = refs[0]
+            if len(refs) < 2:
+                restoreKept()
         else:
             joint.Reference1 = None
             joint.Placement1 = App.Placement()
@@ -1097,6 +1110,7 @@ class Joint:
             joint.Reference2 = refs[1]
 
             self.ensureUnconnectedIsSecondRef(joint)
+            restoreKept()
             if hasattr(joint, "PicksSwapped"):
                 swapped = name(joint.Reference1) != firstPick
                 if joint.PicksSwapped != swapped:
