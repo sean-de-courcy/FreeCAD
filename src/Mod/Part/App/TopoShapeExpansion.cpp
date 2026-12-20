@@ -8749,7 +8749,13 @@ struct DressUpOutcome
 {
     bool failed {false};
     bool thin {false};
+    /// The result is invalid: as cut where touchCut holds a cut, else OCCT's own result
     bool invalid {false};
+    /// OCCT's result with the touches of its edges cut (Part::cutTouches(), ops#1471), measured in
+    /// place of OCCT's own so that both sides of a touch take the same route; empty without one
+    Part::TouchCut touchCut;
+    /// OCCT's own result, uncut, is invalid
+    bool rawInvalid {false};
     /// A chamfer whose edge ends in a cusp (FilletFallback::endsInCusp()), whether OCCT's result
     /// is valid or not: the exact construction, or an error that names the edge (kernel layer
     /// step 1, ops#640)
@@ -9659,6 +9665,23 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             // A face of zero width (ops#298): the exact construction builds it at the limit
             out.thin = !out.failed && !FilletFallback::thinFace(maker->Shape(), base).IsNull();
             out.invalid = !out.failed && !out.thin && builtInvalid(*maker, base);
+            out.rawInvalid = out.invalid;
+            // ops#1471: the touches cut first, and the result measured as cut, so that OCCT's
+            // invalid result where the band's edge touches a hole exactly (made valid by the cut)
+            // goes the way its valid result a little off the touch goes
+            if (!out.failed && !out.thin) {
+                // Checked on the faces the dress-up changed only (the whole-shape check is what
+                // checkValidChanged() spares); a cut that leaves them invalid is dropped
+                out.touchCut = Part::cutTouches(maker->Shape(), base, false);
+                if (out.touchCut.count) {
+                    if (KernelBudget::checkValidChanged(out.touchCut.shape, base)) {
+                        out.invalid = false;
+                    }
+                    else {
+                        out.touchCut = Part::TouchCut();
+                    }
+                }
+            }
             // Case Base #76: at a cusp OCCT's chamfer can be valid and wrong (oracle 17 Q-CUSP:
             // removing ten times Onshape's volume, a face running out of the body)
             out.cusp = !out.failed && !out.thin && request.kind == FilletFallback::Kind::Chamfer
@@ -9671,7 +9694,12 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             // the preferred construction above refused, its reason stands)
             out.reflexFirst = reflex && !out.failed && !out.thin && !out.invalid && !out.turns;
             if (!out.failed && !out.thin && !out.invalid && !out.cusp && !out.turns && !out.ring) {
-                out.wrongWay = FilletFallback::wrongWay(maker->Shape(), base, edges, request);
+                out.wrongWay = FilletFallback::wrongWay(
+                    out.touchCut.count ? out.touchCut.shape : maker->Shape(),
+                    base,
+                    edges,
+                    request
+                );
             }
             // ops#990: the feature refused OCCT's valid result on an earlier build
             out.refused = refusedScope && !out.failed && !out.thin && !out.invalid;
@@ -11170,7 +11198,14 @@ void joinFilletBlendSeams(TopoShape& fillet, std::vector<TopoDS_Face>& blends)
                                          << report.deviation << " mm");
 }
 
-void makeFilletRollingBall(TopoShape& fillet, const std::vector<TopoDS_Face>& blends, double radius)
+/// \a touched: buildDressUp() cut a touch in this result (ops#1471), the one case whose declined
+/// split contact is reported
+void makeFilletRollingBall(
+    TopoShape& fillet,
+    const std::vector<TopoDS_Face>& blends,
+    double radius,
+    bool touched
+)
 {
     const RollingBallBlend::Report report
         = RollingBallBlend::correct(fillet.getShape(), blends, radius);
@@ -11188,6 +11223,14 @@ void makeFilletRollingBall(TopoShape& fillet, const std::vector<TopoDS_Face>& bl
             "The fillet's blend is not the surface of a rolling ball (off by "
                 << report.residualBefore << " mm), and its correction refused: " << report.reason
         );
+    }
+    else if (touched && report.reason.find("a contact edge split at a vertex") != std::string::npos) {
+        // A hole touching the band splits its contact edge there (cutTouches): the correction
+        // doesn't move a vertex another edge holds, so OCCT's blend stays (ops#1471). Only where
+        // the cut ran: a contact split at a T-junction with no touch declines the same way, quietly
+        // as before (review r1 2). OCCT's own split of a touch (dz < 0) stays quiet too
+        FC_WARN("The fillet's blend is left as OCCT built it, not corrected to a rolling ball: "
+                << report.reason);
     }
 }
 }  // namespace
@@ -11782,6 +11825,107 @@ mitreMap(const TopoShape& input,
 
 }  // namespace
 
+namespace
+{
+/** A dress-up maker's history followed by the cut of its result's touches (FreeCAD-CH, ops#1471,
+ * notes/fillet-touch-canonical-names-1471.md): the touches are cut before the result is named, so
+ * a cut edge's pieces are named as the maker names the pieces of an edge it splits itself, from
+ * what the edge is modified or generated from (an edge the maker kept: from itself), and an edge
+ * or vertex the maker made without a source stays without one (named from its faces, UPP). As
+ * MapperBooleanJoin does for the joins of a Boolean's pieces (ops#1223 E2) */
+struct MapperTouchCut: TopoShape::Mapper
+{
+    BRepBuilderAPI_MakeShape& maker;
+    const Part::TouchCut& touchCut;
+    MapperTouchCut(BRepBuilderAPI_MakeShape& maker, const Part::TouchCut& touchCut)
+        : maker(maker)
+        , touchCut(touchCut)
+    {}
+    void add(const TopoDS_Shape& shape) const
+    {
+        for (const TopoDS_Shape& s : _res) {
+            if (s.IsSame(shape)) {
+                return;
+            }
+        }
+        _res.push_back(shape);
+    }
+    void follow(const TopTools_ListOfShape& made) const
+    {
+        for (const TopoDS_Shape& shape : made) {
+            for (const TopoDS_Shape& now : touchCut.image(shape)) {
+                add(now);
+            }
+        }
+    }
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override
+    {
+        _res.clear();
+        try {
+            follow(maker.Modified(s));
+            // a shape the maker kept as it was and the cut rebuilt
+            const std::vector<TopoDS_Shape> now = touchCut.image(s);
+            if (now.size() != 1 || !now.front().IsSame(s)) {
+                for (const TopoDS_Shape& made : now) {
+                    add(made);
+                }
+            }
+        }
+        catch (const Standard_Failure& e) {
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                FC_WARN("Exception on shape mapper: " << e.GetMessageString());
+            }
+        }
+        return _res;
+    }
+    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override
+    {
+        _res.clear();
+        try {
+            follow(maker.Generated(s));
+        }
+        catch (const Standard_Failure& e) {
+            if (FC_LOG_INSTANCE.isEnabled(FC_LOGLEVEL_LOG)) {
+                FC_WARN("Exception on shape mapper: " << e.GetMessageString());
+            }
+        }
+        return _res;
+    }
+};
+
+/** Names a dress-up maker's result, its touches cut first where buildDressUp() cut any
+ * (ops#1471): one form and one set of names whichever side of a touch the input's last bits fall
+ * on. Returns whether the result is the cut one: where naming it fails, OCCT's result uncut, as
+ * before the cut */
+bool nameDressUpResult(
+    TopoShape& result,
+    BRepBuilderAPI_MakeShape& maker,
+    const TopoShape& input,
+    const char* op,
+    const Part::TouchCut& cut
+)
+{
+    if (cut.count) {
+        try {
+            result.makeShapeWithElementMap(cut.shape, MapperTouchCut(maker, cut), {input}, op);
+            return true;
+        }
+        catch (const Standard_Failure& e) {
+            FC_WARN("Dress-up result with its touches cut not named, kept uncut: "
+                    << e.GetMessageString());
+        }
+        catch (const Base::Exception& e) {
+            FC_WARN("Dress-up result with its touches cut not named, kept uncut: " << e.what());
+        }
+        catch (const std::exception& e) {
+            FC_WARN("Dress-up result with its touches cut not named, kept uncut: " << e.what());
+        }
+    }
+    result.makeElementShape(maker, input, op);
+    return false;
+}
+}  // namespace
+
 TopoShape& TopoShape::makeElementFillet(
     const TopoShape& shape,
     const std::vector<TopoShape>& edges,
@@ -12222,7 +12366,8 @@ TopoShape& TopoShape::makeElementFillet(
         };
         if (!second->failed && !second->thin && !second->invalid && !second->turns
             && !second->ring && !second->reflexFirst && second->wrongWay.empty() && !second->constructed
-            && (outcome->failed || closedValid(again->Shape()))) {
+            && (outcome->failed
+                || closedValid(second->touchCut.count ? second->touchCut.shape : again->Shape()))) {
             mkFillet = again;
             input = againInput;
             inputEdges = againEdges;
@@ -12449,7 +12594,16 @@ TopoShape& TopoShape::makeElementFillet(
             );
         }
     }
-    makeElementShape(*mkFillet, input, op);
+    // ops#1471: the touches buildDressUp() cut, before the naming. Where naming the cut result
+    // failed, OCCT's uncut result: invalid as it was, it gets no corrections
+    const Part::TouchCut& touchCut = outcome->touchCut;
+    const bool touchesCut = nameDressUpResult(*this, *mkFillet, input, op, touchCut);
+    const bool invalid = touchesCut ? outcome->invalid : outcome->rawInvalid;
+    if (invalid && !outcome->invalid) {
+        // The route was chosen on the cut result; its naming failed and OCCT's invalid result is
+        // what goes out: flagged, as where the construction refused (review r1 4)
+        FilletFallback::noteInvalidResult("the touches' cut could not be named");
+    }
     {
         // The selection's blend faces, and the rest of each contour's after them
         std::vector<TopoDS_Shape> selected;
@@ -12457,7 +12611,7 @@ TopoShape& TopoShape::makeElementFillet(
             selected.push_back(edge.getShape());
         }
         std::vector<TopoDS_Face> blends = filletBlendFaces(*mkFillet, selected);
-        const std::size_t ofSelection = blends.size();
+        std::size_t ofSelection = blends.size();
         std::vector<TopoDS_Shape> contours;
         for (int i = 1; i <= mkFillet->NbContours(); ++i) {
             for (int j = 1; j <= mkFillet->NbEdges(i); ++j) {
@@ -12472,14 +12626,32 @@ TopoShape& TopoShape::makeElementFillet(
             }
         }
         // Before the rolling ball, whose corrected faces the maker no longer knows
-        if (!outcome->invalid) {
+        if (touchesCut) {
+            // the blend faces as the cut left them; one the result doesn't hold is dropped
+            // (review r1 5: a face the reshape rebuilt without recording it)
+            TopTools_IndexedMapOfShape held;
+            TopExp::MapShapes(getShape(), TopAbs_FACE, held);
+            std::vector<TopoDS_Face> now;
+            std::size_t keptOfSelection = 0;
+            for (std::size_t i = 0; i < blends.size(); ++i) {
+                const std::vector<TopoDS_Shape> image = touchCut.image(blends[i]);
+                const TopoDS_Shape face = image.size() == 1 ? image.front() : TopoDS_Shape();
+                if (!face.IsNull() && face.ShapeType() == TopAbs_FACE && held.Contains(face)) {
+                    now.push_back(TopoDS::Face(face));
+                    keptOfSelection += i < ofSelection ? 1 : 0;
+                }
+            }
+            blends = std::move(now);
+            ofSelection = keptOfSelection;
+        }
+        if (!invalid) {
             joinFilletBlendSeams(*this, blends);
         }
-        if (radius1 == radius2 && !outcome->invalid) {
+        if (radius1 == radius2 && !invalid) {
             // The rolling ball first: it reads the maker's generated faces, which are those of the
             // result as OCCT built it (as the join left them)
             blends.resize(ofSelection);
-            makeFilletRollingBall(*this, blends, radius1);
+            makeFilletRollingBall(*this, blends, radius1, touchesCut);
         }
     }
     if (radius2 == radius1) {
@@ -13029,7 +13201,12 @@ TopoShape& TopoShape::makeElementChamfer(
                 );
             }
         }
-        return makeElementShape(mkChamfer, input, op);
+        // ops#1471: the touches buildDressUp() cut, before the naming, as the fillet's
+        if (!nameDressUpResult(*this, mkChamfer, input, op, outcome->touchCut) && outcome->rawInvalid
+            && !outcome->invalid) {
+            FilletFallback::noteInvalidResult("the touches' cut could not be named");
+        }
+        return *this;
     }
     return *this;  // not reached: the second pass has no setbacks that differ
 }
