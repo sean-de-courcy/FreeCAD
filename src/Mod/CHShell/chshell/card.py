@@ -297,7 +297,8 @@ class Card(QtWidgets.QFrame):
         show = self.has_dialog() and self.shell.workspace_shown()
         forms.release_gone(self.tv)
         self.form = forms.attach(self.tv.currentWidget()) if show else None
-        # (the title and the lists are tidied by `fit`, which every branch that shows calls)
+        if show:
+            self._tidy()
         if show and not self.isVisible():
             self.place()
             self.show()
