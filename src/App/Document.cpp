@@ -4631,6 +4631,9 @@ void Document::restore(const char* filename,
         // Not an open (Application::openDocuments() delays the signal): no pass follows
         // (ops#116, review F3)
         documentNamingRevisions[this].older = false;
+        // Its own references and those into it, as at the end of an open: no later open walks
+        // the whole session's any more (ops#1463)
+        updateElementReferencesAtOpen({this});
     }
 }
 
