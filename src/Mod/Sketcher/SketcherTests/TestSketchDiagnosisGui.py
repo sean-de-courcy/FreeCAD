@@ -18,6 +18,7 @@ from SketcherTests.GuiTestCase import FreeCADGui, SketcherGuiTestCase
 V = FreeCAD.Vector
 
 KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"
+SKETCHER_GENERAL = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
 RED = (0.87, 0.12, 0.12)  # the Onshape keymap's over-defined geometry
 
 
@@ -292,6 +293,12 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
             Sketcher.Constraint("Distance", line, 10.0 + 5e-7)
         ]
         self.flush_gui(150)
+        # An unmanaged change sets the sketch up again but draws nothing; a parameter the editor
+        # observes redraws it without a solve (ShowExpressions: no expressions here, so only the
+        # redraw). tearDown restores it
+        shown = FreeCAD.ParamGet(SKETCHER_GENERAL).GetBool("ShowExpressions", False)
+        self.set_param(SKETCHER_GENERAL, "Bool", "ShowExpressions", not shown)
+        self.flush_gui(150)
         self.assertEqual(list(self.sketch.RedundantConstraints), [4])
         self.assertAlmostEqual(self.sketch.Geometry[line].length(), 10.0, places=9)
         self.assertEqual(self.red_curves(), {line})
@@ -310,7 +317,10 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.assertIn("Redundant", status.text())
         links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
         self.assertFalse(any(link.isVisible() for link in links))
-        rows = self.open_constraint_list()
+        # This keymap puts the constraint list straight into the task panel (no
+        # sketchConstraintsAction, which only the Onshape keymap's panel has)
+        rows = self.widget(QtWidgets.QListWidget, "listWidgetConstraints")
+        self.assertTrue(rows.count() > 0)
         for i in range(rows.count()):
             self.assertNotIn("(conflict", rows.item(i).text())
             self.assertNotIn("not applied", rows.item(i).text())
