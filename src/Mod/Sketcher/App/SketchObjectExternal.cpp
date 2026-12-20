@@ -433,7 +433,8 @@ std::optional<std::uint64_t> otherGeometryDigest(const std::vector<Part::Geometr
         try {
             shape = shapeDigest(geo->toShape());
         }
-        catch (const Base::Exception&) {
+        catch (...) {
+            // Base::Exception or Standard_Failure: no digest, so the link is not trusted
         }
         if (!shape) {
             return std::nullopt;
@@ -444,8 +445,8 @@ std::optional<std::uint64_t> otherGeometryDigest(const std::vector<Part::Geometr
 }
 
 // ExternalLineage's text: tokens split by spaces, each escaped (%XX for a space, a control
-// character, %, DEL); doubles as their exact bits in hex and integers in decimal, so the text
-// reads back exactly whatever the locale
+// character, %, DEL); doubles as their bits in hex and integers in decimal, so the text reads
+// back the same whatever the locale (a rotation's quaternion comes back normalized)
 std::string escapeToken(const std::string& text)
 {
     static const char* digits = "0123456789ABCDEF";
@@ -5416,8 +5417,10 @@ void SketchObject::writeExternalLineage()
     }
 }
 
-void SketchObject::dropPendingLineage()
+// whether any pending record or frame seen was dropped
+bool SketchObject::dropPendingLineage()
 {
+    bool dropped = false;
     for (auto it = externalFrameRecords.begin(); it != externalFrameRecords.end();) {
         if (!it->second.fromFile) {
             ++it;
@@ -5427,10 +5430,18 @@ void SketchObject::dropPendingLineage()
             trustedExternalIds.erase(id);
         }
         it = externalFrameRecords.erase(it);
+        dropped = true;
     }
     for (auto it = externalFramesSeen.begin(); it != externalFramesSeen.end();) {
-        it = it->second.fromFile ? externalFramesSeen.erase(it) : std::next(it);
+        if (it->second.fromFile) {
+            it = externalFramesSeen.erase(it);
+            dropped = true;
+        }
+        else {
+            ++it;
+        }
     }
+    return dropped;
 }
 
 void SketchObject::armExternalLineage()
@@ -5515,17 +5526,21 @@ void SketchObject::armExternalLineage()
             trustedExternalIds.insert(ids.begin(), ids.end());
             kept.push_back(*text);
         }
+        // only what was armed stays, so a save before any rebuild keeps no entry that failed
+        if (!kept.empty()) {
+            kept.insert(kept.begin(), lineageVersion);
+        }
+        if (kept != entries) {
+            ExternalLineage.setValues(std::move(kept));
+        }
     }
     catch (...) {
-        kept.clear();
         dropPendingLineage();
-    }
-    // only what was armed stays, so a save before any rebuild keeps no entry that failed
-    if (!kept.empty()) {
-        kept.insert(kept.begin(), lineageVersion);
-    }
-    if (kept != entries) {
-        ExternalLineage.setValues(std::move(kept));
+        try {
+            ExternalLineage.setValues(std::vector<std::string> {});
+        }
+        catch (...) {
+        }
     }
 }
 
@@ -5540,8 +5555,13 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // nothing: every exit that does not reach its write empties it (fail closed). A rebuild
     // while the document restores neither writes it nor keeps the records an open restored
     const bool restoring = getDocument() && getDocument()->testStatus(App::Document::Restoring);
-    if (restoring) {
-        dropPendingLineage();
+    // (what it drops is no longer trusted, so neither is the property)
+    if (restoring && dropPendingLineage() && ExternalLineage.getSize() != 0) {
+        try {
+            ExternalLineage.setValues(std::vector<std::string> {});
+        }
+        catch (...) {
+        }
     }
     bool lineageWritten = false;
     struct LineageGuard
@@ -7220,8 +7240,13 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // FreeCAD-CH (ops#1455 option B): the records and frames seen are final here, before the
     // missing-reference throw
     if (!restoring) {
-        writeExternalLineage();
-        lineageWritten = true;
+        try {
+            writeExternalLineage();
+            lineageWritten = true;
+        }
+        catch (...) {
+            // the guard empties it
+        }
     }
 
     // the frames the geometry was built with, for mustExecute() (ops#331)

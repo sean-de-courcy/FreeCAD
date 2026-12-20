@@ -224,7 +224,8 @@ class TestSketchExternalFrames(unittest.TestCase):
 
     def testPartDesignPlacementWithoutMotion(self):
         """A PartDesign feature's Placement follows the first sketch while its edges stay put:
-        the circles stay (skeptic case A; the feature is re-made, so today's rule)"""
+        the circles stay (skeptic case A; the whole source's digest in its root frame differs,
+        so today's rule)"""
         doc = self.doc
         body = doc.addObject("PartDesign::Body", "Body")
         xy = [o for o in body.Origin.OriginFeatures if o.Role == "XY_Plane"][0]
@@ -303,9 +304,10 @@ class TestSketchExternalFrames(unittest.TestCase):
 
     def testSupportTurnedOverWithItsOwnEdge(self):
         """D8: a Part::Box turned over by its Placement, the sketch on its top face, one of that
-        face's edges as the external. The Box re-executes (a new TShape), so the side is today's:
-        pinned here as today's result, the circle on the other side of the edge (residual, the
-        design's D8 row)"""
+        face's edges as the external. The Box re-executes (a new TShape) with the same geometry,
+        so its digests are the ones recorded (ops#1455 option B, question 1): the step is
+        decided, the move in the sketch's frame is the identity, and the circle stays on the
+        part (today's rule inverts it to the other side of the edge)"""
         doc = self.doc
         box = doc.addObject("Part::Box", "Box")
         box.Length, box.Width, box.Height = 20, 20, 5
@@ -333,12 +335,9 @@ class TestSketchExternalFrames(unittest.TestCase):
         doc.recompute()
         self.assertEqual(sk.solve(), 0)
         on_part = flip.multVec(before)
-        # today's: the mirror of the right place across the edge's image (the line y = 0)
-        today = V(on_part.x, -on_part.y, on_part.z)
-        self.assertLess((self._world(sk, i) - today).Length, 1e-6, f"{self._world(sk, i)}")
-        # the inversion was today's rule with the edge unchanged in the sketch: the link is no
-        # longer trusted, so a turn of the sketch in its plane reads the side again, as today,
-        # and lands on the part (skeptic sk6 finding 1: kept, it stayed mirrored)
+        self.assertLess((self._world(sk, i) - on_part).Length, 1e-6, f"{self._world(sk, i)}")
+        # the link keeps its trust: a turn of the sketch in its plane is decided too and stays on
+        # the part
         sk.AttachmentOffset = App.Placement(V(0, 0, 0), App.Rotation(Z, 120))
         doc.recompute()
         self.assertEqual(sk.solve(), 0)
@@ -443,8 +442,9 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.assertLess((self._world(sk, i) - before).Length, 1e-6, f"{self._world(sk, i)}")
 
     def testBoxMovedByPlacement(self):
-        """A Part::Box re-executes when its Placement changes (a new TShape): today's rule, which
-        places a moderate turn and move right, and no inversion"""
+        """A Part::Box re-executes when its Placement changes (a new TShape with the same
+        geometry): its digests decide the step (option B), the circle follows the move, and no
+        side is inverted"""
         box = self.doc.addObject("Part::Box", "Box")
         box.Length, box.Width, box.Height = 10, 4, 2
         sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
@@ -1073,11 +1073,12 @@ class TestSketchExternalFrames(unittest.TestCase):
                 saved = self._lineage(sk)
                 self.assertEqual(len(saved), 2, f"{name}: {saved}")
                 digests = self._digests(sk)
+                srcName = src.Name
                 folder = self._reopen("digests" + name)
                 try:
                     sk = self.doc.getObject("Sketch")
                     self.assertEqual(self._lineage(sk), saved, f"{name}: not armed")
-                    src = self.doc.getObject(src.Name)
+                    src = self.doc.getObject(srcName)
                     src.touch()
                     sk.touch()
                     self.doc.recompute()

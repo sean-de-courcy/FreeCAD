@@ -1452,7 +1452,7 @@ private:
     void armExternalLineage();
     /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
     /// (a rebuild while the document is restoring)
-    void dropPendingLineage();
+    bool dropPendingLineage();
     /// FreeCAD-CH (ops#1455 1b revision 3, lineage): the Ids of the external geometry whose
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
