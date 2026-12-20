@@ -2982,7 +2982,12 @@ void clearPreviewFailureStatus()
     )
                                .arg(QString())
                                .trimmed();
-    if (!prefix.isEmpty() && bar->currentMessage().startsWith(prefix)) {
+    // MainWindow::showStatus elides the message in the middle to its label's width: in a narrow
+    // window the bar reads "Failur…mpty." (ops#1473), whose head is the prefix's start
+    const QString shown = bar->currentMessage();
+    const qsizetype mark = shown.indexOf(QChar(0x2026));
+    const bool elidedFailure = mark > 0 && prefix.startsWith(shown.left(mark));
+    if (!prefix.isEmpty() && (shown.startsWith(prefix) || elidedFailure)) {
         bar->clearMessage();
         // The status colour and level too, as the message's own timeout does
         QMetaObject::invokeMethod(main, "clearStatus");

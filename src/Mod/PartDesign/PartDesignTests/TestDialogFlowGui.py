@@ -490,6 +490,26 @@ class TestRound6PolishGui(DialogFlowCase):
     def testAPreviewFailureMessageGoesWithItsDialog(self):
         """J2: the preview failure's warning, which the status bar shows as the feature's
         preview gives it (a translated user warning), is cleared when its dialog closes."""
+        self.previewFailureGoesWithItsDialog()
+
+    def testAnElidedPreviewFailureGoesWithItsDialog(self):
+        """J2 in a narrow window: the status bar shows the warning elided in the middle
+        ("Failur…mpty."), and it still goes when its dialog closes (ops#1473)."""
+        # The status bar's message label, whose width showStatus elides to (MainWindow.cpp), made
+        # as narrow as a full run's panels left it
+        label = Gui.getMainWindow().statusBar().findChild(QtWidgets.QLabel, "actionLabel")
+        self.assertIsNotNone(label)
+        label.setFixedWidth(80)
+        try:
+            pump(0.2)
+            self.assertIn("\u2026", self.previewFailureGoesWithItsDialog(), "not elided")
+        finally:
+            label.setMinimumWidth(0)
+            label.setMaximumWidth(16777215)
+            pump(0.2)
+
+    def previewFailureGoesWithItsDialog(self):
+        """The warning shown with a Pad's dialog open, then gone with the dialog: the text the bar showed."""
         self.enclosure()
         bar = Gui.getMainWindow().statusBar()
         self.runCommand("PartDesign_Pad", self.lidSk)
@@ -501,10 +521,12 @@ class TestRound6PolishGui(DialogFlowCase):
             bar.currentMessage(),
         )
         pump(0.3)
-        self.assertTrue(showsPreviewFailure(bar.currentMessage()), "it went by itself")
+        shown = bar.currentMessage()
+        self.assertTrue(showsPreviewFailure(shown), "it went by itself")
         self.close(ok=False)
         pump(0.2)
         self.assertEqual(bar.currentMessage(), "")
+        return shown
 
     def startPartShown(self):
         Gui.Selection.addSelection(self.doc.Name, self.body.Name)
