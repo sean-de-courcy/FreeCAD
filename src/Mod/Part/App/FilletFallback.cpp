@@ -28917,8 +28917,48 @@ std::string contractMeasure(
                     }
                 };
                 const double own = roundRadius(face);
+                // ops#1303 B class 3 (15.11-15.12, the spindle range: an older rim's corner round
+                // of a radius within 0.2 r of the new one's): the continuation is also told by
+                // geometry. Every rail of it is on a roll-on image (none on the owner's own
+                // supports), and no rail point has its foot inside the owner edge's span: the face
+                // lies past the edge's end. A round along the edge at a wrong radius fails that
+                const auto pastTheEnd = [&] {
+                    double first = 0.0;
+                    double last = 0.0;
+                    const Handle(Geom_Curve) curve = BRep_Tool::Curve(owner->edge, first, last);
+                    if (curve.IsNull() || !(last > first)) {
+                        return false;
+                    }
+                    const double margin = 1e-6 * (last - first);
+                    int railPoints = 0;
+                    for (const auto& a : around) {
+                        if (a.image.IsNull() || supportOf(*owner, a.image) == 0) {
+                            continue;
+                        }
+                        if (a.image.IsSame(owner->s1) || a.image.IsSame(owner->s2)) {
+                            return false;
+                        }
+                        BRepAdaptor_Curve rail(a.edge);
+                        for (double at : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                            const gp_Pnt p = rail.Value(
+                                rail.FirstParameter() + at * (rail.LastParameter() - rail.FirstParameter())
+                            );
+                            GeomAPI_ProjectPointOnCurve onEdge(p, curve, first, last);
+                            for (int k = 1; k <= onEdge.NbPoints(); ++k) {
+                                const double u = onEdge.Parameter(k);
+                                if (u > first + margin && u < last - margin) {
+                                    return false;
+                                }
+                            }
+                            ++railPoints;
+                        }
+                    }
+                    return railPoints > 0;
+                };
+                const bool farRadius = own > 0 && std::abs(own - r) > 0.2 * r;
                 bool olderBlend = false;
-                if (own > 0 && std::abs(own - r) > 0.2 * r) {
+                if (farRadius
+                    || (own > 0 && std::abs(own - r) > 1e-3 * std::max(r, 1.0) && pastTheEnd())) {
                     for (const auto& a : around) {
                         if (a.image.IsNull() || a.image.ShapeType() != TopAbs_FACE) {
                             continue;
@@ -29112,10 +29152,122 @@ std::string contractMeasure(
                     ++skipped;
                 }
             };
-            auto sample = [&](const Across& a, int which, const std::vector<const Across*>& others) {
+            // ops#1303 B classes 1, 2 and 4 (15.11-15.12): the stations of a rail on a roll-on
+            // image (a base face meeting a support G1, not the support itself) are classified
+            // before any centre is read. A station is a trim where sample() counts it as cross (at
+            // an angle above 0.6 degrees, or square to the contour), and also (class 4, a crease
+            // under 0.6 degrees against an older round of another axis) where the centre from the
+            // round's own normal, C_F, is more than the analytic floor from the image's, C_N, and
+            // C_F is exact: the ball about it at the floor and one opposite rail's support at r
+            // from it, both at 1e-3 max(r, 1) on every face type, so that an approximated round
+            // off the ball (a run-out's ends, ops#1466) is never a trim. A rail all of whose
+            // stations are trims (none sampled) is a trim rail
+            const double floorTol = 1e-3 * std::max(r, 1.0);
+            struct Classified
+            {
+                std::array<bool, 5> trim {};
+                bool trimRail = false;
+            };
+            auto classify = [&](const Across& a, const std::vector<const Across*>& others) {
+                Classified out;
+                if (!fillet || a.image.IsSame(owner->s1) || a.image.IsSame(owner->s2)) {
+                    return out;
+                }
+                BRepAdaptor_Curve curve(a.edge);
+                int trims = 0;
+                int kept = 0;
+                const double ats[5] = {0.02, 0.25, 0.5, 0.75, 0.98};
+                for (int k = 0; k < 5; ++k) {
+                    gp_Pnt p;
+                    gp_Vec tangent;
+                    const double atParameter = curve.FirstParameter()
+                        + ats[k] * (curve.LastParameter() - curve.FirstParameter());
+                    curve.D1(atParameter, p, tangent);
+                    gp_Dir nf;
+                    gp_Dir nn;
+                    gp_Vec into;
+                    if (!contractNormal(face, p, nf) || !contractNormal(a.face, p, nn)
+                        || !contractInto(
+                            face,
+                            nf,
+                            p,
+                            tangent,
+                            std::max(1e-5, 1e-3 * r),
+                            into,
+                            &a.edge,
+                            atParameter
+                        )) {
+                        continue;
+                    }
+                    bool square = false;
+                    if (!ownerCurve.IsNull()) {
+                        GeomAPI_ProjectPointOnCurve onEdge(p, ownerCurve, ownerFirst, ownerLast);
+                        if (onEdge.NbPoints() > 0) {
+                            gp_Pnt unused;
+                            gp_Vec along;
+                            ownerCurve->D1(onEdge.LowerDistanceParameter(), unused, along);
+                            square = along.Magnitude() > 1e-12 && tangent.Magnitude() > 1e-12
+                                && std::abs(gp_Dir(along).Dot(gp_Dir(tangent))) < std::cos(M_PI / 4);
+                        }
+                    }
+                    if (square || nf.Angle(nn) * 180 / M_PI > 0.6) {
+                        ++trims;
+                        continue;
+                    }
+                    gp_Pnt q;
+                    double gap = 0.0;
+                    if (!contractProject(face, p.Translated(into * (0.3 * r)), q, gap)) {
+                        continue;
+                    }
+                    const double side = gp_Vec(p, q).Dot(gp_Vec(nn));
+                    if (std::abs(side) < 1e-9 * r) {
+                        continue;
+                    }
+                    const int s = side < 0 ? 1 : -1;
+                    const gp_Pnt fromImage = p.Translated(gp_Vec(nn) * (-s * r));
+                    const gp_Pnt fromRound = p.Translated(gp_Vec(nf) * (-s * r));
+                    double ball = 0.0;
+                    bool exact = fromRound.Distance(fromImage) > floorTol
+                        && contractBallError(face, fromRound, r, ball) && ball <= floorTol;
+                    if (exact) {
+                        exact = false;
+                        for (const Across* o : others) {
+                            gp_Pnt n;
+                            double d = 0.0;
+                            if (contractProject(o->face, fromRound, n, d) && std::abs(d - r) <= floorTol) {
+                                exact = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (exact) {
+                        out.trim[k] = true;
+                        ++trims;
+                    }
+                    else {
+                        ++kept;
+                    }
+                }
+                out.trimRail = trims > 0 && kept == 0;
+                return out;
+            };
+            // \a classified: the rail's stations as classify() read them. \a acrossTrim: the
+            // opposite support, where a rail on the other side was a trim rail (classes 1 and 2:
+            // the round at its limit consumed that support's strip, and the face across its
+            // opposite rail is the end's trimming face, whose untrimmed surface is no distance r
+            // from the centre). The centre is then also read against that support's untrimmed
+            // surface, where its foot lies on the support face (1e-3 max(r, 1)); a further
+            // candidate, so no reading of today's is lost
+            auto sample = [&](const Across& a,
+                              int which,
+                              const std::vector<const Across*>& others,
+                              const Classified& classified,
+                              const TopoDS_Face* acrossTrim) {
                 ++rails;
                 BRepAdaptor_Curve curve(a.edge);
-                for (double at : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                const double ats[5] = {0.02, 0.25, 0.5, 0.75, 0.98};
+                for (int station = 0; station < 5; ++station) {
+                    const double at = ats[station];
                     gp_Pnt p;
                     gp_Vec tangent;
                     const double atParameter
@@ -29178,6 +29330,11 @@ std::string contractMeasure(
                     // the side, a full-round end's round cut by the wall it runs on into), counted
                     // with the cross stations
                     if (angle > 0.6 && !a.image.IsSame(owner->s1) && !a.image.IsSame(owner->s2)) {
+                        ++cross;
+                        continue;
+                    }
+                    // A trim by class 4's reading (classify())
+                    if (classified.trim[station]) {
                         ++cross;
                         continue;
                     }
@@ -29251,6 +29408,17 @@ std::string contractMeasure(
                             }
                         }
                     }
+                    if (acrossTrim && std::abs(best - r) > 1e-6 * r) {
+                        gp_Pnt foot;
+                        double d = 0.0;
+                        if (contractProject(*acrossTrim, centre, foot, d)
+                            && (best < 0 || std::abs(d - r) < std::abs(best - r))) {
+                            BRepClass_FaceClassifier onSupport(*acrossTrim, foot, floorTol);
+                            if (onSupport.State() == TopAbs_IN || onSupport.State() == TopAbs_ON) {
+                                best = d;
+                            }
+                        }
+                    }
                     if (best >= 0) {
                         faceCentre = std::max(faceCentre, std::abs(best - r));
                     }
@@ -29290,11 +29458,23 @@ std::string contractMeasure(
                     }
                 }
             };
+            std::vector<Classified> classified1;
+            std::vector<Classified> classified2;
+            bool trimRail1 = false;
+            bool trimRail2 = false;
             for (const Across* a : rail1) {
-                sample(*a, 1, rail2);
+                classified1.push_back(classify(*a, rail2));
+                trimRail1 = trimRail1 || classified1.back().trimRail;
             }
             for (const Across* a : rail2) {
-                sample(*a, 2, rail1);
+                classified2.push_back(classify(*a, rail1));
+                trimRail2 = trimRail2 || classified2.back().trimRail;
+            }
+            for (size_t k = 0; k < rail1.size(); ++k) {
+                sample(*rail1[k], 1, rail2, classified1[k], fillet && trimRail2 ? &owner->s2 : nullptr);
+            }
+            for (size_t k = 0; k < rail2.size(); ++k) {
+                sample(*rail2[k], 2, rail1, classified2[k], fillet && trimRail1 ? &owner->s1 : nullptr);
             }
             if (!fillet && samples > 0) {
                 // The better assignment of this face's distances
