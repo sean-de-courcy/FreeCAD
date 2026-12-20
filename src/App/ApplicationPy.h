@@ -111,6 +111,7 @@ public:
     static PyObject *sGetNewerFormat         (PyObject *self,PyObject *args);
     static PyObject *sGetRestoreTouches      (PyObject *self,PyObject *args);
     static PyObject *sGetEditsSinceOpen      (PyObject *self,PyObject *args);
+    static PyObject *sGetOpenReferenceUpdate (PyObject *self,PyObject *args);
     static PyObject *sSetCompatFlag          (PyObject *self,PyObject *args);
     static PyObject *sGetCompatFlag          (PyObject *self,PyObject *args);
     static PyObject *sCheckVariableName      (PyObject *self,PyObject *args);

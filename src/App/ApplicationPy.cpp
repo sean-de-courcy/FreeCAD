@@ -54,6 +54,7 @@
 #include "DocumentObserverPython.h"
 #include "DocumentObjectPy.h"
 #include "ElementNamingUtils.h"
+#include "ElementReferences.h"
 #include "PropertyLinks.h"
 #include "RecoverySnapshot.h"
 #include "StringHasher.h"
@@ -1833,6 +1834,28 @@ PyObject* ApplicationPy::sGetEditsSinceOpen(PyObject* /*self*/, PyObject* args)
         for (const auto& name : editsSinceOpenNames(doc)) {
             out.append(Py::String(name));
         }
+        return Py::new_reference_to(out);
+    }
+    PY_CATCH;
+}
+
+// FreeCAD-CH ops#1463: what the last end-of-open reference update took (ElementReferences.h)
+PyObject* ApplicationPy::sGetOpenReferenceUpdate(PyObject* /*self*/, PyObject* args)
+{
+    if (!PyArg_ParseTuple(args, "")) {
+        return nullptr;
+    }
+    PY_TRY
+    {
+        const auto& last = lastOpenReferenceUpdate();
+        Py::Dict out;
+        out.setItem("taken", Py::Long(static_cast<long>(last.taken)));
+        out.setItem("skipped", Py::Long(static_cast<long>(last.skipped)));
+        Py::List documents;
+        for (const auto& name : last.documents) {
+            documents.append(Py::String(name));
+        }
+        out.setItem("documents", documents);
         return Py::new_reference_to(out);
     }
     PY_CATCH;
