@@ -26,6 +26,7 @@
 #include <cmath>
 #include <numbers>
 #include <iostream>
+#include <limits>
 
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRep_Builder.hxx>
@@ -184,6 +185,7 @@ void Sketch::clear()
     solverExtensions.clear();
 
     internalAlignmentGeometryMap.clear();
+    tangentContactPoints.clear();
 
     // deleting the geometry copied into this sketch
     for (auto geom : Geoms) {
@@ -360,6 +362,8 @@ int Sketch::setUpSketch(
             }
         }
 
+        // FreeCAD-CH (ops#1453): where a tangency's curves already share a held point
+        buildTangentContactPoints(ConstraintList, unenforceableConstraints);
         addConstraints(ConstraintList, unenforceableConstraints);
     }
     clearTemporaryConstraints();
@@ -2245,7 +2249,27 @@ int Sketch::addConstraint(const Constraint* constraint)
             if (constraint->FirstPos == PointPos::none && constraint->SecondPos == PointPos::none
                 && constraint->Third == GeoEnum::GeoUndef) {
                 // simple tangency
-                rtn = addTangentConstraint(constraint->First, constraint->Second, constraint->Orientation);
+                // FreeCAD-CH (ops#1453): at a point the curves already share, the edge form is a
+                // combination of that point's coincidence rows to first order, so the diagnosis
+                // calls it redundant (or the whole set conflicting after a move). There the
+                // tangency goes in as angle-via-point instead; the saved constraint is unchanged.
+                rtn = -1;
+                auto contact = tangentContactPoints.find(constraint);
+                if (contact != tangentContactPoints.end()) {
+                    rtn = addTangentAtContactPoint(
+                        constraint->First,
+                        constraint->Second,
+                        constraint->Orientation,
+                        contact->second
+                    );
+                }
+                if (rtn < 0) {
+                    rtn = addTangentConstraint(
+                        constraint->First,
+                        constraint->Second,
+                        constraint->Orientation
+                    );
+                }
 
                 isSpecialCase = true;
             }
@@ -3460,6 +3484,230 @@ int Sketch::addTangentConstraint(int geoId1, int geoId2, ConstraintOrientation o
     }
 
     return -1;
+}
+
+void Sketch::buildTangentContactPoints(
+    const std::vector<Constraint*>& constraintList,
+    const std::vector<bool>& unenforceableConstraints
+)
+{
+    // FreeCAD-CH (ops#1453, notes/sketcher-robustness-1455.md part 1a). An edge-to-edge Tangent
+    // of a line, circle or arc pair gets a contact point when an end of one of its curves is held
+    // on the other one by the constraints that go into this solve:
+    //  (i)   a Coincident with an end of the other curve,
+    //  (ii)  a PointOnObject on the other curve,
+    //  (iii) a chain of Coincidents to a point for which (i) or (ii) holds,
+    //  (iv)  the other curve is external and the chain holds an external point lying on it
+    //        (judged here, at each set-up).
+    // The first held end wins: the first curve's start, its end, then the second curve's.
+    tangentContactPoints.clear();
+
+    const int geoCount = static_cast<int>(Geoms.size());
+    const int pointCount = static_cast<int>(Points.size());
+    auto toIndex = [geoCount](int geoId) {
+        const int index = geoId < 0 ? geoId + geoCount : geoId;
+        return (geoId != GeoEnum::GeoUndef && index >= 0 && index < geoCount) ? index : -1;
+    };
+    auto inSolve = [&](size_t i) {
+        const Constraint* constr = constraintList[i];
+        return i < unenforceableConstraints.size() && !unenforceableConstraints[i]
+            && constr->isActive && constr->isDriving && constr->Type != Block;
+    };
+    auto isCurve = [this](int index) {
+        const GeoType type = Geoms[index].type;
+        return type == Line || type == Arc || type == Circle;
+    };
+
+    std::vector<size_t> tangents;
+    for (size_t i = 0; i < constraintList.size(); ++i) {
+        const Constraint* constr = constraintList[i];
+        if (constr->Type != Tangent || constr->FirstPos != PointPos::none
+            || constr->SecondPos != PointPos::none || constr->Third != GeoEnum::GeoUndef
+            || !inSolve(i)) {
+            continue;
+        }
+        const int first = toIndex(constr->First);
+        const int second = toIndex(constr->Second);
+        if (first < 0 || second < 0 || first == second || !isCurve(first) || !isCurve(second)
+            || (Geoms[first].type == Line && Geoms[second].type == Line)) {
+            continue;
+        }
+        tangents.push_back(i);
+    }
+    if (tangents.empty()) {
+        return;
+    }
+
+    // Coincidence classes of the solver points, over point-to-point Coincidents only
+    std::vector<int> parent(pointCount);
+    for (int p = 0; p < pointCount; ++p) {
+        parent[p] = p;
+    }
+    auto root = [&parent](int p) {
+        while (parent[p] != p) {
+            parent[p] = parent[parent[p]];
+            p = parent[p];
+        }
+        return p;
+    };
+    auto pointOf = [&](int geoId, PointPos pos) {
+        const int index = toIndex(geoId);
+        const int id = index < 0 ? -1 : getPointId(index, pos);
+        return id < pointCount ? id : -1;
+    };
+    std::vector<std::pair<int, int>> onObject;  // (point, curve index)
+    for (size_t i = 0; i < constraintList.size(); ++i) {
+        if (!inSolve(i)) {
+            continue;
+        }
+        const Constraint* constr = constraintList[i];
+        if (constr->Type == Coincident) {
+            const int p1 = pointOf(constr->First, constr->FirstPos);
+            const int p2 = pointOf(constr->Second, constr->SecondPos);
+            if (p1 >= 0 && p2 >= 0) {
+                parent[root(p1)] = root(p2);
+            }
+        }
+        else if (constr->Type == PointOnObject) {
+            const int p = pointOf(constr->First, constr->FirstPos);
+            const int curve = toIndex(constr->Second);
+            if (p >= 0 && curve >= 0) {
+                onObject.emplace_back(p, curve);
+            }
+        }
+    }
+
+    std::vector<int> owner(pointCount, -1);
+    for (int g = 0; g < geoCount; ++g) {
+        for (int id : {Geoms[g].startPointId, Geoms[g].midPointId, Geoms[g].endPointId}) {
+            if (id >= 0 && id < pointCount) {
+                owner[id] = g;
+            }
+        }
+    }
+    auto distanceToCurve = [this](int pointId, int curve) {
+        const GCS::Point& p = Points[pointId];
+        const GeoDef& def = Geoms[curve];
+        if (def.type == Line) {
+            const GCS::Line& line = Lines[def.index];
+            if (std::hypot(*line.p2.x - *line.p1.x, *line.p2.y - *line.p1.y)
+                < Precision::Confusion()) {
+                return std::numeric_limits<double>::infinity();
+            }
+            return std::abs(signedDistanceToLine(line, *p.x, *p.y));
+        }
+        const GCS::Circle& circle = def.type == Arc
+            ? static_cast<const GCS::Circle&>(Arcs[def.index])
+            : Circles[def.index];
+        return std::abs(std::hypot(*p.x - *circle.center.x, *p.y - *circle.center.y) - *circle.rad);
+    };
+    auto heldOn = [&](int pointId, int curve) {
+        const int cls = root(pointId);
+        const GeoDef& other = Geoms[curve];
+        for (int end : {other.startPointId, other.endPointId}) {
+            if (end >= 0 && end < pointCount && end != pointId && root(end) == cls) {
+                return true;  // (i), (iii)
+            }
+        }
+        for (const auto& [point, onCurve] : onObject) {
+            if (onCurve == curve && root(point) == cls) {
+                return true;  // (ii), (iii)
+            }
+        }
+        if (other.external) {
+            for (int q = 0; q < pointCount; ++q) {
+                if (owner[q] >= 0 && owner[q] != curve && Geoms[owner[q]].external
+                    && root(q) == cls && distanceToCurve(q, curve) < Precision::Confusion()) {
+                    return true;  // (iv)
+                }
+            }
+        }
+        return false;
+    };
+
+    for (size_t i : tangents) {
+        const Constraint* constr = constraintList[i];
+        const int first = toIndex(constr->First);
+        const int second = toIndex(constr->Second);
+        int contact = -1;
+        for (const auto& [curve, other] : {std::pair {first, second}, std::pair {second, first}}) {
+            for (int end : {Geoms[curve].startPointId, Geoms[curve].endPointId}) {
+                if (contact < 0 && end >= 0 && end < pointCount && heldOn(end, other)) {
+                    contact = end;
+                }
+            }
+        }
+        if (contact >= 0) {
+            tangentContactPoints.emplace(constr, contact);
+        }
+    }
+}
+
+int Sketch::addTangentAtContactPoint(
+    int geoId1,
+    int geoId2,
+    ConstraintOrientation orientation,
+    int pointId
+)
+{
+    using std::numbers::pi;
+    geoId1 = checkGeoId(geoId1);
+    geoId2 = checkGeoId(geoId2);
+    if (pointId < 0 || pointId >= static_cast<int>(Points.size())) {
+        return -1;
+    }
+    if (Geoms[geoId2].type == Line) {
+        std::swap(geoId1, geoId2);
+    }
+    auto isCircular = [](GeoType type) {
+        return type == Arc || type == Circle;
+    };
+    const GeoType type1 = Geoms[geoId1].type;
+    const GeoType type2 = Geoms[geoId2].type;
+    if (!isCircular(type2) || !(type1 == Line || isCircular(type1))) {
+        return -1;
+    }
+    GCS::Curve* crv1 = getGCSCurveByGeoId(geoId1);
+    GCS::Curve* crv2 = getGCSCurveByGeoId(geoId2);
+    if (!crv1 || !crv2) {
+        return -1;
+    }
+    auto* circle2 = static_cast<GCS::Circle*>(crv2);
+
+    // The side is the one the edge form takes (addTangentConstraint, System::addConstraintTangent),
+    // never a fresh guess, so the two forms cannot disagree. The normals (Geo.cpp) are a line's
+    // counter-clockwise normal and a circle's from the point to its centre: angle 0 when they agree.
+    double angle = pi;
+    if (type1 == Line) {
+        if (tangentSide(orientation, Lines[Geoms[geoId1].index], *circle2)) {
+            angle = 0.0;
+        }
+    }
+    else {
+        auto* circle1 = static_cast<GCS::Circle*>(crv1);
+        const double distance = std::hypot(
+            *circle2->center.x - *circle1->center.x,
+            *circle2->center.y - *circle1->center.y
+        );
+        if (distance < Precision::Confusion()) {
+            return -1;  // concentric: no single contact point
+        }
+        if (distance < *circle1->rad || distance < *circle2->rad) {
+            angle = 0.0;  // internal, as System::addConstraintTangent decides it
+        }
+    }
+
+    // A drawing far from that side (over 45 degrees) keeps the edge form.
+    const double drawn = GCSsys.calculateAngleViaPoint(*crv1, *crv2, Points[pointId]);
+    if (!(std::abs(std::remainder(drawn - angle, 2 * pi)) <= pi / 4)) {
+        return -1;
+    }
+
+    auto* value = new double(angle);
+    FixParameters.push_back(value);
+    int tag = ++ConstraintsCounter;
+    GCSsys.addConstraintAngleViaPoint(*crv1, *crv2, Points[pointId], value, tag, true);
+    return ConstraintsCounter;
 }
 
 int Sketch::addTangentLineAtBSplineKnotConstraint(

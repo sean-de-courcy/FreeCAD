@@ -34,6 +34,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplit.py
     SketcherTests/TestSketchConflicts.py
     SketcherTests/TestSketchLadder.py
+    SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchPierce.py
     SketcherTests/TestSketchExtend.py
