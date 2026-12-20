@@ -2607,31 +2607,38 @@ SketchObject::signedSideTagsOf(const std::string& ref) const
 {
     std::vector<std::pair<std::string, int>> sides;
     for (const auto& [at, constr] : signedConstraintsOf(ref)) {
-        std::string key = std::to_string(static_cast<int>(constr->Type));
-        for (std::size_t index = 0; constr->hasElement(index); ++index) {
-            const auto element = constr->getElement(index);
-            // by geometry Id (i: the sketch's, e: an external), which a deletion does not shift;
-            // a: the sketch's axes; u: none
-            std::string id;
-            if (element.GeoId == GeoEnum::GeoUndef) {
-                id = "u";
-            }
-            else if (element.GeoId < 0 && element.GeoId > GeoEnum::RefExt) {
-                id = "a" + std::to_string(element.GeoId);
-            }
-            else if (const Part::Geometry* geo = getGeometry(element.GeoId)) {
-                id = (element.GeoId >= 0 ? "i" : "e") + std::to_string(GeometryFacade::getId(geo));
-            }
-            else {
-                id = "?" + std::to_string(element.GeoId);
-            }
-            key += " " + id + "," + std::to_string(static_cast<int>(element.Pos));
-        }
-        sides.emplace_back(std::move(key),
+        sides.emplace_back(sideTagOf(*constr),
                            static_cast<int>(constr->Orientation.toUnderlyingType()));
     }
     std::sort(sides.begin(), sides.end());
     return sides;
+}
+
+// FreeCAD-CH (ops#1455 option B): this text is part of ExternalLineage's format (its version,
+// lineageVersion in SketchObjectExternal.cpp): change it only with the version
+std::string SketchObject::sideTagOf(const Constraint& constr) const
+{
+    std::string key = std::to_string(static_cast<int>(constr.Type));
+    for (std::size_t index = 0; constr.hasElement(index); ++index) {
+        const auto element = constr.getElement(index);
+        // by geometry Id (i: the sketch's, e: an external), which a deletion does not shift;
+        // a: the sketch's axes; u: none
+        std::string id;
+        if (element.GeoId == GeoEnum::GeoUndef) {
+            id = "u";
+        }
+        else if (element.GeoId < 0 && element.GeoId > GeoEnum::RefExt) {
+            id = "a" + std::to_string(element.GeoId);
+        }
+        else if (const Part::Geometry* geo = getGeometry(element.GeoId)) {
+            id = (element.GeoId >= 0 ? "i" : "e") + std::to_string(GeometryFacade::getId(geo));
+        }
+        else {
+            id = "?" + std::to_string(element.GeoId);
+        }
+        key += " " + id + "," + std::to_string(static_cast<int>(element.Pos));
+    }
+    return key;
 }
 
 void SketchObject::setOrientation(Constraint* constr, bool reset)

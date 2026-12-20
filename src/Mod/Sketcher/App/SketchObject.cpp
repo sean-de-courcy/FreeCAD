@@ -236,6 +236,12 @@ SketchObject::SketchObject() : geoLastId(0)
                       (App::PropertyType)(App::Prop_Output | App::Prop_ReadOnly | App::Prop_Hidden),
                       "The frames of the external geometry's sources, where any is in another "
                       "container (FreeCAD-CH ops#331)");
+    ADD_PROPERTY_TYPE(ExternalLineage,
+                      (),
+                      "Sketch",
+                      (App::PropertyType)(App::Prop_Output | App::Prop_ReadOnly | App::Prop_Hidden),
+                      "What the last rebuild read for each external link whose sides its frame "
+                      "may decide (FreeCAD-CH ops#1455)");
     ADD_PROPERTY_TYPE(FullyConstrained,
                       (false),
                       "Sketch",
@@ -415,6 +421,11 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
         if (flipped) {
             Constraints.setValues(std::move(constraints));
+            // ops#1455 option B: the links it distrusted lose their entries (a rebuild that
+            // did not reach its write emptied the property: it stays so)
+            if (ExternalLineage.getSize() != 0) {
+                writeExternalLineage();
+            }
         }
         else {
             for (Constraint* copy : constraints) {
@@ -1897,6 +1908,8 @@ void SketchObject::onDocumentRestored()
     try {
         onSketchRestore();
         geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
+        // FreeCAD-CH (ops#1455 option B): the links whose saved lineage still holds
+        armExternalLineage();
         Part::Part2DObject::onDocumentRestored();
         // Built in other frames: saved before ops#331 (the source in another container read as
         // if in this one), or a source moved without a recompute. Queued, so the GUI asks for a
