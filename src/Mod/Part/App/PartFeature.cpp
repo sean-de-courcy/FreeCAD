@@ -1384,6 +1384,65 @@ bool elementHoldsPoint(
 
 const bool elementHoldsPointRegistered = (App::setElementHoldsPointFunction(&elementHoldsPoint), true);
 
+// The faces at each end of an edge of Shape (App::ElementEndFacesFunction, ops#1472): per end
+// vertex, from the start of the edge's outline (pointsAlong()) to its end, the faces holding it and not the edge. A closed edge or
+// one with a missing end has none.
+bool elementEndFaces(
+    const App::GeoFeature* geo,
+    const char* element,
+    std::vector<std::vector<std::string>>& ends
+)
+{
+    ends.clear();
+    auto feature = dynamic_cast<const Feature*>(geo);
+    if (!feature || !element) {
+        return false;
+    }
+    const TopoShape& shape = feature->Shape.getShape();
+    if (shape.isNull()) {
+        return false;
+    }
+    try {
+        const TopoDS_Shape sub = shape.getSubShape(element, true);
+        if (sub.IsNull() || sub.ShapeType() != TopAbs_EDGE) {
+            return false;
+        }
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(TopoDS::Edge(sub), first, last);
+        if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
+            return false;
+        }
+        // In the order of the edge's outline (pointsAlong(), the fingerprint's): the solver pairs
+        // the ends by it (review c2f34 skeptic, F1)
+        const auto points = pointsAlong(TopoDS::Edge(sub));
+        if (points.size() < 2) {
+            return false;
+        }
+        if (Base::Distance(toVector(BRep_Tool::Pnt(last).XYZ()), points.front())
+            < Base::Distance(toVector(BRep_Tool::Pnt(first).XYZ()), points.front())) {
+            std::swap(first, last);
+        }
+        const auto own = shape.findAncestors(sub, TopAbs_FACE);
+        for (const TopoDS_Vertex& vertex : {first, last}) {
+            std::vector<std::string> faces;
+            for (int face : shape.findAncestors(vertex, TopAbs_FACE)) {
+                if (face > 0 && std::find(own.begin(), own.end(), face) == own.end()) {
+                    faces.push_back("Face" + std::to_string(face));
+                }
+            }
+            ends.push_back(std::move(faces));
+        }
+        return true;
+    }
+    catch (const Standard_Failure&) {
+        ends.clear();
+        return false;
+    }
+}
+
+const bool elementEndFacesRegistered = (App::setElementEndFacesFunction(&elementEndFaces), true);
+
 // What a fillet replaced in its last build, if it holds the shape that build gave (ops#1374,
 // App::MakerReplacementsFunction): R1's object test. Only Part::Fillet and PartDesign::Fillet
 // keep one (FilletFallback::MitreMapOwner); any other object answers none.
