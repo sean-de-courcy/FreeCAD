@@ -4,7 +4,9 @@
 
 #include <FCConfig.h>
 
+#include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -428,6 +430,25 @@ AppExport bool elementTwinCentroid(
  * codeSiblings), the solver's gate for dropping code siblings from tier 1.
  */
 AppExport int elementCodeSiblings(const GeoFeature* geo, const char* element);
+
+/** The faces of \a geo's shape at each end of the edge \a element (`Edge7`), from its
+ * outline's start (`pointsAlong()`) to its end: per end, the faces holding that vertex and not the edge (index names, ops#1472). False for
+ * another element type, an edge without two distinct ends, or when it can't be told. Part sets it;
+ * without it no edge has end faces.
+ */
+using ElementEndFacesFunction
+    = bool (*)(const GeoFeature* geo, const char* element, std::vector<std::vector<std::string>>& ends);
+AppExport void setElementEndFacesFunction(ElementEndFacesFunction function);
+
+/** The end faces of the edge \a element of \a geo as the record keeps them (ElementFingerprint's
+ * ends, ops#1472, `notes/rim-twin-ends-1472.md` D1): per end, the sorted digests of every name,
+ * plain, of every face there. Empty when the edge has none, an end has no named face, or an end has
+ * more than ElementFingerprint::MaxEndFaces digests.
+ */
+AppExport std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element);
+
+/// The digests of every face name of \a geo's shape, plain (ops#1472): the end faces that survive.
+AppExport std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo);
 
 /** The placement sources and loci of \a geo's chain (decision 218, `notes\naming-class-D.md` 11.3
  * and 11.9), sorted as the record keeps them. The chain is \a geo's out-list (a Body's: its Tip and
