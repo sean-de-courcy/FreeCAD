@@ -133,6 +133,7 @@
 #include "FeaturePython.h"
 #include "ForkRelease.h"
 #include "NamingRevision.h"
+#include "ElementReferences.h"
 #include "GeoFeature.h"
 #include "GeoFeatureGroupExtension.h"
 #include "ImagePlane.h"
@@ -1702,7 +1703,17 @@ std::vector<Document*> Application::openDocuments(const std::vector<std::string>
         Base::Console().log("%s restore time: %f\n", doc.getDocumentName(), timing.d1.count());
         Base::Console().log("%s postprocess time: %f\n", doc.getDocumentName(), timing.d2.count());
     }
-    PropertyLinkBase::updateAllElementReferences();
+    // The references this open can have made stale, not the whole session's (ops#1463)
+    {
+        std::vector<Document*> opened;
+        opened.reserve(openedDocs.size());
+        for (auto& doc : openedDocs) {
+            if (auto pcDoc = doc.getDocument()) {
+                opened.push_back(pcDoc);
+            }
+        }
+        updateElementReferencesAtOpen(opened);
+    }
     _isRestoring = false;
 
     recomputeAtOpen(openedDocs, compatChecked, compatLegacy, compatAsked);

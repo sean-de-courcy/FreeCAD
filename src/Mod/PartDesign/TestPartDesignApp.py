@@ -195,6 +195,7 @@ from PartDesignTests.TestNamingGate import TestNamingGate, TestNamingGateFile  #
 from PartDesignTests.TestNamingConsumerPass import (  # FreeCAD-CH, ops#116
     TestNamingConsumerPass,
     TestNamingConsumerPassSolver,
+    TestOpenReferenceScope,  # FreeCAD-CH, ops#1463
 )
 from PartDesignTests.TestFailurePassThrough import (  # FreeCAD-CH, ops#126
     TestFailurePassThroughV2,
