@@ -1100,8 +1100,9 @@ class TestTopologicalNamingProblem(unittest.TestCase):
     def dressUpTangentToHole(self, kind, scale=1):
         """A block 0..20 x 0..20, 10 high; a hole through it at (10, 3), radius 2; a dress-up of
         size 1 on the block's top front edge, whose inner edge on the top face (y = 1) is tangent
-        to the hole. OCCT's result is invalid there, and the dress-up repairs it (ops#168). Every
-        length times `scale`. Returns (the hole, the dress-up)."""
+        to the hole. OCCT's result is invalid there; the dress-up cuts the touch before the naming
+        (ops#1471, which replaced the repair of ops#168 on this route). Every length times
+        `scale`. Returns (the hole, the dress-up)."""
         doc = self.Doc
         doc.HistoryAlgorithm = "V2"
         doc.InternNames = False  # plain names as text (ops#6 Q6)
@@ -1147,25 +1148,40 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         dress-up's tag)."""
         return f";{dress.Shape.Tag};MAK;"
 
-    def assertRepaired(self, dress, scale=1):
-        """The repair's mark (ops#168), so that the test can't pass on a dress-up OCCT got right:
-        the top face's boundary has a vertex at the tangent point (10, 1, 10), which splits its
-        edge along y = 1 in two, and both halves have the repair's own names (a `MAK` section
-        under the dress-up's tag), which no name of the dress-up has without the repair. Returns
-        the names of the two halves."""
+    def cutMark(self, dress):
+        """The section the halves of a cut touch have (ops#1471): the dress-up's own edge under
+        its tag (op FLT for a fillet, CHF for a chamfer), as one of two twins (`<k>of2`)."""
+        op = "FLT" if dress.TypeId == "PartDesign::Fillet" else "CHF"
+        return re.compile(rf";{dress.Shape.Tag};{op};[^;]*;E;[^;]*of2;")
+
+    def assertNoRepairNames(self, dress, why):
+        """No name of the dress-up's whole map has the repair's section: a fallback to the repair,
+        which names what it changed anew, fails here even where the halves are right."""
+        self.assertFalse([n for n in dress.Shape.ElementMap if self.repairMark(dress) in n], why)
+
+    def assertTouchCut(self, dress, scale=1):
+        """The cut's mark, so that the test can't pass on a dress-up OCCT got right: the top
+        face's boundary has a vertex at the tangent point (10, 1, 10), which splits its edge along
+        y = 1 in two, and both halves are named as the two twins of the dress-up's edge (the
+        touch is cut before the naming, ops#1471; before it the repair named them, `MAK`,
+        ops#168), which no name of the dress-up has without the touch. Neither half has a
+        name from the repair. Returns the names of the two halves."""
         s = scale
         top = harness.face("plane", normal=App.Vector(0, 0, 1), through=(0, 0, 10 * s))
         face = dress.Shape.getElement(top.one(dress.Shape)[0])
         tangent = App.Vector(10 * s, 1 * s, 10 * s)
         self.assertTrue(
             any(v.Point.distanceToPoint(tangent) < 1e-6 * s for v in face.Vertexes),
-            "no vertex at the tangent point: the dress-up wasn't repaired",
+            "no vertex at the tangent point: the touch wasn't cut",
         )
         halves = self.edgesAlongTheTangent(dress, scale)
         self.assertEqual(len(halves), 2, "the edge along y = 1 isn't split")
         names = [dress.Shape.getElementMappedName(name) for name in halves]
         for name in names:
-            self.assertIn(self.repairMark(dress), name, "the half has no name from the repair")
+            self.assertRegex(name, self.cutMark(dress), "the half isn't named from the cut")
+            self.assertNotIn(self.repairMark(dress), name, "the half has a name from the repair")
+        self.assertNotEqual(names[0], names[1])
+        self.assertNoRepairNames(dress, "a name from the repair at the cut touch")
         return names
 
     def edgesAlongTheTangent(self, dress, scale=1):
@@ -1177,13 +1193,12 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         return [f"Edge{i}" for i in indexes]
 
     def repairKeepsTheNames(self, kind, scale=1):
-        """The dress-up repaired at the tangency keeps the block's names; after the hole's radius
-        2 -> 1.5 (no tangency, no repair) the names are the same. The halves of the split edge
-        don't carry the name the whole edge has without the repair: they match no element of
-        the shape before the repair, so they keep the repair's names. Without the repair, no
-        name has the repair's section."""
+        """The dress-up cut at the tangency keeps the block's names; after the hole's radius
+        2 -> 1.5 (no tangency, no cut) the names are the same. The halves of the split edge
+        don't carry the name the whole edge has without the touch: they are its twins. No name
+        has the repair's section (ops#168's route is replaced by the cut, ops#1471)."""
         hole, dress = self.dressUpTangentToHole(kind, scale)
-        halves = self.assertRepaired(dress, scale)
+        halves = self.assertTouchCut(dress, scale)
         self.assertBlockFacesKeepTheirNames(hole, dress, scale)
         g = self.Doc.HoleSketch.Geometry
         g[0].Radius = 1.5 * scale
@@ -1193,17 +1208,16 @@ class TestTopologicalNamingProblem(unittest.TestCase):
         self.assertBlockFacesKeepTheirNames(hole, dress, scale)
         [whole] = self.edgesAlongTheTangent(dress, scale)
         self.assertNotIn(dress.Shape.getElementMappedName(whole), halves)
-        self.assertFalse(
-            [n for n in dress.Shape.ElementMap if self.repairMark(dress) in n],
-            "a name from a repair without one",
-        )
+        self.assertNoRepairNames(dress, "a name from the repair without a touch")
 
     def testChamferRepairKeepsTheNames(self):
-        """ops#168: a chamfer whose result OCCT gets wrong (tangent to a hole) and the dress-up
-        repairs keeps the names of the faces the repair didn't change, the top face among them,
-        whose boundary got a vertex at the tangent point. Before, the repair named every element
-        anew (`MAK`), so a reference to the top face went missing when the tangency went away.
-        After the hole's radius 2 -> 1.5 (no repair), the names are the same."""
+        """ops#168, ops#1471: a chamfer whose result OCCT gets wrong (tangent to a hole) keeps
+        the names of the faces the touch's cut didn't change, the top face among them, whose
+        boundary got a vertex at the tangent point. ops#168 found the repair naming every element
+        anew (`MAK`), so a reference to the top face went missing when the tangency went away;
+        since ops#1471 the touch is cut before the naming and the repair isn't used here (the
+        name keeps the old route's word). After the hole's radius 2 -> 1.5 (no touch), the names
+        are the same."""
         self.repairKeepsTheNames("Chamfer")
 
     def testFilletRepairKeepsTheNames(self):
@@ -1212,7 +1226,7 @@ class TestTopologicalNamingProblem(unittest.TestCase):
 
     def testChamferRepairKeepsTheNamesScaled(self):
         """ops#190: as testChamferRepairKeepsTheNames, the model 100 times larger (block 2000 x
-        2000 x 1000, hole radius 200 at (1000, 300), chamfer 100): guards the repair at a 100x
+        2000 x 1000, hole radius 200 at (1000, 300), chamfer 100): guards the cut at a 100x
         scale. The centres differ by about 1e-13 here, so the old absolute tolerance holds too; the
         relative centre tolerance only matters at much larger sizes."""
         self.repairKeepsTheNames("Chamfer", 100)
