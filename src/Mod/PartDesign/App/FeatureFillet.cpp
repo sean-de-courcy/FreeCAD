@@ -542,30 +542,21 @@ App::DocumentObjectExecReturn* Fillet::buildShape(
     // construction refuses or throws, the check's error stands
     // A result that is not the round of its radius takes the same road (ops#1303 step 8)
     bool rebuilt = false;
-    if ((!lost.empty() || !unmet.empty()) && !recorder.built() && runOut.empty()
-        && arcRunOns.empty()) {
+    if ((!lost.empty() || !unmet.empty()) && runOut.empty() && arcRunOns.empty()) {
         ResultCheck::stopIfPastTheLimit("The fillet's exact construction after its check");
         TopoShape again = makeTopoShape();
-        try {
-            Part::FilletFallback::RefusedResultScope refusedScope;
-            again.makeElementFillet(baseShape, edges, radius, radius);
-        }
-        catch (const Base::Exception&) {
-            again = TopoShape();
-        }
-        catch (const Standard_Failure&) {
-            again = TopoShape();
-        }
-        auto mitredAgain = Part::FilletFallback::takeMitred();
-        rebuilt = recorder.built() && !again.isNull()
-            && Part::checkDressUp(again, baseShape, Part::LooseParts::drop)
-            && Part::FilletFallback::contractUnmet(again.getShape()).empty()
-            && Part::filledPocket(again, baseShape, edges, radius).empty()
-            && (recorder.rolledOn()
-                || Part::lostMaterial(again, baseShape, edges, radius).empty());
+        rebuilt = Part::FilletFallback::rebuildRefused(
+            again,
+            baseShape,
+            edges,
+            radius,
+            recorder,
+            false,
+            mitred,
+            nullptr
+        );
         if (rebuilt) {
             shape = again;
-            mitred = std::move(mitredAgain);
         }
     }
     if (!lost.empty() && !rebuilt) {

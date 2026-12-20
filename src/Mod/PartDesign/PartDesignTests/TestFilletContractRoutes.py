@@ -246,5 +246,98 @@ class TestFilletContractReport(unittest.TestCase):
         self.assertEqual([v[0] for v in verdicts], ["verdict"], verdicts)
 
 
+# ops#1303 step 9 PR 2: every caller of a constant-radius fillet enforces the contract. A box
+# edge r 1 (V = 1000 - 10 A1) through the Python API, Part::Fillet and PartDesign Fillet, and the
+# same edge at radii (1, 2) through the first two, whose verdict is never judged (variable radius)
+ENFORCED = r"""
+import json, math, os
+import FreeCAD as App
+import Part
+from PartDesignTests.Scenarios import models
+out = os.environ["FC_OUT"]
+rows = {}
+def run(key, build):
+    try:
+        rows[key] = build()
+    except Exception as e:
+        rows[key] = ["raised", type(e).__name__, str(e)]
+try:
+    doc = App.newDocument("ContractEnforced")
+    solid = Part.makeBox(10, 10, 10)
+    top = [e for e in solid.Edges if e.BoundBox.ZMin > 9.999 and e.BoundBox.YMax < 1e-3]
+    index = [i + 1 for i, e in enumerate(solid.Edges) if e.isSame(top[0])][0]
+    run("api", lambda: ["ok", solid.makeFillet(1, top).Volume])
+    run("api12", lambda: ["ok", solid.makeFillet(1, 2, top).Volume])
+    feature = doc.addObject("Part::Box", "Box")
+    doc.recompute()
+    def partFillet(name, r1, r2):
+        f = doc.addObject("Part::Fillet", name)
+        f.Base = feature
+        f.Edges = [(index, r1, r2)]
+        doc.recompute()
+        return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+    run("part", lambda: partFillet("Fillet", 1.0, 1.0))
+    run("part12", lambda: partFillet("Fillet12", 1.0, 2.0))
+    body = models.body(doc)
+    box = body.newObject("PartDesign::AdditiveBox", "PDBox")
+    box.Length = box.Width = box.Height = 10
+    doc.recompute()
+    edges = ["Edge%d" % (i + 1) for i, e in enumerate(box.Shape.Edges)
+             if e.BoundBox.ZMin > 9.999 and e.BoundBox.YMax < 1e-3]
+    def pdFillet():
+        f = body.newObject("PartDesign::Fillet", "PDFillet")
+        f.Base = (box, edges)
+        f.Radius = 1
+        doc.recompute()
+        return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+    run("pd", pdFillet)
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+"""
+
+ROUND = 1000 - 10 * A1
+
+
+class TestFilletContractEnforced(unittest.TestCase):
+    """PR 2: the Python API, Part::Fillet and PartDesign Fillet refuse a result the verdict reads
+    as off the round (FREECAD_CH_FILLET_CONTRACT_SCALE 1.05: the verdict judges r 1.05 on a round
+    of r 1, a twin 5 % off), and every one passes the round itself"""
+
+    setUp = TestFilletContractReport.setUp
+    child = TestFilletContractReport.child
+
+    def testEveryCallerPassesTheRound(self):
+        rows, verdicts = self.child({}, ENFORCED)
+        self.assertEqual(rows["api"][0], "ok", rows)
+        self.assertAlmostEqual(rows["api"][1], ROUND, delta=1e-4)
+        self.assertTrue(rows["part"][0], rows)
+        self.assertAlmostEqual(rows["part"][1], ROUND, delta=1e-4)
+        self.assertTrue(rows["pd"][0], rows)
+        self.assertAlmostEqual(rows["pd"][1], ROUND, delta=1e-4)
+        # one verdict per constant-radius caller, none met as unmet
+        self.assertEqual([v[0] for v in verdicts], ["verdict"] * 3, verdicts)
+        self.assertEqual({v[1] for v in verdicts}, {"-"}, verdicts)
+
+    def testEveryCallerRefusesATwinOffTheRound(self):
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, ENFORCED)
+        self.assertEqual(rows["api"][:2], ["raised", "OCCError"], rows)
+        self.assertIn("dress-up contract", rows["api"][2])
+        self.assertFalse(rows["part"][0], rows)
+        self.assertIn("dress-up contract", rows["part"][1])
+        self.assertFalse(rows["pd"][0], rows)
+        self.assertIn("dress-up contract", rows["pd"][1])
+
+    def testVariableRadiusIsNeverJudged(self):
+        # radii (1, 2) leave no context, so the twin's scale changes nothing (skeptic 15.9 2)
+        plain, _ = self.child({}, ENFORCED)
+        twin, _ = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, ENFORCED)
+        self.assertEqual(plain["api12"][0], "ok", plain)
+        self.assertEqual(twin["api12"], plain["api12"])
+        self.assertTrue(plain["part12"][0], plain)
+        self.assertEqual(twin["part12"], plain["part12"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1308,8 +1308,35 @@ PyObject* TopoShapePy::makeFillet(PyObject* args) const
     {
         // Never an invalid shape (decision 418, ops#640): where OCCT built one and the exact
         // construction refused, an error with its reason
-        TopoShape result = getTopoShapePtr()->makeElementFillet(getPyShapes(obj), radius1, radius2);
+        const std::vector<TopoShape> edges = getPyShapes(obj);
+        Part::FilletFallback::Recorder recorder;
+        TopoShape result = getTopoShapePtr()->makeElementFillet(edges, radius1, radius2);
         raiseInvalidDressUp("The fillet");
+        // ops#1303 step 9 PR 2: never a result that is not the round of its radius (the fillet
+        // features' dress-up contract): OCCT's result refused once, as the features do, and the
+        // exact construction's result where it passes the same checks; else the verdict's error
+        if (const std::string unmet = Part::FilletFallback::contractUnmet(result.getShape());
+            !unmet.empty()) {
+            TopoShape again {0, getTopoShapePtr()->Hasher, getTopoShapePtr()->getHistoryAlgorithm()};
+            if (again.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
+                again.Tag = getTopoShapePtr()->Tag;
+            }
+            std::shared_ptr<const Data::MakerReplacements> mitred;
+            if (radius1 != radius2
+                || !Part::FilletFallback::rebuildRefused(
+                    again,
+                    *getTopoShapePtr(),
+                    edges,
+                    radius1,
+                    recorder,
+                    true,
+                    mitred,
+                    nullptr
+                )) {
+                throw StdFail_NotDone(unmet.c_str());
+            }
+            result = again;
+        }
         return Py::new_reference_to(shape2pyshape(result));
     }
     PY_CATCH_OCC

@@ -9583,7 +9583,8 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
     // holds no shape past the feature's verdict)
     judgedContract = !contractPath().empty() || contractEnforceAll() ? std::move(context)
                                                                      : ContractContext();
-    if (unmeasured && contractEnforceAll()) {
+    // ops#1303 step 9 PR 2: a result the measure can't read is not taken as the round
+    if (unmeasured) {
         return contractUnmeasuredText;
     }
     return text;
@@ -9621,6 +9622,51 @@ std::string FilletFallback::contractLate(const TopoDS_Shape& shape, const char* 
         return {};
     }
     return unmeasured ? std::string(contractUnmeasuredText) : text;
+}
+
+bool FilletFallback::rebuildRefused(
+    TopoShape& rebuilt,
+    const TopoShape& base,
+    const std::vector<TopoShape>& edges,
+    double radius,
+    const Recorder& recorder,
+    bool keepLooseParts,
+    std::shared_ptr<const Data::MakerReplacements>& mitred,
+    const char* op,
+    const std::function<bool(const TopoShape&)>& more
+)
+{
+    if (recorder.built() || edges.empty() || !(radius > 0)) {
+        return false;
+    }
+    TopoShape again = rebuilt;
+    try {
+        RefusedResultScope refusedScope;
+        again.makeElementFillet(base, edges, radius, radius, op);
+    }
+    catch (const Base::Exception&) {
+        again = TopoShape();
+    }
+    catch (const Standard_Failure&) {
+        again = TopoShape();
+    }
+    auto mitredAgain = takeMitred();
+    // An invalid result OCCT returned under the scope is no rebuild (decision 418)
+    takeInvalidResult();
+    if (!recorder.built() || again.isNull()) {
+        return false;
+    }
+    // The checks throw as they do on the first build (the feature's time limit, Esc)
+    if (!checkDressUp(again, base, keepLooseParts ? LooseParts::keep : LooseParts::drop)
+        || !contractUnmet(again.getShape()).empty()
+        || !filledPocket(again, base, edges, radius).empty()
+        || (!recorder.rolledOn() && !lostMaterial(again, base, edges, radius).empty())
+        || (more && !more(again))) {
+        return false;
+    }
+    rebuilt = again;
+    mitred = std::move(mitredAgain);
+    return true;
 }
 
 namespace
