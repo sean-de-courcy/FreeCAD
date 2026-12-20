@@ -752,9 +752,16 @@ App::DocumentObjectExecReturn* Fillet::build()
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
             );
         }
+        // ops#1471: a band's edge that touches another edge within the tolerance gets one
+        // topology, the two split at a shared vertex, whichever side of the touch the input's last
+        // bits fall on. Not with a mitre's record, which names the shape as it is (ops#1374)
+        if (!edges.empty() && !mitred) {
+            Part::splitTouches(shape, baseShape);
+        }
         // a run-out cut changes the volume past the round's: its rounds are judged, not its dV
         if (!runOut.empty()) {
-            // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+            // ops#1303 step 9: the contract's verdict on the shape that stands (after the touch
+            // split above, ops#1471), report-only
             // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
             if (const std::string late
                 = Part::FilletFallback::contractLate(shape.getShape(), "runout", true);
