@@ -80,6 +80,17 @@ struct AppExport SolverEntry
     bool guessed = false;
     std::string guessedIndex;
     GuessRecord guess;
+    /// A probe for an element the reference held before a later re-pick (ops#1468): the index
+    /// of `guess.held`; -1: the original's probe. It snaps back if its element agrees with that
+    /// level's fingerprint, and the original's probe wins over it.
+    int heldLevel = -1;
+    /// The fingerprint a probe's element must agree with.
+    const std::string& probeFingerprint() const
+    {
+        return heldLevel >= 0 && static_cast<std::size_t>(heldLevel) < guess.held.size()
+            ? guess.held[static_cast<std::size_t>(heldLevel)].fingerprint
+            : guess.origFingerprint;
+    }
     /// The target's frame moved since the reference's record was taken (ops#557): the motion
     /// that takes the record to the element's old global place in the target's current frame,
     /// P_now.inverse() * P_saved. Empty when the record has no frame or the frame is the same.

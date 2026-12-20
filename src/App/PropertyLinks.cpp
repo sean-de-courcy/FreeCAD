@@ -3608,54 +3608,73 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             const char* heldElement = Data::findElementName(held.c_str());
             const std::string prefix =
                 heldElement ? held.substr(0, heldElement - held.c_str()) : std::string();
-            App::PropertyLinkBase::ShadowSub found;
-            App::GeoFeature* geo = nullptr;
-            const char* element = nullptr;
-            const std::string path = prefix + guess->origText();
-            const char* index = nullptr;
-            if (heldElement
-                && App::GeoFeature::resolveElement(obj,
-                                                   path.c_str(),
-                                                   found,
-                                                   true,
-                                                   App::GeoFeature::ElementNameType::Export,
-                                                   feature,
-                                                   &element,
-                                                   &geo)
-                && geo && element && element[0]) {
-                index = Data::findElementName(found.oldName.c_str());
-            }
-            // The original giving the element held already (a G3 pick of the piece that kept
-            // the name) is no snap-back: the reference is solved as the element it holds, with
-            // its record (the Fable review of fork PR 117, finding 1).
-            // Otherwise the original's name gives another element: a probe, beside the entry of
-            // the element held. The batch snaps the reference back only if that element agrees
-            // with the original's saved fingerprint; the name alone can give a piece of the
-            // original, the one that kept its name, when the pick is another piece (ops#133).
-            if (index && index[0] && !Data::hasMissingElement(index)
-                && !(heldElement && std::strcmp(index, heldElement) == 0)) {
-                App::SolverEntry probe;
-                probe.guess = *guess;
-                probe.kind = App::SolverEntry::Kind::Exact;
-                probe.guessed = true;
-                if (!Data::hasMissingElement(heldElement)) {
-                    probe.guessedIndex = heldElement;
+            // The original's probe, then one per element held before a later re-pick
+            // (ops#1468), newest first; the batch prefers the original's
+            bool originalGivesHeld = false;
+            for (int level = -1; level < static_cast<int>(guess->held.size()); ++level) {
+                const auto* heldLevel =
+                    level < 0 ? nullptr : &guess->held[static_cast<std::size_t>(level)];
+                if (heldLevel
+                    && (originalGivesHeld || heldLevel->name.empty()
+                        || heldLevel->fingerprint.empty())) {
+                    // (the original's name giving the element held: the reference stays there)
+                    continue;
                 }
-                probe.prefix = prefix;
-                probe.exactName = guess->origName;
-                probe.oldIndex = index;
-                probe.prop = prop;
-                probe.index = static_cast<int>(i);
-                probe.obj = obj;
-                probe.owner = owner;
-                probe.sub = subs[i];
-                // no fingerprint: the one saved is the picked element's; the record has the
-                // original's
-                probe.policy = prop->getElementPolicy();
-                if (froms && i < froms->size()) {
-                    probe.from = (*froms)[i];
+                App::PropertyLinkBase::ShadowSub found;
+                App::GeoFeature* geo = nullptr;
+                const char* element = nullptr;
+                const std::string path = prefix
+                    + (heldLevel ? App::GuessRecord::namedText(heldLevel->name, heldLevel->index)
+                                 : guess->origText());
+                const char* index = nullptr;
+                if (heldElement
+                    && App::GeoFeature::resolveElement(obj,
+                                                       path.c_str(),
+                                                       found,
+                                                       true,
+                                                       App::GeoFeature::ElementNameType::Export,
+                                                       feature,
+                                                       &element,
+                                                       &geo)
+                    && geo && element && element[0]) {
+                    index = Data::findElementName(found.oldName.c_str());
                 }
-                batch.entries.push_back(std::move(probe));
+                // The original giving the element held already (a G3 pick of the piece that kept
+                // the name) is no snap-back: the reference is solved as the element it holds, with
+                // its record (the Fable review of fork PR 117, finding 1).
+                // Otherwise the original's name gives another element: a probe, beside the entry of
+                // the element held. The batch snaps the reference back only if that element agrees
+                // with the original's saved fingerprint; the name alone can give a piece of the
+                // original, the one that kept its name, when the pick is another piece (ops#133).
+                if (!heldLevel && index && heldElement && std::strcmp(index, heldElement) == 0) {
+                    originalGivesHeld = true;
+                }
+                if (index && index[0] && !Data::hasMissingElement(index)
+                    && !(heldElement && std::strcmp(index, heldElement) == 0)) {
+                    App::SolverEntry probe;
+                    probe.guess = *guess;
+                    probe.kind = App::SolverEntry::Kind::Exact;
+                    probe.guessed = true;
+                    if (!Data::hasMissingElement(heldElement)) {
+                        probe.guessedIndex = heldElement;
+                    }
+                    probe.prefix = prefix;
+                    probe.exactName = heldLevel ? heldLevel->name : guess->origName;
+                    probe.heldLevel = level;
+                    probe.oldIndex = index;
+                    probe.prop = prop;
+                    probe.index = static_cast<int>(i);
+                    probe.obj = obj;
+                    probe.owner = owner;
+                    probe.sub = subs[i];
+                    // no fingerprint: the one saved is the picked element's; the record has the
+                    // original's
+                    probe.policy = prop->getElementPolicy();
+                    if (froms && i < froms->size()) {
+                        probe.from = (*froms)[i];
+                    }
+                    batch.entries.push_back(std::move(probe));
+                }
             }
         }
         bool indexOnly = false;
@@ -4173,6 +4192,62 @@ void PropertyLinkBase::_getLinksTo(std::vector<App::ObjectIdentifier>& identifie
 #define ATTR_RETARGET_GUESS_ALT "rtalt"
 #define ATTR_RETARGET_GUESS_OFP "rtofp"
 
+// The elements a guess record held before later re-picks (ops#1468), newest first, as
+// attributes `<prefix>held`, `<prefix>hfp`, `<prefix>hkind`, `<prefix>halt`, then the same with 1,
+// 2 for the older ones: a reference's own record (no prefix) and the record a reorder's re-target
+// record carries (`rt`). Builds before ops#1468 ignore them.
+static void writeHeldLevels(Base::Writer& writer, const GuessRecord& guess, const char* prefix)
+{
+    for (std::size_t level = 0; level < guess.held.size(); ++level) {
+        const auto& held = guess.held[level];
+        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
+        writer.Stream() << "\" " << prefix << "held" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(
+                               GuessRecord::namedText(held.name, held.index))
+                        << "\" " << prefix << "hfp" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(held.fingerprint)
+                        << "\" " << prefix << "hkind" << suffix << "=\""
+                        << Base::Persistence::encodeAttribute(held.kind);
+        const std::string alternatives = GuessRecord::altTextOf(held.alternatives);
+        if (!alternatives.empty()) {
+            writer.Stream() << "\" " << prefix << "halt" << suffix << "=\""
+                            << Base::Persistence::encodeAttribute(alternatives);
+        }
+    }
+}
+
+// The levels writeHeldLevels() wrote, into \a record; the names remapped on import as the
+// original's are.
+static void readHeldLevels(Base::XMLReader& reader, GuessRecord& record, const std::string& prefix)
+{
+    record.held.clear();
+    for (std::size_t level = 0; level < GuessRecord::maxHeld; ++level) {
+        const std::string suffix = level == 0 ? std::string() : std::to_string(level);
+        const std::string heldAttr = prefix + "held" + suffix;
+        const std::string kindAttr = prefix + "hkind" + suffix;
+        if (!reader.hasAttribute(heldAttr.c_str()) || !reader.hasAttribute(kindAttr.c_str())) {
+            break;
+        }
+        std::string named = reader.getAttribute<const char*>(heldAttr.c_str());
+        if (auto* remap = Data::NameRemap::active()) {
+            remap->remapSubName(named);  // as the original
+        }
+        GuessRecord::Held held;
+        GuessRecord::parseNamed(named, held.name, held.index);
+        held.kind = reader.getAttribute<const char*>(kindAttr.c_str());
+        const std::string fpAttr = prefix + "hfp" + suffix;
+        if (reader.hasAttribute(fpAttr.c_str())) {
+            held.fingerprint = reader.getAttribute<const char*>(fpAttr.c_str());
+        }
+        const std::string altAttr = prefix + "halt" + suffix;
+        if (reader.hasAttribute(altAttr.c_str())) {
+            held.alternatives =
+                GuessRecord::parseAlternatives(reader.getAttribute<const char*>(altAttr.c_str()));
+        }
+        record.held.push_back(std::move(held));
+    }
+}
+
 // The reorder's re-target record of reference i (ops#127, notes/reorder-rollback-design.md 3.4),
 // written in every document: where the reference was and what it named there.
 static void writeRetargetRecord(Base::Writer& writer,
@@ -4210,6 +4285,7 @@ static void writeRetargetRecord(Base::Writer& writer,
             writer.Stream() << "\" " ATTR_RETARGET_GUESS_OFP "=\""
                             << Base::Persistence::encodeAttribute(record.guess.origFingerprint);
         }
+        writeHeldLevels(writer, record.guess, "rt");  // ops#1468
     }
 }
 
@@ -4277,6 +4353,7 @@ static RetargetRecord readRetargetRecord(Base::XMLReader& reader, const Property
             attribute(ATTR_RETARGET_GUESS_ALT),
             attribute(ATTR_RETARGET_GUESS_OFP)
         );
+        readHeldLevels(reader, record.guess, "rt");  // ops#1468
     }
     return record;
 }
@@ -4312,6 +4389,10 @@ static void writeGuessRecord(Base::Writer& writer,
         writer.Stream() << "\" " ATTR_ORIG_FINGERPRINT "=\""
                         << Base::Persistence::encodeAttribute(guess.origFingerprint);
     }
+    // The elements held before later re-picks (ops#1468), newest first: `held`, `hfp`,
+    // `hkind`, `halt`, then the same with 1, 2 for the older ones. Builds before ops#1468
+    // ignore them.
+    writeHeldLevels(writer, guess, "");
 }
 
 static GuessRecord readGuessRecord(Base::XMLReader& reader)
@@ -4324,7 +4405,7 @@ static GuessRecord readGuessRecord(Base::XMLReader& reader)
     if (auto* remap = Data::NameRemap::active()) {
         remap->remapSubName(orig);  // as importSubName() does (ops#6)
     }
-    return GuessRecord::fromAttributes(
+    GuessRecord record = GuessRecord::fromAttributes(
         reader.getAttribute<const char*>(ATTR_GUESS),
         orig,
         reader.hasAttribute(ATTR_ALT) ? reader.getAttribute<const char*>(ATTR_ALT) : "",
@@ -4332,6 +4413,8 @@ static GuessRecord readGuessRecord(Base::XMLReader& reader)
             ? reader.getAttribute<const char*>(ATTR_ORIG_FINGERPRINT)
             : ""
     );
+    readHeldLevels(reader, record, "");
+    return record;
 }
 
 void PropertyLinkSub::Save(Base::Writer& writer) const
