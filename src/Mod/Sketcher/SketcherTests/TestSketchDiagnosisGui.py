@@ -19,6 +19,7 @@ V = FreeCAD.Vector
 
 KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"
 SKETCHER_GENERAL = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
+SKETCHER_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher"
 RED = (0.87, 0.12, 0.12)  # the Onshape keymap's over-defined geometry
 
 
@@ -305,6 +306,21 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
         self.assertFalse(any(link.isVisible() for link in links))
         rows = self.open_constraint_list()
+        # The list is built on a solver update, which the unmanaged change does not emit: rebuild
+        # it with the list's own "Hide internal alignment" setting, toggled twice (no internal
+        # alignment here; the parameter ends as it was, and tearDown restores it anyway)
+        hidden = FreeCAD.ParamGet(SKETCHER_PARAMS).GetBool("HideInternalAlignment", False)
+        self.set_param(SKETCHER_PARAMS, "Bool", "HideInternalAlignment", hidden)
+        hide = [
+            a
+            for a in FreeCADGui.getMainWindow().findChildren(QtGui.QAction)
+            if a.text().startswith("Hide internal alignment")
+        ]
+        self.assertEqual(len(hide), 1)
+        hide[0].trigger()
+        hide[0].trigger()
+        self.flush_gui(150)
+        self.assertEqual(rows.count(), 4)
         self.assertNotIn("(conflict", rows.item(3).text())
 
     def testFreeCADKeymapKeepsItsMarks(self):
