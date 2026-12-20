@@ -684,7 +684,8 @@ names it.
 | `fix/i1468-restore-rebound` | fix | ops#1468 | - | `integration` `ea729343c8` | `bffec4921d` (fork PR 737), 2026-12-19 | never (fork fix; a guessed reference keeps the elements it held before re-picks and an undo returns it there) |
 | `fix/i1468-held-followups` | fix | ops#1468 | fork PR 737 | `integration` `ea729343c8` | `dfb44a96f4` (fork PR 738), 2026-12-19 | never (fork fix; split, retargeted and parked guesses keep what they held) |
 | `fix/i1470-piece-witness` | fix | ops#1470 | - | `integration` `ea729343c8` | `81346e7567` (fork PR 739), 2026-12-19 | never (fork fix; a split keeps a piece whose witnesses an edit renamed) |
-| `fix/i1453-tangent-held-point` | fix | ops#1453 | - | `integration` `afe7b78b46` | (fork PR 742) | never (fork fix; an edge tangency at a held shared point goes to the solver as angle-via-point) |
+| `fix/i1453-tangent-held-point` | fix | ops#1453 | - | `integration` `afe7b78b46` | `423efa8e2c` (fork PR 742), 2026-12-19 | never (fork fix; an edge tangency at a held shared point goes to the solver as angle-via-point) |
+| `fix/i1473-gui-suites` | fix | ops#1473 | - | `integration` `dfb44a96f4` | (fork PR 751) | never (fork GUI fix; the face pattern dialog's OK or Cancel right after a change no longer hangs; an elided preview warning goes with its dialog; stale GUI tests updated) |
 
 ## Fork-only commits in carried topics
 

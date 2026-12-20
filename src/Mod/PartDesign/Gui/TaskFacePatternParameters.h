@@ -62,6 +62,8 @@ public:
     void apply() override;
     void onReferencesRepaired() override;
     std::vector<ReferenceField*> referenceFields() const override;
+    /// Drop a pending update (Cancel: the changes are taken back, nothing to recompute)
+    void stopPendingUpdate();
 
 protected:
     void changeEvent(QEvent* e) override;
@@ -113,6 +115,7 @@ public:
     ~TaskDlgFacePatternParameters() override;
 
     bool accept() override;
+    bool reject() override;
 };
 
 }  // namespace PartDesignGui

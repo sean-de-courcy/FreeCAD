@@ -361,6 +361,13 @@ void TaskFacePatternParameters::onParametersChanged()
     updateTimer->start();
 }
 
+void TaskFacePatternParameters::stopPendingUpdate()
+{
+    if (updateTimer) {
+        updateTimer->stop();
+    }
+}
+
 void TaskFacePatternParameters::onUpdateTimer()
 {
     setupTransaction();
@@ -390,6 +397,13 @@ void TaskFacePatternParameters::apply()
     for (auto* widget : widgets) {
         widget->applyQuantitySpinboxes();
     }
+    // A value changed and OK pressed within the update timer's 300 ms (ops#1473): recompute now.
+    // Left pending, the timer fires inside the accept's own recompute when that recompute pumps
+    // events, and its nested recompute of the same feature hung FreeCAD.
+    if (updateTimer && updateTimer->isActive()) {
+        updateTimer->stop();
+        recomputeFeature();
+    }
     if (getReferences().empty()) {
         std::string text = tr("Empty face pattern created").toStdString();
         Base::Console().warning("%s\n", text.c_str());
@@ -413,14 +427,22 @@ TaskDlgFacePatternParameters::~TaskDlgFacePatternParameters() = default;
 
 bool TaskDlgFacePatternParameters::accept()
 {
+    // apply() first: it recomputes a pending change, so the error state read here is current
+    parameter->apply();
+
     auto obj = getObject();
     if (!obj->isError()) {
         getViewObject()->showPreviousFeature(false);
     }
 
-    parameter->apply();
-
     return TaskDlgDressUpParameters::accept();
+}
+
+bool TaskDlgFacePatternParameters::reject()
+{
+    // A pending update must not fire while Cancel takes the changes back (ops#1473)
+    static_cast<TaskFacePatternParameters*>(parameter)->stopPendingUpdate();
+    return TaskDlgDressUpParameters::reject();
 }
 
 #include "moc_TaskFacePatternParameters.cpp"

@@ -392,6 +392,16 @@ KEYMAP = "User parameter:BaseApp/Preferences/General"  # the preference Keymap (
 PREVIEW_FAILURE = "Failure while computing removed volume preview: Resulting shape is empty."
 
 
+def showsPreviewFailure(message):
+    """The status bar shows PREVIEW_FAILURE, whole or elided in the middle to the bar's width
+    (MainWindow::showStatus elides to the action label's width, which other tests' panels narrow:
+    a full TestPartDesignGui run showed "Failur\u2026mpty.", ops#1473)."""
+    if message.startswith(PREVIEW_FAILURE[:40]):
+        return True
+    head, mark, tail = message.partition("\u2026")
+    return bool(mark and head and tail) and PREVIEW_FAILURE.startswith(head) and PREVIEW_FAILURE.endswith(tail)
+
+
 class TestRound6PolishGui(DialogFlowCase):
     """Round 6: the journeys' small open items (ops#640)."""
 
@@ -440,19 +450,34 @@ class TestRound6PolishGui(DialogFlowCase):
 
     def testTheOperationRowReadsOnshapesWordsOnTop(self):
         """J2/J9: the lid pad's and the lid pocket's operation rows read New, Add, Remove,
-        Intersect, the part they act on in the tooltips; the row is in the first box, above the
-        length field, and that box's title is the feature's name."""
+        Intersect, the part they act on ticked in the Parts list; the row is above the length
+        field, and the dialog's title, above it, is the feature's name."""
         self.enclosure()
         for command in ("PartDesign_Pad", "PartDesign_Pocket"):
             before = {o.Name for o in self.doc.Objects}
             self.runCommand(command, self.lidSk)
-            [feature] = [o for o in self.doc.Objects if o.Name not in before]
+            # The command also makes the studio's list (on first use) and the owner's step in the
+            # part (Pad_at_Enclosure, ops#654): the feature is the new owner, with no StudioOwner
+            [feature] = [
+                o
+                for o in self.doc.Objects
+                if o.Name not in before
+                and o.TypeId == "PartDesign::" + command.split("_")[1]
+                and not getattr(o, "StudioOwner", None)
+            ]
             combo = self.combo()
             self.assertIsNotNone(combo, command)
             self.assertEqual(self.items(combo), ["New", "Add", "Remove", "Intersect"], command)
-            self.assertEqual(combo.itemData(1, QtCore.Qt.ToolTipRole), "Add to Enclosure")
-            self.assertEqual(combo.itemData(2, QtCore.Qt.ToolTipRole), "Remove from Enclosure")
-            self.assertEqual(combo.itemData(3, QtCore.Qt.ToolTipRole), "Intersect with Enclosure")
+            # The studio's dialog names the part it acts on in its Parts list, ticked (Onshape's
+            # merge scope), not in the operation tooltips as the Body path's dialog did (ops#654)
+            ticks = self.visible(QtWidgets.QListWidget, "studioScopeList")
+            self.assertIsNotNone(ticks, command)
+            ticked = [
+                ticks.item(i).text()
+                for i in range(ticks.count())
+                if ticks.item(i).checkState() == QtCore.Qt.Checked
+            ]
+            self.assertEqual(ticked, ["Enclosure"], command)
             length = self.visible(QtWidgets.QWidget, "lengthEdit")
             self.assertIsNotNone(length, command)
             top = lambda w: w.mapToGlobal(QtCore.QPoint(0, 0)).y()
@@ -465,6 +490,26 @@ class TestRound6PolishGui(DialogFlowCase):
     def testAPreviewFailureMessageGoesWithItsDialog(self):
         """J2: the preview failure's warning, which the status bar shows as the feature's
         preview gives it (a translated user warning), is cleared when its dialog closes."""
+        self.previewFailureGoesWithItsDialog()
+
+    def testAnElidedPreviewFailureGoesWithItsDialog(self):
+        """J2 in a narrow window: the status bar shows the warning elided in the middle
+        ("Failur…mpty."), and it still goes when its dialog closes (ops#1473)."""
+        # The status bar's message label, whose width showStatus elides to (MainWindow.cpp), made
+        # as narrow as a full run's panels left it
+        label = Gui.getMainWindow().statusBar().findChild(QtWidgets.QLabel, "actionLabel")
+        self.assertIsNotNone(label)
+        label.setFixedWidth(80)
+        try:
+            pump(0.2)
+            self.assertIn("\u2026", self.previewFailureGoesWithItsDialog(), "not elided")
+        finally:
+            label.setMinimumWidth(0)
+            label.setMaximumWidth(16777215)
+            pump(0.2)
+
+    def previewFailureGoesWithItsDialog(self):
+        """The warning shown with a Pad's dialog open, then gone with the dialog: the text the bar showed."""
         self.enclosure()
         bar = Gui.getMainWindow().statusBar()
         self.runCommand("PartDesign_Pad", self.lidSk)
@@ -472,14 +517,16 @@ class TestRound6PolishGui(DialogFlowCase):
         QtCore.QMetaObject.invokeMethod(Gui.getMainWindow(), "clearStatus")
         App.Console.PrintTranslatedUserWarning("Preview", PREVIEW_FAILURE + "\n")
         self.assertTrue(
-            waitFor(lambda: bar.currentMessage().startswith(PREVIEW_FAILURE[:40])),
+            waitFor(lambda: showsPreviewFailure(bar.currentMessage())),
             bar.currentMessage(),
         )
         pump(0.3)
-        self.assertTrue(bar.currentMessage().startswith(PREVIEW_FAILURE[:40]), "it went by itself")
+        shown = bar.currentMessage()
+        self.assertTrue(showsPreviewFailure(shown), "it went by itself")
         self.close(ok=False)
         pump(0.2)
         self.assertEqual(bar.currentMessage(), "")
+        return shown
 
     def startPartShown(self):
         Gui.Selection.addSelection(self.doc.Name, self.body.Name)
@@ -492,8 +539,9 @@ class TestRound6PolishGui(DialogFlowCase):
         )
 
     def testNoStartPartBoxUnderTheOnshapeKeymap(self):
-        """J2: after a dialog, nothing selected, the Tasks panel has no "Start Part" box under
-        the Onshape keymap; FreeCAD's keymap keeps it."""
+        """J2: after a dialog, nothing selected, the Tasks panel has no "Start Part" box. (FreeCAD's
+        keymap kept it until the one-shot shell deleted the workbenches' task watchers, ops#1419:
+        no keymap shows it now.)"""
         self.enclosure()
         self.runCommand("PartDesign_Pad", self.lidSk)
         self.close(ok=False)
@@ -501,10 +549,16 @@ class TestRound6PolishGui(DialogFlowCase):
         self.assertFalse(self.startPartShown())
         saved = self.setKeymap("FreeCAD")
         try:
-            self.assertTrue(self.startPartShown())
+            self.assertFalse(self.startPartShown())
         finally:
             self.setKeymap(saved)
-        self.assertFalse(self.startPartShown())
+
+    def newPatterns(self, before):
+        return [
+            o
+            for o in self.doc.Objects
+            if o.Name not in before and o.TypeId == "PartDesign::LinearPattern"
+        ]
 
     def testThePatternDialogsTitleIsItsNameRedInError(self):
         """J16 N1: a pattern of the base pad: its dialog's title is its name, not red; a pattern
@@ -512,13 +566,14 @@ class TestRound6PolishGui(DialogFlowCase):
         self.enclosure()
         before = {o.Name for o in self.doc.Objects}
         self.runCommand("PartDesign_LinearPattern", self.base)
-        [pattern] = [o for o in self.doc.Objects if o.Name not in before]
+        # The first studio command also makes the studio's list (ops#654)
+        [pattern] = self.newPatterns(before)
         self.assertTrue(waitFor(lambda: self.titleButton(pattern) is not None), "no title")
         self.assertFalse(self.titleButton(pattern).property("featureInError"))
         self.close(ok=True)
         before = {o.Name for o in self.doc.Objects}
         self.runCommand("PartDesign_LinearPattern")
-        [empty] = [o for o in self.doc.Objects if o.Name not in before]
+        [empty] = self.newPatterns(before)
         self.assertTrue(waitFor(lambda: self.titleButton(empty) is not None), "no title")
         self.assertTrue(
             waitFor(lambda: bool(self.titleButton(empty).property("featureInError"))),
