@@ -167,6 +167,14 @@ void TaskMultiTransformParameters::cancelReferencePick()
     exitSelectionMode();
 }
 
+void TaskMultiTransformParameters::stopPendingUpdate()
+{
+    // The sub-feature's panel holds the timer (ops#1477)
+    if (subTask) {
+        subTask->stopPendingUpdate();
+    }
+}
+
 void TaskMultiTransformParameters::closeSubTask()
 {
     if (subTask) {

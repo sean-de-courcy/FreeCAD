@@ -251,6 +251,13 @@ void TaskCurvePatternParameters::onUpdateView(bool on)
     }
 }
 
+void TaskCurvePatternParameters::stopPendingUpdate()
+{
+    if (updateViewTimer) {
+        updateViewTimer->stop();
+    }
+}
+
 void TaskCurvePatternParameters::kickUpdateViewTimer() const
 {
     if (updateViewTimer) {

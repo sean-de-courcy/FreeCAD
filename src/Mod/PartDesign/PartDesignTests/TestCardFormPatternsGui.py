@@ -171,6 +171,38 @@ class Case(unittest.TestCase):
         self.assertEqual(mine, alone)
         self.assertEqual([name.split(".", 1)[1] for name in mine], list(leaves))
 
+    def pendingUpdates(self):
+        """The open dialog's debounced updates still to fire (the panels' single-shot timers)"""
+        page = fc.panel()
+        if page is None:
+            return []
+        return [
+            t
+            for t in page.findChildren(QtCore.QTimer)
+            if t.isActive() and t.isSingleShot() and t.parent() is not None
+            and t.parent().metaObject().className().endswith("Parameters")
+        ]
+
+    def assertAFastCancelRestores(self, change, pending=True):
+        """Open, change a field and Cancel at once, inside the dialog's update delay (ops#1477):
+        Cancel drops the pending update (left pending, it fired inside the cancel's own recompute
+        and the nested recompute of the feature hung FreeCAD, as the face pattern's did, ops#1473);
+        the dialog closes, the update never fires and every property is back"""
+        before = fc.snapshot(*self.watched())
+        fc.edit(self.feature)
+        change()  # no events pumped from here to Cancel's click
+        timers = self.pendingUpdates()
+        if pending:
+            self.assertNotEqual(timers, [], "no update is pending at Cancel: the test misses the race")
+        fired = []
+        for t in timers:
+            t.timeout.connect(lambda: fired.append(True))
+        self.assertTrue(fc.cancel())
+        self.assertIsNone(fc.panel(), "the dialog is still open")
+        fc.pump(0.7)  # past the update delay (500 ms)
+        self.assertEqual(fired, [], "the update fired after Cancel")
+        self.assertEqual(fc.differences(before, fc.snapshot(*self.watched())), [])
+
     def assertAttachesToANewFeature(self, type_id, *picks):
         """The command on a selection: the creation dialog has the same form, whole; Cancel
         leaves no feature behind"""
@@ -381,6 +413,13 @@ class TestCardFormLinearPatternGui(Case):
 
         self.assertCancelRestores(self.tickSecond, cancel=cancel)
 
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            under(self.ONE, "spinOccurrences").setValue(4 - 2**31)
+            forms.set_value(under(self.ONE, "spinSpacing"), 8.0)
+
+        self.assertAFastCancelRestores(change)
+
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::LinearPattern")
 
@@ -480,6 +519,12 @@ class TestCardFormPolarPatternGui(Case):
 
         self.assertCancelRestores(change)
 
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            under(self.ONE, "spinOccurrences").setValue(3 - 2**31)
+
+        self.assertAFastCancelRestores(change)
+
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::PolarPattern")
 
@@ -536,6 +581,14 @@ class TestCardFormMirrorGui(Case):
             fc.put("checkBoxReapply", True)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        """The mirror recomputes at once: nothing is pending, Cancel still restores"""
+
+        def change():
+            forms.set_value(fc.widget("comboPlane"), fc.widget("comboPlane").findText("Base XZ-plane"))
+
+        self.assertAFastCancelRestores(change, pending=False)
 
     def testTheFormAttachesToANewMirror(self):
         self.assertAttachesToANewFeature("PartDesign::Mirrored")
@@ -632,6 +685,12 @@ class TestCardFormCurvePatternGui(Case):
             fc.put("comboOrientation", 1)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        def change():
+            forms.set_value(fc.widget("spinOccurrences"), 3)
+
+        self.assertAFastCancelRestores(change)
 
     def testTheFormAttachesToANewPattern(self):
         self.assertAttachesToANewFeature("PartDesign::CurvePattern")
@@ -754,6 +813,15 @@ class TestCardFormMultiTransformGui(Case):
             fc.put("checkBoxReapply", True)
 
         self.assertCancelRestores(change)
+
+    def testAFastCancelRestoresEveryProperty(self):
+        """The step's panel holds the pending update; Cancel while the step is edited"""
+
+        def change():
+            self.editStep(0)
+            under("subFeatureWidget", "spinOccurrences").setValue(3 - 2**31)
+
+        self.assertAFastCancelRestores(change)
 
     def testTheFormAttachesToANewMultiTransform(self):
         self.assertAttachesToANewFeature("PartDesign::MultiTransform")
