@@ -995,6 +995,14 @@ struct AppExport SolveInput
     /// The faces of the target that the edge or vertex \a index lies on (index names). Unset:
     /// none, so no edge continues and the merged-neighbour test is off.
     std::function<std::vector<std::string>(const std::string& index)> facesOf;
+    /// The end faces of the target's edge \a index now, as a record keeps them
+    /// (ElementFingerprint's ends, ops#1472), with an empty end where no other face meets it; empty
+    /// when it can't be measured (none, closed, or too many faces). Unset: no edge has any, so no
+    /// source twin binds at its place.
+    std::function<std::vector<std::vector<std::uint64_t>>(const std::string& index)> endFacesOf;
+    /// Whether a face of the target has a name with the digest (ElementFingerprint::nameDigest(),
+    /// ops#1472): the record's end faces that survive. Unset: none does.
+    std::function<bool(std::uint64_t digest)> holdsFaceDigest;
     /// The target's named faces, for the merged-neighbour and missing-generator tests (ops#446,
     /// ops#454); empty: the tests are off. The missing-generator test also needs the pool of its
     /// generator's type (an edge's for a hole vertex), and is off without it.

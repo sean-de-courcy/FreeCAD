@@ -1283,6 +1283,63 @@ TEST(ElementFingerprint, digestRoundTrip)
     EXPECT_FALSE(ElementFingerprint::fromString(fields + "Dx:0123456789abcdef").isValid());
 }
 
+TEST(ElementFingerprint, endsRoundTrip)
+{
+    // ops#1472: a twin edge's end faces, version 10's field 18 after the count or `_`
+    ElementFingerprint edge;
+    edge.type = 'E';
+    edge.kind = "Circle";
+    edge.size = 5;
+    edge.center = Base::Vector3d(7, 7, 20);
+    edge.extentMin = Base::Vector3d(5, 5, 20);
+    edge.extentMax = Base::Vector3d(9, 9, 20);
+    edge.twinCentroid = Base::Vector3d(0, 0, 20);
+    edge.twinCount = 3;
+    const std::string before = edge.toString();
+    EXPECT_NE(before.substr(0, 3), "10|");
+    edge.ends = {{0x1, 0xabcdef0123456789ULL}, {0x2}};
+    const std::string text = edge.toString();
+    EXPECT_EQ(text.substr(0, 3), "10|");
+    const std::string tail = "|_|e0000000000000001,abcdef0123456789/0000000000000002";
+    ASSERT_GE(text.size(), tail.size());
+    EXPECT_EQ(text.substr(text.size() - tail.size()), tail);
+    const auto parsed = ElementFingerprint::fromString(text);
+    ASSERT_TRUE(parsed.isValid());
+    EXPECT_EQ(parsed, edge);
+    //   with a count of code siblings too
+    edge.codeSiblings = 1;
+    const auto both = ElementFingerprint::fromString(edge.toString());
+    ASSERT_TRUE(both.isValid());
+    EXPECT_EQ(both, edge);
+    //   an older record reads with no ends
+    EXPECT_TRUE(ElementFingerprint::fromString(before).ends.empty());
+    //   ends that aren't two, sorted, unique and non-empty aren't written
+    for (const auto& bad : std::vector<std::vector<std::vector<std::uint64_t>>> {
+             {{1}}, {{1}, {2}, {3}}, {{2, 1}, {3}}, {{1, 1}, {3}}, {{}, {3}}}) {
+        auto other = edge;
+        other.ends = bad;
+        EXPECT_NE(other.toString().substr(0, 3), "10|");
+    }
+    //   a face's ends aren't written either
+    auto face = edge;
+    face.type = 'F';
+    EXPECT_NE(face.toString().substr(0, 3), "10|");
+    //   malformed: no fingerprint
+    const std::string fields = text.substr(0, text.size() - tail.size()) + "|_|";
+    EXPECT_TRUE(ElementFingerprint::fromString(fields + "e0000000000000001/0000000000000002").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e0000000000000001").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e0000000000000002/0000000000000001/0000000000000003").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e0000000000000002,0000000000000001/0000000000000003").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e000000000000001/0000000000000002").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e000000000000000G/0000000000000002").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e/0000000000000002").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "x0000000000000001/0000000000000002").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(fields + "e").isValid());
+    //   the digest of a name: FNV-1a, the same on every platform
+    EXPECT_EQ(ElementFingerprint::nameDigest(""), ElementFingerprint::DigestSeed);
+    EXPECT_EQ(ElementFingerprint::nameDigest("a"), 0xaf63dc4c8601ec8cULL);
+}
+
 TEST(ElementFingerprint, foldDigest)
 {
     // Decision 231: the saved form of an input folded into a digest. The same text gives the same
