@@ -178,6 +178,10 @@ App::DocumentObjectExecReturn* Chamfer::execute()
         if (!lost.empty()) {
             return new App::DocumentObjectExecReturn("The chamfer " + lost);
         }
+        // ops#1471: one topology where the band's edge touches another edge within the tolerance
+        if (!edgeShapes.empty()) {
+            Part::splitTouches(res, baseTopoShape);
+        }
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
         recorder.report(Label.getValue());
         this->Shape.setValue(res);
