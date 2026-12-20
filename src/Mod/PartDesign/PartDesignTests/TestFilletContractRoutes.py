@@ -341,5 +341,72 @@ class TestFilletContractEnforced(unittest.TestCase):
         self.assertEqual(twin["part12"], plain["part12"])
 
 
+
+# ops#1303 B class 3 (notes/fillet-contract-design.md 15.15): an older rim's continuation round a
+# mitre corner. MitreRunOnAngleTest's spindle range (rim q 1.5, the corner a revolution of the
+# rim's section) through Part::Fillet, and N3: a ridge between two grooves of radius q, rounded
+# at r = q along the ridge, whose round has the grooves' radius but is no continuation of them
+OLDER = r"""
+import json, math, os
+import FreeCAD as App
+import Part
+from parttests.FilletFallbackTest import MitreRunOnAngleTest
+V = App.Vector
+out = os.environ["FC_OUT"]
+rows = {}
+def partFillet(doc, name, shape, edges, r):
+    base = doc.addObject("Part::Feature", name + "Base")
+    base.Shape = shape
+    f = doc.addObject("Part::Fillet", name)
+    f.Base = base
+    f.Edges = [(i + 1, r, r) for i, e in enumerate(shape.Edges) if any(e.isSame(x) for x in edges)]
+    doc.recompute()
+    return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+try:
+    doc = App.newDocument("ContractOlder")
+    m = MitreRunOnAngleTest("testSpindleRange")
+    for n, r in ((4, 1.8), (6, 1.55)):
+        base = m.rimmed(m.prism(m.polygon(n)))
+        rows["spindle%d" % n] = partFillet(doc, "Spindle%d" % n, base, m.chain(base), r)
+    q, d, top = 3.0, 1.5, 10.0
+    block = Part.makeBox(16, top, 10, V(-8, 0, 0))
+    for x in (-d, d):
+        block = block.cut(Part.makeCylinder(q, 12, V(x, top, -1), V(0, 0, 1)))
+    ridge = [e for e in block.Edges if e.Curve.TypeId == "Part::GeomLine"
+             and abs(e.BoundBox.XMin) < 1e-7 and abs(e.BoundBox.XMax) < 1e-7]
+    rows["ridgeEdges"] = len(ridge)
+    rows["ridge"] = partFillet(doc, "Ridge", block, ridge, q)
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+"""
+
+
+class TestFilletContractOlderBlend(unittest.TestCase):
+    """15.15: the spindle corner is the rim's continuation (not judged at r), and the exemption
+    holds only where the round's rails are sections of the older blends"""
+
+    setUp = TestFilletContractReport.setUp
+    child = TestFilletContractReport.child
+
+    def testSpindleCornerPasses(self):
+        rows, verdicts = self.child({}, OLDER)
+        self.assertTrue(rows["spindle4"][0], (rows, verdicts))
+        self.assertTrue(rows["spindle6"][0], (rows, verdicts))
+        self.assertEqual(rows["ridgeEdges"], 1)
+        self.assertTrue(rows["ridge"][0], (rows, verdicts))
+        self.assertEqual({v[1] for v in verdicts}, {"-"}, verdicts)
+
+    def testTwinsAreRefused(self):
+        # N1: the spindle's cylinders, sampled at 1.05 r, refuse; N3: the ridge's round has the
+        # grooves' radius under a 1.05 r judge, and only the section test keeps it sampled
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, OLDER)
+        self.assertFalse(rows["spindle6"][0], (rows, verdicts))
+        self.assertIn("dress-up contract", rows["spindle6"][1])
+        self.assertFalse(rows["ridge"][0], (rows, verdicts))
+        self.assertIn("dress-up contract", rows["ridge"][1])
+
+
 if __name__ == "__main__":
     unittest.main()
