@@ -23,8 +23,12 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstring>
 #include <functional>
+#include <string_view>
+#include <tuple>
 #include <iterator>
 #include <limits>
 
@@ -46,7 +50,15 @@
 #include <GeomConvert_BSplineCurveKnotSplitting.hxx>
 #include <GeomLProp_CLProps.hxx>
 #include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <Geom_BezierSurface.hxx>
 #include <Geom_Circle.hxx>
+#include <Geom_ConicalSurface.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SphericalSurface.hxx>
+#include <Geom_ToroidalSurface.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_Hyperbola.hxx>
 #include <Geom_Line.hxx>
@@ -56,10 +68,12 @@
 #include <TopLoc_Location.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Circ.hxx>
@@ -112,11 +126,617 @@ FC_LOG_LEVEL_INIT("Sketch", true, true)
 
 namespace
 {
-// FreeCAD-CH (ops#1455 1b): the source a frame was read from is the one read now (the same
-// TShape). The one test of it, so a later source identity (option B's digests) goes here
-bool sameSource(const TopoDS_Shape& before, const TopoDS_Shape& now)
+// FreeCAD-CH (ops#1455 option B): the version of ExternalLineage's format. Bump it with any change
+// to frameInSketch() or externalFrame(), to the digest below, to sideTagOf()'s text, to what an
+// Orientation flag means, or to the entry's layout (notes/sketcher-lineage-in-file-1455.md); an
+// open drops the entries of any other version
+constexpr const char* lineageVersion = "v1";
+
+// 64-bit FNV-1a over stored numbers only: integers by value, coordinates and parameters on a
+// 1e-6 grid (one multiply, so every platform gives the same bits). A number above 9e12 (an
+// infinite range) gives no digest
+class Digest
 {
-    return !before.IsNull() && !now.IsNull() && before.TShape() == now.TShape();
+public:
+    void integer(std::int64_t value)
+    {
+        const auto bits = static_cast<std::uint64_t>(value);
+        for (int at = 0; at < 8; ++at) {
+            hash ^= (bits >> (8 * at)) & 0xffU;
+            hash *= 1099511628211ULL;
+        }
+    }
+    bool number(double value)
+    {
+        if (!std::isfinite(value) || std::abs(value) > 9e12) {
+            return false;
+        }
+        integer(static_cast<std::int64_t>(std::llround(value * 1e6)));
+        return true;
+    }
+    bool point(const gp_XYZ& xyz)
+    {
+        return number(xyz.X()) && number(xyz.Y()) && number(xyz.Z());
+    }
+    bool axes2(const gp_Ax2& ax)
+    {
+        return point(ax.Location().XYZ()) && point(ax.Direction().XYZ())
+            && point(ax.XDirection().XYZ());
+    }
+    bool axes3(const gp_Ax3& ax)
+    {
+        return point(ax.Location().XYZ()) && point(ax.Direction().XYZ())
+            && point(ax.XDirection().XYZ()) && point(ax.YDirection().XYZ());
+    }
+    std::uint64_t value() const
+    {
+        return hash;
+    }
+
+private:
+    std::uint64_t hash = 14695981039346656037ULL;
+};
+
+// A curve's own numbers; false (no digest) for a type whose numbers are not all hashed
+bool hashCurve(Digest& digest, Handle(Geom_Curve) curve)
+{
+    for (auto trimmed = Handle(Geom_TrimmedCurve)::DownCast(curve); !trimmed.IsNull();
+         trimmed = Handle(Geom_TrimmedCurve)::DownCast(curve)) {
+        curve = trimmed->BasisCurve();
+    }
+    if (auto line = Handle(Geom_Line)::DownCast(curve); !line.IsNull()) {
+        digest.integer(1);
+        return digest.point(line->Position().Location().XYZ())
+            && digest.point(line->Position().Direction().XYZ());
+    }
+    if (auto circle = Handle(Geom_Circle)::DownCast(curve); !circle.IsNull()) {
+        digest.integer(2);
+        return digest.axes2(circle->Position()) && digest.number(circle->Radius());
+    }
+    if (auto ellipse = Handle(Geom_Ellipse)::DownCast(curve); !ellipse.IsNull()) {
+        digest.integer(3);
+        return digest.axes2(ellipse->Position()) && digest.number(ellipse->MajorRadius())
+            && digest.number(ellipse->MinorRadius());
+    }
+    if (auto hyperbola = Handle(Geom_Hyperbola)::DownCast(curve); !hyperbola.IsNull()) {
+        digest.integer(4);
+        return digest.axes2(hyperbola->Position()) && digest.number(hyperbola->MajorRadius())
+            && digest.number(hyperbola->MinorRadius());
+    }
+    if (auto parabola = Handle(Geom_Parabola)::DownCast(curve); !parabola.IsNull()) {
+        digest.integer(5);
+        return digest.axes2(parabola->Position()) && digest.number(parabola->Focal());
+    }
+    if (auto spline = Handle(Geom_BSplineCurve)::DownCast(curve); !spline.IsNull()) {
+        digest.integer(6);
+        digest.integer(spline->Degree());
+        digest.integer(spline->IsPeriodic() ? 1 : 0);
+        digest.integer(spline->IsRational() ? 1 : 0);
+        digest.integer(spline->NbPoles());
+        for (int at = 1; at <= spline->NbPoles(); ++at) {
+            if (!digest.point(spline->Pole(at).XYZ())
+                || (spline->IsRational() && !digest.number(spline->Weight(at)))) {
+                return false;
+            }
+        }
+        digest.integer(spline->NbKnots());
+        for (int at = 1; at <= spline->NbKnots(); ++at) {
+            if (!digest.number(spline->Knot(at))) {
+                return false;
+            }
+            digest.integer(spline->Multiplicity(at));
+        }
+        return true;
+    }
+    if (auto bezier = Handle(Geom_BezierCurve)::DownCast(curve); !bezier.IsNull()) {
+        digest.integer(7);
+        digest.integer(bezier->IsRational() ? 1 : 0);
+        digest.integer(bezier->NbPoles());
+        for (int at = 1; at <= bezier->NbPoles(); ++at) {
+            if (!digest.point(bezier->Pole(at).XYZ())
+                || (bezier->IsRational() && !digest.number(bezier->Weight(at)))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;  // offset and other curves
+}
+
+// A surface's own numbers; false for a type whose numbers are not all hashed (skeptic finding
+// 2a: a type alone passes a domed face re-made mirrored through its wire's plane)
+bool hashSurface(Digest& digest, Handle(Geom_Surface) surface)
+{
+    for (auto trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface);
+         !trimmed.IsNull();
+         trimmed = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)) {
+        surface = trimmed->BasisSurface();
+    }
+    if (auto plane = Handle(Geom_Plane)::DownCast(surface); !plane.IsNull()) {
+        digest.integer(11);
+        return digest.axes3(plane->Position());
+    }
+    if (auto cylinder = Handle(Geom_CylindricalSurface)::DownCast(surface); !cylinder.IsNull()) {
+        digest.integer(12);
+        return digest.axes3(cylinder->Position()) && digest.number(cylinder->Radius());
+    }
+    if (auto cone = Handle(Geom_ConicalSurface)::DownCast(surface); !cone.IsNull()) {
+        digest.integer(13);
+        return digest.axes3(cone->Position()) && digest.number(cone->RefRadius())
+            && digest.number(cone->SemiAngle());
+    }
+    if (auto sphere = Handle(Geom_SphericalSurface)::DownCast(surface); !sphere.IsNull()) {
+        digest.integer(14);
+        return digest.axes3(sphere->Position()) && digest.number(sphere->Radius());
+    }
+    if (auto torus = Handle(Geom_ToroidalSurface)::DownCast(surface); !torus.IsNull()) {
+        digest.integer(15);
+        return digest.axes3(torus->Position()) && digest.number(torus->MajorRadius())
+            && digest.number(torus->MinorRadius());
+    }
+    if (auto spline = Handle(Geom_BSplineSurface)::DownCast(surface); !spline.IsNull()) {
+        digest.integer(16);
+        digest.integer(spline->UDegree());
+        digest.integer(spline->VDegree());
+        digest.integer(spline->IsUPeriodic() ? 1 : 0);
+        digest.integer(spline->IsVPeriodic() ? 1 : 0);
+        const bool rational = spline->IsURational() || spline->IsVRational();
+        digest.integer(rational ? 1 : 0);
+        digest.integer(spline->NbUPoles());
+        digest.integer(spline->NbVPoles());
+        for (int u = 1; u <= spline->NbUPoles(); ++u) {
+            for (int v = 1; v <= spline->NbVPoles(); ++v) {
+                if (!digest.point(spline->Pole(u, v).XYZ())
+                    || (rational && !digest.number(spline->Weight(u, v)))) {
+                    return false;
+                }
+            }
+        }
+        digest.integer(spline->NbUKnots());
+        for (int at = 1; at <= spline->NbUKnots(); ++at) {
+            if (!digest.number(spline->UKnot(at))) {
+                return false;
+            }
+            digest.integer(spline->UMultiplicity(at));
+        }
+        digest.integer(spline->NbVKnots());
+        for (int at = 1; at <= spline->NbVKnots(); ++at) {
+            if (!digest.number(spline->VKnot(at))) {
+                return false;
+            }
+            digest.integer(spline->VMultiplicity(at));
+        }
+        return true;
+    }
+    if (auto bezier = Handle(Geom_BezierSurface)::DownCast(surface); !bezier.IsNull()) {
+        digest.integer(17);
+        const bool rational = bezier->IsURational() || bezier->IsVRational();
+        digest.integer(rational ? 1 : 0);
+        digest.integer(bezier->NbUPoles());
+        digest.integer(bezier->NbVPoles());
+        for (int u = 1; u <= bezier->NbUPoles(); ++u) {
+            for (int v = 1; v <= bezier->NbVPoles(); ++v) {
+                if (!digest.point(bezier->Pole(u, v).XYZ())
+                    || (rational && !digest.number(bezier->Weight(u, v)))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    return false;  // offset, extrusion, revolution and other surfaces
+}
+
+// FreeCAD-CH (ops#1455 option B): the digest of @p placed without its top location, every
+// internal location applied (vertex, edge, curve and surface locations): the counts of
+// vertices, edges and faces; every vertex point; per edge its orientation, its vertices and its
+// curve with its range; per face its orientation, its edges and its surface; in
+// TopExp::MapShapes order. None when any curve or surface is not fully hashed
+std::optional<std::uint64_t> shapeDigest(const TopoDS_Shape& placed)
+{
+    if (placed.IsNull()) {
+        return std::nullopt;
+    }
+    try {
+        const TopoDS_Shape shape = placed.Located(TopLoc_Location());
+        TopTools_IndexedMapOfShape vertices;
+        TopTools_IndexedMapOfShape edges;
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+        TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+        TopExp::MapShapes(shape, TopAbs_FACE, faces);
+        Digest digest;
+        digest.integer(static_cast<int>(shape.ShapeType()));
+        digest.integer(vertices.Extent());
+        digest.integer(edges.Extent());
+        digest.integer(faces.Extent());
+        for (int at = 1; at <= vertices.Extent(); ++at) {
+            if (!digest.point(BRep_Tool::Pnt(TopoDS::Vertex(vertices(at))).XYZ())) {
+                return std::nullopt;
+            }
+        }
+        for (int at = 1; at <= edges.Extent(); ++at) {
+            const TopoDS_Edge& edge = TopoDS::Edge(edges(at));
+            digest.integer(static_cast<int>(edge.Orientation()));
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            digest.integer(first.IsNull() ? 0 : vertices.FindIndex(first));
+            digest.integer(last.IsNull() ? 0 : vertices.FindIndex(last));
+            if (BRep_Tool::Degenerated(edge)) {
+                digest.integer(-1);
+                continue;
+            }
+            Standard_Real from = 0.0;
+            Standard_Real to = 0.0;
+            Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, from, to);
+            if (curve.IsNull() || !digest.number(from) || !digest.number(to)
+                || !hashCurve(digest, curve)) {
+                return std::nullopt;
+            }
+        }
+        for (int at = 1; at <= faces.Extent(); ++at) {
+            const TopoDS_Face& face = TopoDS::Face(faces(at));
+            digest.integer(static_cast<int>(face.Orientation()));
+            for (TopExp_Explorer exp(face, TopAbs_EDGE); exp.More(); exp.Next()) {
+                digest.integer(edges.FindIndex(exp.Current()));
+                digest.integer(static_cast<int>(exp.Current().Orientation()));
+            }
+            Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+            if (surface.IsNull() || !hashSurface(digest, surface)) {
+                return std::nullopt;
+            }
+        }
+        return digest.value();
+    }
+    catch (const Standard_Failure&) {
+        return std::nullopt;
+    }
+}
+
+// The digests of a link's source: its sub-shape and the whole source (the latter once per
+// rebuild per source: @p wholes holds the ones taken, by TShape, with their handles)
+std::optional<std::pair<std::uint64_t, std::uint64_t>>
+sourceDigests(const TopoDS_Shape& sub,
+              const TopoDS_Shape& whole,
+              std::vector<std::pair<TopoDS_Shape, std::optional<std::uint64_t>>>& wholes)
+{
+    const auto subDigest = shapeDigest(sub);
+    if (!subDigest || whole.IsNull()) {
+        return std::nullopt;
+    }
+    auto known = std::find_if(wholes.begin(), wholes.end(), [&whole](const auto& entry) {
+        return entry.first.TShape() == whole.TShape();
+    });
+    if (known == wholes.end()) {
+        known = wholes.emplace(wholes.end(), whole, shapeDigest(whole));
+    }
+    if (!known->second) {
+        return std::nullopt;
+    }
+    return std::make_pair(*subDigest, *known->second);
+}
+
+// The digest of a link's geometry other than its lines (which a record holds by value), in
+// ExternalGeo's order; none when any of it gives no digest
+std::optional<std::uint64_t> otherGeometryDigest(const std::vector<Part::Geometry*>& geos,
+                                                 const std::string& ref)
+{
+    Digest digest;
+    for (const Part::Geometry* geo : geos) {
+        if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref
+            || freecad_cast<const Part::GeomLineSegment*>(geo)) {
+            continue;
+        }
+        digest.integer(GeometryFacade::getId(geo));
+        std::optional<std::uint64_t> shape;
+        try {
+            shape = shapeDigest(geo->toShape());
+        }
+        catch (...) {
+            // Base::Exception or Standard_Failure: no digest, so the link is not trusted
+        }
+        if (!shape) {
+            return std::nullopt;
+        }
+        digest.integer(static_cast<std::int64_t>(*shape));
+    }
+    return digest.value();
+}
+
+// ExternalLineage's text: tokens split by spaces, each escaped (%XX for a space, a control
+// character, %, DEL); doubles as their bits in hex and integers in decimal, so the text reads
+// back the same whatever the locale (a rotation's quaternion comes back normalized)
+std::string escapeToken(const std::string& text)
+{
+    static const char* digits = "0123456789ABCDEF";
+    std::string out;
+    for (const char c : text) {
+        const auto code = static_cast<unsigned char>(c);
+        if (code <= 0x20 || code == 0x7f || c == '%') {
+            out += '%';
+            out += digits[code >> 4];
+            out += digits[code & 0x0f];
+        }
+        else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+int hexDigit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    return -1;
+}
+
+std::optional<std::string> unescapeToken(std::string_view token)
+{
+    std::string out;
+    for (std::size_t at = 0; at < token.size(); ++at) {
+        if (token[at] != '%') {
+            out += token[at];
+            continue;
+        }
+        if (at + 2 >= token.size()) {
+            return std::nullopt;
+        }
+        const int high = hexDigit(token[at + 1]);
+        const int low = hexDigit(token[at + 2]);
+        if (high < 0 || low < 0) {
+            return std::nullopt;
+        }
+        out += static_cast<char>(high * 16 + low);
+        at += 2;
+    }
+    return out;
+}
+
+std::string bitsText(std::uint64_t bits)
+{
+    static const char* digits = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int at = 15; at >= 0; --at) {
+        out[static_cast<std::size_t>(at)] = digits[bits & 0x0f];
+        bits >>= 4;
+    }
+    return out;
+}
+
+std::optional<std::uint64_t> parseBits(std::string_view token)
+{
+    if (token.size() != 16) {
+        return std::nullopt;
+    }
+    std::uint64_t bits = 0;
+    for (const char c : token) {
+        const int digit = hexDigit(c);
+        if (digit < 0) {
+            return std::nullopt;
+        }
+        bits = (bits << 4) | static_cast<std::uint64_t>(digit);
+    }
+    return bits;
+}
+
+std::string doubleText(double value)
+{
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bitsText(bits);
+}
+
+std::optional<double> parseDouble(std::string_view token)
+{
+    auto bits = parseBits(token);
+    if (!bits) {
+        return std::nullopt;
+    }
+    double value = 0.0;
+    std::memcpy(&value, &*bits, sizeof value);
+    if (!std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<long long> parseInteger(std::string_view token)
+{
+    long long value = 0;
+    const char* end = token.data() + token.size();
+    auto [at, error] = std::from_chars(token.data(), end, value);
+    if (error != std::errc() || at != end || token.empty()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// One link's entry in ExternalLineage
+struct LineageEntry
+{
+    std::string ref;
+    std::vector<long> ids;
+    Base::Placement frame;
+    Base::Placement sketch;
+    Base::Placement location;
+    std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
+    std::uint64_t geometry = 0;
+    /// (constraint index, sideTagOf(), side), in signedSidesOf() order
+    std::vector<std::tuple<int, std::string, int>> sides;
+    std::uint64_t sub = 0;
+    std::uint64_t whole = 0;
+};
+
+// <ref> ids <n> <id>... T <7> S <7> L <7> lines <n> (<id> <6>)... geo <h> sides <n>
+// (<index> <tag> <side>)... src <sub> <whole>; a placement is its position and its quaternion
+std::string lineageText(const LineageEntry& entry)
+{
+    std::string text = escapeToken(entry.ref);
+    auto add = [&text](const std::string& token) {
+        text += ' ';
+        text += token;
+    };
+    auto vec = [&add](const Base::Vector3d& v) {
+        add(doubleText(v.x));
+        add(doubleText(v.y));
+        add(doubleText(v.z));
+    };
+    auto placement = [&](const char* label, const Base::Placement& plm) {
+        add(label);
+        vec(plm.getPosition());
+        double q0 = 0.0;
+        double q1 = 0.0;
+        double q2 = 0.0;
+        double q3 = 0.0;
+        plm.getRotation().getValue(q0, q1, q2, q3);
+        add(doubleText(q0));
+        add(doubleText(q1));
+        add(doubleText(q2));
+        add(doubleText(q3));
+    };
+    add("ids");
+    add(std::to_string(entry.ids.size()));
+    for (long id : entry.ids) {
+        add(std::to_string(id));
+    }
+    placement("T", entry.frame);
+    placement("S", entry.sketch);
+    placement("L", entry.location);
+    add("lines");
+    add(std::to_string(entry.lines.size()));
+    for (const auto& [id, line] : entry.lines) {
+        add(std::to_string(id));
+        vec(line.first);
+        vec(line.second);
+    }
+    add("geo");
+    add(bitsText(entry.geometry));
+    add("sides");
+    add(std::to_string(entry.sides.size()));
+    for (const auto& [index, tag, side] : entry.sides) {
+        add(std::to_string(index));
+        add(escapeToken(tag));
+        add(std::to_string(side));
+    }
+    add("src");
+    add(bitsText(entry.sub));
+    add(bitsText(entry.whole));
+    return text;
+}
+
+// The entry of lineageText(); none when any token does not parse whole
+std::optional<LineageEntry> parseLineage(const std::string& text)
+{
+    std::vector<std::string_view> tokens;
+    std::string_view rest(text);
+    while (!rest.empty()) {
+        const auto space = rest.find(' ');
+        tokens.push_back(rest.substr(0, space));
+        if (space == std::string_view::npos) {
+            break;
+        }
+        rest.remove_prefix(space + 1);
+        if (rest.empty()) {
+            tokens.emplace_back();  // a trailing space: an empty token, refused below
+        }
+    }
+    std::size_t at = 0;
+    bool ok = true;
+    auto next = [&]() -> std::string_view {
+        if (!ok || at >= tokens.size() || tokens[at].empty()) {
+            ok = false;
+            return {};
+        }
+        return tokens[at++];
+    };
+    auto label = [&](std::string_view want) {
+        ok = ok && next() == want;
+    };
+    auto integer = [&]() -> long long {
+        auto value = parseInteger(next());
+        ok = ok && value.has_value();
+        return value.value_or(0);
+    };
+    auto count = [&]() -> std::size_t {
+        const long long value = integer();
+        ok = ok && value >= 0 && static_cast<std::size_t>(value) <= tokens.size();
+        return ok ? static_cast<std::size_t>(value) : 0;
+    };
+    auto number = [&]() -> double {
+        auto value = parseDouble(next());
+        ok = ok && value.has_value();
+        return value.value_or(0.0);
+    };
+    auto bits = [&]() -> std::uint64_t {
+        auto value = parseBits(next());
+        ok = ok && value.has_value();
+        return value.value_or(0);
+    };
+    auto vec = [&]() {
+        const double x = number();
+        const double y = number();
+        const double z = number();
+        return Base::Vector3d(x, y, z);
+    };
+    auto placement = [&](std::string_view want) {
+        label(want);
+        const Base::Vector3d position = vec();
+        const double q0 = number();
+        const double q1 = number();
+        const double q2 = number();
+        const double q3 = number();
+        if (!ok) {
+            return Base::Placement();
+        }
+        return Base::Placement(position, Base::Rotation(q0, q1, q2, q3));
+    };
+    auto word = [&]() -> std::string {
+        auto value = unescapeToken(next());
+        ok = ok && value.has_value() && !value->empty();
+        return value.value_or(std::string());
+    };
+
+    LineageEntry entry;
+    entry.ref = word();
+    label("ids");
+    for (std::size_t n = count(); ok && n > 0; --n) {
+        entry.ids.push_back(static_cast<long>(integer()));
+    }
+    entry.frame = placement("T");
+    entry.sketch = placement("S");
+    entry.location = placement("L");
+    label("lines");
+    for (std::size_t n = count(); ok && n > 0; --n) {
+        const long id = static_cast<long>(integer());
+        const Base::Vector3d start = vec();
+        const Base::Vector3d end = vec();
+        ok = ok && entry.lines.emplace(id, std::make_pair(start, end)).second;
+    }
+    label("geo");
+    entry.geometry = bits();
+    label("sides");
+    for (std::size_t n = count(); ok && n > 0; --n) {
+        const int index = static_cast<int>(integer());
+        std::string tag = word();
+        const int side = static_cast<int>(integer());
+        entry.sides.emplace_back(index, std::move(tag), side);
+    }
+    label("src");
+    entry.sub = bits();
+    entry.whole = bits();
+    if (!ok || at != tokens.size()) {
+        return std::nullopt;
+    }
+    return entry;
 }
 
 // FreeCAD-CH (ops#1455 1b, case 32): @p whole, placed by @p place, has nothing off one axis that
@@ -4731,12 +5351,17 @@ bool SketchObject::trusted(const std::string& ref, const std::vector<Part::Geome
 
 void SketchObject::keepExternalFrame(const std::string& ref,
                                      const TopoDS_Shape& sub,
-                                     const Base::Placement& frame)
+                                     const TopoDS_Shape& whole,
+                                     const Base::Placement& frame,
+                                     const std::optional<SourceDigests>& digests)
 {
     ExternalFrameRecord record;
     record.sub = sub;
+    record.whole = whole;
     record.frame = frame;
     record.sketch = Placement.getValue();
+    record.location = Base::Placement(Part::TopoShape::convert(sub.Location().Transformation()));
+    record.digests = digests;
     for (const auto& geo : ExternalGeo.getValues()) {
         if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
             continue;
@@ -4749,12 +5374,212 @@ void SketchObject::keepExternalFrame(const std::string& ref,
     externalFrameRecords[ref] = std::move(record);
 }
 
+void SketchObject::writeExternalLineage()
+{
+    std::vector<std::string> entries;
+    const auto& geos = ExternalGeo.getValues();
+    const auto& constraints = Constraints.getValues();
+    for (const auto& [ref, record] : externalFrameRecords) {
+        auto seen = externalFramesSeen.find(ref);
+        // a trusted link's record, as the sketch now stands (its sides unchanged since it was
+        // kept), whose source and other geometry have digests
+        if (ref.empty() || !record.digests || seen == externalFramesSeen.end()
+            || !seen->second.digests || *seen->second.digests != *record.digests
+            || !trusted(ref) || signedSidesOf(ref) != record.sides) {
+            continue;
+        }
+        const auto other = otherGeometryDigest(geos, ref);
+        if (!other) {
+            continue;
+        }
+        LineageEntry entry;
+        entry.ref = ref;
+        entry.ids = idsOf(ref);
+        entry.frame = record.frame;
+        entry.sketch = record.sketch;
+        entry.location = record.location;
+        entry.lines = record.lines;
+        entry.geometry = *other;
+        for (const auto& [index, side] : record.sides) {
+            entry.sides.emplace_back(index,
+                                     sideTagOf(*constraints[static_cast<std::size_t>(index)]),
+                                     side);
+        }
+        entry.sub = record.digests->first;
+        entry.whole = record.digests->second;
+        entries.push_back(lineageText(entry));
+    }
+    if (!entries.empty()) {
+        entries.insert(entries.begin(), lineageVersion);
+    }
+    if (entries != ExternalLineage.getValues()) {
+        ExternalLineage.setValues(std::move(entries));
+    }
+}
+
+// whether any pending record or frame seen was dropped
+bool SketchObject::dropPendingLineage()
+{
+    bool dropped = false;
+    for (auto it = externalFrameRecords.begin(); it != externalFrameRecords.end();) {
+        if (!it->second.fromFile) {
+            ++it;
+            continue;
+        }
+        for (long id : idsOf(it->first)) {
+            trustedExternalIds.erase(id);
+        }
+        it = externalFrameRecords.erase(it);
+        dropped = true;
+    }
+    for (auto it = externalFramesSeen.begin(); it != externalFramesSeen.end();) {
+        if (it->second.fromFile) {
+            it = externalFramesSeen.erase(it);
+            dropped = true;
+        }
+        else {
+            ++it;
+        }
+    }
+    return dropped;
+}
+
+void SketchObject::armExternalLineage()
+{
+    const std::vector<std::string> entries = ExternalLineage.getValues();
+    if (entries.empty()) {
+        return;
+    }
+    std::vector<std::string> kept;
+    try {
+        App::Document* doc = getDocument();
+        // a paste or a merge (Importing), a sketch saved in error, or another version: nothing
+        bool usable = doc && doc->testStatus(App::Document::Restoring)
+            && !doc->testStatus(App::Document::Importing) && !isError()
+            && entries.front() == lineageVersion;
+        // an entry that does not parse whole discards them all (a truncated or a hand-edited
+        // property)
+        std::vector<std::pair<LineageEntry, const std::string*>> parsed;
+        for (std::size_t at = 1; usable && at < entries.size(); ++at) {
+            auto entry = parseLineage(entries[at]);
+            usable = entry.has_value();
+            if (entry) {
+                parsed.emplace_back(std::move(*entry), &entries[at]);
+            }
+        }
+        if (!usable) {
+            parsed.clear();
+        }
+        const auto& geos = ExternalGeo.getValues();
+        const auto& constraints = Constraints.getValues();
+        for (auto& [entry, text] : parsed) {
+            // the link as restored: the same ref and Ids, its lines within 1e-9 (the file keeps
+            // 16 digits), its other geometry and its sides (index, key and side) unchanged
+            const std::vector<long> ids = idsOf(entry.ref);
+            if (ids.empty() || ids != entry.ids || trusted(entry.ref)) {
+                continue;
+            }
+            std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
+            bool holds = true;
+            for (const auto& geo : geos) {
+                if (!holds || ExternalGeometryFacade::getFacade(geo)->getRef() != entry.ref) {
+                    continue;
+                }
+                auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
+                if (!line) {
+                    continue;
+                }
+                auto saved = entry.lines.find(GeometryFacade::getId(geo));
+                holds = saved != entry.lines.end()
+                    && (line->getStartPoint() - saved->second.first).Length() <= 1e-9
+                    && (line->getEndPoint() - saved->second.second).Length() <= 1e-9;
+                lines[GeometryFacade::getId(geo)] = {line->getStartPoint(), line->getEndPoint()};
+            }
+            const auto other = otherGeometryDigest(geos, entry.ref);
+            holds = holds && lines.size() == entry.lines.size() && other
+                && *other == entry.geometry;
+            const auto sides = signedSidesOf(entry.ref);
+            holds = holds && sides.size() == entry.sides.size();
+            for (std::size_t at = 0; holds && at < sides.size(); ++at) {
+                const auto& [index, tag, side] = entry.sides[at];
+                holds = sides[at].first == index && sides[at].second == side
+                    && sideTagOf(*constraints[static_cast<std::size_t>(index)]) == tag;
+            }
+            if (!holds) {
+                continue;
+            }
+            ExternalFrameRecord record;
+            record.frame = entry.frame;
+            record.sketch = entry.sketch;
+            record.location = entry.location;
+            record.lines = std::move(lines);
+            record.sides = sides;
+            record.digests = SourceDigests {entry.sub, entry.whole};
+            record.fromFile = true;
+            externalFrameRecords[entry.ref] = std::move(record);
+            ExternalFrameSeen seen;
+            seen.frame = entry.frame;
+            seen.sides = signedSideTagsOf(entry.ref);
+            seen.digests = SourceDigests {entry.sub, entry.whole};
+            seen.fromFile = true;
+            externalFramesSeen[entry.ref] = std::move(seen);
+            trustedExternalIds.insert(ids.begin(), ids.end());
+            kept.push_back(*text);
+        }
+        // only what was armed stays, so a save before any rebuild keeps no entry that failed
+        if (!kept.empty()) {
+            kept.insert(kept.begin(), lineageVersion);
+        }
+        if (kept != entries) {
+            ExternalLineage.setValues(std::move(kept));
+        }
+    }
+    catch (...) {
+        dropPendingLineage();
+        try {
+            ExternalLineage.setValues(std::vector<std::string> {});
+        }
+        catch (...) {
+        }
+    }
+}
+
 void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd,
                                            bool typesOnly,
                                            bool turnedOver,
                                            bool* oriented)
 {
     Base::StateLocker lock(managedoperation, true); // no need to check input data validity as this is an sketchobject managed operation.
+
+    // FreeCAD-CH (ops#1455 option B): ExternalLineage says what this rebuild leaves trusted, or
+    // nothing: every exit that does not reach its write empties it (fail closed). A rebuild
+    // while the document restores neither writes it nor keeps the records an open restored
+    const bool restoring = getDocument() && getDocument()->testStatus(App::Document::Restoring);
+    // (what it drops is no longer trusted, so neither is the property)
+    if (restoring && dropPendingLineage() && ExternalLineage.getSize() != 0) {
+        try {
+            ExternalLineage.setValues(std::vector<std::string> {});
+        }
+        catch (...) {
+        }
+    }
+    bool lineageWritten = false;
+    struct LineageGuard
+    {
+        SketchObject* sketch;
+        bool armed;
+        const bool& written;
+        ~LineageGuard()
+        {
+            if (armed && !written && sketch->ExternalLineage.getSize() != 0) {
+                try {
+                    sketch->ExternalLineage.setValues(std::vector<std::string> {});
+                }
+                catch (...) {
+                }
+            }
+        }
+    } lineageGuard {this, !restoring, lineageWritten};
 
     fixMissingAxisInExternalGeo();
 
@@ -4819,6 +5644,53 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         TopoDS_Shape whole;     // the resolved source's whole shape (the sub-shape for a datum)
     };
     std::map<std::string, FrameRead> framesRead;
+    // option B: the digests of what each link read, once per rebuild, taken from the last
+    // record when the shapes are the ones it was taken from (a digest strips only the top
+    // location, so the same TShapes give the same digests)
+    std::map<std::string, std::optional<SourceDigests>> digestsRead;
+    std::vector<std::pair<TopoDS_Shape, std::optional<std::uint64_t>>> wholeDigests;
+    auto digestsOf = [&](const std::string& ref) -> std::optional<SourceDigests> {
+        auto known = digestsRead.find(ref);
+        if (known != digestsRead.end()) {
+            return known->second;
+        }
+        const FrameRead& read = framesRead[ref];
+        auto same = [&read](const TopoDS_Shape& sub, const TopoDS_Shape& whole) {
+            return !sub.IsNull() && !whole.IsNull() && !read.sub.IsNull() && !read.whole.IsNull()
+                && sub.TShape() == read.sub.TShape() && whole.TShape() == read.whole.TShape();
+        };
+        std::optional<SourceDigests> value;
+        auto previous = previousFrames.find(ref);
+        auto seen = externalFramesSeen.find(ref);
+        if (previous != previousFrames.end() && previous->second.digests
+            && same(previous->second.sub, previous->second.whole)) {
+            value = previous->second.digests;
+        }
+        else if (seen != externalFramesSeen.end() && seen->second.digests
+                 && same(seen->second.sub, seen->second.whole)) {
+            value = seen->second.digests;
+        }
+        else {
+            value = sourceDigests(read.sub, read.whole, wholeDigests);
+        }
+        digestsRead.emplace(ref, value);
+        return value;
+    };
+    // the source a frame was read from is the one read now: the same TShape, or (a source
+    // re-executed or restored, ops#1455 option B) the same digests
+    auto sameSource = [&](const TopoDS_Shape& sub,
+                          const std::optional<SourceDigests>& digests,
+                          const std::string& ref) {
+        const FrameRead& read = framesRead[ref];
+        if (!sub.IsNull() && !read.sub.IsNull() && sub.TShape() == read.sub.TShape()) {
+            return true;
+        }
+        if (!digests || read.sub.IsNull()) {
+            return false;
+        }
+        const auto now = digestsOf(ref);
+        return now && *now == *digests;
+    };
 
     // Analyze the state of existing external geometries to infer the desired state for new ones.
     // If any geometry from a source link is "defining", we'll treat the whole link as "defining".
@@ -6089,7 +6961,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         auto previous = previousFrames.find(ref);
         // lineage: no side on the link written by today's rule, nor its geometry changed or its
         // frame turned over unseen, since it was added in this session
-        if (previous == previousFrames.end() || !sameSource(previous->second.sub, framesRead[ref].sub)
+        if (previous == previousFrames.end()
+            || !sameSource(previous->second.sub, previous->second.digests, ref)
             || !trusted(ref, geoms)) {
             continue;
         }
@@ -6149,8 +7022,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         if (predicted) {
             const Base::Placement& sketchBefore = previous->second.sketch;
             const Base::Placement sketchNow = Placement.getValue();
-            const Base::Placement locationBefore(
-                Part::TopoShape::convert(previous->second.sub.Location().Transformation()));
+            const Base::Placement& locationBefore = previous->second.location;
             const Base::Placement locationNow(
                 Part::TopoShape::convert(framesRead[ref].sub.Location().Transformation()));
             // frame = Plm^-1 * container * location
@@ -6259,7 +7131,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             auto now = framesNow.find(ref);
             auto read = framesRead.find(ref);
             if (seen == externalFramesSeen.end() || now == framesNow.end()
-                || read == framesRead.end() || !sameSource(seen->second.sub, read->second.sub)) {
+                || read == framesRead.end()
+                || !sameSource(seen->second.sub, seen->second.digests, ref)) {
                 return false;
             }
             Base::Vector3d normal(0, 0, 1);
@@ -6300,10 +7173,18 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 }
             }
         }
-        externalFramesSeen.clear();
+        // the digests only for a trusted link: only its evidence is ever asked for
+        std::map<std::string, ExternalFrameSeen> seenNow;
         for (const auto& [ref, frame] : framesNow) {
-            externalFramesSeen[ref] = {framesRead[ref].sub, frame, signedSideTagsOf(ref)};
+            const bool vouched = trusted(ref);
+            seenNow[ref] = {framesRead[ref].sub,
+                            framesRead[ref].whole,
+                            frame,
+                            signedSideTagsOf(ref),
+                            vouched ? digestsOf(ref) : std::optional<SourceDigests>(),
+                            false};
         }
+        externalFramesSeen = std::move(seenNow);
     }
     // the frames read this time, for the next rebuild (a trusted link's only: the others are not
     // predicted)
@@ -6311,7 +7192,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         if (!trusted(ref)) {
             continue;
         }
-        keepExternalFrame(ref, framesRead[ref].sub, frame);
+        keepExternalFrame(ref, framesRead[ref].sub, framesRead[ref].whole, frame, digestsOf(ref));
     }
 
     // clean up geometry reference. A link whose geometry is missing stays, so the sketch keeps
@@ -6353,6 +7234,18 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             auto pending = pendingTypeRepair();
             newTypes.insert(newTypes.end(), pending.begin(), pending.end());
             ExternalTypes.setValues(newTypes);
+        }
+    }
+
+    // FreeCAD-CH (ops#1455 option B): the records and frames seen are final here, before the
+    // missing-reference throw
+    if (!restoring) {
+        try {
+            writeExternalLineage();
+            lineageWritten = true;
+        }
+        catch (...) {
+            // the guard empties it
         }
     }
 
