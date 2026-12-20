@@ -29,6 +29,7 @@
 #include <App/PropertyFile.h>
 #include <Base/Axis.h>
 #include <Base/Bitmask.h>
+#include <TopoDS_Shape.hxx>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PropertyGeometryList.h>
 #include <Mod/Sketcher/App/PropertyConstraintList.h>
@@ -428,8 +429,13 @@ public:
     // geometries but also to add new external geometries. Ideally this should be refactored.
     // With typesOnly it only repairs a type list saved before ops#140 (longer than the links)
     // and leaves the geometry as it is: on open only, since it compares with the saved geometry.
+    // FreeCAD-CH (ops#1455 1b): turnedOver says execute()'s turn-over test fired in this
+    // recompute (the inversion is applied here, to the constraints the source frames don't
+    // decide); oriented, when given, is set once the signed constraints have been oriented.
     void rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd = std::nullopt,
-                                 bool typesOnly = false);
+                                 bool typesOnly = false,
+                                 bool turnedOver = false,
+                                 bool* oriented = nullptr);
     /// The placement that maps what the external link (obj, sub) reads into this sketch's
     /// container, the identity within it (FreeCAD-CH ops#331)
     Base::Placement externalFrame(const App::DocumentObject* obj, const std::string& sub) const;
@@ -1364,7 +1370,82 @@ private:
     void setOrientationTangent(Constraint* constr);
     /// Re-derive the orientation of every signed constraint that references one of
     /// @p reversedGeoIds, whose projection came back running the other way.
+    /// Upstream's; the rebuild orients with orientConstraintsAfterRebuild (FreeCAD-CH ops#1455),
+    /// kept for a smaller rebase
     void reorientConstraintsOnReversedGeometry(const std::set<int>& reversedGeoIds);
+    /// FreeCAD-CH (ops#1455 1b revision 3): orient the signed constraints after a rebuild.
+    /// A constraint whose externals all come from links with a prediction (decided[ref]: the
+    /// link's reflection) has its flag inverted once per reflection and once more when its line
+    /// is in @p decidedReversed (under a reflection only when that line is the link's: a side on
+    /// the sketch's own line, or on no single line, is left to today's rule); every other one gets
+    /// today's result: the turn-over inversion
+    /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
+    /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
+    /// the trust from the links it references (lineage).
+    void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
+                                       const std::map<std::string, bool>& decided,
+                                       const std::set<int>& decidedReversed,
+                                       bool turnedOver);
+    /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
+    static bool invertSignedSide(Constraint* constr);
+
+    /// FreeCAD-CH (ops#1455 1b revision 3): per link, what its last rebuild read, so the next
+    /// one can tell a motion of the source's frame from a change of its shape. Transient.
+    struct ExternalFrameRecord
+    {
+        TopoDS_Shape sub;       ///< the source sub-shape as read, before externalFrame()
+        Base::Placement frame;  ///< Plm^-1 * externalFrame * the sub-shape's location
+        Base::Placement sketch;  ///< Plm, the sketch's own placement then
+        /// the link's lines as written to ExternalGeo, by geometry id
+        std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
+        /// the sides of the signed constraints touching the link, by constraint index
+        std::vector<std::pair<int, int>> sides;
+    };
+    std::map<std::string, ExternalFrameRecord> externalFrameRecords;
+    std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
+    /// The same sides keyed by what each constraint is (its type and its elements' geometry Ids
+    /// and positions), which deleting or adding another constraint or geometry does not shift. The key's text is part of option B's file
+    /// format (notes/sketcher-lineage-in-file-1455.md, its version v): change it only with v
+    std::vector<std::pair<std::string, int>> signedSideTagsOf(const std::string& ref) const;
+    /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
+    std::vector<std::pair<int, const Constraint*>> signedConstraintsOf(const std::string& ref) const;
+    /// The frame of a link's sub-shape in this sketch's coordinates (Plm^-1 * externalFrame *
+    /// its location), none for a scaled location
+    std::optional<Base::Placement> frameInSketch(const TopoDS_Shape& sub,
+                                                 const Base::Placement& external) const;
+    /// Keeps the record of link @p ref: @p sub and @p frame, with its lines and sides as they
+    /// stand now
+    void keepExternalFrame(const std::string& ref,
+                           const TopoDS_Shape& sub,
+                           const Base::Placement& frame);
+    /// FreeCAD-CH (ops#1455 1b revision 3, lineage): the Ids of the external geometry whose
+    /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
+    /// session, and one leaves when a rebuild that does not decide its link writes a side on a
+    /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
+    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
+    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// of an earlier session. A link is trusted when all its Ids are here. Transient.
+    std::set<long> trustedExternalIds;
+    /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
+    /// the sides it left: the evidence that a link the next rebuild does not decide did not
+    /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
+    struct ExternalFrameSeen
+    {
+        TopoDS_Shape sub;
+        Base::Placement frame;
+        /// keyed by constraint content, so a constraint deleted elsewhere keeps the evidence
+        std::vector<std::pair<std::string, int>> sides;
+    };
+    std::map<std::string, ExternalFrameSeen> externalFramesSeen;
+    /// The Ids of the external geometry link @p ref gave
+    std::vector<long> idsOf(const std::string& ref) const;
+    std::vector<long> idsOf(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
+    /// A link is trusted (lineage) when it gave geometry and all its Ids are trusted (in
+    /// ExternalGeo, or in @p geos, the rebuild's own list)
+    bool trusted(const std::string& ref) const;
+    bool trusted(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
+    /// Takes the trust from the links @p constr references (a side written by today's rule)
+    void distrustLinksOf(const Constraint& constr);
 
     /// Internal helper method for exposeInternalGeometryForType
     /// Add geometry and constraints to `this`, then delete the geometry and constraints in the
