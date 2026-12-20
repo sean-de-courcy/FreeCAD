@@ -6820,12 +6820,51 @@ class SplitWallDressUpTest(unittest.TestCase):
                 self.assertLess(expected.cut(result).Volume, 1e-6)
                 self.assertEqual(len(result.Faces), len(expected.Faces))
 
-    def testLedgeBeyondTheSplitRefuses(self):
-        """A ledge in front of the lower piece (top at z 4): the leg of a chamfer 4.5 runs past the
-        split and into the ledge, which on the unsplit block trims it (Onshape's wall). The walls
-        beyond the piece past the split are not read: a loud refusal, never a plain cut"""
-        body, edges = self.body()
-        body = body.fuse(Part.makeBox(10, 5, 4, V(0, -5, 0)))
+    def ledgeBodies(self):
+        """The split block and the unsplit one, each with a ledge in front of the wall (y -5..0, top
+        at z 4), and their top front edges"""
+        body, _ = self.body()
+        ledge = Part.makeBox(10, 5, 4, V(0, -5, 0))
+        split = body.fuse(ledge)
+        plain = Part.makeBox(10, 10, 8).fuse(ledge).removeSplitter()
+        pick = lambda shape: [
+            e
+            for e in shape.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(pick(split)), 1)
+        self.assertEqual(len(pick(plain)), 1)
+        return split, pick(split), plain, pick(plain)
+
+    def assertAsUnsplit(self, result, reference):
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertLess(result.cut(reference).Volume, 1e-6)
+        self.assertLess(reference.cut(result).Volume, 1e-6)
+
+    def testLedgeBeyondTheSplitTrims(self):
+        """A ledge in front of the lower piece (top at z 4): the leg of a chamfer or round 4.5 or 5
+        runs past the split and into the ledge, which trims it as on the unsplit block (Onshape's
+        wall; ops#1321: the walls beyond the piece past the split are read)"""
+        split, edges, plain, plainEdges = self.ledgeBodies()
+        for kind in ("chamfer", "fillet"):
+            for d in (4.5, 5.0):
+                with self.subTest(kind=kind, size=d):
+                    make = "makeChamfer" if kind == "chamfer" else "makeFillet"
+                    reference = getattr(plain, make)(d, plainEdges)
+                    self.assertAsUnsplit(getattr(split, make)(d, edges), reference)
+
+    def testBothFacesSplit(self):
+        """The top split too (y 2, an upper box in two pieces): at 2.5 and 4 both legs run past a
+        split onto a piece of their own face's plane, each leg still on a face; the result is the
+        unsplit block's own dress-up (ops#1321; it refused as a dress-up past both its faces)"""
+        body = (
+            Part.makeBox(10, 10, 6)
+            .fuse(Part.makeBox(10, 2, 2, V(0, 0, 6)))
+            .fuse(Part.makeBox(10, 8, 2, V(0, 2, 6)))
+        )
         edges = [
             e
             for e in body.Edges
@@ -6834,8 +6873,36 @@ class SplitWallDressUpTest(unittest.TestCase):
             and abs(e.BoundBox.YMax) < 1e-9
         ]
         self.assertEqual(len(edges), 1)
-        with self.assertRaisesRegex(Part.OCCError, "exact construction refused"):
-            body.makeChamfer(4.5, edges)
+        plain = Part.makeBox(10, 10, 8)
+        plainEdges = [
+            e
+            for e in plain.Edges
+            if abs(e.BoundBox.ZMin - 8) < 1e-9
+            and abs(e.BoundBox.ZMax - 8) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        for kind in ("chamfer", "fillet"):
+            for d in (1.5, 2.5, 4.0):
+                with self.subTest(kind=kind, size=d):
+                    make = "makeChamfer" if kind == "chamfer" else "makeFillet"
+                    reference = getattr(plain, make)(d, plainEdges)
+                    self.assertAsUnsplit(getattr(body, make)(d, edges), reference)
+
+    def testPastBothFacesIntoTheAirStillRefuses(self):
+        """Control: an edge of a thin rail whose legs run off both faces into the air past a
+        split: the rail 10 x 2 x 2 split along its wall; a chamfer 3 is wider than both faces and
+        no chamfer exists there, split or not"""
+        rail = Part.makeBox(10, 2, 1).fuse(Part.makeBox(10, 2, 1, V(0, 0, 1)))
+        edges = [
+            e
+            for e in rail.Edges
+            if abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMax) < 1e-9
+        ]
+        self.assertEqual(len(edges), 1)
+        with self.assertRaises(Part.OCCError):
+            rail.makeChamfer(3.0, edges)
 
 
 class ArcEndRingTest(unittest.TestCase):
