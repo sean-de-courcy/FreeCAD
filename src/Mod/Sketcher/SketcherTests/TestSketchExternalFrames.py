@@ -802,6 +802,78 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(f.Name)
 
+    def testHalfDiscTurnedOverAboutItsChord(self):
+        """A source with material off the line (a chord and its arc) turned over about the
+        chord: both vertices stay, yet the source turned over, so the side inverts (review 4)"""
+        f = self.doc.addObject("Part::Feature", "D")
+        chord = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        arc = Part.Arc(V(10, 0, 0), V(5, 5, 0), V(0, 0, 0)).toShape()
+        f.Shape = Part.Wire([chord, arc])
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        edge = [n for n, e in enumerate(f.Shape.Edges) if e.Curve.TypeId == "Part::GeomLine"][0]
+        sk.addExternal(f.Name, "Edge%d" % (edge + 1))
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        flip = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+        f.Placement = flip
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(flip.multVec(c0)), "turned over")
+
+    def testDatumLineRolledAboutItself(self):
+        """A PartDesign datum line (an infinite edge, no vertex) rolled about itself: case 32
+        keeps the side (review 4)"""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        line = body.newObject("PartDesign::Line", "DatumLine")
+        line.MapMode = "Deactivated"
+        line.Placement = App.Placement(V(3, 4, 0), App.Rotation(V(0, 1, 0), 90))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(line.Name, "")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        roll = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180), V(3, 4, 0))
+        line.Placement = roll.multiply(line.Placement)
+        self.doc.recompute()
+        self._assertAt(sk, i, c0, "rolled")
+
+    def testSourceAndSketchTurnedTogetherAboutTheLine(self):
+        """The source line and the sketch turned 120 degrees together about the line (a hinged
+        plane): nothing moved in the sketch, the side is kept (review 4)"""
+        a, b = V(2, 1, 0), V(12, 3, 0)
+        f, sk, i = self._model(a, b)
+        c0 = V(sk.Geometry[i].Center)
+        hinge = App.Placement(V(0, 0, 0), App.Rotation(b - a, 120), a)
+        f.Placement = hinge
+        sk.Placement = hinge.multiply(sk.Placement)
+        self.doc.recompute()
+        self._assertAt(sk, i, c0, "hinged")
+
+    def testGeometryDeletedThenTurned(self):
+        """The sketch's own geometry ahead of the circle deleted (GeoIds shift): the link keeps
+        its trust, and the next wide turn is decided (review 4)"""
+        f = self._source("L1", V(2, 1, 0), V(12, 3, 0))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(f.Name, "Edge1")
+        dummy = sk.addGeometry(Part.LineSegment(V(20, 20, 0), V(25, 20, 0)), False)
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        sk.delGeometry(dummy)
+        i -= 1
+        self.doc.recompute()
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        f.Placement = at
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "turned")
+
     def testSourceTilted(self):
         """A source tilted 30 degrees about an axis in the sketch's plane (its move does not map
         the plane onto itself): today's rule; the circle stays at 5 from the new projection,

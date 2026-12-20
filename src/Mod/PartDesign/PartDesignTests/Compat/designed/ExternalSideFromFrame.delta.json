@@ -31,6 +31,10 @@
   {"case": "TestSketchExternalFrames.testConstraintDeletedThenTurned", "integration": "wrong", "here": "right"},
   {"case": "TestSketchExternalFrames.testReflectedVertexSideOnOwnLine", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testFaceTurnedOntoItself", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testHalfDiscTurnedOverAboutItsChord", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testDatumLineRolledAboutItself", "integration": "right", "here": "right (case 32)"},
+  {"case": "TestSketchExternalFrames.testSourceAndSketchTurnedTogetherAboutTheLine", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testGeometryDeletedThenTurned", "integration": "wrong", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalFreeEndTurns", "integration": "wrong", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalWideTurnsSidesKept", "integration": "broken", "here": "right"}
  ],

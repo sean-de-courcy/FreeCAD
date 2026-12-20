@@ -1403,8 +1403,8 @@ private:
     };
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
-    /// The same sides keyed by what each constraint is (its type and elements), which deleting
-    /// or adding another constraint does not shift. The key's text is part of option B's file
+    /// The same sides keyed by what each constraint is (its type and its elements' geometry Ids
+    /// and positions), which deleting or adding another constraint or geometry does not shift. The key's text is part of option B's file
     /// format (notes/sketcher-lineage-in-file-1455.md, its version v): change it only with v
     std::vector<std::pair<std::string, int>> signedSideTagsOf(const std::string& ref) const;
     /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
@@ -1439,8 +1439,11 @@ private:
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// The Ids of the external geometry link @p ref gave
     std::vector<long> idsOf(const std::string& ref) const;
-    /// A link is trusted (lineage) when it gave geometry and all its Ids are trusted
+    std::vector<long> idsOf(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
+    /// A link is trusted (lineage) when it gave geometry and all its Ids are trusted (in
+    /// ExternalGeo, or in @p geos, the rebuild's own list)
     bool trusted(const std::string& ref) const;
+    bool trusted(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
     /// Takes the trust from the links @p constr references (a side written by today's rule)
     void distrustLinksOf(const Constraint& constr);
 

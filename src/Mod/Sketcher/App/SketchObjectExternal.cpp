@@ -65,6 +65,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Elips.hxx>
 #include <gp_Hypr.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Parab.hxx>
 #include <gp_Pln.hxx>
 
@@ -116,6 +117,56 @@ namespace
 bool sameSource(const TopoDS_Shape& before, const TopoDS_Shape& now)
 {
     return !before.IsNull() && !now.IsNull() && before.TShape() == now.TShape();
+}
+
+// FreeCAD-CH (ops#1455 1b, case 32): @p whole, placed by @p place, has nothing off one axis that
+// the world move @p world keeps: no face, every edge a line (finite or not) that @p world maps
+// onto itself running the same way, and every vertex on it. A line rolled about itself (or slid
+// along itself) so has no turn-over of its own
+bool rolledAboutItself(const TopoDS_Shape& whole,
+                       const Base::Placement& place,
+                       const Base::Placement& world)
+{
+    if (whole.IsNull() || TopExp_Explorer(whole, TopAbs_FACE).More()) {
+        return false;
+    }
+    Base::Vector3d axis;
+    for (TopExp_Explorer exp(whole, TopAbs_EDGE); exp.More(); exp.Next()) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(exp.Current()));
+        if (curve.GetType() != GeomAbs_Line) {
+            return false;
+        }
+        const gp_Lin line = curve.Line();
+        Base::Vector3d point;
+        Base::Vector3d dir;
+        place.multVec(
+            Base::Vector3d(line.Location().X(), line.Location().Y(), line.Location().Z()), point);
+        place.getRotation().multVec(
+            Base::Vector3d(line.Direction().X(), line.Direction().Y(), line.Direction().Z()), dir);
+        dir.Normalize();
+        Base::Vector3d movedPoint;
+        Base::Vector3d movedDir;
+        world.multVec(point, movedPoint);
+        world.getRotation().multVec(dir, movedDir);
+        if (movedDir.Dot(dir) < 1.0 - 1e-9 || (movedPoint - point).Cross(dir).Length() > 1e-7) {
+            return false;
+        }
+        axis = dir;
+    }
+    if (axis.Length() == 0.0) {
+        return false;
+    }
+    for (TopExp_Explorer exp(whole, TopAbs_VERTEX); exp.More(); exp.Next()) {
+        const gp_Pnt pnt = BRep_Tool::Pnt(TopoDS::Vertex(exp.Current()));
+        Base::Vector3d point;
+        place.multVec(Base::Vector3d(pnt.X(), pnt.Y(), pnt.Z()), point);
+        Base::Vector3d moved;
+        world.multVec(point, moved);
+        if ((moved - point).Cross(axis).Length() > 1e-7) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // Sets the links to objs/subs, keeping the shadow (the mapped name) of each entry that is one of
@@ -4645,8 +4696,14 @@ std::optional<Base::Placement> SketchObject::frameInSketch(const TopoDS_Shape& s
 
 std::vector<long> SketchObject::idsOf(const std::string& ref) const
 {
+    return idsOf(ref, ExternalGeo.getValues());
+}
+
+std::vector<long> SketchObject::idsOf(const std::string& ref,
+                                      const std::vector<Part::Geometry*>& geos) const
+{
     std::vector<long> ids;
-    for (const auto& geo : ExternalGeo.getValues()) {
+    for (const auto& geo : geos) {
         if (ExternalGeometryFacade::getFacade(geo)->getRef() == ref) {
             ids.push_back(GeometryFacade::getId(geo));
         }
@@ -4656,7 +4713,12 @@ std::vector<long> SketchObject::idsOf(const std::string& ref) const
 
 bool SketchObject::trusted(const std::string& ref) const
 {
-    const auto ids = idsOf(ref);
+    return trusted(ref, ExternalGeo.getValues());
+}
+
+bool SketchObject::trusted(const std::string& ref, const std::vector<Part::Geometry*>& geos) const
+{
+    const auto ids = idsOf(ref, geos);
     return !ids.empty() && std::all_of(ids.begin(), ids.end(), [this](long id) {
         return trustedExternalIds.count(id) != 0;
     });
@@ -6023,7 +6085,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         // lineage: no side on the link written by today's rule, nor its geometry changed or its
         // frame turned over unseen, since it was added in this session
         if (previous == previousFrames.end() || !sameSource(previous->second.sub, framesRead[ref].sub)
-            || !trusted(ref)) {
+            || !trusted(ref, geoms)) {
             continue;
         }
         const Base::Placement move = now * previous->second.frame.inverse();
@@ -6073,29 +6135,20 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             }
             reversedHere.insert(-static_cast<int>(index) - 1);
         }
-        // case 32 (option B design, section 8 (i)): when the source's own move, in the world,
-        // fixes every vertex of the placed source (a line rolled about itself), nothing lies off
-        // it to say the source turned over: only the sketch's own turn-over counts
+        // case 32 (option B design, section 8 (i)): when the source is lines on one axis that its
+        // own move, in the world, keeps (a line rolled about itself), nothing lies off it to say
+        // the source turned over: only the sketch's own turn-over counts, when the sketch's move
+        // keeps its plane
         bool reflected = normal.z < 0.0;
         if (predicted) {
             const Base::Placement& sketchBefore = previous->second.sketch;
             const Base::Placement sketchNow = Placement.getValue();
-            const Base::Placement world = sketchNow * move * sketchBefore.inverse();
-            bool fixed = false;
-            for (TopExp_Explorer exp(framesRead[ref].whole, TopAbs_VERTEX); exp.More(); exp.Next()) {
-                const gp_Pnt pnt = BRep_Tool::Pnt(TopoDS::Vertex(exp.Current()));
-                Base::Vector3d point;
-                framesRead[ref].frame.multVec(Base::Vector3d(pnt.X(), pnt.Y(), pnt.Z()), point);
-                Base::Vector3d moved;
-                world.multVec(point, moved);
-                fixed = (moved - point).Length() <= 1e-7;
-                if (!fixed) {
-                    break;
-                }
-            }
-            if (fixed) {
-                Base::Vector3d sketchNormal(0, 0, 1);
-                (sketchNow.inverse() * sketchBefore).getRotation().multVec(sketchNormal, sketchNormal);
+            Base::Vector3d sketchNormal(0, 0, 1);
+            (sketchNow.inverse() * sketchBefore).getRotation().multVec(sketchNormal, sketchNormal);
+            if (std::abs(std::abs(sketchNormal.z) - 1.0) <= 1e-9
+                && rolledAboutItself(framesRead[ref].whole,
+                                     framesRead[ref].frame,
+                                     sketchNow * move * sketchBefore.inverse())) {
                 reflected = sketchNormal.z < 0.0;
             }
         }
