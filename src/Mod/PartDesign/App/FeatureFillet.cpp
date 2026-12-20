@@ -561,6 +561,8 @@ App::DocumentObjectExecReturn* Fillet::build()
             : takeArcRunOns(baseShape, edges, runOut, radius);
         // ops#1374: the map of this call only
         std::shared_ptr<const Data::MakerReplacements> mitred;
+        // ops#1303 step 9: no earlier feature's context is judged on this one's result
+        Part::FilletFallback::contractForget();
         if (edges.empty()) {
             shape = baseShape;
         }
@@ -685,6 +687,13 @@ App::DocumentObjectExecReturn* Fillet::build()
             }
             shape = exact;
             mitred.reset();  // another build's shape (ops#1374)
+            // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+            // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+            if (const std::string late
+                = Part::FilletFallback::contractLate(shape.getShape(), "recess", false);
+                !late.empty()) {
+                return new App::DocumentObjectExecReturn(late);
+            }
         }
         // ops#1343: a boss arc's and a hole arc's rounds meet at their sharp corner as Onshape's,
         // without OCCT's corner face. Only on OCCT's own result once every check above passed it
@@ -711,6 +720,13 @@ App::DocumentObjectExecReturn* Fillet::build()
                     && patchedRefined.countSubShapes(TopAbs_FACE)
                         == occtRefined.countSubShapes(TopAbs_FACE) - corners) {
                     shape = patched;
+                    // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+                    // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+                    if (const std::string late
+                        = Part::FilletFallback::contractLate(shape.getShape(), "corners", false);
+                        !late.empty()) {
+                        return new App::DocumentObjectExecReturn(late);
+                    }
                 }
             }
         }
@@ -735,6 +751,16 @@ App::DocumentObjectExecReturn* Fillet::build()
             return new App::DocumentObjectExecReturn(
                 QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
             );
+        }
+        // a run-out cut changes the volume past the round's: its rounds are judged, not its dV
+        if (!runOut.empty()) {
+            // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+            // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+            if (const std::string late
+                = Part::FilletFallback::contractLate(shape.getShape(), "runout", true);
+                !late.empty()) {
+                return new App::DocumentObjectExecReturn(late);
+            }
         }
         // store shape before refinement
         if (reapplying) {
