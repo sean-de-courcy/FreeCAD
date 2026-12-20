@@ -854,6 +854,22 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.doc.recompute()
         self._assertAt(sk, i, c0, "hinged")
 
+    def testSketchTurnedOverWhileItsLineRolls(self):
+        """The sketch turned over about its external line while the line rolls 180 degrees about
+        itself (nothing moved in the sketch): a rolled lone line has no turn-over of its own, only
+        the sketch's counts, so the side inverts and the circle stays put in the world (case 32,
+        coordinator's ruling at phi = 180)"""
+        a, b = V(2, 1, 0), V(12, 3, 0)
+        f, sk, i = self._model(a, b)
+        before = sk.Placement.multVec(sk.Geometry[i].Center)
+        hinge = App.Placement(V(0, 0, 0), App.Rotation(b - a, 180), a)
+        f.Placement = hinge
+        sk.Placement = hinge.multiply(sk.Placement)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        world = sk.Placement.multVec(sk.Geometry[i].Center)
+        self.assertLess((world - before).Length, 1e-6, f"{world}")
+
     def testGeometryDeletedThenTurned(self):
         """The sketch's own geometry ahead of the circle deleted (GeoIds shift): the link keeps
         its trust, and the next wide turn is decided (review 4)"""

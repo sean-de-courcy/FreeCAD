@@ -35,6 +35,7 @@
   {"case": "TestSketchExternalFrames.testDatumLineRolledAboutItself", "integration": "right", "here": "right (case 32)"},
   {"case": "TestSketchExternalFrames.testSourceAndSketchTurnedTogetherAboutTheLine", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testGeometryDeletedThenTurned", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSketchTurnedOverWhileItsLineRolls", "integration": "wrong (the circle mirrored in the world: the sketch placed directly, no turn-over handler)", "here": "right (case 32 at phi = 180, ruled: only the sketch's turn-over counts)"},
   {"case": "TestSketchEditSweep.testProbeAExternalFreeEndTurns", "integration": "wrong", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalWideTurnsSidesKept", "integration": "broken", "here": "right"}
  ],
