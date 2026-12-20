@@ -1405,10 +1405,16 @@ private:
     void keepExternalFrame(const std::string& ref,
                            const TopoDS_Shape& sub,
                            const Base::Placement& frame);
-    /// On open (the restore-time rebuild, which reads no source): the record of every link whose
-    /// source is restored, read without projecting, so the first recompute after an open
-    /// decides as later ones do
-    void recordExternalFramesOnOpen();
+    /// FreeCAD-CH (ops#1455 1b revision 3, lineage): the Ids of the external geometry whose
+    /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
+    /// session, and one leaves when a rebuild that does not decide its link writes a side on a
+    /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
+    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
+    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// of an earlier session. A link is trusted when all its Ids are here. Transient.
+    std::set<long> trustedExternalIds;
+    /// Takes the trust from the links @p constr references (a side written by today's rule)
+    void distrustLinksOf(const Constraint& constr);
 
     /// Internal helper method for exposeInternalGeometryForType
     /// Add geometry and constraints to `this`, then delete the geometry and constraints in the

@@ -2515,13 +2515,21 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
             }
             continue;
         }
-        // today's result: the turn-over inversion, then the re-read, which is absolute
+        // today's result: the turn-over inversion, then the re-read, which is absolute. A side
+        // written so may be the wrong one: the links it touches are no longer trusted
+        const auto sideBefore = constr->Orientation.toUnderlyingType();
+        bool wrote = false;
         if (turnedOver && invertSignedSide(constr)) {
             changed = true;
+            wrote = true;
         }
         if (referencesReversed) {
             setOrientation(constr, true);
             changed = true;
+            wrote = wrote || ccw != cw || constr->Orientation.toUnderlyingType() != sideBefore;
+        }
+        if (wrote) {
+            distrustLinksOf(*constr);
         }
     }
     if (changed) {
@@ -2530,6 +2538,21 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
     else {
         for (Constraint* copy : constraints) {
             delete copy;
+        }
+    }
+}
+
+void SketchObject::distrustLinksOf(const Constraint& constr)
+{
+    const auto& externals = ExternalGeo.getValues();
+    for (int index = 0; constr.hasElement(index); ++index) {
+        const int geoId = constr.getElement(index).GeoId;
+        if (geoId > GeoEnum::RefExt || geoId == GeoEnum::GeoUndef) {
+            continue;
+        }
+        const auto ext = static_cast<std::size_t>(-geoId - 1);
+        if (ext < externals.size()) {
+            trustedExternalIds.erase(GeometryFacade::getId(externals[ext]));
         }
     }
 }

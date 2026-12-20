@@ -4655,69 +4655,6 @@ void SketchObject::keepExternalFrame(const std::string& ref,
     externalFrameRecords[ref] = std::move(record);
 }
 
-void SketchObject::recordExternalFramesOnOpen()
-{
-    // FreeCAD-CH (ops#1455 1b revision 3): what the rebuild would read, per link, as the saved
-    // geometry stands; a link that is frozen, an intersection, read through a datum element's
-    // base point, without its source or its element gets no record (today's rule next time)
-    externalFrameRecords.clear();
-    const auto& objects = ExternalGeometry.getValues();
-    const auto& subs = ExternalGeometry.getSubValues();
-    const auto& types = ExternalTypes.getValues();
-    if (externalGeoRef.size() != objects.size() || subs.size() != objects.size()) {
-        return;
-    }
-    for (std::size_t i = 0; i < objects.size(); ++i) {
-        const App::DocumentObject* obj = objects[i];
-        const std::string& key = externalGeoRef[i];
-        if (!obj || !obj->getNameInDocument() || key.empty()) {
-            continue;
-        }
-        const int type = i < types.size() ? static_cast<int>(types[i])
-                                          : static_cast<int>(ExtType::Projection);
-        if (type != static_cast<int>(ExtType::Projection)) {
-            continue;
-        }
-        bool skip = false;
-        bool any = false;
-        for (const auto& geo : ExternalGeo.getValues()) {
-            auto egf = ExternalGeometryFacade::getFacade(geo);
-            if (egf->getRef() != key) {
-                continue;
-            }
-            any = true;
-            skip = skip || egf->testFlag(ExternalGeometryExtension::Missing)
-                || (egf->testFlag(ExternalGeometryExtension::Frozen)
-                    && !egf->testFlag(ExternalGeometryExtension::Sync))
-                || kindOf(geo) != std::optional<bool>(true);
-        }
-        if (skip || !any) {
-            continue;
-        }
-        TopoDS_Shape sub;
-        try {
-            if (auto* datum = freecad_cast<const Part::Datum*>(obj)) {
-                sub = datum->getShape();
-            }
-            else if (auto* feature = freecad_cast<const Part::Feature*>(obj)) {
-                sub = feature->Shape.getShape().getSubShape(subs[i].c_str());
-            }
-        }
-        catch (const Base::Exception&) {
-            continue;
-        }
-        catch (const Standard_Failure&) {
-            continue;
-        }
-        if (sub.IsNull()) {
-            continue;
-        }
-        if (auto frame = frameInSketch(sub, externalFrame(obj, subs[i]))) {
-            keepExternalFrame(key, sub, *frame);
-        }
-    }
-}
-
 void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd,
                                            bool typesOnly,
                                            bool turnedOver,
@@ -4732,7 +4669,15 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // so a projection that comes back reversed would otherwise drag the sketch to the other side.
     std::map<long, Base::Vector3d> previousLineDirections;
     std::map<long, Base::Vector3d> previousLineEnds;
+    // FreeCAD-CH (ops#1455 1b, lineage): the geometry as it stood, by Id, and the links it had
+    std::map<long, std::unique_ptr<Part::Geometry>> previousGeometry;
+    std::set<std::string> refsBefore;
     for (const auto& geo : ExternalGeo.getValues()) {
+        const std::string& geoRef = ExternalGeometryFacade::getFacade(geo)->getRef();
+        if (!geoRef.empty()) {
+            refsBefore.insert(geoRef);
+            previousGeometry[GeometryFacade::getId(geo)].reset(geo->clone());
+        }
         if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
             previousLineDirections[GeometryFacade::getId(geo)] =
                 line->getEndPoint() - line->getStartPoint();
@@ -4816,7 +4761,6 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                                               && !kindOf(geo);
                                       });
     if (typesOnly && !openRepair && !kindless) {
-        recordExternalFramesOnOpen();
         return;
     }
     // the kinds found on open for saved geometry without them, by index in ExternalGeo
@@ -6051,6 +5995,12 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             if (egf->getRef() != ref) {
                 continue;
             }
+            // lineage: every side on the link written by a decided step or by the user since
+            // it was added in this session
+            if (trustedExternalIds.count(GeometryFacade::getId(geoms[index])) == 0) {
+                predicted = false;
+                break;
+            }
             auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
             if (!line) {
                 continue;
@@ -6060,25 +6010,25 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 predicted = false;
                 break;
             }
+            // the kept shape gives P, the image of the old line: the new line is P (a motion) or
+            // P run the other way (a reversal); anything else is not predicted
             const Base::Vector3d start = image(old->second.first);
-            const Base::Vector3d along = image(old->second.second) - start;
-            const Base::Vector3d direction = line->getEndPoint() - line->getStartPoint();
-            if (along.Length() < Precision::Confusion() || direction.Length() < Precision::Confusion()) {
+            const Base::Vector3d end = image(old->second.second);
+            if ((end - start).Length() < Precision::Confusion()) {
                 predicted = false;
                 break;
             }
-            const Base::Vector3d unit = along / along.Length();
-            auto offCarrier = [&start, &unit](const Base::Vector3d& point) {
-                const Base::Vector3d from = point - start;
-                return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
+            auto at = [](const Base::Vector3d& point, const Base::Vector3d& target) {
+                return Base::Vector3d(point.x - target.x, point.y - target.y, 0).Length() <= 1e-7;
             };
-            if (offCarrier(line->getStartPoint()) || offCarrier(line->getEndPoint())) {
+            if (at(line->getStartPoint(), start) && at(line->getEndPoint(), end)) {
+                continue;
+            }
+            if (!at(line->getStartPoint(), end) || !at(line->getEndPoint(), start)) {
                 predicted = false;
                 break;
             }
-            if (direction.Dot(along) < 0.0) {
-                reversedHere.insert(-static_cast<int>(index) - 1);
-            }
+            reversedHere.insert(-static_cast<int>(index) - 1);
         }
         if (predicted) {
             decided[ref] = normal.z < 0.0;
@@ -6159,31 +6109,60 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     if (oriented) {
         *oriented = true;
     }
-    // the frames read this time, for the next rebuild. A link that got today's rule while its
-    // lines changed keeps none: today's side may be the wrong one, and a decided next rebuild
-    // would keep it where today's rule reads it again (reviews prsk5-r1 C2, r2 R2-E)
-    auto linesChanged = [&](const std::string& ref) {
-        for (const auto& geo : ExternalGeo.getValues()) {
-            if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
-                continue;
-            }
-            auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
-            if (!line) {
-                continue;
-            }
+    // FreeCAD-CH (ops#1455 1b, lineage): a link this rebuild did not decide loses its trust when
+    // its geometry changed, since today's rule may have left a wrong side on it (reviews prsk5-r1
+    // C2, r2 R2-E, r3 R3-T; skeptic sk6). The link being created gets it.
+    {
+        const auto& now = ExternalGeo.getValues();
+        std::set<std::string> changedRefs;
+        std::set<long> idsNow;
+        for (const auto& geo : now) {
+            const std::string& ref = ExternalGeometryFacade::getFacade(geo)->getRef();
             const long id = GeometryFacade::getId(geo);
-            auto start = previousLineEnds.find(id);
-            auto along = previousLineDirections.find(id);
-            if (start == previousLineEnds.end() || along == previousLineDirections.end()
-                || (line->getStartPoint() - start->second).Length() > 1e-9
-                || (line->getEndPoint() - line->getStartPoint() - along->second).Length() > 1e-9) {
-                return true;
+            idsNow.insert(id);
+            if (ref.empty() || decided.count(ref) != 0) {
+                continue;
+            }
+            auto old = previousGeometry.find(id);
+            if (old == previousGeometry.end() || !old->second->isSame(*geo, 1e-9, 1e-12)) {
+                changedRefs.insert(ref);
             }
         }
-        return false;
+        for (const auto& [id, old] : previousGeometry) {
+            const std::string& ref = ExternalGeometryFacade::getFacade(old.get())->getRef();
+            if (idsNow.count(id) == 0 && decided.count(ref) == 0) {
+                changedRefs.insert(ref);
+            }
+        }
+        for (const auto& geo : now) {
+            if (changedRefs.count(ExternalGeometryFacade::getFacade(geo)->getRef()) != 0) {
+                trustedExternalIds.erase(GeometryFacade::getId(geo));
+            }
+        }
+        if (!createdKey.empty() && refsBefore.count(createdKey) == 0) {
+            for (const auto& geo : now) {
+                if (ExternalGeometryFacade::getFacade(geo)->getRef() == createdKey) {
+                    trustedExternalIds.insert(GeometryFacade::getId(geo));
+                }
+            }
+        }
+    }
+    // the frames read this time, for the next rebuild (a trusted link's only: the others are not
+    // predicted)
+    auto trusted = [&](const std::string& ref) {
+        bool any = false;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            if (ExternalGeometryFacade::getFacade(geo)->getRef() == ref) {
+                any = true;
+                if (trustedExternalIds.count(GeometryFacade::getId(geo)) == 0) {
+                    return false;
+                }
+            }
+        }
+        return any;
     };
     for (const auto& [ref, frame] : framesNow) {
-        if (decided.count(ref) == 0 && linesChanged(ref)) {
+        if (!trusted(ref)) {
             continue;
         }
         keepExternalFrame(ref, framesRead[ref].first, frame);

@@ -407,7 +407,10 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         bool flipped = false;
         for (const Constraint* constr : Constraints.getValues()) {
             Constraint* copy = constr->clone();
-            flipped = invertSignedSide(copy) || flipped;
+            if (invertSignedSide(copy)) {
+                flipped = true;
+                distrustLinksOf(*copy);
+            }
             constraints.push_back(copy);
         }
         if (flipped) {
@@ -1807,7 +1810,8 @@ void SketchObject::onUndoRedoFinished()
     // invalid data.
     Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
     // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
-    // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them
+    // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
+    // trusted Ids stay: a link distrusted before the undo stays so after it
     externalFrameRecords.clear();
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());

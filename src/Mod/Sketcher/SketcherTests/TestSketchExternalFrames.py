@@ -2,6 +2,9 @@
 # FreeCAD-CH ops#1455 1b revision 3: the side of a signed constraint on an external, after its
 # source or the sketch moved. A source that kept its shape and only moved decides the side from
 # the move (kept for a motion, inverted for a turn-over); a re-made source keeps today's rule.
+# Only a link added in this session whose every side since was decided or left alone is
+# predicted (its lineage); a link present at open, or one today's rule wrote a side on or
+# changed, keeps today's rule for the rest of the session.
 # Designed geometry: a circle at signed Distance 5 from an external line, on the perpendicular
 # through the line's middle (DoF 0); the expected centre is the move's image of the old one.
 
@@ -318,6 +321,13 @@ class TestSketchExternalFrames(unittest.TestCase):
         # today's: the mirror of the right place across the edge's image (the line y = 0)
         today = V(on_part.x, -on_part.y, on_part.z)
         self.assertLess((self._world(sk, i) - today).Length, 1e-6, f"{self._world(sk, i)}")
+        # the inversion was today's rule with the edge unchanged in the sketch: the link is no
+        # longer trusted, so a turn of the sketch in its plane reads the side again, as today,
+        # and lands on the part (skeptic sk6 finding 1: kept, it stayed mirrored)
+        sk.AttachmentOffset = App.Placement(V(0, 0, 0), App.Rotation(Z, 120))
+        doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertLess((self._world(sk, i) - on_part).Length, 1e-6, f"{self._world(sk, i)}")
 
     def _turnOverWith(self, make_source):
         """The sketch on a raw support, an external from make_source(); the support turned over
@@ -499,34 +509,155 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.doc.recompute()
         self._assertAt(sk, i, flat(at.multVec(c0)), "compound child")
 
+    def _reopen(self, name):
+        """Saves the document to a scratch folder and opens it again; returns the folder"""
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, name + ".FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        return folder
+
+    def _addedThenMoved(self):
+        """A link added, its circle drawn, and the source turned 135 before any recompute: one
+        recompute gives today's rule with the line changed (the circle mirrored; the link is
+        not trusted from then on)"""
+        f = self._source("L1", V(2, 1, 0), V(12, 3, 0))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(f.Name, "Edge1")
+        i = self._circle(sk, -3)
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        f.Placement = at
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertAlmostEqual((sk.Geometry[i].Center - flat(at.multVec(c0))).Length, 10.0, 6)
+        return f, sk, i, c0, at
+
+    def _secondTurn(self, f, sk, i, c0, at, label):
+        """Another 120 degrees: lands on the turn's image (today's re-read; a kept wrong side
+        would stay mirrored)"""
+        at = App.Placement(V(0, 0, 0), App.Rotation(Z, 120)).multiply(at)
+        f.Placement = at
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(at.multVec(c0)), label)
+
     def testReopenThenTwoWideTurns(self):
         """Saved, reopened, then the source turned 135 and another 120 degrees, one recompute
-        each: the open records the frames it restored, so both turns keep the side (review
-        prsk5-r1 C2: without that record the first turn mirrored and the second kept it)"""
+        each. A link present at open is not trusted (its saved side may be a wrong fallback of
+        an earlier session), so both turns are today's: the first mirrors, as on integration
+        (debt until the lineage is saved, option B), the second reads the side again and lands
+        on the turn's image (review prsk5-r1 C2)"""
         f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
         c0 = V(sk.Geometry[i].Center)
-        folder = tempfile.mkdtemp()
-        path = os.path.join(folder, "frames.FCStd")
+        folder = self._reopen("frames")
         try:
-            self.doc.saveAs(path)
-            App.closeDocument(self.doc.Name)
-            self.doc = App.openDocument(path)
             f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
             at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
             f.Placement = at
             self.doc.recompute()
-            self._assertAt(sk, i, flat(at.multVec(c0)), "first turn")
-            at = App.Placement(V(0, 0, 0), App.Rotation(Z, 120)).multiply(at)
-            f.Placement = at
-            self.doc.recompute()
-            self._assertAt(sk, i, flat(at.multVec(c0)), "second turn")
+            self.assertEqual(sk.solve(), 0)
+            self.assertAlmostEqual((sk.Geometry[i].Center - flat(at.multVec(c0))).Length, 10.0, 6)
+            self._secondTurn(f, sk, i, c0, at, "second turn")
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    def testFallbackThenUnchangedRecomputeThenTurn(self):
+        """R3-T: after a fallback that ends mirrored, a recompute that leaves the line unchanged
+        (touch, an unrelated edit, a second recompute) must not make the next turn a decided
+        one: the turn reads the side again, as today (review prsk5-r3)"""
+        for how in ("touch", "edit", "twice"):
+            with self.subTest(how=how):
+                App.closeDocument(self.doc.Name)
+                self.doc = App.newDocument("SketchExternalFrames")
+                f, sk, i, c0, at = self._addedThenMoved()
+                if how == "touch":
+                    sk.touch()
+                elif how == "edit":
+                    sk.addGeometry(Part.Point(V(30, 30, 0)), False)
+                self.doc.recompute()
+                self._secondTurn(f, sk, i, c0, at, how)
+
+    def testFallbackThenDrivingToggledThenTurn(self):
+        """The mirrored Distance set to reference and back (its side read again from where the
+        geometry stands, the wrong place): the link stays untrusted (skeptic sk6 finding 2)"""
+        f, sk, i, c0, at = self._addedThenMoved()
+        k = [n for n, c in enumerate(sk.Constraints) if c.Type == "Distance"][0]
+        sk.setDriving(k, False)
+        self.doc.recompute()
+        sk.setDriving(k, True)
+        self.doc.recompute()
+        sk.touch()
+        self.doc.recompute()
+        self._secondTurn(f, sk, i, c0, at, "toggled")
+
+    def testFallbackThenReaddedAndUndone(self):
+        """The untrusted link deleted and the same edge added again (a fresh, trusted link), then
+        both undone: the old link and its mirrored side come back untrusted, since trust goes by
+        geometry Id (skeptic sk6 finding 3)"""
+        self.doc.UndoMode = 1
+        f, sk, i, c0, at = self._addedThenMoved()
+        self.doc.openTransaction("del")
+        sk.delExternal(0)
+        self.doc.recompute()
+        self.doc.commitTransaction()
+        self.doc.openTransaction("add")
+        sk.addExternal(f.Name, "Edge1")
+        self.doc.recompute()
+        self.doc.commitTransaction()
+        self.doc.undo()
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertEqual(len(sk.Constraints), 5)
+        sk.touch()
+        self.doc.recompute()
+        self._secondTurn(f, sk, i, c0, at, "undone")
+
+    def testFallbackSavedThenReopened(self):
+        """Mirrored by a fallback, saved recomputed, reopened and recomputed unchanged: the link
+        present at open is not trusted, so the next turn is today's (skeptic sk6 finding 4)"""
+        f, sk, i, c0, at = self._addedThenMoved()
+        folder = self._reopen("mirrored")
+        try:
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            sk.touch()
+            self.doc.recompute()
+            self._secondTurn(f, sk, i, c0, at, "reopened")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testSavedUnrecomputedTouchedThenTurned(self):
+        """R3-O: the source turned 135 or 180 and the file saved unrecomputed, reopened,
+        recomputed (today's), touched, then turned another 120: today's re-read (review
+        prsk5-r3 E135t, E180)"""
+        turns = {
+            "135": App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0)),
+            "180": App.Placement(V(0, 0, 0), App.Rotation(Z, 180), V(7, 2, 0)),
+        }
+        for name, at in turns.items():
+            with self.subTest(turn=name):
+                App.closeDocument(self.doc.Name)
+                self.doc = App.newDocument("SketchExternalFrames")
+                f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+                c0 = V(sk.Geometry[i].Center)
+                f.Placement = at
+                folder = self._reopen("unrecomputed" + name)
+                try:
+                    f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+                    self.doc.recompute()
+                    self.assertEqual(sk.solve(), 0)
+                    sk.touch()
+                    self.doc.recompute()
+                    self._secondTurn(f, sk, i, c0, at, "unrecomputed " + name)
+                finally:
+                    shutil.rmtree(folder, ignore_errors=True)
+
     def testSavedUnrecomputedThenTurned(self):
         """The source turned 135 degrees and the file saved before a recompute, reopened and
-        recomputed (today's rule, the design's row: not asserted), then turned another 120: the
-        first recompute's link keeps no record, so the second one reads the side again as today
+        recomputed (today's rule, the design's row: not asserted), then turned another 120: a
+        link present at open is not trusted, so the second one reads the side again as today
         and lands on the turn's image (review prsk5-r2 R2-E)"""
         f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
         c0 = V(sk.Geometry[i].Center)
