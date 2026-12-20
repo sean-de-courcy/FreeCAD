@@ -28955,10 +28955,104 @@ std::string contractMeasure(
                     }
                     return railPoints > 0;
                 };
+                // ops#1303 B class 3, the spindle range under a mitre owner (15.15 and its skeptic):
+                // the owner tie-break can give the corner face to the mitre between the two older
+                // blends, whose supports are those blends, so pastTheEnd() refuses at once. The
+                // face is still their continuation when both supports are blends of its own radius
+                // (cylinders or tori, nothing else) and it has, on each of them, a rail that is a
+                // section of that blend: a constant abscissa along a cylinder's axis, a constant
+                // major angle on a torus. A round along any edge has rails along that edge, so a
+                // round built at a neighbouring blend's radius still fails the section test
+                const auto mitreOfOwn = [&] {
+                    const double tol = 1e-6 * std::max(1.0, own);
+                    const auto blendOfOwn = [&](const TopoDS_Face& support) {
+                        BRepAdaptor_Surface s(support, false);
+                        if (s.GetType() == GeomAbs_Cylinder) {
+                            return std::abs(s.Cylinder().Radius() - own) <= tol;
+                        }
+                        if (s.GetType() == GeomAbs_Torus) {
+                            return std::abs(s.Torus().MinorRadius() - own) <= tol;
+                        }
+                        return false;
+                    };
+                    if (owner->s1.IsNull() || owner->s2.IsNull() || !blendOfOwn(owner->s1)
+                        || !blendOfOwn(owner->s2)) {
+                        return false;
+                    }
+                    // The spread of a rail's 5 stations across the blend: abscissa on a cylinder,
+                    // major angle (times the major radius) on a torus; negative when unreadable
+                    const auto sectionSpread = [&](const Across& a, const TopoDS_Face& support) {
+                        BRepAdaptor_Surface s(support, false);
+                        BRepAdaptor_Curve rail(a.edge);
+                        double low = 0.0;
+                        double high = 0.0;
+                        double first = 0.0;
+                        bool any = false;
+                        for (double at : {0.02, 0.25, 0.5, 0.75, 0.98}) {
+                            const gp_Pnt p = rail.Value(
+                                rail.FirstParameter() + at * (rail.LastParameter() - rail.FirstParameter())
+                            );
+                            double x = 0.0;
+                            if (s.GetType() == GeomAbs_Cylinder) {
+                                const gp_Ax1 axis = s.Cylinder().Axis();
+                                x = gp_Vec(axis.Location(), p).Dot(gp_Vec(axis.Direction()));
+                            }
+                            else {
+                                const gp_Torus torus = s.Torus();
+                                double u = 0.0;
+                                double v = 0.0;
+                                ElSLib::Parameters(torus, p, u, v);
+                                if (!any) {
+                                    first = u;
+                                }
+                                // compared modulo 2 pi against the first station's angle
+                                const double d = std::remainder(u - first, 2.0 * M_PI);
+                                x = d * torus.MajorRadius();
+                            }
+                            low = any ? std::min(low, x) : x;
+                            high = any ? std::max(high, x) : x;
+                            any = true;
+                        }
+                        return any ? high - low : -1.0;
+                    };
+                    bool onFirst = false;
+                    bool onSecond = false;
+                    for (const auto& a : around) {
+                        if (a.image.IsNull()) {
+                            continue;
+                        }
+                        const bool first = a.image.IsSame(owner->s1);
+                        if (!first && !a.image.IsSame(owner->s2)) {
+                            continue;
+                        }
+                        const double spread
+                            = sectionSpread(a, first ? owner->s1 : owner->s2);
+                        if (contractDebug()) {
+                            std::fprintf(
+                                stderr,
+                                "FLDBG-MO face %d own %.6g side %d spread %.3g\n",
+                                faceNumber,
+                                own,
+                                first ? 1 : 2,
+                                spread
+                            );
+                        }
+                        if (spread < 0 || spread > tol) {
+                            return false;
+                        }
+                        (first ? onFirst : onSecond) = true;
+                    }
+                    return onFirst && onSecond;
+                };
                 const bool farRadius = own > 0 && std::abs(own - r) > 0.2 * r;
+                const bool nearRadius = own > 0 && std::abs(own - r) > 1e-3 * std::max(r, 1.0);
                 bool olderBlend = false;
-                if (farRadius
-                    || (own > 0 && std::abs(own - r) > 1e-3 * std::max(r, 1.0) && pastTheEnd())) {
+                if (!farRadius && nearRadius && mitreOfOwn()) {
+                    // both supports are blends of its radius: the bordering-image test of the other paths
+                    // adds nothing for this disjunct
+                    olderBlend = true;
+                }
+                else if (farRadius || (nearRadius && pastTheEnd())) {
                     for (const auto& a : around) {
                         if (a.image.IsNull() || a.image.ShapeType() != TopAbs_FACE) {
                             continue;
