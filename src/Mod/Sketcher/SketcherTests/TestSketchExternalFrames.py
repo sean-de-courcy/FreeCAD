@@ -870,6 +870,35 @@ class TestSketchExternalFrames(unittest.TestCase):
         world = sk.Placement.multVec(sk.Geometry[i].Center)
         self.assertLess((world - before).Length, 1e-6, f"{world}")
 
+    def testContainerTurnedOverAboutOneLine(self):
+        """Two datum lines in another Body, that Body turned over about the first line: the
+        turn-over comes through the container (the first line itself only rolls), so both
+        links invert alike, as when the sources themselves turn (review 5)"""
+        own = self.doc.addObject("PartDesign::Body", "Own")
+        other = self.doc.addObject("PartDesign::Body", "Other")
+        lines = []
+        for name, y in (("L1", 4), ("L2", 12)):
+            line = other.newObject("PartDesign::Line", name)
+            line.MapMode = "Deactivated"
+            line.Placement = App.Placement(V(3, y, 0), App.Rotation(V(0, 1, 0), 90))
+            lines.append(line)
+        sk = own.newObject("Sketcher::SketchObject", "Sketch")
+        sk.MapMode = "Deactivated"
+        self.doc.recompute()
+        sk.addExternal(lines[0].Name, "")
+        sk.addExternal(lines[1].Name, "")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        k = self._circle(sk, -4)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        ci, ck = V(sk.Geometry[i].Center), V(sk.Geometry[k].Center)
+        turn = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180), V(3, 4, 0))
+        other.Placement = turn
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(turn.multVec(ci)), "first line")
+        self._assertAt(sk, k, flat(turn.multVec(ck)), "second line")
+
     def testGeometryDeletedThenTurned(self):
         """The sketch's own geometry ahead of the circle deleted (GeoIds shift): the link keeps
         its trust, and the next wide turn is decided (review 4)"""
@@ -878,6 +907,7 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.doc.recompute()
         sk.addExternal(f.Name, "Edge1")
         dummy = sk.addGeometry(Part.LineSegment(V(20, 20, 0), V(25, 20, 0)), False)
+        sk.addConstraint(C("Horizontal", dummy))  # deleted with it: the indices shift too
         i = self._circle(sk, -3)
         self.doc.recompute()
         self.assertEqual(sk.solve(), 0)

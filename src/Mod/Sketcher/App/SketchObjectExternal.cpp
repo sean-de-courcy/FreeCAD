@@ -120,9 +120,9 @@ bool sameSource(const TopoDS_Shape& before, const TopoDS_Shape& now)
 }
 
 // FreeCAD-CH (ops#1455 1b, case 32): @p whole, placed by @p place, has nothing off one axis that
-// the world move @p world keeps: no face, every edge a line (finite or not) that @p world maps
-// onto itself running the same way, and every vertex on it. A line rolled about itself (or slid
-// along itself) so has no turn-over of its own
+// the move @p world keeps: no face, every edge a line (finite or not) that @p world maps onto
+// itself running the same way, and every vertex moved along that axis. A line rolled about
+// itself (or slid along itself) so has no turn-over of its own
 bool rolledAboutItself(const TopoDS_Shape& whole,
                        const Base::Placement& place,
                        const Base::Placement& world)
@@ -130,43 +130,48 @@ bool rolledAboutItself(const TopoDS_Shape& whole,
     if (whole.IsNull() || TopExp_Explorer(whole, TopAbs_FACE).More()) {
         return false;
     }
-    Base::Vector3d axis;
-    for (TopExp_Explorer exp(whole, TopAbs_EDGE); exp.More(); exp.Next()) {
-        BRepAdaptor_Curve curve(TopoDS::Edge(exp.Current()));
-        if (curve.GetType() != GeomAbs_Line) {
+    try {
+        Base::Vector3d axis;
+        for (TopExp_Explorer exp(whole, TopAbs_EDGE); exp.More(); exp.Next()) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(exp.Current()));
+            if (curve.GetType() != GeomAbs_Line) {
+                return false;
+            }
+            const gp_Lin line = curve.Line();
+            Base::Vector3d point;
+            Base::Vector3d dir;
+            place.multVec(
+                Base::Vector3d(line.Location().X(), line.Location().Y(), line.Location().Z()), point);
+            place.getRotation().multVec(
+                Base::Vector3d(line.Direction().X(), line.Direction().Y(), line.Direction().Z()), dir);
+            dir.Normalize();
+            Base::Vector3d movedPoint;
+            Base::Vector3d movedDir;
+            world.multVec(point, movedPoint);
+            world.getRotation().multVec(dir, movedDir);
+            if (movedDir.Dot(dir) < 1.0 - 1e-9 || (movedPoint - point).Cross(dir).Length() > 1e-7) {
+                return false;
+            }
+            axis = dir;
+        }
+        if (axis.Length() == 0.0) {
             return false;
         }
-        const gp_Lin line = curve.Line();
-        Base::Vector3d point;
-        Base::Vector3d dir;
-        place.multVec(
-            Base::Vector3d(line.Location().X(), line.Location().Y(), line.Location().Z()), point);
-        place.getRotation().multVec(
-            Base::Vector3d(line.Direction().X(), line.Direction().Y(), line.Direction().Z()), dir);
-        dir.Normalize();
-        Base::Vector3d movedPoint;
-        Base::Vector3d movedDir;
-        world.multVec(point, movedPoint);
-        world.getRotation().multVec(dir, movedDir);
-        if (movedDir.Dot(dir) < 1.0 - 1e-9 || (movedPoint - point).Cross(dir).Length() > 1e-7) {
-            return false;
+        for (TopExp_Explorer exp(whole, TopAbs_VERTEX); exp.More(); exp.Next()) {
+            const gp_Pnt pnt = BRep_Tool::Pnt(TopoDS::Vertex(exp.Current()));
+            Base::Vector3d point;
+            place.multVec(Base::Vector3d(pnt.X(), pnt.Y(), pnt.Z()), point);
+            Base::Vector3d moved;
+            world.multVec(point, moved);
+            if ((moved - point).Cross(axis).Length() > 1e-7) {
+                return false;
+            }
         }
-        axis = dir;
+        return true;
     }
-    if (axis.Length() == 0.0) {
-        return false;
+    catch (const Standard_Failure&) {
+        return false;  // an edge with no curve
     }
-    for (TopExp_Explorer exp(whole, TopAbs_VERTEX); exp.More(); exp.Next()) {
-        const gp_Pnt pnt = BRep_Tool::Pnt(TopoDS::Vertex(exp.Current()));
-        Base::Vector3d point;
-        place.multVec(Base::Vector3d(pnt.X(), pnt.Y(), pnt.Z()), point);
-        Base::Vector3d moved;
-        world.multVec(point, moved);
-        if ((moved - point).Cross(axis).Length() > 1e-7) {
-            return false;
-        }
-    }
-    return true;
 }
 
 // Sets the links to objs/subs, keeping the shadow (the mapped name) of each entry that is one of
@@ -6136,20 +6141,31 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             reversedHere.insert(-static_cast<int>(index) - 1);
         }
         // case 32 (option B design, section 8 (i)): when the source is lines on one axis that its
-        // own move, in the world, keeps (a line rolled about itself), nothing lies off it to say
-        // the source turned over: only the sketch's own turn-over counts, when the sketch's move
-        // keeps its plane
+        // own move (its sub-shape's location, in its container) keeps (a line rolled about
+        // itself), nothing lies off it to say the source turned over: only the rest counts, the
+        // container's and the sketch's move, when that keeps the sketch's plane. A turn-over that
+        // comes through the container (a Body turned over) is the rest's, for every link alike
         bool reflected = normal.z < 0.0;
         if (predicted) {
             const Base::Placement& sketchBefore = previous->second.sketch;
             const Base::Placement sketchNow = Placement.getValue();
-            Base::Vector3d sketchNormal(0, 0, 1);
-            (sketchNow.inverse() * sketchBefore).getRotation().multVec(sketchNormal, sketchNormal);
-            if (std::abs(std::abs(sketchNormal.z) - 1.0) <= 1e-9
+            const Base::Placement locationBefore(
+                Part::TopoShape::convert(previous->second.sub.Location().Transformation()));
+            const Base::Placement locationNow(
+                Part::TopoShape::convert(framesRead[ref].sub.Location().Transformation()));
+            // frame = Plm^-1 * container * location
+            const Base::Placement containerBefore =
+                sketchBefore * previous->second.frame * locationBefore.inverse();
+            const Base::Placement& containerNow = framesRead[ref].frame;
+            const Base::Placement rest =
+                sketchNow.inverse() * containerNow * containerBefore.inverse() * sketchBefore;
+            Base::Vector3d restNormal(0, 0, 1);
+            rest.getRotation().multVec(restNormal, restNormal);
+            if (std::abs(std::abs(restNormal.z) - 1.0) <= 1e-9 && (restNormal.z < 0.0) != reflected
                 && rolledAboutItself(framesRead[ref].whole,
-                                     framesRead[ref].frame,
-                                     sketchNow * move * sketchBefore.inverse())) {
-                reflected = sketchNormal.z < 0.0;
+                                     Base::Placement(),
+                                     locationNow * locationBefore.inverse())) {
+                reflected = restNormal.z < 0.0;
             }
         }
         if (predicted) {
