@@ -50,6 +50,12 @@
    "case": "TestFilletTouchOnSpline.testContactCorrectedWithoutTheHole",
    "here": "right",
    "note": "a guard: without a touch the rolling-ball correction still moves the contact"
+  },
+  {
+   "case": "TestTopologicalNamingProblem.test{Fillet,Chamfer}RepairKeepsTheNames{,Scaled}",
+   "pr741": "right",
+   "here": "right, test updated",
+   "note": "ops#168: a dress-up tangent to a hole. The touch is now cut before the naming, so the dress-up is no longer repaired: the two halves of the split edge are named as the twins of the dress-up edge (<k>of2), no longer from the repair (MAK). The test checks the cut's names and that no name comes from the repair; the block faces keep their names, and the halves still differ from the whole edge after the edit"
   }
  ],
  "format": 1,
