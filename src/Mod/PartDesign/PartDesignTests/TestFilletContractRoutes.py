@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH: the dress-up contract on every route, step 9 (ops#1303,
+# notes/fillet-contract-design.md section 15). Designed geometry only: each expected change in
+# volume is a closed form of the round of radius r, A = r^2 (1 - pi/4) per unit length.
+
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import FreeCAD
+import Part
+
+from PartDesignTests.Scenarios import models
+
+App = FreeCAD
+V = App.Vector
+A1 = 1 - math.pi / 4  # the round's section, r 1
+
+
+def boxEdges(shape, test):
+    return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if test(e.BoundBox)]
+
+
+class TestFilletContractRoutes(unittest.TestCase):
+    """Must pass with the contract on (the default): the verdict finds nothing on rounds whose
+    change in volume is the closed form."""
+
+    def setUp(self):
+        self.doc = models.newDocument("PartDesignTestFilletContractRoutes")
+        self.body = models.body(self.doc)
+        box = self.doc.addObject("PartDesign::AdditiveBox", "Box")
+        box.Length = box.Width = box.Height = 10
+        self.body.addObject(box)
+        self.doc.recompute()
+        self.box = box
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def fillet(self, edges, radius=1.0):
+        fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (self.box, edges)
+        fillet.Radius = radius
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertTrue(fillet.Shape.isValid())
+        return fillet
+
+    def testOneEdge(self):
+        top = lambda b: b.ZMin > 9.999 and b.YMin > 9.999  # noqa: E731
+        fillet = self.fillet(boxEdges(self.box.Shape, top))
+        self.assertAlmostEqual(fillet.Shape.Volume, 1000 - A1 * 10, delta=1e-4)
+
+    def testTopLoop(self):
+        top = lambda b: b.ZMin > 9.999  # noqa: E731
+        edges = boxEdges(self.box.Shape, top)
+        self.assertEqual(len(edges), 4)
+        fillet = self.fillet(edges)
+        # four rounds of 10, less what two rounds meeting at each corner remove twice
+        removed = 40 * A1 - 4 * 2 * (5 / 6 - math.pi / 4)
+        self.assertAlmostEqual(fillet.Shape.Volume, 1000 - removed, delta=1e-4)
+
+    def testThreeEdgesAtAVertex(self):
+        corner = lambda b: (  # noqa: E731
+            (b.XMax > 9.999 and b.YMax > 9.999 and b.ZMin < 1e-3 and b.ZMax > 9.999)
+            or (b.XMin > 9.999 and b.ZMin > 9.999)
+            or (b.YMin > 9.999 and b.ZMin > 9.999)
+        )
+        edges = boxEdges(self.box.Shape, corner)
+        self.assertEqual(len(edges), 3)
+        fillet = self.fillet(edges)
+        removed = 3 * A1 * 10 - (2 - 7 * math.pi / 12)
+        self.assertAlmostEqual(fillet.Shape.Volume, 1000 - removed, delta=1e-4)
+
+
+CHILD = r'''
+import json, math, os, sys
+import FreeCAD as App
+import Part
+from PartDesignTests.Scenarios import models
+V = App.Vector
+out = os.environ["FC_OUT"]
+rows = {}
+try:
+    doc = models.newDocument("ContractChild")
+    body = models.body(doc)
+    # GB13's slot (TestFilletPropagation) on a 40 x 20 x 10 block: the slot's top line rounded
+    # with propagation off runs out through the round ends (ops#655), a run-out cut after the
+    # block's bottom front edge is rounded by OCCT (the verdict), then the run-out's own verdict
+    block = [
+        Part.LineSegment(V(-20, -10, 0), V(20, -10, 0)),
+        Part.LineSegment(V(20, -10, 0), V(20, 10, 0)),
+        Part.LineSegment(V(20, 10, 0), V(-20, 10, 0)),
+        Part.LineSegment(V(-20, 10, 0), V(-20, -10, 0)),
+    ]
+    base = models.pad(body, models.sketch(doc, "Block", block, body, z=-10), 10, "Block")
+    slot = [
+        Part.LineSegment(V(-10, 5, 0), V(10, 5, 0)),
+        Part.ArcOfCircle(Part.Circle(V(10, 0, 0), V(0, 0, 1), 5), -math.pi / 2, math.pi / 2),
+        Part.LineSegment(V(10, -5, 0), V(-10, -5, 0)),
+        Part.ArcOfCircle(Part.Circle(V(-10, 0, 0), V(0, 0, 1), 5), math.pi / 2, 3 * math.pi / 2),
+    ]
+    pad = models.pad(body, models.sketch(doc, "Slot", slot, body), 10)
+    doc.recompute()
+    def line(e, z, y):
+        b = e.BoundBox
+        return (isinstance(e.Curve, Part.Line) and abs(b.ZMin - z) < 1e-6 and abs(b.ZMax - z) < 1e-6
+                and abs(b.YMin - y) < 1e-6 and abs(b.YMax - y) < 1e-6)
+    names = ["Edge%d" % (i + 1) for i, e in enumerate(pad.Shape.Edges)
+             if line(e, 10, 5) or line(e, -10, -10)]
+    rows["names"] = len(names)
+    fillet = body.newObject("PartDesign::Fillet", "RunOut")
+    fillet.Base = (pad, names)
+    fillet.Radius = 2
+    fillet.TangentPropagation = False
+    doc.recompute()
+    rows["runout"] = [fillet.isValid(), fillet.Shape.Volume, len(fillet.Shape.Faces)]
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+'''
+
+
+STALE = r'''
+import json, math, os
+import FreeCAD as App
+import Part
+from PartDesignTests.Scenarios import models
+V = App.Vector
+out = os.environ["FC_OUT"]
+rows = {}
+try:
+    doc = models.newDocument("ContractStale")
+    # first an ordinary fillet (its verdict keeps a context), then GB13's slot alone: every
+    # picked edge runs out, no OCCT fillet, so no verdict of its own and none of the first's
+    first = models.body(doc)
+    box = first.newObject("PartDesign::AdditiveBox", "Box")
+    box.Length = box.Width = box.Height = 10
+    doc.recompute()
+    edge = models.edgesWhere(box.Shape, lambda c: abs(c.z - 10) < 1e-6 and abs(c.y) < 1e-6)
+    plain = first.newObject("PartDesign::Fillet", "Plain")
+    plain.Base = (box, ["Edge%d" % edge[0]])
+    plain.Radius = 1
+    doc.recompute()
+    second = doc.addObject("PartDesign::Body", "Body001")
+    slot = [
+        Part.LineSegment(V(-10, 5, 0), V(10, 5, 0)),
+        Part.ArcOfCircle(Part.Circle(V(10, 0, 0), V(0, 0, 1), 5), -math.pi / 2, math.pi / 2),
+        Part.LineSegment(V(10, -5, 0), V(-10, -5, 0)),
+        Part.ArcOfCircle(Part.Circle(V(-10, 0, 0), V(0, 0, 1), 5), math.pi / 2, 3 * math.pi / 2),
+    ]
+    pad = models.pad(second, models.sketch(doc, "Slot", slot, second), 10)
+    doc.recompute()
+    names = ["Edge%d" % (i + 1) for i, e in enumerate(pad.Shape.Edges)
+             if isinstance(e.Curve, Part.Line) and abs(e.BoundBox.ZMin - 10) < 1e-6
+             and abs(e.BoundBox.ZMax - 10) < 1e-6 and abs(e.BoundBox.YMin - 5) < 1e-6]
+    runout = second.newObject("PartDesign::Fillet", "RunOut")
+    runout.Base = (pad, names)
+    runout.Radius = 2
+    runout.TangentPropagation = False
+    doc.recompute()
+    rows["plain"] = [plain.isValid(), plain.Shape.Volume]
+    rows["runout"] = [runout.isValid(), runout.Shape.Volume]
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+'''
+
+# GB13's run-out slot (V 2765.061, TestFilletPropagation) on the block (8000), less the
+# block edge's round: 40 long, r 2, so 40 * 4 * (1 - pi/4)
+VOLUME = 2765.061 + 8000 - 160 * (1 - math.pi / 4)
+
+
+class TestFilletContractReport(unittest.TestCase):
+    """The report file names each route's verdict once: the feature's, then the run-out's
+    (step 9), and the run-out's is judged on its rounds only (its dV is not the round's)."""
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(prefix="contract-routes-")
+        self.addCleanup(shutil.rmtree, self.work, True)
+
+    def child(self, env, code=CHILD):
+        from PartDesignTests.TestNamingDump import _freecadCmd
+
+        script = os.path.join(self.work, "child.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(code)
+        out = os.path.join(self.work, "out.json")
+        report = os.path.join(self.work, "contract.tsv")
+        full = dict(os.environ)
+        for key in list(full):
+            if key.startswith("FREECAD_CH_FILLET_CONTRACT"):
+                full.pop(key)
+        full.update(env)
+        full["FREECAD_CH_FILLET_CONTRACT"] = report
+        full["FC_OUT"] = out
+        run = subprocess.run(
+            [_freecadCmd(), script],
+            env=full,
+            cwd=self.work,
+            timeout=600,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        log = run.stdout.decode("utf-8", "replace")
+        self.assertTrue(os.path.isfile(out), log)
+        with open(out, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        self.assertNotIn("error", rows, log)
+        verdicts = []
+        if os.path.isfile(report):
+            with open(report, encoding="utf-8") as fh:
+                for line in fh:
+                    cells = line.rstrip("\n").split("\t")
+                    if len(cells) > 7 and cells[2].startswith("verdict"):
+                        verdicts.append((cells[2], cells[7]))
+        return rows, verdicts
+
+    def testRunOutWritesItsOwnVerdict(self):
+        rows, verdicts = self.child({})
+        valid, volume, _faces = rows["runout"]
+        self.assertEqual(rows["names"], 2)
+        self.assertTrue(valid)
+        self.assertAlmostEqual(volume, VOLUME, delta=0.002)
+        self.assertEqual([v[0] for v in verdicts], ["verdict", "verdict-runout"], verdicts)
+        self.assertEqual(verdicts[1][1], "-", verdicts)
+
+    def testRunOutPassesWithEveryVerdictEnforced(self):
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_ENFORCE": "all"})
+        self.assertTrue(rows["runout"][0], verdicts)
+        self.assertAlmostEqual(rows["runout"][1], VOLUME, delta=0.002)
+
+    def testNoEarlierFeaturesContextIsJudged(self):
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_ENFORCE": "all"}, STALE)
+        self.assertTrue(rows["plain"][0], verdicts)
+        self.assertAlmostEqual(rows["plain"][1], 1000 - 10 * (1 - math.pi / 4), delta=1e-4)
+        self.assertTrue(rows["runout"][0], verdicts)
+        self.assertAlmostEqual(rows["runout"][1], 2765.061, delta=0.002)
+        self.assertEqual([v[0] for v in verdicts], ["verdict"], verdicts)
+
+
+if __name__ == "__main__":
+    unittest.main()
