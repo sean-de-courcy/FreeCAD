@@ -1396,6 +1396,19 @@ private:
     };
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
+    /// The frame of a link's sub-shape in this sketch's coordinates (Plm^-1 * externalFrame *
+    /// its location), none for a scaled location
+    std::optional<Base::Placement> frameInSketch(const TopoDS_Shape& sub,
+                                                 const Base::Placement& external) const;
+    /// Keeps the record of link @p ref: @p sub and @p frame, with its lines and sides as they
+    /// stand now
+    void keepExternalFrame(const std::string& ref,
+                           const TopoDS_Shape& sub,
+                           const Base::Placement& frame);
+    /// On open (the restore-time rebuild, which reads no source): the record of every link whose
+    /// source is restored, read without projecting, so the first recompute after an open
+    /// decides as later ones do
+    void recordExternalFramesOnOpen();
 
     /// Internal helper method for exposeInternalGeometryForType
     /// Add geometry and constraints to `this`, then delete the geometry and constraints in the

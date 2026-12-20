@@ -1,0 +1,36 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: a signed Distance or Tangent on an external whose source only moved now keeps its side relative to the moved edge, as in Onshape, where today it can flip silently or make the sketch fail after a wide turn or a turn-over)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestSketchExternalFrames.testSourceTurnedOverAboutX", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSourceTurnedInPlane", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSketchTurnedOver", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testUndoRedoAfterTurnOverWithLineOnItsAxis", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testCompoundChildTurned", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testReversalWithMoveByPlacement", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testPartDesignPlacementWithoutMotion", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSupportTurnedOverWithItsOwnEdge", "integration": "wrong (pinned)", "here": "wrong (pinned, today's)"},
+  {"case": "TestSketchExternalFrames.testSupportTurnedOverDatumLine", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSupportTurnedOverAppLine", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testMixedReflectionsFallBack", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testMissingReferenceDuringTurnOver", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testBoxMovedByPlacement", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testPadRecomputedUnchanged", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testReopenThenTwoWideTurns", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSourceTilted", "integration": "right", "here": "right"},
+  {"case": "TestSketchEditSweep.testProbeAExternalFreeEndTurns", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchEditSweep.testProbeAExternalWideTurnsSidesKept", "integration": "broken", "here": "right"}
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": ["Sketcher::SketchObject (a signed Distance or Tangent on an external line whose source, or the sketch itself, moved or turned over)"],
+  "release": "the first release after the fix/i1455-reflection-term PR merges",
+  "text": "A dimension or tangency to projected geometry keeps its side when the source only moved: after a turn past 90 degrees, a turn-over of the source, or a sketch turned over by MapReversed or AttachmentOffset, the constrained geometry follows the edge instead of mirroring across it or failing to solve. Sources that are rebuilt (a recomputed feature, a parametric Part primitive moved by its Placement) keep the earlier rule."
+ },
+ "releaseNote": "Geometry dimensioned to a projected edge keeps its side when the edge's source is turned or turned over, or the sketch is turned over: it follows the edge instead of mirroring or failing.",
+ "why": "Design 1b revision 3 (notes/sketcher-robustness-1455.md in the ops repo): a link whose source kept its TShape and only moved has that move as the whole change of its image, so a move that maps the sketch plane onto itself decides each signed side (kept, or inverted once for a reflection and once for a line running against the move's image); every other link gets today's result. Nothing new is saved. This record sits outside the generation folders and lists the designed cases; the gate does not read it."
+}

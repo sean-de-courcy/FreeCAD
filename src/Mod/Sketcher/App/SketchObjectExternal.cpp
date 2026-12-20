@@ -4625,6 +4625,99 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
 }
 }  // namespace
 
+std::optional<Base::Placement> SketchObject::frameInSketch(const TopoDS_Shape& sub,
+                                                           const Base::Placement& external) const
+{
+    const gp_Trsf location = sub.Location().Transformation();
+    if (std::abs(location.ScaleFactor() - 1.0) > 1e-12) {
+        return std::nullopt;
+    }
+    return Placement.getValue().inverse() * external
+        * Base::Placement(Part::TopoShape::convert(location));
+}
+
+void SketchObject::keepExternalFrame(const std::string& ref,
+                                     const TopoDS_Shape& sub,
+                                     const Base::Placement& frame)
+{
+    ExternalFrameRecord record;
+    record.sub = sub;
+    record.frame = frame;
+    for (const auto& geo : ExternalGeo.getValues()) {
+        if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
+            continue;
+        }
+        if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
+            record.lines[GeometryFacade::getId(geo)] = {line->getStartPoint(), line->getEndPoint()};
+        }
+    }
+    record.sides = signedSidesOf(ref);
+    externalFrameRecords[ref] = std::move(record);
+}
+
+void SketchObject::recordExternalFramesOnOpen()
+{
+    // FreeCAD-CH (ops#1455 1b revision 3): what the rebuild would read, per link, as the saved
+    // geometry stands; a link that is frozen, an intersection, read through a datum element's
+    // base point, without its source or its element gets no record (today's rule next time)
+    externalFrameRecords.clear();
+    const auto& objects = ExternalGeometry.getValues();
+    const auto& subs = ExternalGeometry.getSubValues();
+    const auto& types = ExternalTypes.getValues();
+    if (externalGeoRef.size() != objects.size() || subs.size() != objects.size()) {
+        return;
+    }
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const App::DocumentObject* obj = objects[i];
+        const std::string& key = externalGeoRef[i];
+        if (!obj || !obj->getNameInDocument() || key.empty()) {
+            continue;
+        }
+        const int type = i < types.size() ? static_cast<int>(types[i])
+                                          : static_cast<int>(ExtType::Projection);
+        if (type != static_cast<int>(ExtType::Projection)) {
+            continue;
+        }
+        bool skip = false;
+        bool any = false;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            auto egf = ExternalGeometryFacade::getFacade(geo);
+            if (egf->getRef() != key) {
+                continue;
+            }
+            any = true;
+            skip = skip || egf->testFlag(ExternalGeometryExtension::Missing)
+                || (egf->testFlag(ExternalGeometryExtension::Frozen)
+                    && !egf->testFlag(ExternalGeometryExtension::Sync))
+                || kindOf(geo) != std::optional<bool>(true);
+        }
+        if (skip || !any) {
+            continue;
+        }
+        TopoDS_Shape sub;
+        try {
+            if (auto* datum = freecad_cast<const Part::Datum*>(obj)) {
+                sub = datum->getShape();
+            }
+            else if (auto* feature = freecad_cast<const Part::Feature*>(obj)) {
+                sub = feature->Shape.getShape().getSubShape(subs[i].c_str());
+            }
+        }
+        catch (const Base::Exception&) {
+            continue;
+        }
+        catch (const Standard_Failure&) {
+            continue;
+        }
+        if (sub.IsNull()) {
+            continue;
+        }
+        if (auto frame = frameInSketch(sub, externalFrame(obj, subs[i]))) {
+            keepExternalFrame(key, sub, *frame);
+        }
+    }
+}
+
 void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd,
                                            bool typesOnly,
                                            bool turnedOver,
@@ -4723,6 +4816,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                                               && !kindOf(geo);
                                       });
     if (typesOnly && !openRepair && !kindless) {
+        recordExternalFramesOnOpen();
         return;
     }
     // the kinds found on open for saved geometry without them, by index in ExternalGeo
@@ -5926,14 +6020,10 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // (the plane turned over), and once more for a line whose image runs against the move's
     // image of the old one. Any other link keeps today's rule (orientConstraintsAfterRebuild)
     std::map<std::string, Base::Placement> framesNow;
-    const Base::Placement invSketch = Placement.getValue().inverse();
     for (const auto& [ref, read] : framesRead) {
-        const gp_Trsf location = read.first.Location().Transformation();
-        if (std::abs(location.ScaleFactor() - 1.0) > 1e-12) {
-            continue;
+        if (auto frame = frameInSketch(read.first, read.second)) {
+            framesNow[ref] = *frame;
         }
-        framesNow[ref] = invSketch * read.second
-            * Base::Placement(Part::TopoShape::convert(location));
     }
     std::map<std::string, bool> decided;
     std::set<int> decidedReversed;
@@ -6071,19 +6161,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     }
     // the frames read this time, for the next rebuild
     for (const auto& [ref, frame] : framesNow) {
-        ExternalFrameRecord record;
-        record.sub = framesRead[ref].first;
-        record.frame = frame;
-        for (const auto& geo : ExternalGeo.getValues()) {
-            if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
-                continue;
-            }
-            if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
-                record.lines[GeometryFacade::getId(geo)] = {line->getStartPoint(), line->getEndPoint()};
-            }
-        }
-        record.sides = signedSidesOf(ref);
-        externalFrameRecords.emplace(ref, std::move(record));
+        keepExternalFrame(ref, framesRead[ref].first, frame);
     }
 
     // clean up geometry reference. A link whose geometry is missing stays, so the sketch keeps

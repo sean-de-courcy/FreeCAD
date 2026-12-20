@@ -5,7 +5,14 @@
 # Designed geometry: a circle at signed Distance 5 from an external line, on the perpendicular
 # through the line's middle (DoF 0); the expected centre is the move's image of the old one.
 
+import io
+import math
+import os
+import re
+import shutil
+import tempfile
 import unittest
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -248,6 +255,289 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.assertEqual(s3.solve(), 0)
         for i, want in zip(circles, before):
             self.assertLess((s3.Geometry[i].Center - want).Length, 1e-6)
+
+    # --- the sources the frames don't decide, and the edges of the rule ---
+
+    def _sides(self, sk):
+        """The saved Orientation flag of every constraint, in order"""
+        data = bytes(sk.dumpPropertyContent("Constraints"))
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                data = b"".join(z.read(n) for n in z.namelist())
+        except zipfile.BadZipFile:
+            pass
+        return [int(m) for m in re.findall(rb'Orientation="(\d+)"', data)]
+
+    def _support(self, name="Support"):
+        """A raw face in z = 0, 0..20 x 0..20, the sketch attached to it"""
+        face = self.doc.addObject("Part::Feature", name)
+        face.Shape = Part.Face(
+            Part.makePolygon([V(0, 0, 0), V(20, 0, 0), V(20, 20, 0), V(0, 20, 0), V(0, 0, 0)])
+        )
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        sk.AttachmentSupport = [(face, "Face1")]
+        sk.MapMode = "FlatFace"
+        self.doc.recompute()
+        return face, sk
+
+    def _world(self, sk, i):
+        return sk.Placement.multVec(sk.Geometry[i].Center)
+
+    def testSupportTurnedOverWithItsOwnEdge(self):
+        """D8: a Part::Box turned over by its Placement, the sketch on its top face, one of that
+        face's edges as the external. The Box re-executes (a new TShape), so the side is today's:
+        pinned here as today's result, the circle on the other side of the edge (residual, the
+        design's D8 row)"""
+        doc = self.doc
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 20, 20, 5
+        doc.recompute()
+        sk = doc.addObject("Sketcher::SketchObject", "Sketch")
+        sk.AttachmentSupport = [(box, "Face6")]
+        sk.MapMode = "FlatFace"
+        doc.recompute()
+        edge = [
+            k
+            for k, e in enumerate(box.Shape.Edges)
+            if abs(e.Vertexes[0].Z - 5) < 1e-9
+            and abs(e.Vertexes[1].Z - 5) < 1e-9
+            and abs(e.Vertexes[0].Y - e.Vertexes[1].Y) < 1e-9
+            and abs(e.Vertexes[0].Y) < 1e-9
+        ][0]
+        sk.addExternal(box.Name, f"Edge{edge + 1}")
+        doc.recompute()
+        i = self._circle(sk, -3)
+        doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        before = self._world(sk, i)
+        flip = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+        box.Placement = flip
+        doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        on_part = flip.multVec(before)
+        # today's: the mirror of the right place across the edge's image (the line y = 0)
+        today = V(on_part.x, -on_part.y, on_part.z)
+        self.assertLess((self._world(sk, i) - today).Length, 1e-6, f"{self._world(sk, i)}")
+
+    def _turnOverWith(self, make_source):
+        """The sketch on a raw support, an external from make_source(); the support turned over
+        about X: the circle keeps its place on the model"""
+        face, sk = self._support()
+        src, sub = make_source()
+        self.doc.recompute()
+        sk.addExternal(src.Name, sub)
+        self.doc.recompute()
+        self.assertEqual(len(sk.ExternalGeo), 3)
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        before = self._world(sk, i)
+        sides = self._sides(sk)
+        face.Placement = App.Placement(V(0, 20, 0), App.Rotation(V(1, 0, 0), 180))
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertLess((self._world(sk, i) - before).Length, 1e-6, f"{self._world(sk, i)}")
+        return sk, sides
+
+    def testSupportTurnedOverDatumLine(self):
+        """D9d: a PartDesign datum line (a Part::Datum, its shape read) as the external, the
+        support turned over: rho = 1, the circle stays on the model"""
+
+        def make():
+            body = self.doc.addObject("PartDesign::Body", "Body")
+            line = body.newObject("PartDesign::Line", "DatumLine")
+            line.MapMode = "Deactivated"
+            line.Placement = App.Placement(V(3, 4, 0), App.Rotation(V(0, 1, 0), 90))
+            return line, ""
+
+        self._turnOverWith(make)
+
+    def testSupportTurnedOverAppLine(self):
+        """An App::Line source (read through getBasePoint/getDirection, no record): today's rule,
+        the turn-over inversion, keeps the circle on the model"""
+
+        def make():
+            line = self.doc.addObject("Part::DatumLine", "AppLine")
+            line.Placement = App.Placement(V(3, 4, 0), App.Rotation(V(0, 1, 0), 90))
+            return line, ""
+
+        self._turnOverWith(make)
+
+    def testMixedReflectionsFallBack(self):
+        """A reference Distance between externals of two links, one turned over with the sketch
+        (rho = 0) and one left (rho = 1): no common reflection, so today's turn-over inversion,
+        once; the circles on each link alone are decided and stay on the model"""
+        face, sk = self._support()
+        fixed = self._source("A", V(2, 3, 0), V(12, 3, 0))
+        moving = self._source("B", V(2, 8, 0), V(12, 8, 0))
+        self.doc.recompute()
+        sk.addExternal(fixed.Name, "Edge1")
+        sk.addExternal(moving.Name, "Edge1")
+        self.doc.recompute()
+        circles = [self._circle(sk, -3), self._circle(sk, -4)]
+        mixed = sk.addConstraint(C("Distance", -4, 1, -3, 5.0))
+        sk.setDriving(mixed, False)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        sides = self._sides(sk)
+        self.assertIn(sides[mixed], (1, 2), "the reference Distance has a side")
+        before = self._world(sk, circles[0])
+        flip = App.Placement(V(0, 20, 0), App.Rotation(V(1, 0, 0), 180))
+        face.Placement = flip
+        moving.Placement = flip
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(self._sides(sk)[mixed], 3 - sides[mixed], "inverted once (today's)")
+        self.assertLess((self._world(sk, circles[0]) - before).Length, 1e-6, "A's circle")
+        sk2 = sk.Geometry[circles[1]].Center
+        line = sk.ExternalGeo[3]
+        self.assertAlmostEqual(
+            (sk2 - line.StartPoint).cross(line.EndPoint - line.StartPoint).Length / line.length(),
+            5.0,
+            6,
+        )
+
+    def testMissingReferenceDuringTurnOver(self):
+        """One external's edge gone while the support turns over: the rebuild reports the missing
+        reference after orienting, so the circle on the other external is turned once, not twice"""
+        face, sk = self._support()
+        src = self._source("L1", V(2, 3, 0), V(12, 4, 0))
+        gone = self._source("Gone", V(15, 2, 0), V(18, 12, 0))
+        self.doc.recompute()
+        sk.addExternal(src.Name, "Edge1")
+        sk.addExternal(gone.Name, "Edge1")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        before = self._world(sk, i)
+        gone.Shape = Part.Vertex(V(15, 2, 0))
+        face.Placement = App.Placement(V(0, 20, 0), App.Rotation(V(1, 0, 0), 180))
+        self.doc.recompute()
+        sk.solve()
+        self.assertLess((self._world(sk, i) - before).Length, 1e-6, f"{self._world(sk, i)}")
+
+    def testBoxMovedByPlacement(self):
+        """A Part::Box re-executes when its Placement changes (a new TShape): today's rule, which
+        places a moderate turn and move right, and no inversion"""
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 4, 2
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        sk.Placement = App.Placement(V(0, 0, 2), App.Rotation())
+        self.doc.recompute()
+        edge = [
+            k
+            for k, e in enumerate(box.Shape.Edges)
+            if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+            == {(0.0, 0.0, 2.0), (10.0, 0.0, 2.0)}
+        ][0]
+        sk.addExternal(box.Name, f"Edge{edge + 1}")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        sides = self._sides(sk)
+        at = App.Placement(V(3, -2, 0), App.Rotation(Z, 30), V(5, 0, 0))
+        box.Placement = at
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "box")
+        self.assertEqual(self._sides(sk), sides)
+
+    def testPadRecomputedUnchanged(self):
+        """A Pad touched and recomputed with nothing changed (a new TShape, the same edges):
+        nothing moves and no side is inverted"""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        s1 = body.newObject("Sketcher::SketchObject", "S1")
+        pts = [V(0, 0, 0), V(10, 0, 0), V(10, 4, 0), V(0, 4, 0)]
+        for k in range(4):
+            s1.addGeometry(Part.LineSegment(pts[k], pts[(k + 1) % 4]))
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = s1
+        pad.Length = 3
+        self.doc.recompute()
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        sk.Placement = App.Placement(V(0, 0, 3), App.Rotation())
+        self.doc.recompute()
+        edge = [
+            k
+            for k, e in enumerate(pad.Shape.Edges)
+            if {(round(v.X, 6), round(v.Y, 6), round(v.Z, 6)) for v in e.Vertexes}
+            == {(0.0, 0.0, 3.0), (10.0, 0.0, 3.0)}
+        ][0]
+        sk.addExternal(pad.Name, f"Edge{edge + 1}")
+        self.doc.recompute()
+        self.assertEqual(len(sk.ExternalGeo), 3)
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        sides = self._sides(sk)
+        for _ in range(2):
+            pad.touch()
+            self.doc.recompute()
+            self._assertAt(sk, i, c0, "pad")
+            self.assertEqual(self._sides(sk), sides)
+
+    def testCompoundChildTurned(self):
+        """A child of a Part::Compound turned 120 degrees by its Placement: the compound is
+        rebuilt around the child's edge, whose own location carries the turn; the circle
+        follows the turn"""
+        f = self._source("L1", V(2, 1, 0), V(12, 3, 0))
+        comp = self.doc.addObject("Part::Compound", "Compound")
+        comp.Links = [f]
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(comp.Name, "Edge1")
+        self.doc.recompute()
+        i = self._circle(sk, -3)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 120), V(5, 0, 0))
+        f.Placement = at
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "compound child")
+
+    def testReopenThenTwoWideTurns(self):
+        """Saved, reopened, then the source turned 135 and another 120 degrees, one recompute
+        each: the open records the frames it restored, so both turns keep the side (review
+        prsk5-r1 C2: without that record the first turn mirrored and the second kept it)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "frames.FCStd")
+        try:
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            f, sk = self.doc.getObject("L1"), self.doc.getObject("Sketch")
+            at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+            f.Placement = at
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "first turn")
+            at = App.Placement(V(0, 0, 0), App.Rotation(Z, 120)).multiply(at)
+            f.Placement = at
+            self.doc.recompute()
+            self._assertAt(sk, i, flat(at.multVec(c0)), "second turn")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def testSourceTilted(self):
+        """A source tilted 30 degrees about an axis in the sketch's plane (its move does not map
+        the plane onto itself): today's rule; the circle stays at 5 from the new projection,
+        on the same side"""
+        f, sk, i = self._model(V(0, 0, 0), V(0, 10, 0))
+        side0 = (sk.Geometry[i].Center.x > 0)
+        f.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 30))
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        line = sk.ExternalGeo[2]
+        self.assertAlmostEqual(line.EndPoint.y, 10 * math.cos(math.radians(30)), 9)
+        c = sk.Geometry[i].Center
+        self.assertAlmostEqual(abs(c.x), 5.0, 6)
+        self.assertEqual(c.x > 0, side0)
+        self.assertAlmostEqual(c.y, line.EndPoint.y / 2, 6)
 
 
 if __name__ == "__main__":
