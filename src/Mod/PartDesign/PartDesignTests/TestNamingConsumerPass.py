@@ -698,6 +698,253 @@ class TestNamingConsumerPassSolver(ConsumerPassTestBase):
             [("index", faceC, "index carry, fingerprint equal")],
         )
 
+class TestOpenReferenceScope(ConsumerPassTestBase):
+    """The end of an open updates the references it can have made stale, not the whole session's
+    (ops#1463, notes/scoped-open-reference-update.md). Current files, solver on (V2s)."""
+
+    CONFIG = "V2s"
+
+    def producer(self, name, bodies=1):
+        """A document of `bodies` boxes (Pad1, Pad2 as in twoFiles()), each with a reference of
+        its own document to its FaceC (`Refs<i>.Ref`). Returns (path, FaceC's index)."""
+        doc = self.newDocument(self.CONFIG)
+        faceC = None
+        for i in range(bodies):
+            body = models.body(doc)
+            profile = models.sketch(doc, "Profile", models.rectangle(0, 0, 20, 10), body)
+            models.pad(body, profile, 10, name="Pad1")
+            bosses = models.sketch(
+                doc, "Bosses", models.rectangle(*LEFT) + models.rectangle(*RIGHT), body, z=10
+            )
+            pad2 = models.pad(body, bosses, 3, name="Pad2")
+            doc.recompute()
+            self.assertTrue(pad2.isValid(), "the setup")
+            faceC = face(contains=FACE_C).one(pad2.Shape)[0]
+            refs = doc.addObject("App::FeaturePython", "Refs%d" % i)
+            refs.addProperty("App::PropertyLinkSub", "Ref")
+            refs.Ref = (pad2, [faceC])
+        doc.recompute()
+        path = os.path.join(self.folder, name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        return path, faceC
+
+    def testOtherDocumentsSkipped(self):
+        """With a document of 20 bodies open, opening a document of one body takes only the
+        references of the opened one: the open's cost doesn't grow with the session."""
+        # Arrange
+        pathBig, _ = self.producer("Big", bodies=20)
+        pathSmall, _ = self.producer("Small")
+        big = self.open(pathBig)
+        alone = App.getOpenReferenceUpdate()
+        self.assertEqual(alone["documents"], [big.Name], "the setup")
+        self.assertGreaterEqual(alone["taken"], 20, "the setup")
+
+        # Act
+        small = self.open(pathSmall)
+
+        # Assert
+        update = App.getOpenReferenceUpdate()
+        self.assertEqual(update["documents"], [small.Name])
+        self.assertGreaterEqual(update["skipped"], alone["taken"])
+        self.assertLess(update["taken"], alone["taken"])
+
+    def misplacedFile(self, path, right, wrong):
+        """The file with its reference's index `right` saved as `wrong`, the name kept: the
+        update at the end of the open that resolves it puts it back on `right`."""
+        files = readFile(path)
+        xml = xmlOf(path)
+        edited = re.sub(
+            r'(sub|value)="%s" shadow="' % right, r'\1="%s" shadow="' % wrong, xml, count=1
+        )
+        self.assertNotEqual(edited, xml, "the setup")
+        files["Document.xml"] = edited.encode("utf-8")
+        writeFile(path, files)
+
+    def testReferenceIntoDocumentOpenedLater(self):
+        """An open document's reference into a document opened later in the session is
+        updated at that open's end (its producer is in the opened document)."""
+        # Arrange
+        pathA, pathB, faceC, faceD = self.twoFiles(self.CONFIG)
+        self.misplacedFile(pathB, faceC, faceD)
+        away = os.path.join(self.folder, "away.FCStd")
+        os.rename(pathA, away)
+        b = self.open(pathB)
+        os.rename(away, pathA)
+
+        # Act
+        self.open(pathA)
+
+        # Assert
+        self.assertEqual(b.getObject("Refs").Ref[1], [faceC])
+        self.assertIn(b.Name, App.getOpenReferenceUpdate()["documents"])
+
+    def testReferenceRegisteredThroughOpenedDocument(self):
+        """B's reference goes through B's Link to C's Link to A's Pad2. A and B are open, C was
+        missing at B's open; opening C registers it again under A's Pad2, in neither document
+        opened, and the end of C's open updates it."""
+        # Arrange
+        pathA, faceC = self.producer("A")
+        a = self.open(pathA)
+        pad2 = a.getObject("Pad2")
+        faceD = face(contains=FACE_D).one(pad2.Shape)[0]
+        c = self.newDocument(self.CONFIG)
+        pathC = os.path.join(self.folder, "C.FCStd")
+        c.saveAs(pathC)
+        linkC = c.addObject("App::Link", "LinkC")
+        linkC.LinkedObject = pad2
+        c.recompute()
+        c.save()
+        b = self.newDocument(self.CONFIG)
+        pathB = os.path.join(self.folder, "B.FCStd")
+        b.saveAs(pathB)
+        link = b.addObject("App::Link", "Link")
+        link.LinkedObject = linkC
+        refs = b.addObject("App::FeaturePython", "Refs")
+        refs.addProperty("App::PropertyXLinkSub", "Ref")
+        refs.Ref = (link, [faceC])
+        b.recompute()
+        b.save()
+        App.closeDocument(b.Name)
+        App.closeDocument(c.Name)
+        self.misplacedFile(pathB, faceC, faceD)
+        away = os.path.join(self.folder, "away.FCStd")
+        os.rename(pathC, away)
+        b = self.open(pathB)
+        os.rename(away, pathC)
+        self.assertEqual(b.getObject("Refs").Ref[1], [faceD], "the setup: not resolved yet")
+
+        # Act
+        c = self.open(pathC)
+
+        # Assert
+        self.assertEqual(b.getObject("Refs").Ref[1], [faceC])
+        update = App.getOpenReferenceUpdate()
+        self.assertIn(b.Name, update["documents"])
+        self.assertNotIn(a.Name, update["documents"])
+
+    def testRevertUpdatesItsOwnReferences(self):
+        """File > Revert updates the reverted document's own references as its open does: no
+        later open walks them any more (the skeptic's finding 2)."""
+        # Arrange
+        path, faceC = self.producer("A")
+        a = self.open(path)
+        faceD = face(contains=FACE_D).one(a.getObject("Pad2").Shape)[0]
+        self.misplacedFile(path, faceC, faceD)
+
+        # Act
+        a.restore()
+
+        # Assert
+        self.assertEqual(a.getObject("Refs0").Ref[1], [faceC])
+        self.assertEqual(App.getOpenReferenceUpdate()["documents"], [a.Name])
+
+    def testReferenceIntoRevertedDocument(self):
+        """Another open document's reference into a reverted document follows the revert: the
+        reverted producer's faces are back where they were saved, and so is the reference."""
+        # Arrange
+        path, faceC = self.producer("A")
+        a = self.open(path)
+        pad2 = a.getObject("Pad2")
+        b = self.newDocument(self.CONFIG)
+        b.saveAs(os.path.join(self.folder, "B.FCStd"))  # an external link needs its owner saved
+        refs = b.addObject("App::FeaturePython", "Refs")
+        refs.addProperty("App::PropertyXLinkSub", "Ref")
+        refs.Ref = (pad2, [faceC])
+        b.recompute()
+        bosses = a.getObject("Bosses")
+        models.moveRectangle(bosses, *RIGHT, first=0)
+        models.moveRectangle(bosses, *LEFT, first=4)
+        a.recompute()
+        self.assertNotEqual(refs.Ref[1], [faceC], "the setup: the edit renumbered FaceC")
+
+        # Act
+        a.restore()
+
+        # Assert
+        atC = face(contains=FACE_C).one(a.getObject("Pad2").Shape)[0]
+        self.assertEqual(atC, faceC, "the setup: the revert restored the saved faces")
+        self.assertEqual(b.getObject("Refs").Ref[1], [faceC])
+
+    def chainEditedWhileMiddleClosed(self, config, kind, closeC, between=None):
+        """B's `kind` reference through B's Link to C's Link to A's Pad2, all open; with C closed
+        if `closeC`, A is edited so that Pad2's faces renumber, then C opened again (after the
+        file `between`, an unrelated document, if given). Returns (B's reference, its index
+        before the edit, the last open's update or None)."""
+        a = self.newDocument(config)
+        body = models.body(a)
+        profile = models.sketch(a, "Profile", models.rectangle(0, 0, 20, 10), body)
+        models.pad(body, profile, 10, name="Pad1")
+        bosses = models.sketch(
+            a, "Bosses", models.rectangle(*LEFT) + models.rectangle(*RIGHT), body, z=10
+        )
+        pad2 = models.pad(body, bosses, 3, name="Pad2")
+        a.recompute()
+        faceC = face(contains=FACE_C).one(pad2.Shape)[0]
+        a.saveAs(os.path.join(self.folder, "A%s.FCStd" % closeC))
+        c = self.newDocument(config)
+        pathC = os.path.join(self.folder, "C%s.FCStd" % closeC)
+        c.saveAs(pathC)
+        linkC = c.addObject("App::Link", "LinkC")
+        linkC.LinkedObject = pad2
+        c.recompute()
+        c.save()
+        b = self.newDocument(config)
+        b.saveAs(os.path.join(self.folder, "B%s.FCStd" % closeC))
+        link = b.addObject("App::Link", "Link")
+        link.LinkedObject = linkC
+        refs = b.addObject("App::FeaturePython", "Refs")
+        refs.addProperty(kind, "Ref")
+        refs.Ref = (link, [faceC])
+        b.recompute()
+        b.save()
+        if closeC:
+            App.closeDocument(c.Name)
+        models.moveRectangle(bosses, *RIGHT, first=0)
+        models.moveRectangle(bosses, *LEFT, first=4)
+        a.recompute()
+        update = None
+        if between:
+            App.closeDocument(self.open(between).Name)
+        if closeC:
+            c = self.open(pathC)
+            update = (App.getOpenReferenceUpdate(), b.Name)
+        result = list(refs.Ref[1])
+        for doc in (b, c, a):
+            App.closeDocument(doc.Name)
+        return result, faceC, update
+
+    def chainMiddleClosed(self, config, kind):
+        """A reference through a Link chain whose middle document was closed while the producer
+        was edited is updated when the middle document opens again, as if it had stayed open
+        (review r2 F1)."""
+        # Arrange
+        open_, faceC, _ = self.chainEditedWhileMiddleClosed(config, kind, False)
+        self.assertNotEqual(open_, [faceC], "the setup: with C open the reference follows")
+
+        # Act
+        closed, _, (update, owner) = self.chainEditedWhileMiddleClosed(config, kind, True)
+
+        # Assert
+        self.assertEqual(closed, open_)
+        self.assertIn(owner, update["documents"])
+
+    def testChainMiddleClosedOtherOpenFirst(self):
+        """As F1, with an unrelated document opened before the middle one: the reference waits
+        for the open that brings its path back (the skeptic's finding 4)."""
+        # Arrange
+        open_, faceC, _ = self.chainEditedWhileMiddleClosed(self.CONFIG, "App::PropertyXLinkSub", False)
+        other, _ = self.producer("Other")
+
+        # Act
+        closed, _, _ = self.chainEditedWhileMiddleClosed(
+            self.CONFIG, "App::PropertyXLinkSub", True, between=other
+        )
+
+        # Assert
+        self.assertEqual(closed, open_)
+
+
 
 def _addConfigTests():
     for method in (
@@ -738,6 +985,16 @@ def _addConfigTests():
             summary = getattr(TestNamingConsumerPassSolver, method).__doc__.split(".")[0]
             test.__doc__ = "%s (%s)" % (summary, config)
             setattr(TestNamingConsumerPassSolver, test.__name__, test)
+    for config in ("V2", "V2s"):
+        for kind in ("XLinkSub", "LinkSub"):
+
+            def test(self, config=config, kind=kind):
+                self.chainMiddleClosed(config, "App::Property" + kind)
+
+            test.__name__ = "testChainMiddleClosed%s%s" % (kind, config)
+            summary = TestOpenReferenceScope.chainMiddleClosed.__doc__.split(".")[0]
+            test.__doc__ = "%s (%s, %s)" % (summary, kind, config)
+            setattr(TestOpenReferenceScope, test.__name__, test)
 
 
 _addConfigTests()
