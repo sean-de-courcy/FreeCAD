@@ -890,6 +890,22 @@ PartExport std::vector<std::string> contractVerdict(const std::string& measures,
  */
 PartExport std::string contractUnmet(const TopoDS_Shape& result);
 
+/** ops#1303 step 9: the verdict on a shape a fillet feature made after contractUnmet() judged its
+ * result (the bridged recess's exact shape, the patched arc corners, a run-out cut), measured
+ * against the context that verdict consumed, without the returned-shape rule. \a route names it in
+ * the report line ("verdict-<route>"); \a roundOnly where the change in volume is not the round's
+ * (a run-out cut): sign and rho are not judged. Measures only with FREECAD_CH_FILLET_CONTRACT set
+ * or FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, and returns the feature's error only with the latter
+ * (trial runs): in a normal run it costs nothing and changes nothing. Never throws.
+ */
+PartExport std::string contractLate(const TopoDS_Shape& shape, const char* route, bool roundOnly);
+
+/** Forgets the context contractUnmet() kept (ops#1303 step 9): a feature calls it before its
+ * route, so a later verdict never judges an earlier feature's fillet (a fillet whose every edge
+ * runs out builds no OCCT fillet and has no context of its own).
+ */
+PartExport void contractForget();
+
 /** Whether one of a fillet's edges is a concave arc ending at a vertex of 4 edges where its tangent
  * chain turns convex (Nest Cover #151; the construction's VertexClass::Overflow). OCCT stops its
  * contour there and builds ends Onshape doesn't (oracle 17 Q-OVF: a valid solid, 2 faces too many,

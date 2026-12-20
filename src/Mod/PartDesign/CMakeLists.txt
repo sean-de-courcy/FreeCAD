@@ -78,6 +78,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestBaseFeature.py
     PartDesignTests/TestFillet.py
     PartDesignTests/TestFilletPropagation.py
+    PartDesignTests/TestFilletContractRoutes.py
     PartDesignTests/TestFilletVertexEnds.py
     PartDesignTests/TestFilletTouch.py
     PartDesignTests/TestFilletFailureText.py
