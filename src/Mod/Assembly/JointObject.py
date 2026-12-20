@@ -293,7 +293,16 @@ class Joint:
         kept face-local is read with its kept index (keptFaceEdge) on the face its first name
         gives now."""
         saved = getattr(joint, f"FaceLocalEdge{index + 1}", "")
-        if saved and faceLocalEdgeName(ref):
+        stored = getattr(joint, f"Reference{index + 1}", None)
+        # only the joint's own stored pick (the panel's hover preview reads other refs; review r4)
+        same = (
+            stored is not None
+            and stored[0] is not None
+            and ref[0] is not None
+            and (stored[0].Document, stored[0].Name) == (ref[0].Document, ref[0].Name)
+            and list(stored[1]) == list(ref[1])
+        )
+        if saved and same and faceLocalEdgeName(ref):
             return withEdgeName(ref, self.keptFaceEdge(joint, ref, index)), True
         return ref, False
 
