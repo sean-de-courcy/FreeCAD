@@ -604,6 +604,29 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.doc.recompute()
         self._assertAt(sk, i, flat(at.multVec(c0)), "half turn")
 
+    def testTurnUndoneThenTurnedAgain(self):
+        """A 135-degree turn (decided), undone, then the same turn again: the undo restores the
+        source and the sides together, so the link keeps its trust and the second turn is right
+        too (review prsk5-r3 caseUndo; with the frames seen dropped at undo it fell back from
+        the right place and mirrored, where integration lands right by luck)"""
+        self.doc.UndoMode = 1
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        self.doc.openTransaction("turn")
+        f.Placement = at
+        self.doc.recompute()
+        self.doc.commitTransaction()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "turn")
+        self.doc.undo()
+        self.doc.recompute()
+        self._assertAt(sk, i, c0, "undone")
+        self.doc.openTransaction("turn again")
+        f.Placement = at
+        self.doc.recompute()
+        self.doc.commitTransaction()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "turned again")
+
     def testFallbackThenDrivingToggledThenTurn(self):
         """The mirrored Distance set to reference and back (its side read again from where the
         geometry stands, the wrong place): the link stays untrusted (skeptic sk6 finding 2)"""
@@ -702,6 +725,31 @@ class TestSketchExternalFrames(unittest.TestCase):
             self._assertAt(sk, i, flat(at.multVec(c0)), "second turn")
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def testReflectedVertexSideOnOwnLine(self):
+        """A vertex link turned over about X, its side on the sketch's own line: the line did not
+        move with the link, so the side is not inverted with the reflection (review 2)"""
+        f = self.doc.addObject("Part::Feature", "P1")
+        f.Shape = Part.Vertex(V(8, 2, 0))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(f.Name, "Vertex1")
+        line = sk.addGeometry(Part.LineSegment(V(5, -10, 0), V(5, 10, 0)), False)
+        sk.addConstraint(
+            [
+                C("Vertical", line),
+                C("DistanceY", -1, 1, line, 1, -10.0),
+                C("DistanceY", line, 1, line, 2, 20.0),
+                C("Distance", -3, 1, line, 3.0),
+            ]
+        )
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertAlmostEqual(sk.Geometry[line].StartPoint.x, 5.0, 6)
+        f.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertAlmostEqual(sk.Geometry[line].StartPoint.x, 5.0, 6)
 
     def testSourceTilted(self):
         """A source tilted 30 degrees about an axis in the sketch's plane (its move does not map

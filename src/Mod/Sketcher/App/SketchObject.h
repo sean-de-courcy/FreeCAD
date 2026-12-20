@@ -1417,10 +1417,16 @@ private:
     /// this set. Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
-    /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint: the
-    /// evidence that a link it did not decide did not turn over (a turn-over about the line
-    /// itself leaves the line as it was). Cleared at undo/redo. Transient.
-    std::map<std::string, std::pair<TopoDS_Shape, Base::Placement>> externalFramesSeen;
+    /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
+    /// the sides it left: the evidence that a link the next rebuild does not decide did not
+    /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
+    struct ExternalFrameSeen
+    {
+        TopoDS_Shape sub;
+        Base::Placement frame;
+        std::vector<std::pair<int, int>> sides;
+    };
+    std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// Takes the trust from the links @p constr references (a side written by today's rule)
     void distrustLinksOf(const Constraint& constr);
 

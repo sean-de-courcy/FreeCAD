@@ -1811,10 +1811,9 @@ void SketchObject::onUndoRedoFinished()
     Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
     // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
     // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
-    // trusted Ids stay: a link distrusted before the undo stays so after it; the frames seen go
-    // (the next rebuild then has no evidence for a link it does not decide)
+    // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
+    // evidence only while the sides it was seen with are all still there (the rebuild checks it)
     externalFrameRecords.clear();
-    externalFramesSeen.clear();
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();

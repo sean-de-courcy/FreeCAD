@@ -2508,8 +2508,12 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
         if (!any) {
             allDecided = false;
         }
-        if (allDecided && ccw != cw) {
-            const bool invert = reflected != (decidedReversed.count(sideLineOf(*this, *constr)) > 0);
+        // under a reflection the side follows the move only when its line moved with the link:
+        // a side on the sketch's own line (or no single line) is left to today's rule
+        const int sideLine = sideLineOf(*this, *constr);
+        const bool sideLineMoved = sideLine <= GeoEnum::RefExt && sideLine != GeoEnum::GeoUndef;
+        if (allDecided && ccw != cw && (!reflected || sideLineMoved)) {
+            const bool invert = reflected != (decidedReversed.count(sideLine) > 0);
             if (invert) {
                 constr->Orientation.setFlag(ConstraintOrientations::CounterClockwise, cw);
                 constr->Orientation.setFlag(ConstraintOrientations::Clockwise, ccw);

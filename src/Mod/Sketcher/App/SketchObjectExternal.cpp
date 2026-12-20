@@ -4707,6 +4707,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         }
     }
     externalFrameRecords.clear();
+    // a frame seen stays evidence only while every side it was seen with is still there: an
+    // undo, a redo or an aborted rebuild can leave sides that belong to another frame
+    for (auto it = externalFramesSeen.begin(); it != externalFramesSeen.end();) {
+        const auto now = signedSidesOf(it->first);
+        bool kept = true;
+        for (const auto& side : it->second.sides) {
+            kept = kept && std::find(now.begin(), now.end(), side) != now.end();
+        }
+        it = kept ? std::next(it) : externalFramesSeen.erase(it);
+    }
     // what each link read this time: its sub-shape before externalFrame(), and that frame
     std::map<std::string, std::pair<TopoDS_Shape, Base::Placement>> framesRead;
 
@@ -6121,12 +6131,12 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             auto now = framesNow.find(ref);
             auto read = framesRead.find(ref);
             if (seen == externalFramesSeen.end() || now == framesNow.end()
-                || read == framesRead.end() || seen->second.first.IsNull()
-                || seen->second.first.TShape() != read->second.first.TShape()) {
+                || read == framesRead.end() || seen->second.sub.IsNull()
+                || seen->second.sub.TShape() != read->second.first.TShape()) {
                 return false;
             }
             Base::Vector3d normal(0, 0, 1);
-            (now->second * seen->second.second.inverse()).getRotation().multVec(normal, normal);
+            (now->second * seen->second.frame.inverse()).getRotation().multVec(normal, normal);
             return normal.z > 1.0 - 1e-9;
         };
         const auto& now = ExternalGeo.getValues();
@@ -6165,7 +6175,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         }
         externalFramesSeen.clear();
         for (const auto& [ref, frame] : framesNow) {
-            externalFramesSeen[ref] = {framesRead[ref].first, frame};
+            externalFramesSeen[ref] = {framesRead[ref].first, frame, signedSidesOf(ref)};
         }
     }
     // the frames read this time, for the next rebuild (a trusted link's only: the others are not
