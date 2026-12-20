@@ -3,7 +3,8 @@
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
-  {"case": "TestSketchExternalFrames.testSourceTurnedOverAboutX", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testSourceTurnedOverAboutX", "integration": "wrong (steep, shallow); right (a line on its carrier, rolled about itself)", "here": "right (the carrier line keeps its side: case 32)"},
+  {"case": "TestSketchExternalFrames.testLineRolledAboutItself", "integration": "right", "here": "right (case 32)"},
   {"case": "TestSketchExternalFrames.testSourceTurnedInPlane", "integration": "wrong", "here": "right"},
   {"case": "TestSketchExternalFrames.testSketchTurnedOver", "integration": "wrong", "here": "right"},
   {"case": "TestSketchExternalFrames.testUndoRedoAfterTurnOverWithLineOnItsAxis", "integration": "wrong", "here": "right"},
@@ -25,6 +26,11 @@
   {"case": "TestSketchExternalFrames.testFallbackSavedThenReopened", "integration": "right", "here": "right"},
   {"case": "TestSketchExternalFrames.testSavedUnrecomputedTouchedThenTurned", "integration": "right", "here": "right (R3-O)"},
   {"case": "TestSketchExternalFrames.testSourceTilted", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testUnseenTurnOverAboutTheLineThenTurn", "integration": "wrong first, right second", "here": "the same"},
+  {"case": "TestSketchExternalFrames.testTurnUndoneThenTurnedAgain", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testConstraintDeletedThenTurned", "integration": "wrong", "here": "right"},
+  {"case": "TestSketchExternalFrames.testReflectedVertexSideOnOwnLine", "integration": "right", "here": "right"},
+  {"case": "TestSketchExternalFrames.testFaceTurnedOntoItself", "integration": "right", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalFreeEndTurns", "integration": "wrong", "here": "right"},
   {"case": "TestSketchEditSweep.testProbeAExternalWideTurnsSidesKept", "integration": "broken", "here": "right"}
  ],
