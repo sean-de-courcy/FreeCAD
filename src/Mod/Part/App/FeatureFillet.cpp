@@ -259,10 +259,42 @@ App::DocumentObjectExecReturn* Fillet::execute()
         // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
         // repaired result passes only where it reads as the round, c909) and after the lost and
         // bridged checks, whose errors come first (fx 9); one radius only
+        // ops#1303 step 9 PR 2: a result OCCT built that is not the round of its radius takes
+        // PartDesign's road (ops#990): the same selection once more with OCCT's result refused, and
+        // the exact construction's result stands where it passes the same checks
         if (sameRadii && !edgeShapes.empty()) {
             if (const std::string unmet = FilletFallback::contractUnmet(res.getShape());
                 !unmet.empty()) {
-                return new App::DocumentObjectExecReturn(unmet);
+                const double radius = radii.front().first;
+                TopoShape again = makeTopoShape(false);
+                std::shared_ptr<const Data::MakerReplacements> mitredAgain;
+                if (radius != radii.front().second
+                    || !FilletFallback::rebuildRefused(
+                        again,
+                        baseTopoShape,
+                        edgeShapes,
+                        radius,
+                        recorder,
+                        true,
+                        mitredAgain,
+                        Part::OpCodes::Fillet,
+                        [&](const TopoShape& rebuilt) {
+                            return Part::bridgedRecess(
+                                       rebuilt,
+                                       baseTopoShape,
+                                       edgeShapes,
+                                       radius,
+                                       radius,
+                                       edgeRadii
+                            )
+                                .empty();
+                        }
+                    )) {
+                    return new App::DocumentObjectExecReturn(unmet);
+                }
+                res = again;
+                mitred = std::move(mitredAgain);
+                mitredShape = res.getShape();
             }
         }
         // Where OCCT failed, the exact construction built it (ops#300, decision 54)
