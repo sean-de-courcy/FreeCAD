@@ -45,6 +45,7 @@
 #include <set>
 #include <string>
 
+#include "ExternalGeometryFacade.h"
 #include "GeoEnum.h"
 #include "SketchObject.h"
 
@@ -2413,6 +2414,224 @@ void SketchObject::reorientConstraintsOnReversedGeometry(const std::set<int>& re
     if (changed) {
         Constraints.setValues(std::move(constraints));
     }
+}
+
+bool SketchObject::invertSignedSide(Constraint* constr)
+{
+    const bool ccw = constr->Orientation.testFlag(ConstraintOrientations::CounterClockwise);
+    const bool cw = constr->Orientation.testFlag(ConstraintOrientations::Clockwise);
+    bool external = false;
+    for (std::size_t i = 0; constr->hasElement(i); ++i) {
+        const int geoId = constr->getElement(i).GeoId;
+        external = external || (geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef);
+    }
+    if ((constr->Type == Distance || constr->Type == Tangent) && ccw != cw && external) {
+        constr->Orientation.setFlag(ConstraintOrientations::CounterClockwise, cw);
+        constr->Orientation.setFlag(ConstraintOrientations::Clockwise, ccw);
+        return true;
+    }
+    return false;
+}
+
+namespace
+{
+// The line a signed constraint's side is read against (setOrientationDistance and
+// setOrientationTangent): a Distance's Second, the line of a line-circle Tangent
+int sideLineOf(const Sketcher::SketchObject& sketch, const Sketcher::Constraint& constr)
+{
+    using namespace Sketcher;
+    auto isLine = [&sketch](int geoId) {
+        return geoId != GeoEnum::GeoUndef
+            && freecad_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId)) != nullptr;
+    };
+    if (constr.Type == Sketcher::Distance) {
+        return constr.Second;
+    }
+    if (constr.Type == Sketcher::Tangent) {
+        if (isLine(constr.Second) && !isLine(constr.First)) {
+            return constr.Second;
+        }
+        if (isLine(constr.First) && !isLine(constr.Second)) {
+            return constr.First;
+        }
+    }
+    return GeoEnum::GeoUndef;
+}
+}  // namespace
+
+void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
+                                                 const std::map<std::string, bool>& decided,
+                                                 const std::set<int>& decidedReversed,
+                                                 bool turnedOver)
+{
+    const auto& externals = ExternalGeo.getValues();
+    auto refOf = [&externals](int geoId) -> const std::string* {
+        const auto index = static_cast<std::size_t>(-geoId - 1);
+        if (index >= externals.size()) {
+            return nullptr;
+        }
+        return &ExternalGeometryFacade::getFacade(externals[index])->getRef();
+    };
+
+    std::vector<Constraint*> constraints;
+    bool changed = false;
+    for (const Constraint* original : Constraints.getValues()) {
+        Constraint* constr = original->clone();
+        constraints.push_back(constr);
+        if (constr->Type != Distance && constr->Type != Tangent) {
+            continue;
+        }
+        const bool ccw = constr->Orientation.testFlag(ConstraintOrientations::CounterClockwise);
+        const bool cw = constr->Orientation.testFlag(ConstraintOrientations::Clockwise);
+        // decided: every external it references is in a link with a prediction, and they agree
+        bool any = false;
+        bool allDecided = true;
+        bool reflected = false;
+        bool referencesReversed = false;
+        bool touchesDecided = false;
+        for (int index = 0; constr->hasElement(index); ++index) {
+            const int geoId = constr->getElement(index).GeoId;
+            referencesReversed = referencesReversed || reversedGeoIds.count(geoId) > 0;
+            if (geoId > GeoEnum::RefExt || geoId == GeoEnum::GeoUndef) {
+                continue;
+            }
+            const std::string* ref = refOf(geoId);
+            auto it = ref ? decided.find(*ref) : decided.end();
+            touchesDecided = touchesDecided || it != decided.end();
+            if (it == decided.end() || (any && it->second != reflected)) {
+                allDecided = false;
+                continue;
+            }
+            reflected = it->second;
+            any = true;
+        }
+        if (!any) {
+            allDecided = false;
+        }
+        // under a reflection the side follows the move only when its line moved with the link:
+        // a side on the sketch's own line (or no single line) is left to today's rule
+        const int sideLine = sideLineOf(*this, *constr);
+        const bool sideLineMoved = sideLine <= GeoEnum::RefExt && sideLine != GeoEnum::GeoUndef;
+        if (allDecided && ccw != cw && (!reflected || sideLineMoved)) {
+            const bool invert = reflected != (decidedReversed.count(sideLine) > 0);
+            if (invert) {
+                constr->Orientation.setFlag(ConstraintOrientations::CounterClockwise, cw);
+                constr->Orientation.setFlag(ConstraintOrientations::Clockwise, ccw);
+                changed = true;
+            }
+            continue;
+        }
+        // today's result: the turn-over inversion, then the re-read, which is absolute. A side
+        // written so may be the wrong one, and a signed side left so on a decided link (links
+        // that disagree) is no longer vouched for: the links it touches lose their trust
+        const auto sideBefore = constr->Orientation.toUnderlyingType();
+        bool wrote = ccw != cw && touchesDecided;
+        if (turnedOver && invertSignedSide(constr)) {
+            changed = true;
+            wrote = true;
+        }
+        if (referencesReversed) {
+            setOrientation(constr, true);
+            changed = true;
+            wrote = wrote || ccw != cw || constr->Orientation.toUnderlyingType() != sideBefore;
+        }
+        if (wrote) {
+            distrustLinksOf(*constr);
+        }
+    }
+    if (changed) {
+        Constraints.setValues(std::move(constraints));
+    }
+    else {
+        for (Constraint* copy : constraints) {
+            delete copy;
+        }
+    }
+}
+
+void SketchObject::distrustLinksOf(const Constraint& constr)
+{
+    const auto& externals = ExternalGeo.getValues();
+    for (int index = 0; constr.hasElement(index); ++index) {
+        const int geoId = constr.getElement(index).GeoId;
+        if (geoId > GeoEnum::RefExt || geoId == GeoEnum::GeoUndef) {
+            continue;
+        }
+        const auto ext = static_cast<std::size_t>(-geoId - 1);
+        if (ext < externals.size()) {
+            trustedExternalIds.erase(GeometryFacade::getId(externals[ext]));
+        }
+    }
+}
+
+std::vector<std::pair<int, const Constraint*>>
+SketchObject::signedConstraintsOf(const std::string& ref) const
+{
+    const auto& externals = ExternalGeo.getValues();
+    std::vector<std::pair<int, const Constraint*>> found;
+    int at = -1;
+    for (const Constraint* constr : Constraints.getValues()) {
+        ++at;
+        if (constr->Type != Distance && constr->Type != Tangent) {
+            continue;
+        }
+        for (int index = 0; constr->hasElement(index); ++index) {
+            const int geoId = constr->getElement(index).GeoId;
+            if (geoId > GeoEnum::RefExt || geoId == GeoEnum::GeoUndef) {
+                continue;
+            }
+            const auto ext = static_cast<std::size_t>(-geoId - 1);
+            if (ext < externals.size()
+                && ExternalGeometryFacade::getFacade(externals[ext])->getRef() == ref) {
+                found.emplace_back(at, constr);
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+std::vector<std::pair<int, int>>
+SketchObject::signedSidesOf(const std::string& ref) const
+{
+    std::vector<std::pair<int, int>> sides;
+    for (const auto& [at, constr] : signedConstraintsOf(ref)) {
+        sides.emplace_back(at, static_cast<int>(constr->Orientation.toUnderlyingType()));
+    }
+    std::sort(sides.begin(), sides.end());
+    return sides;
+}
+
+std::vector<std::pair<std::string, int>>
+SketchObject::signedSideTagsOf(const std::string& ref) const
+{
+    std::vector<std::pair<std::string, int>> sides;
+    for (const auto& [at, constr] : signedConstraintsOf(ref)) {
+        std::string key = std::to_string(static_cast<int>(constr->Type));
+        for (std::size_t index = 0; constr->hasElement(index); ++index) {
+            const auto element = constr->getElement(index);
+            // by geometry Id (i: the sketch's, e: an external), which a deletion does not shift;
+            // a: the sketch's axes; u: none
+            std::string id;
+            if (element.GeoId == GeoEnum::GeoUndef) {
+                id = "u";
+            }
+            else if (element.GeoId < 0 && element.GeoId > GeoEnum::RefExt) {
+                id = "a" + std::to_string(element.GeoId);
+            }
+            else if (const Part::Geometry* geo = getGeometry(element.GeoId)) {
+                id = (element.GeoId >= 0 ? "i" : "e") + std::to_string(GeometryFacade::getId(geo));
+            }
+            else {
+                id = "?" + std::to_string(element.GeoId);
+            }
+            key += " " + id + "," + std::to_string(static_cast<int>(element.Pos));
+        }
+        sides.emplace_back(std::move(key),
+                           static_cast<int>(constr->Orientation.toUnderlyingType()));
+    }
+    std::sort(sides.begin(), sides.end());
+    return sides;
 }
 
 void SketchObject::setOrientation(Constraint* constr, bool reset)
