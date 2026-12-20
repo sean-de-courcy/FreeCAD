@@ -1,0 +1,75 @@
+{
+ "approved": "pending: the coordinator's call (WORKFLOW 2, compat-change), after Tier F at the head and a fresh review",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFilletTouch.testNamesKeptAcrossTheTouch",
+   "pr741": "broken",
+   "here": "right",
+   "note": "the expected failure of PR 741 now passes: at dz=1e-9 and 1e-8 the touch's 4 edge pieces and its vertex keep dz=0's names (one cut before the naming on the repair and split routes)"
+  },
+  {
+   "case": "TestFilletTouch.testNamesKeptWithRefine",
+   "here": "right",
+   "note": "the same with Refine on"
+  },
+  {
+   "case": "TestFilletTouch.testNamesKeptAfterReload",
+   "here": "right",
+   "note": "saved on each route, reopened and recomputed: the same names"
+  },
+  {
+   "case": "TestFilletTouch.testPartFilletNamesKept",
+   "here": "right",
+   "note": "Part::Fillet keeps every name across the split route, the touch's too"
+  },
+  {
+   "case": "TestFilletTouch.testPartMakersCutTheTouch",
+   "pr741": "broken",
+   "here": "right",
+   "note": "Part's Python makeFillet and makeChamfer at dz=0 raised 'not a valid shape' (OCCT's result is invalid at the touch); they now give the features' form"
+  },
+  {
+   "case": "TestFilletTouch.testOcctRouteSwapsTheBandTwins",
+   "here": "named debt",
+   "note": "where OCCT splits the touch itself (dz=-1e-8, -1e-7) the band's two pieces at each touch carry each other's names; every other element keeps dz=0's names"
+  },
+  {
+   "case": "TestFilletTouchTurned, TestFilletTouchPlaced",
+   "here": "right",
+   "note": "the whole class again with the channel turned 30 degrees about (1,2,3) and placed"
+  },
+  {
+   "case": "TestFilletTouchOnSpline.testTouchOnASplineContactIsCut",
+   "pr741": "broken",
+   "here": "right",
+   "note": "a hole tangent to a B-spline round's contact (twisted-lid block): at d=0 the fillet failed ('not a valid shape', intersecting wires from the contact's curve on the plane); now cut with the pcurve rebuilt from the 3D curve"
+  },
+  {
+   "case": "TestFilletTouchOnSpline.testContactCorrectedWithoutTheHole",
+   "here": "right",
+   "note": "a guard: without a touch the rolling-ball correction still moves the contact"
+  },
+  {
+   "case": "TestTopologicalNamingProblem.test{Fillet,Chamfer}RepairKeepsTheNames{,Scaled}",
+   "pr741": "right",
+   "here": "right, test updated",
+   "note": "ops#168: a dress-up tangent to a hole. The touch is now cut before the naming, so the dress-up is no longer repaired: the two halves of the split edge are named as the twins of the dress-up edge (<k>of2), no longer from the repair (MAK). The test checks the cut's names and that no name comes from the repair; the block faces keep their names, and the halves still differ from the whole edge after the edit. The whole map is checked for repair names in the tangent state too. A dress-up that still goes through the repair (fix(): the closed fin of TestFillet) keeps the base names of what it did not change: TestFillet.testFilletRepairKeepsTheUnchangedNames"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Chamfer, Part Fillet and Chamfer, and Part's Python makeFillet and makeChamfer, whose result has two edges of a planar face touching within Precision::Confusion at one isolated point, where the base had no such touch",
+   "the same dress-ups where they are reapplied (PartDesign FeatureFillet.cpp and FeatureChamfer.cpp's reapplying path)"
+  ],
+  "release": "the first release after this fork PR merges, the same release as fork PR 741",
+  "text": "Where a fillet's or chamfer's band edge touches another edge of a planar face within the modelling tolerance, the touch is now cut before the result is named, so the touch's vertex and its four edge pieces get the same names whichever side of the touch the input's last bits fall on (except where the kernel splits the touch itself: there the band's two pieces at a touch can carry each other's names). Part's makeFillet and makeChamfer give that form too where they raised \"not a valid shape\" at an exact touch, and a round whose contact is a B-spline now builds where a hole touches its contact exactly. The rolling-ball correction is not applied at such a touch (a warning says so): the round is left as the kernel built it. A file saved with the earlier names for the touch's pieces recomputes with these (the corpus has no reference to such a piece)."
+ },
+ "releaseNote": "A fillet or chamfer whose edge just touches a hole on the same face now also keeps the names of the edges at the touch after an edit and its undo, so features that refer to them stay attached.",
+ "why": "fork PR (ops#1471 item A), stacked on fork PR 741: Part::buildDressUp (src/Mod/Part/App/TopoShapeExpansion.cpp) cuts the touches (cutTouches, src/Mod/Part/App/TopoShapeRepair.cpp) in OCCT's raw result before the element map is made, and checks validity after the cut, so the repair and split routes name the same split form. A touch on a non-linear contact gets each cut piece's curve on the plane projected from its 3D curve. No corpus model changes result (TestCompatCorpus 27 OK; the corpus element-map diff, skeptic item 9); this record lists the designed cases; the gate does not read this folder."
+}

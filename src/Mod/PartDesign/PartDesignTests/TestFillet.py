@@ -353,6 +353,41 @@ class TestFillet(unittest.TestCase):
         fillet = self._add_fillet(body, base, [edge], 1.0)
         self._assertValidFillet(fillet, 1000 - self._fillet_section(1.0) * 10)
 
+    def testFilletRepairKeepsTheUnchangedNames(self):
+        # ops#168, ops#1471: the closed fin's repair (fix(), not a touch's cut) keeps the names
+        # of what it didn't rename: each of the cube's six planes is a face of the result named
+        # as the base's face on that plane, and no name comes from the repair's generic passes
+        # (`MAK` under the fillet's tag); the round is the one new face
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        base = self._add_cube_with_fin(body)
+        edge = self._edge_between(base.Shape, (0, 10, 10), (10, 10, 10))
+        fillet = self._add_fillet(body, base, [edge], 1.0)
+        self._assertValidFillet(fillet, 1000 - self._fillet_section(1.0) * 10)
+
+        def plane(face):
+            if face.Surface.TypeId != "Part::GeomPlane":
+                return None
+            n = face.Surface.Axis
+            n = n if max(n, key=abs) > 0 else -n
+            return (round(n.x, 6), round(n.y, 6), round(n.z, 6), round(n.dot(face.Surface.Position), 6))
+
+        def names(feature):
+            shape, found = feature.Shape, {}
+            for i, face in enumerate(shape.Faces, 1):
+                key = plane(face)
+                if key is not None:
+                    found.setdefault(key, []).append(shape.getElementMappedName("Face%d" % i))
+            return found
+
+        before, after = names(base), names(fillet)
+        sides = [k for k in after if len(after[k]) == 1]
+        self.assertEqual(len(sides), 6, after)
+        for key in sides:
+            self.assertIn(after[key][0], before.get(key, []), key)
+        self.assertEqual(len(fillet.Shape.Faces), 7)
+        tag = ";%d;MAK;" % fillet.Shape.Tag
+        self.assertFalse([n for n in fillet.Shape.ElementMap if tag in n])
+
     def testFilletUnrepairableResultFails(self):
         # An open fin: the repair can't close its boundary
         body = self.Doc.addObject("PartDesign::Body", "Body")
