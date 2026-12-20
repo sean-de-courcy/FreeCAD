@@ -2488,6 +2488,7 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
         bool allDecided = true;
         bool reflected = false;
         bool referencesReversed = false;
+        bool touchesDecided = false;
         for (int index = 0; constr->hasElement(index); ++index) {
             const int geoId = constr->getElement(index).GeoId;
             referencesReversed = referencesReversed || reversedGeoIds.count(geoId) > 0;
@@ -2496,6 +2497,7 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
             }
             const std::string* ref = refOf(geoId);
             auto it = ref ? decided.find(*ref) : decided.end();
+            touchesDecided = touchesDecided || it != decided.end();
             if (it == decided.end() || (any && it->second != reflected)) {
                 allDecided = false;
                 continue;
@@ -2516,9 +2518,10 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
             continue;
         }
         // today's result: the turn-over inversion, then the re-read, which is absolute. A side
-        // written so may be the wrong one: the links it touches are no longer trusted
+        // written so may be the wrong one, and a signed side left so on a decided link (links
+        // that disagree) is no longer vouched for: the links it touches lose their trust
         const auto sideBefore = constr->Orientation.toUnderlyingType();
-        bool wrote = false;
+        bool wrote = ccw != cw && touchesDecided;
         if (turnedOver && invertSignedSide(constr)) {
             changed = true;
             wrote = true;

@@ -1370,12 +1370,16 @@ private:
     void setOrientationTangent(Constraint* constr);
     /// Re-derive the orientation of every signed constraint that references one of
     /// @p reversedGeoIds, whose projection came back running the other way.
+    /// Upstream's; the rebuild orients with orientConstraintsAfterRebuild (FreeCAD-CH ops#1455),
+    /// kept for a smaller rebase
     void reorientConstraintsOnReversedGeometry(const std::set<int>& reversedGeoIds);
     /// FreeCAD-CH (ops#1455 1b revision 3): orient the signed constraints after a rebuild.
     /// A constraint whose externals all come from links with a prediction (decided[ref]: the
     /// link's reflection) has its flag inverted once per reflection and once more when its line
     /// is in @p decidedReversed; every other one gets today's result: the turn-over inversion
-    /// when @p turnedOver, then the re-read when it references @p reversedGeoIds.
+    /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
+    /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
+    /// the trust from the links it references (lineage).
     void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
@@ -1413,6 +1417,10 @@ private:
     /// this set. Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
+    /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint: the
+    /// evidence that a link it did not decide did not turn over (a turn-over about the line
+    /// itself leaves the line as it was). Cleared at undo/redo. Transient.
+    std::map<std::string, std::pair<TopoDS_Shape, Base::Placement>> externalFramesSeen;
     /// Takes the trust from the links @p constr references (a side written by today's rule)
     void distrustLinksOf(const Constraint& constr);
 

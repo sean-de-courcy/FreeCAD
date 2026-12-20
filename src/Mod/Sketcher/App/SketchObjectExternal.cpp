@@ -4668,7 +4668,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // of a line their subject sits on, and that side is expressed relative to the line direction,
     // so a projection that comes back reversed would otherwise drag the sketch to the other side.
     std::map<long, Base::Vector3d> previousLineDirections;
-    std::map<long, Base::Vector3d> previousLineEnds;
+    std::map<long, Base::Vector3d> previousLineStarts;
     // FreeCAD-CH (ops#1455 1b, lineage): the geometry as it stood, by Id, and the links it had
     std::map<long, std::unique_ptr<Part::Geometry>> previousGeometry;
     std::set<std::string> refsBefore;
@@ -4681,7 +4681,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
             previousLineDirections[GeometryFacade::getId(geo)] =
                 line->getEndPoint() - line->getStartPoint();
-            previousLineEnds[GeometryFacade::getId(geo)] = line->getStartPoint();
+            previousLineStarts[GeometryFacade::getId(geo)] = line->getStartPoint();
         }
     }
     // FreeCAD-CH (ops#1455 1b revision 3): the frames the last rebuild read, kept only where the
@@ -5995,8 +5995,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             if (egf->getRef() != ref) {
                 continue;
             }
-            // lineage: every side on the link written by a decided step or by the user since
-            // it was added in this session
+            // lineage: no side on the link written by today's rule, nor its geometry changed or
+            // its frame turned over unseen, since it was added in this session
             if (trustedExternalIds.count(GeometryFacade::getId(geoms[index])) == 0) {
                 predicted = false;
                 break;
@@ -6053,8 +6053,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             const Base::Vector3d unit = previous->second.Length() > Precision::Confusion()
                 ? previous->second / previous->second.Length()
                 : Base::Vector3d();
-            auto before = previousLineEnds.find(GeometryFacade::getId(geoms[index]));
-            if (decided.count(ref) == 0 && before != previousLineEnds.end()) {
+            auto before = previousLineStarts.find(GeometryFacade::getId(geoms[index]));
+            if (decided.count(ref) == 0 && before != previousLineStarts.end()) {
                 auto across = [&](const Base::Vector3d& point) {
                     const Base::Vector3d from = point - before->second;
                     return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
@@ -6109,10 +6109,26 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     if (oriented) {
         *oriented = true;
     }
-    // FreeCAD-CH (ops#1455 1b, lineage): a link this rebuild did not decide loses its trust when
-    // its geometry changed, since today's rule may have left a wrong side on it (reviews prsk5-r1
-    // C2, r2 R2-E, r3 R3-T; skeptic sk6). The link being created gets it.
+    // FreeCAD-CH (ops#1455 1b, lineage): a link this rebuild did not decide keeps its trust only
+    // when its geometry is unchanged and its frame is known not to have turned over: read last
+    // time and now, the same TShape, and a move that keeps the plane's normal. Otherwise today's
+    // rule may have left a wrong side on it (reviews prsk5-r1 C2, r2 R2-E, r3 R3-T; skeptic sk6;
+    // sk6 review: a turn-over about the line itself leaves the line as it was). The link being
+    // created gets it.
     {
+        auto keptUnturned = [&](const std::string& ref) {
+            auto seen = externalFramesSeen.find(ref);
+            auto now = framesNow.find(ref);
+            auto read = framesRead.find(ref);
+            if (seen == externalFramesSeen.end() || now == framesNow.end()
+                || read == framesRead.end() || seen->second.first.IsNull()
+                || seen->second.first.TShape() != read->second.first.TShape()) {
+                return false;
+            }
+            Base::Vector3d normal(0, 0, 1);
+            (now->second * seen->second.second.inverse()).getRotation().multVec(normal, normal);
+            return normal.z > 1.0 - 1e-9;
+        };
         const auto& now = ExternalGeo.getValues();
         std::set<std::string> changedRefs;
         std::set<long> idsNow;
@@ -6124,7 +6140,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 continue;
             }
             auto old = previousGeometry.find(id);
-            if (old == previousGeometry.end() || !old->second->isSame(*geo, 1e-9, 1e-12)) {
+            if (old == previousGeometry.end() || !old->second->isSame(*geo, 1e-9, 1e-12)
+                || !keptUnturned(ref)) {
                 changedRefs.insert(ref);
             }
         }
@@ -6145,6 +6162,10 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                     trustedExternalIds.insert(GeometryFacade::getId(geo));
                 }
             }
+        }
+        externalFramesSeen.clear();
+        for (const auto& [ref, frame] : framesNow) {
+            externalFramesSeen[ref] = {framesRead[ref].first, frame};
         }
     }
     // the frames read this time, for the next rebuild (a trusted link's only: the others are not

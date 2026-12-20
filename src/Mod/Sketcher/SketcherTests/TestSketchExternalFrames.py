@@ -580,6 +580,30 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self.doc.recompute()
                 self._secondTurn(f, sk, i, c0, at, how)
 
+    def testUnseenTurnOverAboutTheLineThenTurn(self):
+        """The source turned over about the external line itself in a recompute that does not
+        decide the link (its record is stale: the circle was drawn after the last recompute):
+        the line comes back as it was and no side is written, both builds leave the circle
+        where it was. The link must still lose its trust (its frame turned over unseen), so the
+        next half turn reads the side again, as today, and lands on the motion's image (sk6
+        review finding 1: kept, the decided half turn put it 10 off)"""
+        f = self._source("L1", V(0, 0, 0), V(10, 0, 0))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(f.Name, "Edge1")
+        i = self._circle(sk, -3)
+        self.assertEqual(sk.solve(), 0)
+        c0 = V(sk.Geometry[i].Center)
+        flip = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 180))
+        f.Placement = flip
+        self.doc.recompute()
+        # today's on both: unchanged (the mirror would be right)
+        self._assertAt(sk, i, c0, "turned over about the line")
+        at = App.Placement(V(0, 0, 0), App.Rotation(Z, 180), V(5, 0, 0)).multiply(flip)
+        f.Placement = at
+        self.doc.recompute()
+        self._assertAt(sk, i, flat(at.multVec(c0)), "half turn")
+
     def testFallbackThenDrivingToggledThenTurn(self):
         """The mirrored Distance set to reference and back (its side read again from where the
         geometry stands, the wrong place): the link stays untrusted (skeptic sk6 finding 2)"""
