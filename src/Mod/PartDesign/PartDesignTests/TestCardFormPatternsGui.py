@@ -28,6 +28,7 @@ import unittest
 import FreeCAD as App
 import FreeCADGui as Gui
 import Part
+import shiboken6
 from PySide6 import QtCore, QtWidgets
 
 from chshell import formcheck as fc
@@ -65,6 +66,18 @@ def count(w, n):
 
 def texts(lw):
     return [lw.item(i).text() for i in range(lw.count())]
+
+
+class PendingAtRestore:
+    """Document observer: whether any of `timers` is still running at each property change of
+    `doc` (the abort of a Cancel restoring the properties)"""
+
+    def __init__(self, doc, timers):
+        self.doc, self.timers, self.seen = doc, timers, []
+
+    def slotChangedObject(self, obj, prop):
+        if obj.Document == self.doc:
+            self.seen.append(any(shiboken6.isValid(t) and t.isActive() for t in self.timers))
 
 
 class Case(unittest.TestCase):
@@ -185,22 +198,28 @@ class Case(unittest.TestCase):
 
     def assertAFastCancelRestores(self, change, pending=True):
         """Open, change a field and Cancel at once, inside the dialog's update delay (ops#1477):
-        Cancel drops the pending update (left pending, it fired inside the cancel's own recompute
-        and the nested recompute of the feature hung FreeCAD, as the face pattern's did, ops#1473);
-        the dialog closes, the update never fires and every property is back"""
+        Cancel drops the pending update before it takes the changes back (left pending, it fired
+        inside the cancel's own recompute and the nested recompute of the feature hung FreeCAD, as
+        the face pattern's did, ops#1473); the dialog closes and every property is back.
+
+        The update's state is read while the abort restores the properties: the click deletes the
+        panel, and its timer with it, before any event is pumped, so a timer that fired too late
+        could not be seen after the click."""
         before = fc.snapshot(*self.watched())
         fc.edit(self.feature)
         change()  # no events pumped from here to Cancel's click
         timers = self.pendingUpdates()
         if pending:
             self.assertNotEqual(timers, [], "no update is pending at Cancel: the test misses the race")
-        fired = []
-        for t in timers:
-            t.timeout.connect(lambda: fired.append(True))
-        self.assertTrue(fc.cancel())
+        watch = PendingAtRestore(self.doc, timers)
+        App.addDocumentObserver(watch)
+        try:
+            self.assertTrue(fc.cancel())
+        finally:
+            App.removeDocumentObserver(watch)
         self.assertIsNone(fc.panel(), "the dialog is still open")
-        fc.pump(0.7)  # past the update delay (500 ms)
-        self.assertEqual(fired, [], "the update fired after Cancel")
+        self.assertNotEqual(watch.seen, [], "Cancel restored nothing")
+        self.assertFalse(any(watch.seen), "the update was still pending while Cancel took the changes back")
         self.assertEqual(fc.differences(before, fc.snapshot(*self.watched())), [])
 
     def assertAttachesToANewFeature(self, type_id, *picks):
