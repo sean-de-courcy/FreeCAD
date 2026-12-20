@@ -60,9 +60,11 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomLProp_SLProps.hxx>
 #include <Geom_Line.hxx>
+#include <IntCurvesFace_Intersector.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <gp_Lin.hxx>
+#include <gp_Pln.hxx>
 
 
 #include <array>
@@ -2241,6 +2243,22 @@ struct GapProbe
         for (TopExp_Explorer it(part, TopAbs_SOLID); it.More(); it.Next()) {
             solids.push_back(std::make_unique<BRepClass3d_SolidClassifier>(it.Current()));
         }
+        // ops#1303 (notes/gap-close-speed-1303.md 2 B): the part's faces in rays' own order, the
+        // planes with their plane
+        for (TopExp_Explorer it(part, TopAbs_FACE); it.More(); it.Next()) {
+            PartFace entry;
+            entry.face = TopoDS::Face(it.Current());
+            try {
+                BRepAdaptor_Surface surface(entry.face);
+                if (surface.GetType() == GeomAbs_Plane) {
+                    entry.plane = surface.Plane();
+                }
+            }
+            catch (const Standard_Failure&) {
+                entry.plane.reset();
+            }
+            faces.push_back(std::move(entry));
+        }
         rays.Load(part, tol);
         sides.Load(part, tol);
     }
@@ -2281,6 +2299,49 @@ struct GapProbe
         }
         return classified(p);
     }
+    /// FreeCAD-CH ops#1303 (notes/gap-close-speed-1303.md 2 B): whether measureGap()'s gap ray from
+    /// \a p along \a dir, rays.Perform(line, -tolerance, gapLimit), has a hit and its first one is
+    /// beyond the tolerance, without casting it at the whole part. rays holds one
+    /// IntCurvesFace_Intersector per face, made from the face and the tolerance, and its hits
+    /// are theirs; here the same intersector is asked face by face, except for a plane the
+    /// ray's segment stays on one side of (a plane face's hit is the line's point on its plane,
+    /// kept when its parameter is within the range). True also where a face's intersector
+    /// can't answer: the caller then asks rays itself
+    bool rayCounts(const gp_Pnt& p, const gp_Dir& dir)
+    {
+        constexpr double slack = 1e-6;
+        const gp_Pnt low = p.Translated(gp_Vec(dir) * (-tolerance - slack));
+        const gp_Pnt high = p.Translated(gp_Vec(dir) * (gapLimit + slack));
+        const gp_Lin line(p, dir);
+        bool any = false;
+        double first = 0.0;
+        for (PartFace& entry : faces) {
+            if (entry.plane) {
+                const gp_Pnt& origin = entry.plane->Location();
+                const gp_Vec normal(entry.plane->Axis().Direction());
+                const double atLow = gp_Vec(origin, low).Dot(normal);
+                const double atHigh = gp_Vec(origin, high).Dot(normal);
+                if ((atLow > slack && atHigh > slack) || (atLow < -slack && atHigh < -slack)) {
+                    continue;
+                }
+            }
+            if (!entry.caster) {
+                entry.caster = std::make_unique<IntCurvesFace_Intersector>(entry.face, tolerance);
+            }
+            entry.caster->Perform(line, -tolerance, gapLimit);
+            if (!entry.caster->IsDone()) {
+                return true;
+            }
+            for (int i = 1; i <= entry.caster->NbPnt(); ++i) {
+                const double t = entry.caster->WParameter(i);
+                if (!any || t < first) {
+                    first = t;
+                }
+                any = true;
+            }
+        }
+        return any && first > tolerance;
+    }
     TopAbs_State classified(const gp_Pnt& p)
     {
         bool on = false;
@@ -2296,6 +2357,13 @@ struct GapProbe
     TopoDS_Shape shape;
     double tolerance;
     Bnd_Box box;
+    struct PartFace
+    {
+        TopoDS_Face face;
+        std::optional<gp_Pln> plane;
+        std::unique_ptr<IntCurvesFace_Intersector> caster;
+    };
+    std::vector<PartFace> faces;
     std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> solids;
     IntCurvesFace_ShapeIntersector rays;
     IntCurvesFace_ShapeIntersector sides;
@@ -2419,6 +2487,26 @@ GapVerdict measureGap(const TopoDS_Face& face,
         edges.push_back(edge);
         const auto along = gapEdgeSamples(face, edge, surface);
         samples.insert(samples.end(), along.begin(), along.end());
+    }
+    // FreeCAD-CH ops#1303 (notes/gap-close-speed-1303.md 2 A): the loop below counts a sample only
+    // when it is outside the part and its gap ray's first hit is beyond the tolerance; any other
+    // sample is skipped or ends the face as untouched. So with no sample whose ray has such a hit
+    // the face is untouched whatever side its samples are on, and the side, a classifier call per
+    // sample for a face buried in a part of thousands of faces, is never asked (FGC - ALL's
+    // `138 Circular pattern 2`: 300 s of CPU, 60 % of it here). Where the pass can't tell, the
+    // loop decides as before
+    const bool anyCounts = std::ranges::any_of(samples, [&](const gp_Pnt2d& uv) {
+        try {
+            gp_Pnt p;
+            gp_Dir n;
+            return gapPointNormal(surface, uv.X(), uv.Y(), p, n) && part.rayCounts(p, n);
+        }
+        catch (const Standard_Failure&) {
+            return true;
+        }
+    });
+    if (!anyCounts) {
+        return GapVerdict::untouched;
     }
     int outside = 0;
     TopTools_IndexedMapOfShape walls;
@@ -2575,15 +2663,35 @@ TopoDS_Face gapWidened(const TopoDS_Face& face, double by)
     return maker.Face();
 }
 
+/// FreeCAD-CH ops#1303 (notes/gap-close-speed-1303.md 2 C): \a op built on \a a and \a b as its
+/// two-shape constructor builds it (the same arguments, fuzzy value and options), without that
+/// constructor's BRepCheck_Analyzer of both shapes. Its verdict only prints a console warning, and
+/// on the whole part at every cut it was 18 % of a pattern's time on a part of 14,900 faces
+template<class Operation>
+void gapBoolean(Operation& op, const TopoDS_Shape& a, const TopoDS_Shape& b)
+{
+    TopTools_ListOfShape arguments;
+    TopTools_ListOfShape tools;
+    arguments.Append(a);
+    tools.Append(b);
+    op.SetArguments(arguments);
+    op.SetTools(tools);
+    // the constructor's setAutoFuzzy(), which Part doesn't export, is this call
+    FCBRepAlgoAPIHelper::setAutoFuzzy(static_cast<BRepAlgoAPI_BooleanOperation*>(&op));
+    op.Build();
+}
+
 /// ops#1116 B3: on the instance-by-instance path, inside \a slab the part \a now lacks nothing the
 /// measured \a part has (an earlier original that cut there, a sibling Pocket, is never refilled)
 bool gapKeepsCuts(const TopoDS_Shape& slab, const TopoDS_Shape& now, const TopoDS_Shape& part)
 {
-    FCBRepAlgoAPI_Cut empty(slab, now);
+    FCBRepAlgoAPI_Cut empty;
+    gapBoolean(empty, slab, now);
     if (!empty.IsDone()) {
         return false;
     }
-    FCBRepAlgoAPI_Common refilled(empty.Shape(), part);
+    FCBRepAlgoAPI_Common refilled;
+    gapBoolean(refilled, empty.Shape(), part);
     return refilled.IsDone() && !TopExp_Explorer(refilled.Shape(), TopAbs_SOLID).More();
 }
 
@@ -2793,7 +2901,8 @@ bool gapSlabSound(const TopoDS_Shape& slab, const TopoDS_Face& face,
         return false;
     }
     // review pr1041-r4 T1: exact, no area tolerance (a pinhole in the wall passed 1e-6 of the area)
-    FCBRepAlgoAPI_Cut outside(farFaces, part);
+    FCBRepAlgoAPI_Cut outside;
+    gapBoolean(outside, farFaces, part);
     if (!outside.IsDone() || gapHasFace(outside.Shape())) {
         return false;
     }
@@ -2801,12 +2910,14 @@ bool gapSlabSound(const TopoDS_Shape& slab, const TopoDS_Face& face,
     // tangent): where the gap's empty space reaches a side face of the slab it goes on past the
     // widening, and the slab would chop it. Every side face lies wholly inside the part
     if (anySide) {
-        FCBRepAlgoAPI_Cut open(sideFaces, part);
+        FCBRepAlgoAPI_Cut open;
+        gapBoolean(open, sideFaces, part);
         if (!open.IsDone() || gapHasFace(open.Shape())) {
             return false;
         }
     }
-    FCBRepAlgoAPI_Cut rest(slab, part);
+    FCBRepAlgoAPI_Cut rest;
+    gapBoolean(rest, slab, part);
     if (!rest.IsDone()) {
         return false;
     }
