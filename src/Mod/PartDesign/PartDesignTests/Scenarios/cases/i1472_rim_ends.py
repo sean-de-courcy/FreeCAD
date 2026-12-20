@@ -9,6 +9,10 @@ edited model."""
 
 
 import math
+import os
+import re
+import tempfile
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -557,6 +561,47 @@ class EndsBetweenRibsReopenedRefined(Reopens, EndsBase):
     record's end faces (the ribs' side faces) are read back from the file."""
 
     steps = ("reopen", "edit")
+
+
+def withoutEnds(path):
+    """Rewrites a saved file's records as an earlier release wrote them: a version 10 record
+    (`10|E|...|e<ends>`) loses its last field and becomes version 9."""
+    with zipfile.ZipFile(path) as z:
+        items = [(info, z.read(info.filename)) for info in z.infolist()]
+    stripped = 0
+
+    def strip(match):
+        nonlocal stripped
+        fields = match.group(2).split("|")
+        if fields[0] != "10" or not fields[-1].startswith("e"):
+            return match.group(0)
+        stripped += 1
+        return match.group(1) + "|".join(["9"] + fields[1:-1]) + '"'
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for info, data in items:
+            if info.filename == "Document.xml":
+                data = re.sub(r'( fp=")([^"]*)"', strip, data.decode("utf-8")).encode("utf-8")
+            z.writestr(info, data)
+    return stripped
+
+
+class EndsBetweenRibsOlderFileRefined(Reopens, EndsBase):
+    """Review pr745-r1, finding 6: the piece between ribs at 30 and 60, saved, its records rewritten
+    without the end faces (as a file from an earlier release), reopened, then refine on. The open
+    takes the end faces from the opened, unchanged model (onContainerRestored()), so the reference
+    resolves at the first edit."""
+
+    steps = ("reopen", "edit")
+
+    def reopen(self, doc):
+        self.folder = tempfile.mkdtemp(prefix="NamingScenario")
+        path = os.path.join(self.folder, doc.Name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        if withoutEnds(path) < 1:
+            raise AssertionError("no record with end faces in the saved file")
+        self.doc = self.openDocument(path)
 
 
 class EndsSymmetricRibsReopenedRefined(Reopens, EndsBase):

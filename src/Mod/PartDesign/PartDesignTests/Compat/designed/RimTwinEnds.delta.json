@@ -69,6 +69,16 @@
    "here": "right, warned (source twin renamed)"
   },
   {
+   "case": "SolveOwner.sourceTwinWhoseEndsNearlyMeetBreaks",
+   "integration": "broken",
+   "here": "broken"
+  },
+  {
+   "case": "SolveOwner.sourceTwinWithoutTheFaceDigestsCallbackBreaks",
+   "integration": "broken",
+   "here": "broken"
+  },
+  {
    "case": "SolveOwner.sourceTwinWhoseEndsHoldBothSavedEndsBreaks",
    "integration": "broken",
    "here": "broken"
@@ -103,8 +113,8 @@
    "any feature with an edge reference to one piece of a split edge whose twin group a refine renamed while that piece stayed where it was, between the same faces"
   ],
   "release": "the first release after this PR merges",
-  "text": "An edge reference to one piece of a split edge, whose group of pieces a refine now names anew (for example a boss rim cut by ribs, after a refine turned two half arcs into one circle), resolves to the piece at the saved place, with a warning, when that piece is alone there, keeps its saved copy contexts, sides and far-end flag, and is the only edge named as the saved one could be whose ends hold the saved end faces that still exist (at least one at each end), in the same order. A reference saved before this release gains its end faces at its first resolution; until then it stays broken as before."
+  "text": "An edge reference to one piece of a split edge, whose group of pieces a refine now names anew (for example a boss rim cut by ribs, after a refine turned two half arcs into one circle), resolves to the piece at the saved place, with a warning, when that piece is alone there, keeps its saved copy contexts, sides and far-end flag, and is the only edge named as the saved one could be whose ends hold the saved end faces that still exist (at least one at each end), in the same order. A reference saved before this release takes its end faces from the model when its file is opened (its target unchanged since the save), so it resolves the same way at the next recompute; it keeps them in the file once saved again."
  },
- "releaseNote": "A fillet, chamfer or sketch that used one piece of a rim cut by ribs finds that piece again, with a warning, after a refine renames the rim's pieces, when it still lies between the same ribs; references saved by an earlier release do so once they have been resolved and saved again.",
- "why": "Since PR 722's refine, a boss rim fused into one circle before ribs cut it names its pieces as the circle's twins, where the saved file named them as the half arcs' twins, and the order test breaks the reference ('out of its twins' saved order'). PR 740's bind by place and sides was withdrawn: turning the ribs one spacing put a congruent piece at the place. The record now keeps a twin edge's end faces (format version 10, field 18) and the bind needs them, handed, at the pick alone in the pool. A result change from broken to resolved, toward Onshape (R3), and a content change (twin edges' records are written as version 10). No corpus model changes; the i1464 ribbed-rim scenario cases RimLonePieceRefined, RimPieceBetweenRibsRefined and RimPieceSymmetricRibsRefined move from broken to right (the ledger's `quiet`, its name for a right pick whose evidence names a twin; the bind is warned) in their ledger, and the PR's i1472 cases are new entries (ChamferRefined, ChamferLoneRefined, EndRibAddedBesideRefined, EndsBetweenRibsReopenedRefined and EndsSymmetricRibsReopenedRefined right (`quiet`); the reviewers' cases, EndRibRedrawnRefined, EndPostsSwappedRefined and EndBossTurnedRefined broken; none wrong)."
+ "releaseNote": "A fillet, chamfer or sketch that used one piece of a rim cut by ribs finds that piece again, with a warning, after a refine renames the rim's pieces, when it still lies between the same ribs, in files saved by an earlier release too.",
+ "why": "Since PR 722's refine, a boss rim fused into one circle before ribs cut it names its pieces as the circle's twins, where the saved file named them as the half arcs' twins, and the order test breaks the reference ('out of its twins' saved order'). PR 740's bind by place and sides was withdrawn: turning the ribs one spacing put a congruent piece at the place. The record now keeps a twin edge's end faces (format version 10, field 18) and the bind needs them, handed, at the pick alone in the pool. A result change from broken to resolved, toward Onshape (R3), and a content change (twin edges' records are written as version 10). No corpus model changes; the i1464 ribbed-rim scenario cases RimLonePieceRefined, RimPieceBetweenRibsRefined and RimPieceSymmetricRibsRefined move from broken to right (the ledger's `quiet`, its name for a right pick whose evidence names a twin; the bind is warned) in their ledger, and the PR's i1472 cases are new entries (ChamferRefined, ChamferLoneRefined, EndRibAddedBesideRefined, EndsBetweenRibsReopenedRefined, EndsSymmetricRibsReopenedRefined and EndsBetweenRibsOlderFileRefined (its records rewritten without the end faces, as an earlier release saved them) right (`quiet`); the reviewers' cases, EndRibRedrawnRefined, EndPostsSwappedRefined and EndBossTurnedRefined broken; none wrong)."
 }

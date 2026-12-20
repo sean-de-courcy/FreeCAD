@@ -3262,9 +3262,16 @@ bool solveElementReferences(DocumentObject* feature,
         };
         input.neighboursOf = neighboursOf;
         // A twin edge's end faces and the target's face names (ops#1472), for a source twin at its
-        // place; the names' digests are read once, on first use
-        input.endFacesOf = [geo](const std::string& index) {
-            return measureEndFaces(geo, index.c_str(), true);
+        // place; each edge's ends and the names' digests are read once, on first use (review
+        // pr745-r1, 2: the rivals' test measures every edge like the old name per pick)
+        input.endFacesOf = [geo,
+                            measured = std::make_shared<std::unordered_map<std::string, std::vector<std::vector<std::uint64_t>>>>()](
+                               const std::string& index) {
+            auto found = measured->find(index);
+            if (found == measured->end()) {
+                found = measured->emplace(index, measureEndFaces(geo, index.c_str(), true)).first;
+            }
+            return found->second;
         };
         input.holdsFaceDigest = [geo, digests = std::make_shared<std::optional<std::set<std::uint64_t>>>()](
                                     std::uint64_t digest) {

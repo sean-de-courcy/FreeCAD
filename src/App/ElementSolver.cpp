@@ -7719,14 +7719,21 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // name's far-end flag (review c2f34 skeptic, F2: a pad reversed brings its near rim to
         // where the far one was, same source and maker): one that could be the old element
         std::optional<std::pair<std::vector<std::pair<std::string, std::string>>, bool>> oldIdentity;
+        // Each element's answer is kept (review pr745-r1, 2: the rivals' test asks it per pick)
+        std::vector<signed char> likeOld;
         auto likeOldName = [&](int position) {
             if (!oldIdentity) {
                 oldIdentity.emplace(copyContexts(oldName), hasFarEndInLineage(oldName));
+                likeOld.assign(pool.elements.size(), -1);
             }
-            const auto& names = pool.elements[position].names;
-            return std::any_of(names.begin(), names.end(), [&](const auto& n) {
-                return copyContexts(n) == oldIdentity->first && hasFarEndInLineage(n) == oldIdentity->second;
-            });
+            signed char& known = likeOld[position];
+            if (known < 0) {
+                const auto& names = pool.elements[position].names;
+                known = std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return copyContexts(n) == oldIdentity->first && hasFarEndInLineage(n) == oldIdentity->second;
+                }) ? 1 : 0;
+            }
+            return known == 1;
         };
         // The pick at \a position could be the old element by name (likeOldName()), holds the
         // saved place alone in the whole pool (any element of the type, not only tier 1's
@@ -7832,10 +7839,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 if (holds(ends, true, true)) {
                     return false;
                 }
+                // (refused unless its outline shows it closed: review pr745-r1, 7)
                 if (ends.empty()) {
                     const auto& outline = fingerprintOf(pool.elements[k]).outline;
-                    if (outline.size() >= 2
-                        && Base::Distance(outline.front(), outline.back())
+                    if (outline.size() < 2
+                        || Base::Distance(outline.front(), outline.back())
                             > input.tolerances.distance * input.diagonal) {
                         return false;
                     }
@@ -7896,7 +7904,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 // sibling, so twinRenumbered stays false.
                 // The record's end faces must single it out too (ops#1472): review pr740-r1's ribs
                 // turned one spacing bring a congruent piece to the place with the saved sides.
-                else if (!groupNow.empty() && sourceTwinAtPlace(position)
+                // The record's ends and the callbacks are tested first: an older record has none
+                // and skips the pool scans (review pr745-r1, 3)
+                else if (!groupNow.empty() && saved && saved->ends.size() == 2 && input.endFacesOf
+                         && input.holdsFaceDigest && sourceTwinAtPlace(position)
                          && endsSingleOut(position)) {
                     state.renumbered = position;
                     state.twinRenumbered = false;

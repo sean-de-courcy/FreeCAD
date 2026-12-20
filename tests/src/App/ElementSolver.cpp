@@ -6865,6 +6865,32 @@ TEST(SolveOwner, sourceTwinWithAFarEdgeBareAtAnEndBindsWarned)
         Data::solveOwner(withEdgeBetweenTheRibs({"PRJ"}, std::vector<std::vector<std::uint64_t>> {{}, {ribAt(60)}}))[0]);
 }
 
+TEST(SolveOwner, sourceTwinWhoseEndsNearlyMeetBreaks)
+{
+    // Review pr745-r1, 4: the pick's outline ends lie within d_max of each other, so its start
+    // and end pair with the saved ones by noise: no bind. The end is moved across the saved chord
+    // (60 to 120 degrees runs along x), so the straight pairing is still the nearer by 1e-9: only
+    // the margin refuses it.
+    auto input = ribbedRimFillet();
+    auto measured = input.fingerprintOf;
+    input.fingerprintOf = [measured](const std::string& index) {
+        auto fp = measured(index);
+        if (index == "Edge101" && fp.outline.size() >= 2) {
+            fp.outline.back() = fp.outline.front() + Base::Vector3d(0, 1e-9, 0);
+        }
+        return fp;
+    };
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
+TEST(SolveOwner, sourceTwinWithoutTheFaceDigestsCallbackBreaks)
+{
+    // The ends measured, but no test of which saved faces the target still has: no bind.
+    auto input = ribbedRimFillet();
+    input.holdsFaceDigest = nullptr;
+    expectOrderBreak(Data::solveOwner(input)[0]);
+}
+
 TEST(SolveOwner, sourceTwinWhoseEndsHoldBothSavedEndsBreaks)
 {
     // Review c2f34 r1, 5: each of the pick's ends now holds both saved ends' faces, so neither
