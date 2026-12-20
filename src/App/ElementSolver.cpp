@@ -8753,7 +8753,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         && !(state.mitrePick == pick && !twinClause) && lostOldSource(pick)) {
                         lacks = "source element";
                     }
-                    if (!lacks && siblingWasThere(pick)) {
+                    // W (ops#1355) spares the migration's pick too: it lost the mitred corner's
+                    // source by design, and its other sources' IDs all predate the record
+                    if (!lacks && !(state.mitrePick == pick && !twinClause)
+                        && siblingWasThere(pick)) {
                         lacks = "source that was there before";
                     }
                     if (!lacks && nearest.index < 0 && input.sameSource) {
