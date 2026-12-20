@@ -25,6 +25,7 @@
 #include <boost/bind/bind.hpp>
 #include <boost/core/ignore_unused.hpp>
 #include <Inventor/SbBox3f.h>
+#include <Inventor/SbViewVolume.h>
 #include <Inventor/SbLine.h>
 #include <Inventor/SbTime.h>
 #include <Inventor/SoPickedPoint.h>
@@ -5125,7 +5126,10 @@ void ViewProviderSketch::UpdateSolverInformation()
                     QStringLiteral("(%1)").arg(
                         intListHelper(getSketchObject()->getLastMalformedConstraints())));
     }
-    else if (hasRedundancies) {
+    // FreeCAD-CH (ops#1455 PR 4, 1c): under Onshape's keymap repeats that hold are added silently
+    // (Onshape PL1d): the line says the DoF state, and the messages box links the repeats quietly
+    else if (hasRedundancies
+             && !(Gui::ForkKeymap::isOnshape() && !solvedAround && solverMarks().quietRepeats)) {
         signalSetUp(
             QStringLiteral("redundant_constraints"),
             solvedAround ? couldNotSolve : tr("Redundant constraints:") + QLatin1String(" "),
@@ -6104,10 +6108,119 @@ GeoListFacade ViewProviderSketch::getGeoListFacade() const
     return getSketchObject()->getGeoListFacade();
 }
 
+SolverMarks ViewProviderSketch::solverMarks() const
+{
+    const Sketcher::SketchObject* sketch = getSketchObject();
+    const int count = sketch->Constraints.getSize();
+    SolverMarks marks;
+    auto add = [count](std::set<int>& to, const std::vector<int>& numbers) {
+        for (int number : numbers) {  // 1-based
+            if (number >= 1 && number <= count) {
+                to.insert(number - 1);
+            }
+        }
+    };
+    // the App's own record: the solver's skip set is cleared by a later setUpSketch, and the
+    // solver status is 0 after a solve the App then refused (a repeat that does not hold)
+    for (int index : sketch->getLastNotApplied()) {
+        if (index >= 0 && index < count) {
+            marks.notApplied.insert(index);
+        }
+    }
+    std::set<int> redundant;
+    add(redundant, sketch->getLastRedundant());
+    marks.quietRepeats = sketch->getLastSolveAccepted()
+        && std::ranges::none_of(redundant, [&](int index) {
+               return marks.notApplied.contains(index);
+           });
+    add(marks.conflicting, sketch->getLastConflicting());
+    marks.red = marks.conflicting;
+    add(marks.red, sketch->getLastMalformedConstraints());
+    if (!marks.quietRepeats) {
+        marks.red.insert(redundant.begin(), redundant.end());
+    }
+    return marks;
+}
+
+bool ViewProviderSketch::fitViewToConstraints(const std::set<int>& indices)
+{
+    auto* view = qobject_cast<Gui::View3DInventor*>(getActiveView());
+    if (!view) {
+        return false;
+    }
+    Gui::View3DInventorViewer* viewer = view->getViewer();
+    const Sketcher::SketchObject* sketch = getSketchObject();
+    const auto& constraints = sketch->Constraints.getValues();
+    std::set<int> geoIds;
+    for (int index : indices) {
+        if (index < 0 || index >= static_cast<int>(constraints.size())) {
+            continue;
+        }
+        for (int geoId : {constraints[index]->First, constraints[index]->Second, constraints[index]->Third}) {
+            if (geoId >= 0) {
+                geoIds.insert(geoId);
+            }
+        }
+    }
+    Base::BoundBox3d box;
+    for (int geoId : geoIds) {
+        if (const Part::Geometry* geometry = sketch->getGeometry(geoId)) {
+            box.Add(Part::TopoShape(geometry->toShape()).getBoundBox());
+        }
+    }
+    if (!box.IsValid()) {
+        return false;
+    }
+    const Base::Placement placement = getEditingPlacement();
+    SoCamera* camera = viewer->getSoRenderManager()->getCamera();
+    if (!camera) {
+        return false;
+    }
+    const float aspect = viewer->getSoRenderManager()->getViewportRegion().getViewportAspectRatio();
+    // in float, normalised to the view (the viewer's pixel projection is a short and wraps far
+    // off screen); a point behind a perspective camera counts as outside
+    const SbViewVolume volume = camera->getViewVolume(aspect);
+    SbVec3f direction;
+    camera->orientation.getValue().multVec(SbVec3f(0, 0, -1), direction);
+    const SbVec3f eye = camera->position.getValue();
+    const bool perspective = volume.getProjectionType() == SbViewVolume::PERSPECTIVE;
+    SbBox3f world;
+    bool outside = false;
+    for (int corner = 0; corner < 8; ++corner) {
+        Base::Vector3d point;
+        placement.multVec(box.CalcPoint(static_cast<unsigned short>(corner)), point);
+        const SbVec3f at(static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z));
+        world.extendBy(at);
+        SbVec3f screen;
+        volume.projectToScreen(at, screen);
+        const bool behind = perspective && (at - eye).dot(direction) <= 0.0f;
+        outside = outside || behind || screen[0] < 0.0f || screen[0] > 1.0f || screen[1] < 0.0f
+            || screen[1] > 1.0f;
+    }
+    if (!outside) {
+        return false;
+    }
+    const SbVec3f centre = world.getCenter();
+    if ((world.getMax() - world.getMin()).length() <= 0.0f) {
+        // a point: centred, the zoom kept
+        camera->position.setValue(centre - direction * camera->focalDistance.getValue());
+    }
+    else {
+        // a margin of 10 % on each side: the box grown about its centre (viewBoundingBox fits
+        // the box's bounding sphere; its slack moves only the clipping planes)
+        const SbVec3f half = (world.getMax() - world.getMin()) * 0.5f * 1.2f;
+        camera->viewBoundingBox(SbBox3f(centre - half, centre + half), aspect, 1.0f);
+    }
+    viewer->redraw();
+    return true;
+}
+
 bool ViewProviderSketch::isSketchInvalid() const
 {
-
-    bool sketchinvalid = getSketchObject()->getLastHasRedundancies()
+    // FreeCAD-CH (ops#1455 PR 4, 1c): under Onshape's keymap repeats that hold are no fault
+    const bool redundancyCounts = getSketchObject()->getLastHasRedundancies()
+        && !(Gui::ForkKeymap::isOnshape() && solverMarks().quietRepeats);
+    bool sketchinvalid = redundancyCounts
         || getSketchObject()->getLastHasConflicts()
         || getSketchObject()->getLastHasMalformedConstraints();
     return sketchinvalid;

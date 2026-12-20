@@ -209,6 +209,7 @@ protected:
     ViewProviderSketch* sketchView;
     using Connection = fastsignals::connection;
     Connection connectionConstraintsChanged;
+    Connection connectionSolverMarks;  // FreeCAD-CH (ops#1455 PR 4, 3c)
 
 private:
     void onChangedSketchView(const Gui::ViewProvider&, const App::Property&);

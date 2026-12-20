@@ -123,6 +123,21 @@ class DrawSketchHandler;
 class DrawSketchHandlerDragAutoConstraint;
 class ViewProviderSketchCommandConstraintsAttorney;
 
+/** FreeCAD-CH (ops#1455 PR 4, 1c and part 3): what the last solve says of each constraint, for the
+ * marks drawn under Onshape's keymap. Numbers are 0-based constraint indices.
+ * - notApplied: the constraints the conflict path left out of a solve that then succeeded;
+ * - quietRepeats: the solve was accepted and no redundant constraint was left out, so every repeat
+ *   holds (ops#656) and is drawn as a normal constraint, as Onshape adds it silently (PL1d);
+ * - red: conflicting and malformed, and the redundant ones unless quietRepeats.
+ */
+struct SolverMarks
+{
+    std::set<int> notApplied;
+    std::set<int> red;
+    std::set<int> conflicting;
+    bool quietRepeats = false;
+};
+
 using GeoList = Sketcher::GeoList;
 using GeoListFacade = Sketcher::GeoListFacade;
 
@@ -727,6 +742,13 @@ public:
      * default: the over-defining constraints' glyphs are drawn (their curves turn red either way).
      */
     static bool showErrorsPreference();
+    /// FreeCAD-CH (ops#1455 PR 4): the last solve's marks (see SolverMarks)
+    SolverMarks solverMarks() const;
+    /** FreeCAD-CH (ops#1455 PR 4, 3a): when part of the geometry of these constraints (0-based)
+     * lies outside the 3D view, fits the camera to that geometry's box, its orientation kept.
+     * Returns whether the camera moved.
+     */
+    bool fitViewToConstraints(const std::set<int>& constraints);
     static void setShowErrorsPreference(bool show);
     /** The curve (GeoId) or point (vertex index) whose constraints are drawn with
      * ShowConstraints off: the hovered one, kept ~0.8 s after the cursor leaves it so that its

@@ -28,6 +28,11 @@
 
 #include <Gui/TaskView/TaskSolverMessages.h>
 
+namespace Gui
+{
+class UrlLabel;
+}
+
 class QMenu;
 
 namespace SketcherGui
@@ -62,6 +67,9 @@ private:
     /// FreeCAD-CH (ops#640): under the Onshape keymap the dialog's title reads red while the
     /// sketch could not be solved (a conflict, malformed constraints: Onshape's PL1d)
     void updateTitleColour(const QString& state);
+    /// FreeCAD-CH (ops#1455 PR 4, 1c): under the Onshape keymap, the quiet link to the repeats
+    /// that hold, beside the DoF state; hidden otherwise
+    void updateRepeatedLink(const QString& state);
 
 protected:
     ViewProviderSketch* sketchView;
@@ -70,6 +78,7 @@ private:
     Connection connectionTitle;
     QPointer<QWidget> titleBox;
     QString lastState;
+    QPointer<Gui::UrlLabel> repeatedLink;
 };
 
 }  // namespace SketcherGui
