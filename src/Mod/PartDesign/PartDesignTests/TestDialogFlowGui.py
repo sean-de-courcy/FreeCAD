@@ -392,6 +392,16 @@ KEYMAP = "User parameter:BaseApp/Preferences/General"  # the preference Keymap (
 PREVIEW_FAILURE = "Failure while computing removed volume preview: Resulting shape is empty."
 
 
+def showsPreviewFailure(message):
+    """The status bar shows PREVIEW_FAILURE, whole or elided in the middle to the bar's width
+    (MainWindow::showStatus elides to the action label's width, which other tests' panels narrow:
+    a full TestPartDesignGui run showed "Failur\u2026mpty.", ops#1473)."""
+    if message.startswith(PREVIEW_FAILURE[:40]):
+        return True
+    head, mark, tail = message.partition("\u2026")
+    return bool(mark and head and tail) and PREVIEW_FAILURE.startswith(head) and PREVIEW_FAILURE.endswith(tail)
+
+
 class TestRound6PolishGui(DialogFlowCase):
     """Round 6: the journeys' small open items (ops#640)."""
 
@@ -487,11 +497,11 @@ class TestRound6PolishGui(DialogFlowCase):
         QtCore.QMetaObject.invokeMethod(Gui.getMainWindow(), "clearStatus")
         App.Console.PrintTranslatedUserWarning("Preview", PREVIEW_FAILURE + "\n")
         self.assertTrue(
-            waitFor(lambda: bar.currentMessage().startswith(PREVIEW_FAILURE[:40])),
+            waitFor(lambda: showsPreviewFailure(bar.currentMessage())),
             bar.currentMessage(),
         )
         pump(0.3)
-        self.assertTrue(bar.currentMessage().startswith(PREVIEW_FAILURE[:40]), "it went by itself")
+        self.assertTrue(showsPreviewFailure(bar.currentMessage()), "it went by itself")
         self.close(ok=False)
         pump(0.2)
         self.assertEqual(bar.currentMessage(), "")
