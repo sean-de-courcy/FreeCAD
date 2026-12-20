@@ -12,6 +12,7 @@
 # A's face and edge numbering and adds edges to the top face. Expected, geometrically: C's
 # top-face centre stays at (10, 10, 10), the centre of P's circle, not Q's (30, 10, 10).
 
+import math
 import os
 import tempfile
 import unittest
@@ -41,7 +42,12 @@ class TestFaceEdgePicks(unittest.TestCase):
 
     # ---- the model
 
-    def build(self, legacy=False, split=False):
+    BOSSES = (("BossP", 4, 10), ("BossQ", 3, 30))
+
+    def build(self, legacy=False, split=False, length=40, bosses=BOSSES, target=P_CENTRE):
+        """Studio A (a box @length x 20 x 10 with @bosses, (name, radius, x) at y 10), studio C, and
+        C's top-face centre fastened on the circle centre @target of A's top face."""
+        self.target = target
         doc = self.doc
         pdoc = self.doc
         if split:  # the studio in a file of its own, saved first (an XLink needs its owner saved)
@@ -49,8 +55,8 @@ class TestFaceEdgePicks(unittest.TestCase):
             self.pdoc = pdoc
         self.bodyA = pdoc.addObject("PartDesign::Body", "PartA")
         box = self.bodyA.newObject("PartDesign::AdditiveBox", "BoxA")
-        box.Length, box.Width, box.Height = 40, 20, 10
-        for name, r, x in (("BossP", 4, 10), ("BossQ", 3, 30)):
+        box.Length, box.Width, box.Height = length, 20, 10
+        for name, r, x in bosses:
             boss = self.bodyA.newObject("PartDesign::AdditiveCylinder", name)
             boss.Radius, boss.Height = r, 5
             boss.Placement = App.Placement(V(x, 10, 10), App.Rotation())
@@ -73,7 +79,8 @@ class TestFaceEdgePicks(unittest.TestCase):
         self.c.LinkedObject = self.bodyC
         self.c.Placement = App.Placement(V(60, 0, 0), App.Rotation())
         doc.recompute()
-        self.assertAlmostEqual(self.bodyA.Shape.Volume, 8000 + 80 * 3.141592653589793 + 45 * 3.141592653589793, 6)
+        volume = length * 200 + sum(math.pi * r * r * 5 for _n, r, _x in bosses)
+        self.assertAlmostEqual(self.bodyA.Shape.Volume, volume, 6)
 
         ground = self.joints.newObject("App::FeaturePython", "GroundA")
         JointObject.GroundedJoint(ground, self.a)
@@ -89,7 +96,7 @@ class TestFaceEdgePicks(unittest.TestCase):
             self.toLegacy()
         else:
             doc.recompute()
-        self.assertNear(self.cTop(), P_CENTRE, "C on P's circle centre before the edit")
+        self.assertNear(self.cTop(), self.target, "C on the picked circle's centre before the edit")
 
     def toLegacy(self):
         """The joint as the build before the fix saved it: the edge counted within the face, no
@@ -140,7 +147,7 @@ class TestFaceEdgePicks(unittest.TestCase):
     def circlePick(self, link, face):
         """The name the dialog stores for P's circle centre on @face (its connector list)."""
         cands = UtilsAssembly.connectorCandidates([link, [face, face]])
-        names = [n for p, n, k in cands if k == "circle" and (p - P_CENTRE).Length < TOL]
+        names = [n for p, n, k in cands if k == "circle" and (p - self.target).Length < TOL]
         self.assertEqual(len(names), 1, cands)
         return names[0]
 
@@ -163,11 +170,11 @@ class TestFaceEdgePicks(unittest.TestCase):
         self.assertNotEqual(len(before), len(self.bodyA.Shape.Edges), "the notch renumbers A")
 
     def check(self, what):
-        self.assertNear(self.cTop(), P_CENTRE, what + " (before the recompute)")
+        self.assertNear(self.cTop(), self.target, what + " (before the recompute)")
         self.doc.recompute()
         self.assertTrue(self.joint.isValid(), f"{what}: " + self.joint.getStatusString())
         self.assertEqual(self.asm.solve(), 0, what)
-        self.assertNear(self.cTop(), P_CENTRE, what)
+        self.assertNear(self.cTop(), self.target, what)
 
     def tempPath(self, what):
         path = os.path.join(
@@ -208,6 +215,55 @@ class TestFaceEdgePicks(unittest.TestCase):
         self.check("legacy file reopened")
         self.renumber()
         self.check("legacy file reopened, then the notch")
+
+    def reopenAfterStudioEdit(self, edit):
+        """The assembly saved and closed, @edit run on the studio, the studio saved and closed, the
+        assembly opened again (its link opens the studio) and recomputed."""
+        self.doc.save()
+        self.pdoc.save()
+        App.closeDocument(self.doc.Name)
+        self.doc = self.pdoc
+        self.bodyA = self.pdoc.getObject("PartA")
+        edit()
+        self.pdoc.save()
+        App.closeDocument(self.pdoc.Name)
+        self.doc = App.openDocument(self.asmPath)
+        self.asm = self.doc.getObject("Assembly")
+        self.joint = self.doc.getObject("Fastened")
+        self.c = self.doc.getObject("C")
+        self.doc.recompute()
+
+    def testLegacyPickFollowsItsCircleWhenThePatternShifts(self):
+        """Review pr-pre-push r1 (R1-shift): three bosses at x 20, 30, 40; C on the middle one's
+        circle (30, 10, 10); with the assembly closed, every boss moves -10 in x. The face's edges
+        keep their order, the picked circle is at (20, 10, 10) and another stands where it was.
+        Expected, as on the build before ops#1381: C follows the picked boss to (20, 10, 10)."""
+        bosses = (("BossA", 3, 20), ("BossB", 3, 30), ("BossC", 3, 40))
+        self.build(legacy=True, split=True, length=60, bosses=bosses, target=V(30, 10, 10))
+
+        def shift():
+            for name, _r, x in bosses:
+                self.pdoc.getObject(name).Placement = App.Placement(V(x - 10, 10, 10), App.Rotation())
+            self.pdoc.recompute()
+
+        self.reopenAfterStudioEdit(shift)
+        self.target = V(20, 10, 10)
+        self.check("legacy pick after the bosses moved")
+
+    def testPanelKeepsAnUnresolvedLegacyPick(self):
+        """Review pr-pre-push r1 (T2): a legacy pick that does not resolve (its kept face index past
+        the face's edges, its connector detached, so no saved connector chooses another edge)
+        passed back unchanged through setJointConnectors (the panel's path) stays kept: it is not
+        read the new way."""
+        self.build(legacy=True)
+        self.saveAndReopen()
+        which = 1 if self.joint.FaceLocalEdge1 else 2
+        setattr(self.joint, f"Detach{which}", True)
+        setattr(self.joint, f"FaceLocalEdge{which}", "Edge99")
+        refs = [self.joint.Reference1, self.joint.Reference2]
+        self.joint.Proxy.setJointConnectors(self.joint, refs)
+        self.doc.recompute()
+        self.assertEqual(getattr(self.joint, f"FaceLocalEdge{which}"), "Edge99")
 
     def testLegacyPickInAStudioRenumberedWhileClosed(self):
         """The CH-CAD case: the assembly saved with the face-local form, then the studio's file

@@ -295,10 +295,13 @@ class Joint:
     def keptFaceEdge(self, joint, ref, index):
         """FreeCAD-CH (ops#1381): the face's edge a kept pick means. The saved index is the face's
         edge when it was saved; a renumbering since (the part's file rebuilt, another build) can
-        change the face's own edge order. The joint saved its connector (Placement1/2), so the
-        face's edge that gives that connector again is the one picked: it is kept instead, when
-        the saved index does not give it. When none does (the part was edited) the saved index
-        stays, as before ops#1381."""
+        change the face's own edge order. The joint saved its connector (Placement1/2). The saved
+        index stays unless the face shows it was renumbered: exactly one edge of the face gives
+        the saved connector again, and the edge at the saved index is of another kind (a straight
+        edge where a circle was picked). Then that edge is kept, with a warning. A saved edge of
+        the same kind that moved stays the pick, as before ops#1381 (a circle moved by an edit and
+        another circle now where it was: the picked one is followed); two edges giving the
+        connector: the saved index stays."""
         prop = f"FaceLocalEdge{index + 1}"
         saved = getattr(joint, prop, "")
         if getattr(self, "resolvingFaceEdge", False) or getattr(joint, f"Detach{index + 1}", False):
@@ -310,24 +313,38 @@ class Joint:
             return saved
         stored = getattr(joint, f"Placement{index + 1}")
         ignoreVertex = joint.JointType == "Distance"
+        face = obj.Shape.getElement(UtilsAssembly.getElementName(ref[1][0]))
+
+        def gives(name):
+            try:
+                raw = UtilsAssembly.findPlacement(withEdgeName(ref, name), ignoreVertex, True)
+                return self.applyOffset(joint, raw, index).isSame(stored, 1e-6)
+            except Exception:
+                return False
+
+        def kind(name):
+            try:
+                return face.getElement(name).Curve.TypeId
+            except Exception:
+                return None
+
         self.resolvingFaceEdge = True
         try:
-            matches = []
-            for name in [saved] + [f"Edge{i}" for i in range(1, count + 1) if f"Edge{i}" != saved]:
-                try:
-                    raw = UtilsAssembly.findPlacement(withEdgeName(ref, name), ignoreVertex, True)
-                    plc = self.applyOffset(joint, raw, index)
-                except Exception:
-                    continue
-                if plc.isSame(stored, 1e-6):
-                    matches.append(name)
-                    break
+            if gives(saved):
+                return saved
+            names = [f"Edge{i}" for i in range(1, count + 1) if f"Edge{i}" != saved]
+            matches = [name for name in names if gives(name)]
         finally:
             self.resolvingFaceEdge = False
-        if matches and matches[0] != saved:
-            setattr(joint, prop, matches[0])
-            return matches[0]
-        return saved
+        if len(matches) != 1 or kind(matches[0]) is None or kind(matches[0]) == kind(saved):
+            return saved
+        App.Console.PrintWarning(
+            f"{joint.Label}: the face's {saved} of a pick saved before ops#1381 is now a "
+            f"{kind(saved) or 'missing edge'}; the face was renumbered, so its {matches[0]}, which "
+            f"gives the joint's saved connector, is kept instead.\n"
+        )
+        setattr(joint, prop, matches[0])
+        return matches[0]
 
     def createProperties(self, joint):
         self.migrationScript(joint)
@@ -1048,12 +1065,20 @@ class Joint:
         # FreeCAD-CH (ops#826): the stored pair before this call (saved with the joint)
         name = lambda ref: ref[0].Name if ref and ref[0] is not None else None
         prev1, prev2 = name(getattr(joint, "Reference1", None)), name(getattr(joint, "Reference2", None))
-        # FreeCAD-CH (ops#1381): the picks given are named the new way (the producers'); a pick
-        # still kept face-local is converted first, and the kept index goes with the old picks
+        # FreeCAD-CH (ops#1381): the picks given are named the new way (the producers'), except
+        # a stored pick passed back unchanged (the panel's), which keeps its kept face index; a
+        # pick still kept face-local is converted first
         self.convertFaceLocalEdges(joint)
+        kept = {}
         for i in (1, 2):
             if getattr(joint, f"FaceLocalEdge{i}", ""):
+                old = getattr(joint, f"Reference{i}", None)
+                if old is not None and old[0] is not None:
+                    kept[(old[0].Name, tuple(old[1]))] = getattr(joint, f"FaceLocalEdge{i}")
                 setattr(joint, f"FaceLocalEdge{i}", "")
+        for i, ref in enumerate(refs[:2], 1):
+            if ref and ref[0] is not None and (ref[0].Name, tuple(ref[1])) in kept:
+                setattr(joint, f"FaceLocalEdge{i}", kept[(ref[0].Name, tuple(ref[1]))])
 
         if len(refs) >= 1:
             joint.Reference1 = refs[0]
