@@ -2564,11 +2564,11 @@ void SketchObject::distrustLinksOf(const Constraint& constr)
     }
 }
 
-std::vector<std::pair<int, int>>
-SketchObject::signedSidesOf(const std::string& ref) const
+std::vector<std::pair<int, const Constraint*>>
+SketchObject::signedConstraintsOf(const std::string& ref) const
 {
     const auto& externals = ExternalGeo.getValues();
-    std::vector<std::pair<int, int>> sides;
+    std::vector<std::pair<int, const Constraint*>> found;
     int at = -1;
     for (const Constraint* constr : Constraints.getValues()) {
         ++at;
@@ -2583,10 +2583,31 @@ SketchObject::signedSidesOf(const std::string& ref) const
             const auto ext = static_cast<std::size_t>(-geoId - 1);
             if (ext < externals.size()
                 && ExternalGeometryFacade::getFacade(externals[ext])->getRef() == ref) {
-                sides.emplace_back(at, static_cast<int>(constr->Orientation.toUnderlyingType()));
+                found.emplace_back(at, constr);
                 break;
             }
         }
+    }
+    return found;
+}
+
+std::vector<std::pair<int, int>>
+SketchObject::signedSidesOf(const std::string& ref) const
+{
+    std::vector<std::pair<int, int>> sides;
+    for (const auto& [at, constr] : signedConstraintsOf(ref)) {
+        sides.emplace_back(at, static_cast<int>(constr->Orientation.toUnderlyingType()));
+    }
+    std::sort(sides.begin(), sides.end());
+    return sides;
+}
+
+std::vector<std::pair<boost::uuids::uuid, int>>
+SketchObject::signedSideTagsOf(const std::string& ref) const
+{
+    std::vector<std::pair<boost::uuids::uuid, int>> sides;
+    for (const auto& [at, constr] : signedConstraintsOf(ref)) {
+        sides.emplace_back(constr->tag, static_cast<int>(constr->Orientation.toUnderlyingType()));
     }
     std::sort(sides.begin(), sides.end());
     return sides;

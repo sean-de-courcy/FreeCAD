@@ -1376,7 +1376,9 @@ private:
     /// FreeCAD-CH (ops#1455 1b revision 3): orient the signed constraints after a rebuild.
     /// A constraint whose externals all come from links with a prediction (decided[ref]: the
     /// link's reflection) has its flag inverted once per reflection and once more when its line
-    /// is in @p decidedReversed; every other one gets today's result: the turn-over inversion
+    /// is in @p decidedReversed (under a reflection only when that line is the link's: a side on
+    /// the sketch's own line, or on no single line, is left to today's rule); every other one gets
+    /// today's result: the turn-over inversion
     /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
     /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
     /// the trust from the links it references (lineage).
@@ -1400,6 +1402,10 @@ private:
     };
     std::map<std::string, ExternalFrameRecord> externalFrameRecords;
     std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
+    /// The same sides by constraint tag, which a deletion or an insertion does not shift
+    std::vector<std::pair<boost::uuids::uuid, int>> signedSideTagsOf(const std::string& ref) const;
+    /// The signed constraints (Distance, Tangent) touching link @p ref, with their indices
+    std::vector<std::pair<int, const Constraint*>> signedConstraintsOf(const std::string& ref) const;
     /// The frame of a link's sub-shape in this sketch's coordinates (Plm^-1 * externalFrame *
     /// its location), none for a scaled location
     std::optional<Base::Placement> frameInSketch(const TopoDS_Shape& sub,
@@ -1424,7 +1430,8 @@ private:
     {
         TopoDS_Shape sub;
         Base::Placement frame;
-        std::vector<std::pair<int, int>> sides;
+        /// by constraint tag, so a constraint deleted elsewhere does not drop the evidence
+        std::vector<std::pair<boost::uuids::uuid, int>> sides;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// Takes the trust from the links @p constr references (a side written by today's rule)

@@ -4710,7 +4710,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // a frame seen stays evidence only while every side it was seen with is still there: an
     // undo, a redo or an aborted rebuild can leave sides that belong to another frame
     for (auto it = externalFramesSeen.begin(); it != externalFramesSeen.end();) {
-        const auto now = signedSidesOf(it->first);
+        const auto now = signedSideTagsOf(it->first);
         bool kept = true;
         for (const auto& side : it->second.sides) {
             kept = kept && std::find(now.begin(), now.end(), side) != now.end();
@@ -6175,7 +6175,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         }
         externalFramesSeen.clear();
         for (const auto& [ref, frame] : framesNow) {
-            externalFramesSeen[ref] = {framesRead[ref].first, frame, signedSidesOf(ref)};
+            externalFramesSeen[ref] = {framesRead[ref].first, frame, signedSideTagsOf(ref)};
         }
     }
     // the frames read this time, for the next rebuild (a trusted link's only: the others are not

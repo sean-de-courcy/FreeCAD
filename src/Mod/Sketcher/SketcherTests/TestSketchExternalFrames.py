@@ -751,6 +751,42 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.assertEqual(sk.solve(), 0)
         self.assertAlmostEqual(sk.Geometry[line].StartPoint.x, 5.0, 6)
 
+    def testConstraintDeletedThenTurned(self):
+        """A constraint deleted ahead of the signed one shifts its index: the link keeps its
+        trust, and the next wide turn is decided (review 3)"""
+        f, sk, i = self._model(V(2, 1, 0), V(12, 3, 0))
+        c0 = V(sk.Geometry[i].Center)
+        sk.delConstraint(0)
+        self.doc.recompute()
+        at = App.Placement(V(1, 2, 0), App.Rotation(Z, 135), V(5, 0, 0))
+        f.Placement = at
+        self.doc.recompute()
+        sk.solve()
+        got = sk.Geometry[i].Center
+        self.assertLess((got - flat(at.multVec(c0))).Length, 1e-6, f"centre {got}")
+
+    def testFaceTurnedOntoItself(self):
+        """A square face turned onto itself: each predicted line must be the old one or it
+        reversed, end points too, so the circle keeps its distance from the face's middle"""
+        for deg in (90, 180):
+            with self.subTest(deg=deg):
+                f = self.doc.addObject("Part::Feature", "F")
+                f.Shape = Part.makePlane(10, 10)
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                self.doc.recompute()
+                sk.addExternal(f.Name, "Face1")
+                i = self._circle(sk, -3)
+                self.doc.recompute()
+                self.assertEqual(sk.solve(), 0)
+                mid = V(5, 5, 0)
+                r0 = (sk.Geometry[i].Center - mid).Length
+                f.Placement = App.Placement(V(0, 0, 0), App.Rotation(Z, deg), mid)
+                self.doc.recompute()
+                self.assertEqual(sk.solve(), 0)
+                self.assertAlmostEqual((sk.Geometry[i].Center - mid).Length, r0, 6)
+                self.doc.removeObject(sk.Name)
+                self.doc.removeObject(f.Name)
+
     def testSourceTilted(self):
         """A source tilted 30 degrees about an axis in the sketch's plane (its move does not map
         the plane onto itself): today's rule; the circle stays at 5 from the new projection,
