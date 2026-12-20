@@ -8085,8 +8085,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // T1' only; Unjudged for a pick elsewhere. \a why gets the evidence.
         // \a withMap: verdictOf()'s; \a pooled: T1''s test as `integration` runs it
         // (takenOnIntegration()).
-        auto verdictAt =
-            [&](int position, std::string& why, bool withMap = false, bool pooled = false) {
+        auto verdictAt = [&](int position, std::string& why, bool withMap, bool pooled) {
             why.clear();
             if (!saved || !input.sameSource
                 || !atSamePlace(*saved,
@@ -8113,7 +8112,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                const char* role,
                                std::string* clause = nullptr) {
             std::string why;
-            PlaceVerdict verdict = verdictAt(position, why, true);
+            PlaceVerdict verdict = verdictAt(position, why, true, false);
             if (verdict == PlaceVerdict::Quiet || verdict == PlaceVerdict::Normal) {
                 if (clause) {
                     *clause = "; " + why;
