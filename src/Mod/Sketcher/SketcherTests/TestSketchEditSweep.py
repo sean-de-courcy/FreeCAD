@@ -458,11 +458,12 @@ class TestSketchEditSweep(unittest.TestCase):
             with self.subTest(variant=variant):
                 self._extSweep(variant, self.TURNS, False)
 
-    # ops#1455 1b: an external line turned by more than 90 degrees (exactly 90 by rounding) reads
-    # as reversed (its direction against the old one, SketchObjectExternal.cpp), so the Tangent's
-    # saved side is read again from the arc's old place and flips when that place is across the
-    # turned line; the solve then reports -3 or -4. Smaller steps, or the arc placed at the
-    # solution by hand, solve.
+    # ops#1455 1b: an external line turned by more than 90 degrees used to read as reversed, its
+    # Tangent's side read again from the arc's old place, and the solve reported -3 or -4. Since
+    # revision 3 a source moved by its Placement decides the side from the move, and the arc placed
+    # at the solution solves exactly (testProbeAExternalWideTurnsSidesKept). What still fails is
+    # the solve from the arc's old place: 135 (coincident) gives -4, 180 (pointon) -3, and 90
+    # (pointon) solves 1.6e-5 off, the drift of the diagnosis at a held tangency (1a, T1).
     def _wideTurns(self, variant):
         sk = self._probeAExternal(variant)
         return self._run(
@@ -476,11 +477,32 @@ class TestSketchEditSweep(unittest.TestCase):
         )
 
     def testProbeAExternalWideTurnsAreLoud(self):
-        """Today's failure is a reported conflict, never a silent wrong solve."""
+        """A failure is a reported conflict or the diagnosis drift, never a mirrored solve."""
         for variant in ("coincident", "pointon"):
             with self.subTest(variant=variant):
                 for label, rc, worst, kept, edges in self._wideTurns(variant):
-                    self.assertIn(rc, (-3, -4), label)
+                    self.assertTrue(rc in (-3, -4) or worst < 1e-4, (label, rc, worst))
+
+    def testProbeAExternalWideTurnsSidesKept(self):
+        """The sides after a wide turn are the turn's: the arc placed at the solution solves exactly"""
+        for variant in ("coincident", "pointon"):
+            for move in self.WIDE_TURNS:
+                with self.subTest(variant=variant, turn=move.Rotation.Angle):
+                    sk = self._probeAExternal(variant)
+                    self._extApply(False)(sk, move)
+                    self.doc.recompute()
+                    deg = math.degrees(move.Rotation.Angle) * (1 if move.Rotation.Axis.z > 0 else -1)
+                    g = sk.Geometry
+                    g[0] = Part.ArcOfCircle(
+                        Part.Circle(move.multVec(V(10, 10, 0)), V(0, 0, 1), 10),
+                        math.radians(deg - 90),
+                        math.radians(deg),
+                    )
+                    sk.Geometry = g
+                    self.assertEqual(sk.solve(), 0)
+                    self.assertLess(self._extCheck(sk, move), 1e-9)
+                    for name in [sk.Name] + [f.Name for f in self._src]:
+                        self.doc.removeObject(name)
 
     @unittest.expectedFailure
     def testProbeAExternalWideTurnsCoincident(self):
@@ -490,9 +512,9 @@ class TestSketchEditSweep(unittest.TestCase):
     def testProbeAExternalWideTurnsPointOn(self):
         self.assertEqual(self._wideTurns("pointon"), [])
 
-    # The same flip with one free DoF is silent: an arc from an external line's end, Coincident,
-    # Tangent and a Radius (its end free). The line moved (7, 3) and turned -90 or 180 degrees
-    # about (10, 0) solves 0 with the arc mirrored across the line (ops#1455 1b).
+    # The same flip with one free DoF was silent: an arc from an external line's end, Coincident,
+    # Tangent and a Radius (its end free), the line moved (7, 3) and turned -90 or 180 degrees
+    # about (10, 0), solved 0 with the arc mirrored across the line (ops#1455 1b; fixed by 1b r3).
     def _freeEndTurns(self, degrees):
         src = self.doc.addObject("Part::Feature", "L1")
         src.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
@@ -526,7 +548,6 @@ class TestSketchEditSweep(unittest.TestCase):
         """Turns that leave the arc's old place on its side (120: reversed, not crossed) solve."""
         self.assertEqual(self._freeEndTurns((30, 120)), [])
 
-    @unittest.expectedFailure
     def testProbeAExternalFreeEndTurns(self):
         self.assertEqual(self._freeEndTurns((-90, 180)), [])
 

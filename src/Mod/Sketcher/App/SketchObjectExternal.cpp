@@ -53,6 +53,7 @@
 #include <Geom_Parabola.hxx>
 #include <Geom_Plane.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -60,6 +61,7 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Trsf.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Elips.hxx>
 #include <gp_Hypr.hxx>
@@ -4623,7 +4625,10 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
 }
 }  // namespace
 
-void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd, bool typesOnly)
+void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd,
+                                           bool typesOnly,
+                                           bool turnedOver,
+                                           bool* oriented)
 {
     Base::StateLocker lock(managedoperation, true); // no need to check input data validity as this is an sketchobject managed operation.
 
@@ -4633,12 +4638,39 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // of a line their subject sits on, and that side is expressed relative to the line direction,
     // so a projection that comes back reversed would otherwise drag the sketch to the other side.
     std::map<long, Base::Vector3d> previousLineDirections;
+    std::map<long, Base::Vector3d> previousLineEnds;
     for (const auto& geo : ExternalGeo.getValues()) {
         if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
             previousLineDirections[GeometryFacade::getId(geo)] =
                 line->getEndPoint() - line->getStartPoint();
+            previousLineEnds[GeometryFacade::getId(geo)] = line->getStartPoint();
         }
     }
+    // FreeCAD-CH (ops#1455 1b revision 3): the frames the last rebuild read, kept only where the
+    // sketch still holds what that rebuild wrote: the link's lines and the sides on it unchanged
+    // (an undo, a Python write or a solve that re-read a side makes a record stale)
+    std::map<std::string, ExternalFrameRecord> previousFrames;
+    for (auto& [ref, record] : externalFrameRecords) {
+        bool same = signedSidesOf(ref) == record.sides;
+        std::size_t lines = 0;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            if (!same || ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
+                continue;
+            }
+            if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
+                auto it = record.lines.find(GeometryFacade::getId(geo));
+                same = it != record.lines.end() && it->second.first == line->getStartPoint()
+                    && it->second.second == line->getEndPoint();
+                ++lines;
+            }
+        }
+        if (same && lines == record.lines.size()) {
+            previousFrames.emplace(ref, std::move(record));
+        }
+    }
+    externalFrameRecords.clear();
+    // what each link read this time: its sub-shape before externalFrame(), and that frame
+    std::map<std::string, std::pair<TopoDS_Shape, Base::Placement>> framesRead;
 
     // Analyze the state of existing external geometries to infer the desired state for new ones.
     // If any geometry from a source link is "defining", we'll treat the whole link as "defining".
@@ -5020,6 +5052,11 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             // read in its source's container: into this sketch's (FreeCAD-CH ops#331)
             if (!refSubShape.IsNull()) {
                 const Base::Placement frame = externalFrame(Obj, SubElement);
+                // ops#1455 1b: an intersection changes with a shift along the normal, which a
+                // rigid map of the plane doesn't predict: such links get today's rule
+                if (!intersection) {
+                    framesRead[key] = {refSubShape, frame};
+                }
                 if (!isIdentityFrame(frame)) {
                     refSubShape = refSubShape.Moved(
                         TopLoc_Location(Part::TopoShape::convert(frame.toMatrix())));
@@ -5881,7 +5918,86 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         }
     }
 
+
+    // FreeCAD-CH (ops#1455 1b revision 3): a link whose source kept its shape (the same TShape)
+    // and only moved has the move of its sub-shape, in this sketch's coordinates, as the whole
+    // change of its image. When that move maps the sketch's plane onto itself it decides the
+    // side of every signed constraint on the link: kept for a motion, inverted for a reflection
+    // (the plane turned over), and once more for a line whose image runs against the move's
+    // image of the old one. Any other link keeps today's rule (orientConstraintsAfterRebuild)
+    std::map<std::string, Base::Placement> framesNow;
+    const Base::Placement invSketch = Placement.getValue().inverse();
+    for (const auto& [ref, read] : framesRead) {
+        const gp_Trsf location = read.first.Location().Transformation();
+        if (std::abs(location.ScaleFactor() - 1.0) > 1e-12) {
+            continue;
+        }
+        framesNow[ref] = invSketch * read.second
+            * Base::Placement(Part::TopoShape::convert(location));
+    }
+    std::map<std::string, bool> decided;
+    std::set<int> decidedReversed;
+    for (const auto& [ref, now] : framesNow) {
+        auto previous = previousFrames.find(ref);
+        if (previous == previousFrames.end()
+            || previous->second.sub.TShape() != framesRead[ref].first.TShape()) {
+            continue;
+        }
+        const Base::Placement move = now * previous->second.frame.inverse();
+        Base::Vector3d normal(0, 0, 1);
+        move.getRotation().multVec(normal, normal);
+        if (std::abs(std::abs(normal.z) - 1.0) > 1e-9) {
+            continue;
+        }
+        auto image = [&move](const Base::Vector3d& point) {
+            Base::Vector3d mapped;
+            move.multVec(Base::Vector3d(point.x, point.y, 0), mapped);
+            return Base::Vector3d(mapped.x, mapped.y, 0);
+        };
+        bool predicted = true;
+        std::set<int> reversedHere;
+        for (std::size_t index = 0; index < geoms.size() && predicted; ++index) {
+            auto egf = ExternalGeometryFacade::getFacade(geoms[index]);
+            if (egf->getRef() != ref) {
+                continue;
+            }
+            auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
+            if (!line) {
+                continue;
+            }
+            auto old = previous->second.lines.find(GeometryFacade::getId(geoms[index]));
+            if (old == previous->second.lines.end()) {
+                predicted = false;
+                break;
+            }
+            const Base::Vector3d start = image(old->second.first);
+            const Base::Vector3d along = image(old->second.second) - start;
+            const Base::Vector3d direction = line->getEndPoint() - line->getStartPoint();
+            if (along.Length() < Precision::Confusion() || direction.Length() < Precision::Confusion()) {
+                predicted = false;
+                break;
+            }
+            const Base::Vector3d unit = along / along.Length();
+            auto offCarrier = [&start, &unit](const Base::Vector3d& point) {
+                const Base::Vector3d from = point - start;
+                return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
+            };
+            if (offCarrier(line->getStartPoint()) || offCarrier(line->getEndPoint())) {
+                predicted = false;
+                break;
+            }
+            if (direction.Dot(along) < 0.0) {
+                reversedHere.insert(-static_cast<int>(index) - 1);
+            }
+        }
+        if (predicted) {
+            decided[ref] = normal.z < 0.0;
+            decidedReversed.insert(reversedHere.begin(), reversedHere.end());
+        }
+    }
+
     std::set<int> reversedGeoIds;
+    std::set<std::string> unsure;
     for (std::size_t index = 0; index < geoms.size(); ++index) {
         auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
         if (!line) {
@@ -5891,6 +6007,22 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         if (previous != previousLineDirections.end()
             && (line->getEndPoint() - line->getStartPoint()).Dot(previous->second) < 0.0) {
             reversedGeoIds.insert(-static_cast<int>(index) - 1);
+            // today's re-read from the sketch's place, for a line no frame decides, is right
+            // only when the line came back on its old carrier: say so when it didn't
+            const std::string& ref = ExternalGeometryFacade::getFacade(geoms[index])->getRef();
+            const Base::Vector3d unit = previous->second.Length() > Precision::Confusion()
+                ? previous->second / previous->second.Length()
+                : Base::Vector3d();
+            auto before = previousLineEnds.find(GeometryFacade::getId(geoms[index]));
+            if (decided.count(ref) == 0 && before != previousLineEnds.end()) {
+                auto across = [&](const Base::Vector3d& point) {
+                    const Base::Vector3d from = point - before->second;
+                    return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
+                };
+                if (across(line->getStartPoint()) || across(line->getEndPoint())) {
+                    unsure.insert(ref);
+                }
+            }
         }
     }
 
@@ -5926,7 +6058,33 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     }
     rebuildVertexIndex();
 
-    reorientConstraintsOnReversedGeometry(reversedGeoIds);
+    for (const auto& ref : unsure) {
+        Base::Console().warning("%s: the external line from %s turned past 90 degrees or was re-made "
+                                "reversed inside its source; the sides of the constraints on it "
+                                "were read again from the sketch's place (ops#1455)\n",
+                                getFullLabel().c_str(),
+                                ref.c_str());
+    }
+    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver);
+    if (oriented) {
+        *oriented = true;
+    }
+    // the frames read this time, for the next rebuild
+    for (const auto& [ref, frame] : framesNow) {
+        ExternalFrameRecord record;
+        record.sub = framesRead[ref].first;
+        record.frame = frame;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            if (ExternalGeometryFacade::getFacade(geo)->getRef() != ref) {
+                continue;
+            }
+            if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
+                record.lines[GeometryFacade::getId(geo)] = {line->getStartPoint(), line->getEndPoint()};
+            }
+        }
+        record.sides = signedSidesOf(ref);
+        externalFrameRecords.emplace(ref, std::move(record));
+    }
 
     // clean up geometry reference. A link whose geometry is missing stays, so the sketch keeps
     // depending on its source and reports the missing element on every recompute until the user

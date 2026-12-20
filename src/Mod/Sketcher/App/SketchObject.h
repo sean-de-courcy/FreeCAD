@@ -29,6 +29,7 @@
 #include <App/PropertyFile.h>
 #include <Base/Axis.h>
 #include <Base/Bitmask.h>
+#include <TopoDS_Shape.hxx>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PropertyGeometryList.h>
 #include <Mod/Sketcher/App/PropertyConstraintList.h>
@@ -428,8 +429,13 @@ public:
     // geometries but also to add new external geometries. Ideally this should be refactored.
     // With typesOnly it only repairs a type list saved before ops#140 (longer than the links)
     // and leaves the geometry as it is: on open only, since it compares with the saved geometry.
+    // FreeCAD-CH (ops#1455 1b): turnedOver says execute()'s turn-over test fired in this
+    // recompute (the inversion is applied here, to the constraints the source frames don't
+    // decide); oriented, when given, is set once the signed constraints have been oriented.
     void rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd = std::nullopt,
-                                 bool typesOnly = false);
+                                 bool typesOnly = false,
+                                 bool turnedOver = false,
+                                 bool* oriented = nullptr);
     /// The placement that maps what the external link (obj, sub) reads into this sketch's
     /// container, the identity within it (FreeCAD-CH ops#331)
     Base::Placement externalFrame(const App::DocumentObject* obj, const std::string& sub) const;
@@ -1365,6 +1371,31 @@ private:
     /// Re-derive the orientation of every signed constraint that references one of
     /// @p reversedGeoIds, whose projection came back running the other way.
     void reorientConstraintsOnReversedGeometry(const std::set<int>& reversedGeoIds);
+    /// FreeCAD-CH (ops#1455 1b revision 3): orient the signed constraints after a rebuild.
+    /// A constraint whose externals all come from links with a prediction (decided[ref]: the
+    /// link's reflection) has its flag inverted once per reflection and once more when its line
+    /// is in @p decidedReversed; every other one gets today's result: the turn-over inversion
+    /// when @p turnedOver, then the re-read when it references @p reversedGeoIds.
+    void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
+                                       const std::map<std::string, bool>& decided,
+                                       const std::set<int>& decidedReversed,
+                                       bool turnedOver);
+    /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
+    static bool invertSignedSide(Constraint* constr);
+
+    /// FreeCAD-CH (ops#1455 1b revision 3): per link, what its last rebuild read, so the next
+    /// one can tell a motion of the source's frame from a change of its shape. Transient.
+    struct ExternalFrameRecord
+    {
+        TopoDS_Shape sub;       ///< the source sub-shape as read, before externalFrame()
+        Base::Placement frame;  ///< Plm^-1 * externalFrame * the sub-shape's location
+        /// the link's lines as written to ExternalGeo, by geometry id
+        std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
+        /// the sides of the signed constraints touching the link, by constraint index
+        std::vector<std::pair<int, int>> sides;
+    };
+    std::map<std::string, ExternalFrameRecord> externalFrameRecords;
+    std::vector<std::pair<int, int>> signedSidesOf(const std::string& ref) const;
 
     /// Internal helper method for exposeInternalGeometryForType
     /// Add geometry and constraints to `this`, then delete the geometry and constraints in the
