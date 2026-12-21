@@ -1,0 +1,50 @@
+{
+ "approved": "pending (c909): compat-change for files that fail today only",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFilletTouch.testFilletBandBuilds",
+   "integration": "broken",
+   "here": "right",
+   "note": "dz=-1e-11 and -1e-10: OCCT's result invalid, the repair refused, then 'not at the limit'; dz=-1e-9: OCCT not done, then 'not at the limit'. Now dz=0's form (F14 E40 V26, a vertex at each touch), dz=0's volume"
+  },
+  {
+   "case": "TestFilletTouch.testChamferBandBuilds",
+   "integration": "broken",
+   "here": "right",
+   "note": "the chamfer at dz=-1e-11 to -1e-8 failed the same ways; from -1e-7 a strip's overflow refusal fires too and it still fails (R2, not this change)"
+  },
+  {
+   "case": "TestFilletTouch.testBandNamesKept",
+   "integration": "broken",
+   "here": "right",
+   "note": "the base edited from dz=0 into the band: every element but the touches' own keeps its names, no repair (MAK) name at a touch; on integration the fillet fails first"
+  },
+  {
+   "case": "TestFilletTouch.testPastTheBandStillFails",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: at dz=-1e-6 (a lens past the tolerance) the fillet still fails; R2's case"
+  },
+  {
+   "case": "FilletFallbackTest.NotchMouthMeetTest.testOneFloorRoundDroppedParity",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard, B4 parity (RB329): R 2 raises as Onshape fails, R 1 builds"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Chamfer, Part Fillet and Chamfer, that fail today where the band's edge touches a hole's circle (or another circle) on the band's face within Precision::Confusion"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A fillet or chamfer whose band edge touches a hole's circle on the same face within the modelling tolerance, on the side where the hole dips into the band by less than the tolerance, failed with \"Resulting shape is invalid\" or \"not at the limit\". It now builds, in the same form as when the hole just touches: both edges split at one shared vertex. Only results that failed change; a dress-up that builds today, including one the feature's repair builds, keeps its result. A hole dipping into the band by more than the tolerance, but less than about 1e-5 mm, still fails (follow-up). Not changed either: an invalid result that PartDesign's arc run-ons would make valid (they act only on a mitre record), and a touch at a closed edge's seam vertex."
+ },
+ "releaseNote": "A fillet or chamfer whose edge just touches a hole on the same face, by a hair on the overlapping side, now builds instead of failing.",
+ "why": "fork PR (ops#1471 R1, notes/dressup-band-plan-1471.md) adds FilletFallback::Request::touchLimit and touchesAt() in checkStrips (src/Mod/Part/App/FilletFallback.cpp): a strip's far side that touches an edge of its face at one isolated point within Precision::Confusion counts as the limit, asked by touchLimitBuilds() (src/Mod/Part/App/TopoShapeExpansion.cpp) only where makeElementFillet or makeElementChamfer would raise (OCCT failed) or return OCCT's invalid result that Part::checkDressUp's repair can't make valid either, after every other route refused, only where the construction at the limit was asked and a touch is what put a strip at the limit; for an invalid result first after the round's own corrections and the feature's repair, tried on a copy, refused. No result that builds today moves, so no corpus model changes (Tier F on the PR); this record lists the designed cases."
+}

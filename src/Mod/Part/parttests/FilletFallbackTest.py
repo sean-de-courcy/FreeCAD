@@ -12799,6 +12799,47 @@ class NotchMouthMeetTest(unittest.TestCase):
         ]
         self.assertEqual(len(floor), 1)
 
+    def testOneFloorRoundDroppedParity(self):
+        # ops#1471 B4 (RB329): q only on the x > 0 floor line, then R on the mouth chain on y -20 (now
+        # flank line, ellipse, floor line, flank line). Onshape fails at R 2 ("Failed to fillet
+        # selections", a fresh fillet too) and builds at R 1. The fork: R 2 raises (never a silent
+        # result), R 1 builds one valid solid that removes material from the q base
+        base = Part.makeBox(40, 40, 20, V(-20, -20, -10))
+        pts = [V(1.113, -20.0, 2.0), V(0.0, -16.247, 2.0), V(-1.113, -20.0, 2.0)]
+        d0 = pts[0] - pts[1]
+        d0.normalize()
+        d1 = pts[-1] - pts[-2]
+        d1.normalize()
+        poly = [pts[0] + d0 * (1.0 / abs(d0.y))] + pts + [pts[-1] + d1 * (1.0 / abs(d1.y))]
+        box = base.cut(Part.Face(Part.makePolygon(poly + [poly[0]])).extrude(V(0, 0, 9)))
+        floor = [
+            e
+            for e in box.Edges
+            if e.Curve.TypeId == "Part::GeomLine"
+            and abs(e.BoundBox.ZMin - 2) < 1e-9
+            and abs(e.BoundBox.ZMax - 2) < 1e-9
+            and abs(e.BoundBox.YMin + 20) < 1e-9
+            and e.BoundBox.YMax > -20 + 1e-6
+            and e.BoundBox.XMax > 0.5
+        ]
+        self.assertEqual(len(floor), 1)
+        q = box.makeFillet(1.0, floor)
+        chain = [
+            e
+            for e in q.Edges
+            if abs(e.BoundBox.YMin + 20) < 1e-9
+            and abs(e.BoundBox.YMax + 20) < 1e-9
+            and abs(e.BoundBox.XMin) < 2.5
+            and abs(e.BoundBox.XMax) < 2.5
+        ]
+        self.assertEqual(len(chain), 4)
+        with self.assertRaises(Part.OCCError):
+            q.makeFillet(2.0, chain)
+        result = q.makeFillet(1.0, chain)
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertLess(result.Volume, q.Volume - 1e-3)
+
 
 class NotchMouthsInOneSelectionTest(unittest.TestCase):
     """ops#1233 (RB245-246): several of NotchMouthMeetTest's V-notch mouths filleted in one selection.

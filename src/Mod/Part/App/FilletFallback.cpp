@@ -13859,6 +13859,94 @@ bool liesOn(const TopoDS_Edge& edge, const FarSide& side)
     return true;
 }
 
+/** ops#1471 R1 (Request::touchLimit): whether edge touches the far side at one isolated point
+ * within linearTolerance, inside the edge and on the strip's contact faces: a line and a circle in
+ * one plane (a hole on a plane wall, its circle tangent to the band's edge or crossing it by less
+ * than the tolerance), or two circles in one plane. Never coincident circles (they run together),
+ * never a point at one of the edge's ends
+ */
+bool touchesAt(const TopoDS_Edge& edge, const FarSide& side, const std::vector<TopoDS_Shape>& contacts)
+{
+    try {
+        BRepAdaptor_Curve curve(edge);
+        const bool edgeCircle = curve.GetType() == GeomAbs_Circle;
+        if (!edgeCircle && !(curve.GetType() == GeomAbs_Line && !side.line)) {
+            return false;
+        }
+        constexpr double angular = 1e-9;
+        // The circle, and the other curve: a line or a second circle
+        const gp_Circ circle = edgeCircle ? curve.Circle() : side.circ;
+        const gp_Pln plane(circle.Location(), circle.Axis().Direction());
+        const gp_Pnt centre = circle.Location();
+        gp_Pnt at;
+        double gap = 0.0;
+        const bool otherLine = edgeCircle ? side.line : true;
+        if (otherLine) {
+            const gp_Lin line = edgeCircle ? side.lin : curve.Line();
+            if (std::abs(line.Direction().Dot(plane.Axis().Direction())) > angular
+                || plane.Distance(line.Location()) > linearTolerance) {
+                return false;
+            }
+            const double along = gp_Vec(line.Location(), centre).Dot(gp_Vec(line.Direction()));
+            const gp_Pnt foot = line.Location().Translated(gp_Vec(line.Direction()) * along);
+            const double d = centre.Distance(foot);
+            if (d <= linearTolerance) {
+                return false;
+            }
+            gap = std::abs(d - circle.Radius());
+            at = centre.Translated(gp_Vec(centre, foot) * (circle.Radius() / d));
+        }
+        else {
+            const gp_Circ other = side.circ;
+            if (!other.Axis().Direction().IsParallel(circle.Axis().Direction(), angular)
+                || plane.Distance(other.Location()) > linearTolerance) {
+                return false;
+            }
+            const double d = centre.Distance(other.Location());
+            if (d <= linearTolerance) {
+                return false;  // concentric, or the same circle
+            }
+            const gp_Vec towards(centre, other.Location());
+            const double r1 = circle.Radius();
+            const double r2 = other.Radius();
+            const double outside = std::abs(d - (r1 + r2));
+            const double inside = std::abs(d - std::abs(r1 - r2));
+            gap = std::min(outside, inside);
+            const double sense = outside <= inside || r1 > r2 ? 1.0 : -1.0;
+            at = centre.Translated(towards * (sense * r1 / d));
+        }
+        if (gap > linearTolerance) {
+            return false;
+        }
+        // Inside the edge, away from its ends
+        TopoDS_Vertex ends[2];
+        TopExp::Vertices(edge, ends[0], ends[1]);
+        for (const auto& end : ends) {
+            if (!end.IsNull()
+                && BRep_Tool::Pnt(end).Distance(at)
+                    <= std::max(linearTolerance, BRep_Tool::Tolerance(end)) * 10.0) {
+                return false;
+            }
+        }
+        const TopoDS_Vertex point = BRepBuilderAPI_MakeVertex(at);
+        BRepExtrema_DistShapeShape onEdge(point, edge);
+        if (!onEdge.IsDone() || onEdge.Value() > 10.0 * linearTolerance) {
+            return false;
+        }
+        // On the strip: within the tolerance of one of its contact faces
+        for (const auto& contact : contacts) {
+            BRepExtrema_DistShapeShape onContact(point, contact);
+            if (onContact.IsDone() && onContact.Value() <= 10.0 * linearTolerance) {
+                return true;
+            }
+        }
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    return false;
+}
+
 bool coincide(const FarSide& a, const FarSide& b)
 {
     if (a.line != b.line) {
@@ -14535,6 +14623,7 @@ bool checkStrips(
     const std::vector<Tool>& tools,
     const std::vector<Overlap>& overlaps,
     bool limitOnly,
+    bool* touchLimit,
     const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
     const TopTools_IndexedMapOfShape& selected,
     std::vector<const Tool*>& fusedOff,
@@ -14762,6 +14851,15 @@ bool checkStrips(
             }
             for (TopExp_Explorer it(group.face, TopAbs_EDGE); it.More() && !atLimit; it.Next()) {
                 atLimit = liesOn(TopoDS::Edge(it.Current()), strip->farSide);
+            }
+            // ops#1471 R1: a hole whose circle touches the far side within tolerance
+            for (TopExp_Explorer it(group.face, TopAbs_EDGE); touchLimit && it.More() && !atLimit;
+                 it.Next()) {
+                atLimit = touchesAt(TopoDS::Edge(it.Current()), strip->farSide, strip->contacts);
+                if (atLimit) {
+                    *touchLimit = true;
+                    FC_LOG("dress-up: the touch limit holds on a hole's edge (ops#1471)");
+                }
             }
             for (const auto* other : group.strips) {
                 if (other != strip && other->farSide.valid
@@ -20315,6 +20413,7 @@ TopoDS_Shape constructShape(
                              tools,
                              overlaps,
                              limitOnly && !reflex.any(),
+                             request.touchLimit,
                              ctx.edgeFaces,
                              ctx.selected,
                              fusedOff,
