@@ -691,7 +691,8 @@ names it.
 | `fix/i1464-rim-order` | fix | ops#1464 | fork PR 736 | `fix/i1464-rim-names` `091278bb6f` | `6d84277068` (fork PR 740), 2026-12-21 | never (fork tests: the ribbed-rim cases break loud until ops#1472) |
 | `fix/i1472-pick-neighbours` | fix | ops#1472 | fork PR 740 | `fix/i1464-rim-order` `66e869bcac` | `273358b016` (fork PR 745), 2026-12-21 | never (fork tests: the ribbed-rim cases resolve warned) |
 | `fix/i1385-keep-name` | fix | ops#1385 | - | `integration` `ea729343c8` | `5c141f641f` (fork PR 743), 2026-12-21 | never (fork fix; a migration's pass-through refusal keeps the reference's saved name) |
-| `fix/i1303-dressup-postcondition` | fix | ops#1303 | - | `integration` `81346e7567` | (fork PR 748) | never (fork fix; the dress-up contract judges PD Fillet's late routes, report-only) |
+| `fix/i1303-dressup-postcondition` | fix | ops#1303 | - | `integration` `81346e7567` | `0fe809be4f` (fork PR 748), 2026-12-21 | never (fork fix; the dress-up contract judges PD Fillet's late routes, report-only) |
+| `fix/i1463-scoped-ref-update` | fix | ops#1463 | - | `integration` `bffec4921d` | (fork PR 747) | never (fork fix; the end-of-open reference update takes only the opened documents' references, and a reference whose Link path broke waits for the next attach) |
 
 ## Fork-only commits in carried topics
 
