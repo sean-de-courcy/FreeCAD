@@ -137,6 +137,14 @@ struct Request
     /// caller only where OCCT failed or left a face of zero width, so that nothing OCCT builds
     /// changes
     bool pastBothFaces = false;
+    /// FreeCAD-CH ops#1471 R1 (notes/dressup-band-plan-1471.md): at the limit (limitOnly), a strip's
+    /// far side that touches an edge of its face at one isolated point within Precision::Confusion
+    /// counts as the limit too: a hole's circle tangent to the band's edge, or crossing it by less
+    /// than the tolerance. Set by the dress-up only where OCCT failed, or where its result is
+    /// invalid and the feature's repair can't make it valid, after every other route refused, so
+    /// that nothing that builds today moves. Null: off; else on, and set true where a touch is
+    /// what put a strip at the limit (the caller takes the result only then)
+    bool* touchLimit = nullptr;
     /// The fillet's mitre corners only (ops#941, notes/fillet-corner-mitre-941.md section 4): no
     /// rim route and no route under an overhang, the strips checked below the limit too, and a
     /// refusal before any Boolean unless every selected edge ends at two corners of

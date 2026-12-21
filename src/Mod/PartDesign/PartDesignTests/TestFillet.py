@@ -2087,3 +2087,91 @@ class TestFilletArcCorners(unittest.TestCase):
         self.assertAlmostEqual(
             second.Shape.Volume - fillet.Shape.Volume, before - self._volume_before, places=6
         )
+
+
+class TestFilletSplitEdge(unittest.TestCase):
+    """ops#1471 B2 (notes/dressup-band-plan-1471.md, test 6): a fillet r 2 on a pad's top front
+    edge, then the sketch's front line split by the sketcher's split tool and a notch 4 wide, 4 deep
+    put in its middle. As in Onshape (hub 6, P2), the fillet runs on both pieces: the reference
+    continues (tier 4) onto the two edges either side of the notch, and each blend is a cylinder of
+    radius 2 on the axis y 2, z 8, as long as its piece (18). Designed geometry only. A line
+    deleted and drawn again has a new id and is a different case, not tested here."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("PartDesignTestFilletSplitEdge")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def testSplitPickedEdgeKeepsBoth(self):
+        """Splitting the sketch line under a filleted edge keeps the round on both pieces.
+
+        Named difference from Onshape (ops#1471, oracle ore9): on the same edit,
+        Onshape keeps the fillet on the left piece only, with no warning. FreeCAD-CH
+        keeps both pieces on purpose, since that is the result that survives the edit
+        (c909's ruling, ops#1471 comment 7913973680). Don't change it to match.
+        """
+        import Sketcher
+
+        V = FreeCAD.Vector
+
+        def line(a, b):
+            return Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0))
+
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+        sketch.AttachmentSupport = [(body.Origin.OriginFeatures[3], "")]
+        sketch.MapMode = "FlatFace"
+        corners = [(0, 0), (40, 0), (40, 20), (0, 20)]
+        for i in range(4):
+            sketch.addGeometry(line(corners[i], corners[(i + 1) % 4]))
+        for i in range(4):
+            sketch.addConstraint(Sketcher.Constraint("Coincident", i, 2, (i + 1) % 4, 1))
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = sketch
+        pad.Length = 10
+        self.doc.recompute()
+        picked = [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(pad.Shape.Edges)
+            if abs(e.CenterOfMass.y) < 1e-9 and abs(e.CenterOfMass.z - 10) < 1e-9
+        ]
+        self.assertEqual(len(picked), 1)
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (pad, picked)
+        fillet.Radius = 2
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+
+        # the edit: the front line split at x 18 and x 22, the middle piece removed, the notch drawn
+        sketch.delConstraint(0)
+        sketch.delConstraint(sketch.ConstraintCount - 1)
+        sketch.split(0, V(18, 0, 0))
+        sketch.split(sketch.GeometryCount - 1, V(22, 0, 0))
+        middle = [
+            i
+            for i, g in enumerate(sketch.Geometry)
+            if abs(g.StartPoint.y) < 1e-9
+            and abs(g.EndPoint.y) < 1e-9
+            and abs((g.StartPoint.x + g.EndPoint.x) / 2 - 20) < 1e-9
+        ]
+        self.assertEqual(len(middle), 1)
+        sketch.delGeometry(middle[0])
+        for a, b in (((18, 0), (18, 4)), ((18, 4), (22, 4)), ((22, 4), (22, 0))):
+            sketch.addGeometry(line(a, b))
+        self.doc.recompute()
+
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertEqual(len(fillet.Base[1]), 2, fillet.Base[1])
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        blends = []
+        for f in shape.Faces:
+            s = f.Surface
+            if isinstance(s, Part.Cylinder) and abs(s.Radius - 2) < 1e-7:
+                self.assertLess(abs(abs(s.Axis.x) - 1), 1e-9)
+                self.assertAlmostEqual(s.Center.y, 2, delta=1e-6)
+                self.assertAlmostEqual(s.Center.z, 8, delta=1e-6)
+                xs = [v.X for v in f.Vertexes]
+                blends.append((min(xs), max(xs)))
+        self.assertEqual(sorted((round(a, 6), round(b, 6)) for a, b in blends), [(0, 18), (22, 40)])

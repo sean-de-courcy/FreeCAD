@@ -8774,6 +8774,9 @@ struct DressUpOutcome
     /// OCCT's maker read the null page while it built (ops#1221): its failure
     KernelBudget::NullRead nullRead {KernelBudget::NullRead::None};
     bool constructed {false};
+    /// buildDressUp() asked the construction at the limit after OCCT (not the preferred route
+    /// alone): where the touch limit (ops#1471 R1) may be asked after it
+    bool limitAsked {false};
     /// Constructed before OCCT ran (FilletFallback::preferConstruction()): the maker wasn't built
     bool preferred {false};
     /// Constructed before OCCT ran by the vertex mitres' scope (FilletFallback::mitreVertices(),
@@ -9879,6 +9882,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     && !request.widerScope;
                 const bool fuzzyBefore = request.overhangFuzzy;
                 request.overhangFuzzy = fuzzyBefore && !widerLater;
+                out.limitAsked = true;
                 out.constructed
                     = FilletFallback::construct(base, edges, request, out.construction, &out.reason);
                 request.overhangFuzzy = fuzzyBefore;
@@ -10028,6 +10032,96 @@ bool finishConstruction(TopoShape& result, DressUpOutcome& outcome, const TopoSh
         outcome.reason = e.what();
     }
     return false;
+}
+
+void makeRoundCanonical(TopoShape& round, const TopoShape& base, double radius);
+
+/** FreeCAD-CH ops#1471 R1 (notes/dressup-band-plan-1471.md): the exact construction once more with
+ * the touch limit (Request::touchLimit), where every route refused and the dress-up would raise
+ * (OCCT failed: invalidMaker null), or would return OCCT's invalid result (invalidMaker its maker)
+ * that the feature's repair can't make valid either, as tried on a copy here. A band whose edge
+ * touches a hole within tolerance, which OCCT and the limit's rules both refuse. Its result is
+ * named into result; false leaves everything as it was, and the caller's error or note stands
+ */
+bool touchLimitBuilds(
+    TopoShape& result,
+    const TopoShape& input,
+    const std::vector<TopoShape>& inputEdges,
+    const FilletFallback::Request& request,
+    const DressUpOutcome& asked,
+    BRepFilletAPI_LocalOperation* invalidMaker,
+    double canonicalRadius,
+    const char* op,
+    const char* what
+)
+{
+    // Only after the construction at the limit refused (not where the preferred route or the
+    // chamfer's varying angle stood in for it): R1 relaxes that one refusal
+    if (!asked.limitAsked || request.varyingAngle) {
+        return false;
+    }
+    if (invalidMaker) {
+        // The result's own corrections, then the feature's check, repair many invalid results
+        // (makeRoundCanonical(), Part::checkDressUp()): those stay. Where the corrections refuse,
+        // today's route (buildAcrossRecess() or the error) stands too. Not tried here: PartDesign's
+        // arc run-ons before its check (FeatureFillet.cpp), which act only on a mitre record
+        TopoShape trial(invalidMaker->Shape());
+        try {
+            if (canonicalRadius > 0) {
+                makeRoundCanonical(trial, input, canonicalRadius);
+            }
+            if (Part::checkDressUp(trial, input, Part::LooseParts::drop)) {
+                return false;
+            }
+        }
+        catch (const Standard_Failure&) {
+            return false;
+        }
+        catch (const Base::Exception&) {
+            return false;
+        }
+        if (KernelBudget::pastDeadline()) {
+            return false;
+        }
+    }
+    bool held = false;
+    FilletFallback::Request touch(request);
+    touch.touchLimit = &held;
+    touch.limitOnly = true;
+    // As buildDressUp() asks it where OCCT failed
+    touch.widerScope = touch.widerScope || !invalidMaker;
+    touch.pastBothFaces = touch.pastBothFaces || !invalidMaker;
+    touch.overhangFuzzy = false;
+    std::vector<TopoDS_Shape> edges;
+    edges.reserve(inputEdges.size());
+    for (const auto& edge : inputEdges) {
+        edges.push_back(edge.getShape());
+    }
+    auto outcome = std::make_shared<DressUpOutcome>();
+    KernelBudget::run(
+        what,
+        [base = input.getShape(), edges, touch, outcome](const Message_ProgressRange& /*range*/) {
+            outcome->constructed = FilletFallback::construct(
+                base,
+                edges,
+                touch,
+                outcome->construction,
+                &outcome->reason
+            );
+        }
+    );
+    if (!outcome->constructed || !held) {
+        FC_LOG(what << ": the touch limit refused too: "
+                    << (outcome->constructed ? "no touch put a strip at the limit" : outcome->reason));
+        return false;
+    }
+    if (!finishConstruction(result, *outcome, input, op)) {
+        return false;
+    }
+    FC_MSG(what << ": built by the exact construction where a hole touches its band within "
+                   "tolerance (ops#1471)"
+                << (invalidMaker ? "; the repair warnings above were its trial of OCCT's result" : ""));
+    return true;
 }
 
 /// OCCT's contours, each in its order, as the maker reports them after Add()
@@ -12552,6 +12646,21 @@ TopoShape& TopoShape::makeElementFillet(
             && roundReflexGroupsFirst(*this, shape, edges, radius1, op)) {
             return *this;
         }
+        // ops#1471 R1: a band that touches a hole within tolerance, before the error or the note
+        if ((outcome->failed || outcome->invalid)
+            && touchLimitBuilds(
+                *this,
+                input,
+                inputEdges,
+                request,
+                *outcome,
+                outcome->failed ? nullptr : mkFillet.get(),
+                radius1 == radius2 ? radius1 : 0.0,
+                op,
+                "The fillet"
+            )) {
+            return *this;
+        }
         if (outcome->failed) {
             // ops#1038: where the mitre run-ons refused a corner, their reason is the user's too
             // (it went only to the log, and the message named the construction's ellipse edge)
@@ -13276,6 +13385,22 @@ TopoShape& TopoShape::makeElementChamfer(
             }
             if (setbacksDiffer) {
                 continue;  // w on every edge
+            }
+            // ops#1471 R1, as the fillet's
+            if ((outcome->failed || outcome->invalid)
+                && touchLimitBuilds(
+                    *this,
+                    input,
+                    inputEdges,
+                    request,
+                    *outcome,
+                    outcome->failed ? nullptr : &mkChamfer,
+                    0.0,
+                    op,
+                    "The chamfer"
+                )) {
+                keepOcctNarrowest();
+                return *this;
             }
             if (outcome->failed) {
                 raiseDressUpError(mkChamfer, outcome->occtError, outcome->reason);

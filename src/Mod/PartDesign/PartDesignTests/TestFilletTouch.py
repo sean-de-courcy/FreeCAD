@@ -10,7 +10,8 @@
 # at the touch point with one shared vertex, as OCCT builds it where the band overlaps the hole by a
 # hair (dz=-1e-8). Before ops#1471 the topology flipped on noise: dz=+1e-9 gave 4 edges and
 # 2 vertices fewer than dz=0, and an edit and its undo renumbered the features after the fillet.
-# The band from -1e-11 to -1e-9 (and -1e-6) still fails, its own item.
+# The band from -1e-11 to -1e-9 builds by the exact construction's touch limit (R1,
+# notes/dressup-band-plan-1471.md); -1e-6 still fails, its own item (R2).
 
 import os
 import tempfile
@@ -29,6 +30,10 @@ TOUCH_POINTS = (V(40, 0, 18), V(-40, 0, 18))
 # (its own failure band, ops#1471's step 2); 1e-9 builds once the touch is cut before the result is
 # judged
 CHAMFER_TOUCHING = (0.0, 1e-12, -1e-12, 1e-10, 1e-9)
+# The failure band (ops#1471 R1): OCCT's result invalid (-1e-11, -1e-10) or OCCT not done (-1e-9, and
+# the chamfer's -1e-8), and the limit's rules refused; the touch limit builds them
+BAND = (-1e-11, -1e-10, -1e-9)
+CHAMFER_BAND = (-1e-11, -1e-10, -1e-9, -1e-8)
 
 
 def channel(dz):
@@ -57,6 +62,28 @@ def roundedChannel(dz):
                 ]
             ),
             Part.Arc(V(40, -25, 18), V(32 + c, -25, 18 - c), V(32, -25, 10)).toShape(),
+        ]
+    )
+    u = Part.Face(profile).extrude(V(0, 50, 0))
+    return u.cut(Part.makeCylinder(5, 120, V(-60, 0, 23 + dz), V(1, 0, 0)))
+
+
+def chamferedChannel(dz):
+    """The channel with its floor/wall corners chamfered 8 x 8 in its profile (no dress-up), the hole
+    cut at 23 + dz: the chamfer's expected solid"""
+    profile = Part.makePolygon(
+        [
+            V(32, -25, 10),
+            V(-32, -25, 10),
+            V(-40, -25, 18),
+            V(-40, -25, 40),
+            V(-50, -25, 40),
+            V(-50, -25, 0),
+            V(50, -25, 0),
+            V(50, -25, 40),
+            V(40, -25, 40),
+            V(40, -25, 18),
+            V(32, -25, 10),
         ]
     )
     u = Part.Face(profile).extrude(V(0, 50, 0))
@@ -97,6 +124,13 @@ def names(shape):
             assert k not in found, k
             found[k] = sorted(mapped or [])
     return found
+
+
+def bandReach(dz):
+    """How far from the touch point the band's vertex may lie where the hole dips by d = -dz: the
+    curves cross sqrt(2 r d) either side of it and are tangent between, so a vertex anywhere there
+    is on both within the tolerance (the turned base puts it at a crossing)"""
+    return 1e-6 + 2 * (2 * 5 * abs(min(dz, 0.0))) ** 0.5
 
 
 def topology(shape):
@@ -157,7 +191,7 @@ class TestFilletTouch(unittest.TestCase):
         self.doc.recompute()
         return base, feature
 
-    def checkTouch(self, feature, dz, counts=(14, 40, 26), points=TOUCH_POINTS):
+    def checkTouch(self, feature, dz, counts=(14, 40, 26), points=TOUCH_POINTS, reach=1e-6):
         what = "%s at dz=%g" % (feature.Name, dz)
         self.assertNotIn("Invalid", feature.State, what + ": " + feature.getStatusString())
         shape = feature.Shape
@@ -167,7 +201,7 @@ class TestFilletTouch(unittest.TestCase):
         )
         # A vertex at each touch, shared by the band's edge and the hole's circle on the wall
         for point in points:
-            atPoint = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < 1e-6]
+            atPoint = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < reach]
             self.assertEqual(len(atPoint), 1, "%s: vertex at %s" % (what, point))
             edges = [e for e in shape.Edges if any(v.isSame(atPoint[0]) for v in e.Vertexes)]
             self.assertEqual(len(edges), 4, "%s: edges at %s" % (what, point))
@@ -196,6 +230,70 @@ class TestFilletTouch(unittest.TestCase):
             with self.subTest(dz=dz):
                 base, chamfer = self.dressUp("Chamfer", dz)
                 self.checkTouch(chamfer, dz, counts)
+
+    def checkBand(self, feature, dz, counts, volume):
+        """The band's result: dz=0's topology with a vertex at each touch (checkTouch), the volume of
+        dz=0's within 1e-6 relative, and no face of the hole's lens on the walls below the band's
+        edge (z 18, a plane face in x=+-40 whose top is at or under it)"""
+        self.checkTouch(feature, dz, counts, points=self.points(), reach=bandReach(dz))
+        shape = feature.Shape
+        # Each touch's vertex on both the hole's circle (on the wall, about (x, 0, 23 + dz), r 5) and
+        # the band's edge (z 18) within the tolerance, in the model's own frame
+        back = self.placement.inverse() if self.placement is not None else App.Placement()
+        for point in self.points():
+            vertex = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < bandReach(dz)][0]
+            p = back.multVec(vertex.Point)
+            self.assertLess(abs(abs(p.x) - 40), 2e-7, "dz=%g: off the wall" % dz)
+            self.assertLess(abs(p.z - 18), 2e-7, "dz=%g: off the band's edge" % dz)
+            self.assertLess(
+                abs((p.y**2 + (p.z - 23 - dz) ** 2) ** 0.5 - 5), 2e-7, "dz=%g: off the hole" % dz
+            )
+        self.assertAlmostEqual(shape.Volume / volume, 1.0, delta=1e-6, msg="dz=%g" % dz)
+        if self.placement is None:
+            lens = [
+                f
+                for f in shape.Faces
+                if f.Surface.__class__.__name__ == "Plane"
+                and abs(abs(f.BoundBox.XMin) - 40) < 1e-6
+                and f.BoundBox.XLength < 1e-6
+                and f.BoundBox.ZMax <= 18 + 1e-6
+            ]
+            self.assertEqual(lens, [], "dz=%g: a lens face on the wall" % dz)
+
+    def testFilletBandBuilds(self):
+        """ops#1471 R1: in the failure band the fillet builds dz=0's form (it failed before: OCCT's
+        result invalid and the repair refused, or OCCT not done, and then not at the limit)"""
+        base, fillet = self.dressUp("Fillet", 0.0)
+        volume = fillet.Shape.Volume
+        self.assertAlmostEqual(volume / roundedChannel(0.0).Volume, 1.0, delta=1e-9)
+        for dz in BAND:
+            with self.subTest(dz=dz):
+                base, fillet = self.dressUp("Fillet", dz)
+                self.checkBand(fillet, dz, (14, 40, 26), volume)
+
+    def testChamferBandBuilds(self):
+        """ops#1471 R1: the chamfer's band (to -1e-8; from -1e-7 a strip's overflow refuses too)"""
+        base, chamfer = self.dressUp("Chamfer", 0.0)
+        shape = chamfer.Shape
+        counts = (len(shape.Faces), len(shape.Edges), len(shape.Vertexes))
+        volume = shape.Volume
+        self.assertAlmostEqual(volume / chamferedChannel(0.0).Volume, 1.0, delta=1e-9)
+        for dz in CHAMFER_BAND:
+            with self.subTest(dz=dz):
+                base, chamfer = self.dressUp("Chamfer", dz)
+                self.checkBand(chamfer, dz, counts, volume)
+
+    def testPastTheBandStillFails(self):
+        """ops#1471 R1's guard: where the hole dips into the band by more than the tolerance (dz=-1e-6,
+        a lens 6.3e-3 long on the wall), the touch limit doesn't hold and the fillet fails as before
+        (R2's case: a contact face left after the fuse)"""
+        base, fillet = self.dressUp("Fillet", -1e-6)
+        self.assertIn("Invalid", fillet.State)
+
+    def testBandNamesKept(self):
+        """ops#1471 R1: the base edited from dz=0 into the band: every element but the touches' own
+        keeps its names, and no piece at a touch carries a repair (MAK) name"""
+        self.namesAcross(BAND, skipTouches=True, makFree=True)
 
     def testPartFilletOnAPlacedBase(self):
         """The Part workbench's Fillet, on a base with a placement: its edges carry a location"""
@@ -352,7 +450,7 @@ class TestFilletTouch(unittest.TestCase):
             self.doc.recompute()
             self.assertEqual(names(fillet.Shape), before, "recompute %d" % (i + 1))
 
-    def namesAcross(self, dzs, skipTouches=False, swapBand=False, refine=False):
+    def namesAcross(self, dzs, skipTouches=False, swapBand=False, refine=False, makFree=False):
         base, fillet = self.dressUp("Fillet", 0.0)
         if refine:
             fillet.Refine = True
@@ -387,11 +485,25 @@ class TestFilletTouch(unittest.TestCase):
             with self.subTest(dz=dz):
                 base.Shape = self.base(dz)
                 self.doc.recompute()
-                self.checkTouch(fillet, dz, points=self.points())
+                self.checkTouch(
+                    fillet, dz, points=self.points(), reach=bandReach(dz) if makFree else 1e-6
+                )
                 after = names(fillet.Shape)
                 swap = partner if dz != 0.0 else {}
                 expected = {k: before[swap.get(k, k)] for k in before}
                 changed = sorted(k for k in before if near(after, k) != expected[k])
+                if makFree and dz != 0.0:
+                    shape = fillet.Shape
+                    for point in self.points():
+                        vertex = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < bandReach(dz)][0]
+                        atTouch = [("Vertex", vertex)] + [
+                            ("Edge", e) for e in shape.Edges if any(v.isSame(vertex) for v in e.Vertexes)
+                        ]
+                        for kind, element in atTouch:
+                            mapped = near(after, key(kind, element))
+                            self.assertTrue(mapped, "dz=%g: an unnamed %s at a touch" % (dz, kind))
+                            for name in mapped:
+                                self.assertNotIn(";MAK", name, "dz=%g: a repair name" % dz)
                 self.assertEqual(changed, [], "dz=%g: %s" % (dz, [(before[k], near(after, k)) for k in changed][:3]))
 
     def testNamesKeptAcrossAnEdit(self):
@@ -437,8 +549,11 @@ class TestFilletTouchPlaced(TestFilletTouch):
     placement = App.Placement(V(7, -3, 11), App.Rotation(V(1, 2, 3), 30))
 
 
-# The turned and placed variants run the name tests only
+# The turned and placed variants run the name tests, and the band's (ops#1471 R1: a located base)
 NAME_TESTS = {
+    "testFilletBandBuilds",
+    "testChamferBandBuilds",
+    "testBandNamesKept",
     "testChamferNamesKept",
     "testNamesRepeat",
     "testNamesKeptAcrossAnEdit",
