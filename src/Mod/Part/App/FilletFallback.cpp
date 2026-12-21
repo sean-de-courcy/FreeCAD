@@ -1520,6 +1520,10 @@ struct Tool
         gp_Pnt vertex;     // where they meet
         bool cap = false;  // the face is on the end face's own surface (capSurfaces)
         TopoDS_Face beyond;  // a blend's continuation past its end, split by with the face (blendBeyond)
+        /// On past a tangent arc's far end (ops#1471 F047): the area of what the surface cut off the
+        /// tool before in the plane the two tools share, the section that enters this one
+        bool onward = false;
+        double entering = 0.0;
     };
     std::vector<PassOn> passOn;
     /// The end faces (not planes) whose surfaces trim the tool: a strip that runs off its face
@@ -9581,7 +9585,8 @@ SurfaceReach trimContinuation(
     const Context& ctx,
     Tool& tool,
     const EdgeData& data,
-    const Tool::PassOn& pass
+    const Tool::PassOn& pass,
+    double& entering
 )
 {
     if (data.closed) {
@@ -9624,6 +9629,7 @@ SurfaceReach trimContinuation(
     int count = 0;
     double removed = 0.0;
     bool onward = false;
+    entering = 0.0;
     BRep_Builder builder;
     TopoDS_Compound away;
     builder.MakeCompound(away);
@@ -9637,7 +9643,10 @@ SurfaceReach trimContinuation(
         builder.Add(away, it.Current());
         removed += volumeOf(it.Current());
         for (TopExp_Explorer face(it.Current(), TopAbs_FACE); face.More(); face.Next()) {
-            onward = onward || inPlane(face.Current(), farEnd);
+            if (inPlane(face.Current(), farEnd)) {
+                onward = true;
+                entering += areaOf(face.Current());
+            }
         }
     }
     if (holding != 1) {
@@ -9650,6 +9659,31 @@ SurfaceReach trimContinuation(
         // The surface passes the vertex only: the tool is not cut by it. A strip of it that runs off
         // into that end face is then a strip into a wall (checkRunOff; #105's R 1 arcs, 0.02 past
         // the blend's foot beside the vertex), and a touch at the vertex alone is passed there
+        if (pass.onward) {
+            // The tool before was cut through the plane it shares with this one, so this one must be
+            // too, unless what it keeps is under the volume check's own tolerance (ops#1471 F047: the
+            // surface ends 1.3e-3 past the plane in the cusp where the round meets the face beyond
+            // its strip, a sheet that can't divide the tool). What enters is the section cut off the
+            // tool before; it can't run on further than the surface does inside this tool
+            double reach = 0.0;
+            const TopoDS_Shape inside = commonOf(sheetWith(pass.face, pass.beyond), tool.solid);
+            gp_Pnt sharedPoint;
+            gp_Vec along;
+            curve.D1(sharedAt, sharedPoint, along);
+            along.Normalize();
+            for (TopExp_Explorer it(inside, TopAbs_EDGE); it.More(); it.Next()) {
+                BRepAdaptor_Curve side(TopoDS::Edge(it.Current()));
+                for (int k = 0; k <= 20; ++k) {
+                    double t = side.FirstParameter()
+                        + k * (side.LastParameter() - side.FirstParameter()) / 20;
+                    reach = std::max(reach, std::abs(gp_Vec(pass.vertex, side.Value(t)).Dot(along)));
+                }
+            }
+            const double length = GCPnts_AbscissaPoint::Length(curve);
+            if (reach > 0.01 * length || pass.entering * reach > volumeTolerance * tool.volume) {
+                refuse("the surface of an end face runs on into a tangent edge's tool it does not cut");
+            }
+        }
         return SurfaceReach::Untouched;
     }
     if (onward) {
@@ -20179,7 +20213,6 @@ TopoDS_Shape constructShape(
     for (const auto& tool : edgeTools) {
         passes.insert(passes.end(), tool.passOn.begin(), tool.passOn.end());
     }
-    const size_t trimmedFirst = passes.size();
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> reached;  // (the surface, the edge it trims)
     for (size_t w = 0; w < passes.size(); ++w) {
         const Tool::PassOn pass = passes[w];
@@ -20214,11 +20247,8 @@ TopoDS_Shape constructShape(
         if (!next->overflowFaces.empty()) {
             refuse("the surface of an end face reaches an overflowing arc's tool");
         }
-        SurfaceReach reach = trimContinuation(ctx, *next, *nextData, pass);
-        if (reach == SurfaceReach::Untouched && w >= trimmedFirst) {
-            // The tool before was cut through the plane it shares with this one: this one is too
-            refuse("the surface of an end face runs on into a tangent edge's tool it does not cut");
-        }
+        double entering = 0.0;
+        SurfaceReach reach = trimContinuation(ctx, *next, *nextData, pass, entering);
         if (reach != SurfaceReach::PastFarEnd) {
             continue;
         }
@@ -20253,7 +20283,14 @@ TopoDS_Shape constructShape(
             continue;  // the tool ends on the plane there, and nothing lies beyond it
         }
         passes.push_back(
-            {pass.face, pass.endFace, onward, BRep_Tool::Pnt(farVertex), pass.cap, pass.beyond}
+            {pass.face,
+             pass.endFace,
+             onward,
+             BRep_Tool::Pnt(farVertex),
+             pass.cap,
+             pass.beyond,
+             true,
+             entering}
         );
     }
     for (auto& tool : edgeTools) {
