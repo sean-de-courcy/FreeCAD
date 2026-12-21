@@ -696,7 +696,8 @@ names it.
 | `fix/i1471-fillet-touch` | fix | ops#1471 | - | `integration` `ea729343c8` | `90c639ee21` (fork PR 741), 2026-12-21 | never (fork fix; a dress-up's touch always has its vertex) |
 | `fix/i1471-canonical-names` | fix | ops#1471 | - | `fix/i1471-fillet-touch` `a78698ad28` | `080e59d652` (fork PR 749), 2026-12-21 | never (fork fix; one set of names across a fillet's touch) |
 | `cand/train5-2485066d` | infra | ops#1303 | - | `integration` `5c141f641f` | `85a88f09c7` (fork PR 761), 2026-12-21 | never (train 5: 746, 752, 753, 760 after 745, 743, 748, 747, 741, 749) |
-| `infra/train5-ledgers` | infra | ops#1303 | - | `cand/train5-2485066d` `258aa80f67` (train 5) | (fork PR 765) | never (train 5's corpus ledgers) |
+| `infra/train5-ledgers` | infra | ops#1303 | - | `cand/train5-2485066d` `258aa80f67` (train 5) | `1a730cccfb` (fork PR 765), 2026-12-21 | never (train 5's corpus ledgers) |
+| `cand/train6-98ef2d1a` | infra | ops#1303 | - | `integration` `1a730cccfb` | (fork PR 768) | never (train 6: 759, 767 after train 5) |
 
 ## Fork-only commits in carried topics
 
