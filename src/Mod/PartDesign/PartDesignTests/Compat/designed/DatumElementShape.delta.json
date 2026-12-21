@@ -1,0 +1,44 @@
+{
+ "approved": "c909, 2026-12-21 (Fable review MERGE WITH FIXES)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestDatumElementShape.testDatumLineFirst",
+   "integration": "wrong",
+   "here": "right",
+   "note": "a Part::DatumLine read first: every origin axis took its Z edge (X_Axis (0,0,1), Y_Axis (0,0,1) after its placement turned it); now X (1,0,0), Y (0,1,0), Z (0,0,1)"
+  },
+  {
+   "case": "TestDatumElementShape.testOriginAxisFirst",
+   "integration": "wrong",
+   "here": "right",
+   "note": "an origin axis read first: every Part::DatumLine took an X edge; now (0,0,1) in its own frame"
+  },
+  {
+   "case": "TestDatumElementShape.testFreshDocumentsAlternate",
+   "integration": "wrong",
+   "here": "right",
+   "note": "fresh documents reading a datum line and an origin axis in alternating order, in one process"
+  },
+  {
+   "case": "TestDatumElementShape.testPlacedDatumLine",
+   "integration": "wrong",
+   "here": "right",
+   "note": "a Part::DatumLine turned 90 degrees about X: its edge is (0,-1,0), the turned Z; integration gave the turned X (1,0,0) once an axis was read first"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1479",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1479",
+  "objectTypes": [
+   "App::Line (origin axes, App::Line in a link or an LCS) and Part::DatumLine read through Part::Feature::getTopoShape: Part.getShape, a Draft or a transform that takes an axis"
+  ],
+  "release": "the first release after this PR merges",
+  "text": "A Part datum line read as a shape now always gives its own direction. Before, the first line read in a session gave its direction to every later one until restart. An origin axis is read first in nearly every session, so a Part datum line was usually wrong: its edge ran along its own X direction (turned by its placement) instead of its own Z. Files where a datum line's shape feeds a feature can change after this release, whichever was read first. Files that use only origin axes don't change."
+ },
+ "releaseNote": "Origin axes and datum lines now always give their own direction to features that use them (a draft, a rotation about an axis), whatever was used first in the session.",
+ "why": "ops#1479: Part::Feature::getTopoShape kept one static edge for every App::Line, built from the base direction of the first line read in the process (App::Line (1,0,0), Part::DatumLine (0,0,1)). The App::Plane branch had the same pattern; it was latent, since no plane type changes its base direction today. The shape is now kept per base direction. Who changes (Fable review): an origin axis is read first in almost every session, so in practice a Part::DatumLine read through getTopoShape was wrong in nearly every session, as an X edge turned by its placement, not only in rare read orders. Files where a Part::DatumLine shape feeds a feature (a draft, a rotation or revolution about it, a pattern axis) can change, in either order; files with only origin axes don't. The rarer order, a datum line read first, made every origin axis a Z edge until restart. Found by train 5's macOS CI: PR 752's TestSketchExternalFrames reads a Part::DatumLine before the Draft and transform tests read origin axes. Tier F on the re-cut train 5 shows which corpus files change."
+}
