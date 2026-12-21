@@ -1,0 +1,33 @@
+{
+"entries": {
+"ChamferLoneRefined|chamfer|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"ChamferRefined|chamfer|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "quiet", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"EndBossTurnedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndPostsSwappedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "BROKEN", "expected": "broken", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndRibAddedBesideRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "quiet", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndRibRedrawnRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndsBetweenRibsOlderFileRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "quiet", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndsBetweenRibsReopenedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "quiet", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"EndsSymmetricRibsReopenedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "quiet", "found_by": "c2f 34", "issue": "ops#1472", "tier": "F"},
+"FourRibsOnePieceMovedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"MirroredRibsRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken-", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"MirroredRibsUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"P2BetweenRibsNudgedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r2", "issue": "ops#1472", "tier": "F"},
+"P2LoneHalfTurnRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r2", "issue": "ops#1472", "tier": "F"},
+"P2TwinOntoPlaceRedrawnRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r2", "issue": "ops#1472", "tier": "F"},
+"P2TwinOntoPlaceRefinedReopened|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r2", "issue": "ops#1472", "tier": "F"},
+"P2TwinOntoPlaceUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken-", "found_by": "review pr740-r2", "issue": "ops#1472", "tier": "F"},
+"PolarRibsCopyRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"PolarRibsRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken-", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"PolarRibsUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"RedrawnRibsRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"RedrawnRibsUnrefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"RibsSlid5Refined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"RibsSlidRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"},
+"RimSymmetricTurnRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1", "issue": "ops#1472", "tier": "F"},
+"RimTurnOnly|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1", "issue": "ops#1472", "tier": "F"},
+"RimTwinOntoPlaceRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1", "issue": "ops#1472", "tier": "F"},
+"RimTwinOntoPlaceReopenedRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["A", "D"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr740-r1", "issue": "ops#1472", "tier": "F"},
+"ThreeRibsEdgeGoneRefined|fillet|V2s": {"axes": ["M1", "E6", "X4:60"], "classes": ["D"], "expect": "BROKEN", "expected": "broken", "found_by": "review pr740-r1-s", "issue": "ops#1472", "tier": "F"}
+}
+}

@@ -64,6 +64,7 @@ ElementSweepDirectionFunction elementSweepDirectionFunction = nullptr;
 ElementUpToFacesFunction elementUpToFacesFunction = nullptr;
 ElementUpToPathFunction elementUpToPathFunction = nullptr;
 MakerReplacementsFunction makerReplacementsFunction = nullptr;
+ElementEndFacesFunction elementEndFacesFunction = nullptr;
 
 struct MigrationCounts
 {
@@ -563,6 +564,11 @@ bool editedSinceOpen(const DocumentObject* feature)
 void setElementHintsFunction(ElementHintsFunction function)
 {
     elementHintsFunction = function;
+}
+
+void setElementEndFacesFunction(ElementEndFacesFunction function)
+{
+    elementEndFacesFunction = function;
 }
 
 void setElementHoldsPointFunction(ElementHoldsPointFunction function)
@@ -1873,6 +1879,12 @@ bool fingerprintsAgree(const Data::ElementFingerprint& saved,
         return false;
     }
     return true;
+}
+
+namespace
+{
+std::vector<std::vector<std::uint64_t>>
+measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare);
 }
 
 bool solveElementReferences(DocumentObject* feature,
@@ -3329,6 +3341,25 @@ bool solveElementReferences(DocumentObject* feature,
             return faces;
         };
         input.neighboursOf = neighboursOf;
+        // A twin edge's end faces and the target's face names (ops#1472), for a source twin at its
+        // place; each edge's ends and the names' digests are read once, on first use (review
+        // pr745-r1, 2: the rivals' test measures every edge like the old name per pick)
+        input.endFacesOf = [geo,
+                            measured = std::make_shared<std::unordered_map<std::string, std::vector<std::vector<std::uint64_t>>>>()](
+                               const std::string& index) {
+            auto found = measured->find(index);
+            if (found == measured->end()) {
+                found = measured->emplace(index, measureEndFaces(geo, index.c_str(), true)).first;
+            }
+            return found->second;
+        };
+        input.holdsFaceDigest = [geo, digests = std::make_shared<std::optional<std::set<std::uint64_t>>>()](
+                                    std::uint64_t digest) {
+            if (!*digests) {
+                *digests = faceNameDigests(geo);
+            }
+            return (*digests)->count(digest) > 0;
+        };
         if (elementHoldsPointFunction) {
             input.holdsPoint =
                 [geo](const std::string& index, const Base::Vector3d& point, double distance) {
@@ -3937,9 +3968,10 @@ bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessReco
         return false;
     }
     // Another element sat at the saved place beside the pick (ops#1334 fix 3b: coincident twins
-    // renamed together, the rank kept by one): never quiet
+    // renamed together, the rank kept by one), or the pick is a source twin bound by its place
+    // and sides after its group was renamed (ops#1464, role `renamed`): never quiet
     if (std::any_of(guess.alternatives.begin(), guess.alternatives.end(), [](const auto& alternative) {
-            return alternative.role == "place";
+            return alternative.role == "place" || alternative.role == "renamed";
         })) {
         return false;
     }
@@ -4280,6 +4312,64 @@ bool elementTwinCentroid(const GeoFeature* geo, const char* element, Base::Vecto
     centroid = sum / static_cast<double>(number);
     count = number;
     return true;
+}
+
+namespace
+{
+// The end faces of \a element as elementEndFaces() measures them; with \a keepBare an end with
+// no face but the edge's own (a smooth vertex: the seam splitting a circle) is kept as an empty
+// end, so only an edge that can't be measured (none, closed, or over MaxEndFaces) has no ends
+// (review c2f34 r1, 4: such an edge holds no saved end and is no rival)
+std::vector<std::vector<std::uint64_t>>
+measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    std::vector<std::vector<std::string>> faces;
+    if (!data || !element || !elementEndFacesFunction || !elementEndFacesFunction(geo, element, faces)
+        || faces.size() != 2) {
+        return {};
+    }
+    std::vector<std::vector<std::uint64_t>> ends;
+    for (const auto& end : faces) {
+        std::set<std::uint64_t> digests;
+        for (const auto& face : end) {
+            const Data::IndexedName indexed(face.c_str());
+            for (const auto& mapped : data->getElementMappedNames(indexed)) {
+                digests.insert(Data::ElementFingerprint::nameDigest(plainName(mapped.first.toString())));
+            }
+        }
+        if ((digests.empty() && !keepBare) || digests.size() > Data::ElementFingerprint::MaxEndFaces) {
+            return {};
+        }
+        ends.emplace_back(digests.begin(), digests.end());
+    }
+    return ends;
+}
+}  // namespace
+
+std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
+{
+    return measureEndFaces(geo, element, false);
+}
+
+std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)
+{
+    std::set<std::uint64_t> digests;
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data) {
+        return digests;
+    }
+    // Each face's own names, as elementEndFaces() reads them
+    const auto count = data->countSubElements("Face");
+    for (unsigned long i = 1; i <= count; ++i) {
+        const Data::IndexedName face("Face", static_cast<int>(i));
+        for (const auto& mapped : data->getElementMappedNames(face)) {
+            digests.insert(Data::ElementFingerprint::nameDigest(plainName(mapped.first.toString())));
+        }
+    }
+    return digests;
 }
 
 int elementCodeSiblings(const GeoFeature* geo, const char* element)

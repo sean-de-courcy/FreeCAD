@@ -1349,6 +1349,11 @@ static std::string elementFingerprint(App::DocumentObject* feature,
     if (elementTwinCentroid(geo, elementName.oldName.c_str(), centroid, count)) {
         if (count >= 2) {
             fingerprint.twinCentroid = centroid;
+            // A twin edge's end faces, what cut it at each end (ops#1472): the solver's test for
+            // a twin named anew in another grouping at its place
+            if (fingerprint.type == 'E') {
+                fingerprint.ends = elementEndFaces(geo, elementName.oldName.c_str());
+            }
         }
         fingerprint.twinCount = count;
     }
@@ -1599,6 +1604,12 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             // recomputed too: a digest already holds the edit
             now.frame = old.frame;
             now.sources = old.sources;
+            // A record written before the end faces (ops#1472, review c2f34 skeptic F4) takes them
+            // with the rest at the end of the recompute: without this the first edit of an older
+            // file would write the whole record from the model still to be recomputed
+            if (old.ends.empty()) {
+                now.ends.clear();
+            }
             compareTimer.reset();
             if (now == old && recordPending(closure)) {
                 _HeldFingerprints.insert(this);
