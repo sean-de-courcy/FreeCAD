@@ -473,111 +473,157 @@
      "roundtrip"
     ]
    },
-   "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
-    "exact": true,
+   "PlT14_3.AttachmentSupport[0] (Face3 -> Face7).area": {
+    "new": 135.46432898335334,
     "old": 140.75521976688407,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
-    "exact": true,
-    "old": [
-     -6.635766716100283,
-     -6.158495457072697,
-     3.7192506616301495
     ],
+    "rel": 1e-09
+   },
+   "PlT14_3.AttachmentSupport[0] (Face3 -> Face7).centre[0]": {
+    "new": -6.410599708883079,
+    "old": -6.635766716100283,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT14_3.AttachmentSupport[0] (Face3 -> Face7).centre[1]": {
+    "new": -6.410599708907002,
+    "old": -6.158495457072697,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT14_3.invalid": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT14_3.AttachmentSupport[0] (Face3 -> Face7).centre[2]": {
+    "new": 3.6987359693205084,
+    "old": 3.7192506616301495,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT14_3.touched": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT14_3.Placement.rotation[0]": {
+    "abs": 1e-12,
+    "new": 0.2820988905931845,
+    "old": 0.6483981924142712,
     "passes": [
+     "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-13
    },
-   "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
-    "exact": true,
+   "PlT14_3.Placement.rotation[1]": {
+    "abs": 1e-12,
+    "new": -0.648398192414271,
+    "old": 0.28209889059318455,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT14_3.Placement.rotation[2]": {
+    "abs": 1e-12,
+    "new": 0.2590127202615886,
+    "old": -0.657960797268874,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT14_3.Placement.rotation[3]": {
+    "abs": 1e-12,
+    "new": 0.6579607972688742,
+    "old": 0.25901272026158845,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_5.AttachmentSupport[0] (Face5 -> Face8).area": {
+    "new": 135.46432898337585,
     "old": 140.75521976683737,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
-    "exact": true,
-    "old": [
-     6.635766716102485,
-     -6.158495457070589,
-     3.719250661630323
     ],
+    "rel": 1e-09
+   },
+   "PlT17_5.AttachmentSupport[0] (Face5 -> Face8).centre[0]": {
+    "new": 6.410599708899048,
+    "old": 6.635766716102485,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT17_5.AttachmentSupport[0] (Face5 -> Face8).centre[1]": {
+    "new": -6.410599708890864,
+    "old": -6.158495457070589,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_5.invalid": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT17_5.AttachmentSupport[0] (Face5 -> Face8).centre[2]": {
+    "new": 3.6987359693212642,
+    "old": 3.719250661630323,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_5.touched": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT17_5.Placement.rotation[0]": {
+    "abs": 1e-12,
+    "new": 0.6483981924142712,
+    "old": 0.28209889059318455,
     "passes": [
+     "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_5.Placement.rotation[1]": {
+    "abs": 1e-12,
+    "new": -0.28209889059318444,
+    "old": 0.6483981924142712,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_5.Placement.rotation[2]": {
+    "abs": 1e-12,
+    "new": 0.657960797268874,
+    "old": -0.25901272026158845,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_5.Placement.rotation[3]": {
+    "abs": 1e-12,
+    "new": 0.2590127202615885,
+    "old": 0.657960797268874,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
    },
    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
     "exact": true,
@@ -632,58 +678,81 @@
      "roundtrip"
     ]
    },
-   "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
-    "exact": true,
+   "PlT17_9.AttachmentSupport[0] (Face9 -> Face10).area": {
+    "new": 135.46432898337292,
     "old": 115.25975767110927,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
-    "exact": true,
-    "old": [
-     5.326927541785231,
-     7.277370733419462,
-     3.7999436234319974
     ],
+    "rel": 1e-09
+   },
+   "PlT17_9.AttachmentSupport[0] (Face9 -> Face10).centre[0]": {
+    "new": 6.410599708891392,
+    "old": 5.326927541785231,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT17_9.AttachmentSupport[0] (Face9 -> Face10).centre[1]": {
+    "new": 6.410599708898486,
+    "old": 7.277370733419462,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_9.invalid": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT17_9.AttachmentSupport[0] (Face9 -> Face10).centre[2]": {
+    "new": 3.6987359693209534,
+    "old": 3.7999436234319974,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT17_9.touched": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT17_9.Placement.rotation[0]": {
+    "abs": 1e-12,
+    "new": 0.648398192414271,
+    "old": 0.28209889059318455,
     "passes": [
+     "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_9.Placement.rotation[1]": {
+    "abs": 1e-12,
+    "new": 0.2820988905931846,
+    "old": -0.6483981924142712,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_9.Placement.rotation[2]": {
+    "abs": 1e-12,
+    "new": 0.6579607972688742,
+    "old": -0.25901272026158845,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT17_9.Placement.rotation[3]": {
+    "abs": 1e-12,
+    "new": -0.2590127202615886,
+    "old": -0.657960797268874,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
    },
    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
     "exact": true,
@@ -738,111 +807,157 @@
      "roundtrip"
     ]
    },
-   "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
-    "exact": true,
+   "PlT1_3.AttachmentSupport[0] (Face3 -> Face7).area": {
+    "new": 135.46432898335334,
     "old": 140.75521976688407,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
-    "exact": true,
-    "old": [
-     -6.635766716100283,
-     -6.158495457072697,
-     3.7192506616301495
     ],
+    "rel": 1e-09
+   },
+   "PlT1_3.AttachmentSupport[0] (Face3 -> Face7).centre[0]": {
+    "new": -6.410599708883079,
+    "old": -6.635766716100283,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT1_3.AttachmentSupport[0] (Face3 -> Face7).centre[1]": {
+    "new": -6.410599708907002,
+    "old": -6.158495457072697,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT1_3.invalid": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT1_3.AttachmentSupport[0] (Face3 -> Face7).centre[2]": {
+    "new": 3.6987359693205084,
+    "old": 3.7192506616301495,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT1_3.touched": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT1_3.Placement.rotation[0]": {
+    "abs": 1e-12,
+    "new": 0.023078351845531517,
+    "old": 0.009550928602577658,
     "passes": [
+     "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-13
    },
-   "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
-    "exact": true,
+   "PlT1_3.Placement.rotation[1]": {
+    "abs": 1e-12,
+    "new": -0.009550928602578593,
+    "old": 0.023078351845531045,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT1_3.Placement.rotation[2]": {
+    "abs": 1e-12,
+    "new": 0.38227576827116216,
+    "old": -0.9237106724681788,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT1_3.Placement.rotation[3]": {
+    "abs": 1e-12,
+    "new": 0.9237106724681788,
+    "old": 0.3822757682711621,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT5_5.AttachmentSupport[0] (Face5 -> Face8).area": {
+    "new": 135.46432898337585,
     "old": 140.75521976683737,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
-    "exact": true,
-    "old": [
-     6.635766716102485,
-     -6.158495457070589,
-     3.719250661630323
     ],
+    "rel": 1e-09
+   },
+   "PlT5_5.AttachmentSupport[0] (Face5 -> Face8).centre[0]": {
+    "new": 6.410599708899048,
+    "old": 6.635766716102485,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT5_5.AttachmentSupport[0] (Face5 -> Face8).centre[1]": {
+    "new": -6.410599708890864,
+    "old": -6.158495457070589,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT5_5.invalid": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT5_5.AttachmentSupport[0] (Face5 -> Face8).centre[2]": {
+    "new": 3.6987359693212642,
+    "old": 3.719250661630323,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
    },
-   "PlT5_5.touched": {
-    "exact": true,
-    "new": true,
-    "old": false,
+   "PlT5_5.Placement.rotation[0]": {
+    "abs": 1e-12,
+    "new": 0.009550928602578475,
+    "old": 0.023078351845531045,
     "passes": [
+     "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-13
+   },
+   "PlT5_5.Placement.rotation[1]": {
+    "abs": 1e-12,
+    "new": -0.023078351845531295,
+    "old": 0.009550928602577658,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT5_5.Placement.rotation[2]": {
+    "abs": 1e-12,
+    "new": 0.9237106724681788,
+    "old": -0.3822757682711621,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
+   },
+   "PlT5_5.Placement.rotation[3]": {
+    "abs": 1e-12,
+    "new": 0.38227576827116216,
+    "old": 0.9237106724681788,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-13
    },
    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
     "exact": true,
@@ -987,41 +1102,41 @@
      "roundtrip"
     ]
    },
-   "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
-    "exact": true,
+   "PlT8_9.AttachmentSupport[0] (Face9 -> Face10).area": {
+    "new": 135.46432898337292,
     "old": 115.25975767110927,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
-   },
-   "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
-    "exact": true,
-    "new": true,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
-    "exact": true,
-    "old": [
-     5.326927541785231,
-     7.277370733419462,
-     3.7999436234319974
     ],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
+    "rel": 1e-09
    },
-   "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
-    "exact": true,
-    "old": "Face",
+   "PlT8_9.AttachmentSupport[0] (Face9 -> Face10).centre[0]": {
+    "new": 6.410599708891392,
+    "old": 5.326927541785231,
     "passes": [
      "recompute",
      "roundtrip"
-    ]
+    ],
+    "rel": 1e-09
+   },
+   "PlT8_9.AttachmentSupport[0] (Face9 -> Face10).centre[1]": {
+    "new": 6.410599708898486,
+    "old": 7.277370733419462,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
+   },
+   "PlT8_9.AttachmentSupport[0] (Face9 -> Face10).centre[2]": {
+    "new": 3.6987359693209534,
+    "old": 3.7999436234319974,
+    "passes": [
+     "recompute",
+     "roundtrip"
+    ],
+    "rel": 1e-09
    },
    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken": {
     "exact": true,
@@ -1147,5 +1262,5 @@
  "format": 1,
  "issue": "ops#1374",
  "label": "compat-change",
- "why": "fork PR 698: a 2.0.0 vertex reference on a fillet corner that fork PR 646 mitres binds again at its saved point, warned (a tier-3 guess); a vertex datum keeps its placement, a TangentPlane its origin and normal with its x axis reversed (the 646 round's parametrization); references to the corner blends' own faces, and to blend vertices with nothing at their place, stay Invalid as under 646 -- ops#1303, naming revision 29 (fork PR stacked on the witness PR, ops#1385): the fork-2.0.0 save is now migrated by the normal open, so the gate passes hold what the forced migration's record held: 38 references re-derived, 14 moved back to their element (the crease vertices, by the fillet witness), 18 broken (references to the corner blends' own faces and to blend vertices with nothing at their place), the datums on them in error and so read Touched after the roundtrip's reopen. The forcedMigration record is dropped: a generation older than the build's naming revision is not rehearsed."
+ "why": "fork PR 698: a 2.0.0 vertex reference on a fillet corner that fork PR 646 mitres binds again at its saved point, warned (a tier-3 guess); a vertex datum keeps its placement, a TangentPlane its origin and normal with its x axis reversed (the 646 round's parametrization); references to the corner blends' own faces, and to blend vertices with nothing at their place, stay Invalid as under 646 -- ops#1303, naming revision 29 (fork PR stacked on the witness PR, ops#1385): the fork-2.0.0 save is now migrated by the normal open, so the gate passes hold what the forced migration's record held: 38 references re-derived, 20 moved back to their element (the crease vertices, by the fillet witness; the six TangentPlane supports on the rounds, by the migration's gate S, ops#1385), 12 broken (references to the corner blends' own faces and to blend vertices with nothing at their place), the datums on them in error and so read Touched after the roundtrip's reopen. The forcedMigration record is dropped: a generation older than the build's naming revision is not rehearsed."
 }

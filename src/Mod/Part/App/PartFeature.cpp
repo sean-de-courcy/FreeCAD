@@ -3503,6 +3503,36 @@ bool Feature::elementCacheShapes(
     return !old.IsNull() && !now.IsNull() && old.ShapeType() == now.ShapeType();
 }
 
+bool Feature::elementCacheFingerprints(
+    const std::string& oldElement,
+    const std::string& newElement,
+    Data::ElementFingerprint& before,
+    Data::ElementFingerprint& after
+) const
+{
+    TopoDS_Shape old;
+    TopoDS_Shape now;
+    if (!elementCacheShapes(oldElement, newElement, old, now)) {
+        return false;
+    }
+    // Both alone in a compound, measured alike: the snapshot keeps the element, not its shape
+    const char* type = old.ShapeType() == TopAbs_FACE ? "Face1"
+        : old.ShapeType() == TopAbs_EDGE              ? "Edge1"
+        : old.ShapeType() == TopAbs_VERTEX            ? "Vertex1"
+                                                      : nullptr;
+    if (!type) {
+        return false;
+    }
+    auto measure = [type](const TopoDS_Shape& element, Data::ElementFingerprint& fingerprint) {
+        TopoDS_Compound holder;
+        BRep_Builder builder;
+        builder.MakeCompound(holder);
+        builder.Add(holder, element);
+        return Feature::getElementFingerprint(TopoShape(holder), type, fingerprint);
+    };
+    return measure(old, before) && measure(now, after);
+}
+
 bool Feature::elementCacheSizes(
     const std::string& oldElement,
     const std::string& newElement,
@@ -3723,6 +3753,22 @@ bool elementCacheSizesOf(
 
 const bool elementCacheSizesRegistered
     = (App::setElementCacheSizesFunction(&elementCacheSizesOf), true);
+
+// App::ElementCacheFingerprintsFunction (ops#1385)
+bool elementCacheFingerprintsOf(
+    const App::GeoFeature* geo,
+    const std::string& oldElement,
+    const std::string& newElement,
+    Data::ElementFingerprint& before,
+    Data::ElementFingerprint& after
+)
+{
+    const auto feature = dynamic_cast<const Part::Feature*>(geo);
+    return feature && feature->elementCacheFingerprints(oldElement, newElement, before, after);
+}
+
+const bool elementCacheFingerprintsRegistered
+    = (App::setElementCacheFingerprintsFunction(&elementCacheFingerprintsOf), true);
 
 // App::ElementCacheContainsFunction (ops#1378)
 bool elementCacheContainsOf(

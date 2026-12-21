@@ -268,6 +268,16 @@ public:
         double& after
     ) const;
 
+    /// The fingerprints of \a oldElement in the snapshot taken before the shape changed
+    /// (searchElementCache()'s) and of \a newElement of the shape now, each measured alone
+    /// (ops#1385, gate S solver off). False where either is unknown.
+    bool elementCacheFingerprints(
+        const std::string& oldElement,
+        const std::string& newElement,
+        Data::ElementFingerprint& before,
+        Data::ElementFingerprint& after
+    ) const;
+
     /// Whether \a oldElement in the snapshot taken before the shape changed
     /// (searchElementCache()'s) lies within \a newElement of the shape now (ops#1378): the same
     /// type, an edge or a face, no smaller, and every sample point of the old element on the new
