@@ -3448,6 +3448,45 @@ bool holdsOldEdge(
     return range && extent->overlap(*range) >= extent->length - eps;
 }
 
+/* True if \a pieces lie on one curve of the saved edge's kind (a line or a circle, OldExtent), each
+ * on the first's line or circle, and no two of them overlap: the pieces of the one edge a maker now
+ * makes two of (ops#1471 B2), wherever an edit moved it (a deeper cut moves the floor's circle). Two
+ * twin lines a moved notch makes apart (review pr390-r2gs's LeftAppears) are parallel, not on one
+ * line, and are no pieces of one edge.
+ */
+bool piecesOnOneCurve(
+    const ElementFingerprint& saved,
+    const std::vector<const ElementFingerprint*>& pieces,
+    double diagonal,
+    const GeometryTolerances& tolerances,
+    double distance
+)
+{
+    const double eps = distance * std::max(1.0, diagonal);
+    if (pieces.size() < 2 || !pieces.front() || !saved.isValid() || saved.type != 'E'
+        || pieces.front()->kind != saved.kind) {
+        return false;
+    }
+    auto extent = OldExtent::of(*pieces.front(), eps, tolerances);
+    if (!extent) {
+        return false;
+    }
+    std::vector<std::pair<double, double>> ranges;
+    for (const ElementFingerprint* piece : pieces) {
+        auto range = piece ? extent->interval(*piece) : std::nullopt;
+        if (!range) {
+            return false;
+        }
+        ranges.push_back(*range);
+    }
+    // Overlap is judged on the first piece's own curve: a line has no turn, and a circle's pieces
+    // are placed within one turn around the first's bisector
+    if (!extent->circle) {
+        return !extent->overlapping(ranges);
+    }
+    return true;
+}
+
 bool isPlane(const ElementFingerprint& fp)
 {
     return fp.isValid() && fp.type == 'F' && fp.kind == "Plane" && fp.size && fp.center
@@ -6553,11 +6592,30 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return false;
             }
         }
-        return holdsOldEdge(*saved,
-                            fingerprintOf(pool.elements[k]),
-                            input.diagonal,
-                            input.tolerances,
-                            input.continuationDistance);
+        // Joined again, it is longer than the piece that was saved: a twin of the same length
+        // that took the old place is not it (TwinCrossingAtSavedPlace, ops#503 class D)
+        const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+        const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+        return saved->size && now.size && *now.size > *saved->size + eps
+            && holdsOldEdge(*saved, now, input.diagonal, input.tolerances, input.continuationDistance);
+    };
+    // ops#1471 B2: whether the pool's elements \a pieces lie on one curve of the saved edge's
+    // kind (piecesOnOneCurve()); without a saved edge they are not taken
+    auto toldApartOnOldEdge = [&](const Pool& pool,
+                                  const std::vector<int>& pieces,
+                                  const ElementFingerprint* saved) {
+        if (!saved || saved->type != 'E' || pieces.size() < 2) {
+            return false;
+        }
+        std::vector<const ElementFingerprint*> fingerprints;
+        for (int k : pieces) {
+            fingerprints.push_back(&fingerprintOf(pool.elements[k]));
+        }
+        return piecesOnOneCurve(*saved,
+                                fingerprints,
+                                input.diagonal,
+                                input.tolerances,
+                                input.continuationDistance);
     };
     for (auto& [key, members] : groups) {
         GroupState& state = states.emplace_back();
@@ -6844,11 +6902,15 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
             // Two or more told-apart names, and no twin left ranked anywhere in the pool, are the
-            // old element's pieces
+            // old element's pieces, when they lie on one curve of its kind
+            std::vector<int> told;
             for (const std::size_t i : NameAncestry::toldApartPieces(allowedNames, oldName)) {
                 if (allowed[allowedIndex[i]]) {
-                    all.insert(allowedIndex[i]);
+                    told.push_back(allowedIndex[i]);
                 }
+            }
+            if (toldApartOnOldEdge(pool, told, savedFingerprint(members))) {
+                all.insert(told.begin(), told.end());
             }
         }
         // T1 for the name matches (the overlap's survivors are filtered above).
@@ -8339,8 +8401,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             for (int k : state.candidates) {
                 candidateNames.push_back(&pool.elements[k].names);
             }
+            std::vector<int> told;
             for (const std::size_t i : NameAncestry::toldApartPieces(candidateNames, oldName)) {
-                toldApartPieces.insert(state.candidates[i]);
+                told.push_back(state.candidates[i]);
+            }
+            if (toldApartOnOldEdge(pool, told, saved)) {
+                toldApartPieces.insert(told.begin(), told.end());
             }
         }
         for (int k : state.candidates) {

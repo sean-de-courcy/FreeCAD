@@ -247,6 +247,9 @@ public:
      * apart (ops#1471 B2, the review's point 7): those whose names are isToldApartPieceOf, only
      * when there are two or more and every element with a twin's name is one of them (a twin
      * left ranked means the maker could not tell them all apart: none is taken). Empty otherwise.
+     * Names alone also take twins that are separate elements (two parallel lines a moved notch
+     * makes, review pr390-r2gs): the solver takes the pieces only when they lie on one curve of
+     * the saved edge's kind.
      */
     static std::vector<std::size_t>
     toldApartPieces(const std::vector<const std::vector<std::string>*>& elementNames, std::string_view oldName);
