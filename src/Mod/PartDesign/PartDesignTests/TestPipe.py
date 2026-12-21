@@ -6688,16 +6688,15 @@ class TestPipeKinkCorner(unittest.TestCase):
                 self.assertLess(pipe.Shape.Volume, tubes)
                 self.assertGreater(pipe.Shape.Volume, 0.998 * tubes)
 
-    def testFatCircleWhoseStubNeverComesLooseIsTrimmed(self):
+    def testFatCircleWhoseStubNeverComesLooseIsRefused(self):
         """ops#1303 (New 90 deg Bend #16's kind): the spine of testFatCircleOnArcsInPerpendicularPlanesRetried,
         with no line after the second arc, swept from either end. With a circle of r 9.5 the first leg's
         straight extension (radius 9.5 about the Z axis) reaches past the second arc's end plane x = 9,
-        where nothing of the other leg is: a channel at 9 < x < 9.5 keeps the stub attached to its leg, and
-        the mitre refused. The stub is cut where it would have come loose. Expected: Onshape's corner rule
-        (notes/pipe-kink-corner-1098.md section 1) built without the pipe, from exact tori (revolved discs),
-        the straight tubes and booleans: A u B u (A's tube n B') u (B's tube n A'), within 1e-5. Swept from
-        the far end, the attached extension is the leg after's, as in the studio. r 9 (no channel) is the
-        control on the same path."""
+        where nothing of the other leg is: a channel at 9 < x < 9.5 keeps the stub attached to its leg.
+        Onshape fails this sweep in both directions for every circle wider than 9 (ora-e, ops#1098), so
+        the mitre refuses it, loudly, as Onshape does. r 9 (no channel) builds Onshape's corner rule
+        (notes/pipe-kink-corner-1098.md section 1), built without the pipe from exact tori (revolved discs),
+        the straight tubes and booleans: A u B u (A's tube n B') u (B's tube n A'), within 1e-5."""
         c1, r1 = V(0, -10, 20), 10.0
         start, corner = V(0, -10, 10), V(0, 0, 20)
         m1 = c1 + V(0, r1 * math.cos(-math.pi / 4), r1 * math.sin(-math.pi / 4))
@@ -6737,6 +6736,10 @@ class TestPipeKinkCorner(unittest.TestCase):
                     edges = [Part.Arc(start, m1, corner), Part.Arc(corner, m2, end)]
                     at = App.Placement(start, App.Rotation(V(0, 0, 1), V(0, 1, 0)))
                 pipe = self.pipe(edges, radius=radius, at=at)
+                if radius > 9:
+                    self.assertFalse(pipe.isValid())
+                    self.assertIn("trimmed against each other", pipe.getStatusString())
+                    continue
                 self.assertValidSolid(pipe)
                 expected = reference(radius)
                 self.assertAlmostEqual(pipe.Shape.Volume, expected, delta=1e-5 * expected)
