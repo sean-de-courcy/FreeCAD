@@ -2421,6 +2421,89 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
             with self.subTest(k=k):
                 self.sequence(k)
 
+    def cornerModel(self, r1, r2, k=1):
+        """The wall less its two top corners outside rounds r1 (y 0) and r2 (y 4)"""
+        V = FreeCAD.Vector
+
+        def cutter(y0, sgn, r):
+            square = Part.makeBox(40 * k, r * k, r * k, V(0, (y0 if sgn > 0 else y0 - r) * k, (20 - r) * k))
+            round_ = Part.makeCylinder(r * k, 40 * k, V(0, (y0 + sgn * r) * k, (20 - r) * k), V(1, 0, 0))
+            return square.cut(round_)
+
+        return Part.makeBox(40 * k, 4 * k, 20 * k).cut(cutter(0, 1, r1)).cut(cutter(4, -1, r2))
+
+    def unequal(self, r1, r2):
+        body, box = self.wall()
+        first = body.newObject("PartDesign::Fillet", "First")
+        first.Base = (box, self.topEdges(box.Shape, 1, 0))
+        first.Radius = r1
+        self.doc.recompute()
+        self.assertTrue(first.isValid(), first.getStatusString())
+        second = body.newObject("PartDesign::Fillet", "Second")
+        second.Base = (first, self.topEdges(first.Shape, 1, 4))
+        second.Radius = r2
+        self.doc.recompute()
+        return second
+
+    def testSmallerRoundFirst(self):
+        """r1 < r2 (1.0 then 3.2, 1.5 then 3.0): the second strip runs past the first round's
+        tangent edge. Refused on integration (the overflow refusal); now the wall less both
+        corners outside their rounds (the ridge), as for equal radii (review finding 1)"""
+        for r1, r2 in ((1.0, 3.2), (1.5, 3.0)):
+            with self.subTest(r1=r1, r2=r2):
+                second = self.unequal(r1, r2)
+                self.assertTrue(second.isValid(), second.getStatusString())
+                shape = second.Shape
+                model = self.cornerModel(r1, r2)
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(shape.Faces), 7)
+                self.assertAlmostEqual(shape.Volume, model.Volume, delta=1e-6)
+                self.assertLess(shape.cut(model).Volume + model.cut(shape).Volume, 1e-6)
+
+    def testLargerRoundFirst(self):
+        """r1 > r2: 3.2 then 1.0 builds as on integration (OCCT's own round, onto the first
+        round: V 3103.163836, not the ridge model's 3103.521874, unchanged by this fix); 3.0 then
+        1.5 is refused as on integration. Pinned, so a later change to either shows (review
+        finding 1: no result that built changes)"""
+        second = self.unequal(3.2, 1.0)
+        self.assertTrue(second.isValid(), second.getStatusString())
+        self.assertEqual(len(second.Shape.Faces), 7)
+        self.assertAlmostEqual(second.Shape.Volume, 3103.163836, delta=1e-5)
+        second = self.unequal(3.0, 1.5)
+        self.assertFalse(second.isValid())
+        self.assertIn("drops a part of the base", second.getStatusString())
+
+    def testTurned(self):
+        """Case 1 with the wall turned about two axes: the same shape, turned (the overrun is
+        measured along the strip's run-off, not by an axis-aligned box: review finding 3)"""
+        V = FreeCAD.Vector
+        for turn in (FreeCAD.Rotation(V(1, 1, 0), 30), FreeCAD.Rotation(V(1, 2, 3), 47)):
+            with self.subTest(turn=turn.Angle):
+                body, box = self.wall()
+                box.Placement = FreeCAD.Placement(V(), turn)
+                self.doc.recompute()
+
+                def edges(shape, y):
+                    found = []
+                    for i, e in enumerate(shape.Edges):
+                        c = turn.inverted().multVec(e.CenterOfMass)
+                        if abs(c.z - 20) < 1e-7 and abs(e.Length - 40) < 1e-7 and abs(c.y - y) < 1e-7:
+                            found.append("Edge%d" % (i + 1))
+                    return found
+
+                first = body.newObject("PartDesign::Fillet", "First")
+                first.Base = (box, edges(box.Shape, 0))
+                first.Radius = 2.1
+                self.doc.recompute()
+                second = body.newObject("PartDesign::Fillet", "Second")
+                second.Base = (first, edges(first.Shape, 4))
+                second.Radius = 2.1
+                self.doc.recompute()
+                self.assertTrue(second.isValid(), second.getStatusString())
+                shape = second.Shape.copy()
+                shape.Placement = FreeCAD.Placement(V(), turn).inverse().multiply(shape.Placement)
+                self.check(shape)
+
     def testOneFilletOnBothEdgesIsTheSame(self):
         body, box = self.wall()
         both = body.newObject("PartDesign::Fillet", "Both")
@@ -2431,10 +2514,12 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
         self.check(both.Shape)
 
     def testRingRoundsOverATorus(self):
-        """A ring r 5 / r 3, 20 high: its outer top rim rounded, then its inner rim, whose strip on
-        the 2 wide top runs onto the outer round's torus when r 1.1. The same as one fillet on
-        both rims, for r 1.1 and r 0.9 (where the strips don't meet). A guard: it builds so
-        before this change too."""
+        """A ring r 5 / r 3, 20 high: its outer top rim rounded r, then its inner rim s, whose strip
+        on the 2 wide top runs onto the outer round's torus when r + s > 2. OCCT builds nothing;
+        the fallback's falling-round test runs with the torus as the next face (a traced probe,
+        ops#1471 F113 review finding 2). The result is the ring less both corners outside their
+        rounds, revolved (two rounds meeting in a ridge), and for r = s one fillet on both rims.
+        It builds so before this change too: a guard of the new path on a torus."""
         V = FreeCAD.Vector
 
         def rim(shape, radius):
@@ -2446,8 +2531,17 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
                 and abs(e.CenterOfMass.z - 20) < 1e-9
             ]
 
-        for r in (1.1, 0.9):
-            with self.subTest(r=r):
+        def corner(x0, sgn, r):
+            """The ring's corner at radius x0, z 20 outside a round r, revolved: what the round
+            takes away"""
+            c = V(x0 + sgn * r, 0, 20 - r)
+            p1, p2, p3 = V(x0, 0, 20 - r), V(x0, 0, 20), V(x0 + sgn * r, 0, 20)
+            arc = Part.Arc(p1, c + (p2 - c).normalize() * r, p3).toShape()
+            face = Part.Face(Part.Wire([Part.makeLine(p1, p2), Part.makeLine(p2, p3), arc]))
+            return Part.Solid(Part.Shell(face.revolve(V(0, 0, 0), V(0, 0, 1), 360).Faces))
+
+        for r, s in ((1.1, 1.1), (0.9, 0.9), (1.5, 1.5), (1.9, 1.9), (1.2, 1.6), (1.6, 1.2)):
+            with self.subTest(r=r, s=s):
                 body = self.doc.addObject("PartDesign::Body", "Body")
                 ring = body.newObject("Sketcher::SketchObject", "Ring")
                 ring.AttachmentSupport = [(body.Origin.OriginFeatures[3], "")]
@@ -2464,16 +2558,21 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
                 self.doc.recompute()
                 inner = body.newObject("PartDesign::Fillet", "Inner")
                 inner.Base = (outer, rim(outer.Shape, 3))
-                inner.Radius = r
+                inner.Radius = s
                 self.doc.recompute()
                 self.assertTrue(inner.isValid(), inner.getStatusString())
                 shape = inner.Shape
-                both = tube.Shape.makeFillet(
-                    r, [tube.Shape.getElement(e) for e in rim(tube.Shape, 5) + rim(tube.Shape, 3)]
-                )
                 self.assertTrue(shape.isValid())
-                self.assertEqual(len(shape.Faces), len(both.Faces))
-                self.assertAlmostEqual(shape.Volume, both.Volume, delta=1e-6)
+                model = tube.Shape.cut(corner(5, -1, r)).cut(corner(3, 1, s))
+                self.assertEqual(len(shape.Faces), len(model.Faces))
+                self.assertAlmostEqual(shape.Volume, model.Volume, delta=1e-6)
+                self.assertLess(shape.cut(model).Volume + model.cut(shape).Volume, 1e-6)
+                if r == s:
+                    both = tube.Shape.makeFillet(
+                        r,
+                        [tube.Shape.getElement(e) for e in rim(tube.Shape, 5) + rim(tube.Shape, 3)],
+                    )
+                    self.assertAlmostEqual(shape.Volume, both.Volume, delta=1e-6)
 
     def testRoundOntoAConcaveFootRound(self):
         """A plate 40 x 4 x 10 with a block 40 x 2 x 10 on its y 2..4 half, the inside corner

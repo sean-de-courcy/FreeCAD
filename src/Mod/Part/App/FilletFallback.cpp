@@ -14047,7 +14047,9 @@ bool wallAlongNormal(const TopoDS_Face& face, const TopoDS_Face& wall)
  * extended (its plane, or its cylinder or cone carried on), measured along face's normal there. A
  * concave blend rising from face (a wall's foot round) does not, nor does a larger convex round
  * after a cylinder (it stays above the cylinder carried on). The step is half the strip's overrun
- * past point (off, the contact outside face), so it scales with the part.
+ * past point (off, the contact outside face, measured along away). The thresholds are absolute
+ * (an overrun of 1e-6, a drop of 1e-7, about overrun^2 / 8R): below them the face stays a wall,
+ * the refusal as before.
  */
 bool fallsAwayPast(
     const TopoDS_Face& face,
@@ -14062,25 +14064,22 @@ bool fallsAwayPast(
     if (surface.IsNull() || own.IsNull()) {
         return false;
     }
-    Bnd_Box box;
-    BRepBndLib::Add(off, box);
-    if (box.IsVoid()) {
-        return false;
-    }
-    double xMin = 0.0;
-    double yMin = 0.0;
-    double zMin = 0.0;
-    double xMax = 0.0;
-    double yMax = 0.0;
-    double zMax = 0.0;
-    box.Get(xMin, yMin, zMin, xMax, yMax, zMax);
+    // How far the part off the face reaches past point along away: over its vertices and its
+    // edges' middles, so neither how the part is turned nor run-off along the edge counts (the
+    // skeptic's finding 3: an axis-aligned box's corners lie far off a slanted strip)
     double overrun = 0.0;
-    for (const double x : {xMin, xMax}) {
-        for (const double y : {yMin, yMax}) {
-            for (const double z : {zMin, zMax}) {
-                overrun = std::max(overrun, gp_Vec(point, gp_Pnt(x, y, z)).Dot(gp_Vec(away)));
-            }
+    for (TopExp_Explorer it(off, TopAbs_VERTEX); it.More(); it.Next()) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+        overrun = std::max(overrun, gp_Vec(point, p).Dot(gp_Vec(away)));
+    }
+    for (TopExp_Explorer it(off, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
         }
+        BRepAdaptor_Curve rim(edge);
+        const gp_Pnt p = rim.Value((rim.FirstParameter() + rim.LastParameter()) / 2);
+        overrun = std::max(overrun, gp_Vec(point, p).Dot(gp_Vec(away)));
     }
     // Short of the overrun: nothing to judge, so a wall as before
     if (overrun <= 1e-6) {

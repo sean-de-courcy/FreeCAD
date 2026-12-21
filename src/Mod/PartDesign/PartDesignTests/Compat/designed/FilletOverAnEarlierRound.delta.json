@@ -31,13 +31,31 @@
    "case": "TestFillet.TestFilletOverAnEarlierRound.testRingRoundsOverATorus",
    "integration": "right",
    "here": "right",
-   "note": "a ring's second round onto the first rim's torus (r 1.1 and 0.9): equal to one fillet on both rims and to the direct makeFillet; a guard"
+   "note": "a ring's outer top rim rounded r, then its inner rim s, for (1.1, 1.1), (0.9, 0.9), (1.5, 1.5), (1.9, 1.9), (1.2, 1.6), (1.6, 1.2): OCCT builds nothing and the falling-round test runs with the torus as the next face (traced probe); equal to the ring less both corners outside their rounds, revolved, and for r = s to one fillet on both rims. The same on integration: a guard of the new path on a torus"
   },
   {
    "case": "TestFillet.TestFilletOverAnEarlierRound.testRoundOntoAConcaveFootRound",
    "integration": "right",
    "here": "right",
-   "note": "a round onto a concave foot round (r 2.0 and 0.5): equal to the direct makeFillet; a guard"
+   "note": "a round onto a concave foot round (r 2.0 and 0.5): equal to the direct makeFillet, as on integration. OCCT builds it, so the fallback is not reached: a guard only. No designed concave case was found where OCCT fails (ten tried), so the rising-round branch inside fallsAwayPast is not reached by a test"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testSmallerRoundFirst",
+   "integration": "broken",
+   "here": "right",
+   "note": "r1 < r2 (1.0 then 3.2, 1.5 then 3.0): refused on integration (the overflow refusal); now the wall less both corners outside their rounds (the ridge), 7 faces"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testLargerRoundFirst",
+   "integration": "right",
+   "here": "right",
+   "note": "r1 > r2: 3.2 then 1.0 builds as on integration, V 3103.163836 (OCCT's own round onto the first round, not the ridge model's 3103.521874); 3.0 then 1.5 is refused as on integration ('drops a part of the base'). Pinned: no result that built changes"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testTurned",
+   "integration": "broken",
+   "here": "right",
+   "note": "case 1 with the wall turned about two axes (30 degrees about (1,1,0), 47 about (1,2,3)): the same shape, turned; the overrun is measured along the strip's run-off, not by an axis-aligned box"
   }
  ],
  "format": 1,
@@ -49,8 +67,8 @@
    "PartDesign Fillet and Part Fillet laid over an earlier round whose face falls away past the tangent edge, that fail today"
   ],
   "release": "the first release after this fork PR merges",
-  "text": "A second fillet whose round runs over an earlier round's face, past their tangent edge, was refused as if the round were a wall. It now builds, the same as one fillet on both edges, as Onshape does. Only results that failed change."
+  "text": "A second fillet whose round runs over an earlier round's face, past their tangent edge, was refused as if the round were a wall. It now builds, the same as one fillet on both edges, as Onshape does. Of the designed cases run on integration and here, only results that failed change: equal radii, a smaller round first and the wall turned now build; a larger round first, rings and concave foot rounds are unchanged."
  },
  "releaseNote": "A fillet laid over an earlier fillet now builds where it runs onto the first round, as one fillet on both edges does.",
- "why": "fork PR (ops#1471 row F113): checkRunOff (src/Mod/Part/App/FilletFallback.cpp) classed the next face across a tangent edge as a wall when away . outwardNormal > -1e-6, about 0 onto a falling round; with both faces passed and a non-plane next face, fallsAwayPast steps past the edge by half the contact's overrun, projects onto the next face and onto the face's own surface, and the next face below the face's own surface is air. Only fillets that failed change, so no corpus model changes (Tier F on the PR); this record lists the designed cases."
+ "why": "fork PR (ops#1471 row F113): checkRunOff (src/Mod/Part/App/FilletFallback.cpp) classed the next face across a tangent edge as a wall when away . outwardNormal > -1e-6, about 0 onto a falling round; with both faces passed and a non-plane next face, fallsAwayPast steps past the edge by half the contact's overrun (measured along away over the off-face part's vertices and edge middles), projects onto the next face and onto the face's own surface, and the next face below the face's own surface is air. Only fillets that failed change, so no corpus model changes (Tier F on the PR); this record lists the designed cases."
 }
