@@ -6905,6 +6905,126 @@ class SplitWallDressUpTest(unittest.TestCase):
             rail.makeChamfer(3.0, edges)
 
 
+class SplitConcaveDressUpTest(unittest.TestCase):
+    """ops#1321 G2: a concave chamfer or round whose leg runs past a split in its face's own surface
+    (stacked pads without refine; Onshape's bodies have one face there). A riser 10 x 5 x 6 on a floor
+    10 x 10 x 4, the concave edge at y 5, z 4. Each case is held to the unsplit body's own dress-up:
+    equal where it builds, refused where it refuses"""
+
+    @staticmethod
+    def concave(body, y=5.0, z=4.0):
+        return [
+            e
+            for e in body.Edges
+            if abs(e.BoundBox.ZMin - z) < 1e-9
+            and abs(e.BoundBox.ZMax - z) < 1e-9
+            and abs(e.BoundBox.YMin - y) < 1e-9
+            and abs(e.BoundBox.YMax - y) < 1e-9
+        ]
+
+    def asUnsplit(self, split, plain, kind, d, pick=None):
+        pick = pick or self.concave
+        make = "makeChamfer" if kind == "chamfer" else "makeFillet"
+        edges, plainEdges = pick(split), pick(plain)
+        self.assertEqual(len(edges), len(plainEdges))
+        try:
+            reference = getattr(plain, make)(d, plainEdges)
+        except Part.OCCError:
+            with self.assertRaises(Part.OCCError):
+                getattr(split, make)(d, edges)
+            return
+        result = getattr(split, make)(d, edges)
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertLess(result.cut(reference).Volume, 1e-6)
+        self.assertLess(reference.cut(result).Volume, 1e-6)
+
+    floor = staticmethod(lambda: Part.makeBox(10, 10, 4))
+    riser = staticmethod(lambda: Part.makeBox(10, 5, 6, V(0, 5, 4)))
+
+    def plain(self):
+        return self.floor().fuse(self.riser()).removeSplitter()
+
+    def riserSplit(self, *heights):
+        # the riser in stacked pieces, split at z 4 + each height
+        z, pieces = 4.0, []
+        for h in heights + (10.0 - 4.0 - sum(heights),):
+            pieces.append(Part.makeBox(10, 5, h, V(0, 5, z)))
+            z += h
+        shape = pieces[0]
+        for piece in pieces[1:]:
+            shape = shape.fuse(piece)
+        return shape
+
+    def floorSplit(self):
+        return Part.makeBox(10, 3, 4).fuse(Part.makeBox(10, 7, 4, V(0, 3, 0)))
+
+    def testRiserSplit(self):
+        for kind in ("chamfer", "fillet"):
+            for d in (1.5, 3.0):
+                with self.subTest(kind=kind, size=d):
+                    self.asUnsplit(self.floor().fuse(self.riserSplit(2.0)), self.plain(), kind, d)
+
+    def testFloorSplit(self):
+        for kind in ("chamfer", "fillet"):
+            for d in (1.5, 3.0):
+                with self.subTest(kind=kind, size=d):
+                    self.asUnsplit(self.floorSplit().fuse(self.riser()), self.plain(), kind, d)
+
+    def testBothSplit(self):
+        for kind in ("chamfer", "fillet"):
+            with self.subTest(kind=kind):
+                self.asUnsplit(self.floorSplit().fuse(self.riserSplit(2.0)), self.plain(), kind, 3.0)
+
+    def testRiserInThreePieces(self):
+        # split at z 5 and z 6: the leg of 3 runs past two splits
+        for kind in ("chamfer", "fillet"):
+            with self.subTest(kind=kind):
+                self.asUnsplit(self.floor().fuse(self.riserSplit(1.0, 1.0)), self.plain(), kind, 3.0)
+
+    def testFillsMeetOnTheSplitFloor(self):
+        """Skeptic r1 case A and B: a channel, floor 10 x 10 x 4 with risers at y 0-2 and y 8-10,
+        the floor split at y 5; both concave edges at 3 (the strips meet at the split) and 4 (they
+        overlap past it). As the unsplit channel: refused where its strips overlap"""
+        risers = [Part.makeBox(10, 2, 6, V(0, 0, 4)), Part.makeBox(10, 2, 6, V(0, 8, 4))]
+        plain = self.floor().fuse(risers[0]).fuse(risers[1]).removeSplitter()
+        split = (
+            Part.makeBox(10, 5, 4)
+            .fuse(Part.makeBox(10, 5, 4, V(0, 5, 0)))
+            .fuse(risers[0])
+            .fuse(risers[1])
+        )
+
+        def pick(body):
+            return self.concave(body, 2.0) + self.concave(body, 8.0)
+
+        for kind in ("chamfer", "fillet"):
+            for d in (3.0, 4.0):
+                with self.subTest(kind=kind, size=d):
+                    self.asUnsplit(split, plain, kind, d, pick)
+
+    def testCylinderSplitByACircle(self):
+        """A boss of radius 5 on a plate 20 x 20 x 3, stacked as two cylinders split at z 5: the
+        concave foot circle rounded or chamfered 3 runs past the split onto the upper piece"""
+        plate = Part.makeBox(20, 20, 3, V(-10, -10, 0))
+        plain = plate.fuse(Part.makeCylinder(5, 7, V(0, 0, 3))).removeSplitter()
+        split = plate.fuse(Part.makeCylinder(5, 2, V(0, 0, 3)).fuse(Part.makeCylinder(5, 5, V(0, 0, 5))))
+
+        def pick(body):
+            return [
+                e
+                for e in body.Edges
+                if abs(e.BoundBox.ZMin - 3) < 1e-9
+                and abs(e.BoundBox.ZMax - 3) < 1e-9
+                and e.BoundBox.XLength < 10.5
+                and e.Curve.TypeId == "Part::GeomCircle"
+            ]
+
+        for kind in ("chamfer", "fillet"):
+            with self.subTest(kind=kind):
+                self.asUnsplit(split, plain, kind, 3.0, pick)
+
+
 class ArcEndRingTest(unittest.TestCase):
     """ops#888 A2, where OCCT builds: oracle s8ecd's DU2 (notes/onshape-facts.md), a plate 30 x 30 x 3
     under a boss of radius 10, z 3..9, whose profile is cut by the chord y = 8 (one arc, as a sketch
