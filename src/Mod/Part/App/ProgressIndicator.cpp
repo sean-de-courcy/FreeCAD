@@ -1841,6 +1841,15 @@ Scope::Scope(bool timeLimited)
 Scope::~Scope()
 {
     --scopeDepth;
+    if (outermost && !onWorker) {
+        // What the time limit counted for this feature (Part.stepTimes(): its seconds, per feature)
+        const double spent = scopeSpent();
+        std::lock_guard<std::mutex> lock(stepTimesMutex());
+        StepTime& time = stepTimesMap()["scope.countedCpu"];
+        time.name = "scope.countedCpu";
+        time.seconds += spent;
+        ++time.calls;
+    }
     if (sampler) {
         const SampleReport report = sampler->finish();
         if (report.samples > 0) {
