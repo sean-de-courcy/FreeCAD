@@ -1,0 +1,56 @@
+{
+ "approved": "pending c909 (ops#1471)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testSecondRoundRunsOverTheFirst",
+   "integration": "broken",
+   "here": "right",
+   "note": "a 40x4x20 wall, r 2.1 on one top edge, then r 2.1 on the other: the second strip runs past the first round's tangent edge and was refused as a wall; now builds, 7 faces, V 3124.294823, cylinders r 2.1 on y 1.9 and 2.1, as Onshape (oracle ore10)"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testOneFilletOnBothEdgesIsTheSame",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: one fillet on both edges gives the same shape"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testInTheOtherOrder",
+   "integration": "broken",
+   "here": "right",
+   "note": "the two rounds made in the other order: the same shape, 7 faces, V 3124.294823"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testScaled",
+   "integration": "broken",
+   "here": "right",
+   "note": "the wall scaled by 0.05 and by 50: the same shape scaled, V/k^3 3124.294823, ZMax/k 19.997618"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testRingRoundsOverATorus",
+   "integration": "right",
+   "here": "right",
+   "note": "a ring's second round onto the first rim's torus (r 1.1 and 0.9): equal to one fillet on both rims and to the direct makeFillet; a guard"
+  },
+  {
+   "case": "TestFillet.TestFilletOverAnEarlierRound.testRoundOntoAConcaveFootRound",
+   "integration": "right",
+   "here": "right",
+   "note": "a round onto a concave foot round (r 2.0 and 0.5): equal to the direct makeFillet; a guard"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Part Fillet laid over an earlier round whose face falls away past the tangent edge, that fail today"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A second fillet whose round runs over an earlier round's face, past their tangent edge, was refused as if the round were a wall. It now builds, the same as one fillet on both edges, as Onshape does. Only results that failed change."
+ },
+ "releaseNote": "A fillet laid over an earlier fillet now builds where it runs onto the first round, as one fillet on both edges does.",
+ "why": "fork PR (ops#1471 row F113): checkRunOff (src/Mod/Part/App/FilletFallback.cpp) classed the next face across a tangent edge as a wall when away . outwardNormal > -1e-6, about 0 onto a falling round; with both faces passed and a non-plane next face, fallsAwayPast steps past the edge by half the contact's overrun, projects onto the next face and onto the face's own surface, and the next face below the face's own surface is air. Only fillets that failed change, so no corpus model changes (Tier F on the PR); this record lists the designed cases."
+}

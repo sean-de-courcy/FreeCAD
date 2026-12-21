@@ -2193,7 +2193,9 @@ class TestFilletToldApartPieces(unittest.TestCase):
     def tearDown(self):
         FreeCAD.closeDocument(self.doc.Name)
 
-    def testFilletTakesBothArcsOfTheSplitCircle(self):
+    def nub(self, notches=(0, 180), notchDepth=6, cutLength=7):
+        """The nub, its notches at the given angles about z, and the pocket over all of it, with a
+        fillet r 0.5 on the floor's rim circle"""
         V = FreeCAD.Vector
         body = self.doc.addObject("PartDesign::Body", "Body")
 
@@ -2204,20 +2206,9 @@ class TestFilletToldApartPieces(unittest.TestCase):
             s.AttachmentOffset = FreeCAD.Placement(V(0, 0, z), FreeCAD.Rotation())
             return s
 
-        def rect(s, x0, y0, x1, y1):
-            pts = [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+        def rect(s, pts):
             for i in range(4):
                 s.addGeometry(Part.LineSegment(pts[i], pts[(i + 1) % 4]))
-
-        def rims(shape, z):
-            return [
-                "Edge%d" % (i + 1)
-                for i, e in enumerate(shape.Edges)
-                if isinstance(e.Curve, Part.Circle)
-                and abs(e.Curve.Radius - 5) < 1e-9
-                and abs(e.BoundBox.ZMin - z) < 1e-9
-                and abs(e.BoundBox.ZMax - z) < 1e-9
-            ]
 
         s1 = sketch(0)
         s1.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 5))
@@ -2225,43 +2216,116 @@ class TestFilletToldApartPieces(unittest.TestCase):
         nub.Profile = s1
         nub.Length = 10
         s2 = sketch(10)
-        rect(s2, 4, -1, 7, 1)
-        rect(s2, -7, -1, -4, 1)
-        notches = body.newObject("PartDesign::Pocket", "Notches")
-        notches.Profile = s2
-        notches.Length = 6
+        for angle in notches:
+            turn = FreeCAD.Rotation(V(0, 0, 1), angle)
+            rect(s2, [turn.multVec(p) for p in (V(4, -1, 0), V(7, -1, 0), V(7, 1, 0), V(4, 1, 0))])
+        self.notches = body.newObject("PartDesign::Pocket", "Notches")
+        self.notches.Profile = s2
+        self.notches.Length = notchDepth
         s3 = sketch(10)
-        rect(s3, -8, -8, 8, 8)
-        cut = body.newObject("PartDesign::Pocket", "Cut")
-        cut.Profile = s3
-        cut.Length = 7
+        rect(s3, [V(-8, -8, 0), V(8, -8, 0), V(8, 8, 0), V(-8, 8, 0)])
+        self.cut = body.newObject("PartDesign::Pocket", "Cut")
+        self.cut.Profile = s3
+        self.cut.Length = cutLength
         self.doc.recompute()
-        picked = rims(cut.Shape, 3)
+        picked = self.rims(self.cut.Shape, 10 - cutLength)
         self.assertEqual(len(picked), 1)
-        fillet = body.newObject("PartDesign::Fillet", "Fillet")
-        fillet.Base = (cut, picked)
-        fillet.Radius = 0.5
+        self.fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        self.fillet.Base = (self.cut, picked)
+        self.fillet.Radius = 0.5
         self.doc.recompute()
-        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertTrue(self.fillet.isValid(), self.fillet.getStatusString())
+        return body, picked
 
-        cut.Length = 4
-        self.doc.recompute()
+    @staticmethod
+    def rims(shape, z):
+        return [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(shape.Edges)
+            if isinstance(e.Curve, Part.Circle)
+            and abs(e.Curve.Radius - 5) < 1e-9
+            and abs(e.BoundBox.ZMin - z) < 1e-9
+            and abs(e.BoundBox.ZMax - z) < 1e-9
+        ]
 
-        arcs = rims(cut.Shape, 6)
-        self.assertEqual(len(arcs), 2)
+    def checkTaken(self, z, count):
+        """The fillet takes the floor's `count` arcs at z: tori about the nub's axis, major radius
+        4.5, minor 0.5, centre z - 0.5 (the nub's rim is convex: its top is the floor), the round
+        built on the arcs directly"""
+        arcs = self.rims(self.cut.Shape, z)
+        self.assertEqual(len(arcs), count)
+        fillet = self.fillet
         self.assertTrue(fillet.isValid(), fillet.getStatusString())
         self.assertEqual(sorted(fillet.Base[1]), sorted(arcs))
         shape = fillet.Shape
         self.assertTrue(shape.isValid())
         tori = [f.Surface for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
-        self.assertEqual(len(tori), 2)
+        self.assertEqual(len(tori), count)
         for t in tori:
             self.assertAlmostEqual(t.MajorRadius, 4.5, delta=1e-7)
             self.assertAlmostEqual(t.MinorRadius, 0.5, delta=1e-7)
-            self.assertAlmostEqual(t.Center.z, 5.5, delta=1e-7)
+            self.assertAlmostEqual(t.Center.z, z - 0.5, delta=1e-7)
             self.assertLess(abs(abs(t.Axis.z) - 1), 1e-9)
-        direct = cut.Shape.makeFillet(0.5, [cut.Shape.getElement(a) for a in arcs])
+        direct = self.cut.Shape.makeFillet(0.5, [self.cut.Shape.getElement(a) for a in arcs])
         self.assertAlmostEqual(shape.Volume, direct.Volume, delta=1e-6)
+
+    def testFilletTakesBothArcsOfTheSplitCircle(self):
+        self.nub()
+        self.cut.Length = 4
+        self.doc.recompute()
+        self.checkTaken(6, 2)
+
+    def testSplitInPlace(self):
+        """The notches deepened through the floor (z 3) instead: the circle splits where it is"""
+        self.nub()
+        self.notches.Length = 8
+        self.doc.recompute()
+        self.checkTaken(3, 2)
+
+    def testThreePieces(self):
+        """Three notches at 0, 120 and 240 degrees: the floor's circle splits into three arcs"""
+        self.nub(notches=(0, 120, 240))
+        self.cut.Length = 4
+        self.doc.recompute()
+        self.checkTaken(6, 3)
+        self.notches.Length = 8
+        self.cut.Length = 7
+        self.doc.recompute()
+        self.checkTaken(3, 3)
+
+    def testEditBackToOneCircle(self):
+        """Edited into two arcs and back: the pieces' names come back to the one circle"""
+        self.nub()
+        self.cut.Length = 4
+        self.doc.recompute()
+        self.checkTaken(6, 2)
+        self.cut.Length = 7
+        self.doc.recompute()
+        self.checkTaken(3, 1)
+        self.notches.Length = 8
+        self.doc.recompute()
+        self.checkTaken(3, 2)
+        self.notches.Length = 6
+        self.doc.recompute()
+        self.checkTaken(3, 1)
+
+    def testOneReferenceBreaksOnThePieces(self):
+        """A datum point at the circle's centre (One policy): two pieces are not one element, so it
+        breaks and lists both arcs, as for a split edge, rather than picking one"""
+        body, picked = self.nub()
+        point = body.newObject("PartDesign::Point", "Centre")
+        point.AttachmentSupport = [(self.cut, picked[0])]
+        point.MapMode = "CenterOfCurvature"
+        self.doc.recompute()
+        self.assertTrue(point.isValid(), point.getStatusString())
+        self.cut.Length = 4
+        self.doc.recompute()
+        self.checkTaken(6, 2)
+        self.assertFalse(point.isValid())
+        status = point.getStatusString()
+        self.assertIn("Missing edge reference", status)
+        for arc in self.rims(self.cut.Shape, 6):
+            self.assertIn(arc, status)
 
 
 class TestFilletOverAnEarlierRound(unittest.TestCase):
@@ -2277,51 +2341,68 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
     def tearDown(self):
         FreeCAD.closeDocument(self.doc.Name)
 
-    def wall(self):
-        body = self.doc.addObject("PartDesign::Body", "Body")
+    def wall(self, k=1):
+        body = self.doc.addObject("PartDesign::Body", "Body%d" % len(self.doc.Objects))
         box = body.newObject("PartDesign::AdditiveBox", "Box")
-        box.Length = 40
-        box.Width = 4
-        box.Height = 20
+        box.Length = 40 * k
+        box.Width = 4 * k
+        box.Height = 20 * k
         self.doc.recompute()
         return body, box
 
     @staticmethod
-    def topEdges(shape):
+    def topEdges(shape, k=1, y=None):
+        """The wall's sharp long top edges (at y 0 and y 4), or the one at y"""
+        tol = 1e-9 * max(1, k)
         return [
             "Edge%d" % (i + 1)
             for i, e in enumerate(shape.Edges)
-            if abs(e.CenterOfMass.z - 20) < 1e-9
-            and abs(e.Length - 40) < 1e-9
-            and min(abs(e.CenterOfMass.y), abs(e.CenterOfMass.y - 4)) < 1e-9
+            if abs(e.CenterOfMass.z - 20 * k) < tol
+            and abs(e.Length - 40 * k) < tol
+            and min(abs(e.CenterOfMass.y), abs(e.CenterOfMass.y - 4 * k)) < tol
+            and (y is None or abs(e.CenterOfMass.y - y * k) < tol)
         ]
 
-    def check(self, shape):
+    def check(self, shape, k=1):
         self.assertTrue(shape.isValid())
         self.assertEqual(len(shape.Faces), 7)
-        self.assertAlmostEqual(shape.Volume, 3124.294823, delta=1e-5)
-        self.assertAlmostEqual(shape.BoundBox.ZMax, 17.9 + (2.1**2 - 0.1**2) ** 0.5, delta=1e-6)
+        self.assertAlmostEqual(shape.Volume / k**3, 3124.294823, delta=1e-5)
+        self.assertAlmostEqual(shape.BoundBox.ZMax / k, 17.9 + (2.1**2 - 0.1**2) ** 0.5, delta=1e-6)
         axes = sorted(
-            round(f.Surface.Center.y, 6)
+            round(f.Surface.Center.y / k, 6)
             for f in shape.Faces
-            if isinstance(f.Surface, Part.Cylinder) and abs(f.Surface.Radius - 2.1) < 1e-7
+            if isinstance(f.Surface, Part.Cylinder) and abs(f.Surface.Radius / k - 2.1) < 1e-7
         )
         self.assertEqual(axes, [1.9, 2.1])
 
-    def testSecondRoundRunsOverTheFirst(self):
-        body, box = self.wall()
+    def sequence(self, k=1, firstY=0):
+        body, box = self.wall(k)
         first = body.newObject("PartDesign::Fillet", "First")
-        first.Base = (box, self.topEdges(box.Shape)[:1])
-        first.Radius = 2.1
+        first.Base = (box, self.topEdges(box.Shape, k, firstY))
+        first.Radius = 2.1 * k
         self.doc.recompute()
         self.assertTrue(first.isValid(), first.getStatusString())
         second = body.newObject("PartDesign::Fillet", "Second")
-        second.Base = (first, self.topEdges(first.Shape))
-        second.Radius = 2.1
+        second.Base = (first, self.topEdges(first.Shape, k))
+        second.Radius = 2.1 * k
         self.doc.recompute()
         self.assertEqual(len(second.Base[1]), 1)
         self.assertTrue(second.isValid(), second.getStatusString())
-        self.check(second.Shape)
+        self.check(second.Shape, k)
+
+    def testSecondRoundRunsOverTheFirst(self):
+        self.sequence()
+
+    def testInTheOtherOrder(self):
+        """The y 4 edge first: the same shape"""
+        self.sequence(firstY=4)
+
+    def testScaled(self):
+        """The wall at 1/20 and 50 times the size: the probe past the tangent edge scales with
+        the strip's overrun, so the same shape, scaled"""
+        for k in (0.05, 50):
+            with self.subTest(k=k):
+                self.sequence(k)
 
     def testOneFilletOnBothEdgesIsTheSame(self):
         body, box = self.wall()
@@ -2331,3 +2412,93 @@ class TestFilletOverAnEarlierRound(unittest.TestCase):
         self.doc.recompute()
         self.assertTrue(both.isValid(), both.getStatusString())
         self.check(both.Shape)
+
+    def testRingRoundsOverATorus(self):
+        """A ring r 5 / r 3, 20 high: its outer top rim rounded, then its inner rim, whose strip on
+        the 2 wide top runs onto the outer round's torus when r 1.1. The same as one fillet on
+        both rims, for r 1.1 and r 0.9 (where the strips don't meet). A guard: it builds so
+        before this change too."""
+        V = FreeCAD.Vector
+
+        def rim(shape, radius):
+            return [
+                "Edge%d" % (i + 1)
+                for i, e in enumerate(shape.Edges)
+                if isinstance(e.Curve, Part.Circle)
+                and abs(e.Curve.Radius - radius) < 1e-9
+                and abs(e.CenterOfMass.z - 20) < 1e-9
+            ]
+
+        for r in (1.1, 0.9):
+            with self.subTest(r=r):
+                body = self.doc.addObject("PartDesign::Body", "Body")
+                ring = body.newObject("Sketcher::SketchObject", "Ring")
+                ring.AttachmentSupport = [(body.Origin.OriginFeatures[3], "")]
+                ring.MapMode = "FlatFace"
+                ring.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 5))
+                ring.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 3))
+                tube = body.newObject("PartDesign::Pad", "Tube")
+                tube.Profile = ring
+                tube.Length = 20
+                self.doc.recompute()
+                outer = body.newObject("PartDesign::Fillet", "Outer")
+                outer.Base = (tube, rim(tube.Shape, 5))
+                outer.Radius = r
+                self.doc.recompute()
+                inner = body.newObject("PartDesign::Fillet", "Inner")
+                inner.Base = (outer, rim(outer.Shape, 3))
+                inner.Radius = r
+                self.doc.recompute()
+                self.assertTrue(inner.isValid(), inner.getStatusString())
+                shape = inner.Shape
+                both = tube.Shape.makeFillet(
+                    r, [tube.Shape.getElement(e) for e in rim(tube.Shape, 5) + rim(tube.Shape, 3)]
+                )
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(shape.Faces), len(both.Faces))
+                self.assertAlmostEqual(shape.Volume, both.Volume, delta=1e-6)
+
+    def testRoundOntoAConcaveFootRound(self):
+        """A plate 40 x 4 x 10 with a block 40 x 2 x 10 on its y 2..4 half, the inside corner
+        rounded r 1.9 (a concave round rising from the plate's top at y 0.1). A round on the
+        plate's outer top edge (y 0) whose strip runs past y 0.1 onto that round, which rises: a
+        wall, not air. A guard: the result is OCCT's own fillet, as before this change."""
+        V = FreeCAD.Vector
+        for r in (2.0, 0.5):
+            with self.subTest(r=r):
+                body = self.doc.addObject("PartDesign::Body", "Body")
+                plate = body.newObject("PartDesign::AdditiveBox", "Plate")
+                plate.Length = 40
+                plate.Width = 4
+                plate.Height = 10
+                block = body.newObject("PartDesign::AdditiveBox", "Block")
+                block.Length = 40
+                block.Width = 2
+                block.Height = 10
+                block.Placement = FreeCAD.Placement(V(0, 2, 10), FreeCAD.Rotation())
+                self.doc.recompute()
+
+                def long(shape, y, z):
+                    return [
+                        "Edge%d" % (i + 1)
+                        for i, e in enumerate(shape.Edges)
+                        if abs(e.CenterOfMass.y - y) < 1e-9
+                        and abs(e.CenterOfMass.z - z) < 1e-9
+                        and abs(e.Length - 40) < 1e-9
+                    ]
+
+                foot = body.newObject("PartDesign::Fillet", "Foot")
+                foot.Base = (block, long(block.Shape, 2, 10))
+                foot.Radius = 1.9
+                self.doc.recompute()
+                self.assertTrue(foot.isValid(), foot.getStatusString())
+                edge = body.newObject("PartDesign::Fillet", "Edge")
+                edge.Base = (foot, long(foot.Shape, 0, 10))
+                edge.Radius = r
+                self.doc.recompute()
+                self.assertTrue(edge.isValid(), edge.getStatusString())
+                base = foot.Shape
+                direct = base.makeFillet(r, [base.getElement(e) for e in long(base, 0, 10)])
+                self.assertTrue(edge.Shape.isValid())
+                self.assertEqual(len(edge.Shape.Faces), len(direct.Faces))
+                self.assertAlmostEqual(edge.Shape.Volume, direct.Volume, delta=1e-6)

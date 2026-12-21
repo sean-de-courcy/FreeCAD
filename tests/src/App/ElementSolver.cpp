@@ -371,6 +371,62 @@ TEST(NameAncestry, piecesAreTheOldNameWithModSections)
 
 // ops#808: a boss's junction edge with a plate's top, before and after a wall inserted before
 // the boss has cut the top in two
+// ops#1471 B2: a generated element an edit makes two of, each named after its own ends
+TEST(NameAncestry, piecesToldApartByTheirEnds)
+{
+    const auto base = generated({sketchEdge(1)}, 7, "Pad", 'F');
+    const std::vector<std::string> none;
+    const auto last = [&](const std::string& source,
+                          const char* opCode,
+                          const std::string& count,
+                          const std::vector<std::string>& connected) {
+        const std::vector<std::string> linked {source};
+        const std::vector<std::string> flags {"GEN"};
+        return base + "|"
+            + Data::MappedName::makeEncodedSection(none, linked, std::string("9"), opCode, std::string("0"), 'E', count, flags, connected);
+    };
+    const auto gen = [&](const std::string& count, const std::vector<std::string>& connected) {
+        return last(sketchEdge(2), "CUT", count, connected);
+    };
+    const auto old = gen("0", {});
+    const auto a = gen("0", {"Vertex3", "Vertex4"});
+    const auto b = gen("0", {"Vertex5", "Vertex6"});
+    const auto ranked = gen("1", {});
+
+    EXPECT_TRUE(NameAncestry::isToldApartPieceOf(a, old));
+    EXPECT_TRUE(NameAncestry::isTwinOf(a, old));
+    EXPECT_TRUE(NameAncestry::isTwinOf(ranked, old));
+    //   not told apart
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(old, old));
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(ranked, old));
+    EXPECT_FALSE(NameAncestry::isTwinOf(old, old));
+    //   the old name with connected elements of its own (an edit back to one element)
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(b, a));
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(old, a));
+    //   a ranked old name
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(a, ranked));
+    //   another section count, or another earlier section
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(a + "|" + sketchEdge(3), old));
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(
+        generated({sketchEdge(4)}, 7, "Pad", 'F') + a.substr(base.size()), old
+    ));
+    //   another source, op code or type in the last section
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(last(sketchEdge(3), "CUT", "0", {"Vertex3"}), old));
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(last(sketchEdge(2), "FUS", "0", {"Vertex3"}), old));
+    EXPECT_FALSE(NameAncestry::isToldApartPieceOf(a, ""));
+
+    //   the group: two or more told apart, none left ranked
+    const std::vector<std::string> na {a};
+    const std::vector<std::string> nb {b};
+    const std::vector<std::string> nr {ranked};
+    const std::vector<std::string> other {sketchEdge(8)};
+    using List = std::vector<const std::vector<std::string>*>;
+    EXPECT_EQ(NameAncestry::toldApartPieces(List {&na, &other, &nb}, old), (std::vector<std::size_t> {0, 2}));
+    EXPECT_TRUE(NameAncestry::toldApartPieces(List {&na, &other}, old).empty());
+    EXPECT_TRUE(NameAncestry::toldApartPieces(List {&na, &nb, &nr}, old).empty());
+    EXPECT_TRUE(NameAncestry::toldApartPieces(List {&na, &nb}, "").empty());
+}
+
 TEST(NameAncestry, madeFromPiecesOfTheSameSources)
 {
     const auto top = generated({lowFace({sketchEdge(1), sketchEdge(2)})}, 6, "XTR", 'F');

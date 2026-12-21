@@ -231,9 +231,25 @@ public:
      * counter unranked. The only element a maker made from its sources (a cut's floor round a
      * boss) that an edit makes two of (the floor now crosses a notch): each piece is named after
      * its own ends. One such name alone is not a piece (a helix's turn 1 against its lone turn,
-     * sweeps 16): callers take them as pieces only when two or more are found.
+     * sweeps 16): callers take them as pieces only through areToldApartPieces.
+     * Only a split in the last section is seen: a later section added over every element moves
+     * the difference into an earlier one, and this is false.
      */
     static bool isToldApartPieceOf(std::string_view name, std::string_view oldName);
+
+    /** True if \a name is a twin of \a oldName: the same sections, the last one equal but for its
+     * connected elements and its duplicate counter, \a oldName's own unranked and with none.
+     * Every name isToldApartPieceOf is a twin; a ranked twin (counter 1, 2...) is not told apart.
+     */
+    static bool isTwinOf(std::string_view name, std::string_view oldName);
+
+    /** Of elements' names (one list per element), which elements are \a oldName's pieces told
+     * apart (ops#1471 B2, the review's point 7): those whose names are isToldApartPieceOf, only
+     * when there are two or more and every element with a twin's name is one of them (a twin
+     * left ranked means the maker could not tell them all apart: none is taken). Empty otherwise.
+     */
+    static std::vector<std::size_t>
+    toldApartPieces(const std::vector<const std::vector<std::string>*>& elementNames, std::string_view oldName);
 
     /// The top-level sections of \a name, split at every `|` that no `^` escapes. Views into
     /// \a name. An empty name has none.

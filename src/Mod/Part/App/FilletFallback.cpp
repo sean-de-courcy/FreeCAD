@@ -14042,27 +14042,64 @@ bool wallAlongNormal(const TopoDS_Face& face, const TopoDS_Face& wall)
  * edge (a lens's tips, where each arc's strip runs over the other arc)
  */
 /** FreeCAD-CH ops#1471 B3: whether the face next past a smooth edge of face falls away below face's
- * own surface there, as a convex round does (an earlier round on the wall's other top edge): the
- * point a short step into next from point, along away, lies on face's inner side of its tangent
- * plane. A concave blend rising from face (a wall's foot round) does not.
+ * own surface there, as a convex round does (an earlier round on the wall's other top edge): a
+ * point a step into next from point, along away, lies on face's inner side of face's surface
+ * extended (its plane, or its cylinder or cone carried on), measured along face's normal there. A
+ * concave blend rising from face (a wall's foot round) does not, nor does a larger convex round
+ * after a cylinder (it stays above the cylinder carried on). The step is half the strip's overrun
+ * past point (off, the contact outside face), so it scales with the part.
  */
-bool fallsAwayPast(const TopoDS_Face& face, const TopoDS_Face& next, const gp_Pnt& point, const gp_Dir& away)
+bool fallsAwayPast(
+    const TopoDS_Face& face,
+    const TopoDS_Face& next,
+    const TopoDS_Shape& off,
+    const gp_Pnt& point,
+    const gp_Dir& away
+)
 {
     Handle(Geom_Surface) surface = BRep_Tool::Surface(next);
-    if (surface.IsNull()) {
+    Handle(Geom_Surface) own = BRep_Tool::Surface(face);
+    if (surface.IsNull() || own.IsNull()) {
         return false;
     }
-    // A step well past the tolerance, short beside any round the fallback builds (its drop is
-    // step^2 / 2R: 2.4e-5 at R 2.1, 5e-7 at R 100)
-    constexpr double step = 1e-2;
+    Bnd_Box box;
+    BRepBndLib::Add(off, box);
+    if (box.IsVoid()) {
+        return false;
+    }
+    double xMin = 0.0;
+    double yMin = 0.0;
+    double zMin = 0.0;
+    double xMax = 0.0;
+    double yMax = 0.0;
+    double zMax = 0.0;
+    box.Get(xMin, yMin, zMin, xMax, yMax, zMax);
+    double overrun = 0.0;
+    for (const double x : {xMin, xMax}) {
+        for (const double y : {yMin, yMax}) {
+            for (const double z : {zMin, zMax}) {
+                overrun = std::max(overrun, gp_Vec(point, gp_Pnt(x, y, z)).Dot(gp_Vec(away)));
+            }
+        }
+    }
+    // Short of the overrun: nothing to judge, so a wall as before
+    if (overrun <= 1e-6) {
+        return false;
+    }
+    const double step = overrun / 2.0;
     const gp_Pnt ahead = point.Translated(gp_Vec(away) * step);
-    GeomAPI_ProjectPointOnSurf projection(ahead, surface);
-    if (projection.NbPoints() == 0 || projection.LowerDistance() > step) {
+    GeomAPI_ProjectPointOnSurf onNextSurface(ahead, surface);
+    GeomAPI_ProjectPointOnSurf onOwnSurface(ahead, own);
+    if (onNextSurface.NbPoints() == 0 || onNextSurface.LowerDistance() > step
+        || onOwnSurface.NbPoints() == 0 || onOwnSurface.LowerDistance() > step) {
         return false;
     }
-    const gp_Pnt onNext = projection.NearestPoint();
-    const double height = gp_Vec(point, onNext).Dot(gp_Vec(outwardNormal(face, point)));
-    return height < -1e-9;
+    const gp_Pnt onNext = onNextSurface.NearestPoint();
+    const gp_Pnt onOwn = onOwnSurface.NearestPoint();
+    const double height = gp_Vec(onOwn, onNext).Dot(gp_Vec(outwardNormal(face, onOwn)));
+    // Clearly below projection precision, so a surface that is flat past the edge but not typed a
+    // plane (an extrusion of a line, a flat B-spline) stays a wall
+    return height < -1e-7;
 }
 
 bool checkRunOff(
@@ -14177,7 +14214,7 @@ bool checkRunOff(
         // (Request::pastBothFaces, where OCCT built nothing)
         const bool fallingRound = fallingRoundIsAir && !continuation && std::abs(rise) <= 1e-6
             && nextSurface.GetType() != GeomAbs_Plane
-            && fallsAwayPast(face, next, curve.Value(middle), away);
+            && fallsAwayPast(face, next, off, curve.Value(middle), away);
         if (!continuation && !fallingRound && rise > -1e-6) {
             if (!wallAlongNormal(face, next)) {
                 if (std::none_of(surfaceWalls.begin(), surfaceWalls.end(), [&](const auto& wall) {
