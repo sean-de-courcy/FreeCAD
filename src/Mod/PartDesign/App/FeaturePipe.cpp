@@ -91,6 +91,7 @@
 #include <BRepGProp_Face.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
 #include <BRepTools.hxx>
+#include <BRepTools_ReShape.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
@@ -108,6 +109,7 @@
 #include <Geom_Surface.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <GeomAdaptor_Curve.hxx>
+#include <GeomConvert.hxx>
 #include <GeomConvert_BSplineCurveToBezierCurve.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <GeomAPI_Interpolate.hxx>
@@ -4798,34 +4800,54 @@ std::optional<Part::TopoShape> nurbsCopy(const Part::TopoShape& shape)
     }
 }
 
-/// A copy of the section \a wire with its curves as B-splines, its element map kept by order: none
-/// unless the converter keeps every vertex and edge at its index. For a profile whose plane the
-/// path doesn't cross, off its start along the tangent (ops#1303, RB322): OCCT's sweep of a circle
-/// along an arc then builds a torus whose end circles are the path's meridians, tilted from the
-/// profile, which the caps don't fit ("No shells"); a B-spline section is carried rigidly, as
-/// Onshape carries it (a surface of revolution, the start cap on the profile's plane)
-std::optional<TopoDS_Shape> bsplineSection(const TopoDS_Shape& wire)
+/// A copy of \a path with each arc of a circle as a B-spline edge of the same curve on the same
+/// vertices, every other edge and every vertex kept, so its element map holds by order: none unless
+/// each vertex and edge stays at its index. For a profile whose plane the path doesn't cross, off its
+/// start along the tangent (ops#1303, RB322): OCCT's sweep of a circle along an arc then takes a
+/// shortcut, a torus whose end circles are the path's meridians, tilted from the profile, which the
+/// caps don't fit ("No shells"). Along a B-spline copy of the arc the profile is carried rigidly, as
+/// Onshape carries it. The profile stays as it is: swept as a B-spline copy instead (surfaces of
+/// revolution on the arcs, of extrusion on the lines), the mitre's booleans between the legs came back
+/// wrong, a stub counted twice or the legs' whole overlap lost, while every volume sum closed; on the
+/// approximated arc faces and the lines' cylinders they hold (notes/pipe-slid-profile-1303.md, (iii))
+std::optional<TopoDS_Shape> bsplineArcs(const TopoDS_Shape& path)
 {
     try {
-        BRepBuilderAPI_Copy copier(wire, true);
-        if (!copier.IsDone()) {
-            return std::nullopt;
+        BRepTools_ReShape reshape;
+        for (TopExp_Explorer it(path, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge edge = TopoDS::Edge(it.Current().Oriented(TopAbs_FORWARD));
+            if (BRepAdaptor_Curve(edge).GetType() != GeomAbs_Circle || reshape.IsRecorded(edge)) {
+                continue;
+            }
+            double first = 0;
+            double last = 0;
+            const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+            if (curve.IsNull()) {
+                return std::nullopt;
+            }
+            const Handle(Geom_BSplineCurve) copy
+                = GeomConvert::CurveToBSplineCurve(new Geom_TrimmedCurve(curve, first, last));
+            TopoDS_Vertex from;
+            TopoDS_Vertex to;
+            TopExp::Vertices(edge, from, to);
+            BRepBuilderAPI_MakeEdge made(copy, from, to);
+            if (!made.IsDone()) {
+                return std::nullopt;
+            }
+            reshape.Replace(edge, made.Edge());
         }
-        BRepBuilderAPI_NurbsConvert convert(copier.Shape(), true);
-        if (!convert.IsDone()) {
-            return std::nullopt;
-        }
-        const TopoDS_Shape converted = convert.Shape();
+        const TopoDS_Shape converted = reshape.Apply(path);
         for (TopAbs_ShapeEnum type : {TopAbs_VERTEX, TopAbs_EDGE}) {
             TopTools_IndexedMapOfShape these;
             TopTools_IndexedMapOfShape those;
-            TopExp::MapShapes(wire, type, these);
+            TopExp::MapShapes(path, type, these);
             TopExp::MapShapes(converted, type, those);
             if (these.Extent() != those.Extent()) {
                 return std::nullopt;
             }
             for (int i = 1; i <= these.Extent(); ++i) {
-                if (!convert.ModifiedShape(copier.ModifiedShape(these(i))).IsSame(those(i))) {
+                if (!reshape.Value(these(i)).IsSame(those(i))
+                    || (type == TopAbs_VERTEX && !these(i).IsSame(those(i)))) {
                     return std::nullopt;
                 }
             }
@@ -9821,7 +9843,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
         // Onshape's Sweep (notes\sweep-design.md): where one profile lies against the path, and
         // the frame of ProfileControl "None"
         frenetForNone = false;
-        bool bsplineSections = false;
+        bool bsplineArcPath = false;
         if (multisections.empty() && profilePoint.isNull() && !wiresections.empty()
             && path.shapeType() == TopAbs_WIRE) {
             std::vector<TopoDS_Shape> profileWires;
@@ -9862,7 +9884,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
                 && !HasScale.getValue() && !BRep_Tool::IsClosed(path.getShape())
                 && hasArc(path.getShape())) {
                 if (const std::optional<gp_Dir> normal = profileNormal(invObjLoc)) {
-                    bsplineSections = std::abs(gp_Vec(foot.centre, foot.at).Dot(gp_Vec(*normal)))
+                    bsplineArcPath = std::abs(gp_Vec(foot.centre, foot.at).Dot(gp_Vec(*normal)))
                         > 1e-5;
                 }
             }
@@ -10789,16 +10811,18 @@ App::DocumentObjectExecReturn* Pipe::execute()
             }
         }
 
+        // A profile carried off its start (bsplineArcs): the sweep, its names and the mitre take the
+        // path with its arcs as B-splines; everything measured on the path takes it as drawn
+        Part::TopoShape swept = path;
+        if (bsplineArcPath) {
+            if (const std::optional<TopoDS_Shape> converted = bsplineArcs(path.getShape())) {
+                swept.setShape(*converted, false);
+            }
+        }
         std::vector<Part::TopoShape> frontwires, backwires;
         for (auto& wires : wiresections) {
             for (size_t i = 0; i < wires.size(); ++i) {
                 place(wires[i], i);
-                if (bsplineSections) {
-                    if (const std::optional<TopoDS_Shape> converted
-                        = bsplineSection(wires[i].getShape())) {
-                        wires[i].setShape(*converted, false);
-                    }
-                }
             }
             auto addSections = [&](BRepOffsetAPI_MakePipeShell& pipe) {
                 if (!scalinglaw) {
@@ -10819,7 +10843,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
                 }
             };
             auto standard
-                = std::make_unique<BRepOffsetAPI_MakePipeShell>(TopoDS::Wire(path.getShape()));
+                = std::make_unique<BRepOffsetAPI_MakePipeShell>(TopoDS::Wire(swept.getShape()));
             setupAlgorithm(*standard, auxpath.getShape());
             addSections(*standard);
             // A loose Standard sweep of circles about the spine is built again with the Frenet
@@ -10839,7 +10863,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
                         && tolerance(standard->Shape())
                             > Part::PipeShellApproximation::warningTolerance) {
                         auto frenet = std::make_unique<BRepOffsetAPI_MakePipeShell>(
-                            TopoDS::Wire(path.getShape())
+                            TopoDS::Wire(swept.getShape())
                         );
                         setupAlgorithm(*frenet, auxpath.getShape());
                         frenet->SetMode(true);
@@ -10883,9 +10907,9 @@ App::DocumentObjectExecReturn* Pipe::execute()
             }
             // The spine is a source too, after the sections, so that the start keeps their
             // names, and its corners, which name the joints (ops#415)
-            const CornerSource corners = makeCornerSource(path, makeTopoShape(), namedStart);
+            const CornerSource corners = makeCornerSource(swept, makeTopoShape(), namedStart);
             std::vector<Part::TopoShape> sources = sections;
-            sources.push_back(path);
+            sources.push_back(swept);
             if (!corners.shape.isNull()) {
                 sources.push_back(corners.shape);
             }
@@ -10895,7 +10919,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
                     mkPS,
                     sections,
                     copyProfilePoint.getShape(),
-                    path.getShape(),
+                    swept.getShape(),
                     *reversed,
                     corners.vertices,
                     corners.rounds
@@ -11167,7 +11191,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
             }
             MitreRefusal refusal;
             result = sweepLegsAndMitre(
-                path,
+                swept,
                 kinks,
                 startProfiles(),
                 *reversed,
@@ -11206,7 +11230,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
             // that an edit across 90 degrees and back leaves them where they were; with nothing
             // stored, the one sweep's sections decided above (the end nearest the profile)
             result = sweepPiecesAndFuse(
-                path,
+                swept,
                 tilts.pieceStarts,
                 profiles,
                 *reversed,
