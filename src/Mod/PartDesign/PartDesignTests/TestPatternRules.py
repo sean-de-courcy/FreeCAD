@@ -1134,6 +1134,78 @@ class PatternGapCloseCases:
             App.closeDocument(self.doc.Name)
             self.doc = App.newDocument("PartDesignTestPatternRules")
 
+    # -- C25: copies buried in a part of many faces (ops#1303) -------------------------------------
+
+    def buriedPegs(self, n=6, gap=0.004):
+        """ops#1303 (ops repo corpus/perf/gapclose_bigpart.py, notes/gap-close-speed-1303.md): a plate 60 x 60,
+        z 0 .. 10, with n x n blind pockets in its underside (z 0 .. 1: faces only), a boss 20 x 20, z 10 .. 13,
+        and a peg padded from a sketch at z 4, inside the plate, x 10 + gap .. 14 + gap, y -2 .. 2, z 4 .. 12,
+        patterned 4 over 360 about z with Reapply on. Each copy's lower 6 mm are buried in the plate; above it
+        the side toward the boss stands `gap` off the boss. Returns (peg, pattern), recomputed"""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+
+        def rect(sk, x0, y0, x1, y1):
+            p = [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+            for i in range(4):
+                sk.addGeometry(Part.LineSegment(p[i], p[(i + 1) % 4]))
+
+        def pad(name, sk, length):
+            f = body.newObject("PartDesign::Pad", name)
+            f.Profile = sk
+            f.Length = length
+            return f
+
+        sk = planeSketch(body, "PlateSketch")
+        rect(sk, -30, -30, 30, 30)
+        pad("Plate", sk, 10.0)
+        sk = planeSketch(body, "PocketSketch", 1.0)
+        pitch = 60.0 / n
+        for i in range(n):
+            for j in range(n):
+                x, y = -30 + (i + 0.25) * pitch, -30 + (j + 0.25) * pitch
+                rect(sk, x, y, x + pitch / 2, y + pitch / 2)
+        pockets = body.newObject("PartDesign::Pocket", "Pockets")
+        pockets.Profile = sk
+        pockets.Length = 1.0
+        sk = planeSketch(body, "BossSketch", 10.0)
+        rect(sk, -10, -10, 10, 10)
+        pad("Boss", sk, 3.0)
+        pegSketch = planeSketch(body, "PegSketch", 4.0)
+        rect(pegSketch, 10 + gap, -2, 14 + gap, 2)
+        peg = pad("Peg", pegSketch, 8.0)
+        self.doc.recompute()
+        pat = body.newObject("PartDesign::PolarPattern", "Ring")
+        pat.Originals = [peg]
+        pat.Axis = (pegSketch, ["N_Axis"])
+        pat.Angle = 360
+        pat.Occurrences = 4
+        pat.Reapply = True
+        body.Tip = pat
+        self.doc.recompute()
+        return peg, pat
+
+    def testC25BuriedCopiesOnManyFaces(self):
+        """ops#1303: a copy face buried in the part has no gap, whatever the part's size: it is left without
+        asking which side each of its samples is on. The three copies' gaps to the boss (0.004 over z 10 .. 12,
+        y -2 .. 2) are closed, the seed's stays; a gap over T_gap (0.02) stays open on every copy"""
+        n = 6
+        plate = 36000.0 - n * n * (30.0 / n) ** 2 + 1200.0
+        peg, pat = self.buriedPegs(n, 0.004)
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        # the part 6 + 5 n^2, the boss 5, the seed above the plate 5, each closed copy 4 (no side toward the boss)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 5 + 3 * 4)
+        self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("PartDesignTestPatternRules")
+        peg, pat = self.buriedPegs(n, 0.02)
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 4 * 5)
+        self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0, delta=2e-4)
+
 
 class TestPatternRules(PatternGapCloseCases, unittest.TestCase):
     def setUp(self):
