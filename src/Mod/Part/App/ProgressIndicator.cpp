@@ -2738,9 +2738,11 @@ TopoDS_Face withPlaneCurves(const TopoDS_Face& face)
     TopoDS_Face work = TopoDS::Face(face.EmptyCopied());
     TopoDS_Shape workBare = bare(work);
     std::unordered_map<const TopoDS_TShape*, Handle(TopoDS_TShape)> copies;
+    std::unordered_set<const TopoDS_TShape*> wiresSeen;
     for (TopoDS_Iterator wires(face, false, false); wires.More(); wires.Next()) {
         const TopoDS_Shape& wire = wires.Value();
-        if (wire.ShapeType() != TopAbs_WIRE) {
+        // a wire used twice would become two wires in the copy: such a face is checked as it is
+        if (wire.ShapeType() != TopAbs_WIRE || !wiresSeen.insert(wire.TShape().get()).second) {
             return {};
         }
         TopoDS_Shape wireCopy = wire;

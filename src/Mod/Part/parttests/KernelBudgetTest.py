@@ -871,6 +871,25 @@ class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
             self.assertGreaterEqual(counts.get("check.planeCurvesStored", 0), 18 * 18)
         self.assertTrue(all(e.curveOnSurface(0) is None for e in face.Edges))
 
+    def testPlaneCurveKeptWhereAVertexIsOffItsEnd(self):
+        """ops#1303 2g: a hole lifted 0.7 of its tolerance off the plane keeps its curve projected
+        at each read (a stored curve's end would be past half the vertex tolerance), and the
+        verdict stays the analyzer's"""
+        holes = grid_holes(18)
+        tol = 1e-4
+        odd = holes[100].copy()
+        odd.translate(V(0, 0, 0.7 * tol))
+        odd.fixTolerance(tol, Part.Edge)
+        odd.fixTolerance(tol, Part.Vertex)
+        holes[100] = odd
+        face = holed_face(holes)
+        Part.stepTimes(True)
+        kernel, analyzer = self.verdicts(face)
+        self.assertEqual(kernel, analyzer)
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        if os.environ.get("FREECAD_CH_CHECK_PCURVES", "") != "off":
+            self.assertGreaterEqual(counts.get("check.planeCurvesKept", 0), 1)
+
     def testSolidWithAFaceTurnedFails(self):
         solid = holed_face(grid_holes(18)).extrude(V(0, 0, 5))
         faces = solid.Faces
