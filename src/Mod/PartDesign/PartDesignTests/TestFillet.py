@@ -2262,3 +2262,72 @@ class TestFilletToldApartPieces(unittest.TestCase):
             self.assertLess(abs(abs(t.Axis.z) - 1), 1e-9)
         direct = cut.Shape.makeFillet(0.5, [cut.Shape.getElement(a) for a in arcs])
         self.assertAlmostEqual(shape.Volume, direct.Volume, delta=1e-6)
+
+
+class TestFilletOverAnEarlierRound(unittest.TestCase):
+    """ops#1471 B3 (F113's strip overflow): a wall 40 x 4 x 20, its two long top edges rounded
+    r 2.1 by two fillets in sequence. Each round needs a strip of the 4 mm top face 2.1 wide, so the
+    second runs over the first round's face. As in Onshape (oracle ore10), it builds, the same as
+    one fillet on both edges: two cylinders r 2.1 on axes y 1.9 and y 2.1 at z 17.9 meeting in a
+    ridge, no top face, 7 faces, V 3124.294823. Designed geometry only."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("PartDesignTestFilletOverAnEarlierRound")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def wall(self):
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length = 40
+        box.Width = 4
+        box.Height = 20
+        self.doc.recompute()
+        return body, box
+
+    @staticmethod
+    def topEdges(shape):
+        return [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(shape.Edges)
+            if abs(e.CenterOfMass.z - 20) < 1e-9
+            and abs(e.Length - 40) < 1e-9
+            and min(abs(e.CenterOfMass.y), abs(e.CenterOfMass.y - 4)) < 1e-9
+        ]
+
+    def check(self, shape):
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Faces), 7)
+        self.assertAlmostEqual(shape.Volume, 3124.294823, delta=1e-5)
+        self.assertAlmostEqual(shape.BoundBox.ZMax, 17.9 + (2.1**2 - 0.1**2) ** 0.5, delta=1e-6)
+        axes = sorted(
+            round(f.Surface.Center.y, 6)
+            for f in shape.Faces
+            if isinstance(f.Surface, Part.Cylinder) and abs(f.Surface.Radius - 2.1) < 1e-7
+        )
+        self.assertEqual(axes, [1.9, 2.1])
+
+    def testSecondRoundRunsOverTheFirst(self):
+        body, box = self.wall()
+        first = body.newObject("PartDesign::Fillet", "First")
+        first.Base = (box, self.topEdges(box.Shape)[:1])
+        first.Radius = 2.1
+        self.doc.recompute()
+        self.assertTrue(first.isValid(), first.getStatusString())
+        second = body.newObject("PartDesign::Fillet", "Second")
+        second.Base = (first, self.topEdges(first.Shape))
+        second.Radius = 2.1
+        self.doc.recompute()
+        self.assertEqual(len(second.Base[1]), 1)
+        self.assertTrue(second.isValid(), second.getStatusString())
+        self.check(second.Shape)
+
+    def testOneFilletOnBothEdgesIsTheSame(self):
+        body, box = self.wall()
+        both = body.newObject("PartDesign::Fillet", "Both")
+        both.Base = (box, self.topEdges(box.Shape))
+        both.Radius = 2.1
+        self.doc.recompute()
+        self.assertTrue(both.isValid(), both.getStatusString())
+        self.check(both.Shape)

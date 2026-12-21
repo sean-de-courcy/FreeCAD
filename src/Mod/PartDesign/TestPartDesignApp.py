@@ -146,6 +146,7 @@ from PartDesignTests.TestFillet import TestSmoothEdgePicks  # FreeCAD-CH, ops#10
 from PartDesignTests.TestFillet import TestFilletArcCorners  # FreeCAD-CH, ops#1343
 from PartDesignTests.TestFillet import TestFilletSplitEdge  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFillet import TestFilletToldApartPieces  # FreeCAD-CH, ops#1471
+from PartDesignTests.TestFillet import TestFilletOverAnEarlierRound  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
 from PartDesignTests.TestFilletContractRoutes import TestFilletContractRoutes, TestFilletContractReport  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
