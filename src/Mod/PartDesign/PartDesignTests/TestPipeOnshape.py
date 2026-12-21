@@ -1813,3 +1813,49 @@ class TestPipeThinReferencesKeepTheirSide(PipeCase):
         for midplane, flip in ((1, 0), (0, 0), (0, 1), (0, 0), (0, 1), (1, 1), (1, 0), (1, 1), (1, 0), (0, 0),
                                (0, 1), (1, 1), (1, 0), (1, 1), (1, 0), (0, 0)):
             self.assertState(features, bool(midplane), bool(flip))
+
+
+class TestProfileSlidAlongTheStart(PipeCase):
+    """RB322 (ops#1303): a circle r 2 on a plane square to the path's start tangent, slid back off arc A
+    (centre (0, -10, 20), r 10, a quarter from (0, -10, 10), start tangent +y) so that the plane never
+    crosses the path. Onshape carries it rigidly with its offset: the start cap stays on the profile's
+    plane, the end cap is moved back by the offset along the end tangent. On an arc a rigid carry is a
+    turn about the arc's axis, so the volume is the circle's area times the quarter turn of its centre's
+    distance from the axis in that plane, 20 pi^2, whatever the slide."""
+
+    def build(self, slide):
+        path = self.sketch("Path", [arc3((-10, 10), (-10, 20), (0, 20))], placement=YZ)
+        profile = self.circle(placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, path, Mode="Standard")
+
+    def assertCaps(self, pipe, start, end):
+        caps = [f for f in pipe.Shape.Faces if f.Surface.__class__.__name__ == "Plane"]
+        self.assertEqual(len(caps), 2)
+        for centre, normal in (start, end):
+            near = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+            self.assertLess((near.CenterOfMass - V(*centre)).Length, 1e-5, near.CenterOfMass)
+            self.assertAlmostEqual(abs(near.normalAt(0, 0).dot(V(*normal))), 1, 7)
+            self.assertAlmostEqual(near.Area, AREA, 5)
+
+    def testOnTheStartIsTheTorus(self):
+        pipe = self.build(0)
+        self.assertSweeps(pipe, 20 * math.pi**2, 5)
+        self.assertCaps(pipe, ((0, -10, 10), (0, 1, 0)), ((0, 0, 20), (0, 0, 1)))
+
+    def assertCarried(self, slide):
+        pipe = self.build(slide)
+        self.assertSweeps(pipe, 20 * math.pi**2, 4)
+        self.assertTrue(pipe.Shape.isValid())
+        self.assertEqual(len(pipe.Shape.Solids), 1)
+        self.assertEqual(len(pipe.Shape.Faces), 3)
+        self.assertCaps(pipe, ((0, -10 + slide, 10), (0, 1, 0)), ((0, 0, 20 + slide), (0, 0, 1)))
+
+    def testHalfBehindTheStartIsCarriedRigidly(self):
+        """RB322 row 1b: Onshape 197.389604 (its band 196.11..198.66), caps (0, -10.5, 10) and (0, 0, 19.5)."""
+        self.assertCarried(-0.5)
+
+    def testAQuarterBehindTheStartIsCarriedRigidly(self):
+        self.assertCarried(-0.25)
+
+    def testJustBehindTheStartIsCarriedRigidly(self):
+        self.assertCarried(-0.01)

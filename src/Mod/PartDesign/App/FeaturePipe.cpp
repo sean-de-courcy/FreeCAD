@@ -4798,6 +4798,56 @@ std::optional<Part::TopoShape> nurbsCopy(const Part::TopoShape& shape)
     }
 }
 
+/// A copy of the section \a wire with its curves as B-splines, its element map kept by order: none
+/// unless the converter keeps every vertex and edge at its index. For a profile whose plane the
+/// path doesn't cross, off its start along the tangent (ops#1303, RB322): OCCT's sweep of a circle
+/// along an arc then builds a torus whose end circles are the path's meridians, tilted from the
+/// profile, which the caps don't fit ("No shells"); a B-spline section is carried rigidly, as
+/// Onshape carries it (a surface of revolution, the start cap on the profile's plane)
+std::optional<TopoDS_Shape> bsplineSection(const TopoDS_Shape& wire)
+{
+    try {
+        BRepBuilderAPI_Copy copier(wire, true);
+        if (!copier.IsDone()) {
+            return std::nullopt;
+        }
+        BRepBuilderAPI_NurbsConvert convert(copier.Shape(), true);
+        if (!convert.IsDone()) {
+            return std::nullopt;
+        }
+        const TopoDS_Shape converted = convert.Shape();
+        for (TopAbs_ShapeEnum type : {TopAbs_VERTEX, TopAbs_EDGE}) {
+            TopTools_IndexedMapOfShape these;
+            TopTools_IndexedMapOfShape those;
+            TopExp::MapShapes(wire, type, these);
+            TopExp::MapShapes(converted, type, those);
+            if (these.Extent() != those.Extent()) {
+                return std::nullopt;
+            }
+            for (int i = 1; i <= these.Extent(); ++i) {
+                if (!convert.ModifiedShape(copier.ModifiedShape(these(i))).IsSame(those(i))) {
+                    return std::nullopt;
+                }
+            }
+        }
+        return converted;
+    }
+    catch (const Standard_Failure&) {
+        return std::nullopt;
+    }
+}
+
+/// Whether \a path (a path or a section) has an arc of a circle among its edges
+bool hasArc(const TopoDS_Shape& path)
+{
+    for (TopExp_Explorer it(path, TopAbs_EDGE); it.More(); it.Next()) {
+        if (BRepAdaptor_Curve(TopoDS::Edge(it.Current())).GetType() == GeomAbs_Circle) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// "Right corner" at the kinks of \a path where a leg is a curve (ops#1098), Onshape's rule
 /// (RB141, RB236-RB240; `notes\pipe-kink-corner-1098.md` sections 1 and 4): \a path is cut into
 /// its smooth legs at \a kinks, and each leg is swept on its own, the first from \a profiles,
@@ -9771,6 +9821,7 @@ App::DocumentObjectExecReturn* Pipe::execute()
         // Onshape's Sweep (notes\sweep-design.md): where one profile lies against the path, and
         // the frame of ProfileControl "None"
         frenetForNone = false;
+        bool bsplineSections = false;
         if (multisections.empty() && profilePoint.isNull() && !wiresections.empty()
             && path.shapeType() == TopAbs_WIRE) {
             std::vector<TopoDS_Shape> profileWires;
@@ -9795,6 +9846,25 @@ App::DocumentObjectExecReturn* Pipe::execute()
                     pointText(foot.tie->Transformed(toBody)),
                     foot.distance
                 ));
+            }
+            // A profile whose plane the path doesn't cross, off its end along the path: carried
+            // rigidly with its offset (Onshape, RB322), on B-spline sections where the path has an
+            // arc (bsplineSection)
+            // Only where OCCT takes its shortcut and so failed: a circle in the section, Standard
+            // mode, no twist or scale, an open path; off the plane by more than planeCrossings'
+            // snap to a vertex (skeptic, ops#1303)
+            const bool sectionHasCircle = std::any_of(
+                profileWires.begin(),
+                profileWires.end(),
+                [](const TopoDS_Shape& wire) { return hasArc(wire); }
+            );
+            if (foot.atEnd && sectionHasCircle && Mode.getValue() == 0 && !HasTwist.getValue()
+                && !HasScale.getValue() && !BRep_Tool::IsClosed(path.getShape())
+                && hasArc(path.getShape())) {
+                if (const std::optional<gp_Dir> normal = profileNormal(invObjLoc)) {
+                    bsplineSections = std::abs(gp_Vec(foot.centre, foot.at).Dot(gp_Vec(*normal)))
+                        > 1e-5;
+                }
             }
             // A profile in the middle with the option off sweeps one way from its foot point:
             // against the profile's normal (Onshape, SW1: a Top circle on a line along Z sweeps
@@ -10723,6 +10793,12 @@ App::DocumentObjectExecReturn* Pipe::execute()
         for (auto& wires : wiresections) {
             for (size_t i = 0; i < wires.size(); ++i) {
                 place(wires[i], i);
+                if (bsplineSections) {
+                    if (const std::optional<TopoDS_Shape> converted
+                        = bsplineSection(wires[i].getShape())) {
+                        wires[i].setShape(*converted, false);
+                    }
+                }
             }
             auto addSections = [&](BRepOffsetAPI_MakePipeShell& pipe) {
                 if (!scalinglaw) {

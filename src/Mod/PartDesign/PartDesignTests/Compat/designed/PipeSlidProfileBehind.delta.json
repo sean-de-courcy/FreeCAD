@@ -1,0 +1,22 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-21 (ops#1303 7904160384: the placement in this item, as its first commit, compat-change with a delta.json for every corpus row it moves)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testHalfBehindTheStartIsCarriedRigidly", "integration": "fails (No shells)", "here": "right", "note": "RB322 row 1b: a circle whose plane lies behind an arc's start, never crossing the path, is carried rigidly with its offset; caps on the profile's plane and moved back along the end tangent, as Onshape's"},
+  {"case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testAQuarterBehindTheStartIsCarriedRigidly", "integration": "fails", "here": "right", "note": "as above"},
+  {"case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testJustBehindTheStartIsCarriedRigidly", "integration": "fails", "here": "right", "note": "as above"},
+  {"case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testOnTheStartIsTheTorus", "integration": "right", "here": "right", "note": "a guard: the profile on the start keeps OCCT's exact torus"}
+ ],
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1303",
+  "objectTypes": ["PartDesign AdditivePipe and SubtractivePipe in Standard mode, without twist or scale, along an open path with an arc, whose profile holds a circle and whose plane lies off the path's end along it (the plane never crosses the path)"],
+  "release": "the first release after this PR merges",
+  "text": "Such a sweep failed (OCCT's torus shortcut gave lateral faces the caps didn't fit, 'No shells'), or at a kink refused. Its sections now go to the sweep as B-spline copies with their names kept by order, so the profile is carried rigidly with its offset, as Onshape does (RB322). A saved file in the failing state may recompute into a solid. The Compat corpus (27 tests) shows no row changed; Tier F before the PR."
+ },
+ "releaseNote": "A sweep whose profile sits a little before the start of a curved path, without touching it, now builds the way Onshape builds it instead of failing.",
+ "why": "Pipe::execute (src/Mod/PartDesign/App/FeaturePipe.cpp), bsplineSection and hasArc: where the trigger holds, each placed section is a B-spline copy, element map kept by index. Designed cases go from failure to Onshape's result (R3: a failure that may turn into a solid is a result change, hence compat-change). notes/pipe-slid-profile-1303.md section (i)."
+}
