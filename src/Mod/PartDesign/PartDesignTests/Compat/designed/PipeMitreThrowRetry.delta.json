@@ -1,0 +1,19 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-21 (ops#1303 7903813422: compat-neutral with a record of the path; MANDATE R3, a failure that may turn into a solid is never silent)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestPipe.TestPipeKinkCorner.testFatCircleWhoseStubNeverComesLooseIsRefused", "integration": "right", "here": "right", "note": "a guard: the wide circle with no line after the second arc still refuses with the Join message, both directions (Onshape: SWEEP_FAILED); the narrow one builds Onshape's corner rule's solid, as on integration"}
+ ],
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-neutral",
+ "registry": {
+  "issue": "ops#1303",
+  "objectTypes": ["PartDesign AdditivePipe and SubtractivePipe whose spine kinks and whose exact mitre attempt throws an OCCT exception"],
+  "release": "the first release after this PR merges",
+  "text": "A sweep along a kinked spine whose exact corner construction throws no longer fails with OCCT's error: the throw counts as a Join refusal at the first kink, so the B-spline retry runs. Where the retry passes every check the feature builds a solid; otherwise it fails with the Join message. No designed case or corpus model reaches this path: TestPipe, the Compat corpus and Tier F (caa826753a) show no result changed."
+ },
+ "releaseNote": "A sweep with a kink in its path whose exact corner fails with an internal error now tries the fallback corner construction before reporting a failure.",
+ "why": "sweepLegsAndMitre (src/Mod/PartDesign/App/FeaturePipe.cpp): a throw in the exact trimLegs attempt was an error from the whole feature; it is now a Join refusal, so the B-spline retry of section 17 (notes/pipe-kink-corner-1098.md) runs, with all its checks unchanged. The path is error in the exact attempt, then the retry, possibly a solid: a saved file in the failing state may recompute into a solid (R3), hence this record. Zero designed or corpus rows change, so the label is compat-neutral; this folder holds records outside the generation folders and the gate does not read it."
+}
