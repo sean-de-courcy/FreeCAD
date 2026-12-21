@@ -127,6 +127,7 @@ set(Part_tests
     parttests/TestPartMirror.py
     parttests/TestFaceMakerUnifiedPlanar.py
     parttests/TestFaceMakerUnifiedNonPlanar.py
+    parttests/TestDatumElementShape.py
 )
 
 add_custom_target(PartScripts ALL SOURCES

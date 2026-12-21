@@ -236,6 +236,12 @@ SketchObject::SketchObject() : geoLastId(0)
                       (App::PropertyType)(App::Prop_Output | App::Prop_ReadOnly | App::Prop_Hidden),
                       "The frames of the external geometry's sources, where any is in another "
                       "container (FreeCAD-CH ops#331)");
+    ADD_PROPERTY_TYPE(ExternalLineage,
+                      (),
+                      "Sketch",
+                      (App::PropertyType)(App::Prop_Output | App::Prop_ReadOnly | App::Prop_Hidden),
+                      "What the last rebuild read for each external link whose sides its frame "
+                      "may decide (FreeCAD-CH ops#1455)");
     ADD_PROPERTY_TYPE(FullyConstrained,
                       (false),
                       "Sketch",
@@ -373,42 +379,18 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // model's geometry is then mirrored in the sketch's coordinates, so a side recorded against a
     // projection of it (a distance or a tangency to a projected edge) is mirrored too: geometry
     // dimensioned to the face's edges keeps its place on the part, as in Onshape, while geometry
-    // placed by the sketch's own coordinates mirrors with the frame. Before
-    // rebuildExternalGeometry(): a projected line that turned around reads its side back from the
-    // geometry there, as before.
-    if (normalBefore * Placement.getValue().getRotation().multVec(Base::Vector3d(0, 0, 1)) < 0.0) {
-        std::vector<Constraint*> constraints;
-        bool flipped = false;
-        for (const Constraint* constr : Constraints.getValues()) {
-            Constraint* copy = constr->clone();
-            const bool ccw = copy->Orientation.testFlag(ConstraintOrientations::CounterClockwise);
-            const bool cw = copy->Orientation.testFlag(ConstraintOrientations::Clockwise);
-            bool external = false;
-            for (std::size_t i = 0; copy->hasElement(i); ++i) {
-                const int geoId = copy->getElement(i).GeoId;
-                external = external || (geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef);
-            }
-            if ((copy->Type == Distance || copy->Type == Tangent) && ccw != cw && external) {
-                copy->Orientation.setFlag(ConstraintOrientations::CounterClockwise, cw);
-                copy->Orientation.setFlag(ConstraintOrientations::Clockwise, ccw);
-                flipped = true;
-            }
-            constraints.push_back(copy);
-        }
-        if (flipped) {
-            Constraints.setValues(std::move(constraints));
-        }
-        else {
-            for (Constraint* copy : constraints) {
-                delete copy;
-            }
-        }
-    }
+    // placed by the sketch's own coordinates mirrors with the frame. ops#1455 1b revision 3: the
+    // rebuild decides each link from its source's frame (a turn-over seen there, even one made
+    // before this recompute by MapReversed or AttachmentOffset); this test only gives today's
+    // inversion to the constraints the frames don't decide.
+    const bool turnedOver =
+        normalBefore * Placement.getValue().getRotation().multVec(Base::Vector3d(0, 0, 1)) < 0.0;
+    bool oriented = false;
 
     // setup and diagnose the sketch
     std::string externalError;
     try {
-        rebuildExternalGeometry();
+        rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
         Constraints.acceptGeometry(getCompleteGeometry());
     }
     catch (const Base::Exception& e) {
@@ -423,6 +405,33 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         // reference), so nothing built on the sketch goes on silently with stale geometry.
         externalError = e.what();
         Constraints.acceptGeometry(getCompleteGeometry());
+    }
+    // A rebuild that stopped before orienting (an early return or a throw before it): the
+    // turn-over inversion as before ops#1455, once
+    if (turnedOver && !oriented) {
+        std::vector<Constraint*> constraints;
+        bool flipped = false;
+        for (const Constraint* constr : Constraints.getValues()) {
+            Constraint* copy = constr->clone();
+            if (invertSignedSide(copy)) {
+                flipped = true;
+                distrustLinksOf(*copy);
+            }
+            constraints.push_back(copy);
+        }
+        if (flipped) {
+            Constraints.setValues(std::move(constraints));
+            // ops#1455 option B: the links it distrusted lose their entries (a rebuild that
+            // did not reach its write emptied the property: it stays so)
+            if (ExternalLineage.getSize() != 0) {
+                writeExternalLineage();
+            }
+        }
+        else {
+            for (Constraint* copy : constraints) {
+                delete copy;
+            }
+        }
     }
     auto withExternalError = [&externalError](std::string msg) {
         return externalError.empty() ? msg : externalError + "\n" + msg;
@@ -1811,6 +1820,11 @@ void SketchObject::onUndoRedoFinished()
     // prevents solve() from working before such a recompute in case it is redoing an operation with
     // invalid data.
     Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
+    // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
+    // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
+    // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
+    // evidence only while the sides it was seen with are all still there (the rebuild checks it)
+    externalFrameRecords.clear();
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();
@@ -1894,6 +1908,8 @@ void SketchObject::onDocumentRestored()
     try {
         onSketchRestore();
         geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
+        // FreeCAD-CH (ops#1455 option B): the links whose saved lineage still holds
+        armExternalLineage();
         Part::Part2DObject::onDocumentRestored();
         // Built in other frames: saved before ops#331 (the source in another container read as
         // if in this one), or a source moved without a recompute. Queued, so the GUI asks for a

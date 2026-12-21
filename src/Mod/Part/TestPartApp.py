@@ -168,6 +168,7 @@ from parttests.KernelBudgetTest import NarrowCheckTest  # FreeCAD-CH perf profil
 from parttests.KernelBudgetTest import KernelCheckByEdgesTest  # FreeCAD-CH ops#796
 from parttests.TestFaceMakerUnifiedPlanar import *
 from parttests.TestFaceMakerUnifiedNonPlanar import *
+from parttests.TestDatumElementShape import TestDatumElementShape  # FreeCAD-CH ops#1479
 
 
 # ---------------------------------------------------------------------------

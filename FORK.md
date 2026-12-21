@@ -694,7 +694,8 @@ names it.
 | `fix/i1303-dressup-postcondition` | fix | ops#1303 | - | `integration` `81346e7567` | `0fe809be4f` (fork PR 748), 2026-12-21 | never (fork fix; the dress-up contract judges PD Fillet's late routes, report-only) |
 | `fix/i1463-scoped-ref-update` | fix | ops#1463 | - | `integration` `bffec4921d` | `6213028cf8` (fork PR 747), 2026-12-21 | never (fork fix; the end-of-open reference update takes only the opened documents' references, and a reference whose Link path broke waits for the next attach) |
 | `fix/i1471-fillet-touch` | fix | ops#1471 | - | `integration` `ea729343c8` | `90c639ee21` (fork PR 741), 2026-12-21 | never (fork fix; a dress-up's touch always has its vertex) |
-| `fix/i1471-canonical-names` | fix | ops#1471 | - | `fix/i1471-fillet-touch` `a78698ad28` | (fork PR 749) | never (fork fix; one set of names across a fillet's touch) |
+| `fix/i1471-canonical-names` | fix | ops#1471 | - | `fix/i1471-fillet-touch` `a78698ad28` | `080e59d652` (fork PR 749), 2026-12-21 | never (fork fix; one set of names across a fillet's touch) |
+| `cand/train5-2485066d` | infra | ops#1303 | - | `integration` `5c141f641f` | (fork PR 761) | never (train 5: 746, 752, 753, 760 after 745, 743, 748, 747, 741, 749) |
 
 ## Fork-only commits in carried topics
 
