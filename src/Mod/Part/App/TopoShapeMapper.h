@@ -64,16 +64,24 @@ namespace Part
  * tools reversed). A result face two such sources could take goes to the lowest input; two of the
  * same input leave it to the edge-built name, as does a source with more than one such face (their
  * piece counter would shift with an edit). Everything else is the inner mapper's.
+ *
+ * Edges likewise (ops#1460, notes/orphan-edges-1460.md): an input edge with no image, not deleted,
+ * not in the result as it is and not degenerate takes the one unclaimed result edge on its curve
+ * handle and location whose range lies inside its own, when no other result edge (claimed, or on
+ * another curve) lies on it; its image then keeps its name.
  */
 struct PartExport MapperOrphanFaces: TopoShape::Mapper
 {
-    /// \a toolsReversed: inputs after the first are a cut's tools, their faces turned in the result
+    /// \a toolsReversed: inputs after the first are a cut's tools, their faces turned in the result;
+    /// \a unjoined: the boolean's own result when \a result is it after a join of its edges (whose
+    /// rebuilt edges are no orphan's image), else null
     MapperOrphanFaces(
         const TopoShape::Mapper& inner,
         const std::vector<TopoShape>& inputs,
         const TopoDS_Shape& result,
         const std::function<bool(const TopoDS_Shape&)>& isDeleted,
-        bool toolsReversed
+        bool toolsReversed,
+        const TopoDS_Shape& unjoined = TopoDS_Shape()
     );
     const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override;
     const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override;
@@ -83,11 +91,30 @@ struct PartExport MapperOrphanFaces: TopoShape::Mapper
     {
         return count;
     }
+    /// How many result edges were named from a source edge without history (ops#1460)
+    int namedEdges() const
+    {
+        return edgeCount;
+    }
 
 private:
+    void matchOrphanFaces(
+        const std::vector<TopoShape>& inputs,
+        const TopoDS_Shape& result,
+        const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+        bool toolsReversed
+    );
+    void matchOrphanEdges(
+        const std::vector<TopoShape>& inputs,
+        const TopoDS_Shape& result,
+        const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+        const TopoDS_Shape& unjoined
+    );
+
     const TopoShape::Mapper& inner;
     TopTools_DataMapOfShapeListOfShape images;
     int count = 0;
+    int edgeCount = 0;
 };
 
 /** Names a boolean's result as `makeElementShape(maker, ...)` does, after joining the pieces of one
