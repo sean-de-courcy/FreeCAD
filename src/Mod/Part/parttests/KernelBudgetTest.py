@@ -752,6 +752,60 @@ class InteriorHoleChecks:
             self.assertEqual(self.verdicts(face), (False, False), "gap %d" % gap)
 
 
+    def shared_edge_face(self, outline, marked, squares_first=False):
+        """ops#1303: 4 x 100 staggered holes of r 4.5 (col 3 row 5 left out), a hole of r 0.3 at
+        (44, 80) whose box meets no other hole's, and in the gap two 3 mm square holes that share
+        their middle edge (forward in one, reversed in the other), last in the face or first.
+        With marked, the small hole's edge has SameParameter false (written in the BRep text)."""
+        import re
+
+        p = [V(41, 63.5, 0), V(44, 63.5, 0), V(47, 63.5, 0), V(47, 66.5, 0), V(44, 66.5, 0), V(41, 66.5, 0)]
+        vx = [Part.Vertex(q) for q in p]
+
+        def edge(i, j):
+            return Part.Edge(vx[i], vx[j])
+
+        mid = edge(1, 4)
+        squares = [Part.Wire([edge(0, 1), mid, edge(4, 5), edge(5, 0)]).reversed(),
+                   Part.Wire([edge(1, 2), edge(2, 3), edge(3, 4), mid.reversed()]).reversed()]
+        holes = [circle_wire(20.0 + 8.0 * i, 10.0 + 10.0 * j + 5.0 * (i % 2), 4.5)
+                 for i in range(4) for j in range(100) if (i, j) != (3, 5)]
+        small = circle_wire(44.0, 80.0, 0.3)
+        if marked:
+            small.fixTolerance(2.5e-7, Part.Edge)
+        holes = squares + holes + [small] if squares_first else holes + [small] + squares
+        face = Part.Face(Part.Plane(), [outline] + holes)
+        if not marked:
+            return face
+        text, count = re.subn(r"(Ed\s*\n\s*2\.5e-0?7) 1 1 0", r"\1 0 1 0", face.exportBrepToString())
+        self.assertEqual(count, 1)
+        shape = Part.Shape()
+        shape.importBrepFromString(text)
+        return shape.Faces[0]
+
+    def testSharedEdgeHolesDoNotHideALaterHolesStatus(self):
+        """ops#1303 (review F1): BRepCheck_Analyzer stops reading a face's edge statuses at an edge
+        it met before, here the squares' shared edge. A batch that put the squares before a hole
+        the face has before them would not read that hole's status: batches keep the face's
+        order. With a one-edge outline no hole is interior (batches with the outline); with a
+        rectangle every hole is (batches in rectangles)."""
+        outlines = {
+            "circle": lambda: Part.Wire([Part.makeCircle(600.0, V(32, 507.5, 0), V(0, 0, 1))]),
+            "rectangle": lambda: Part.makePolygon(
+                [V(0, 0, 0), V(70, 0, 0), V(70, 1030, 0), V(0, 1030, 0), V(0, 0, 0)]),
+        }
+        for name, outline in outlines.items():
+            with self.subTest(outline=name):
+                self.assertEqual(self.verdicts(self.shared_edge_face(outline(), False)), (True, True))
+                # the marked hole before the squares in the face: read, invalid
+                self.assertEqual(self.verdicts(self.shared_edge_face(outline(), True)), (False, False))
+                solid = self.shared_edge_face(outline(), True).extrude(V(0, 0, 5))
+                self.assertEqual(self.verdicts(solid), (False, False))
+        # the squares first in the face: the analyzer does not read the marked hole's status
+        # (valid); the check may read it in another part, which is the loud side
+        self.assertTrue(self.verdicts(self.shared_edge_face(outlines["circle"](), True, True))[1])
+
+
 class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
     """Part.kernelCheck, the shape check of kernel safety (kernel-9, ops#640): BRepCheck_Analyzer's
     verdict, in time that grows with a face's holes and not with their square. OCCT 8.0.1 compares

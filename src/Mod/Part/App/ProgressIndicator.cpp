@@ -2912,6 +2912,10 @@ bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
                     list.begin() + static_cast<std::ptrdiff_t>(first),
                     list.begin() + static_cast<std::ptrdiff_t>(std::min(list.size(), first + holesPerPart))
                 );
+                // In the face's order inside a batch: BRepCheck_Analyzer stops reading the edges'
+                // statuses of a face at an edge it met before (two holes sharing an edge), so a
+                // part must not put such holes before a hole the face has before them
+                std::ranges::sort(batches.back());
             }
         };
         if (oldGrouping) {
