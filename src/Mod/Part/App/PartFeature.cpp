@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <tuple>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
@@ -2516,6 +2517,31 @@ void Feature::clearShapeCache()
                                const std::set<std::string> hiddens,
                                const App::DocumentObject* lastLink)
 */
+namespace
+{
+// FreeCAD-CH (ops#1479): the unplaced edge of an App::Line, or face of an App::Plane, kept per base
+// direction. One shape for every line made the first line read in a session decide all the others:
+// a Part::DatumLine (Z) read first gave every origin X and Y axis a Z edge, and an origin axis read
+// first gave every datum line an X edge. Same direction, same shape, as before.
+const TopoDS_Shape& datumElementShape(const Base::Vector3d& dir, bool plane)
+{
+    static std::map<std::tuple<bool, double, double, double>, TopoDS_Shape> shapes;
+    TopoDS_Shape& shape = shapes[std::make_tuple(plane, dir.x, dir.y, dir.z)];
+    if (shape.IsNull()) {
+        if (plane) {
+            BRepBuilderAPI_MakeFace builder(gp_Pln(gp_Pnt(0, 0, 0), Base::convertTo<gp_Dir>(dir)));
+            shape = builder.Shape();
+        }
+        else {
+            BRepBuilderAPI_MakeEdge builder(gp_Lin(gp_Pnt(0, 0, 0), Base::convertTo<gp_Dir>(dir)));
+            shape = builder.Shape();
+        }
+        shape.Infinite(Standard_True);
+    }
+    return shape;
+}
+}  // namespace
+
 static TopoShape _getTopoShape(
     const App::DocumentObject* obj,
     ShapeOptions options,
@@ -2626,30 +2652,18 @@ static TopoShape _getTopoShape(
         }
         else {
             if (linked->isDerivedFrom<App::Line>()) {
-                static TopoDS_Shape _shape;
-                if (_shape.IsNull()) {
-                    auto line = static_cast<App::Line*>(linked);
-                    Base::Vector3d dir = line->getBaseDirection();
-                    BRepBuilderAPI_MakeEdge builder(
-                        gp_Lin(gp_Pnt(0, 0, 0), Base::convertTo<gp_Dir>(dir))
-                    );
-                    _shape = builder.Shape();
-                    _shape.Infinite(Standard_True);
-                }
-                shape = TopoShape(tag, hasher, _shape, obj->getSelectedHistoryAlgorithm());
+                const auto line = static_cast<App::Line*>(linked);
+                shape = TopoShape(tag,
+                                  hasher,
+                                  datumElementShape(line->getBaseDirection(), false),
+                                  obj->getSelectedHistoryAlgorithm());
             }
             else if (linked->isDerivedFrom<App::Plane>()) {
-                static TopoDS_Shape _shape;
-                if (_shape.IsNull()) {
-                    auto plane = static_cast<App::Plane*>(linked);
-                    Base::Vector3d dir = plane->getBaseDirection();
-                    BRepBuilderAPI_MakeFace builder(
-                        gp_Pln(gp_Pnt(0, 0, 0), Base::convertTo<gp_Dir>(dir))
-                    );
-                    _shape = builder.Shape();
-                    _shape.Infinite(Standard_True);
-                }
-                shape = TopoShape(tag, hasher, _shape, obj->getSelectedHistoryAlgorithm());
+                const auto plane = static_cast<App::Plane*>(linked);
+                shape = TopoShape(tag,
+                                  hasher,
+                                  datumElementShape(plane->getBaseDirection(), true),
+                                  obj->getSelectedHistoryAlgorithm());
             }
             else if (linked->isDerivedFrom<App::Point>()) {
                 static TopoDS_Shape _shape;

@@ -1,0 +1,21 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2, compat-change: a silent wrong becomes right)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestDatumElementShape.testDatumLineFirst", "integration": "wrong", "here": "right", "note": "a Part::DatumLine read first: every origin axis took its Z edge (X_Axis (0,0,1), Y_Axis (0,0,1) after its placement turned it); now X (1,0,0), Y (0,1,0), Z (0,0,1)"},
+  {"case": "TestDatumElementShape.testOriginAxisFirst", "integration": "wrong", "here": "right", "note": "an origin axis read first: every Part::DatumLine took an X edge; now (0,0,1) in its own frame"},
+  {"case": "TestDatumElementShape.testBothOrdersInOneSession", "integration": "wrong", "here": "right", "note": "both read orders in one process"}
+ ],
+ "format": 1,
+ "issue": "ops#1479",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1479",
+  "objectTypes": ["App::Line (origin axes, App::Line in a link or an LCS) and Part::DatumLine read through Part::Feature::getTopoShape: Part.getShape, a Draft or a transform that takes an axis"],
+  "release": "the first release after this PR merges",
+  "text": "An origin axis or a Part datum line read as a shape now always gives its own direction. Before, the first such line read in a session gave its direction to every later one until restart, so a file could compute differently depending on what was read before it."
+ },
+ "releaseNote": "Origin axes and datum lines now always give their own direction to features that use them (a draft, a rotation about an axis), whatever was used first in the session.",
+ "why": "ops#1479: Part::Feature::getTopoShape kept one static edge for every App::Line, built from the base direction of the first line read in the process (App::Line (1,0,0), Part::DatumLine (0,0,1)); the App::Plane branch had the same pattern (no plane type changes its base direction today, so it was latent). The shape is now kept per base direction. Found by train 5's macOS CI: PR 752's TestSketchExternalFrames reads a Part::DatumLine before the Draft and transform tests read origin axes. No corpus model is known to read a datum line before an axis; Tier F on the re-cut train 5 decides."
+}
