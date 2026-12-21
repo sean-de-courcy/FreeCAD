@@ -14050,8 +14050,49 @@ bool checkRunOff(
                         (rimCurve.FirstParameter() + rimCurve.LastParameter()) / 2
                     );
                     for (const auto& other : *across) {
-                        if (!other.IsSame(piece) && oneSurface(piece, TopoDS::Face(other), rimMiddle)) {
-                            pending.push_back(TopoDS::Face(other));
+                        if (other.IsSame(piece)) {
+                            continue;
+                        }
+                        const TopoDS_Face beyond = TopoDS::Face(other);
+                        if (oneSurface(piece, beyond, rimMiddle)) {
+                            pending.push_back(beyond);
+                            continue;
+                        }
+                        // A wall beyond the piece (a ledge in front of the lower of two stacked
+                        // pads): read as a wall next to the face, as on the unsplit body, where the
+                        // piece is the face (ops#1321). The piece is a plane or a cylinder
+                        // (oneSurface), so its outward normal is the face's surface's
+                        // On the unsplit body this rim is an edge of the face: crossed along a
+                        // stretch, the strip runs past an unselected edge (pastLoop's refusals read
+                        // it; skeptic R1)
+                        if (!selected.Contains(rim)) {
+                            pastUnselected = true;
+                        }
+                        BRepAdaptor_Surface beyondSurface(beyond, Standard_False);
+                        const bool beyondKnown = beyondSurface.GetType() == GeomAbs_Plane
+                            || beyondSurface.GetType() == GeomAbs_Cylinder
+                            || beyondSurface.GetType() == GeomAbs_Cone;
+                        const double rimParameter
+                            = (rimCurve.FirstParameter() + rimCurve.LastParameter()) / 2;
+                        // The face's own edges' tests: a wall where its inward direction is not
+                        // against the piece's outward normal; else over a convex edge into the
+                        // air, where only planes, cylinders and cones are known
+                        if (inwardInAny(beyond, rim, rimParameter).Dot(outwardNormal(piece, rimMiddle))
+                            <= -1e-6) {
+                            if (!beyondKnown) {
+                                refuse("a face next to a selected edge is neither a plane nor a cylinder");
+                            }
+                            continue;
+                        }
+                        if (!wallAlongNormal(face, beyond)) {
+                            if (std::none_of(surfaceWalls.begin(), surfaceWalls.end(), [&](const auto& wall) {
+                                    return wall.first.IsSame(beyond) && wall.second.IsSame(rim);
+                                })) {
+                                surfaceWalls.emplace_back(beyond, rim);
+                            }
+                        }
+                        else if (!holds(walls, beyond)) {
+                            walls.push_back(beyond);
                         }
                     }
                 }
@@ -14177,6 +14218,61 @@ void checkFusedRunOff(
     if (!any) {
         refuse("finding where a tangent strip runs off its face failed");
     }
+}
+
+/** The pieces of the face's own surface past a split that the part of a strip off the face runs
+ * onto (ops#1321 G2, a concave fill past a split): across an edge of the face it runs over along a
+ * stretch, a neighbour that is the same plane or cylinder with the material on the same side
+ * (oneSurface), and on across those pieces' rims to further pieces the part off covers by area.
+ * Only pieces: a face of another surface beyond them is not read here. An edge crossed with more
+ * than two faces (non-manifold) refuses
+ */
+std::vector<TopoDS_Face> splitPieces(
+    const TopoDS_Face& face,
+    const TopoDS_Shape& off,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces
+)
+{
+    auto holds = [](const std::vector<TopoDS_Face>& list, const TopoDS_Face& f) {
+        return std::any_of(list.begin(), list.end(), [&](const TopoDS_Face& g) {
+            return g.IsSame(f);
+        });
+    };
+    std::vector<TopoDS_Face> pieces;
+    std::vector<TopoDS_Face> visited {face};
+    std::vector<TopoDS_Face> pending {face};
+    while (!pending.empty()) {
+        const TopoDS_Face from = pending.back();
+        pending.pop_back();
+        for (TopExp_Explorer it(from, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+            const auto* across = edgeFaces.Seek(edge);
+            if (!across || BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, from)
+                || !touch(edge, off) || lengthAlong(edge, off) <= 1000 * linearTolerance) {
+                continue;
+            }
+            BRepAdaptor_Curve curve(edge);
+            const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            for (const auto& other : *across) {
+                const TopoDS_Face next = TopoDS::Face(other);
+                if (next.IsSame(from) || holds(visited, next) || !oneSurface(from, next, middle)) {
+                    continue;
+                }
+                if (across->Extent() > 2) {
+                    refuse("a concave dress-up runs past a split edge with more than two faces");
+                }
+                visited.push_back(next);
+                // Past the first piece only one the part off covers over an area, not one its
+                // boundary only ends on (as checkRunOff's walk)
+                if (!from.IsSame(face) && areaOf(commonOf(next, off)) <= areaToleranceOf(next)) {
+                    continue;
+                }
+                pieces.push_back(next);
+                pending.push_back(next);
+            }
+        }
+    }
+    return pieces;
 }
 
 /// A fused tool's strip that runs off its face: the face's edges it runs over, each with the face
@@ -14595,6 +14691,16 @@ bool checkStrips(
     // of them, and no round or chamfer exists (a fillet of r 30 on a 10 x 20 pad's edge);
     // Onshape's dress-ups past their faces all keep a strip on one (KP1-KP4, K2A-K2E)
     std::vector<const Strip*> offTheFace;
+    // A fused tool's contact that runs off its face only onto pieces of its own surface past a
+    // split (ops#1321 G2), with those pieces
+    struct OnPieces
+    {
+        const Tool* tool;
+        TopoDS_Shape contact;
+        std::vector<TopoDS_Face> pieces;
+        double tolerance;
+    };
+    std::vector<OnPieces> fusedOnPieces;
     for (const auto& group : faces) {
         double covered = 0.0;
         for (size_t k = 0; k < group.strips.size(); ++k) {
@@ -14633,6 +14739,44 @@ bool checkStrips(
                     tolerance = std::max(tolerance, 1e-5 * area);
                 }
                 if (area - areaOf(commonOf(group.face, contact)) > tolerance) {
+                    // The pieces of the face's own surface past a split a cut tool's run-off covers
+                    std::vector<TopoDS_Face> pieces;
+                    if (!group.owners[k]->cut) {
+                        // A fused tool's strip whose part off its face lies wholly on pieces of the
+                        // face's own surface past a split keeps on its face, as on the unsplit body,
+                        // where nothing trims it (ops#1321 G2: a riser's wall split above the fill's
+                        // leg). Its overlaps with the strips on those pieces are checked below, as
+                        // one face's group would be (skeptic r1, case A)
+                        BRepAlgoAPI_Cut outside(contact, group.face);
+                        if (!outside.IsDone() || outside.HasErrors()) {
+                            refuse("finding where a tangent strip runs off its face failed");
+                        }
+                        const auto onPieces = splitPieces(group.face, outside.Shape(), edgeFaces);
+                        if (!onPieces.empty()) {
+                            double beyond = area - areaOf(commonOf(group.face, contact));
+                            for (const auto& piece : onPieces) {
+                                beyond -= areaOf(commonOf(piece, contact));
+                            }
+                            if (beyond <= tolerance) {
+                                for (const auto& piece : onPieces) {
+                                    if (std::none_of(
+                                            continued.begin(),
+                                            continued.end(),
+                                            [&](const TopoDS_Face& f) { return f.IsSame(piece); }
+                                        )) {
+                                        continued.push_back(piece);
+                                    }
+                                }
+                                fusedOnPieces.push_back({group.owners[k], contact, onPieces, tolerance});
+                                // Past the limit OCCT's own build failed at the split (the unsplit
+                                // body's builds): the strip crosses an edge of the face, so a new
+                                // edge lands on an existing one. Not trimmed: its tool is whole
+                                atLimit = true;
+                                covered += area;
+                                continue;
+                            }
+                        }
+                    }
                     if (!group.owners[k]->cut) {
                         // checkFusedRunOff runs once the caller has trimmed the tool
                         // (trimFusedTool): the face beyond may clip the part off the face
@@ -14654,7 +14798,7 @@ bool checkStrips(
                                 group.owners[k]->surfaceEnds,
                                 walls,
                                 leaning,
-                                &continued
+                                &pieces
                             )
                             && std::find(pastLoop.begin(), pastLoop.end(), strip)
                                 == pastLoop.end()) {
@@ -14702,7 +14846,29 @@ bool checkStrips(
                             }
                         }
                     }
-                    offTheFace.push_back(strip);
+                    // A cut tool's strip that runs off only onto pieces of its face's own surface
+                    // past a split (coplanar planes, one cylinder; Onshape's bodies have one face
+                    // there) keeps on its face: such a tool past both its faces has each leg on a
+                    // face, as on the unsplit body (ops#1321: a block edge where the top and the
+                    // wall are both split near it)
+                    bool onItsSurface = false;
+                    if (group.owners[k]->cut && !pieces.empty()) {
+                        double beyond = area - areaOf(commonOf(group.face, contact));
+                        for (const auto& piece : pieces) {
+                            beyond -= areaOf(commonOf(piece, contact));
+                        }
+                        onItsSurface = beyond <= tolerance;
+                    }
+                    for (const auto& piece : pieces) {
+                        if (std::none_of(continued.begin(), continued.end(), [&](const TopoDS_Face& f) {
+                                return f.IsSame(piece);
+                            })) {
+                            continued.push_back(piece);
+                        }
+                    }
+                    if (!onItsSurface) {
+                        offTheFace.push_back(strip);
+                    }
                     trimmed = true;
                 }
                 covered += area;
@@ -14767,6 +14933,31 @@ bool checkStrips(
                 if (other != strip && other->farSide.valid
                     && coincide(strip->farSide, other->farSide)) {
                     atLimit = true;
+                }
+            }
+        }
+    }
+    // A fused contact kept on its face across a split is compared with every other tool's strip on
+    // the pieces it covers, as one face's group is compared on the unsplit body: an overlap there
+    // refuses (skeptic r1, case A: a floor split between two risers whose fills meet on it). The
+    // overlap corners' pairs are refused too (no Onshape fact past a split)
+    for (const auto& mine : fusedOnPieces) {
+        for (const auto& other : tools) {
+            if (&other == mine.tool) {
+                continue;
+            }
+            for (const auto& strip : other.strips) {
+                if (std::none_of(mine.pieces.begin(), mine.pieces.end(), [&](const TopoDS_Face& f) {
+                        return f.IsSame(strip.face);
+                    })) {
+                    continue;
+                }
+                for (const auto& theirs : strip.contacts) {
+                    const double tolerance
+                        = std::min(mine.tolerance, areaToleranceOf(theirs, strip));
+                    if (areaOf(commonOf(mine.contact, theirs)) > tolerance) {
+                        refuse("two tangent strips of a concave dress-up overlap");
+                    }
                 }
             }
         }
@@ -22040,6 +22231,99 @@ TopoDS_Shape constructShape(
                 }
             }
         }
+        // A cap merges into the end face of its plane. Where that plane holds several coplanar
+        // base faces the cap touches, adjacent across locked base edges (an end split by a stacked
+        // pad, no refine: ops#1321 G2), OCCT's unify merges none of them: the cap merges into the
+        // one it shares the most length with (on a tie the first in the base's face order), its
+        // edges to the others kept. The base faces stay as they are: no reference is renamed.
+        // Debt: two caps in one plane may choose different pieces, or the miter loop above may
+        // have unlocked all the cap's edges; then nothing merges and the cap check refuses
+        TopTools_IndexedDataMapOfShapeListOfShape capEdgeFaces;
+        TopTools_IndexedDataMapOfShapeListOfShape baseEdgeFaces;
+        TopTools_IndexedMapOfShape baseFaceOrder;
+        TopTools_DataMapOfShapeShape capBaseFace;  // a base face's image to the base face
+        auto unlockCapInto = [&](const TopoDS_Shape& face, const TrimPlane& cap) {
+            if (capEdgeFaces.IsEmpty()) {
+                TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, capEdgeFaces);
+                TopExp::MapShapesAndAncestors(base.getShape(), TopAbs_EDGE, TopAbs_FACE, baseEdgeFaces);
+                TopExp::MapShapes(base.getShape(), TopAbs_FACE, baseFaceOrder);
+                for (int i = 1; i <= baseFaceOrder.Extent(); ++i) {
+                    for (const auto& image : imagesThrough(stages, 0, baseFaceOrder(i))) {
+                        if (image.ShapeType() == TopAbs_FACE && !capBaseFace.IsBound(image)) {
+                            capBaseFace.Bind(image, baseFaceOrder(i));
+                        }
+                    }
+                }
+            }
+            std::vector<std::pair<TopoDS_Shape, double>> pieces;
+            std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> edgePiece;
+            for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
+                if (!capEdgeFaces.Contains(edge.Current())) {
+                    continue;
+                }
+                for (const auto& other : capEdgeFaces.FindFromKey(edge.Current())) {
+                    if (other.IsSame(face) || !capBaseFace.IsBound(other)
+                        || !inPlane(other, cap, cap.offPlaneVertex)) {
+                        continue;
+                    }
+                    // The images of one base face (split by the tools) are one piece
+                    const TopoDS_Shape& piece = capBaseFace.Find(other);
+                    const double length
+                        = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(TopoDS::Edge(edge.Current())));
+                    auto known = std::find_if(pieces.begin(), pieces.end(), [&](const auto& p) {
+                        return p.first.IsSame(piece);
+                    });
+                    if (known == pieces.end()) {
+                        pieces.emplace_back(piece, length);
+                    }
+                    else {
+                        known->second += length;
+                    }
+                    edgePiece.emplace_back(edge.Current(), piece);
+                }
+            }
+            // Only pieces the base itself joins along an edge keep each other apart in the unify
+            bool adjacent = false;
+            for (size_t i = 0; i < pieces.size() && !adjacent; ++i) {
+                for (TopExp_Explorer edge(pieces[i].first, TopAbs_EDGE); edge.More() && !adjacent;
+                     edge.Next()) {
+                    for (const auto& next : baseEdgeFaces.FindFromKey(edge.Current())) {
+                        if (next.IsSame(pieces[i].first)) {
+                            continue;
+                        }
+                        adjacent = std::any_of(pieces.begin(), pieces.end(), [&](const auto& p) {
+                            return p.first.IsSame(next);
+                        });
+                        if (adjacent) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!adjacent) {
+                TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
+                return false;
+            }
+            const TopoDS_Shape* into = nullptr;
+            double most = 0.0;
+            for (const auto& [piece, length] : pieces) {
+                if (!into || length > most + Precision::Confusion()
+                    || (length > most - Precision::Confusion()
+                        && baseFaceOrder.FindIndex(piece) < baseFaceOrder.FindIndex(*into))) {
+                    into = &piece;
+                    most = std::max(most, length);
+                }
+            }
+            for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
+                const bool toOther = std::any_of(edgePiece.begin(), edgePiece.end(), [&](const auto& ep) {
+                    return ep.first.IsSame(edge.Current()) && !ep.second.IsSame(*into);
+                });
+                if (!toOther) {
+                    unlocked.Add(edge.Current());
+                }
+            }
+            return true;
+        };
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Shape& face = it.Current();
             if (baseImages.Contains(face)) {
@@ -22048,11 +22332,15 @@ TopoDS_Shape constructShape(
             // A vertex may lie off the plane within its own tolerance only at a pinch-folded end's
             // cap: a merged corner's (ops#1239, a fuse's corner spot merged, E1), cut on the end
             // face's own plane (review pr1239pf-r1 T-3: no other cap)
+            bool restricted = false;
             for (const auto& cap : caps) {
                 if (inPlane(face, cap, cap.offPlaneVertex)) {
-                    TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
+                    restricted = unlockCapInto(face, cap);
                     break;
                 }
+            }
+            if (restricted) {
+                continue;  // the loops below would unlock its edges to the other pieces
             }
             // A tool's face on a curved end face's surface merges into that face: the end face
             // grows by the dress-up's section where the surface cuts it off (Case Base #105)

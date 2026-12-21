@@ -1,0 +1,25 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: a refused concave dress-up turns into a solid, the unsplit body's, toward Onshape, whose bodies carry no such split)",
+ "changes": {},
+ "corpusEntries": 0,
+ "baseline": "the integration column was measured on fork PR 762's build (4fd0fefac4, this PR's base): 13 of the 15 subtests refuse there, testCylinderSplitByACircle and testPastThePieceIntoTheAir pass (probe work/d1324/g2base.py in the ops repo)",
+ "designedCases": [
+  {"case": "SplitConcaveDressUpTest.testRiserSplit, testFloorSplit, testBothSplit, testRiserInThreePieces", "integration": "broken (refused: a fill's strip off its face, or the end cap not covering the end of its tool)", "here": "right (the unsplit body's concave chamfer and round)"},
+  {"case": "SplitConcaveDressUpTest.testCylinderSplitByACircle", "integration": "right", "here": "right (unchanged; a control on a curved split)"},
+  {"case": "SplitConcaveDressUpTest.testCapMergesIntoOneEndPiece", "integration": "broken (refused)", "here": "right (the end planes keep three faces; the floor's end grows by the cap, no end piece renamed)"},
+  {"case": "SplitConcaveDressUpTest.testFillsMeetOnTheSplitFloor", "integration": "broken", "here": "as the unsplit channel: right where its strips stay apart, broken (refused) where they overlap"},
+  {"case": "SplitConcaveDressUpTest.testPastThePieceIntoTheAir", "integration": "broken", "here": "broken (loud refusal; design r2 drops the fill past its pieces, debt on ops#1321)"},
+  {"case": "OverrunOntoTangentRoundTest.testAllOnACoplanarPiece (was testAllOnRefused)", "integration": "broken (refused)", "here": "right (the unsplit body's round, d 0.006 and 0.5)"}
+ ],
+ "format": 1,
+ "issue": "ops#1321",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1321",
+  "objectTypes": ["PartDesign::Chamfer", "PartDesign::Fillet", "Part::Chamfer", "Part::Fillet (a concave edge whose face is split by an edge a refine would remove, as on stacked pads without refine)"],
+  "release": "the first release after the G2 PR merges (stacked on fork PR 762)",
+  "text": "A concave chamfer or round whose leg runs past a split in its own face's surface now builds, as on the unsplit body, where it refused before. Its end cap on a split end plane joins one end piece (the one it shares the most edge length with); the other end pieces keep their faces and names. A fill past its pieces into the air, and fills whose strips overlap on a split floor, still refuse."
+ },
+ "releaseNote": "A concave chamfer or round on a body with faces split by stacked features (no refine) builds where it refused, as on the same body refined.",
+ "why": "ops#1321 (G2): checkStrips keeps on its face a fused strip whose part off the face lies wholly on pieces of the face's own surface past a split, and refuses overlaps with other tools' strips on those pieces; the merge pass unlocks a fill's end cap only into one end piece when its plane holds several adjacent coplanar base faces (OCCT's faces-only unify merges none of them otherwise). Only refusals become solids; no corpus model is expected to change result (Tier F on the PR shows it), so this record sits outside the generation folders and lists the designed cases instead (design and probes: notes/split-concave-g2-1321.md, work/d1323 in the ops repo). The gate does not read this folder."
+}
