@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <exception>
 #include <iterator>
 #include <map>
@@ -27859,31 +27860,161 @@ bool contractDebug()
     return on;
 }
 
-std::vector<gp_Pnt> contractInnerPoints(const TopoDS_Face& face)
+/// A face's inner points: the middles of a 7 x 7 grid of its parameter box that are IN at 1e-9,
+/// else contractInnerPoint(); classified one at a time when a test asks for the next one
+/// (ops#1303 15.17, change 1), the fallback only after the whole grid has none IN
+class ContractInnerGrid
 {
+public:
+    explicit ContractInnerGrid(const TopoDS_Face& face)
+        : face(face)
+    {}
+    /// The point \a k of the sequence; false past its end
+    bool at(std::size_t k, gp_Pnt& point)
+    {
+        while (points.size() <= k && !done) {
+            advance();
+        }
+        if (k >= points.size()) {
+            return false;
+        }
+        point = points[k];
+        return true;
+    }
+    /// The first point's parameters on the face, when it is a grid point (not the fallback)
+    bool firstOnGrid(gp_Pnt2d& uv)
+    {
+        gp_Pnt point;
+        if (!at(0, point) || fallback) {
+            return false;
+        }
+        uv = first;
+        return true;
+    }
+
+private:
+    void advance()
+    {
+        constexpr int n = 7;
+        if (!started) {
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            surface.Initialize(face, Standard_True);
+            started = true;
+        }
+        if (next >= n * n) {
+            if (points.empty()) {
+                points.push_back(contractInnerPoint(face));
+                fallback = true;
+            }
+            done = true;
+            return;
+        }
+        const int i = next / n;
+        const int j = next % n;
+        ++next;
+        const double u = u0 + (u1 - u0) * (i + 0.5) / n;
+        const double v = v0 + (v1 - v0) * (j + 0.5) / n;
+        BRepClass_FaceClassifier classifier;
+        classifier.Perform(face, gp_Pnt2d(u, v), 1e-9);
+        if (classifier.State() == TopAbs_IN) {
+            if (points.empty()) {
+                first = gp_Pnt2d(u, v);
+            }
+            points.push_back(surface.Value(u, v));
+        }
+    }
+    const TopoDS_Face& face;
+    BRepAdaptor_Surface surface;
     double u0 = 0.0;
     double u1 = 0.0;
     double v0 = 0.0;
     double v1 = 0.0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    BRepAdaptor_Surface surface(face, Standard_True);
-    constexpr int n = 7;
+    int next = 0;
+    bool started = false;
+    bool done = false;
+    bool fallback = false;
+    gp_Pnt2d first;
     std::vector<gp_Pnt> points;
-    for (int i = 0; i < n; ++i) {
-        for (int j = 0; j < n; ++j) {
-            const double u = u0 + (u1 - u0) * (i + 0.5) / n;
-            const double v = v0 + (v1 - v0) * (j + 0.5) / n;
-            BRepClass_FaceClassifier classifier;
-            classifier.Perform(face, gp_Pnt2d(u, v), 1e-9);
-            if (classifier.State() == TopAbs_IN) {
-                points.push_back(surface.Value(u, v));
+};
+
+/// \a face is \a base face's own geometry (ops#1303 15.17, change 2): the same surface and
+/// location, and its oriented edges matched one to one by 3D curve, location, range and
+/// orientation. A face with a seam or a degenerate edge, or an edge without a 3D curve, is never
+/// matched (its two uses of a curve don't tell the face): the scan decides it
+bool contractSameFace(const TopoDS_Face& face, const TopoDS_Face& base)
+{
+    TopLoc_Location la;
+    TopLoc_Location lb;
+    if (BRep_Tool::Surface(face, la) != BRep_Tool::Surface(base, lb) || !la.IsEqual(lb)) {
+        return false;
+    }
+    struct Use
+    {
+        Handle(Geom_Curve) curve;
+        TopLoc_Location location;
+        double first = 0.0;
+        double last = 0.0;
+        TopAbs_Orientation orientation = TopAbs_FORWARD;
+    };
+    // Each face as FORWARD: the edges' orientations in their wires, not folded with the face's
+    auto uses = [](const TopoDS_Face& given, std::vector<Use>& out) {
+        const TopoDS_Face f = TopoDS::Face(given.Oriented(TopAbs_FORWARD));
+        for (TopExp_Explorer x(f, TopAbs_EDGE); x.More(); x.Next()) {
+            const TopoDS_Edge& edge = TopoDS::Edge(x.Current());
+            if (BRep_Tool::Degenerated(edge) || BRep_Tool::IsClosed(edge, f)) {
+                return false;
+            }
+            Use use;
+            use.curve = BRep_Tool::Curve(edge, use.location, use.first, use.last);
+            if (use.curve.IsNull()) {
+                return false;
+            }
+            use.orientation = edge.Orientation();
+            out.push_back(use);
+        }
+        return true;
+    };
+    std::vector<Use> mine;
+    std::vector<Use> theirs;
+    if (!uses(face, mine) || !uses(base, theirs) || mine.size() != theirs.size() || mine.empty()) {
+        return false;
+    }
+    std::vector<bool> taken(theirs.size(), false);
+    for (const auto& a : mine) {
+        bool matched = false;
+        for (std::size_t k = 0; k < theirs.size() && !matched; ++k) {
+            const auto& b = theirs[k];
+            if (!taken[k] && a.curve == b.curve && a.location.IsEqual(b.location)
+                && a.orientation == b.orientation && std::abs(a.first - b.first) <= 1e-9
+                && std::abs(a.last - b.last) <= 1e-9) {
+                taken[k] = true;
+                matched = true;
             }
         }
+        if (!matched) {
+            return false;
+        }
     }
-    if (points.empty()) {
-        points.push_back(contractInnerPoint(face));
-    }
-    return points;
+    return true;
+}
+
+/// FREECAD_CH_FILLET_CONTRACT_VERIFY_IMAGE: baseImage runs today's scan beside the shortcut and
+/// prints FLDBG-IMG on any face whose image differs (ops#1303 15.17, the equivalence run)
+bool contractVerifyImage()
+{
+    static const bool on = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        const bool set
+            = _dupenv_s(&value, &size, "FREECAD_CH_FILLET_CONTRACT_VERIFY_IMAGE") == 0 && value;
+        std::free(value);
+        return set;
+#else
+        return std::getenv("FREECAD_CH_FILLET_CONTRACT_VERIFY_IMAGE") != nullptr;
+#endif
+    }();
+    return on;
 }
 }  // namespace
 
@@ -27905,7 +28036,47 @@ std::string contractMeasure(
     int swapVotes = 0;
     std::string volumes = "n/a\tn/a\tn/a";
     std::string swappedVolumes = volumes;
+    // FLDBG-T: the phases' times under contractDebug() (ops#1303, the measure's cost)
+    using contractClock = std::chrono::steady_clock;
+    const auto phaseStart = contractClock::now();
+    double phaseMs[6] = {0, 0, 0, 0, 0, 0};
+    // Time spent inside baseImage, tangentNeighbour, supportOf, classify, sample (may nest)
+    double subMs[5] = {0, 0, 0, 0, 0};
+    double imgMs[4] = {0, 0, 0, 0};  // box, domain, same face, guard
+    long imgN[6] = {0, 0, 0, 0, 0, 0};  // scanned faces, box pass, domain pass, inside calls, found, shortcut
+    struct PhaseAdd
+    {
+        double& ms;
+        bool on = contractDebug();
+        std::chrono::steady_clock::time_point start
+            = on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+        explicit PhaseAdd(double& into)
+            : ms(into)
+        {}
+        ~PhaseAdd()
+        {
+            if (on) {
+                ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+                          .count();
+            }
+        }
+    };
+    auto phaseMark = [&](int k) {
+        phaseMs[k] = std::chrono::duration<double, std::milli>(contractClock::now() - phaseStart).count();
+    };
     auto finish = [&]() {
+        if (contractDebug()) {
+            const double total
+                = std::chrono::duration<double, std::milli>(contractClock::now() - phaseStart).count();
+            std::fprintf(stderr,
+                         "FLDBG-T validity %.0f expected %.0f volume %.0f clipped %.0f faces %.0f total %.0f ms\n",
+                         phaseMs[0], phaseMs[1] - phaseMs[0], phaseMs[2] - phaseMs[1],
+                         phaseMs[3] - phaseMs[2], phaseMs[4] > 0 ? phaseMs[4] - phaseMs[3] : 0.0, total);
+            std::fprintf(stderr, "FLDBG-T3 box %.0f domain %.0f same %.0f guard %.0f ms; scanned %ld box %ld domain %ld inside %ld found %ld shortcut %ld\n",
+                         imgMs[0], imgMs[1], imgMs[2], imgMs[3], imgN[0], imgN[1], imgN[2], imgN[3], imgN[4], imgN[5]);
+            std::fprintf(stderr, "FLDBG-T2 image %.0f tangent %.0f support %.0f classify %.0f sample %.0f ms\n",
+                         subMs[0], subMs[1], subMs[2], subMs[3], subMs[4]);
+        }
         std::string text = out.str();
         if (const std::size_t at = text.find('\x01'); at != std::string::npos) {
             text.replace(at, 1, assignment == 1 ? swappedVolumes : volumes);
@@ -27914,10 +28085,17 @@ std::string contractMeasure(
     };
     try {
         // 1. Validity, the narrowed check against the whole one
+        const auto narrowStart = contractClock::now();
         const bool narrow = KernelBudget::checkValidChanged(result, base);
+        const double narrowMs = std::chrono::duration<double, std::milli>(contractClock::now() - narrowStart).count();
         const bool full = BRepCheck_Analyzer(result).IsValid();
+        if (contractDebug()) {
+            std::fprintf(stderr, "FLDBG-T4 narrow %.0f full %.0f ms\n", narrowMs,
+                         std::chrono::duration<double, std::milli>(contractClock::now() - narrowStart).count() - narrowMs);
+        }
         out << (narrow ? "valid" : "invalid") << '\t' << (full ? "valid" : "invalid") << '\t'
             << (narrow == full ? "agree" : "DISAGREE") << '\t' << countSolids(result);
+        phaseMark(0);
 
         // The contour, once each edge; its ends and its corners (vertices where it is not G1)
         TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
@@ -28281,11 +28459,13 @@ std::string contractMeasure(
         const int openCorners = std::max(0, corners - modelled);
 
         // dV, and its ratio to the expected change
+        phaseMark(1);
         bool analytic = true;
         double change = changedVolumeBy(base, result, false, analytic);
         if (!analytic) {
             change = contractChangedVolume(base, result);
         }
+        phaseMark(2);
         const char* signText = convex > 0 && concave > 0 ? "mixed"
             : (convex > 0 ? (change <= 1e-6 ? "ok" : "WRONG")
                           : (concave > 0 ? (change >= -1e-6 ? "ok" : "WRONG") : "n/a"));
@@ -28397,6 +28577,7 @@ std::string contractMeasure(
             return finish();
         }
         const double r = size1;
+        phaseMark(3);
         TopTools_IndexedMapOfShape baseFaces;
         TopExp::MapShapes(base, TopAbs_FACE, baseFaces);
         TopTools_IndexedDataMapOfShapeListOfShape resultEdgeFaces;
@@ -28419,6 +28600,7 @@ std::string contractMeasure(
             baseBoxes[i] = faceBox(baseFaces(i));
         }
         auto baseImage = [&](const TopoDS_Face& face) -> TopoDS_Face {
+            const PhaseAdd timed(subMs[0]);
             const int same = baseFaces.FindIndex(face);
             if (same > 0) {
                 return TopoDS::Face(baseFaces(same));
@@ -28426,11 +28608,31 @@ std::string contractMeasure(
             if (images.IsBound(face)) {
                 return TopoDS::Face(images.Find(face));
             }
-            const Bnd_Box box = faceBox(face);
+            ++imgN[0];
+            Bnd_Box box;
+            {
+                const PhaseAdd t(imgMs[0]);
+                box = faceBox(face);
+            }
             // Any of a grid of inner points (fx 2): a concave round's end face grows by its
-            // section, and its middle can leave the base face
-            TopoDS_Face found;
-            std::vector<gp_Pnt> inner;
+            // section, and its middle can leave the base face. Classified one at a time (15.17)
+            ContractInnerGrid inner(face);
+            // The shortcut's guard (15.17, 2c): the first point is a grid point IN on the face
+            // at 1e-5 (not a sliver's, not the fallback in a hole)
+            std::optional<bool> guarded;
+            auto guard = [&]() {
+                if (!guarded) {
+                    gp_Pnt2d uv;
+                    bool in = inner.firstOnGrid(uv);
+                    if (in) {
+                        BRepClass_FaceClassifier classifier;
+                        classifier.Perform(face, uv, 1e-5);
+                        in = classifier.State() == TopAbs_IN;
+                    }
+                    guarded = in;
+                }
+                return *guarded;
+            };
             // On a surface sameDomain doesn't compare (a B-spline, a sphere, a torus): OCCT's fillet
             // rebuilds such a wall on a copy of its surface (fx 3, CurvedEndTrimTest's B-spline
             // wall), so every inner point on the base face's surface stands for the same domain
@@ -28456,10 +28658,8 @@ std::string contractMeasure(
                 }
                 surface = Handle(Geom_Surface)::DownCast(surface->Transformed(location.Transformation()));
                 const double tolerance = std::max(1e-6, BRep_Tool::Tolerance(b));
-                if (inner.empty()) {
-                    inner = contractInnerPoints(face);
-                }
-                for (const auto& point : inner) {
+                gp_Pnt point;
+                for (std::size_t k = 0; inner.at(k, point); ++k) {
                     GeomAPI_ProjectPointOnSurf projection(point, surface);
                     if (!projection.IsDone() || projection.NbPoints() == 0
                         || projection.LowerDistance() > tolerance) {
@@ -28468,24 +28668,67 @@ std::string contractMeasure(
                 }
                 return true;
             };
-            for (int i = 1; i <= baseFaces.Extent() && found.IsNull(); ++i) {
-                const TopoDS_Face& b = TopoDS::Face(baseFaces(i));
-                if (box.IsOut(baseBoxes[i])) {
-                    continue;
-                }
-                if (!sameDomain(face, b) && !onSurfaceOf(b)) {
-                    continue;
-                }
-                if (inner.empty()) {
-                    inner = contractInnerPoints(face);
-                }
-                for (const auto& point : inner) {
-                    if (contractInside(b, point)) {
-                        found = b;
+            // The scan in index order; \a shortcut: a candidate that is the face's own geometry
+            // (contractSameFace) is taken without its inside test, the ones before it keep theirs
+            auto scan = [&](bool shortcut) {
+                TopoDS_Face image;
+                for (int i = 1; i <= baseFaces.Extent() && image.IsNull(); ++i) {
+                    const TopoDS_Face& b = TopoDS::Face(baseFaces(i));
+                    if (box.IsOut(baseBoxes[i])) {
+                        continue;
+                    }
+                    ++imgN[1];
+                    bool domain = false;
+                    {
+                        const PhaseAdd t(imgMs[1]);
+                        domain = sameDomain(face, b) || onSurfaceOf(b);
+                    }
+                    if (!domain) {
+                        continue;
+                    }
+                    ++imgN[2];
+                    bool same = false;
+                    if (shortcut) {
+                        const PhaseAdd t(imgMs[2]);
+                        same = contractSameFace(face, b);
+                    }
+                    bool guardOk = false;
+                    if (same) {
+                        const PhaseAdd t(imgMs[3]);
+                        guardOk = guard();
+                    }
+                    if (same && guardOk) {
+                        ++imgN[5];
+                        image = b;
                         break;
                     }
+                    gp_Pnt point;
+                    for (std::size_t k = 0; inner.at(k, point); ++k) {
+                        // A point outside the base face's box (enlarged past the tolerances) is not
+                        // in it: it lies on the same surface, so it is its own projection (15.17)
+                        if (shortcut && baseBoxes[i].IsOut(point)) {
+                            continue;
+                        }
+                        ++imgN[3];
+                        if (contractInside(b, point)) {
+                            image = b;
+                            break;
+                        }
+                    }
                 }
+                return image;
+            };
+            TopoDS_Face found = scan(true);
+            if (contractVerifyImage()) {
+                const TopoDS_Face today = scan(false);
+                if (!today.IsSame(found)) {
+                    std::fprintf(stderr, "FLDBG-IMG face differs: shortcut %d, scan %d\n",
+                                 found.IsNull() ? 0 : baseFaces.FindIndex(found),
+                                 today.IsNull() ? 0 : baseFaces.FindIndex(today));
+                }
+                found = today;
             }
+            imgN[4] += found.IsNull() ? 0 : 1;
             images.Bind(face, found);
             return found;
         };
@@ -28522,6 +28765,7 @@ std::string contractMeasure(
         // about 13 million times, 290 s of its measure's 296)
         std::map<std::pair<int, int>, bool> tangentKnown;
         auto tangentNeighbour = [&](const TopoDS_Face& face, const TopoDS_Face& support) {
+            const PhaseAdd timed(subMs[1]);
             const int i = baseFaces.FindIndex(face);
             const int j = baseFaces.FindIndex(support);
             if (i == 0 || j == 0) {
@@ -28539,6 +28783,7 @@ std::string contractMeasure(
         };
         // Which support of the contour edge a base image is: 1, 2 or 0
         auto supportOf = [&](const Contour& c, const TopoDS_Face& image) {
+            const PhaseAdd timed(subMs[2]);
             if (image.IsSame(c.s1)) {
                 return 1;
             }
@@ -29080,6 +29325,7 @@ std::string contractMeasure(
                 bool trimRail = false;
             };
             auto classify = [&](const Across& a, const std::vector<const Across*>& others) {
+                const PhaseAdd timed(subMs[3]);
                 Classified out;
                 if (!fillet || a.image.IsSame(owner->s1) || a.image.IsSame(owner->s2)) {
                     return out;
@@ -29174,6 +29420,7 @@ std::string contractMeasure(
                               const std::vector<const Across*>& others,
                               const Classified& classified,
                               const TopoDS_Face* acrossTrim) {
+                const PhaseAdd timed(subMs[4]);
                 ++rails;
                 BRepAdaptor_Curve curve(a.edge);
                 const double ats[5] = {0.02, 0.25, 0.5, 0.75, 0.98};
@@ -29402,6 +29649,7 @@ std::string contractMeasure(
             }
         }
         assignment = swapVotes > 0 ? 1 : 0;
+        phaseMark(4);
         out << '\t' << owned << '/' << oneRail << '/' << unowned << '\t' << unownedArea << '\t'
             << rails << '/' << samples << '/' << skipped << '\t' << exempt << '\t' << sideDisagree
             << '\t' << worstAngle << "@Edge" << worstEdge << '\t' << worstCentre << '\t'
@@ -38550,6 +38798,7 @@ bool buildAcrossRecess(
     // makeElementFillet()'s (ops#345)
     std::vector<TopoShape> inputEdges = edges;
     const TopoShape input = makerInput(base, inputEdges);
+    contractNoteCopy(input.getShape());
     Request request;
     request.faceTolerances = faceTolerances(input.getShape());
     request.kind = Kind::Fillet;
