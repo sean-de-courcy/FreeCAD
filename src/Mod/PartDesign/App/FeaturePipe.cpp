@@ -5108,6 +5108,7 @@ Part::TopoShape sweepLegsAndMitre(
     // The trim of a stub that never came loose (ops#1303) may run; it ran on some kink
     bool stubTrim = true;
     bool stubTrimmed = false;
+    size_t firstTrimmed = 0;
     // What a cut took from \a whole: its volume less its pieces'
     const auto taken = [&](const Part::TopoShape& whole, const Part::TopoShape& pieces) {
         double rest = volume(whole);
@@ -5460,6 +5461,9 @@ Part::TopoShape sweepLegsAndMitre(
                     }
                     fused = mitred;
                     trimmedHere = true;
+                    if (!stubTrimmed) {
+                        firstTrimmed = k;
+                    }
                     stubTrimmed = true;
                 }
             }
@@ -5640,6 +5644,11 @@ Part::TopoShape sweepLegsAndMitre(
     }
     // The trim once more, on B-spline copies of the legs; null where it refuses
     auto onCopies = [&]() {
+        // The retry is checked against what the exact attempt built before any stub trim, as it was
+        // before that trim existed: a corner built by the trim needn't match the retry's to 5e-6
+        if (stubTrimmed && exactJoined.size() > firstTrimmed) {
+            exactJoined.resize(firstTrimmed);
+        }
         std::vector<Part::TopoShape> nurbsSolids;
         std::vector<Part::TopoShape> nurbsPlains;
         for (const auto& [from, to] : {std::pair {&solids, &nurbsSolids}, std::pair {&plains, &nurbsPlains}}) {
