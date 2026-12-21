@@ -858,6 +858,19 @@ class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
         self.assertEqual(self.verdicts(solid), (True, True))
         self.assertEqual(self.verdicts(Part.makeCompound([solid])), (True, True))
 
+    def testPlaneCurvesAreStoredOnACopyOnly(self):
+        """ops#1303 (notes/boolean-040-speed-1303.md 2g): the check by parts reads a private copy of
+        a planar face whose edges carry their curve on the plane, projected once; the face's own
+        edges keep none"""
+        face = holed_face(grid_holes(18))
+        self.assertTrue(all(e.curveOnSurface(0) is None for e in face.Edges))
+        Part.stepTimes(True)
+        self.assertEqual(self.verdicts(face), (True, True))
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        if os.environ.get("FREECAD_CH_CHECK_PCURVES", "") != "off":
+            self.assertGreaterEqual(counts.get("check.planeCurvesStored", 0), 18 * 18)
+        self.assertTrue(all(e.curveOnSurface(0) is None for e in face.Edges))
+
     def testSolidWithAFaceTurnedFails(self):
         solid = holed_face(grid_holes(18)).extrude(V(0, 0, 5))
         faces = solid.Faces
