@@ -1,0 +1,26 @@
+{
+ "approved": "c909 2026-12-21, label compat-neutral with this record (R3: never silently; one validity verdict returns to BRepCheck_Analyzer's)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "KernelBudgetTest.InteriorHoleChecks.testSharedEdgeHolesDoNotHideALaterHolesStatus",
+   "integration": "valid where BRepCheck_Analyzer says invalid, in the hole order that puts the bad hole ahead of the two holes sharing an edge while a position batch sorts it behind them",
+   "here": "invalid, as BRepCheck_Analyzer, in both hole orders",
+   "note": "integration's side was measured by the review's probe (rectangle outline, the interior batches of fork PR 735) on this branch before the fix; the batches' code there is integration's"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-neutral",
+ "registry": {
+  "issue": "ops#1303",
+  "objectTypes": [
+   "any feature whose result has a planar face of 300 or more wires in which two holes share an edge and another hole has an edge the kernel's check refuses"
+  ],
+  "release": "the first release after this PR merges",
+  "text": "A planar face with 300 or more wires is checked in parts. Since fork PR 735 (2026-12-18) a part could hold the holes in another order than the face does, and BRepCheck_Analyzer stops reading a face's edges at the first edge it meets twice: with two holes sharing an edge, a bad edge of another hole could go unread and the feature was accepted as valid. Each part now keeps the face's hole order, so such a feature is refused (Invalid) again, as before that PR and as the analyzer alone reads it. No shape, name or order changes."
+ },
+ "releaseNote": "A face with hundreds of holes, two of them sharing an edge, is checked like every other face again: a bad hole on it is reported instead of passing unseen.",
+ "why": "Review round 1 of the 040 speed-up (F1): position batches reordered the holes of a part against the face's order, here for the holes kept with the outer wire and on integration for the interior rectangles of ops#1463 C2. The fix sorts each batch by hole index. A validity verdict on a saved file can change from valid to invalid, toward the analyzer; no corpus model has such a face."
+}
