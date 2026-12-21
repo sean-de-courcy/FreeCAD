@@ -1,0 +1,28 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2, compat-neutral: no saved file computes differently on open; Tier F and the naming scenarios at the head decide)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestSketchSolveCache.testTriangleEditAndUndo", "integration": "broken", "here": "right", "note": "w 42, 40.4 and 38.8 and back to 40: on train 5's build 6, 1 and 6 of the coordinates moved, up to 1.07e-14; now the base's bits"},
+  {"case": "TestSketchSolveCache.testRepeatedConstraintEditAndUndo", "integration": "broken", "here": "right", "note": "the triangle with a repeated constraint that agrees (ops#656), as converted sketches often hold: the base's bits too"},
+  {"case": "TestSketchSolveCache.testArcCornerEditAndUndo", "integration": "broken", "here": "right", "note": "a line-arc tangent corner: 7-8 values moved, up to 2.7e-12; now the base's bits, the Shape's vertexes too"},
+  {"case": "TestSketchSolveCache.testReferenceDimension", "integration": "broken", "here": "right", "note": "a reference dimension's value is the solve's output: it gives back the base's bits too"},
+  {"case": "TestSketchSolveCache.testBranchKept", "integration": "broken", "here": "right", "note": "C 36 and back: the base's bits, the apex still above"},
+  {"case": "TestSketchSolveCache.testReopen", "integration": "right", "here": "right", "note": "a guard: the cache is in memory; two reopens agree bit for bit, within an ulp of the saved bits"},
+  {"case": "TestSketchSolveCache.testDraggedBelowStaysBelow", "integration": "right", "here": "right", "note": "danger: a drag between the constraint's removal and its return clears the cache, so the apex stays where the user put it"},
+  {"case": "TestSketchSolveCache.testSolvedBelowStaysBelow", "integration": "right", "here": "right", "note": "danger: a solve at DoF 1 between them clears it too"},
+  {"case": "TestSketchSolveCache.testSwappedBelowStaysBelow", "integration": "right", "here": "right", "note": "danger, review r1: C swapped for a DistanceY that puts the apex below, then the base's constraints back with no write in between: a change of anything but values clears the cache, so the apex stays below"},
+  {"case": "TestSketchSolveCache.testUnderConstrainedControl", "integration": "right", "here": "right", "note": "a control: DoF 1 solves are not cached"}
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-neutral",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": ["Sketcher::SketchObject, fully constrained, solved again in one session with inputs it was solved with before"],
+  "release": "the first release after this PR merges",
+  "text": "A fully constrained sketch whose dimension is edited and then set back gives back exactly the geometry it had, bit for bit, instead of a solution up to 1e-11 mm off it. Opening a file computes the same as before: the first solve in a session is today's."
+ },
+ "releaseNote": "Editing a fully defined sketch's dimension and setting it back now restores exactly the earlier shape, so features that depend on a tangency, such as a fillet touching a hole, rebuild as they were.",
+ "why": "ops#1471 item 3 (notes/sketch-solve-cache-1471.md): a DoF 0 solve keeps the geometry wherever it is within the solver's bar (DogLeg exits at a residual of 1e-10), so an edit and its undo left a fully constrained sketch 1e-11..1e-14 from its base; on a fillet tangent to a hole that flipped its topology and broke 81 features. SketchObject::solve now keeps the written result of each fully constrained solve, keyed by every solver input but the sketch's own coordinates, and gives it back when the same inputs come again with the geometry unmoved by anything else and nothing but values changed between (a datum edited and set back, an external moved and back). Only a result that meets every driving constraint to 1e-9 is kept. The cache is in memory, so a file's first solve on open is unchanged: compat-neutral."
+}

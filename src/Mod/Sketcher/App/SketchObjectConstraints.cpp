@@ -26,6 +26,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <type_traits>
 
 #include <QCoreApplication>
 
@@ -36,6 +37,7 @@
 #include <App/ObjectIdentifier.h>
 #include <Base/Console.h>
 #include <Base/Tools.h>
+#include <Base/Writer.h>
 #include <Base/Vector3D.h>
 #include <Mod/Part/App/Geometry.h>
 #include <Mod/Part/App/KernelBudget.h>
@@ -706,6 +708,222 @@ int SketchObject::solveLadder()
     return solvedSketch.endHolding(solved) == 0 ? 0 : -1;
 }
 
+namespace
+{
+// FreeCAD-CH (ops#1471): the solve cache's key is the inputs' exact bytes
+template<typename T>
+void putBytes(std::string& key, const T& value)
+{
+    static_assert(std::is_trivially_copyable_v<T>);
+    key.append(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+void putString(std::string& key, const std::string& text)
+{
+    putBytes(key, text.size());
+    key += text;
+}
+// a solve is kept, and given back, only at a fixed point: every driving constraint met to 1e-9,
+// far under the solver's own bar (err^2 < 1e-10, about 1e-5 per constraint). A solve the bar
+// passed looser than that is moved by the next solve (a big edit converges in steps); it stays
+// uncached, so that next solve runs as before.
+double worstError(const Sketcher::Sketch& sketch, const std::vector<Sketcher::Constraint*>& constraints)
+{
+    const std::map<int, double> errors = sketch.calculateConstraintErrors();
+    double worst = 0.0;
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const Sketcher::Constraint* c = constraints[i];
+        if (!c->isDriving || !c->isActive) {
+            continue;
+        }
+        const auto error = errors.find(static_cast<int>(i) + 1);
+        if (error != errors.end()) {
+            const double e = std::abs(error->second);
+            worst = std::isnan(e) ? std::numeric_limits<double>::infinity() : std::max(worst, e);
+        }
+    }
+    return worst;
+}
+bool atFixedPoint(double worst)
+{
+    return worst <= 1e-9;
+}
+}  // namespace
+
+// FreeCAD-CH (ops#1471 item 3): every input of a solve but the coordinates of the sketch's own
+// geometry, which is what the solve writes: the constraints with all their set-up fields and the
+// driving values (a reference value is the solve's output), the geometries' types and the flags
+// the solver reads, the external geometry whole, and the solver's settings
+// The key is in two parts. The structure (every input but the driving values and the external
+// geometry's coordinates) clears the cache when it differs from the last solve's, so an entry
+// lives only across edits of values: a datum edited and set back, an external moved and back. A
+// constraint swapped, added or removed, even with no write in between (a script that deletes one
+// and adds another before it recomputes), leaves nothing a hit could put back
+std::string SketchObject::solveCacheStructureKey() const
+{
+    std::string key;
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    putBytes(key, constraints.size());
+    for (const Constraint* c : constraints) {
+        putBytes(key, static_cast<int>(c->Type));
+        putBytes(key, static_cast<int>(c->AlignmentType));
+        putBytes(key, c->Orientation.toUnderlyingType());
+        putBytes(key, c->InternalAlignmentIndex);
+        putBytes(key, c->isDriving);
+        putBytes(key, c->isActive);
+        putString(key, c->MetaData);  // a text constraint's text and font
+        const std::size_t elements = c->getElementsSize();
+        putBytes(key, elements);
+        for (std::size_t i = 0; i < elements; ++i) {
+            putBytes(key, c->getGeoId(i));
+            putBytes(key, c->getPosIdAsInt(i));
+        }
+    }
+    const std::vector<Part::Geometry*>& geometry = Geometry.getValues();
+    putBytes(key, geometry.size());
+    for (const Part::Geometry* g : geometry) {
+        putBytes(key, g->getTypeId().getKey());
+        const auto facade = GeometryFacade::getFacade(g);
+        putBytes(key, facade->getConstruction());
+        putBytes(key, facade->getId());
+        putBytes(key, facade->getBlocked());
+        putBytes(key, static_cast<int>(facade->getInternalType()));
+    }
+    const std::vector<Part::Geometry*>& external = ExternalGeo.getValues();
+    putBytes(key, external.size());
+    for (const Part::Geometry* g : external) {
+        putBytes(key, g->getTypeId().getKey());
+    }
+    solvedSketch.appendSettingsKey(key);
+    return key;
+}
+
+// the values: the driving constraints' values, and the external geometry whole (as saved, with the
+// axes an arc or an ellipse saves only as an angle)
+std::string SketchObject::solveCacheValuesKey() const
+{
+    std::string key;
+    for (const Constraint* c : Constraints.getValues()) {
+        if (c->isDriving) {
+            putBytes(key, c->getValue());
+        }
+    }
+    for (const Part::Geometry* g : ExternalGeo.getValues()) {
+        Base::StringWriter writer;
+        writer.Stream().precision(std::numeric_limits<double>::max_digits10);
+        g->Save(writer);
+        putString(key, writer.getString());
+        Base::Vector3d axis;
+        if (const auto arc = dynamic_cast<const Part::GeomArcOfConic*>(g)) {
+            axis = arc->getXAxisDir();
+        }
+        else if (const auto ellipse = dynamic_cast<const Part::GeomEllipse*>(g)) {
+            axis = ellipse->getMajorAxisDir();
+        }
+        putBytes(key, axis.x);
+        putBytes(key, axis.y);
+        putBytes(key, axis.z);
+    }
+    return key;
+}
+
+// FreeCAD-CH (ops#1471 item 3): sets the solver up on the cached result of a solve with these
+// inputs, without solving: the result then is the cached one bit for bit (the set-up clones the
+// geometry, and the Shape is built from the solver). False, the entry dropped and the solver set up
+// on the current geometry again, when there is none, or when it no longer meets every driving
+// constraint within the solver's bar
+bool SketchObject::setUpFromSolveCache(const std::string& key)
+{
+    const auto found = std::find_if(solveCache.begin(), solveCache.end(), [&](const SolveCacheEntry& e) {
+        return e.key == key;
+    });
+    if (found == solveCache.end()) {
+        FC_LOG(getFullName() << " solve cache: no entry (" << solveCache.size() << " kept)");
+        return false;
+    }
+    solveCache.splice(solveCache.begin(), solveCache, found);
+    const SolveCacheEntry& entry = solveCache.front();
+    const std::vector<Part::Geometry*>& current = Geometry.getValues();
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    bool usable = entry.geometry.size() == current.size()
+        && entry.referenceValues.size() == constraints.size();
+    std::vector<std::unique_ptr<Part::Geometry>> owned;
+    std::vector<Part::Geometry*> complete;
+    if (usable) {
+        // the cached coordinates, with the current geometry's extensions (the tags are the same:
+        // nothing but a solve wrote Geometry since the entry was stored)
+        for (std::size_t i = 0; i < current.size(); ++i) {
+            std::unique_ptr<Part::Geometry> g(entry.geometry[i]->clone());
+            for (const auto& weak : g->getExtensions()) {
+                if (const auto extension = weak.lock()) {
+                    g->deleteExtension(extension->getTypeId());
+                }
+            }
+            for (const auto& weak : current[i]->getExtensions()) {
+                if (const auto extension = weak.lock()) {
+                    g->setExtension(extension->copy());
+                }
+            }
+            complete.push_back(g.get());
+            owned.push_back(std::move(g));
+        }
+        const auto& externals = getExternalGeometry();
+        complete.insert(complete.end(), externals.rbegin(), externals.rend());
+        usable = solvedSketch.setUpSketch(complete, constraints, getExternalGeometryCount()) == 0;
+    }
+    if (usable) {
+        // at the cached geometry: still DoF 0 with no conflict or malformed constraint, and every
+        // driving constraint met to 1e-9, repeated ones too (which ones the rank test calls
+        // repeated depends on the geometry it runs at, so that set is not compared)
+        retrieveSolverDiagnostics();
+        const double worst = worstError(solvedSketch, constraints);
+        usable = lastDoF == 0 && !lastHasConflict && !lastHasMalformedConstraints
+            && atFixedPoint(worst);
+        FC_LOG(getFullName() << " solve cache: " << (usable ? "hit" : "entry unusable")
+                             << ", worst error " << worst);
+    }
+    if (!usable) {
+        solveCache.pop_front();
+        lastDoF = solvedSketch.setUpSketch(
+            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+        retrieveSolverDiagnostics();
+        return false;
+    }
+    retrieveSolverDiagnostics();
+    // the reference values the cached solve gave, written as the solver writes them
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        if (!constraints[i]->isDriving && !std::isnan(entry.referenceValues[i])) {
+            constraints[i]->setValue(entry.referenceValues[i]);
+        }
+    }
+    return true;
+}
+
+// FreeCAD-CH (ops#1471 item 3): keeps the geometry just written, and the reference values, under
+// the key of the inputs it was solved from
+void SketchObject::storeSolve(const std::string& key)
+{
+    solveCache.remove_if([&](const SolveCacheEntry& e) { return e.key == key; });
+    const double worst = worstError(solvedSketch, Constraints.getValues());
+    FC_LOG(getFullName() << " solve cache: " << (atFixedPoint(worst) ? "stored" : "not stored")
+                         << ", worst error " << worst);
+    if (!atFixedPoint(worst)) {
+        return;
+    }
+    SolveCacheEntry entry;
+    entry.key = key;
+    for (const Part::Geometry* g : Geometry.getValues()) {
+        entry.geometry.emplace_back(g->clone());
+    }
+    for (const Constraint* c : Constraints.getValues()) {
+        entry.referenceValues.push_back(
+            c->isDriving ? std::numeric_limits<double>::quiet_NaN() : c->getValue());
+    }
+    solveCache.push_front(std::move(entry));
+    while (solveCache.size() > 4) {
+        solveCache.pop_back();
+    }
+}
+
 int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
@@ -741,6 +959,40 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 
     lastSolveTime = 0.0;
 
+    // FreeCAD-CH (ops#1471 item 3): a fully constrained sketch with no conflict or
+    // malformed constraint looks its inputs up in the solve cache, and keeps its result there. The
+    // midpoints' second solve (below) solves from the written geometry, and its result replaces
+    // the first's
+    static thread_local bool solvingAgain = false;
+    std::optional<std::string> cacheKey;
+    try {
+        std::string structure = solveCacheStructureKey();
+        if (structure != solveCacheStructure) {
+            if (!solveCache.empty()) {
+                FC_LOG(getFullName() << " solve cache: cleared, the inputs but values changed");
+            }
+            solveCache.clear();
+            solveCacheStructure = std::move(structure);
+        }
+        // a repeated constraint that agrees with the others (ops#656) is solved as any other
+        if (updateGeoAfterSolving && lastDoF == 0 && !lastHasConflict
+            && !lastHasMalformedConstraints) {
+            cacheKey = solveCacheStructure + solveCacheValuesKey();
+        }
+        else {
+            FC_LOG(getFullName() << " solve cache: not looked up (DoF " << lastDoF << ", conflict "
+                                 << lastHasConflict << ", malformed "
+                                 << lastHasMalformedConstraints << ", write "
+                                 << updateGeoAfterSolving << ")");
+        }
+    }
+    catch (...) {  // an input the key can't write (a geometry that won't save): no cache
+        solveCache.clear();
+        solveCacheStructure.clear();
+        cacheKey.reset();
+    }
+    bool cacheHit = false;
+
     // Failure is default for notifying the user unless otherwise proven
     lastSolverStatus = GCS::Failed;
 
@@ -762,6 +1014,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     }
     else if (lastHasMalformedConstraints) {
         err = -5;
+    }
+    else if (cacheKey && !solvingAgain && setUpFromSolveCache(*cacheKey)) {
+        // FreeCAD-CH (ops#1471 item 3): these inputs were solved before, the geometry unmoved
+        // since by anything else: the result is that solve's, bit for bit
+        lastSolverStatus = GCS::Success;
+        cacheHit = true;
+        // the repeated constraints hold at the cached result to 1e-9 (setUpFromSolveCache),
+        // under the 1e-7 an agreeing repeat needs (below): accepted, as the solve accepted them
+        err = 0;
     }
     else {
         // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
@@ -814,7 +1075,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // sketch: its constraints are left out and the rest is solved (Onshape SK7b, SK8b). The same
     // for a repeated constraint that contradicts the others (a redundant one that does not hold).
     // The diagnosis above is kept: it names the constraints the marks show.
-    if (!lastHasMalformedConstraints) {
+    if (!lastHasMalformedConstraints && !cacheHit) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             if (solveAroundConflict(lastConflicting)) {
                 err = 0;
@@ -906,7 +1167,21 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             std::vector<Part::Geometry*> geomlist = solvedSketch.extractGeometry();
             Part::PropertyGeometryList tmp;
             tmp.setValues(std::move(geomlist));
-            Geometry.moveValues(std::move(tmp));
+            // FreeCAD-CH (ops#1471 item 3): a fully constrained solve's result is kept for its
+            // inputs, and its write keeps the cache; any other write clears it (onChanged)
+            const bool storable = cacheKey && lastDoF == 0 && !lastSolvedAroundConflict
+                && lastSolverStatus == 0 && solvedSketch.getSkippedConstraints().empty();
+            {
+                Base::StateLocker keep(writingCachedSolve, storable);
+                Geometry.moveValues(std::move(tmp));
+            }
+            if (storable) {
+                storeSolve(*cacheKey);
+            }
+            else if (cacheKey) {
+                FC_LOG(getFullName() << " solve cache: write not kept (status " << lastSolverStatus
+                                     << ", around conflict " << lastSolvedAroundConflict << ")");
+            }
 
             // FreeCAD-CH (ops#658): the datums the written geometry meets, for a continuation
             lastSolvedDatums.clear();
@@ -924,7 +1199,6 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             // point on the far side once the arc is written counterclockwise. Solve once more
             // from the written geometry, where the Midpoint's unknowns start at the arc's middle
             // (what the next recompute would do).
-            static thread_local bool solvingAgain = false;
             if (!solvingAgain && midpointsOffTheirArcs(*this)) {
                 Base::StateLocker again(solvingAgain, true);
                 return solve(true);

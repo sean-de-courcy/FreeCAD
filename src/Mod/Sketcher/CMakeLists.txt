@@ -36,6 +36,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchLadder.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchEditSweep.py
+    SketcherTests/TestSketchSolveCache.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchPierce.py

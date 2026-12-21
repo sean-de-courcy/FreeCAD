@@ -89,6 +89,9 @@ public:
     int endHolding(bool solved);
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
+    /// FreeCAD-CH (ops#1471): appends the solver's settings (all that changes a solve's result) as
+    /// bytes, for the sketch's solve cache key
+    void appendSettingsKey(std::string& key) const;
     /// resets the solver
     int resetSolver();
     /// get standard (aka fine) solver precision

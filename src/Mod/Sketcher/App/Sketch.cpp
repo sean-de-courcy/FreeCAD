@@ -5404,6 +5404,32 @@ void Sketch::updateBSpline(const GeoDef& def)
     bsp->setKnots(knots,mult);*/
 }
 
+void Sketch::appendSettingsKey(std::string& key) const
+{
+    auto put = [&key](const auto& value) {
+        key.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    const GCS::System& s = GCSsys;
+    put(defaultSolver);
+    put(defaultSolverRedundant);
+    put(s.maxIter);
+    put(s.maxIterRedundant);
+    put(s.sketchSizeMultiplier);
+    put(s.sketchSizeMultiplierRedundant);
+    put(s.convergence);
+    put(s.convergenceRedundant);
+    put(s.qrAlgorithm);
+    put(s.autoChooseAlgorithm);
+    put(s.autoQRThreshold);
+    put(s.dogLegGaussStep);
+    put(s.qrpivotThreshold);
+    for (double v : {s.LM_eps, s.LM_eps1, s.LM_tau, s.DL_tolg, s.DL_tolx, s.DL_tolf, s.LM_epsRedundant,
+                     s.LM_eps1Redundant, s.LM_tauRedundant, s.DL_tolgRedundant, s.DL_tolxRedundant,
+                     s.DL_tolfRedundant}) {
+        put(v);
+    }
+}
+
 bool Sketch::updateNonDrivingConstraints()
 {
     for (auto& constrDef : Constrs) {

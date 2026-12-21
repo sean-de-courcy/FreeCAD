@@ -25,7 +25,10 @@
 #pragma once
 
 #include <cstdint>
+#include <list>
+#include <memory>
 #include <optional>
+#include <string>
 
 #include <App/FeaturePython.h>
 #include <App/IndexedName.h>
@@ -1520,6 +1523,26 @@ private:
     /// three elements; another constraint at that index has no entry): where a continuation
     /// starts when a changed datum doesn't solve at once
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
+
+    /// FreeCAD-CH (ops#1471 item 3): the results of fully constrained solves, keyed by every input
+    /// of the solve but the coordinates of the sketch's own geometry (notes/sketch-solve-cache-1471.md).
+    /// A solve whose key is found takes the result as it was written, bit for bit, instead of
+    /// solving from the current geometry, which a DoF 0 solve keeps wherever it is within the
+    /// solver's bar: an edit and its undo give back the base's bits. Every write of Geometry but a
+    /// fully constrained solve's clears it (a drag, an undo, a solve at DoF > 0). In memory only.
+    struct SolveCacheEntry
+    {
+        std::string key;
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;  ///< as written
+        std::vector<double> referenceValues;  ///< by constraint index; NaN for a driving one
+    };
+    std::list<SolveCacheEntry> solveCache;  ///< most recently used first, at most four entries
+    bool writingCachedSolve {false};        ///< a write of Geometry that keeps the cache
+    std::string solveCacheStructure;        ///< the last solve's inputs but values: a change clears
+    std::string solveCacheStructureKey() const;
+    std::string solveCacheValuesKey() const;
+    bool setUpFromSolveCache(const std::string& key);
+    void storeSolve(const std::string& key);
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

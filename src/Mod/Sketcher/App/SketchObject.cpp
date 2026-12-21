@@ -1392,6 +1392,11 @@ static inline bool checkMigration(Part::PropertyGeometryList &prop)
 void SketchObject::onChanged(const App::Property* prop)
 {
     if (prop == &Geometry) {
+        if (!writingCachedSolve) {
+            // FreeCAD-CH (ops#1471): the geometry moved by other means than a fully constrained
+            // solve: no cached result may stand for it
+            solveCache.clear();
+        }
         onGeometryChanged();
     }
     else if (prop == &Constraints) {
