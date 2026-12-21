@@ -23,6 +23,7 @@
 
 #include <boost/core/ignore_unused.hpp>
 #include <BRepAdaptor_CompCurve.hxx>
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Builder.hxx>
 #include <TopExp.hxx>
@@ -6278,6 +6279,309 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAFaceWithoutHistoryA
 
     // Assert
     EXPECT_EQ(fallback.named(), 0);
+}
+
+namespace
+{
+/// The edges of `shape` whose midpoint is `point`, as shapes.
+std::vector<TopoDS_Shape> edgesWithMidpoint(const TopoDS_Shape& shape, const gp_Pnt& point)
+{
+    std::vector<TopoDS_Shape> found;
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        if (curve.Value(0.5 * (curve.FirstParameter() + curve.LastParameter())).Distance(point) < 1e-7) {
+            found.push_back(edge);
+        }
+    }
+    return found;
+}
+
+/// The circular edges of `shape` in the plane z = `z`.
+std::vector<TopoDS_Shape> circlesAtHeight(const TopoDS_Shape& shape, double z)
+{
+    std::vector<TopoDS_Shape> found;
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        const TopoDS_Edge& edge = TopoDS::Edge(edges(i));
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(edge);
+        if (curve.GetType() == GeomAbs_Circle && std::abs(curve.Circle().Location().Z() - z) < 1e-9) {
+            found.push_back(edge);
+        }
+    }
+    return found;
+}
+
+/// The names of `cut`'s result: with the real history, with `hidden`'s Modified records left out,
+/// and with those left out and the orphan fallback (ops#1460).
+struct EdgeHoleNames
+{
+    TopoShape reference {App::HistoryAlgorithm::V2, 10L};
+    TopoShape hidden {App::HistoryAlgorithm::V2, 10L};
+    TopoShape named {App::HistoryAlgorithm::V2, 10L};
+    int edges = 0;
+    int faces = 0;
+};
+
+EdgeHoleNames nameWithHiddenEdges(
+    BRepAlgoAPI_BooleanOperation& op,
+    const std::vector<TopoShape>& inputs,
+    const std::vector<TopoDS_Shape>& hiddenEdges,
+    const char* opCode,
+    bool reportDeleted = false
+)
+{
+    EdgeHoleNames names;
+    const HidingMapper hiding(op, hiddenEdges);
+    names.reference.makeShapeWithElementMap(op.Shape(), MapperMaker(op), inputs, opCode);
+    names.hidden.makeShapeWithElementMap(op.Shape(), hiding, inputs, opCode);
+    const auto deleted = [&](const TopoDS_Shape& shape) {
+        if (reportDeleted) {
+            for (const TopoDS_Shape& edge : hiddenEdges) {
+                if (shape.IsSame(edge)) {
+                    return true;
+                }
+            }
+        }
+        return op.IsDeleted(shape) != Standard_False;
+    };
+    const MapperOrphanFaces fallback(
+        hiding,
+        inputs,
+        op.Shape(),
+        deleted,
+        op.Operation() == BOPAlgo_CUT
+    );
+    names.named.makeShapeWithElementMap(op.Shape(), fallback, inputs, opCode);
+    names.edges = fallback.namedEdges();
+    names.faces = fallback.named();
+    return names;
+}
+}  // namespace
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesAnEdgeWithoutHistoryFromItsSourceV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 cut at a top corner by a box 3 x 3 x 4: the top front edge (y 0, z 10)
+    //   is trimmed to x 2 to 10, on its own curve. Its Modified record hidden, as OCCT left the
+    //   Duo's edges (ops#1460), the piece is named from its faces
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), 1L);
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(-1.0, -1.0, 8.0), 3.0, 3.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> source = edgesWithMidpoint(box.getShape(), gp_Pnt(5.0, 0.0, 10.0));
+    ASSERT_EQ(source.size(), 1);
+    ASSERT_EQ(edgesWithMidpoint(cut.Shape(), gp_Pnt(6.0, 0.0, 10.0)).size(), 1);
+
+    // Act
+    const EdgeHoleNames names = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut);
+    const EdgeHoleNames deleted = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut, true);
+
+    // Assert
+    //   without the record the names differ from the real history's; with the fallback every
+    //   face, edge and vertex name is the real history's. A source reported deleted names nothing
+    EXPECT_NE(namesDiffer(names.hidden, names.reference), "");
+    EXPECT_EQ(names.edges, 1);
+    EXPECT_EQ(names.faces, 0);
+    EXPECT_EQ(namesDiffer(names.named, names.reference), "");
+    EXPECT_EQ(deleted.edges, 0);
+    EXPECT_EQ(namesDiffer(deleted.named, deleted.hidden), "");
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesTwoEdgesWithoutHistoryOnOneCurveApartV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 with a slot across its top (x 4 to 6, 5 deep): the top front edge is
+    //   two edges on one curve, x 0 to 4 and 6 to 10. Two corner pockets trim each at its outer
+    //   end. Neither has its Modified record: each piece lies on the curve of both sources, and
+    //   only its own source's range holds it
+    const TopoDS_Shape slotted
+        = BRepAlgoAPI_Cut(
+              BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(),
+              BRepPrimAPI_MakeBox(gp_Pnt(4.0, -1.0, 5.0), 2.0, 12.0, 6.0).Shape()
+        )
+              .Shape();
+    TopoShape box(App::HistoryAlgorithm::V2, slotted, 1L);
+    const std::vector<TopoDS_Shape> left = edgesWithMidpoint(slotted, gp_Pnt(2.0, 0.0, 10.0));
+    const std::vector<TopoDS_Shape> right = edgesWithMidpoint(slotted, gp_Pnt(8.0, 0.0, 10.0));
+    ASSERT_EQ(left.size(), 1);
+    ASSERT_EQ(right.size(), 1);
+    TopLoc_Location at1;
+    TopLoc_Location at2;
+    double f = 0.0;
+    double l = 0.0;
+    ASSERT_EQ(
+        BRep_Tool::Curve(TopoDS::Edge(left.front()), at1, f, l),
+        BRep_Tool::Curve(TopoDS::Edge(right.front()), at2, f, l)
+    );
+    TopoDS_Compound pockets;
+    BRep_Builder builder;
+    builder.MakeCompound(pockets);
+    builder.Add(pockets, BRepPrimAPI_MakeBox(gp_Pnt(-1.0, -1.0, 8.0), 2.0, 2.0, 4.0).Shape());
+    builder.Add(pockets, BRepPrimAPI_MakeBox(gp_Pnt(9.0, -1.0, 8.0), 2.0, 2.0, 4.0).Shape());
+    TopoShape tool(App::HistoryAlgorithm::V2, pockets, 2L);
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> pieces[] {
+        edgesWithMidpoint(cut.Shape(), gp_Pnt(2.5, 0.0, 10.0)),
+        edgesWithMidpoint(cut.Shape(), gp_Pnt(7.5, 0.0, 10.0))
+    };
+    ASSERT_EQ(pieces[0].size(), 1);
+    ASSERT_EQ(pieces[1].size(), 1);
+
+    // Act
+    const EdgeHoleNames names
+        = nameWithHiddenEdges(cut, {box, tool}, {left.front(), right.front()}, OpCodes::Cut);
+
+    // Assert
+    //   each piece has its own source's name, as with the records
+    EXPECT_EQ(names.edges, 2);
+    EXPECT_EQ(namesDiffer(names.named, names.reference), "");
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAnEdgeWithoutHistoryInTwoPiecesAloneV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 cut by a slot across its top (x 4 to 6): the top front edge becomes two
+    //   pieces on its curve. Their place counter would shift with an edit (the single-image
+    //   narrowing), so with the record hidden both keep the names built from their faces
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), 1L);
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(4.0, -1.0, 8.0), 2.0, 12.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(box.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> source = edgesWithMidpoint(box.getShape(), gp_Pnt(5.0, 0.0, 10.0));
+    ASSERT_EQ(source.size(), 1);
+    ASSERT_EQ(edgesWithMidpoint(cut.Shape(), gp_Pnt(2.0, 0.0, 10.0)).size(), 1);
+    ASSERT_EQ(edgesWithMidpoint(cut.Shape(), gp_Pnt(8.0, 0.0, 10.0)).size(), 1);
+
+    // Act
+    const EdgeHoleNames names = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut);
+
+    // Assert
+    EXPECT_EQ(names.edges, 0);
+    EXPECT_EQ(namesDiffer(names.named, names.hidden), "");
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesATrimmedClosedCircleWithoutHistoryV2)
+{
+    // Arrange
+    //   a cylinder r 5, 10 high, cut by a box over x 3 to 6 at its top (z 8 to 12): its top circle,
+    //   a closed edge over the whole period with its vertex at angle 0, keeps one arc (about 0.93
+    //   to 5.36) away from the vertex. Its Modified record hidden
+    TopoShape cylinder(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeCylinder(5.0, 10.0).Shape(), 1L);
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(3.0, -6.0, 8.0), 3.0, 12.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(cylinder.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> source = circlesAtHeight(cylinder.getShape(), 10.0);
+    ASSERT_EQ(source.size(), 1);
+    double first = 0.0;
+    double last = 0.0;
+    BRep_Tool::Range(TopoDS::Edge(source.front()), first, last);
+    ASSERT_NEAR(last - first, 2.0 * std::acos(-1.0), 1e-9);
+    ASSERT_EQ(circlesAtHeight(cut.Shape(), 10.0).size(), 1);
+
+    // Act
+    const EdgeHoleNames names = nameWithHiddenEdges(cut, {cylinder, tool}, source, OpCodes::Cut);
+
+    // Assert
+    EXPECT_EQ(names.edges, 1);
+    EXPECT_EQ(namesDiffer(names.named, names.reference), "");
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesATrimmedArcPastTheCurveOriginV2)
+{
+    // Arrange
+    //   a sector prism 10 high: an arc of r 5 over the parameters 5 to 7, past the circle's
+    //   origin (2 pi), closed by two radii. A box over x 2 to 6, y 2.5 to 6.5 at its top trims the
+    //   top arc's end (from about 6.81). Its Modified record hidden
+    const gp_Circ circle(gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp::DZ()), 5.0);
+    const TopoDS_Edge arc = BRepBuilderAPI_MakeEdge(circle, 5.0, 7.0).Edge();
+    const BRepAdaptor_Curve along(arc);
+    const gp_Pnt start = along.Value(5.0);
+    const gp_Pnt end = along.Value(7.0);
+    BRepBuilderAPI_MakeWire wire(
+        BRepBuilderAPI_MakeEdge(gp_Pnt(0.0, 0.0, 0.0), start).Edge(),
+        arc,
+        BRepBuilderAPI_MakeEdge(end, gp_Pnt(0.0, 0.0, 0.0)).Edge()
+    );
+    ASSERT_TRUE(wire.IsDone());
+    const TopoDS_Face face = BRepBuilderAPI_MakeFace(wire.Wire()).Face();
+    TopoShape sector(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, 10.0)).Shape(),
+        1L
+    );
+    TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(2.0, 2.5, 8.0), 4.0, 4.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(sector.getShape(), tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> source = circlesAtHeight(sector.getShape(), 10.0);
+    ASSERT_EQ(source.size(), 1);
+    double first = 0.0;
+    double last = 0.0;
+    BRep_Tool::Range(TopoDS::Edge(source.front()), first, last);
+    ASSERT_GT(last, 2.0 * std::acos(-1.0));
+    ASSERT_EQ(circlesAtHeight(cut.Shape(), 10.0).size(), 1);
+
+    // Act
+    const EdgeHoleNames names = nameWithHiddenEdges(cut, {sector, tool}, source, OpCodes::Cut);
+
+    // Assert
+    EXPECT_EQ(names.edges, 1);
+    EXPECT_EQ(namesDiffer(names.named, names.reference), "");
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAnEdgeWithoutHistoryPartlyClaimedAloneV2)
+{
+    // Arrange
+    //   a box 10 x 10 x 10 fused with a box over x 5 to 15, 5 high: the first box's bottom front
+    //   edge (y 0, z 0) is split at x 5; the piece x 5 to 10 is shared with the second box's edge
+    //   (a common block, on one of the two curves) and claimed by its record. With the first
+    //   edge's record hidden, the piece x 0 to 5 is only part of it: named as the whole edge it
+    //   would be wrong (skeptic K3), so every name stays the one built without the record
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), 1L);
+    TopoShape other(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(5.0, 0.0, 0.0), 10.0, 10.0, 5.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Fuse fuse(box.getShape(), other.getShape());
+    ASSERT_TRUE(fuse.IsDone());
+    const std::vector<TopoDS_Shape> source = edgesWithMidpoint(box.getShape(), gp_Pnt(5.0, 0.0, 0.0));
+    ASSERT_EQ(source.size(), 1);
+    ASSERT_EQ(edgesWithMidpoint(fuse.Shape(), gp_Pnt(2.5, 0.0, 0.0)).size(), 1);
+    ASSERT_EQ(edgesWithMidpoint(fuse.Shape(), gp_Pnt(7.5, 0.0, 0.0)).size(), 1);
+
+    // Act
+    const EdgeHoleNames names = nameWithHiddenEdges(fuse, {box, other}, source, OpCodes::Fuse);
+
+    // Assert
+    EXPECT_EQ(names.edges, 0);
+    EXPECT_EQ(namesDiffer(names.named, names.hidden), "");
 }
 
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
