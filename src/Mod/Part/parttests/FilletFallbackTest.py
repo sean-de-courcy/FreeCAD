@@ -6976,6 +6976,39 @@ class SplitConcaveDressUpTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.asUnsplit(self.floorSplit().fuse(self.riserSplit(2.0)), self.plain(), kind, 3.0)
 
+    def testCapMergesIntoOneEndPiece(self):
+        """The fill's end cap at x 0 and x 10 touches the floor's end (3 along its bottom) and the
+        riser's lower and upper ends (2 and 1 along its side): it merges into the floor's end, the
+        one it shares the most length with; the end pieces stay three, none merged with another"""
+        split = self.floor().fuse(self.riserSplit(2.0))
+
+        def ends(body, x):
+            return sorted(round(f.Area, 6) for f in body.Faces if abs(f.BoundBox.XMin - x) < 1e-9
+                          and abs(f.BoundBox.XMax - x) < 1e-9)
+
+        result = split.makeChamfer(3.0, self.concave(split))
+        for x in (0.0, 10.0):
+            with self.subTest(x=x):
+                self.assertEqual(ends(split, x), [10.0, 20.0, 40.0])
+                self.assertEqual(ends(result, x), [10.0, 20.0, 44.5])
+
+    def testPastThePieceIntoTheAir(self):
+        """The riser's upper piece only 0.5 high (its top at z 6.5): the leg of 3 runs past the
+        split and over the riser's top into the air. The unsplit riser 2.5 high builds; past its
+        pieces the fill keeps today's path and refuses loudly (design r2 drops step 3; debt on
+        ops#1321), never a silent result"""
+        split = self.floor().fuse(
+            Part.makeBox(10, 5, 2, V(0, 5, 4)).fuse(Part.makeBox(10, 5, 0.5, V(0, 5, 6)))
+        )
+        plain = self.floor().fuse(Part.makeBox(10, 5, 2.5, V(0, 5, 4))).removeSplitter()
+        for kind in ("chamfer", "fillet"):
+            with self.subTest(kind=kind):
+                make = "makeChamfer" if kind == "chamfer" else "makeFillet"
+                self.assertTrue(getattr(plain, make)(3.0, self.concave(plain)).isValid())
+                with self.assertRaises(Part.OCCError) as raised:
+                    getattr(split, make)(3.0, self.concave(split))
+                self.assertIn("runs past its face into the air", str(raised.exception))
+
     def testRiserInThreePieces(self):
         # split at z 5 and z 6: the leg of 3 runs past two splits
         for kind in ("chamfer", "fillet"):
@@ -12721,9 +12754,24 @@ class OverrunOntoTangentRoundTest(unittest.TestCase):
         # check of the result refuses it (a strip's contact left standing over the air)
         self.refused(*self.model(0.006, widen=(24, self.Z1 + 1)), reason=None)
 
-    def testAllOnRefused(self):
-        # 4. The overrun lies on a coplanar face of the base (no point inside): refused, as before
-        self.refused(*self.model(0.006, split=True))
+    def testAllOnACoplanarPiece(self):
+        # 4. The overrun lies on a coplanar face of the base past a split (no point inside): the
+        # unsplit body's round (ops#1321 G2; it refused before)
+        # (at 0.5 the overrun's sliver is well above the volume bound: a round cut off at the
+        # split would show)
+        for d in (0.006, 0.5):
+            with self.subTest(d=d):
+                shape, a = self.model(d, split=True)
+                plain = shape.removeSplitter()
+                picked, plainPicked = self.picks(shape, a), self.picks(plain, a)
+                self.assertEqual(len(picked), 2)
+                self.assertEqual(len(plainPicked), 2)
+                reference = plain.makeFillet(self.R, plainPicked)
+                result = shape.makeFillet(self.R, picked)
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertLess(result.cut(reference).Volume, 1e-6)
+                self.assertLess(reference.cut(result).Volume, 1e-6)
 
     def testNeverSilentBelowTheFusesLimit(self):
         # 5. Where the two rounds' cylinders are nearer than OCCT's tolerance: the closed form or

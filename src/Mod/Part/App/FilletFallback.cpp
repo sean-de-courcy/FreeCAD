@@ -22231,6 +22231,99 @@ TopoDS_Shape constructShape(
                 }
             }
         }
+        // A cap merges into the end face of its plane. Where that plane holds several coplanar
+        // base faces the cap touches, adjacent across locked base edges (an end split by a stacked
+        // pad, no refine: ops#1321 G2), OCCT's unify merges none of them: the cap merges into the
+        // one it shares the most length with (on a tie the first in the base's face order), its
+        // edges to the others kept. The base faces stay as they are: no reference is renamed.
+        // Debt: two caps in one plane may choose different pieces, or the miter loop above may
+        // have unlocked all the cap's edges; then nothing merges and the cap check refuses
+        TopTools_IndexedDataMapOfShapeListOfShape capEdgeFaces;
+        TopTools_IndexedDataMapOfShapeListOfShape baseEdgeFaces;
+        TopTools_IndexedMapOfShape baseFaceOrder;
+        TopTools_DataMapOfShapeShape capBaseFace;  // a base face's image to the base face
+        auto unlockCapInto = [&](const TopoDS_Shape& face, const TrimPlane& cap) {
+            if (capEdgeFaces.IsEmpty()) {
+                TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, capEdgeFaces);
+                TopExp::MapShapesAndAncestors(base.getShape(), TopAbs_EDGE, TopAbs_FACE, baseEdgeFaces);
+                TopExp::MapShapes(base.getShape(), TopAbs_FACE, baseFaceOrder);
+                for (int i = 1; i <= baseFaceOrder.Extent(); ++i) {
+                    for (const auto& image : imagesThrough(stages, 0, baseFaceOrder(i))) {
+                        if (image.ShapeType() == TopAbs_FACE && !capBaseFace.IsBound(image)) {
+                            capBaseFace.Bind(image, baseFaceOrder(i));
+                        }
+                    }
+                }
+            }
+            std::vector<std::pair<TopoDS_Shape, double>> pieces;
+            std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> edgePiece;
+            for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
+                if (!capEdgeFaces.Contains(edge.Current())) {
+                    continue;
+                }
+                for (const auto& other : capEdgeFaces.FindFromKey(edge.Current())) {
+                    if (other.IsSame(face) || !capBaseFace.IsBound(other)
+                        || !inPlane(other, cap, cap.offPlaneVertex)) {
+                        continue;
+                    }
+                    // The images of one base face (split by the tools) are one piece
+                    const TopoDS_Shape& piece = capBaseFace.Find(other);
+                    const double length
+                        = GCPnts_AbscissaPoint::Length(BRepAdaptor_Curve(TopoDS::Edge(edge.Current())));
+                    auto known = std::find_if(pieces.begin(), pieces.end(), [&](const auto& p) {
+                        return p.first.IsSame(piece);
+                    });
+                    if (known == pieces.end()) {
+                        pieces.emplace_back(piece, length);
+                    }
+                    else {
+                        known->second += length;
+                    }
+                    edgePiece.emplace_back(edge.Current(), piece);
+                }
+            }
+            // Only pieces the base itself joins along an edge keep each other apart in the unify
+            bool adjacent = false;
+            for (size_t i = 0; i < pieces.size() && !adjacent; ++i) {
+                for (TopExp_Explorer edge(pieces[i].first, TopAbs_EDGE); edge.More() && !adjacent;
+                     edge.Next()) {
+                    for (const auto& next : baseEdgeFaces.FindFromKey(edge.Current())) {
+                        if (next.IsSame(pieces[i].first)) {
+                            continue;
+                        }
+                        adjacent = std::any_of(pieces.begin(), pieces.end(), [&](const auto& p) {
+                            return p.first.IsSame(next);
+                        });
+                        if (adjacent) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!adjacent) {
+                TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
+                return false;
+            }
+            const TopoDS_Shape* into = nullptr;
+            double most = 0.0;
+            for (const auto& [piece, length] : pieces) {
+                if (!into || length > most + Precision::Confusion()
+                    || (length > most - Precision::Confusion()
+                        && baseFaceOrder.FindIndex(piece) < baseFaceOrder.FindIndex(*into))) {
+                    into = &piece;
+                    most = std::max(most, length);
+                }
+            }
+            for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
+                const bool toOther = std::any_of(edgePiece.begin(), edgePiece.end(), [&](const auto& ep) {
+                    return ep.first.IsSame(edge.Current()) && !ep.second.IsSame(*into);
+                });
+                if (!toOther) {
+                    unlocked.Add(edge.Current());
+                }
+            }
+            return true;
+        };
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
             const TopoDS_Shape& face = it.Current();
             if (baseImages.Contains(face)) {
@@ -22239,11 +22332,15 @@ TopoDS_Shape constructShape(
             // A vertex may lie off the plane within its own tolerance only at a pinch-folded end's
             // cap: a merged corner's (ops#1239, a fuse's corner spot merged, E1), cut on the end
             // face's own plane (review pr1239pf-r1 T-3: no other cap)
+            bool restricted = false;
             for (const auto& cap : caps) {
                 if (inPlane(face, cap, cap.offPlaneVertex)) {
-                    TopExp::MapShapes(face, TopAbs_EDGE, unlocked);
+                    restricted = unlockCapInto(face, cap);
                     break;
                 }
+            }
+            if (restricted) {
+                continue;  // the loops below would unlock its edges to the other pieces
             }
             // A tool's face on a curved end face's surface merges into that face: the end face
             // grows by the dress-up's section where the surface cuts it off (Case Base #105)
