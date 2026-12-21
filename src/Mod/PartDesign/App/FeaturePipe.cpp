@@ -4417,12 +4417,16 @@ enum class DroppedPiece
 /// makes the readings disagree, never a loose piece.  envelope is the other leg's straight
 /// extension with its section filled (its bore included): a would-be stub on its own leg's side of
 /// the bisector plane and inside it is the leg's wall where the other leg's bore leaves the corner
-/// open, and is kept (ops#1098 review r8)
+/// open, and is kept (ops#1098 review r8). The leg's normal plane passes through \a ownAt: kink.at, or
+/// for a profile carried off the path's start (bsplineArcs) the leg's own end section, that far back
+/// along its tangent (ops#1303). The bisector plane stays at kink.at: a straight tube is the same
+/// whatever its section's place along it, so the legs' tubes still meet there
 DroppedPiece droppedPieceKind(
     const TopoDS_Shape& piece,
     double pieceVolume,
     const TopoDS_Shape& plain,
     const SpineKink& kink,
+    const gp_Pnt& ownAt,
     double reach,
     bool before,
     const TopoDS_Shape& envelope
@@ -4453,7 +4457,7 @@ DroppedPiece droppedPieceKind(
             const gp_Trsf place = location.Transformation();
             for (int i = 1; i <= triangulation->NbNodes(); ++i) {
                 const gp_Pnt at = triangulation->Node(i).Transformed(place);
-                if (gp_Vec(kink.at, at).Dot(ahead) > slack) {
+                if (gp_Vec(ownAt, at).Dot(ahead) > slack) {
                     past = true;
                     break;
                 }
@@ -4462,9 +4466,9 @@ DroppedPiece droppedPieceKind(
         // Past the leg's own normal plane at the kink, within twice the reach: where its extension
         // lies. Not the extension's prism: a stub's faces lie on the prism's tube, and the common
         // came back empty for a stub of 16.3 (two arcs across planes, a circle of r 2 centred)
-        const gp_Ax2 frame(kink.at, gp_Dir(ahead));
+        const gp_Ax2 frame(ownAt, gp_Dir(ahead));
         const double size = 2 * reach;
-        const gp_Pnt corner = kink.at.Translated(
+        const gp_Pnt corner = ownAt.Translated(
             gp_Vec(frame.XDirection()) * -size + gp_Vec(frame.YDirection()) * -size
         );
         const TopoDS_Shape beyond
@@ -4902,7 +4906,8 @@ Part::TopoShape sweepLegsAndMitre(
     const TopoDS_Shape& namedStart,
     const std::function<void(BRepOffsetAPI_MakePipeShell&)>& setup,
     const std::function<Part::TopoShape(const TopoDS_Shape&)>& make,
-    MitreRefusal& refusal
+    MitreRefusal& refusal,
+    bool carried
 )
 {
     const TopoDS_Wire spine = TopoDS::Wire(path.getShape());
@@ -4939,6 +4944,13 @@ Part::TopoShape sweepLegsAndMitre(
     std::vector<double> extensions(kinks.size(), 0);
     std::vector<double> reaches(kinks.size(), 0);
     std::vector<TopoDS_Shape> kinkFaces(kinks.size());
+    // Per kink, where the leg before's end section crosses its tangent line: kink.at, unless the
+    // profile is carried off the path's start (bsplineArcs), whose legs end their sections that far
+    // back along their tangents (ops#1303)
+    std::vector<gp_Pnt> sectionAts;
+    for (const SpineKink& kink : kinks) {
+        sectionAts.push_back(kink.at);
+    }
     // Per kink: whether the section there lies wholly on the inside of the turn (touching the
     // turn's axis or clear of it), where the legs meet in the bisector plane instead of trimming
     // each other (review r3; Onshape, RB249-RB251)
@@ -5075,6 +5087,17 @@ Part::TopoShape sweepLegsAndMitre(
             Part::TopoShape face = make(TopoDS_Shape());
             face.makeElementFace(plain.ends);
             kinkFaces[index] = face.getShape();
+            if (carried) {
+                // The section's plane, normal to the tangent before: its offset from the kink, the
+                // same for the next leg's turned section (the turn is about an axis through kink.at)
+                const SpineKink& kink = kinks[index];
+                TopExp_Explorer vertex(kinkFaces[index], TopAbs_VERTEX);
+                if (vertex.More()) {
+                    const double back
+                        = gp_Vec(kink.at, BRep_Tool::Pnt(TopoDS::Vertex(vertex.Current()))).Dot(gp_Vec(kink.before));
+                    sectionAts[index] = kink.at.Translated(gp_Vec(kink.before) * back);
+                }
+            }
             // The section at the kink (the extension's end moved back), turned onto the next leg
             gp_Trsf back;
             back.SetTranslation(gp_Vec(kinks[index].before) * -after);
@@ -5185,8 +5208,9 @@ Part::TopoShape sweepLegsAndMitre(
             }
             // On the retry, the two cuts must take the same common part: the pieces of each side add up
             // to its solid less one and the same overlap, which isn't empty (a cut that lost a stub kept
-            // the stub's leg whole, and every later check passed: the skeptic of ops#1098 section 17)
-            if (retrying) {
+            // the stub's leg whole, and every later check passed: the skeptic of ops#1098 section 17).
+            // Also on a carried profile's legs (bsplineArcs), whose arc faces are approximated too
+            if (retrying || carried) {
                 double sides[2] = {volume(joined), volume(next)};
                 for (const Part::TopoShape& piece : fromBefore.getSubTopoShapes(TopAbs_SOLID)) {
                     sides[0] -= volume(piece);
@@ -5246,6 +5270,8 @@ Part::TopoShape sweepLegsAndMitre(
                         (*side)[i].first,
                         plains[beforeSide ? k : k + 1].getShape(),
                         kink,
+                        beforeSide ? sectionAts[k]
+                                   : kink.at.Translated(gp_Vec(kink.after) * gp_Vec(kink.at, sectionAts[k]).Dot(gp_Vec(kink.before))),
                         reaches[k],
                         beforeSide,
                         envelopes[beforeSide ? 1 : 0]
@@ -5424,7 +5450,7 @@ Part::TopoShape sweepLegsAndMitre(
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
             }
-            if (retrying) {
+            if (retrying || carried) {
                 // Neither extension's tip is in the result, unless the other leg holds it: its plain leg,
                 // as swept without extensions. Not the other side's main piece: that is the other leg less
                 // what is built so far, which lacks exactly the overlap the result holds, and a tip there is
@@ -5444,7 +5470,7 @@ Part::TopoShape sweepLegsAndMitre(
                     }
                 }
                 // What the exact attempt built up to this kink, the retry builds too
-                if (k < exactJoined.size()
+                if (retrying && k < exactJoined.size()
                     && std::abs(volume(fused) - exactJoined[k]) > mitreVolumeTolerance * exactJoined[k]) {
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
@@ -5560,7 +5586,9 @@ Part::TopoShape sweepLegsAndMitre(
         return std::getenv("FREECAD_CH_FORCE_MITRE_RETRY") != nullptr;
 #endif
     }();
-    if ((!exact.isNull() && !forced) || reachRefused) {
+    // A carried profile's legs (bsplineArcs) are not retried: all-NURBS copies of them gave silently
+    // wrong booleans whose volumes all added up (row 3b, notes/pipe-slid-profile-1303.md "(iii) measured")
+    if ((!exact.isNull() && !forced) || reachRefused || carried) {
         return exact;
     }
     const MitreRefusal first = refusal;
@@ -9870,8 +9898,8 @@ App::DocumentObjectExecReturn* Pipe::execute()
                 ));
             }
             // A profile whose plane the path doesn't cross, off its end along the path: carried
-            // rigidly with its offset (Onshape, RB322), on B-spline sections where the path has an
-            // arc (bsplineSection)
+            // rigidly with its offset (Onshape, RB322), along B-spline copies of the path's arcs
+            // where the path has one (bsplineArcs)
             // Only where OCCT takes its shortcut and so failed: a circle in the section, Standard
             // mode, no twist or scale, an open path; off the plane by more than planeCrossings'
             // snap to a vertex (skeptic, ops#1303)
@@ -9884,8 +9912,24 @@ App::DocumentObjectExecReturn* Pipe::execute()
                 && !HasScale.getValue() && !BRep_Tool::IsClosed(path.getShape())
                 && hasArc(path.getShape())) {
                 if (const std::optional<gp_Dir> normal = profileNormal(invObjLoc)) {
-                    bsplineArcPath = std::abs(gp_Vec(foot.centre, foot.at).Dot(gp_Vec(*normal)))
-                        > 1e-5;
+                    // And square to the path's tangent at that end: the mitre reads the slide off
+                    // the leg's end section along the tangent (skeptic, ops#1303)
+                    bool square = false;
+                    for (TopExp_Explorer it(path.getShape(), TopAbs_EDGE); it.More() && !square; it.Next()) {
+                        const BRepAdaptor_Curve curve(TopoDS::Edge(it.Current()));
+                        for (const double at : {curve.FirstParameter(), curve.LastParameter()}) {
+                            gp_Pnt point;
+                            gp_Vec tangent;
+                            curve.D1(at, point, tangent);
+                            if (point.Distance(foot.at) < Precision::Confusion()
+                                && tangent.Magnitude() > Precision::Confusion()
+                                && gp_Dir(tangent).IsParallel(*normal, Precision::Angular())) {
+                                square = true;
+                            }
+                        }
+                    }
+                    bsplineArcPath = square
+                        && std::abs(gp_Vec(foot.centre, foot.at).Dot(gp_Vec(*normal))) > 1e-5;
                 }
             }
             // A profile in the middle with the option off sweeps one way from its foot point:
@@ -10814,9 +10858,11 @@ App::DocumentObjectExecReturn* Pipe::execute()
         // A profile carried off its start (bsplineArcs): the sweep, its names and the mitre take the
         // path with its arcs as B-splines; everything measured on the path takes it as drawn
         Part::TopoShape swept = path;
+        bool carried = false;
         if (bsplineArcPath) {
             if (const std::optional<TopoDS_Shape> converted = bsplineArcs(path.getShape())) {
                 swept.setShape(*converted, false);
+                carried = true;
             }
         }
         std::vector<Part::TopoShape> frontwires, backwires;
@@ -11198,7 +11244,8 @@ App::DocumentObjectExecReturn* Pipe::execute()
                 namedStart,
                 setup,
                 [this](const TopoDS_Shape& shape) { return makeTopoShape(shape); },
-                refusal
+                refusal,
+                carried
             );
             if (result.isNull()) {
                 const auto kink = std::ranges::find_if(kinks, [&](const SpineKink& each) {

@@ -1859,3 +1859,85 @@ class TestProfileSlidAlongTheStart(PipeCase):
 
     def testJustBehindTheStartIsCarriedRigidly(self):
         self.assertCarried(-0.01)
+
+    def testHalfBehindAHalfTurnIsCarriedRigidly(self):
+        """A half turn of arc A's circle, 0.5 behind: one lateral face for the one path edge, V 40 pi^2."""
+        a = math.radians(90)
+        pts = [V(0, -10 + 10 * math.sin(t), 20 - 10 * math.cos(t)) for t in (0, a, 2 * a)]
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire([Part.Arc(*pts).toShape()])
+        profile = self.circle(placement=App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        pipe = self.pipe(profile, (spine, ["Edge1"]), Mode="Standard")
+        self.assertSweeps(pipe, 40 * math.pi**2, 4)
+        self.assertTrue(pipe.Shape.isValid())
+        self.assertEqual(len(pipe.Shape.Faces), 3)
+        self.assertCaps(pipe, ((0, -10.5, 10), (0, 1, 0)), ((0, -9.5, 30), (0, 1, 0)))
+
+
+class TestProfileSlidThroughTheMitre(PipeCase):
+    """RB324, RB325 (ops#1303, notes/pipe-kink-corner-1098.md section 23): the slid circle of
+    TestProfileSlidAlongTheStart carried through a 'Right corner' mitre. Arc A then, at (0, 0, 20), a line of
+    20 turned 30 degrees towards +x (r 2, row 2b), or arc B in y = 0 to (9, 0, 25) about (9, 0, 14.4) and a
+    line of 7 along +x (r 9, the bend kind, row 3b). A slide behind the start carries every section rigidly,
+    so the end cap moves back along the end tangent and the volume stays near the slide 0's: a rigid slide
+    changes only the corner, by less than the section's area times the slide."""
+
+    def build(self, kind, slide):
+        k = math.radians(30)
+        arcA = arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()
+        if kind == "line":
+            edges, r = [arcA, Part.LineSegment(V(0, 0, 20), V(20 * math.sin(k), 0, 20 + 20 * math.cos(k))).toShape()], 2
+        else:
+            edges = [arcA, arc3((0, 0, 20), (9, 0, 14.4), (9, 0, 25)).toShape(),
+                     Part.LineSegment(V(9, 0, 25), V(16, 0, 25)).toShape()]
+            r = 9
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        profile = self.circle(r=r, placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+
+    def assertCarried(self, kind, slide, onshape, band, end):
+        """Valid, one solid, within band of Onshape's volume, the end cap on the end tangent moved back by the slide."""
+        pipe = self.build(kind, slide)
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertLess(abs(shape.Volume - onshape), band, shape.Volume)
+        centre, normal = end
+        caps = [f for f in shape.Faces if f.Surface.__class__.__name__ == "Plane"]
+        near = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+        self.assertLess((near.CenterOfMass - V(*centre)).Length, 1e-4, near.CenterOfMass)
+        self.assertAlmostEqual(abs(near.normalAt(0, 0).dot(V(*normal))), 1, 6)
+        return shape.Volume
+
+    def lineEnd(self, slide):
+        k = math.radians(30)
+        t = V(math.sin(k), 0, math.cos(k))
+        return tuple(V(0, 0, 20) + t * (20 + slide)), tuple(t)
+
+    def testLineHalfBehind(self):
+        """Row 2b: Onshape 448.894828 (2a's band 3.5: its 2a misses the fork's exact arc + line by 0.376); end cap
+        (9.75, 0, 36.887495) as Onshape's."""
+        self.assertCarried("line", -0.5, 448.894828, 0.25, self.lineEnd(-0.5))
+
+    def assertLineSlide(self, slide):
+        """The arc and line's volume 20 pi^2 + 80 pi within the area times the slide."""
+        v = self.assertCarried("line", slide, 20 * math.pi**2 + 80 * math.pi, 0.01, self.lineEnd(slide))
+        self.assertLess(abs(v - 20 * math.pi**2 - 80 * math.pi), AREA * abs(slide) + 3e-4)
+
+    def testLineJustBehind(self):
+        """1.1e-5: just over the gate (a slide of 1e-3 to 0.01 refuses: the two cuts' common parts differ)."""
+        self.assertLineSlide(-1.1e-5)
+
+    def testLineATenthBehind(self):
+        self.assertLineSlide(-0.1)
+
+    def testBendAQuarterBehind(self):
+        """Row 3b: Onshape 8506.504588; end cap at (15.75, 0, 25), normal +x."""
+        self.assertCarried("bend", -0.25, 8506.504588, 0.1, ((15.75, 0, 25), (1, 0, 0)))
+
+    def testBendJustBehind(self):
+        """A slide of 1.1e-5: Onshape's slide 0 (row 3a) 8506.131019 within area x slide and 3a's own 0.021."""
+        self.assertCarried("bend", -1.1e-5, 8506.131019, 81 * math.pi * 1.1e-5 + 0.025, ((16 - 1.1e-5, 0, 25), (1, 0, 0)))
