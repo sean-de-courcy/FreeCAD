@@ -9598,8 +9598,11 @@ std::string contractJudge(
         why = FilletFallback::contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
-        // rails, centre, ball and validity stay on what the feature gets (fx 9)
+        // rails, centre, ball and validity stay on what the feature gets (fx 9). Only for the
+        // result the returned shape stands for: one measured on the scope's input, or sharing a
+        // face with the returned shape; never another copy's construction (ops#1481)
         if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
+            && (from.IsSame(context.input) || ContractScope::sharesFace(result, context.returned))
             && std::any_of(why.begin(), why.end(), [](const std::string& w) {
                    return w == "sign" || w == "rho";
                })) {
