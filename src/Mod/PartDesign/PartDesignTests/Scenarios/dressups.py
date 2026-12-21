@@ -372,10 +372,12 @@ class ChamferTangentToHoleResized(Scenario):
     """A block 0..20 x 0..20, 10 high; a hole through it at (10, 3), radius 2; a chamfer of size 1
     on the block's top front edge, whose inner edge on the top face (y = 1) is tangent to the
     hole; a sketch attached to the chamfer's top face. The hole's radius then goes 2 -> 1.5. OCCT's
-    chamfer is invalid at the tangency and the dress-up repairs it; the repair named every element
-    anew (`MAK`), so the sketch's reference to the top face went missing once the tangency went
-    away: V2 kept it by index, V2s broke it. Found by the randomized sequences (seed 290, gap 1,
-    ops#168). The repair now keeps the names of the elements it didn't change."""
+    chamfer is invalid at the tangency. The dress-up repaired it, and the repair named every
+    element anew (`MAK`), so the sketch's reference to the top face went missing once the
+    tangency went away: V2 kept it by index, V2s broke it. Found by the randomized sequences
+    (seed 290, gap 1, ops#168), after which the repair kept the names of the elements it didn't
+    change. Since ops#1471 the dress-up cuts the touch before the naming instead of repairing it:
+    only the split edge's two halves get new names, as the twins of the chamfer's edge."""
 
     area = "dress-ups"
     MULTI = True
