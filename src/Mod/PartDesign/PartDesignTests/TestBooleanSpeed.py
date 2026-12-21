@@ -68,10 +68,15 @@ def steps(doc):
     return {name: calls for name, (seconds, calls) in Part.stepTimes(True).items()}
 
 
-def halfPlate(doc, name, x0, x1, notchRight, holes, polygon=0):
+HEX = 1.6  # a staggered hexagon's corner radius: 3.2 high in rows 3 apart, so boxes overlap
+
+
+def halfPlate(doc, name, x0, x1, notchRight, holes, polygon=0, hexagons=False):
     """A Body: a 3 mm plate x0..x1 by 40, with a half-circle notch of r 2 at (50, 35) on its side at
     x = 50, holes of r 0.5 on a 3 mm grid (holes = (columns, rows)), and optionally a hole that is
-    a regular polygon of that many sides at (x0 + 25, 20)."""
+    a regular polygon of that many sides at (x0 + 25, 20). With hexagons the holes are hexagons
+    of corner radius HEX, a corner up, every other row shifted by 1.5: neighbours in two rows are
+    0.4 apart and their boxes overlap."""
     body = doc.addObject("PartDesign::Body", name)
     sketch = body.newObject("Sketcher::SketchObject", name + "S")
     sketch.MapMode = "Deactivated"
@@ -92,7 +97,13 @@ def halfPlate(doc, name, x0, x1, notchRight, holes, polygon=0):
     first = x0 + 2 if notchRight else 53
     for i in range(columns):
         for j in range(rows):
-            geometry.append(Part.Circle(App.Vector(first + 3 * i, 2 + 3 * j, 0), App.Vector(0, 0, 1), 0.5))
+            if not hexagons:
+                geometry.append(Part.Circle(App.Vector(first + 3 * i, 2 + 3 * j, 0), App.Vector(0, 0, 1), 0.5))
+                continue
+            centre = App.Vector(first + 3 * i + 1.5 * (j % 2), 2 + 3 * j, 0)
+            pts = [centre + App.Vector(HEX * math.sin(math.pi * k / 3), HEX * math.cos(math.pi * k / 3), 0)
+                   for k in range(6)]
+            geometry += [Part.LineSegment(pts[k], pts[(k + 1) % 6]) for k in range(6)]
     if polygon:
         centre = App.Vector(x0 + 25, 20, 0)
         pts = [centre + App.Vector(4 * math.cos(2 * math.pi * k / polygon),
@@ -226,9 +237,9 @@ class TestBooleanSpeed(unittest.TestCase):
         self.assertGreater(counts.get("check.facesSkippedVerify", 0), 0, counts)
 
     # ----------------------------------------------------------------------------- A
-    def plates(self, holes, polygon=0):
-        left = halfPlate(self.doc, "L", 0, 50, True, holes, polygon)
-        right = halfPlate(self.doc, "R", 50, 100, False, holes)
+    def plates(self, holes, polygon=0, hexagons=False):
+        left = halfPlate(self.doc, "L", 0, 50, True, holes, polygon, hexagons)
+        right = halfPlate(self.doc, "R", 50, 100, False, holes, 0, hexagons)
         boolean = fuse(left, [right])
         self.doc.recompute()
         return boolean
@@ -263,6 +274,34 @@ class TestBooleanSpeed(unittest.TestCase):
         self.assertGreater(len(top[0].Edges), 200)
         volume = 3 * (100 * 40 - 4 * math.pi * 0.25 - math.pi * 4 - polygonArea(240, 4))
         self.assertAlmostEqual(shape.Volume, volume, delta=1e-6 * volume)
+
+    # ------------------------------------------------------------------- ops#1303
+    def testT6StaggeredHexagons(self):
+        """T6 (ops#1303): two plates of 150 staggered hexagonal holes each, joined as T2's: the
+        merged top and bottom faces have 302 wires, and holes of neighbouring rows have
+        overlapping boxes. One plate with 300 hexagonal holes and the closed notch. The check by
+        parts puts the pairs between two batches into shared parts, and the refined result's
+        check does not check again the two faces the refine's own check found valid."""
+        Part.stepTimes(True)
+        boolean = self.plates((15, 10), hexagons=True)
+        counts = {name: calls for name, (seconds, calls) in Part.stepTimes(True).items()}
+        self.assertSound(boolean)
+        shape = boolean.Shape
+        self.assertEqual(len(shape.Faces), 6 + 6 * 300 + 1)
+        top = [f for f in shape.Faces if f.Surface.__class__.__name__ == "Plane"
+               and abs(f.CenterOfMass.z - 3) < 1e-9]
+        self.assertEqual(len(top), 1)
+        self.assertEqual(len(top[0].Wires), 302)
+        volume = 3 * (100 * 40 - 300 * polygonArea(6, HEX) - math.pi * 4)
+        self.assertAlmostEqual(shape.Volume, volume, delta=1e-6 * volume)
+        if os.environ.get("FREECAD_CH_CHECK_GROUPING") in ("old", "verify"):
+            return
+        self.assertGreater(counts.get("check.crossPairs", 0), 0, counts)
+        self.assertLess(counts.get("check.crossParts", 0), counts.get("check.crossPairs", 0), counts)
+        if os.environ.get("FREECAD_CH_CHECKED_FACES") != "off":
+            # At least one of the two joined faces is checked once and found again by its
+            # state (here one: the other is not checked a second time at all).
+            self.assertGreaterEqual(counts.get("check.facesRemembered", 0), 1, counts)
 
 
 if __name__ == "__main__":
