@@ -38,6 +38,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
+    SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchPierce.py
     SketcherTests/TestSketchExtend.py
     SketcherTests/TestSketchPattern.py
