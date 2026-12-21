@@ -6937,8 +6937,9 @@ class TestPipeKinkCorner(unittest.TestCase):
         don't cut each other through: a whole extension stayed with its leg, a spur to x = 23
         whose size followed the extension's margin (review r1, SpurInward). Then refused (ops#1289).
         Now Onshape's build (RB273): 38.829875438, nothing past x = 20, the arc's middle section
-        held, 5 faces refined (Onshape 4: the torus's extension sliver). Onshape too leaves out the
-        line's tube corners above the torus, which the trim drops (stubs holding the extension)."""
+        held. Onshape too leaves out the line's tube corners above the torus, which the trim drops
+        (stubs holding the extension). Faces refined: Onshape's 4. The fork built a fifth, a sliver
+        of the torus's extension; no build since integration dfb44a96f4 keeps it (ops#1303)."""
         start = V(16, 0, 16)
         c45 = math.cos(math.pi / 4)
         arc = Part.Arc(start, start + V(4 - 4 * c45, 0, 4 * c45), V(20, 0, 20))
@@ -6947,7 +6948,7 @@ class TestPipeKinkCorner(unittest.TestCase):
         middle = start + V(4 - 4 * c45, 0, 4 * c45) + V(c45, 0, -c45)
         self.assertRefusesOrHolds(pipe, [middle], 20)
         self.assertAlmostEqual(pipe.Shape.Volume, 38.829875438, delta=KINK_JOIN_TOLERANCE * 38.829875438)
-        self.assertEqual(len(pipe.Shape.Faces), 5)
+        self.assertEqual(len(pipe.Shape.Faces), 4)
 
     def kinkPipe(self, case, geometry):
         """RB270-RB275's paths, a circle of r 0.5 unless `geometry` says otherwise, Refine on:
@@ -6977,25 +6978,28 @@ class TestPipeKinkCorner(unittest.TestCase):
         own side of the bisector plane is held (review r4) refused: its booleans of the plain leg
         with the result, which share the legs' surfaces, came back all lost. The trim builds
         Onshape's solid: its volume within the join's tolerance, and its faces refined, Onshape's
-        count plus the curved legs' extension slivers (1 per profile wire at a curved leg end; 2 at
-        "AL out 15", where the line's tube parts the sliver)."""
+        count. The fork used to add the curved legs' extension slivers (1 per profile wire at a
+        curved leg end, 2 at "AL out 15"); no build since integration dfb44a96f4 keeps them
+        (ops#1303). The annulus row lies between the bisector mitre (10.086168) and Onshape, which
+        keeps 6.9e-5 over that mitre at the kink (RB271); with the slivers gone the fork keeps
+        1.6e-5 of it, 5.3e-6 under Onshape: that row takes a tolerance of 6e-6, the rest the join's."""
         rows = (
-            (("LA", "out", 10), models.circle(0.5, 0, 0.5), 13.336942137, 4, 0),
-            (("LA", "out", 10), models.circle(0.51, 0, 0.5), 13.347905447, 4, 0),
-            (("AL", "in", 5), models.circle(0.5, 0, 0.5), 12.137634527, 4, 0),
-            (("AL", "in", 5), [models.circle(0.6, 0, 0.5), models.circle(0.6, 0, 0.2)], 10.086237007, 6, 2),
-            (("AL", "in", 5), models.circle(0.5, 0.7, 0.5), 12.137634527, 4, 0),
-            (("TK", "out", 15), models.circle(0.5, 0, 0.5), 21.087597253, 5, 0),
-            (("AL", "out", 15), models.circle(-0.5, 0, 0.5), 13.302296872, 4, 2),
-            (("AL", "out", 15), models.circle(-0.5, 0.7, 0.5), 13.302296872, 4, 2),
+            (("LA", "out", 10), models.circle(0.5, 0, 0.5), 13.336942137, 4, KINK_JOIN_TOLERANCE),
+            (("LA", "out", 10), models.circle(0.51, 0, 0.5), 13.347905447, 4, KINK_JOIN_TOLERANCE),
+            (("AL", "in", 5), models.circle(0.5, 0, 0.5), 12.137634527, 4, KINK_JOIN_TOLERANCE),
+            (("AL", "in", 5), [models.circle(0.6, 0, 0.5), models.circle(0.6, 0, 0.2)], 10.086237007, 6, 6e-6),
+            (("AL", "in", 5), models.circle(0.5, 0.7, 0.5), 12.137634527, 4, KINK_JOIN_TOLERANCE),
+            (("TK", "out", 15), models.circle(0.5, 0, 0.5), 21.087597253, 5, KINK_JOIN_TOLERANCE),
+            (("AL", "out", 15), models.circle(-0.5, 0, 0.5), 13.302296872, 4, KINK_JOIN_TOLERANCE),
+            (("AL", "out", 15), models.circle(-0.5, 0.7, 0.5), 13.302296872, 4, KINK_JOIN_TOLERANCE),
         )
-        for case, geometry, onshape, faces, slivers in rows:
+        for case, geometry, onshape, faces, tolerance in rows:
             with self.subTest(case=case, geometry=geometry):
                 self.renew()
                 pipe = self.kinkPipe(case, geometry if isinstance(geometry, list) else [geometry])
                 self.assertValidSolid(pipe)
-                self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=KINK_JOIN_TOLERANCE * onshape)
-                self.assertEqual(len(pipe.Shape.Faces), faces + slivers)
+                self.assertAlmostEqual(pipe.Shape.Volume, onshape, delta=tolerance * onshape)
+                self.assertEqual(len(pipe.Shape.Faces), faces)
 
     def testOnshapesByPlaneKinksKeepTheSeamStubsShortfall(self):
         """ops#1289, RB283-RB285 and RB288 (f): LA "out" with the section wholly inside the turn. The
