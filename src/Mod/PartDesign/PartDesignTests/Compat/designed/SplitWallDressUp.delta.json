@@ -1,0 +1,22 @@
+{
+ "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: a refused dress-up turns into a solid, the unsplit body's, toward Onshape, whose bodies carry no such split)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "SplitWallDressUpTest.testLedgeBeyondTheSplitTrims", "integration": "broken (refused: a tool's face on a face next to its edge is left in the result)", "here": "right (the unsplit body's chamfer and round)"},
+  {"case": "SplitWallDressUpTest.testBothFacesSplit", "integration": "right at the smallest size; broken at the two larger (refused: a dress-up runs past both its faces)", "here": "right at all three (the unsplit block's chamfer and round)"},
+  {"case": "SplitWallDressUpTest.testPastBothFacesIntoTheAirStillRefuses", "integration": "broken", "here": "broken (control: no chamfer exists there, split or not)"},
+  {"case": "SplitWallDressUpTest.testChamferPastTheSplit, testRoundPastTheSplit, testChamferPastTwoSplits", "integration": "right", "here": "right (unchanged)"}
+ ],
+ "format": 1,
+ "issue": "ops#1321",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1321",
+  "objectTypes": ["PartDesign::Chamfer", "PartDesign::Fillet", "Part::Chamfer", "Part::Fillet (an edge whose face is split by an edge a refine would remove, as on stacked pads without refine)"],
+  "release": "the first release after fork PR 762 merges",
+  "text": "A chamfer or round whose leg runs past a split in its own face's surface now builds, as on the unsplit body, where it refused before: when a wall beyond the piece past the split trims it (a ledge), and when both faces of the edge are split near it. Concave fills past a split, a three-edge corner past a split, and a wall reached through a surface wall still refuse."
+ },
+ "releaseNote": "A chamfer or round on a body with faces split by stacked features (no refine) builds where it refused, as on the same body refined: past a split onto a ledge, and with both faces split near the edge.",
+ "why": "ops#1321 (G1 and G3a): checkRunOff's continuation walk reads the walls beyond each piece past a split with the face's own edge tests, and a cut tool's strip lying wholly on pieces of its own face's surface no longer counts as off its face. Only refusals become solids; no corpus model changes result (Compat.TestCompatCorpus OK in TestPartDesignApp on 4fd0fefac4), so this record sits outside the generation folders and lists the designed cases instead (probes in work/d1321 in the ops repo). This folder holds the records of compat-change PRs that move no corpus model; the gate does not read it."
+}

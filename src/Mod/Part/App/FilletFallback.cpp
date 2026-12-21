@@ -14050,8 +14050,49 @@ bool checkRunOff(
                         (rimCurve.FirstParameter() + rimCurve.LastParameter()) / 2
                     );
                     for (const auto& other : *across) {
-                        if (!other.IsSame(piece) && oneSurface(piece, TopoDS::Face(other), rimMiddle)) {
-                            pending.push_back(TopoDS::Face(other));
+                        if (other.IsSame(piece)) {
+                            continue;
+                        }
+                        const TopoDS_Face beyond = TopoDS::Face(other);
+                        if (oneSurface(piece, beyond, rimMiddle)) {
+                            pending.push_back(beyond);
+                            continue;
+                        }
+                        // A wall beyond the piece (a ledge in front of the lower of two stacked
+                        // pads): read as a wall next to the face, as on the unsplit body, where the
+                        // piece is the face (ops#1321). The piece is a plane or a cylinder
+                        // (oneSurface), so its outward normal is the face's surface's
+                        // On the unsplit body this rim is an edge of the face: crossed along a
+                        // stretch, the strip runs past an unselected edge (pastLoop's refusals read
+                        // it; skeptic R1)
+                        if (!selected.Contains(rim)) {
+                            pastUnselected = true;
+                        }
+                        BRepAdaptor_Surface beyondSurface(beyond, Standard_False);
+                        const bool beyondKnown = beyondSurface.GetType() == GeomAbs_Plane
+                            || beyondSurface.GetType() == GeomAbs_Cylinder
+                            || beyondSurface.GetType() == GeomAbs_Cone;
+                        const double rimParameter
+                            = (rimCurve.FirstParameter() + rimCurve.LastParameter()) / 2;
+                        // The face's own edges' tests: a wall where its inward direction is not
+                        // against the piece's outward normal; else over a convex edge into the
+                        // air, where only planes, cylinders and cones are known
+                        if (inwardInAny(beyond, rim, rimParameter).Dot(outwardNormal(piece, rimMiddle))
+                            <= -1e-6) {
+                            if (!beyondKnown) {
+                                refuse("a face next to a selected edge is neither a plane nor a cylinder");
+                            }
+                            continue;
+                        }
+                        if (!wallAlongNormal(face, beyond)) {
+                            if (std::none_of(surfaceWalls.begin(), surfaceWalls.end(), [&](const auto& wall) {
+                                    return wall.first.IsSame(beyond) && wall.second.IsSame(rim);
+                                })) {
+                                surfaceWalls.emplace_back(beyond, rim);
+                            }
+                        }
+                        else if (!holds(walls, beyond)) {
+                            walls.push_back(beyond);
                         }
                     }
                 }
@@ -14633,6 +14674,8 @@ bool checkStrips(
                     tolerance = std::max(tolerance, 1e-5 * area);
                 }
                 if (area - areaOf(commonOf(group.face, contact)) > tolerance) {
+                    // The pieces of the face's own surface past a split a cut tool's run-off covers
+                    std::vector<TopoDS_Face> pieces;
                     if (!group.owners[k]->cut) {
                         // checkFusedRunOff runs once the caller has trimmed the tool
                         // (trimFusedTool): the face beyond may clip the part off the face
@@ -14654,7 +14697,7 @@ bool checkStrips(
                                 group.owners[k]->surfaceEnds,
                                 walls,
                                 leaning,
-                                &continued
+                                &pieces
                             )
                             && std::find(pastLoop.begin(), pastLoop.end(), strip)
                                 == pastLoop.end()) {
@@ -14702,7 +14745,29 @@ bool checkStrips(
                             }
                         }
                     }
-                    offTheFace.push_back(strip);
+                    // A cut tool's strip that runs off only onto pieces of its face's own surface
+                    // past a split (coplanar planes, one cylinder; Onshape's bodies have one face
+                    // there) keeps on its face: such a tool past both its faces has each leg on a
+                    // face, as on the unsplit body (ops#1321: a block edge where the top and the
+                    // wall are both split near it)
+                    bool onItsSurface = false;
+                    if (group.owners[k]->cut && !pieces.empty()) {
+                        double beyond = area - areaOf(commonOf(group.face, contact));
+                        for (const auto& piece : pieces) {
+                            beyond -= areaOf(commonOf(piece, contact));
+                        }
+                        onItsSurface = beyond <= tolerance;
+                    }
+                    for (const auto& piece : pieces) {
+                        if (std::none_of(continued.begin(), continued.end(), [&](const TopoDS_Face& f) {
+                                return f.IsSame(piece);
+                            })) {
+                            continued.push_back(piece);
+                        }
+                    }
+                    if (!onItsSurface) {
+                        offTheFace.push_back(strip);
+                    }
                     trimmed = true;
                 }
                 covered += area;
