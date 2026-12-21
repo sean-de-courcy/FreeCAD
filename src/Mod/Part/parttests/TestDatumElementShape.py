@@ -55,8 +55,15 @@ class TestDatumElementShape(unittest.TestCase):
         self.assertDirection(self.axis("X_Axis"), V(1, 0, 0))
         self.checkAll()
 
-    def testBothOrdersInOneSession(self):
-        # this process's first reads may be either kind, from any earlier test: both orders here
+    def testPlacedDatumLine(self):
+        # turned 90 degrees about X, its own Z runs along -Y
+        self.assertDirection(self.axis("X_Axis"), V(1, 0, 0))
+        self.line.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 90))
+        self.doc.recompute()
+        self.assertDirection(self.line, V(0, -1, 0))
+
+    def testFreshDocumentsAlternate(self):
+        # one process has one first read; fresh documents alternate the order of the next ones
         for first in ("line", "axis", "line"):
             doc = App.newDocument("DatumElementShapeOrder")
             try:
