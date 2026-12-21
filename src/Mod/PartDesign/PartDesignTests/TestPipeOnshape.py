@@ -1832,9 +1832,9 @@ class TestProfileSlidAlongTheStart(PipeCase):
         caps = [f for f in pipe.Shape.Faces if f.Surface.__class__.__name__ == "Plane"]
         self.assertEqual(len(caps), 2)
         for centre, normal in (start, end):
-            near = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
-            self.assertLess((near.CenterOfMass - V(*centre)).Length, 1e-5, near.CenterOfMass)
-            self.assertAlmostEqual(abs(near.normalAt(0, 0).dot(V(*normal))), 1, 7)
+            closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+            self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-5, closest.CenterOfMass)
+            self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 7)
             self.assertAlmostEqual(near.Area, AREA, 5)
 
     def testOnTheStartIsTheTorus(self):
@@ -1908,9 +1908,9 @@ class TestProfileSlidThroughTheMitre(PipeCase):
         centre, normal = end
         # Planar faces: a retried mitre's leg after is a NURBS copy, its cap a planar B-spline
         caps = [f for f in shape.Faces if f.findPlane() is not None]
-        near = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
-        self.assertLess((near.CenterOfMass - V(*centre)).Length, 1e-4, near.CenterOfMass)
-        self.assertAlmostEqual(abs(near.normalAt(0, 0).dot(V(*normal))), 1, 6)
+        closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+        self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-4, closest.CenterOfMass)
+        self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 6)
         return shape.Volume
 
     def lineEnd(self, slide):
@@ -1993,3 +1993,91 @@ class TestProfileSlidBeyondTheGate(PipeCase):
         self.doc.recompute()
         edges = [arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()]
         self.assertSlid(edges, sketch, (8 - (4 - math.pi) / 4) * 5 * math.pi)
+
+
+class TestProfileSlidAheadThroughTheMitre(PipeCase):
+    """RB335, RB336 (ops#1303, notes/pipe-slid-profile-1303.md "The mitre on a turned end section"): the circle of
+    TestProfileSlidThroughTheMitre slid D ahead of arc A's start. The sweep runs from the crossing at the angle a
+    (sin a = D / 10), so the end section at the kink is turned by a and the 'Right corner' mitre is built from the
+    plain legs and their extensions cut at the bisector plane. The exact volume is 10 pi r^2 (pi / 2 - a) +
+    20 pi r^2 cos a. Onshape fails where the section is large against the arc: from r 3.5 at D 0.25, from r 3 at
+    D 2 (ore12); the fork refuses there too, and on the bend kind (arc A, arc B, tail)."""
+
+    def build(self, slide, r, kind="line"):
+        k = math.radians(30)
+        arcA = arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()
+        if kind == "line":
+            edges = [arcA, Part.LineSegment(V(0, 0, 20), V(20 * math.sin(k), 0, 20 + 20 * math.cos(k))).toShape()]
+        else:
+            edges = [arcA, arc3((0, 0, 20), (9, 0, 14.4), (9, 0, 25)).toShape(),
+                     Part.LineSegment(V(9, 0, 25), V(16, 0, 25)).toShape()]
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        profile = self.circle(r=r, placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+
+    @staticmethod
+    def exact(slide, r):
+        a = math.asin(slide / 10)
+        return 10 * math.pi * r**2 * (math.pi / 2 - a) + 20 * math.pi * r**2 * math.cos(a)
+
+    def assertMitred(self, slide, r, volume, band):
+        pipe = self.build(slide, r)
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertLess(abs(shape.Volume - volume), band, shape.Volume)
+        return shape
+
+    def testHalfAhead(self):
+        """Row k5 (r 2, D 0.5): Onshape 442.077874; the exact sum 442.1193. Start cap (0, -9.5, 10) normal -y, far
+        cap at the line's end, its normal the line's tangent turned by a: (0.49937, 0.05, 0.86494), as Onshape's."""
+        shape = self.assertMitred(0.5, 2, self.exact(0.5, 2), 1e-3)
+        self.assertLess(abs(shape.Volume - 442.077874), 0.1)
+        caps = [f for f in shape.Faces if f.findPlane() is not None and f.Area > 1]
+        self.assertEqual(len(caps), 2)
+        for centre, normal in (((0, -9.5, 10), (0, -1, 0)), ((9.9997, 0.0125, 37.32), (0.49937, 0.05, 0.86494))):
+            closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+            self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-3, closest.CenterOfMass)
+            self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 5)
+
+    def testAThousandthAhead(self):
+        """Today's trim refuses from D 1e-3 (other checks than the empty common)."""
+        self.assertMitred(1e-3, 2, self.exact(1e-3, 2), 1e-3)
+
+    def testAHundredthAhead(self):
+        self.assertMitred(0.01, 2, self.exact(0.01, 2), 1e-3)
+
+    def testTwoAhead(self):
+        """Ore12 row 4 (r 2, D 2): Onshape 418.272493 (band 416.145 to 420.388), the fork 0.071 above it."""
+        self.assertMitred(2, 2, 418.272493, 0.1)
+
+    def testLargestOnshapeBuildsAQuarterAhead(self):
+        """Ore12: r 3.25 at D 0.25, Onshape 1176.370278."""
+        self.assertMitred(0.25, 3.25, 1176.370278, 0.1)
+
+    def testThreeOneAhead(self):
+        """Ore12: r 3 at D 1, Onshape 978.403336."""
+        self.assertMitred(1, 3, 978.403336, 0.1)
+
+    def assertRefused(self, slide, r, kind="line"):
+        self.assertStops(self.build(slide, r, kind), "Right corner", "can't join")
+
+    def testTooLargeAQuarterAhead(self):
+        """Ore12: Onshape fails (SWEEP_INVALID_PATH) at r 3.5, D 0.25."""
+        self.assertRefused(0.25, 3.5)
+
+    def testTooLargeTwoAhead(self):
+        """Ore12: Onshape fails at r 3, D 2."""
+        self.assertRefused(2, 3)
+
+    def testFatAQuarterAhead(self):
+        """Row d3 (r 9, D 0.25): Onshape SWEEP_FAILED."""
+        self.assertRefused(0.25, 9)
+
+    def testBendAQuarterAhead(self):
+        """Row k6 (the bend kind, r 9, D 0.25): Onshape fails; refused by the size cap (the bisector mitre is wrong
+        on the bend kind at this size: row 3a)."""
+        self.assertRefused(0.25, 9, "bend")

@@ -89,6 +89,7 @@ from PartDesignTests.TestPipeOnshape import (  # FreeCAD-CH, sweeps as Onshape's
     TestProfileSlidAlongTheStart,  # ops#1303, RB322
     TestProfileSlidThroughTheMitre,  # ops#1303
     TestProfileSlidBeyondTheGate,  # ops#1303
+    TestProfileSlidAheadThroughTheMitre,  # ops#1303, RB335, RB336
 )
 from PartDesignTests.TestLoft import TestLoft
 from PartDesignTests.TestLoftOnshape import (  # FreeCAD-CH, ops#655

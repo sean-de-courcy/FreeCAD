@@ -5606,9 +5606,197 @@ Part::TopoShape sweepLegsAndMitre(
     if ((!exact.isNull() && !forced) || reachRefused) {
         return exact;
     }
+    // The first pass's trim refused (not at a leg, nor for a path that crosses itself): where the end
+    // section is turned, the turned mitre may take it (turnedMitre)
+    const bool trimRefused = exact.isNull() && refusal.reason == MitreRefusal::Reason::Join;
+    // The mitre on a turned end section (ops#1303; notes/pipe-slid-profile-1303.md, "The mitre on a
+    // turned end section"). A profile slid ahead of the path's start is swept from the crossing, its
+    // plane at the crossing's angle to the path (Onshape's placement, RB334), so the end section at a
+    // kink is turned off the plane normal to the tangent before. The two extended legs are then two
+    // oblique tubes, which meet in a planar ellipse OCCT's booleans miss (an empty common, in every
+    // variant tried; at turns of 1e-4 to 1e-3 rad other checks of the trim refuse). Built without
+    // that boolean: the two plain legs and each leg's straight extension less the half box past the
+    // bisector plane, fused (the reflection in that plane maps one straight tube onto the other, so
+    // the extensions meet in it; a plain arc leg meets the other extension as OCCT finds). Only where
+    // the first pass's trim refused, for one kink, one wire, the kink inside a section turned by more
+    // than 1e-6 rad, each plain leg's part past the plane within its section's wedge (not the bend
+    // kind, where the bisector mitre is wrong: row 3a), and a section small against each arc beside
+    // the kink, where Onshape builds: rho <= R (0.345 - 0.25 sin(turn)) (oracle ore12, RB336, on arc
+    // A then a line: it builds r 3.25 and fails from r 3.5 at a turn of 0.025 rad, builds r 3 at 0.1,
+    // builds r 2.5 and fails from r 3 at 0.2; rho = r + 0.003, 0.05, 0.2 there). Any check failing
+    // keeps the first refusal
+    auto turnedMitre = [&]() -> Part::TopoShape {
+        if (kinks.size() != 1 || profiles.size() != 1 || carried || plains.size() != 2
+            || kinkFaces[0].IsNull()) {
+            return {};
+        }
+        const SpineKink& kink = kinks.front();
+        const TopoDS_Face section = TopoDS::Face(kinkFaces[0]);
+        int wires = 0;
+        for (TopExp_Explorer it(section, TopAbs_WIRE); it.More(); it.Next()) {
+            ++wires;
+        }
+        BRepAdaptor_Surface plane(section);
+        if (wires != 1 || plane.GetType() != GeomAbs_Plane) {
+            return {};
+        }
+        // The section's turn: its plane's normal off the tangent before
+        const double tilt = plane.Plane().Axis().Direction().Angle(kink.before);
+        const double turn = std::min(tilt, M_PI - tilt);
+        if (turn <= 1e-6) {
+            return {};
+        }
+        BRepClass_FaceClassifier holds(section, kink.at, Precision::Confusion());
+        if (holds.State() != TopAbs_IN) {
+            return {};
+        }
+        // rho: the section's farthest point from the kink
+        double rho = 0;
+        for (const gp_Pnt& point : pointsAlong(BRepTools::OuterWire(section))) {
+            rho = std::max(rho, point.Distance(kink.at));
+        }
+        // The half boxes (from the reach, which leaves out the section's extent along the turn's axis)
+        // hold the extensions and the tubes behind them: else a part of an extension past the plane
+        // outside the box stays, unseen by the checks below (the pre-push review)
+        if (std::hypot(rho, extensions[0]) >= 2 * reaches[0]) {
+            return {};
+        }
+        // The size cap, per arc beside the kink; a line has none, any other curve refuses
+        for (const TopoDS_Edge& edge : {legs.front().back(), legs.back().front()}) {
+            BRepAdaptor_Curve curve(edge);
+            if (curve.GetType() == GeomAbs_Line) {
+                continue;
+            }
+            if (curve.GetType() != GeomAbs_Circle
+                || rho > curve.Circle().Radius() * (0.345 - 0.25 * std::sin(turn))) {
+                return {};
+            }
+        }
+        const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
+        const double slack = 1e-6 * reaches[0] + Precision::Confusion();
+        // Each plain leg's part past the bisector plane is one piece or none, within its section's
+        // wedge: rho / cos(turn / 2), with a margin of 1 %
+        const double wedge = rho / std::cos(kink.before.Angle(kink.after) / 2) * 1.01;
+        for (const auto& [leg, afterSide] : {std::pair {0, true}, std::pair {1, false}}) {
+            Part::TopoShape past = make(TopoDS_Shape());
+            past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(0, afterSide)});
+            const std::vector<Part::TopoShape> pieces = past.getSubTopoShapes(TopAbs_SOLID);
+            if (pieces.size() > 1) {
+                return {};
+            }
+            for (TopExp_Explorer it(past.getShape(), TopAbs_WIRE); it.More(); it.Next()) {
+                for (const gp_Pnt& point : pointsAlong(TopoDS::Wire(it.Current()))) {
+                    if (point.Distance(kink.at) > wedge) {
+                        return {};
+                    }
+                }
+            }
+        }
+        // Each leg's straight extension, its section filled, less the half past the plane
+        Part::TopoShape halves[2];
+        double cutAreas[2] = {0, 0};
+        for (int which = 0; which < 2; ++which) {
+            const TopoDS_Face face
+                = TopoDS::Face(which == 0 ? TopoDS_Shape(section) : section.Moved(TopLoc_Location(turns[0])));
+            const gp_Vec along = which == 0 ? gp_Vec(kink.before) * extensions[0]
+                                            : gp_Vec(kink.after) * -extensions[0];
+            BRepBuilderAPI_MakeFace filled(BRepTools::OuterWire(face), true);
+            if (!filled.IsDone()) {
+                return {};
+            }
+            Part::TopoShape prism = make(BRepPrimAPI_MakePrism(filled.Face(), along).Shape());
+            halves[which] = make(TopoDS_Shape());
+            halves[which].makeElementCut({prism, halfBox(0, which == 0)});
+            if (halves[which].getSubTopoShapes(TopAbs_SOLID).size() != 1) {
+                return {};
+            }
+            // The straight tube through the section (from the extension's length behind it), cut at
+            // the plane: its face there, the whole ellipse (the extension alone holds only the part
+            // of it ahead of the section, which differs between the legs by the section's turn)
+            gp_Trsf back;
+            back.SetTranslation(-along);
+            Part::TopoShape tube = make(
+                BRepPrimAPI_MakePrism(filled.Face().Moved(TopLoc_Location(back)), 2 * along).Shape()
+            );
+            Part::TopoShape tubeHalf = make(TopoDS_Shape());
+            tubeHalf.makeElementCut({tube, halfBox(0, which == 0)});
+            int inPlane = 0;
+            for (TopExp_Explorer it(tubeHalf.getShape(), TopAbs_FACE); it.More(); it.Next()) {
+                const TopoDS_Face cut = TopoDS::Face(it.Current());
+                BRepAdaptor_Surface surface(cut);
+                if (surface.GetType() != GeomAbs_Plane
+                    || !surface.Plane().Axis().Direction().IsParallel(normal, Precision::Angular())
+                    || std::abs(gp_Vec(kink.at, surface.Plane().Location()).Dot(gp_Vec(normal))) > slack) {
+                    continue;
+                }
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(cut, props);
+                cutAreas[which] += props.Mass();
+                ++inPlane;
+            }
+            if (inPlane != 1) {
+                return {};
+            }
+        }
+        // The two extensions meet in the plane: the same face there
+        if (std::abs(cutAreas[0] - cutAreas[1]) > 0.01 * std::max(cutAreas[0], cutAreas[1])) {
+            return {};
+        }
+        Part::TopoShape mitred = make(TopoDS_Shape());
+        mitred.makeElementFuse({plains[0], plains[1], halves[0], halves[1]});
+        if (mitred.getSubTopoShapes(TopAbs_SOLID).size() != 1 || !isValidSolid(mitred)) {
+            return {};
+        }
+        const double made = volume(mitred);
+        // It holds the plain legs (their union, where that fuse is sound), and no more than its pieces
+        double largest = 0;
+        double sum = 0;
+        for (const Part::TopoShape& plain : plains) {
+            largest = std::max(largest, volume(plain));
+            sum += volume(plain);
+        }
+        if (made < largest * (1 - mitreVolumeTolerance)
+            || made > (sum + volume(halves[0]) + volume(halves[1])) * (1 + mitreVolumeTolerance)) {
+            return {};
+        }
+        Part::TopoShape plainUnion = make(TopoDS_Shape());
+        plainUnion.makeElementFuse(plains);
+        const double united = plainUnion.isNull() ? 0 : volume(plainUnion);
+        if (united >= largest * (1 - mitreVolumeTolerance) && united <= sum * (1 + mitreVolumeTolerance)
+            && made < united * (1 - mitreVolumeTolerance)) {
+            return {};
+        }
+        // And the pipe's two ends
+        for (const std::vector<gp_Pnt>* points : {&plainCaps.front().first, &plainCaps.back().second}) {
+            if (points->empty() || std::ranges::any_of(*points, [&](const gp_Pnt& at) {
+                    return !inside(mitred, at);
+                })) {
+                return {};
+            }
+        }
+        if (mitred.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
+            std::vector<std::pair<gp_Pnt, std::string>> breaks {
+                {kink.at, "PCM" + corners.keyOf(kink.vertex)}};
+            markWhatTheFuseMade(mitred, plains, breaks);
+        }
+        return mitred;
+    };
     const MitreRefusal first = refusal;
     auto keepFirst = [&]() {
         refusal = first;
+        // A path that crosses itself (found on the retry) is never built
+        if (trimRefused && !reachRefused) {
+            try {
+                Part::TopoShape turned = turnedMitre();
+                if (!turned.isNull()) {
+                    return turned;
+                }
+            }
+            catch (const Base::Exception&) {
+            }
+            catch (const Standard_Failure&) {
+            }
+        }
         return Part::TopoShape();
     };
     std::vector<Part::TopoShape> nurbsSolids;
