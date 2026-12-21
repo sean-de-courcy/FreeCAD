@@ -917,6 +917,9 @@ PartExport std::string contractLate(const TopoDS_Shape& shape, const char* route
  * runs out builds no OCCT fillet and has no context of its own).
  */
 PartExport void contractForget();
+/// A copy of the fillet's base a route built its result on, its subshapes in the same order:
+/// the verdict measures a result that shares no face with its input against it (ops#1303 15.19)
+PartExport void contractNoteCopy(const TopoDS_Shape& copy);
 
 /** Whether one of a fillet's edges is a concave arc ending at a vertex of 4 edges where its tangent
  * chain turns convex (Nest Cover #151; the construction's VertexClass::Overflow). OCCT stops its
