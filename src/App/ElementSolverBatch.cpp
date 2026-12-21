@@ -1737,8 +1737,13 @@ bool movedToNearest(const GeoFeature* geo,
         || !there.extentMax || !Data::intrinsicAgrees(saved, there, tolerances)) {
         return false;
     }
-    // S4: in a name handed on, the stored index still holds the true element
-    if (!stored.empty() && stored != hit) {
+    // S4: in a name handed on, the stored index still holds the true element. Without a stored
+    // index (the reference was saved missing, or with no index) that can't be ruled out, so the
+    // gate refuses (review of PR 777's delta, item 2)
+    if (stored.empty()) {
+        return false;
+    }
+    if (stored != hit) {
         const Data::ElementFingerprint atStored = now(stored);
         if (atStored.isValid() && Data::intrinsicAgrees(saved, atStored, tolerances)) {
             return false;

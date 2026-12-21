@@ -386,6 +386,63 @@ class TestNamingGate(NamingGateTestBase):
         doc.recompute()
         self.assertEqual(doc.getObject("Refs").Ref[1], [moved])
 
+    def handedOnNameBreaks(self, config):
+        """Gate S's negative case (skeptic F2, ops#1385): two coplanar top faces 0.5 apart trade
+        their names, and the true face then moves 2. The name's element is the nearest of the
+        kind and its box overlaps, but the stored index still holds the true face (S4): the
+        reference must not follow the handed-on name."""
+        # Arrange
+        doc = self.newDocument(config)
+        boxA = models.box(doc, "BoxA", (10, 10, 10))
+        models.box(doc, "BoxB", (10, 10, 10), at=(0.5, 0, 0))
+        compound = doc.addObject("Part::Compound", "Compound")
+        compound.Links = [boxA, doc.getObject("BoxB")]
+        doc.recompute()
+        topA = face(contains=(0.2, 5, 10)).one(compound.Shape)[0]
+        topB = face(contains=(10.3, 5, 10)).one(compound.Shape)[0]
+        refs = doc.addObject("App::FeaturePython", "Refs")
+        refs.addProperty("App::PropertyLinkSub", "Ref")
+        refs.Ref = (compound, [topB])
+        doc.recompute()
+        path = os.path.join(self.folder, "HandedOn.FCStd")
+        doc.saveAs(path)
+        shadowB = subShadow(readFile(path)["Document.xml"].decode("utf-8"), topB)
+        refs.Ref = (compound, [topA])
+        doc.recompute()
+        doc.save()
+        App.closeDocument(doc.Name)
+        files = readFile(path)
+        xml = ageStamps(files["Document.xml"].decode("utf-8"))
+        shadowA = subShadow(xml, topA)
+        nameB = shadowB[: -len(topB)]  # the name with its dot
+        xml = xml.replace('shadow="%s"' % shadowA, 'shadow="%s%s"' % (nameB, topA))
+        mapFile = "Compound.Shape.Map.txt"
+        self.assertIn(mapFile, files, "the setup: the compound's saved map")
+        mapText = files[mapFile].decode("utf-8")
+        files[mapFile] = swapNames(mapText, "Face", topA, topB).encode("utf-8")
+        boxAt = xml.index('<Object name="BoxA"', xml.index("<ObjectData"))
+        at = xml.index('<Property name="Length"', boxAt)
+        value = re.compile(r'<Float value="[^"]*"/>').search(xml, at)
+        xml = xml[: value.start()] + '<Float value="14"/>' + xml[value.end() :]
+        files["Document.xml"] = xml.encode("utf-8")
+        writeFile(path, files)
+
+        # Act
+        doc = self.open(path)
+        doc.recompute()
+
+        # Assert
+        compound = doc.getObject("Compound")
+        self.assertEqual(
+            face(contains=(13.8, 5, 10)).one(compound.Shape)[0], topA, "the setup: A moved"
+        )
+        refs = doc.getObject("Refs")
+        self.assertNotEqual(refs.Ref[1], [topB])
+        self.assertEqual(refs.Ref[1], ["?" + topA])
+        if doc.ReferenceSolver:
+            report = App.getReferenceReport(refs)
+            self.assertEqual([e["status"] for e in report], ["broken"])
+
     def brokenByTheGate(self, config):
         """The geometric miss's file after its migration: Pad3's profile broken at FaceC, index
         only. Returns (the open document, FaceC, the file's path)."""
@@ -478,6 +535,7 @@ def _addConfigTests():
         "movedNameWithoutMigration",
         "geometricMissBreaks",
         "movedAndRenumberedBinds",
+        "handedOnNameBreaks",
         "brokenStaysThroughReverseUpdates",
         "brokenStaysAtTheNextMigration",
         "unmovedNamesStay",
