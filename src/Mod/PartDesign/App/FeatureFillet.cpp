@@ -711,8 +711,19 @@ Part::TopoShape Fillet::buildWitness(
     } joinOffKept;
     // Test aid (TestMitreWitness, G12 and G16): "off" builds no witness; "throw" throws once the
     // build has run, so the nested state must come back through the exception
-    const char* testWitness = std::getenv("FREECAD_TEST_FILLET_WITNESS");
-    const std::string testMode = testWitness ? testWitness : "";
+    std::string testMode;
+#ifdef _MSC_VER
+    char* testWitness = nullptr;
+    std::size_t testSize = 0;
+    if (_dupenv_s(&testWitness, &testSize, "FREECAD_TEST_FILLET_WITNESS") == 0 && testWitness) {
+        testMode = testWitness;
+        std::free(testWitness);
+    }
+#else
+    if (const char* testWitness = std::getenv("FREECAD_TEST_FILLET_WITNESS")) {
+        testMode = testWitness;
+    }
+#endif
     if (testMode == "off") {
         return {};
     }
