@@ -5427,6 +5427,122 @@ class CurvedEndTrimTest(unittest.TestCase):
                 self.assertEqual(len(shape.Faces), len(body.Faces) + 1)
 
 
+class CurvedEndOnwardTest(unittest.TestCase):
+    """ops#1471 F047, designed: a curved end face's surface that cuts a round off along a short line
+    and runs on past the R 1 arc after it, into the tool of the line after that.
+
+    CurvedEndTrimTest's body (x -10..10, y 0..8, z 0..5, a notch below z = 4 whose wall is the
+    cylinder x^2 + (y + 3)^2 = 25), with a slot through the lip (z 4..5) from x = xj to xj + 3 and
+    y < 1.4, its corner at (xj + 1, 0) rounded R 1 about (xj, 1). The chain at z = 4 is rounded with
+    r 1, the lip's height: the front line (y 0, x -4..xj), the R 1 quarter arc, the side line (x = xj +
+    1, y 1..1.4). The wall meets the front at x = -4 and crosses the arc's far ray (y = 1) at x = -3:
+    for xj < -3 its surface reaches past the arc's far end into the side line's tool.
+
+    Expected, defined geometrically: the body less T & C, where T is the union of the three unit
+    tools (the unit square outside its inscribed quarter circle, swept along the lines, and the R 1
+    quadrant outside the sphere about (xj, 1, 5) along the arc) and C the wall's solid cylinder."""
+
+    back = 1.4
+
+    def body(self, xj, mirrored=False):
+        block = Part.makeBox(20, 8, 5, V(-10, 0, 0))
+        notch = Part.makeCylinder(5, 5, V(0, -3, -1))
+        notch.rotate(V(0, -3, 0), V(0, 0, 1), -90)
+        arc = Part.ArcOfCircle(Part.Circle(V(xj, 1, 4), V(0, 0, 1), 1.0), 1.5 * math.pi, 2 * math.pi).toShape()
+        edges = [
+            Part.makeLine(V(xj, -1, 4), V(xj, 0, 4)),
+            arc,
+            Part.makeLine(V(xj + 1, 1, 4), V(xj + 1, self.back, 4)),
+            Part.makeLine(V(xj + 1, self.back, 4), V(xj + 3, self.back, 4)),
+            Part.makeLine(V(xj + 3, self.back, 4), V(xj + 3, -1, 4)),
+            Part.makeLine(V(xj + 3, -1, 4), V(xj, -1, 4)),
+        ]
+        slot = Part.Face(Part.Wire(Part.__sortEdges__(edges))).extrude(V(0, 0, 2))
+        if mirrored:
+            slot = slot.fuse(slot.mirror(V(0, 0, 0), V(1, 0, 0)))
+        body = block.cut(notch).cut(slot).removeSplitter()
+        self.assertTrue(body.isValid())
+        return body
+
+    def chain(self, body, xj):
+        # the front line, the R 1 arc and the side line beside the slot at xj
+        found = []
+        for e in body.Edges:
+            if not all(abs(v.Point.z - 4) < 1e-9 for v in e.Vertexes):
+                continue
+            m = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+            if e.Curve.TypeId == "Part::GeomLine" and abs(m.y) < 1e-9 and (m.x < xj if xj < 0 else m.x > xj):
+                found.append(e)
+            elif e.Curve.TypeId == "Part::GeomCircle" and abs(e.Curve.Radius - 1) < 1e-9 and abs(m.x - xj) < 1:
+                found.append(e)
+            elif e.Curve.TypeId == "Part::GeomLine" and abs(abs(m.x - xj) - 1) < 1e-9 and 1 < m.y < self.back:
+                found.append(e)
+        self.assertEqual(len(found), 3)
+        return found
+
+    def removed(self, body, xj):
+        b = self.back
+        front = Part.makeBox(xj + 5, 1, 1, V(-5, 0, 4)).cut(Part.makeCylinder(1, xj + 5, V(-5, 1, 5), V(1, 0, 0)))
+        side = Part.makeBox(1, b - 1, 1, V(xj, 1, 4)).cut(Part.makeCylinder(1, b - 1, V(xj, 1, 5), V(0, 1, 0)))
+        quadrant = Part.makeCylinder(1, 1, V(xj, 1, 4)).common(Part.makeBox(1, 1, 1, V(xj, 0, 4)))
+        arc = quadrant.cut(Part.makeSphere(1, V(xj, 1, 5)))
+        tools = front.fuse([arc, side])
+        return body.common(tools.common(Part.makeCylinder(5, 3, V(0, -3, 3))))
+
+    def testRoundOnPastTheArcsFarEnd(self):
+        # -2.95: the wall's surface ends inside the arc's tool (as before); -3.05 and -3.3: it runs on
+        # past the arc's far end into the side line's tool (before ops#1471 F047, refused)
+        for xj in (-2.95, -3.05, -3.3):
+            with self.subTest(xj=xj):
+                body = self.body(xj)
+                shape = body.makeFillet(1.0, self.chain(body, xj))
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(shape.Solids), 1)
+                removed = self.removed(body, xj)
+                self.assertAlmostEqual(body.Volume - shape.Volume, removed.Volume, delta=1e-6)
+                expected = body.cut(removed)
+                self.assertAlmostEqual(shape.Area, expected.Area, delta=1e-5)
+
+    def testTwoChainsBuild(self):
+        # The slot mirrored in x = 0: two such chains, each trimmed as one alone
+        xj = -3.05
+        body = self.body(xj, mirrored=True)
+        shape = body.makeFillet(1.0, self.chain(body, xj) + self.chain(body, -xj))
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        removed = self.removed(body, xj)
+        self.assertAlmostEqual(body.Volume - shape.Volume, 2 * removed.Volume, delta=2e-6)
+
+    def outline(self, body, xj):
+        # the slot's outline at z = 4 with the front line before it: five edges, one arc
+        lo, hi = sorted((xj, xj + 3 if xj < 0 else xj - 3))
+        found = []
+        for e in body.Edges:
+            if not all(abs(v.Point.z - 4) < 1e-9 for v in e.Vertexes):
+                continue
+            m = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+            if abs(m.y) < 1e-9:
+                if e.Curve.TypeId == "Part::GeomLine" and (m.x < xj if xj < 0 else m.x > xj):
+                    found.append(e)
+            elif lo - 1e-9 <= m.x <= hi + 1e-9 and m.y <= self.back + 1e-9:
+                found.append(e)
+        self.assertEqual(len(found), 5)
+        return found
+
+    def testNotNotchMouthsTheConstructionsReason(self):
+        # Two five-edge chains on one plane, as two notch mouths' would be, but with one cylinder
+        # section each: not notch mouths, so the notch mouth template's reason is not the selection's
+        xj = -3.05
+        body = self.body(xj, mirrored=True)
+        edges = self.outline(body, xj) + self.outline(body, -xj)
+        try:
+            shape = body.makeFillet(1.0, edges)
+        except Part.OCCError as e:
+            self.assertNotIn("notch mouths in one selection", str(e))
+        else:
+            self.assertTrue(shape.isValid())
+
+
 class BlendEndTrimTest(unittest.TestCase):
     """Case Base #105's ends, designed (notes r105-curved-end-trim): a round at its limit cut off by an
     earlier blend's continuation past the blend's own face.

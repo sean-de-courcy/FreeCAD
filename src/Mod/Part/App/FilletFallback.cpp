@@ -223,6 +223,17 @@ struct Refusal
     throw Refusal {reason};
 }
 
+/// A selection that is not the shape a template is for (ops#1471 F047): the template's reason is
+/// then not the selection's, and a caller that would report it in place of an earlier route's
+/// reason keeps that one
+struct NotTheShape: Refusal
+{};
+
+[[noreturn]] void refuseShape(const std::string& reason)
+{
+    throw NotTheShape {{reason}};
+}
+
 /// A refusal of the route under an overhang that its Booleans' results decide (ops#1053): one
 /// failed, or what it built fails a check of the cut. Only these are tried again with fuzzy Booleans
 struct BooleanRefusal: Refusal
@@ -9551,12 +9562,27 @@ double trimBySurface(
     refuse("the surface of an end face that is not a plane does not close its tool");
 }
 
+/// What a curved end's surface did to a tangent edge's tool (trimContinuation)
+enum class SurfaceReach
+{
+    Untouched,  ///< it passes the shared vertex only: the tool is not split
+    Trimmed,    ///< it cut off pieces away from the far end
+    PastFarEnd  ///< a piece it cut off reaches the far end: it runs on past it (ops#1471 F047)
+};
+
 /** The tool of an edge that a curved end's surface reaches into across the vertex where the
  * edge continues the trimmed one (Tool::PassOn): split by the same surface, the pieces that don't
- * hold the tool beside the edge near its far end go. Nothing may go at the far end, and the tool's
- * volume must be what is left plus what went
+ * hold the tool beside the edge near its far end go, and the tool's volume must be what is left
+ * plus what went. Where a piece that goes reaches the far end (ops#1471 F047), the surface runs on
+ * there: into the tool of the edge that continues this one, which the caller trims in turn, or past
+ * a plain end
  */
-void trimContinuation(const Context& ctx, Tool& tool, const EdgeData& data, const Tool::PassOn& pass)
+SurfaceReach trimContinuation(
+    const Context& ctx,
+    Tool& tool,
+    const EdgeData& data,
+    const Tool::PassOn& pass
+)
 {
     if (data.closed) {
         refuse("the surface of an end face reaches a closed edge");
@@ -9597,6 +9623,7 @@ void trimContinuation(const Context& ctx, Tool& tool, const EdgeData& data, cons
     int holding = 0;
     int count = 0;
     double removed = 0.0;
+    bool onward = false;
     BRep_Builder builder;
     TopoDS_Compound away;
     builder.MakeCompound(away);
@@ -9610,9 +9637,7 @@ void trimContinuation(const Context& ctx, Tool& tool, const EdgeData& data, cons
         builder.Add(away, it.Current());
         removed += volumeOf(it.Current());
         for (TopExp_Explorer face(it.Current(), TopAbs_FACE); face.More(); face.Next()) {
-            if (inPlane(face.Current(), farEnd)) {
-                refuse("the surface of an end face crosses a tangent edge's tool to its far end");
-            }
+            onward = onward || inPlane(face.Current(), farEnd);
         }
     }
     if (holding != 1) {
@@ -9625,7 +9650,14 @@ void trimContinuation(const Context& ctx, Tool& tool, const EdgeData& data, cons
         // The surface passes the vertex only: the tool is not cut by it. A strip of it that runs off
         // into that end face is then a strip into a wall (checkRunOff; #105's R 1 arcs, 0.02 past
         // the blend's foot beside the vertex), and a touch at the vertex alone is passed there
-        return;
+        return SurfaceReach::Untouched;
+    }
+    if (onward) {
+        // A half turn's two end planes are one: its near end's cap would read as the far end's
+        gp_Pnt sharedPoint = curve.Value(sharedAt);
+        if (std::abs(gp_Vec(farPoint, sharedPoint).Dot(gp_Vec(outward))) < linearTolerance) {
+            refuse("the surface of an end face crosses a half turn's tool");
+        }
     }
     tool.surfaceEnds.push_back(pass.endFace);
     BRepAlgoAPI_Cut cut(tool.solid, away);
@@ -9646,6 +9678,7 @@ void trimContinuation(const Context& ctx, Tool& tool, const EdgeData& data, cons
         const Handle(Geom_Surface)& surface = BRep_Tool::Surface(pass.face, location);
         tool.capSurfaces.emplace_back(surface, location);
     }
+    return onward ? SurfaceReach::PastFarEnd : SurfaceReach::Trimmed;
 }
 
 /** A prism along a straight edge, bounded by the planes at its ends. None where those planes
@@ -19876,6 +19909,8 @@ TopoDS_Shape constructShape(
     // Corner2Union), and the selected edges that continue one another tangentially
     std::vector<TopoDS_Vertex> convexCorners;
     std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> continuations;
+    /// (edge, vertex): a free end on a plane end face, where a tool ends and nothing lies beyond
+    std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> plainEnds;
     // A circle split by a seam that closes into a ring: one tool for its arcs (chainRingTool).
     // Only where OCCT failed or its result is the ring's wrong one (Request::widerScope). A
     // consumed minor segment's chain too (ops#898, FGF-FF1010 Case #48), as circleTool's one arc
@@ -19962,6 +19997,10 @@ TopoDS_Shape constructShape(
                 }
                 if (kind == VertexClass::TangentContinuation) {
                     continuations.emplace_back(edgeData.edge, ends[slot].continuation);
+                }
+                if (kind == VertexClass::FreeEnd && ends[slot].surfaceEnd.IsNull()
+                    && !ends[slot].outline && !ends[slot].bound) {
+                    plainEnds.emplace_back(edgeData.edge, vertices[i]);
                 }
                 if (kind == VertexClass::Corner2Union && !edgeData.convex
                     && std::none_of(miterCorners.begin(), miterCorners.end(), known)) {
@@ -20132,35 +20171,90 @@ TopoDS_Shape constructShape(
             edgeTools.push_back(std::move(tool));
         }
     }
-    // A curved end's surface that runs on past a short edge trims the tool it continues into
+    // A curved end's surface that runs on past a short edge trims the tool it continues into, and
+    // on into the tool after that while it still reaches the far end of the one it trims (ops#1471
+    // F047: a mouth's R 1 arc whose far end the end face's foot crosses). Each surface trims a tool
+    // once, so that a chain that closes on itself ends
+    std::vector<Tool::PassOn> passes;
     for (const auto& tool : edgeTools) {
-        for (const auto& pass : tool.passOn) {
-            auto next = std::find_if(edgeTools.begin(), edgeTools.end(), [&](const Tool& t) {
-                return t.source.IsSame(pass.edge);
-            });
-            auto nextData = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
-                return d.edge.IsSame(pass.edge);
-            });
-            if (next == edgeTools.end() || nextData == data.end()) {
-                refuse("the surface of an end face reaches a tangent edge without a tool");
-            }
-            // ops#1045 B: trimContinuation knows a line's or an arc's tool only
-            if (nextData->footEllipse) {
-                refuse("the surface of an end face reaches a foot ellipse's tool");
-            }
-            if (!next->passOn.empty()) {
-                refuse("the surface of an end face reaches past two edges");
-            }
-            if (next->measured) {
-                refuse("the surface of an end face reaches a tight wall arc's tool");
-            }
-            // An arc turned on past its far end has no end face there: the check that nothing
-            // goes at the far end (trimContinuation) would hold of itself
-            if (!next->overflowFaces.empty()) {
-                refuse("the surface of an end face reaches an overflowing arc's tool");
-            }
-            trimContinuation(ctx, *next, *nextData, pass);
+        passes.insert(passes.end(), tool.passOn.begin(), tool.passOn.end());
+    }
+    const size_t trimmedFirst = passes.size();
+    std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> reached;  // (the surface, the edge it trims)
+    for (size_t w = 0; w < passes.size(); ++w) {
+        const Tool::PassOn pass = passes[w];
+        bool again = std::any_of(reached.begin(), reached.end(), [&](const auto& r) {
+            return r.first.IsSame(pass.face) && r.second.IsSame(pass.edge);
+        });
+        if (again) {
+            refuse("the surface of an end face reaches a tangent edge's tool twice");
         }
+        reached.emplace_back(pass.face, pass.edge);
+        auto next = std::find_if(edgeTools.begin(), edgeTools.end(), [&](const Tool& t) {
+            return t.source.IsSame(pass.edge);
+        });
+        auto nextData = std::find_if(data.begin(), data.end(), [&](const EdgeData& d) {
+            return d.edge.IsSame(pass.edge);
+        });
+        if (next == edgeTools.end() || nextData == data.end()) {
+            refuse("the surface of an end face reaches a tangent edge without a tool");
+        }
+        // ops#1045 B: trimContinuation knows a line's or an arc's tool only
+        if (nextData->footEllipse) {
+            refuse("the surface of an end face reaches a foot ellipse's tool");
+        }
+        if (!next->passOn.empty()) {
+            refuse("the surface of an end face reaches past two edges");
+        }
+        if (next->measured) {
+            refuse("the surface of an end face reaches a tight wall arc's tool");
+        }
+        // An arc turned on past its far end has no end face there: the check whether anything
+        // goes at the far end (trimContinuation) would hold of itself
+        if (!next->overflowFaces.empty()) {
+            refuse("the surface of an end face reaches an overflowing arc's tool");
+        }
+        SurfaceReach reach = trimContinuation(ctx, *next, *nextData, pass);
+        if (reach == SurfaceReach::Untouched && w >= trimmedFirst) {
+            // The tool before was cut through the plane it shares with this one: this one is too
+            refuse("the surface of an end face runs on into a tangent edge's tool it does not cut");
+        }
+        if (reach != SurfaceReach::PastFarEnd) {
+            continue;
+        }
+        // On past the far end: onto the selected edge that continues this one there, the
+        // vertex the one away from where the surface came in
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(nextData->edge, first, last);
+        const TopoDS_Vertex& farVertex = BRep_Tool::Pnt(first).Distance(pass.vertex)
+                > BRep_Tool::Pnt(last).Distance(pass.vertex)
+            ? first
+            : last;
+        TopoDS_Edge onward;
+        for (const auto& [edge, continuation] : continuations) {
+            if (!edge.IsSame(nextData->edge)) {
+                continue;
+            }
+            TopoDS_Vertex a;
+            TopoDS_Vertex b;
+            TopExp::Vertices(TopoDS::Edge(continuation), a, b);
+            if (a.IsSame(farVertex) || b.IsSame(farVertex)) {
+                onward = TopoDS::Edge(continuation);
+            }
+        }
+        if (onward.IsNull()) {
+            bool plain = std::any_of(plainEnds.begin(), plainEnds.end(), [&](const auto& end) {
+                return end.first.IsSame(nextData->edge) && end.second.IsSame(farVertex);
+            });
+            if (!plain) {
+                refuse("the surface of an end face crosses a tangent edge's tool to its far end");
+            }
+            continue;  // the tool ends on the plane there, and nothing lies beyond it
+        }
+        passes.push_back(
+            {pass.face, pass.endFace, onward, BRep_Tool::Pnt(farVertex), pass.cap, pass.beyond}
+        );
     }
     for (auto& tool : edgeTools) {
         admit(std::move(tool));
@@ -34881,14 +34975,14 @@ void toolNotchMouth(
             }
             if (all) {
                 if (!front.IsNull()) {
-                    refuse("a notch mouth's chain on two faces");
+                    refuseShape("a notch mouth's chain on two faces");
                 }
                 front = candidate;
             }
         }
     }
     if (front.IsNull() || BRepAdaptor_Surface(front, Standard_False).GetType() != GeomAbs_Plane) {
-        refuse("a notch mouth's chain not on one plane face");
+        refuseShape("a notch mouth's chain not on one plane face");
     }
     std::vector<Link> links;
     for (int i = 1; i <= selected.Extent(); ++i) {
@@ -34896,7 +34990,7 @@ void toolNotchMouth(
         link.edge = TopoDS::Edge(selected(i));
         auto faces = facesOf(link.edge);
         if (faces.size() != 2) {
-            refuse("a notch mouth's edge not between two faces");
+            refuseShape("a notch mouth's edge not between two faces");
         }
         link.other = faces[0].IsSame(front) ? faces[1] : faces[0];
         BRepAdaptor_Curve curve(link.edge);
@@ -34908,11 +35002,13 @@ void toolNotchMouth(
             link.ellipse = true;
         }
         else {
-            refuse("a notch mouth's edge that is neither a line between planes nor a cylinder's section");
+            refuseShape(
+                "a notch mouth's edge that is neither a line between planes nor a cylinder's section"
+            );
         }
         TopExp::Vertices(link.edge, link.v[0], link.v[1]);
         if (link.v[0].IsNull() || link.v[1].IsNull() || link.v[0].IsSame(link.v[1])) {
-            refuse("a notch mouth's edge that is closed");
+            refuseShape("a notch mouth's edge that is closed");
         }
         links.push_back(link);
     }
@@ -34943,7 +35039,7 @@ void toolNotchMouth(
         }
     }
     if (ellipses.size() != 2) {
-        refuse("a notch mouth's chain without two cylinder sections");
+        refuseShape("a notch mouth's chain without two cylinder sections");
     }
     int middle = -1;
     for (int i = 0; i < 5; ++i) {
@@ -34953,7 +35049,7 @@ void toolNotchMouth(
         }
     }
     if (middle < 0) {
-        refuse("a notch mouth's chain without a floor line between its cylinder sections");
+        refuseShape("a notch mouth's chain without a floor line between its cylinder sections");
     }
     const Link& floorLine = links[middle];
     const TopoDS_Face strip = floorLine.other;
@@ -34972,7 +35068,7 @@ void toolNotchMouth(
     const gp_Pnt frontPoint = BRep_Tool::Pnt(floorLine.v[0]);
     const gp_Dir inward = outwardNormal(front, frontPoint).Reversed();
     if (std::abs(gp_Vec(inward).Dot(gp_Vec(mirrorNormal))) > 1e-9) {
-        refuse("a notch mouth's front face not square to its floor line");
+        refuseShape("a notch mouth's front face not square to its floor line");
     }
     const double scale = std::max(1.0, radius);
     const double tolerance = 1e-7 * scale;
@@ -34987,13 +35083,13 @@ void toolNotchMouth(
             }
         }
         if (flank < 0) {
-            refuse("a notch mouth's cylinder section without a flank line");
+            refuseShape("a notch mouth's cylinder section without a flank line");
         }
         side.flank = links[flank];
         const TopoDS_Vertex junction = shared(side.flank, side.section);
         const TopoDS_Vertex foot = shared(floorLine, side.section);
         if (junction.IsNull() || foot.IsNull() || junction.IsSame(foot)) {
-            refuse("a notch mouth's chain out of order");
+            refuseShape("a notch mouth's chain out of order");
         }
         side.junction = BRep_Tool::Pnt(junction);
         const TopoDS_Vertex farVertex = side.flank.v[0].IsSame(junction) ? side.flank.v[1] : side.flank.v[0];
@@ -35018,11 +35114,11 @@ void toolNotchMouth(
         side.u0 = gp_Dir(r0);
         // Q_i concave: the material outside the cylinder (its outward normal towards the axis)
         if (gp_Vec(outwardNormal(side.section.other, side.junction)).Dot(gp_Vec(side.u0)) > -1 + 1e-6) {
-            refuse("a notch mouth's floor round that is not concave");
+            refuseShape("a notch mouth's floor round that is not concave");
         }
         // The flank plane tangent to Q_i along the generator at the junction, facing the axis
         if (gp_Vec(outwardNormal(side.flank.other, side.junction)).Dot(gp_Vec(side.u0)) > -1 + 1e-6) {
-            refuse("a notch mouth's flank not tangent to its floor round");
+            refuseShape("a notch mouth's flank not tangent to its floor round");
         }
         if (std::abs(gp_Vec(inward).Dot(gp_Vec(side.axis))) < 1e-3) {
             refuse("a notch mouth's floor round along its front face");
@@ -35773,6 +35869,11 @@ TopoDS_Shape constructNotchMouth(
         // Any one mouth refused refuses the whole selection: never a subset of the mouths built
         try {
             toolNotchMouth(mouths[m], chains[m], radius, edgeFaces, vertexFaces, endCopies, underEnds);
+        }
+        catch (const NotTheShape& shape) {
+            // Not a notch mouth: not a mouth's reason, so the construction's own reason stands
+            // (multiMouthReason)
+            refuse(shape.reason);
         }
         catch (const Refusal& refusal) {
             refuse(ofMouth(m, refusal.reason));
