@@ -732,6 +732,56 @@ static bool mergedNameHit(const GeoFeature* geo,
     return false;
 }
 
+// Gate S solver off (ops#1385; ops notes pr777-migration-fallback-1385.md): whether \a nameHit, the
+// element the saved name \a held (a bare mapped name) gives now, is where the old element
+// (\a oldElement, in the snapshot taken before the shape changed) went, as the solver's gate S
+// judges it from the snapshot's fingerprints (App::movedToNearest()). Not for a name the solver
+// judges against its twins or its order: ordered, a marked cap or piece. False where it can't be
+// told: no snapshot.
+static bool movedSolverOff(const GeoFeature* geo,
+                           const char* oldElement,
+                           const std::string& nameHit,
+                           const std::string& held,
+                           double& distance)
+{
+    if (held.empty() || nameHit.empty() || !oldElement || !oldElement[0]) {
+        return false;
+    }
+    const std::string plain = Data::ownSectionsOf(held);
+    if (Data::isOrderedName(plain) || Data::isMarkedCapName(plain)
+        || Data::isMarkedPieceName(plain)) {
+        return false;
+    }
+    Data::ElementFingerprint saved;
+    Data::ElementFingerprint ignored;
+    if (!elementCacheFingerprints(geo, oldElement, nameHit, saved, ignored)) {
+        return false;
+    }
+    double diagonal = 0.0;
+    if (const auto* prop = geo->getPropertyOfGeometry()) {
+        if (const auto* data = prop->getComplexData()) {
+            diagonal = data->getBoundBox().CalcDiagonalLength();
+        }
+    }
+    auto now = [&](const std::string& index) {
+        Data::ElementFingerprint before;
+        Data::ElementFingerprint after;
+        if (!elementCacheFingerprints(geo, oldElement, index, before, after)) {
+            return Data::ElementFingerprint();
+        }
+        return after;
+    };
+    return movedToNearest(geo,
+                          saved,
+                          nameHit,
+                          oldElement,
+                          now,
+                          diagonal,
+                          Data::GeometryTolerances(),
+                          Data::SolveInput().continuationDistance,
+                          distance);
+}
+
 // B2's split exemption (ops#1334, solver off): whether the pieces a name matches (\a pieces, index
 // names) together hold the old element's size within the guess ratio, as a split's pieces do and a
 // remnant's slivers don't. A piece counts only when it is of the old element's type (the name
@@ -2099,6 +2149,26 @@ bool PropertyLinkBase::_updateElementReference(DocumentObject* feature,
                 // silently. Only a caller that keeps the record takes it (\a merged): any other
                 // (an expression's reference) breaks or keeps as before.
                 mergedInto = true;
+            }
+            else if (double distance = 0; migrating && !missing && oldElement && oldElement[0]
+                     && nameHit != oldElement
+                     && movedSolverOff(geo,
+                                       oldElement,
+                                       nameHit,
+                                       bareMappedName(shadow.newName),
+                                       distance)) {
+                // Gate S solver off (ops#1385): the old element moved and this build renumbered
+                // it; the element its name gives is the one of its kind nearest where it was. The
+                // name's binding stands, as a plain open keeps it, with a warning instead of
+                // rule 1's break.
+                std::ostringstream text;
+                text << std::setprecision(3) << oldElement << " moved to " << nameHit
+                     << " (the nearest element of its kind, centre " << distance
+                     << " from where it was); check what depends on it";
+                FC_WARN(propertyName(this)
+                        << " guessed element reference " << ret->getFullName() << " "
+                        << (shadow.newName.size() ? shadow.newName : shadow.oldName)
+                        << " in a naming migration: " << text.str());
             }
             else if (migrating && !missing && oldElement && oldElement[0]
                      && nameHit != oldElement) {

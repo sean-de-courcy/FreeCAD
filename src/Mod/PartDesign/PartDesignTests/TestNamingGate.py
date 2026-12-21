@@ -323,6 +323,69 @@ class TestNamingGate(NamingGateTestBase):
         doc.recompute()
         self.assertEqual(pad3.Profile[1], ["?" + faceC])
 
+    def movedAndRenumberedBinds(self, config):
+        """Gate S (ops#1385): a box's +x face that grew and that the build renumbered (the
+        compound's links reordered) keeps its name's binding, where a cylinder's face of another
+        kind now sits at its stored index: the name's element is the one of its kind nearest
+        where the saved one was."""
+        # Arrange
+        doc = self.newDocument(config)
+        boxA = models.box(doc, "BoxA", (10, 10, 10))
+        cylinder = doc.addObject("Part::Cylinder", "Cylinder")
+        cylinder.Radius = 2
+        cylinder.Height = 4
+        cylinder.Placement.Base = App.Vector(20, 5, 0)
+        compound = doc.addObject("Part::Compound", "Compound")
+        compound.Links = [boxA, cylinder]
+        doc.recompute()
+        right = face(contains=(10, 5, 5)).one(compound.Shape)[0]
+        refs = doc.addObject("App::FeaturePython", "Refs")
+        refs.addProperty("App::PropertyLinkSub", "Ref")
+        refs.Ref = (compound, [right])
+        doc.recompute()
+        path = os.path.join(self.folder, "Renumbered.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        files = readFile(path)
+        xml = ageStamps(files["Document.xml"].decode("utf-8"))
+        links = re.compile(r'(<Property name="Links" type="App::PropertyLinkList"[^>]*>\s*<LinkList count="2">\s*)'
+                           r'(<Link value="BoxA"/>)(\s*)(<Link value="Cylinder"/>)')
+        xml, swapped = links.subn(r"\1\4\3\2", xml)
+        self.assertEqual(swapped, 1, "the setup: the compound's links")
+        boxAt = xml.index('<Object name="BoxA"', xml.index("<ObjectData"))
+        at = xml.index('<Property name="Height"', boxAt)
+        value = re.compile(r'<Float value="[^"]*"/>').search(xml, at)
+        xml = xml[: value.start()] + '<Float value="11"/>' + xml[value.end() :]
+        files["Document.xml"] = xml.encode("utf-8")
+        writeFile(path, files)
+
+        # Act
+        doc = self.open(path)
+        doc.recompute()
+
+        # Assert
+        compound = doc.getObject("Compound")
+        moved = face(contains=(10, 5, 5.5)).one(compound.Shape)[0]
+        self.assertNotEqual(moved, right, "the setup: the face was renumbered")
+        refs = doc.getObject("Refs")
+        self.assertEqual(refs.Ref[1], [moved])
+        if doc.ReferenceSolver:
+            report = App.getReferenceReport(refs)
+            self.assertEqual(
+                [(e["status"], e["new"], e["tier"]) for e in report],
+                [("guessed", moved, 3)],
+            )
+
+        #   it holds at the next recompute, and after a save and reopen
+        doc.getObject("BoxA").touch()
+        doc.recompute()
+        self.assertEqual(refs.Ref[1], [moved])
+        doc.save()
+        App.closeDocument(doc.Name)
+        doc = self.open(path)
+        doc.recompute()
+        self.assertEqual(doc.getObject("Refs").Ref[1], [moved])
+
     def brokenByTheGate(self, config):
         """The geometric miss's file after its migration: Pad3's profile broken at FaceC, index
         only. Returns (the open document, FaceC, the file's path)."""
@@ -414,6 +477,7 @@ def _addConfigTests():
         "movedNameGoesBackToItsGeometry",
         "movedNameWithoutMigration",
         "geometricMissBreaks",
+        "movedAndRenumberedBinds",
         "brokenStaysThroughReverseUpdates",
         "brokenStaysAtTheNextMigration",
         "unmovedNamesStay",
