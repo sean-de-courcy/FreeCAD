@@ -321,3 +321,21 @@ class TestSketchTrimDimensions(unittest.TestCase):
         self._trim()
         self.assertEqual(_named(sk, "cx"), (None, None))
         self.assertFalse(any(c.Type == "PointOnObject" and c.First == A for c in sk.Constraints))
+
+    # T17 (review pr4a-r1, F1) an end-to-end Angle at the corner is carried to the piece by the existing path,
+    # not by rule 2: it stays, the dimension still follows L1's start, and the sketch stays solved. (That it is
+    # not named in the "removed" report is read from the code: FreeCADCmd shows no userWarning.)
+    def testT17AngleAtCornerKept(self):
+        import math
+        sk = self._corner()
+        iv = [i for i, c in enumerate(sk.Constraints) if c.Type == "Vertical" and c.First == self.L1][0]
+        sk.delConstraint(iv)
+        ia = sk.addConstraint(C("Angle", self.L0, 2, self.L1, 1, math.radians(120)))
+        sk.renameConstraint(ia, "ang")
+        self.assertEqual(sk.solve(), 0)
+        self._trim()
+        _, a = _named(sk, "ang")
+        self.assertIsNotNone(a, "the corner angle was dropped")
+        _, c = _named(sk, "cx")
+        self.assertIsNotNone(c, "cx released")
+        self.assertEqual(sk.solve(), 0)

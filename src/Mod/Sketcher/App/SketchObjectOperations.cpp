@@ -1390,6 +1390,11 @@ static void retargetDeletedEnds(
                 || c->involvesGeoIdAndPosId(GeoId, PointPos::none) || c->Type == Coincident) {
                 continue;
             }
+            // an Angle at E is carried to a piece by `createNewConstraintsForTrim` (it never reaches
+            // its `continue`), and released there if it can't be: not this path's to report
+            if (c->Type == Sketcher::Angle) {
+                continue;
+            }
             const bool endToEnd = c->First != c->Second && c->FirstPos != PointPos::none
                 && c->FirstPos != PointPos::mid && c->SecondPos != PointPos::none
                 && c->SecondPos != PointPos::mid;
