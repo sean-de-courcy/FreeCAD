@@ -5463,7 +5463,17 @@ Part::TopoShape sweepLegsAndMitre(
         }
         return joined;
     };
-    Part::TopoShape exact = trimLegs(solids, plains);
+    // A throw in the exact attempt is a refusal at the first kink, so the B-spline retry still runs
+    Part::TopoShape exact;
+    try {
+        exact = trimLegs(solids, plains);
+    }
+    catch (const Base::Exception&) {
+        exact = refuse(MitreRefusal::Reason::Join, kinks.front());
+    }
+    catch (const Standard_Failure&) {
+        exact = refuse(MitreRefusal::Reason::Join, kinks.front());
+    }
     // Tests only: take the retry on a pipe that builds, to compare the two paths
     const bool forced = [] {
 #ifdef _MSC_VER

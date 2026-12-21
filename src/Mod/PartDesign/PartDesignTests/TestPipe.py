@@ -6688,6 +6688,62 @@ class TestPipeKinkCorner(unittest.TestCase):
                 self.assertLess(pipe.Shape.Volume, tubes)
                 self.assertGreater(pipe.Shape.Volume, 0.998 * tubes)
 
+    def testFatCircleWhoseStubNeverComesLooseIsRefused(self):
+        """ops#1303 (New 90 deg Bend #16's kind): the spine of testFatCircleOnArcsInPerpendicularPlanesRetried,
+        with no line after the second arc, swept from either end. With a circle of r 9.5 the first leg's
+        straight extension (radius 9.5 about the Z axis) reaches past the second arc's end plane x = 9,
+        where nothing of the other leg is: a channel at 9 < x < 9.5 keeps the stub attached to its leg.
+        Onshape fails this sweep in both directions for every circle wider than 9 (ora-e, ops#1098), so
+        the mitre refuses it, loudly, as Onshape does. r 9 (no channel) builds Onshape's corner rule
+        (notes/pipe-kink-corner-1098.md section 1), built without the pipe from exact tori (revolved discs),
+        the straight tubes and booleans: A u B u (A's tube n B') u (B's tube n A'), within 1e-5."""
+        c1, r1 = V(0, -10, 20), 10.0
+        start, corner = V(0, -10, 10), V(0, 0, 20)
+        m1 = c1 + V(0, r1 * math.cos(-math.pi / 4), r1 * math.sin(-math.pi / 4))
+        c2, end = V(9, 0, 14.4), V(9, 0, 25)
+        r2 = (corner - c2).Length
+        a0 = math.atan2(corner.z - c2.z, corner.x - c2.x)
+        am = (a0 + math.pi / 2) / 2
+        m2 = c2 + V(r2 * math.cos(am), 0, r2 * math.sin(am))
+        tangent = V(corner.z - c2.z, 0, -(corner.x - c2.x)).normalize()
+        if tangent.z < 0:
+            tangent = -tangent
+
+        def leg(at, normal, radius, centre, axis, degrees, far):
+            disc = Part.Face(Part.Wire(Part.makeCircle(radius, at, normal)))
+            for sign in (1, -1):
+                solid = disc.revolve(centre, axis * sign, degrees)
+                if any(
+                    (f.CenterOfMass - far).Length < 1e-6 for f in solid.Faces if f.Surface.isPlanar()
+                ):
+                    return solid
+            self.fail("revolve")
+
+        def reference(radius):
+            a = leg(start, V(0, 1, 0), radius, c1, V(1, 0, 0), 90.0, corner)
+            b = leg(corner, tangent, radius, c2, V(0, 1, 0), math.degrees(a0 - math.pi / 2), end)
+            aTube = Part.makeCylinder(radius, 30, corner, V(0, 0, 1))
+            bTube = Part.makeCylinder(radius, 30, corner, -tangent)
+            return a.fuse([b, aTube.common(b.fuse(bTube)), bTube.common(a.fuse(aTube))]).Volume
+
+        for radius, reverse in itertools.product((9, 9.5), (False, True)):
+            with self.subTest(radius=radius, reverse=reverse):
+                self.renew()
+                if reverse:
+                    edges = [Part.Arc(end, m2, corner), Part.Arc(corner, m1, start)]
+                    at = App.Placement(end, App.Rotation(V(0, 0, 1), V(-1, 0, 0)))
+                else:
+                    edges = [Part.Arc(start, m1, corner), Part.Arc(corner, m2, end)]
+                    at = App.Placement(start, App.Rotation(V(0, 0, 1), V(0, 1, 0)))
+                pipe = self.pipe(edges, radius=radius, at=at)
+                if radius > 9:
+                    self.assertFalse(pipe.isValid())
+                    self.assertIn("trimmed against each other", pipe.getStatusString())
+                    continue
+                self.assertValidSolid(pipe)
+                expected = reference(radius)
+                self.assertAlmostEqual(pipe.Shape.Volume, expected, delta=1e-5 * expected)
+
     def testArcsOfOtherSizesAgainstOnshape(self):
         """RB238 (R 5 through 180 degrees), RB239 (R 10 through 90) and RB240 (R 10 through 135),
         each then a 90 degree kink and a line of 20: the exact sweep, above Onshape's B-spline
