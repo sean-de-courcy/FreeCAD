@@ -47,11 +47,6 @@
     ],
     "rel": 1e-09
    },
-   "Fuse.shape.area @rehearsal-recompute": {
-    "new": 443.53783778191394,
-    "old": 443.5378265612924,
-    "rel": 1e-09
-   },
    "Fuse.shape.counts[1]": {
     "exact": true,
     "new": 3,
@@ -60,11 +55,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Fuse.shape.counts[1] @rehearsal-recompute": {
-    "exact": true,
-    "new": 3,
-    "old": 4
    },
    "Fuse.shape.counts[2]": {
     "exact": true,
@@ -75,11 +65,6 @@
      "roundtrip"
     ]
    },
-   "Fuse.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 3,
-    "old": 6
-   },
    "Fuse.shape.counts[3]": {
     "exact": true,
     "new": 2,
@@ -88,11 +73,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Fuse.shape.counts[3] @rehearsal-recompute": {
-    "exact": true,
-    "new": 2,
-    "old": 4
    }
   }
  },

@@ -398,11 +398,6 @@
     ],
     "rel": 1e-09
    },
-   "Fillet.shape.area @rehearsal-recompute": {
-    "new": 31099.026557010373,
-    "old": 31678.838939117537,
-    "rel": 1e-09
-   },
    "Fillet.shape.box[1]": {
     "new": -60.0000001,
     "old": -180.0170912839415,
@@ -410,11 +405,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Fillet.shape.box[1] @rehearsal-recompute": {
-    "new": -60.0000001,
-    "old": -180.0170912839415,
     "rel": 1e-09
    },
    "Fillet.shape.box[4]": {
@@ -426,11 +416,6 @@
     ],
     "rel": 1e-09
    },
-   "Fillet.shape.box[4] @rehearsal-recompute": {
-    "new": 60.00000010000001,
-    "old": 179.58146386327417,
-    "rel": 1e-09
-   },
    "Fillet.shape.centre[0]": {
     "new": -5.258738094864867e-11,
     "old": 0.0034479187822583756,
@@ -438,11 +423,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Fillet.shape.centre[0] @rehearsal-recompute": {
-    "new": -5.258738094864867e-11,
-    "old": 0.0034479187822583756,
     "rel": 1e-09
    },
    "Fillet.shape.centre[1]": {
@@ -454,11 +434,6 @@
     ],
     "rel": 1e-09
    },
-   "Fillet.shape.centre[1] @rehearsal-recompute": {
-    "new": -2.8018437515902412e-12,
-    "old": -0.010296769676804311,
-    "rel": 1e-09
-   },
    "Fillet.shape.centre[2]": {
     "new": -7.225591078817902,
     "old": -7.260616654371084,
@@ -466,11 +441,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Fillet.shape.centre[2] @rehearsal-recompute": {
-    "new": -7.225591078817902,
-    "old": -7.260616654371084,
     "rel": 1e-09
    },
    "Fillet.shape.counts[1]": {
@@ -482,11 +452,6 @@
      "roundtrip"
     ]
    },
-   "Fillet.shape.counts[1] @rehearsal-recompute": {
-    "exact": true,
-    "new": 50,
-    "old": 62
-   },
    "Fillet.shape.counts[2]": {
     "exact": true,
     "new": 124,
@@ -495,11 +460,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Fillet.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 124,
-    "old": 160
    },
    "Fillet.shape.counts[3]": {
     "exact": true,
@@ -510,11 +470,6 @@
      "roundtrip"
     ]
    },
-   "Fillet.shape.counts[3] @rehearsal-recompute": {
-    "exact": true,
-    "new": 76,
-    "old": 100
-   },
    "Fillet.shape.volume": {
     "new": 255020.69482613416,
     "old": 254466.77357579008,
@@ -522,11 +477,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Fillet.shape.volume @rehearsal-recompute": {
-    "new": 255020.69482613416,
-    "old": 254466.77357579008,
     "rel": 1e-09
    }
   }
