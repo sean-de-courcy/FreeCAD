@@ -698,6 +698,12 @@ names it.
 | `cand/train5-2485066d` | infra | ops#1303 | - | `integration` `5c141f641f` | `85a88f09c7` (fork PR 761), 2026-12-21 | never (train 5: 746, 752, 753, 760 after 745, 743, 748, 747, 741, 749) |
 | `infra/train5-ledgers` | infra | ops#1303 | - | `cand/train5-2485066d` `258aa80f67` (train 5) | `1a730cccfb` (fork PR 765), 2026-12-21 | never (train 5's corpus ledgers) |
 | `cand/train6-98ef2d1a` | infra | ops#1303 | - | `integration` `1a730cccfb` | (fork PR 768) | never (train 6: 759, 767 after train 5) |
+| `test/i1455-edit-sweep` | test | ops#1455 | - | `integration` `423efa8e2c` | `85a88f09c7` (fork PR 746, via fork PR 761), 2026-12-21 | never (fork tests: designed sketches swept through edits) |
+| `fix/i1455-reflection-term` | fix | ops#1455 | - | `integration` `70bb57f7cb` | `85a88f09c7` (fork PR 752, via fork PR 761), 2026-12-21 | never (fork fix; a moved source decides the side of a signed constraint on its external) |
+| `fix/i1455-lineage-in-file` | fix | ops#1455 | - | `fix/i1455-reflection-term` `6b1573a474` | `85a88f09c7` (fork PR 753, via fork PR 761), 2026-12-21 | never (fork fix; each trusted external link's lineage is saved in the file) |
+| `fix/i1479-line-shape-cache` | fix | ops#1479 | - | `integration` `9ec35e8caf` | `85a88f09c7` (fork PR 760, via fork PR 761), 2026-12-21 | never (fork fix of a pre-existing defect: one cached edge for every App::Line made the first line read in a session give its direction to every other) |
+| `fix/i1303-gap-close-speed` | fix | ops#1303 | - | `integration` `9ec35e8caf` | `c0087a663d` (fork PR 759, via fork PR 768), 2026-12-21 | never (fork-only code: ops#1041's gap closing leaves a buried copy face before the classifier and builds its cuts without the validity check; same results, 2.6x faster on a part of 14,900 faces) |
+| `fix/i1471-delta-8b` | fix | ops#1471 | - | `fix/i1471-canonical-names` `38a9f1f850` (fork PR 749) | `c0087a663d` (fork PR 767, via fork PR 768), 2026-12-21 | never (a compat record line for fork PR 749) |
 
 ## Fork-only commits in carried topics
 
