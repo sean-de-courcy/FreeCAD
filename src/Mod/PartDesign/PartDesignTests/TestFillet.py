@@ -2294,11 +2294,9 @@ class TestFilletToldApartPieces(unittest.TestCase):
         self.checkTaken(3, 3)
 
     def testEditBackToOneCircle(self):
-        """Edited into two arcs and back: the pieces' names come back to the one circle"""
+        """Split in place into two arcs and edited back in place: the one circle is taken again
+        (the solver's told-apart rejoin: the circle holds the saved arcs)"""
         self.nub()
-        self.cut.Length = 4
-        self.doc.recompute()
-        self.checkTaken(6, 2)
         self.cut.Length = 7
         self.doc.recompute()
         self.checkTaken(3, 1)
@@ -2308,6 +2306,25 @@ class TestFilletToldApartPieces(unittest.TestCase):
         self.notches.Length = 6
         self.doc.recompute()
         self.checkTaken(3, 1)
+
+    def testMovedAndJoinedAgainBreaks(self):
+        """Split into two arcs at z 6, then the cut deepened past the notches: the circle is one
+        again and 3 mm lower. Its name is the pieces' twin with no ends, as a twin that took the
+        old place would be (TestNamingSolver.testFilletOnATwinEdgeIsLoudWhenItsTwinGoes), and it
+        holds neither saved arc, so the references break and list it, never taken silently. A
+        named difference from integration, which kept the circle's name through the split and
+        so followed it (ops#1471)."""
+        self.nub()
+        self.cut.Length = 4
+        self.doc.recompute()
+        self.checkTaken(6, 2)
+        self.cut.Length = 7
+        self.doc.recompute()
+        self.assertFalse(self.fillet.isValid())
+        status = self.fillet.getStatusString()
+        self.assertIn("Missing edge reference", status)
+        [circle] = self.rims(self.cut.Shape, 3)
+        self.assertIn(circle, status)
 
     def testOneReferenceBreaksOnThePieces(self):
         """A datum point at the circle's centre (One policy): two pieces are not one element, so it

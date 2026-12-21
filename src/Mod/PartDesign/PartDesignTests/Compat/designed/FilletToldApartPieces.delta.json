@@ -25,13 +25,19 @@
    "case": "TestFillet.TestFilletToldApartPieces.testEditBackToOneCircle",
    "integration": "right",
    "here": "right",
-   "note": "split into two arcs and edited back: the one circle is taken again (the solver's told-apart rejoin, checked against the saved edge), the volume of the direct makeFillet"
+   "note": "split in place into two arcs (notches deepened through the floor at z 3) and edited back in place: the one circle is taken again (the solver's told-apart rejoin: no twin left and the circle holds the saved arcs), the volume of the direct makeFillet"
   },
   {
    "case": "TestFillet.TestFilletToldApartPieces.testOneReferenceBreaksOnThePieces",
    "integration": "broken",
    "here": "right",
    "note": "a datum point at the circle's centre (One policy): two pieces are not one element, so it breaks and lists both arcs, as for a split edge (G3)"
+  },
+  {
+   "case": "TestFillet.TestFilletToldApartPieces.testMovedAndJoinedAgainBreaks",
+   "integration": "right",
+   "here": "broken (loud)",
+   "note": "split into two arcs at z 6, then the cut deepened past the notches so the circle is one again and 3 mm lower: its name is the pieces' twin with no ends, as a twin that took the old place would be, and it holds neither saved arc, so the fillet breaks with 'Missing edge reference', listing the circle; integration followed it because it never renamed the reference during the split. A named difference, pending c909's ruling"
   }
  ],
  "format": 1,
@@ -43,7 +49,7 @@
    "PartDesign dress-up features (Fillet, Chamfer) on a generated edge that an upstream edit splits into pieces told apart only by their end vertices"
   ],
   "release": "the first release after this fork PR merges",
-  "text": "A fillet or chamfer on an edge that a cut generated, such as a pocket's rim, lost its reference when an edit split that edge into pieces whose names differ only in their end vertices, and failed or went invalid. It now takes every such piece, as for a split edge, with a warning naming them. Only references that were lost change."
+  "text": "A fillet or chamfer on an edge that a cut generated, such as a pocket's rim, lost its reference when an edit split that edge into pieces whose names differ only in their end vertices, and failed or went invalid. It now takes every such piece, as for a split edge, with a warning naming them. Only references that were lost change. One sequence goes the other way: an edge split into such pieces and then, in a later edit, both moved and made whole again breaks loudly, with the edge listed, where before it was followed."
  },
  "releaseNote": "A fillet on a pocket's rim keeps its edges when an edit splits the rim into pieces.",
  "why": "fork PR (ops#1471 row F081): NameAncestry::isToldApartPieceOf (src/App/ElementSolver.cpp) takes a name that equals the old one but for the connected-elements tail of its last section, when two or more such names exist, as pieces in tier 1 and in the piece classification; FeatureDressUp::matchesOf takes them before the ops#852 pass. NameAncestry::toldApartPieces takes none while a ranked twin is left. The edit back to one element is the solver's told-apart rejoin, taken only on the saved edge (holdsOldEdge), so a twin that took the old place still breaks (TestNamingSolver.testFilletOnATwinEdgeIsLoudWhenItsTwinGoes). Only references that resolved to nothing change, so no corpus model changes (Tier F on the PR); this record lists the designed case."
