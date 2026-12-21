@@ -1906,7 +1906,8 @@ class TestProfileSlidThroughTheMitre(PipeCase):
         self.assertEqual(len(shape.Solids), 1)
         self.assertLess(abs(shape.Volume - onshape), band, shape.Volume)
         centre, normal = end
-        caps = [f for f in shape.Faces if f.Surface.__class__.__name__ == "Plane"]
+        # Planar faces: a retried mitre's leg after is a NURBS copy, its cap a planar B-spline
+        caps = [f for f in shape.Faces if f.findPlane() is not None]
         near = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
         self.assertLess((near.CenterOfMass - V(*centre)).Length, 1e-4, near.CenterOfMass)
         self.assertAlmostEqual(abs(near.normalAt(0, 0).dot(V(*normal))), 1, 6)
@@ -1928,8 +1929,13 @@ class TestProfileSlidThroughTheMitre(PipeCase):
         self.assertLess(abs(v - 20 * math.pi**2 - 80 * math.pi), AREA * abs(slide) + 3e-4)
 
     def testLineJustBehind(self):
-        """1.1e-5: just over the gate (a slide of 1e-3 to 0.01 refuses: the two cuts' common parts differ)."""
+        """1.1e-5: just over the gate."""
         self.assertLineSlide(-1.1e-5)
+
+    def testLineAHundredthBehind(self):
+        """0.01: the first pass's two cuts take different common parts (the legs' end sections 0.01 apart); the
+        retry with the line as a NURBS copy builds. A slide of 1e-3 still refuses (a self-crossing wire)."""
+        self.assertLineSlide(-0.01)
 
     def testLineATenthBehind(self):
         self.assertLineSlide(-0.1)
@@ -1941,3 +1947,49 @@ class TestProfileSlidThroughTheMitre(PipeCase):
     def testBendJustBehind(self):
         """A slide of 1.1e-5: Onshape's slide 0 (row 3a) 8506.131019 within area x slide and 3a's own 0.021."""
         self.assertCarried("bend", -1.1e-5, 8506.131019, 81 * math.pi * 1.1e-5 + 0.025, ((16 - 1.1e-5, 0, 25), (1, 0, 0)))
+
+    def testBendAThousandthBehind(self):
+        """A slide of 1e-3, in the band where the first pass's cuts disagree: built by the retry, within area x
+        slide and 3a's own 0.021 of Onshape's slide 0."""
+        self.assertCarried("bend", -1e-3, 8506.131019, 81 * math.pi * 1e-3 + 0.025, ((16 - 1e-3, 0, 25), (1, 0, 0)))
+
+    def testBendAHundredthBehind(self):
+        self.assertCarried("bend", -0.01, 8506.131019, 81 * math.pi * 0.01 + 0.025, ((16 - 0.01, 0, 25), (1, 0, 0)))
+
+
+class TestProfileSlidBeyondTheGate(PipeCase):
+    """The skeptic of ops#1303 (iii), 3: sweeps the slid-profile gate also reaches, which failed on integration
+    ('Where the spine curves') and now build with slide 0's volume. A circle r 2 half behind a line of 5 along +y
+    that turns into a tangent quarter arc up to (0, 5, 20): 4 pi (5 + 5 pi). A rounded rectangle 4 x 2 (corner
+    r 0.5) half behind arc A: its area (8 - (4 - pi) / 4) times the arc's length 5 pi (the centroid is on the
+    path)."""
+
+    def assertSlid(self, edges, profile, volume):
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        pipe = self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertAlmostEqual(shape.Volume, volume, 3)
+
+    def testCircleBehindALineIntoAnArc(self):
+        edges = [Part.LineSegment(V(0, -10, 10), V(0, -5, 10)).toShape(),
+                 arc3((0, -5, 10), (0, -5, 20), (0, 5, 20)).toShape()]
+        profile = self.circle(r=2, placement=App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        self.assertSlid(edges, profile, 4 * math.pi * (5 + 5 * math.pi))
+
+    def testRoundedRectangleBehindAnArc(self):
+        sketch = self.body.newObject("Sketcher::SketchObject", "Profile")
+        sketch.MapMode = "Deactivated"
+        sketch.Placement = App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0)))
+        r, w, h = 0.5, 2.0, 1.0
+        for cx, cy, a0 in ((w - r, h - r, 0), (-w + r, h - r, 90), (-w + r, -h + r, 180), (w - r, -h + r, 270)):
+            sketch.addGeometry(Part.ArcOfCircle(Part.Circle(V(cx, cy, 0), V(0, 0, 1), r), math.radians(a0), math.radians(a0 + 90)))
+        for a, b in (((w - r, h), (-w + r, h)), ((-w, h - r), (-w, -h + r)), ((-w + r, -h), (w - r, -h)), ((w, -h + r), (w, h - r))):
+            sketch.addGeometry(Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0)))
+        self.doc.recompute()
+        edges = [arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()]
+        self.assertSlid(edges, sketch, (8 - (4 - math.pi) / 4) * 5 * math.pi)

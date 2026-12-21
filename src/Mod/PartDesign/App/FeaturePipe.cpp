@@ -5009,9 +5009,25 @@ Part::TopoShape sweepLegsAndMitre(
                 }
             }
             const double half = kink.before.Angle(kink.after) / 2;
-            extensions[index] = farthest * (std::tan(half) + 0.5);
-            reaches[index] = 1.25 * std::hypot(extensions[index], farthest)
-                + Precision::Confusion();
+            // A carried profile's leg (bsplineArcs) ends its section that far back along the tangent
+            // before (and the next leg starts its turned copy that far back along the tangent after):
+            // its extension runs that much further (and the reach with it), else the extension's tip
+            // falls short of the other leg by the slide (the skeptic of ops#1303 (iii), 4)
+            double back = 0;
+            if (carried) {
+                for (const Part::TopoShape& end : plain.ends) {
+                    TopExp_Explorer vertex(end.getShape(), TopAbs_VERTEX);
+                    if (vertex.More()) {
+                        back = std::max(
+                            back,
+                            std::abs(gp_Vec(kink.at, BRep_Tool::Pnt(TopoDS::Vertex(vertex.Current())))
+                                         .Dot(gp_Vec(kink.before)))
+                        );
+                    }
+                }
+            }
+            extensions[index] = farthest * (std::tan(half) + 0.5) + back;
+            reaches[index] = 1.25 * std::hypot(extensions[index], farthest) + Precision::Confusion();
             // Whether the section lies wholly on the inside of the turn: no point of it on the
             // outside of the turn's axis, beyond a sampling tolerance
             const gp_Vec inward = gp_Vec(kink.after) - gp_Vec(kink.before) * kink.after.Dot(kink.before);
@@ -5475,7 +5491,8 @@ Part::TopoShape sweepLegsAndMitre(
                     return refuse(MitreRefusal::Reason::Join, kink);
                 }
             }
-            else {
+            // The first pass's volume up to this kink, carried or not, for the retry's check
+            if (!retrying) {
                 exactJoined.push_back(volume(fused));
             }
             joined = fused;
@@ -5586,9 +5603,7 @@ Part::TopoShape sweepLegsAndMitre(
         return std::getenv("FREECAD_CH_FORCE_MITRE_RETRY") != nullptr;
 #endif
     }();
-    // A carried profile's legs (bsplineArcs) are not retried: all-NURBS copies of them gave silently
-    // wrong booleans whose volumes all added up (row 3b, notes/pipe-slid-profile-1303.md "(iii) measured")
-    if ((!exact.isNull() && !forced) || reachRefused || carried) {
+    if ((!exact.isNull() && !forced) || reachRefused) {
         return exact;
     }
     const MitreRefusal first = refusal;
@@ -5598,8 +5613,17 @@ Part::TopoShape sweepLegsAndMitre(
     };
     std::vector<Part::TopoShape> nurbsSolids;
     std::vector<Part::TopoShape> nurbsPlains;
+    // A carried profile's (bsplineArcs) first leg stays as swept, the legs after it go as NURBS
+    // copies: all-NURBS copies gave silently wrong booleans whose volumes all added up (row 3b at
+    // slide -0.25), and with the first leg as swept the two cuts' commons came back different for
+    // slides of 1e-4 to 1e-2 (the legs' end sections that far apart), right with the legs after it
+    // as copies (rows 2b and 3b, notes/pipe-slid-profile-1303.md "the band")
     for (const auto& [from, to] : {std::pair {&solids, &nurbsSolids}, std::pair {&plains, &nurbsPlains}}) {
         for (const Part::TopoShape& leg : *from) {
+            if (carried && to->empty()) {
+                to->push_back(leg);
+                continue;
+            }
             std::optional<Part::TopoShape> copy = nurbsCopy(leg);
             if (!copy) {
                 return keepFirst();
