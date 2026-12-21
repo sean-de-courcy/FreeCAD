@@ -51,6 +51,31 @@ class TopoShape;
  */
 PartExport bool fixKeepingNames(TopoShape& shape, const TopoShape& before);
 
+/** Gives a dress-up's result one topology where two boundary edges of a planar face touch
+ * within Precision::Confusion() (FreeCAD-CH, ops#1471).
+ *
+ * A fillet's band whose edge is tangent to a hole's circle on the same wall gave two topologies
+ * for one geometry, on last-bit noise of the input: where they overlap by a hair, OCCT's result
+ * (or the repair of an invalid one) splits both edges at the touch with a shared vertex; clear of
+ * each other by less than the tolerance, OCCT's valid result leaves them apart. This makes the
+ * second form the first: in the planar faces of \a shape, each pair of edges that come within
+ * Precision::Confusion() of each other at one isolated point inside both (not at a shared or end
+ * vertex, not along a stretch; seams and degenerate edges skipped) is split there, both edges at
+ * one new vertex, in the whole shape; an edge with several touches is cut at each. The split
+ * stands only if the result is valid with the same faces and one vertex and two edges more per
+ * touch; the pieces are named from the edges they split in their order along the edge, the rest
+ * keeps its names as fixKeepingNames() does (a failure to rename keeps the split). A result that
+ * already has the vertex finds no touch.
+ * A touch \a base already has, unsplit at the same point (its edges within 10 times
+ * Precision::Confusion()), is left alone: the dress-ups run on a copy of the base, so it is told by
+ * where it is. So a base touch on a face the dress-up rebuilds keeps the form OCCT gives it there,
+ * split or not; only the dress-up's own touches are made one form. Checks the feature's limit
+ * first (KernelBudget::stopIfPastDeadline()).
+ *
+ * @return the number of touches split (0: \a shape unchanged)
+ */
+PartExport int splitTouches(TopoShape& shape, const TopoShape& base);
+
 /// What checkDressUp() does with the base's faces, wires, edges and vertices outside its shells
 enum class LooseParts
 {
