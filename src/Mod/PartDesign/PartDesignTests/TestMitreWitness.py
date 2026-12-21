@@ -80,11 +80,17 @@ def reopen(path):
     # The migration recomputes at the open; a normal open, which doesn't, has its fillet rebuilt
     # (mitred now) with what depends on it. A second recompute after the migration would solve
     # the references it broke again, outside the migration.
-    if not os.environ.get("FREECAD_TEST_NAMING_REVISION_OFFSET"):
+    if not os.environ.get("FREECAD_TEST_NAMING_REVISION_OFFSET") and not os.environ.get("MM_NOTOUCH"):
         doc.getObject("Fillet").touch()
         doc.recompute()
     fillet = doc.getObject("Fillet")
-    res = {"faces": len(fillet.Shape.Faces), "datums": {}, "refs": {}}
+    res = {"faces": len(fillet.Shape.Faces), "datums": {}, "refs": {}, "valid": fillet.isValid()}
+    res["names"] = sorted(fillet.Shape.ElementMap.items())
+    res["geometry"] = [round(fillet.Shape.Volume, 6)] + [
+        [round(c, 6) for c in v.Point] for v in fillet.Shape.Vertexes
+    ] + [round(f.Area, 6) for f in fillet.Shape.Faces]
+    if os.environ.get("MM_SAVEAS"):
+        doc.saveAs(os.environ["MM_SAVEAS"])
     for obj in doc.Objects:
         if not obj.Name.startswith(("Point", "PlT")):
             continue
@@ -126,6 +132,9 @@ class TestMitreWitness(unittest.TestCase):
             "MM_BUILD",
             "MM_FILE",
             "MM_STALE",
+            "MM_SAVEAS",
+            "MM_NOTOUCH",
+            "FREECAD_TEST_FILLET_WITNESS",
         ):
             full.pop(key, None)
         full.update(env)
@@ -198,6 +207,82 @@ class TestMitreWitness(unittest.TestCase):
         points = {n: ok for n, ok in forced["datums"].items() if n.startswith("Point")}
         self.assertTrue(points, forced)
         self.assertFalse(any(points.values()), points)
+
+    def blended(self, name="blended.FCStd"):
+        path = os.path.join(self.work, name)
+        built = self.child(
+            "build", {"MM_BUILD": path, "FREECAD_TEST_FILLET_NO_VERTEX_MITRE": "1"}
+        )
+        self.assertTrue(built["valid"], built)
+        return path
+
+    @staticmethod
+    def points(result):
+        return {n: ok for n, ok in result["datums"].items() if n.startswith("Point")}
+
+    def testWitnessThrowsLeavesTheFilletBuilt(self):
+        # G16 (ops#1385 S4): the build without the mitres throws after it has run: no witness, so
+        # the mitre's losses veto the place picks as before, and the fillet's own result is the
+        # one it builds with the witness
+        path = self.blended()
+        forced = {"MM_FILE": path, "FREECAD_TEST_NAMING_REVISION_OFFSET": "1"}
+        held = self.child("held", forced)
+        thrown = self.child("thrown", dict(forced, FREECAD_TEST_FILLET_WITNESS="throw"))
+        off = self.child("off", dict(forced, FREECAD_TEST_FILLET_WITNESS="off"))
+        self.assertTrue(thrown["valid"], thrown)
+        self.assertEqual(thrown["geometry"], held["geometry"])
+        self.assertEqual(thrown["names"], held["names"])
+        # as with no witness at all: the same datums broken, and more than with the witness
+        self.assertEqual(self.points(thrown), self.points(off))
+        self.assertGreater(
+            sum(self.points(held).values()), sum(self.points(thrown).values()), (held, thrown)
+        )
+
+    def testWitnessLeavesTheSavedNamesAlone(self):
+        # G12 (ops#1385 S5): the witness names its build through the document's string hasher.
+        # Migrated and saved with and without it, the fillet's names and geometry, as read back
+        # from each saved file, are the same (names and geometry, not bytes)
+        path = self.blended()
+        forced = {"MM_FILE": path, "FREECAD_TEST_NAMING_REVISION_OFFSET": "1"}
+        saved = {}
+        for mode in ("on", "off"):
+            out = os.path.join(self.work, "saved-%s.FCStd" % mode)
+            env = dict(forced, MM_SAVEAS=out)
+            if mode == "off":
+                env["FREECAD_TEST_FILLET_WITNESS"] = "off"
+            self.child("migrate-" + mode, env)
+            saved[mode] = self.child("read-" + mode, {"MM_FILE": out, "MM_NOTOUCH": "1"})
+        self.assertEqual(saved["on"]["geometry"], saved["off"]["geometry"])
+        self.assertEqual(saved["on"]["names"], saved["off"]["names"])
+
+    def testPlacementWriteAtOpen(self):
+        # G13 (ops#1385 S3, probe 1): a fillet whose saved Placement is not bit-exact (ops#910). The
+        # Placement write at the open (positionByBaseFeature) writes the shape first, which spends
+        # the migration against the file's own shape; the fillet's own write then solves forward
+        # as a normal open does. The vertex datums come out as in the normal open
+        import zipfile
+
+        path = self.blended()
+        moved = os.path.join(self.work, "placement.FCStd")
+        with zipfile.ZipFile(path) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+            for item in src.infolist():
+                data = src.read(item.filename)
+                if item.filename == "Document.xml":
+                    text = data.decode("utf-8")
+                    start = text.index('<Object name="Fillet"', text.index("<ObjectData"))
+                    at = text.index('name="Placement"', start)
+                    px = text.index('Px="', at)
+                    end = text.index('"', px + 4)
+                    text = text[: px + 4] + "1e-09" + text[end:]
+                    data = text.encode("utf-8")
+                dst.writestr(item, data)
+        normal = self.child("normal", {"MM_FILE": path})
+        forced = self.child(
+            "forced", {"MM_FILE": moved, "FREECAD_TEST_NAMING_REVISION_OFFSET": "1"}
+        )
+        self.assertTrue(forced["valid"], forced)
+        self.assertEqual(forced["faces"], normal["faces"])
+        self.assertEqual(self.points(forced), self.points(normal))
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <memory>
@@ -696,6 +697,10 @@ Part::TopoShape Fillet::buildWitness(
     // own notes (a corner blend is expected: the mitres are off) never reach the fillet
     Part::FilletFallback::NestedBuildScope nested;
     Part::FilletFallback::NoVertexMitreScope noMitre;
+    // the outer build's join scope is still open in its write: the witness joins only in its own,
+    // as build() does, and its refine leaves the note the outer result is checked on (review)
+    Part::BlendSeamJoin::Closed outerJoin;
+    ResultCheck::KeepRefineNote refineNote(this);
     struct JoinOffKept
     {
         const bool kept = blendJoinOff;
@@ -704,6 +709,13 @@ Part::TopoShape Fillet::buildWitness(
             blendJoinOff = kept;
         }
     } joinOffKept;
+    // Test aid (TestMitreWitness, G12 and G16): "off" builds no witness; "throw" throws once the
+    // build has run, so the nested state must come back through the exception
+    const char* testWitness = std::getenv("FREECAD_TEST_FILLET_WITNESS");
+    const std::string testMode = testWitness ? testWitness : "";
+    if (testMode == "off") {
+        return {};
+    }
     // build()'s from its start: the join where the refine runs, and once more without it where
     // the refine left a joined group unmerged
     blendJoinOff = false;
@@ -722,6 +734,9 @@ Part::TopoShape Fillet::buildWitness(
         );
         if (error || shape.isNull()) {
             return {};
+        }
+        if (testMode == "throw") {
+            throw Base::RuntimeError("FREECAD_TEST_FILLET_WITNESS=throw");
         }
         Part::TopoShape refined = refineShapeIfActive(shape);
         if (!joinsMerged(refined, shape, joined)) {
@@ -932,7 +947,10 @@ App::DocumentObjectExecReturn* Fillet::build()
         const std::string blendNote = Part::FilletFallback::takeCornerBlend();
         // ops#1385 rule G-c: the witness for the solve in this write, on this compute's own base,
         // edges and radius (nothing re-resolved mid-solve)
-        if (!fileResult.isNull()) {
+        // only while the solve is still to come: a write before this one (the Placement write in
+        // positionByBaseFeature, S3) has spent it and stamped the shape current
+        const std::string& stampNow = _ElementMapVersion.getStrValue();
+        if (!fileResult.isNull() && !stampNow.empty() && stampNow != getCorrectElementMapVersion()) {
             witnessKept = fileResult;
             witnessBuild = [this, baseShape, witnessEdges, radius]() {
                 return buildWitness(baseShape, witnessEdges, radius);

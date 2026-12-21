@@ -1088,6 +1088,17 @@ Scope* Scope::current()
     return currentScope;
 }
 
+Closed::Closed()
+    : kept(currentScope)
+{
+    currentScope = nullptr;
+}
+
+Closed::~Closed()
+{
+    currentScope = kept;
+}
+
 void Scope::record(const Report& report)
 {
     surfaces.insert(surfaces.end(), report.surfaces.begin(), report.surfaces.end());
