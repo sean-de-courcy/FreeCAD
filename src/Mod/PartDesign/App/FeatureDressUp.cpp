@@ -1189,6 +1189,30 @@ std::vector<std::string> matchesOf(const Part::TopoShape& shape, const std::stri
     if (!out.empty()) {
         return out;
     }
+    // ops#1471 B2: none by the names above. The pick's twins told apart by their new ends
+    // (NameAncestry::isToldApartPieceOf), the pieces of an element its maker now makes two of,
+    // taken when two or more are found
+    for (const char* type : {"Edge", "Face"}) {
+        const int count = static_cast<int>(
+            shape.countSubShapes(type[0] == 'E' ? TopAbs_EDGE : TopAbs_FACE)
+        );
+        for (int i = 1; i <= count; ++i) {
+            const auto indexed = Data::IndexedName::fromConst(type, i);
+            for (const auto& [name, sids] : shape.getElementMappedNames(indexed)) {
+                if (Data::NameAncestry::isToldApartPieceOf(table.toPlain(name.toString()), pick)) {
+                    out.push_back(
+                        Data::ComplexGeoData::elementMapPrefix() + name.toString() + "."
+                        + indexed.toString()
+                    );
+                    break;
+                }
+            }
+        }
+        if (out.size() >= 2) {
+            return out;
+        }
+        out.clear();
+    }
     // ops#852: none by the names above. An element made from a sketch vertex that keeps one of
     // the picked one's edge ends (Sketcher's split renames the vertex at the split edge's end),
     // taken only when every element found so names the same vertices: two vertices that each

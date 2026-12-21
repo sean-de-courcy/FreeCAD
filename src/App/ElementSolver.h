@@ -225,6 +225,16 @@ public:
      */
     static bool isIndexPieceOf(std::string_view name, std::string_view oldName);
 
+    /** True if \a name is \a oldName told apart from its twins by connected elements it gained
+     * (ops#1471 B2): the same sections, the last one equal but for its connected elements, which
+     * \a oldName lacks (and its duplicate counter, which is empty or `0`) and \a name has, its
+     * counter unranked. The only element a maker made from its sources (a cut's floor round a
+     * boss) that an edit makes two of (the floor now crosses a notch): each piece is named after
+     * its own ends. One such name alone is not a piece (a helix's turn 1 against its lone turn,
+     * sweeps 16): callers take them as pieces only when two or more are found.
+     */
+    static bool isToldApartPieceOf(std::string_view name, std::string_view oldName);
+
     /// The top-level sections of \a name, split at every `|` that no `^` escapes. Views into
     /// \a name. An empty name has none.
     static std::vector<std::string_view> splitSections(std::string_view name);

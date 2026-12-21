@@ -1426,6 +1426,35 @@ bool NameAncestry::isIndexPieceOf(std::string_view name, std::string_view oldNam
     return isPieceOf(name, sections.front());
 }
 
+bool NameAncestry::isToldApartPieceOf(std::string_view name, std::string_view oldName)
+{
+    const auto as = splitSections(name);
+    const auto bs = splitSections(oldName);
+    if (as.empty() || as.size() != bs.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i + 1 < as.size(); ++i) {
+        if (as[i] != bs[i]) {
+            return false;
+        }
+    }
+    DecodedMappedSection x = decodeSection(as.back());
+    DecodedMappedSection y = decodeSection(bs.back());
+    const auto isEmpty = [](const std::vector<std::string>& names) {
+        return names.empty() || (names.size() == 1 && names.front() == Data::EMPTY_VALUE);
+    };
+    const auto lone = [](const std::string& count) {
+        return count.empty() || count == Data::EMPTY_VALUE || count == "0";
+    };
+    if (isEmpty(x.connectedElements) || !isEmpty(y.connectedElements) || !lone(y.duplicateCount)
+        || x.duplicateCount != y.duplicateCount) {
+        return false;
+    }
+    x.connectedElements.clear();
+    y.connectedElements.clear();
+    return x == y;
+}
+
 std::vector<int> NameAncestry::structuralSurvivors(
     std::string_view oldName,
     const std::vector<std::string>& candidates,
@@ -6714,6 +6743,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // is its cutter's, so the top agreement among the overlap survivors can drop every
         // piece in favour of an element generated from the old one (Task 2 PR 7's review).
         if (!oldName.empty()) {
+            const auto toldApart = [&](std::size_t k) {
+                const auto& names = pool.elements[k].names;
+                return std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return NameAncestry::isToldApartPieceOf(n, oldName);
+                });
+            };
+            std::vector<int> toldApartPieces;
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
                 const auto& names = pool.elements[k].names;
                 if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
@@ -6724,6 +6760,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     })) {
                     all.insert(static_cast<int>(k));
                 }
+                else if (allowed[k] && toldApart(k)) {
+                    toldApartPieces.push_back(static_cast<int>(k));
+                }
+            }
+            // ops#1471 B2: two or more told-apart names are the old element's pieces
+            if (toldApartPieces.size() >= 2) {
+                all.insert(toldApartPieces.begin(), toldApartPieces.end());
             }
         }
         // T1 for the name matches (the overlap's survivors are filtered above).
@@ -8204,12 +8247,21 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         std::vector<int> rejoins;
         bool unjoined = false;
         bool splitUnjoined = false;
+        // ops#1471 B2: the old element's twins told apart by their new ends, when two or more
+        const auto toldApart = [&](int k) {
+            const auto& names = pool.elements[k].names;
+            return std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                return NameAncestry::isToldApartPieceOf(n, oldName);
+            });
+        };
+        const bool toldApartPieces = !oldName.empty()
+            && std::count_if(state.candidates.begin(), state.candidates.end(), toldApart) >= 2;
         for (int k : state.candidates) {
             const auto& names = pool.elements[k].names;
             bool piece = std::any_of(names.begin(), names.end(), [&](const auto& n) {
                 return NameAncestry::isPieceOf(n, oldName)
                     || NameAncestry::isIndexPieceOf(n, oldName);
-            });
+            }) || (toldApartPieces && toldApart(k));
             // A piece of a profile join the pieces left again (ops#1149): what the join stood for
             // is all of them, so One never guesses one (G3)
             // A join that holds one of the pieces with pieces it didn't hold (one parted and

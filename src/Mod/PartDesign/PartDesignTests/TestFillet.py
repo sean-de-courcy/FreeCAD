@@ -2175,3 +2175,90 @@ class TestFilletSplitEdge(unittest.TestCase):
                 xs = [v.X for v in f.Vertexes]
                 blends.append((min(xs), max(xs)))
         self.assertEqual(sorted((round(a, 6), round(b, 6)) for a, b in blends), [(0, 18), (22, 40)])
+
+
+class TestFilletToldApartPieces(unittest.TestCase):
+    """ops#1471 B2 (F081's lost arc names): a nub, a cylinder r 5 high 10, with two notches 3 wide
+    and 2 across cut 6 deep from its top at x 4..7 and x -7..-4, then a pocket 7 deep over all of
+    it, whose floor (z 3) meets the nub's side in one circle, named by the cut after its two faces.
+    The circle is rounded r 0.5. The edit makes the pocket 4 deep: the floor (z 6) now crosses both
+    notches, so the cut makes two arcs from the same two faces, each told apart by its own ends,
+    and neither keeps the circle's name. The fillet takes both arcs, as it takes the pieces of a
+    split edge: each blend is a torus about the nub's axis, major radius 4.5, minor 0.5, centre
+    z 5.5, and the result is the round built on the two arcs directly. Designed geometry only."""
+
+    def setUp(self):
+        self.doc = FreeCAD.newDocument("PartDesignTestFilletToldApartPieces")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def testFilletTakesBothArcsOfTheSplitCircle(self):
+        V = FreeCAD.Vector
+        body = self.doc.addObject("PartDesign::Body", "Body")
+
+        def sketch(z):
+            s = body.newObject("Sketcher::SketchObject", "Sketch")
+            s.AttachmentSupport = [(body.Origin.OriginFeatures[3], "")]
+            s.MapMode = "FlatFace"
+            s.AttachmentOffset = FreeCAD.Placement(V(0, 0, z), FreeCAD.Rotation())
+            return s
+
+        def rect(s, x0, y0, x1, y1):
+            pts = [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+            for i in range(4):
+                s.addGeometry(Part.LineSegment(pts[i], pts[(i + 1) % 4]))
+
+        def rims(shape, z):
+            return [
+                "Edge%d" % (i + 1)
+                for i, e in enumerate(shape.Edges)
+                if isinstance(e.Curve, Part.Circle)
+                and abs(e.Curve.Radius - 5) < 1e-9
+                and abs(e.BoundBox.ZMin - z) < 1e-9
+                and abs(e.BoundBox.ZMax - z) < 1e-9
+            ]
+
+        s1 = sketch(0)
+        s1.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 5))
+        nub = body.newObject("PartDesign::Pad", "Nub")
+        nub.Profile = s1
+        nub.Length = 10
+        s2 = sketch(10)
+        rect(s2, 4, -1, 7, 1)
+        rect(s2, -7, -1, -4, 1)
+        notches = body.newObject("PartDesign::Pocket", "Notches")
+        notches.Profile = s2
+        notches.Length = 6
+        s3 = sketch(10)
+        rect(s3, -8, -8, 8, 8)
+        cut = body.newObject("PartDesign::Pocket", "Cut")
+        cut.Profile = s3
+        cut.Length = 7
+        self.doc.recompute()
+        picked = rims(cut.Shape, 3)
+        self.assertEqual(len(picked), 1)
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (cut, picked)
+        fillet.Radius = 0.5
+        self.doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+
+        cut.Length = 4
+        self.doc.recompute()
+
+        arcs = rims(cut.Shape, 6)
+        self.assertEqual(len(arcs), 2)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertEqual(sorted(fillet.Base[1]), sorted(arcs))
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        tori = [f.Surface for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
+        self.assertEqual(len(tori), 2)
+        for t in tori:
+            self.assertAlmostEqual(t.MajorRadius, 4.5, delta=1e-7)
+            self.assertAlmostEqual(t.MinorRadius, 0.5, delta=1e-7)
+            self.assertAlmostEqual(t.Center.z, 5.5, delta=1e-7)
+            self.assertLess(abs(abs(t.Axis.z) - 1), 1e-9)
+        direct = cut.Shape.makeFillet(0.5, [cut.Shape.getElement(a) for a in arcs])
+        self.assertAlmostEqual(shape.Volume, direct.Volume, delta=1e-6)
