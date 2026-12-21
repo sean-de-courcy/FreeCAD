@@ -7036,6 +7036,28 @@ class SplitConcaveDressUpTest(unittest.TestCase):
                 with self.subTest(kind=kind, size=d):
                     self.asUnsplit(split, plain, kind, d, pick)
 
+    def testFillsOverlapOnAMiddlePiece(self):
+        """Review prg2-r1 T1: the same channel with the floor split at y 4 and y 6, so both fills
+        reach a middle piece neither sits on; at 2.5 and 3 they stay apart (built as the unsplit
+        channel), at 3.5 and 3.9 they overlap there (refused, as the unsplit channel)"""
+        risers = [Part.makeBox(10, 2, 6, V(0, 0, 4)), Part.makeBox(10, 2, 6, V(0, 8, 4))]
+        plain = self.floor().fuse(risers[0]).fuse(risers[1]).removeSplitter()
+        split = (
+            Part.makeBox(10, 4, 4)
+            .fuse(Part.makeBox(10, 2, 4, V(0, 4, 0)))
+            .fuse(Part.makeBox(10, 4, 4, V(0, 6, 0)))
+            .fuse(risers[0])
+            .fuse(risers[1])
+        )
+
+        def pick(body):
+            return self.concave(body, 2.0) + self.concave(body, 8.0)
+
+        for kind in ("chamfer", "fillet"):
+            for d in (2.5, 3.0, 3.5, 3.9):
+                with self.subTest(kind=kind, size=d):
+                    self.asUnsplit(split, plain, kind, d, pick)
+
     def testCylinderSplitByACircle(self):
         """A boss of radius 5 on a plate 20 x 20 x 3, stacked as two cylinders split at z 5: the
         concave foot circle rounded or chamfered 3 runs past the split onto the upper piece"""
