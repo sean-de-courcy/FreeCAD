@@ -2104,6 +2104,13 @@ class TestFilletSplitEdge(unittest.TestCase):
         FreeCAD.closeDocument(self.doc.Name)
 
     def testSplitPickedEdgeKeepsBoth(self):
+        """Splitting the sketch line under a filleted edge keeps the round on both pieces.
+
+        Named difference from Onshape (ops#1471, oracle ore9): on the same edit,
+        Onshape keeps the fillet on the left piece only, with no warning. FreeCAD-CH
+        keeps both pieces on purpose, since that is the result that survives the edit
+        (c909's ruling, ops#1471 comment 7913973680). Don't change it to match.
+        """
         import Sketcher
 
         V = FreeCAD.Vector
