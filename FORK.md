@@ -689,7 +689,8 @@ names it.
 | `fix/i1477-transformed-reject-timer` | fix | ops#1477 | - | `fix/i1473-gui-suites` `95f4676603` | `afeb6bf405` (fork PR 754), 2026-12-20 | never (fork GUI fix; Cancel right after a change in a pattern dialog drops its pending update first) |
 | `fix/i1434-dialog-open-speed` | fix | ops#1434 | - | `integration` `afe7b78b46` | `9ec35e8caf` (fork PR 744), 2026-12-20 | never (fork GUI speed-up: a dialog's open and Cancel move only the bar's row in the Features list; the card tidies with one walk) |
 | `fix/i1464-rim-order` | fix | ops#1464 | fork PR 736 | `fix/i1464-rim-names` `091278bb6f` | `6d84277068` (fork PR 740), 2026-12-21 | never (fork tests: the ribbed-rim cases break loud until ops#1472) |
-| `fix/i1472-pick-neighbours` | fix | ops#1472 | fork PR 740 | `fix/i1464-rim-order` `66e869bcac` | (fork PR 745) | never (fork tests: the ribbed-rim cases resolve warned) |
+| `fix/i1472-pick-neighbours` | fix | ops#1472 | fork PR 740 | `fix/i1464-rim-order` `66e869bcac` | `273358b016` (fork PR 745), 2026-12-21 | never (fork tests: the ribbed-rim cases resolve warned) |
+| `fix/i1385-keep-name` | fix | ops#1385 | - | `integration` `ea729343c8` | (fork PR 743) | never (fork fix; a migration's pass-through refusal keeps the reference's saved name) |
 
 ## Fork-only commits in carried topics
 
