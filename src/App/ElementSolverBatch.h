@@ -373,6 +373,17 @@ using MakerReplacementsFunction
     = const Data::MakerReplacements* (*)(const DocumentObject* maker);
 AppExport void setMakerReplacementsFunction(MakerReplacementsFunction function);
 
+/** The fillet witness (ops#1385 P2b, rule G-c, `notes\mitre-witness-1385.md`): true only when
+ * \a maker is a fillet holding the result loaded from the file (an old naming stamp) and the
+ * fillet built again from its present input, edges and radius with the vertex mitre off equals
+ * that result element by element at \a diagonal (the place picks' bound) and in volume. Any
+ * other answer, an exception or no hook: false, and the veto's votes stand. \a why says which.
+ * Part sets it.
+ */
+using MakerWitnessFunction
+    = bool (*)(const DocumentObject* maker, double diagonal, std::string* why);
+AppExport void setMakerWitnessFunction(MakerWitnessFunction function);
+
 /** ElementUpToFacesFunction's answer for the far piece \a element (`Face7`) of \a geo's shape,
  * whose fingerprint is \a fingerprint, at its inside point or else its centre: false when the
  * element isn't a far piece (none of its names is a marked projection, PRJ and MOD), has no

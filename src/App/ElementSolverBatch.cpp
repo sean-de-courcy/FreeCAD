@@ -64,6 +64,7 @@ ElementSweepDirectionFunction elementSweepDirectionFunction = nullptr;
 ElementUpToFacesFunction elementUpToFacesFunction = nullptr;
 ElementUpToPathFunction elementUpToPathFunction = nullptr;
 MakerReplacementsFunction makerReplacementsFunction = nullptr;
+MakerWitnessFunction makerWitnessFunction = nullptr;
 ElementEndFacesFunction elementEndFacesFunction = nullptr;
 
 struct MigrationCounts
@@ -659,6 +660,11 @@ void setElementUpToPathFunction(ElementUpToPathFunction function)
 void setMakerReplacementsFunction(MakerReplacementsFunction function)
 {
     makerReplacementsFunction = function;
+}
+
+void setMakerWitnessFunction(MakerWitnessFunction function)
+{
+    makerWitnessFunction = function;
 }
 
 void countReferenceMigration(const DocumentObject* owner, MigrationOutcome outcome)
@@ -2460,6 +2466,32 @@ bool solveElementReferences(DocumentObject* feature,
                     return false;
                 }
                 accounted(*entry, tie);
+            }
+            // G-c (ops#1385, `notes\mitre-witness-1385.md`): the ties alone never clear a vote (the
+            // ruling on review r3: a voter-free witness first). Only the target fillet's own map,
+            // and only if its no-mitre rebuild equals the result the file holds: nothing the
+            // place picks read moved between save and open.
+            if (!blended.empty() || !rounds.empty()) {
+                const auto* own = makerReplacementsFunction ? makerReplacementsFunction(geo) : nullptr;
+                bool ownOnly = own != nullptr;
+                for (const auto& corner : blended) {
+                    ownOnly = ownOnly && corner.first == own;
+                }
+                for (const auto& round : rounds) {
+                    ownOnly = ownOnly && round.second.map == own;
+                }
+                std::string why;
+                if (!ownOnly) {
+                    FC_LOG("mitre losses of another maker than the target: the veto stands (ops#1385)");
+                    placesHold = false;
+                    return false;
+                }
+                if (!makerWitnessFunction || !makerWitnessFunction(geo, diagonal, &why)) {
+                    FC_LOG("no fillet witness (" << why << "): the veto stands (ops#1385)");
+                    placesHold = false;
+                    return false;
+                }
+                FC_LOG("fillet witness: " << why << " (ops#1385)");
             }
         }
         return *placesHold;
