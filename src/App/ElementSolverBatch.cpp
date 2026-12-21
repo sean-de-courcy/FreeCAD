@@ -2486,7 +2486,7 @@ bool solveElementReferences(DocumentObject* feature,
                     placesHold = false;
                     return false;
                 }
-                if (!makerWitnessFunction || !makerWitnessFunction(geo, diagonal, &why)) {
+                if (!makerWitnessFunction || !makerWitnessFunction(geo, diagonal, tolerances, continuationDistance, &why)) {
                     FC_LOG("no fillet witness (" << why << "): the veto stands (ops#1385)");
                     placesHold = false;
                     return false;

@@ -1897,6 +1897,41 @@ UncountedTime::~UncountedTime()
     }
 }
 
+OwnBudget::OwnBudget()
+    : active(scopeDepth > 0 && !onWorker)
+{
+    if (active) {
+        cpuStart = scopeCpuStart;
+        workerCpu = scopeWorkerCpu;
+        deadline = scopeDeadline;
+        fired = scopeFired;
+        stopIsOptional = limitStopIsOptional;
+        stopped = limitStopped;
+        cpu = ownCpuSeconds();
+        wall = Clock::now();
+        scopeCpuStart = cpu;
+        scopeWorkerCpu = 0.0;
+        scopeDeadline = wall
+            + std::chrono::duration_cast<Clock::duration>(
+                            std::chrono::duration<double>(wallBackstop * std::max(0.0, scopeLimit))
+            );
+        limitStopIsOptional = false;
+        limitStopped = false;
+    }
+}
+
+OwnBudget::~OwnBudget()
+{
+    if (active && scopeDepth > 0) {
+        scopeCpuStart = cpuStart + std::max(0.0, ownCpuSeconds() - cpu);
+        scopeWorkerCpu = workerCpu;
+        scopeDeadline = deadline + (Clock::now() - wall);
+        scopeFired = std::move(fired);
+        limitStopIsOptional = stopIsOptional;
+        limitStopped = stopped;
+    }
+}
+
 bool inScope()
 {
     return scopeDepth > 0 && !onWorker;

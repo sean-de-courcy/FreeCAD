@@ -26,6 +26,7 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -450,6 +451,292 @@ struct BlendJoinOff
 };
 }  // namespace
 
+App::DocumentObjectExecReturn* Fillet::buildShape(
+    const Part::TopoShape& baseShape,
+    std::vector<Part::TopoShape> edges,
+    double radius,
+    const Fillet* refiner,
+    const Part::BlendSeamJoin::Scope* joined,
+    const Part::FilletFallback::Recorder& recorder,
+    Part::TopoShape& shape,
+    std::shared_ptr<const Data::MakerReplacements>& mitred
+)
+{
+    // ops#655: with tangent propagation off, an edge whose tangent chain goes on is cut
+    // Onshape's way after the others are filleted
+    std::vector<Part::TopoShape> runOut = TangentPropagation.getValue()
+        ? std::vector<Part::TopoShape>()
+        : takeChainedEdges(baseShape, edges, radius);
+    // ops#883: an arc's round runs on along its torus past an unpicked straight neighbour;
+    // OCCT rounds the arc with the others, then the neighbour's corner is put back and cut
+    const auto arcRunOns = runOut.empty()
+        ? std::vector<std::array<TopoDS_Shape, 3>>()
+        : takeArcRunOns(baseShape, edges, runOut, radius);
+    // ops#1374: the map of this call only
+    mitred.reset();
+    shape = makeTopoShape();
+    // ops#1303 step 9: no earlier feature's context is judged on this one's result
+    Part::FilletFallback::contractForget();
+    if (edges.empty()) {
+        shape = baseShape;
+    }
+    else {
+        shape.makeElementFillet(baseShape, edges, radius, radius);
+        mitred = Part::FilletFallback::takeMitred();
+    }
+    if (shape.isNull()) {
+        return new App::DocumentObjectExecReturn(
+            QT_TRANSLATE_NOOP("Exception", "Resulting shape is null")
+        );
+    }
+    if (!arcRunOns.empty()) {
+        shape = applyArcRunOns(shape, baseShape, arcRunOns, makeTopoShape());
+    }
+
+    // Limiting every tolerance to Precision::Confusion() used to be the repair: it opened the
+    // gaps a fillet closes with larger tolerances, turning valid fillets into invalid solids,
+    // and edited sub-shapes shared with the base shape in place (ops#12). The repair works on
+    // a copy and keeps the names of the elements it doesn't change (ops#168). A result that is
+    // invalid and can't be repaired without changing its solids or its surface fails the
+    // feature, as it did up to 0.21, instead of breaking the features after it. The check is
+    // the full one: BRepAlgo::IsValid on the new faces passed OCCT's two-solid result of an
+    // overlong full round (ops#297).
+    // Solids and shells only, as OCCT returns them: a later feature fails on a BaseFeature's
+    // loose faces (ops#303)
+    if (!Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
+        return new App::DocumentObjectExecReturn(
+            QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
+        );
+    }
+    // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
+    // repaired result passes only where it reads as the round, c909). Not after an arc's
+    // run-on, which changed the shape past the round's definition
+    const std::string unmet = !edges.empty() && arcRunOns.empty()
+        ? Part::FilletFallback::contractUnmet(shape.getShape())
+        : std::string();
+    // OCCT fills a recess its band crosses, in a valid solid (ops#393)
+    if (!edges.empty()) {
+        ResultCheck::stopIfPastTheLimit("The fillet's check for a filled recess");
+    }
+    const std::string filled
+        = edges.empty() ? std::string() : Part::filledPocket(shape, baseShape, edges, radius);
+    if (!filled.empty()) {
+        return new App::DocumentObjectExecReturn("The fillet " + filled);
+    }
+    // OCCT stopping a hair short of a step drops the step's upper part, in a valid solid
+    // (ops#603). Not for a round the exact construction rolled on over a tangent edge: it
+    // covers its face beyond the band this check allows a direct round, and the construction
+    // measured what it cut or fused against the tool's closed form (ops#640, #47 at R1 7, r 4)
+    const bool checkLost = !edges.empty() && !recorder.rolledOn();
+    if (checkLost) {
+        ResultCheck::stopIfPastTheLimit("The fillet's check for lost material");
+    }
+    const std::string lost
+        = checkLost ? Part::lostMaterial(shape, baseShape, edges, radius) : std::string();
+    // ops#990 (HNY-DSN #108, #111): where OCCT's valid round overflows a narrow strip onto a
+    // dip no ball fits into, it rolls on and bridges the dip, and drops a part of the base;
+    // Onshape builds the plain round there. The same selection once more, OCCT's result
+    // refused, so the exact construction is asked; its result stands only where it passes
+    // the same checks. Only where OCCT built it and nothing else changed the shape; where the
+    // construction refuses or throws, the check's error stands
+    // A result that is not the round of its radius takes the same road (ops#1303 step 8)
+    bool rebuilt = false;
+    if ((!lost.empty() || !unmet.empty()) && !recorder.built() && runOut.empty()
+        && arcRunOns.empty()) {
+        ResultCheck::stopIfPastTheLimit("The fillet's exact construction after its check");
+        TopoShape again = makeTopoShape();
+        try {
+            Part::FilletFallback::RefusedResultScope refusedScope;
+            again.makeElementFillet(baseShape, edges, radius, radius);
+        }
+        catch (const Base::Exception&) {
+            again = TopoShape();
+        }
+        catch (const Standard_Failure&) {
+            again = TopoShape();
+        }
+        auto mitredAgain = Part::FilletFallback::takeMitred();
+        rebuilt = recorder.built() && !again.isNull()
+            && Part::checkDressUp(again, baseShape, Part::LooseParts::drop)
+            && Part::FilletFallback::contractUnmet(again.getShape()).empty()
+            && Part::filledPocket(again, baseShape, edges, radius).empty()
+            && (recorder.rolledOn()
+                || Part::lostMaterial(again, baseShape, edges, radius).empty());
+        if (rebuilt) {
+            shape = again;
+            mitred = std::move(mitredAgain);
+        }
+    }
+    if (!lost.empty() && !rebuilt) {
+        return new App::DocumentObjectExecReturn("The fillet " + lost);
+    }
+    if (!unmet.empty() && !rebuilt) {
+        return new App::DocumentObjectExecReturn(unmet);
+    }
+    // OCCT bridges a hole or pocket the band crosses with a B-spline (ops#604 gap 3a)
+    if (!edges.empty()) {
+        ResultCheck::stopIfPastTheLimit("The fillet's check for a bridged recess");
+    }
+    const std::string bridged
+        = edges.empty() ? std::string() : Part::bridgedRecess(shape, baseShape, edges, radius);
+    if (!bridged.empty()) {
+        // Onshape's round there is the plain round cut by the openings: the exact
+        // construction, below the limit, where it builds a result without a bridge (ops#993).
+        // Not with an arc's run-on (ops#883), which the construction doesn't build
+        TopoShape exact = shape;
+        if (!arcRunOns.empty()
+            || !Part::FilletFallback::buildAcrossRecess(
+                exact,
+                baseShape,
+                edges,
+                radius,
+                Part::OpCodes::Fillet
+            )
+            || !Part::checkDressUp(exact, baseShape, Part::LooseParts::drop)
+            || !Part::filledPocket(exact, baseShape, edges, radius).empty()
+            || (!recorder.rolledOn()
+                && !Part::lostMaterial(exact, baseShape, edges, radius).empty())
+            || !Part::bridgedRecess(exact, baseShape, edges, radius).empty()) {
+            return new App::DocumentObjectExecReturn("The fillet" + bridged);
+        }
+        shape = exact;
+        mitred.reset();  // another build's shape (ops#1374)
+        // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+        // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+        if (const std::string late
+            = Part::FilletFallback::contractLate(shape.getShape(), "recess", false);
+            !late.empty()) {
+            return new App::DocumentObjectExecReturn(late);
+        }
+    }
+    // ops#1343: a boss arc's and a hole arc's rounds meet at their sharp corner as Onshape's,
+    // without OCCT's corner face. Only on OCCT's own result once every check above passed it
+    // (no exact construction, no rebuild, no run-on), and only where this compute's refine
+    // runs: it merges the patch's splits, and the patch stands only if the refined result is
+    // valid, one solid, and one face per corner fewer than OCCT's refined
+    if (!edges.empty() && runOut.empty() && arcRunOns.empty() && !recorder.built() && !rebuilt
+        && bridged.empty() && (refiner ? refiner : this)->Refine.getValue()
+        && (!joined || joined->empty())) {
+        ResultCheck::stopIfPastTheLimit("The fillet's corners of two arcs");
+        const auto [patched, corners]
+            = patchArcCorners(shape, baseShape, edges, radius, makeTopoShape());
+        if (corners > 0) {
+            const Fillet* refining = refiner ? refiner : this;
+            const Part::TopoShape occtRefined = refining->refineShapeIfActive(shape);
+            const Part::TopoShape patchedRefined = refining->refineShapeIfActive(patched);
+            const TopoDS_Shape& refinedShape = patchedRefined.getShape();
+            int solids = 0;
+            for (TopExp_Explorer xp(refinedShape, TopAbs_SOLID); xp.More(); xp.Next()) {
+                ++solids;
+            }
+            if (!refinedShape.IsNull() && solids == 1
+                && BRepCheck_Analyzer(refinedShape).IsValid()
+                && patchedRefined.countSubShapes(TopAbs_FACE)
+                    == occtRefined.countSubShapes(TopAbs_FACE) - corners) {
+                shape = patched;
+                // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
+                // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+                if (const std::string late
+                    = Part::FilletFallback::contractLate(shape.getShape(), "corners", false);
+                    !late.empty()) {
+                    return new App::DocumentObjectExecReturn(late);
+                }
+            }
+        }
+    }
+    // ops#655: each chained edge's fillet runs straight on until it leaves the body (GB13)
+    for (const auto& edge : runOut) {
+        const TopoDS_Shape tool = runOutCut(
+            shape.getShape(),
+            baseShape.getShape(),
+            TopoDS::Edge(edge.getShape()),
+            radius,
+            true
+        );
+        if (tool.IsNull()) {
+            continue;
+        }
+        TopoShape cut = makeTopoShape();
+        cut.makeElementCut({shape, makeTopoShape(tool)});
+        shape = cut;
+        mitred.reset();  // another build's shape (ops#1374)
+    }
+    if (!runOut.empty() && !Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
+        return new App::DocumentObjectExecReturn(
+            QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
+        );
+    }
+    // ops#1471: a band's edge that touches another edge within the tolerance gets one
+    // topology, the two split at a shared vertex, whichever side of the touch the input's last
+    // bits fall on. Not with a mitre's record, which names the shape as it is (ops#1374)
+    if (!edges.empty() && !mitred) {
+        Part::splitTouches(shape, baseShape);
+    }
+    // a run-out cut changes the volume past the round's: its rounds are judged, not its dV
+    if (!runOut.empty()) {
+        // ops#1303 step 9: the contract's verdict on the shape that stands (after the touch
+        // split above, ops#1471), report-only
+        // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
+        if (const std::string late
+            = Part::FilletFallback::contractLate(shape.getShape(), "runout", true);
+            !late.empty()) {
+            return new App::DocumentObjectExecReturn(late);
+        }
+    }
+    return App::DocumentObject::StdReturn;
+}
+
+Part::TopoShape Fillet::buildWitness(
+    const Part::TopoShape& baseShape,
+    const std::vector<Part::TopoShape>& edges,
+    double radius
+)
+{
+    // S4: this thread's fillet state as the outer build left it, back when the witness ends; its
+    // own notes (a corner blend is expected: the mitres are off) never reach the fillet
+    Part::FilletFallback::NestedBuildScope nested;
+    Part::FilletFallback::NoVertexMitreScope noMitre;
+    struct JoinOffKept
+    {
+        const bool kept = blendJoinOff;
+        ~JoinOffKept()
+        {
+            blendJoinOff = kept;
+        }
+    } joinOffKept;
+    // build()'s from its start: the join where the refine runs, and once more without it where
+    // the refine left a joined group unmerged
+    blendJoinOff = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::optional<Part::BlendSeamJoin::Scope> joinScope;
+        if (!blendJoinOff && Refine.getValue()) {
+            joinScope.emplace();
+        }
+        const Part::BlendSeamJoin::Scope* joined = joinScope ? &*joinScope : nullptr;
+        Part::FilletFallback::Recorder recorder;
+        const ChainOrder order(getBaseObject(/*silent=*/true));
+        Part::TopoShape shape;
+        std::shared_ptr<const Data::MakerReplacements> mitred;  // discarded: never the record
+        std::unique_ptr<App::DocumentObjectExecReturn> error(
+            buildShape(baseShape, edges, radius, nullptr, joined, recorder, shape, mitred)
+        );
+        if (error || shape.isNull()) {
+            return {};
+        }
+        Part::TopoShape refined = refineShapeIfActive(shape);
+        if (!joinsMerged(refined, shape, joined)) {
+            blendJoinOff = true;
+            continue;
+        }
+        nameJoinedBlends(refined, shape, baseShape, joined);
+        if (!isSingleSolidRuleSatisfied(refined.getShape())) {
+            return {};
+        }
+        return getSolid(refined);
+    }
+    return {};
+}
+
 App::DocumentObjectExecReturn* Fillet::build()
 {
     // FreeCAD-CH ops#654 T3: re-run at a pattern's instance, on its base and edges
@@ -460,6 +747,27 @@ App::DocumentObjectExecReturn* Fillet::build()
     // re-entrant run (a pattern's instance, a studio owner's try) leaves the fillet's own alone
     if (!reapplying) {
         mitreRecord.clear();
+    }
+    // ops#1385 rule G-c (skeptic S2): the witness belongs to this compute's own write only, and
+    // only to a compute that began on the shape loaded from the file (an old naming stamp):
+    // cleared here and at every exit, as the mitre record is. A re-entrant run leaves it alone
+    struct WitnessClear
+    {
+        Fillet* fillet;
+        ~WitnessClear()
+        {
+            fillet->witnessClear();
+        }
+    };
+    std::optional<WitnessClear> witnessGuard;
+    Part::TopoShape fileResult;
+    if (!reapplying) {
+        witnessClear();
+        witnessGuard.emplace(WitnessClear {this});
+        const std::string& stamp = _ElementMapVersion.getStrValue();
+        if (!stamp.empty() && stamp != getCorrectElementMapVersion() && !Shape.getShape().isNull()) {
+            fileResult = Shape.getShape();
+        }
     }
     // FreeCAD-CH ops#654 P8a: a studio feature over several parts computes no shape of its own;
     // its steps read its parameters, and one whose part failed passes its base through (O2)
@@ -508,6 +816,8 @@ App::DocumentObjectExecReturn* Fillet::build()
             QT_TRANSLATE_NOOP("Exception", "Fillet radius must be greater than zero")
         );
     }
+    // The witness's edges: as picked, before the run-outs take their chains (ops#1385)
+    const std::vector<Part::TopoShape> witnessEdges = fileResult.isNull() ? std::vector<Part::TopoShape>() : edges;
 
     if (!reapplying) {
         this->positionByBaseFeature();
@@ -549,225 +859,10 @@ App::DocumentObjectExecReturn* Fillet::build()
             this->Shape.setValue(getSolid(shape));
             return App::DocumentObject::StdReturn;
         }
-        // ops#655: with tangent propagation off, an edge whose tangent chain goes on is cut
-        // Onshape's way after the others are filleted
-        std::vector<Part::TopoShape> runOut = TangentPropagation.getValue()
-            ? std::vector<Part::TopoShape>()
-            : takeChainedEdges(baseShape, edges, radius);
-        // ops#883: an arc's round runs on along its torus past an unpicked straight neighbour;
-        // OCCT rounds the arc with the others, then the neighbour's corner is put back and cut
-        const auto arcRunOns = runOut.empty()
-            ? std::vector<std::array<TopoDS_Shape, 3>>()
-            : takeArcRunOns(baseShape, edges, runOut, radius);
-        // ops#1374: the map of this call only
         std::shared_ptr<const Data::MakerReplacements> mitred;
-        // ops#1303 step 9: no earlier feature's context is judged on this one's result
-        Part::FilletFallback::contractForget();
-        if (edges.empty()) {
-            shape = baseShape;
-        }
-        else {
-            shape.makeElementFillet(baseShape, edges, Radius.getValue(), Radius.getValue());
-            mitred = Part::FilletFallback::takeMitred();
-        }
-        if (shape.isNull()) {
-            return new App::DocumentObjectExecReturn(
-                QT_TRANSLATE_NOOP("Exception", "Resulting shape is null")
-            );
-        }
-        if (!arcRunOns.empty()) {
-            shape = applyArcRunOns(shape, baseShape, arcRunOns, makeTopoShape());
-        }
-
-        // Limiting every tolerance to Precision::Confusion() used to be the repair: it opened the
-        // gaps a fillet closes with larger tolerances, turning valid fillets into invalid solids,
-        // and edited sub-shapes shared with the base shape in place (ops#12). The repair works on
-        // a copy and keeps the names of the elements it doesn't change (ops#168). A result that is
-        // invalid and can't be repaired without changing its solids or its surface fails the
-        // feature, as it did up to 0.21, instead of breaking the features after it. The check is
-        // the full one: BRepAlgo::IsValid on the new faces passed OCCT's two-solid result of an
-        // overlong full round (ops#297).
-        // Solids and shells only, as OCCT returns them: a later feature fails on a BaseFeature's
-        // loose faces (ops#303)
-        if (!Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
-            return new App::DocumentObjectExecReturn(
-                QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
-            );
-        }
-        // ops#1303 step 8: the dress-up contract on what the feature gets, after the repair (a
-        // repaired result passes only where it reads as the round, c909). Not after an arc's
-        // run-on, which changed the shape past the round's definition
-        const std::string unmet = !edges.empty() && arcRunOns.empty()
-            ? Part::FilletFallback::contractUnmet(shape.getShape())
-            : std::string();
-        // OCCT fills a recess its band crosses, in a valid solid (ops#393)
-        if (!edges.empty()) {
-            ResultCheck::stopIfPastTheLimit("The fillet's check for a filled recess");
-        }
-        const std::string filled
-            = edges.empty() ? std::string() : Part::filledPocket(shape, baseShape, edges, radius);
-        if (!filled.empty()) {
-            return new App::DocumentObjectExecReturn("The fillet " + filled);
-        }
-        // OCCT stopping a hair short of a step drops the step's upper part, in a valid solid
-        // (ops#603). Not for a round the exact construction rolled on over a tangent edge: it
-        // covers its face beyond the band this check allows a direct round, and the construction
-        // measured what it cut or fused against the tool's closed form (ops#640, #47 at R1 7, r 4)
-        const bool checkLost = !edges.empty() && !recorder.rolledOn();
-        if (checkLost) {
-            ResultCheck::stopIfPastTheLimit("The fillet's check for lost material");
-        }
-        const std::string lost
-            = checkLost ? Part::lostMaterial(shape, baseShape, edges, radius) : std::string();
-        // ops#990 (HNY-DSN #108, #111): where OCCT's valid round overflows a narrow strip onto a
-        // dip no ball fits into, it rolls on and bridges the dip, and drops a part of the base;
-        // Onshape builds the plain round there. The same selection once more, OCCT's result
-        // refused, so the exact construction is asked; its result stands only where it passes
-        // the same checks. Only where OCCT built it and nothing else changed the shape; where the
-        // construction refuses or throws, the check's error stands
-        // A result that is not the round of its radius takes the same road (ops#1303 step 8)
-        bool rebuilt = false;
-        if ((!lost.empty() || !unmet.empty()) && !recorder.built() && runOut.empty()
-            && arcRunOns.empty()) {
-            ResultCheck::stopIfPastTheLimit("The fillet's exact construction after its check");
-            TopoShape again = makeTopoShape();
-            try {
-                Part::FilletFallback::RefusedResultScope refusedScope;
-                again.makeElementFillet(baseShape, edges, radius, radius);
-            }
-            catch (const Base::Exception&) {
-                again = TopoShape();
-            }
-            catch (const Standard_Failure&) {
-                again = TopoShape();
-            }
-            auto mitredAgain = Part::FilletFallback::takeMitred();
-            rebuilt = recorder.built() && !again.isNull()
-                && Part::checkDressUp(again, baseShape, Part::LooseParts::drop)
-                && Part::FilletFallback::contractUnmet(again.getShape()).empty()
-                && Part::filledPocket(again, baseShape, edges, radius).empty()
-                && (recorder.rolledOn()
-                    || Part::lostMaterial(again, baseShape, edges, radius).empty());
-            if (rebuilt) {
-                shape = again;
-                mitred = std::move(mitredAgain);
-            }
-        }
-        if (!lost.empty() && !rebuilt) {
-            return new App::DocumentObjectExecReturn("The fillet " + lost);
-        }
-        if (!unmet.empty() && !rebuilt) {
-            return new App::DocumentObjectExecReturn(unmet);
-        }
-        // OCCT bridges a hole or pocket the band crosses with a B-spline (ops#604 gap 3a)
-        if (!edges.empty()) {
-            ResultCheck::stopIfPastTheLimit("The fillet's check for a bridged recess");
-        }
-        const std::string bridged
-            = edges.empty() ? std::string() : Part::bridgedRecess(shape, baseShape, edges, radius);
-        if (!bridged.empty()) {
-            // Onshape's round there is the plain round cut by the openings: the exact
-            // construction, below the limit, where it builds a result without a bridge (ops#993).
-            // Not with an arc's run-on (ops#883), which the construction doesn't build
-            TopoShape exact = shape;
-            if (!arcRunOns.empty()
-                || !Part::FilletFallback::buildAcrossRecess(
-                    exact,
-                    baseShape,
-                    edges,
-                    radius,
-                    Part::OpCodes::Fillet
-                )
-                || !Part::checkDressUp(exact, baseShape, Part::LooseParts::drop)
-                || !Part::filledPocket(exact, baseShape, edges, radius).empty()
-                || (!recorder.rolledOn()
-                    && !Part::lostMaterial(exact, baseShape, edges, radius).empty())
-                || !Part::bridgedRecess(exact, baseShape, edges, radius).empty()) {
-                return new App::DocumentObjectExecReturn("The fillet" + bridged);
-            }
-            shape = exact;
-            mitred.reset();  // another build's shape (ops#1374)
-            // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
-            // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
-            if (const std::string late
-                = Part::FilletFallback::contractLate(shape.getShape(), "recess", false);
-                !late.empty()) {
-                return new App::DocumentObjectExecReturn(late);
-            }
-        }
-        // ops#1343: a boss arc's and a hole arc's rounds meet at their sharp corner as Onshape's,
-        // without OCCT's corner face. Only on OCCT's own result once every check above passed it
-        // (no exact construction, no rebuild, no run-on), and only where this compute's refine
-        // runs: it merges the patch's splits, and the patch stands only if the refined result is
-        // valid, one solid, and one face per corner fewer than OCCT's refined
-        if (!edges.empty() && runOut.empty() && arcRunOns.empty() && !recorder.built() && !rebuilt
-            && bridged.empty() && (refiner ? refiner : this)->Refine.getValue()
-            && (!joined || joined->empty())) {
-            ResultCheck::stopIfPastTheLimit("The fillet's corners of two arcs");
-            const auto [patched, corners]
-                = patchArcCorners(shape, baseShape, edges, radius, makeTopoShape());
-            if (corners > 0) {
-                const Fillet* refining = refiner ? refiner : this;
-                const Part::TopoShape occtRefined = refining->refineShapeIfActive(shape);
-                const Part::TopoShape patchedRefined = refining->refineShapeIfActive(patched);
-                const TopoDS_Shape& refinedShape = patchedRefined.getShape();
-                int solids = 0;
-                for (TopExp_Explorer xp(refinedShape, TopAbs_SOLID); xp.More(); xp.Next()) {
-                    ++solids;
-                }
-                if (!refinedShape.IsNull() && solids == 1
-                    && BRepCheck_Analyzer(refinedShape).IsValid()
-                    && patchedRefined.countSubShapes(TopAbs_FACE)
-                        == occtRefined.countSubShapes(TopAbs_FACE) - corners) {
-                    shape = patched;
-                    // ops#1303 step 9: the contract's verdict on the shape that stands, report-only
-                    // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
-                    if (const std::string late
-                        = Part::FilletFallback::contractLate(shape.getShape(), "corners", false);
-                        !late.empty()) {
-                        return new App::DocumentObjectExecReturn(late);
-                    }
-                }
-            }
-        }
-        // ops#655: each chained edge's fillet runs straight on until it leaves the body (GB13)
-        for (const auto& edge : runOut) {
-            const TopoDS_Shape tool = runOutCut(
-                shape.getShape(),
-                baseShape.getShape(),
-                TopoDS::Edge(edge.getShape()),
-                radius,
-                true
-            );
-            if (tool.IsNull()) {
-                continue;
-            }
-            TopoShape cut = makeTopoShape();
-            cut.makeElementCut({shape, makeTopoShape(tool)});
-            shape = cut;
-            mitred.reset();  // another build's shape (ops#1374)
-        }
-        if (!runOut.empty() && !Part::checkDressUp(shape, baseShape, Part::LooseParts::drop)) {
-            return new App::DocumentObjectExecReturn(
-                QT_TRANSLATE_NOOP("Exception", "Resulting shape is invalid")
-            );
-        }
-        // ops#1471: a band's edge that touches another edge within the tolerance gets one
-        // topology, the two split at a shared vertex, whichever side of the touch the input's last
-        // bits fall on. Not with a mitre's record, which names the shape as it is (ops#1374)
-        if (!edges.empty() && !mitred) {
-            Part::splitTouches(shape, baseShape);
-        }
-        // a run-out cut changes the volume past the round's: its rounds are judged, not its dV
-        if (!runOut.empty()) {
-            // ops#1303 step 9: the contract's verdict on the shape that stands (after the touch
-            // split above, ops#1471), report-only
-            // (enforced only with FREECAD_CH_FILLET_CONTRACT_ENFORCE=all, trial runs)
-            if (const std::string late
-                = Part::FilletFallback::contractLate(shape.getShape(), "runout", true);
-                !late.empty()) {
-                return new App::DocumentObjectExecReturn(late);
-            }
+        if (auto* error
+            = buildShape(baseShape, edges, radius, refiner, joined, recorder, shape, mitred)) {
+            return error;
         }
         // store shape before refinement
         if (reapplying) {
@@ -832,16 +927,28 @@ App::DocumentObjectExecReturn* Fillet::build()
         // ops#1374: tied to the exact shape set, before Shape.setValue(), in which the references
         // that target the fillet are solved
         mitreRecord.set(std::move(mitred), shape.getShape());
+        // ops#1385 S4: this build's notes, taken before the write, in which the witness builds
+        const std::string namingNote = Part::FilletFallback::takeNamingOrder();
+        const std::string blendNote = Part::FilletFallback::takeCornerBlend();
+        // ops#1385 rule G-c: the witness for the solve in this write, on this compute's own base,
+        // edges and radius (nothing re-resolved mid-solve)
+        if (!fileResult.isNull()) {
+            witnessKept = fileResult;
+            witnessBuild = [this, baseShape, witnessEdges, radius]() {
+                return buildWitness(baseShape, witnessEdges, radius);
+            };
+        }
         this->Shape.setValue(shape);
+        witnessClear();
         // ops#951: a merged face whose edges' history does not say which round names it
-        if (const std::string note = Part::FilletFallback::takeNamingOrder(); !note.empty()) {
+        if (const std::string& note = namingNote; !note.empty()) {
             if (auto doc = getDocument()) {
                 const char* previous = doc->getWarningDescription(this);
                 doc->setWarning(this, previous && *previous ? std::string(previous) + "\n" + note : note);
             }
         }
         // ops#1136: OCCT's corner blend where Onshape's rounds meet in a crease
-        if (const std::string note = Part::FilletFallback::takeCornerBlend(); !note.empty()) {
+        if (const std::string& note = blendNote; !note.empty()) {
             if (auto doc = getDocument()) {
                 const char* previous = doc->getWarningDescription(this);
                 doc->setWarning(

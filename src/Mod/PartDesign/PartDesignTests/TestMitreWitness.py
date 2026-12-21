@@ -67,6 +67,11 @@ def build(path):
             plane.MapMode = "TangentPlane"
     doc.recompute()
     doc.saveAs(path)
+    if os.environ.get("MM_STALE"):
+        # G6/G15: the fillet's radius rewritten after its result was saved: the file holds the
+        # result of 5 with a radius of 5.5 (the witness rebuilds at 5.5 and differs)
+        fillet.Radius = 5.5
+        doc.save()
     return {"edges": len(edges), "faces": len(shape.Faces), "valid": fillet.isValid(),
             "datums": sorted(o.Name for o in doc.Objects if o.Name.startswith(("Point", "PlT")))}
 
@@ -120,6 +125,7 @@ class TestMitreWitness(unittest.TestCase):
             "FREECAD_TEST_FILLET_NO_VERTEX_MITRE",
             "MM_BUILD",
             "MM_FILE",
+            "MM_STALE",
         ):
             full.pop(key, None)
         full.update(env)
@@ -139,7 +145,9 @@ class TestMitreWitness(unittest.TestCase):
                 self.fail(fh.read() + "\n" + log)
         self.assertTrue(os.path.isfile(out), log)
         with open(out, encoding="utf-8") as fh:
-            return json.load(fh)
+            result = json.load(fh)
+        result["_log"] = log
+        return result
 
     def testForcedMigrationKeepsTheCreaseVertices(self):
         path = os.path.join(self.work, "blended.FCStd")
@@ -172,6 +180,24 @@ class TestMitreWitness(unittest.TestCase):
         self.assertEqual(
             sorted(r for r, broken in forced["refs"].items() if not broken), keptRefs
         )
+
+    def testStaleFilletKeepsTheVeto(self):
+        # G6/G15 (ops#1385 rule G-c): the radius in the file is not the one its saved result was
+        # built with, so the build without the mitres differs from that result: no witness, and
+        # the mitre's losses veto the migration's place picks as before
+        path = os.path.join(self.work, "stale.FCStd")
+        built = self.child(
+            "build",
+            {"MM_BUILD": path, "MM_STALE": "1", "FREECAD_TEST_FILLET_NO_VERTEX_MITRE": "1"},
+        )
+        self.assertTrue(built["valid"], built)
+        forced = self.child(
+            "forced", {"MM_FILE": path, "FREECAD_TEST_NAMING_REVISION_OFFSET": "1"}
+        )
+        # Every vertex datum broken, the crease vertices the witness would have kept included
+        points = {n: ok for n, ok in forced["datums"].items() if n.startswith("Point")}
+        self.assertTrue(points, forced)
+        self.assertFalse(any(points.values()), points)
 
 
 if __name__ == "__main__":

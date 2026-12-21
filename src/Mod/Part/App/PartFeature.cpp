@@ -110,6 +110,7 @@
 #include "AttachExtension.h"
 #include "Geometry.h"
 #include "KernelBudget.h"
+#include "KernelBudgetUncounted.h"
 #include "MassProperties.h"
 #include "PartFeature.h"
 #include "PartFeaturePy.h"
@@ -1459,6 +1460,142 @@ const Data::MakerReplacements* makerReplacements(const App::DocumentObject* make
 
 const bool makerReplacementsRegistered
     = (App::setMakerReplacementsFunction(&makerReplacements), true);
+
+// The fillet witness's equality (ops#1385 P2b, rule G-c; skeptic S1 in
+// `notes/mitre-witness-1385.md`): the same numbers of faces, edges and vertices, the same volume
+// within the place size, and every element of each kind at the place of exactly one element of
+// the other, one to one, by the place picks' own test (atSamePlace() at their tolerances and
+// distance). Sorted lists of sizes would miss a face split again between the same vertices
+bool witnessEqual(
+    const TopoShape& kept,
+    const TopoShape& again,
+    double diagonal,
+    const Data::GeometryTolerances& tolerances,
+    double distance,
+    std::string& why
+)
+{
+    GProp_GProps keptProps;
+    GProp_GProps againProps;
+    BRepGProp::VolumeProperties(kept.getShape(), keptProps);
+    BRepGProp::VolumeProperties(again.getShape(), againProps);
+    const double volume = keptProps.Mass();
+    if (std::abs(volume - againProps.Mass())
+        > tolerances.placeSize * std::max(1.0, std::abs(volume))) {
+        why = "the volume differs (" + std::to_string(volume) + " saved, "
+            + std::to_string(againProps.Mass()) + " without the mitres)";
+        return false;
+    }
+    std::string counts;
+    for (const auto& [type, name] : {std::pair {TopAbs_FACE, "Face"},
+                                     std::pair {TopAbs_EDGE, "Edge"},
+                                     std::pair {TopAbs_VERTEX, "Vertex"}}) {
+        const int count = static_cast<int>(kept.countSubShapes(type));
+        const int againCount = static_cast<int>(again.countSubShapes(type));
+        if (againCount != count) {
+            why = std::string(name) + " counts differ (" + std::to_string(count) + " saved, "
+                + std::to_string(againCount) + " without the mitres)";
+            return false;
+        }
+        auto fingerprints = [&](const TopoShape& shape, std::vector<Data::ElementFingerprint>& out) {
+            out.resize(count);
+            for (int i = 1; i <= count; ++i) {
+                const std::string element = name + std::to_string(i);
+                if (!Feature::getElementFingerprint(shape, element.c_str(), out[i - 1])
+                    || !out[i - 1].isValid()) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        std::vector<Data::ElementFingerprint> saved;
+        std::vector<Data::ElementFingerprint> now;
+        if (!fingerprints(kept, saved) || !fingerprints(again, now)) {
+            why = std::string("a ") + name + " can't be measured";
+            return false;
+        }
+        std::vector<bool> taken(count, false);
+        for (int i = 0; i < count; ++i) {
+            int match = -1;
+            for (int j = 0; j < count; ++j) {
+                if (Data::atSamePlace(saved[i], now[j], diagonal, tolerances, distance)) {
+                    if (match >= 0) {
+                        why = std::string(name) + std::to_string(i + 1)
+                            + " is at the place of two elements without the mitres";
+                        return false;
+                    }
+                    match = j;
+                }
+            }
+            if (match < 0 || taken[match]) {
+                why = std::string(name) + std::to_string(i + 1) + " saved is at no place "
+                    + (match < 0 ? "of the build without the mitres" : "of its own (one to one)");
+                return false;
+            }
+            taken[match] = true;
+        }
+        counts += (counts.empty() ? "" : "/") + std::to_string(count);
+    }
+    why = "the build without the mitres equals the saved result (" + counts
+        + " faces/edges/vertices, one to one)";
+    return true;
+}
+
+// App::MakerWitnessFunction (ops#1385 P2b, rule G-c): a fillet that holds a compute's witness
+// (FilletFallback::MitreMapOwner) builds it under its own time budget; anything it throws, a
+// stop by the budget included, is no witness, and the fillet's own outcome is untouched (S4, G10)
+bool makerWitness(
+    const App::DocumentObject* maker,
+    double diagonal,
+    const Data::GeometryTolerances& tolerances,
+    double distance,
+    std::string* why
+)
+{
+    std::string text;
+    bool equal = false;
+    const auto* owner = dynamic_cast<const FilletFallback::MitreMapOwner*>(maker);
+    if (!owner || !dynamic_cast<const Part::Feature*>(maker)) {
+        text = "not a fillet";
+    }
+    else if (!owner->witnessBuild || owner->witnessKept.isNull()) {
+        text = "no result kept from the file";
+    }
+    else {
+        try {
+            TopoShape again;
+            {
+                KernelBudget::OwnBudget budget;
+                again = owner->witnessBuild();
+            }
+            if (again.isNull()) {
+                text = "the build without the mitres failed";
+            }
+            else {
+                equal = witnessEqual(owner->witnessKept, again, diagonal, tolerances, distance, text);
+            }
+        }
+        catch (const Base::Exception& e) {
+            text = std::string("the build without the mitres threw: ") + e.what();
+        }
+        catch (const Standard_Failure& e) {
+            const char* message = e.GetMessageString();
+            text = std::string("the build without the mitres threw: ") + (message ? message : "");
+        }
+        catch (const std::exception& e) {
+            text = std::string("the build without the mitres threw: ") + e.what();
+        }
+        catch (...) {
+            text = "the build without the mitres threw";
+        }
+    }
+    if (why) {
+        *why = std::move(text);
+    }
+    return equal;
+}
+
+const bool makerWitnessRegistered = (App::setMakerWitnessFunction(&makerWitness), true);
 
 // Whether the line through a point along a direction meets a face of Shape inside it, not on its
 // boundary, within the distance of the point (App::ElementHoldsPointAlongFunction, PR 366 round
