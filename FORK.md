@@ -704,7 +704,8 @@ names it.
 | `fix/i1479-line-shape-cache` | fix | ops#1479 | - | `integration` `9ec35e8caf` | `85a88f09c7` (fork PR 760, via fork PR 761), 2026-12-21 | never (fork fix of a pre-existing defect: one cached edge for every App::Line made the first line read in a session give its direction to every other) |
 | `fix/i1303-gap-close-speed` | fix | ops#1303 | - | `integration` `9ec35e8caf` | `c0087a663d` (fork PR 759, via fork PR 768), 2026-12-21 | never (fork-only code: ops#1041's gap closing leaves a buried copy face before the classifier and builds its cuts without the validity check; same results, 2.6x faster on a part of 14,900 faces) |
 | `fix/i1471-delta-8b` | fix | ops#1471 | - | `fix/i1471-canonical-names` `38a9f1f850` (fork PR 749) | `c0087a663d` (fork PR 767, via fork PR 768), 2026-12-21 | never (a compat record line for fork PR 749) |
-| `infra/fork-rows-train56` | infra | ops#1303 | - | `integration` `c0087a663d` | (fork PR 771) | never (FORK.md rows only) |
+| `infra/fork-rows-train56` | infra | ops#1303 | - | `integration` `c0087a663d` | `a5e77c5d68` (fork PR 771), 2026-12-21 | never (FORK.md rows only) |
+| `fix/i1303-boolean-040-speed` | fix | ops#1303 | - | `integration` `6d84277068` | (fork PR 770) | never (fork fix; kernel-9's by-parts check shares parts between crossing hole pairs, keeps the face's hole order in a batch and remembers a face checked valid by its state; `FREECAD_CH_CHECK_GROUPING=old|verify`, `FREECAD_CH_CHECKED_FACES=off`; step `scope.countedCpu`) |
 
 ## Fork-only commits in carried topics
 

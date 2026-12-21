@@ -108,10 +108,28 @@
 #include <BRepTools.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_CurveRepresentation.hxx>
+#include <BRep_GCurve.hxx>
+#include <BRep_PointRepresentation.hxx>
+#include <BRep_TEdge.hxx>
+#include <BRep_TFace.hxx>
+#include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box2d.hxx>
 #include <Geom2d_Curve.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <Geom2d_Circle.hxx>
+#include <Geom2d_Ellipse.hxx>
+#include <Geom2d_Line.hxx>
+#include <Geom2d_TrimmedCurve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_Circle.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_Ellipse.hxx>
+#include <Geom_Line.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Geom_Plane.hxx>
 #include <Geom_Surface.hxx>
 #include <Standard_ErrorHandler.hxx>
 #include <Standard_ProgramError.hxx>
@@ -1511,6 +1529,9 @@ void stepCount(const char* name, long count)
 namespace
 {
 std::atomic<unsigned long> validFacesRepairs {0};
+/// ValidFacesScopes open on any thread: the faces checked valid by parts are remembered only then
+std::atomic<int> openValidFacesScopes {0};
+void forgetRememberedFaces();
 
 struct NotedFace
 {
@@ -1564,13 +1585,16 @@ bool sameMatrix(const TopLoc_Location& a, const TopLoc_Location& b)
 ValidFacesScope::ValidFacesScope()
 {
     ++validFacesDepth;
+    ++openValidFacesScopes;
 }
 
 ValidFacesScope::~ValidFacesScope()
 {
     // Any scope's end clears: a nested recompute's end loses the outer one's notes, which is safe
     --validFacesDepth;
+    --openValidFacesScopes;
     notedFaces.clear();
+    forgetRememberedFaces();
 }
 
 ValidFacesMode validFacesMode()
@@ -1628,6 +1652,7 @@ void forgetValidFaces()
 {
     ++validFacesRepairs;
     notedFaces.clear();
+    forgetRememberedFaces();
 }
 
 Sampler::Sampler(double delay, double period)
@@ -1816,6 +1841,15 @@ Scope::Scope(bool timeLimited)
 Scope::~Scope()
 {
     --scopeDepth;
+    if (outermost && !onWorker) {
+        // What the time limit counted for this feature (Part.stepTimes(): its seconds, per feature)
+        const double spent = scopeSpent();
+        std::lock_guard<std::mutex> lock(stepTimesMutex());
+        StepTime& time = stepTimesMap()["scope.countedCpu"];
+        time.name = "scope.countedCpu";
+        time.seconds += spent;
+        ++time.calls;
+    }
     if (sampler) {
         const SampleReport report = sampler->finish();
         if (report.samples > 0) {
@@ -2649,7 +2683,9 @@ bool partValid(const TopoDS_Face& face, std::initializer_list<const TopoDS_Shape
     return wholeFaceValid(part);
 }
 
-bool faceValidByParts(const TopoDS_Face& face)
+// oldGrouping: the batches and pairs as before ops#1303 (the holes with the outer wire in their
+// order, each crossing pair in a part of its own), for FREECAD_CH_CHECK_GROUPING
+bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
 {
     const TopoDS_Wire outer = BRepTools::OuterWire(face);
     if (outer.IsNull()) {
@@ -2810,9 +2846,11 @@ bool faceValidByParts(const TopoDS_Face& face)
             }
         }
     }
-    // The batches: interior holes by position (strips along u, then along v; ties by index), so
-    // neighbours share a batch and fewer pairs cross batches; the others in their order, with the
-    // outer wire. Each hole's batch is recorded for the pairs below
+    // The batches, by position (strips along u, then along v; ties by index), so neighbours share
+    // a batch and fewer pairs cross batches: the interior holes, and the others, which keep the
+    // outer wire (ops#1303: a refined plate's outline of one closed edge leaves no hole interior,
+    // and batches by index left 1.9 crossing pairs a hole where position leaves 0.5). Each hole's
+    // batch is recorded for the pairs below
     std::vector<std::size_t> batchOf(holes.size(), 0);
     std::vector<std::vector<std::size_t>> withOuter;
     std::vector<std::vector<std::size_t>> inRectangle;
@@ -2822,30 +2860,43 @@ bool faceValidByParts(const TopoDS_Face& face)
         for (std::size_t k = 0; k < holes.size(); ++k) {
             (interior[k] ? inner : rest).push_back(k);
         }
-        for (std::size_t first = 0; first < rest.size(); first += holesPerPart) {
-            withOuter.emplace_back(
-                rest.begin() + static_cast<std::ptrdiff_t>(first),
-                rest.begin() + static_cast<std::ptrdiff_t>(std::min(rest.size(), first + holesPerPart))
-            );
-        }
-        if (!inner.empty()) {
+        // Strips along u, then along v inside a strip, ties by index; then runs of holesPerPart
+        auto byPosition = [&boxes](std::vector<std::size_t>& list, std::vector<std::vector<std::size_t>>& batches) {
+            if (list.empty()) {
+                return;
+            }
+            // a box that is not finite has no place: in their order (the sort needs an order)
+            const bool finite = std::ranges::all_of(list, [&boxes](std::size_t k) {
+                return std::isfinite(boxes[k].u0) && std::isfinite(boxes[k].u1)
+                    && std::isfinite(boxes[k].v0) && std::isfinite(boxes[k].v1);
+            });
+            if (!finite) {
+                for (std::size_t first = 0; first < list.size(); first += holesPerPart) {
+                    batches.emplace_back(
+                        list.begin() + static_cast<std::ptrdiff_t>(first),
+                        list.begin()
+                            + static_cast<std::ptrdiff_t>(std::min(list.size(), first + holesPerPart))
+                    );
+                }
+                return;
+            }
             auto centreU = [&boxes](std::size_t k) { return 0.5 * (boxes[k].u0 + boxes[k].u1); };
             auto centreV = [&boxes](std::size_t k) { return 0.5 * (boxes[k].v0 + boxes[k].v1); };
-            double lo = centreU(inner.front());
+            double lo = centreU(list.front());
             double hi = lo;
-            for (std::size_t k : inner) {
+            for (std::size_t k : list) {
                 lo = std::min(lo, centreU(k));
                 hi = std::max(hi, centreU(k));
             }
             const auto strips = static_cast<double>(std::max<std::size_t>(
                 1,
-                static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(inner.size()) / holesPerPart)))
+                static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(list.size()) / holesPerPart)))
             ));
             const double width = (hi - lo) / strips;
             auto strip = [&](std::size_t k) {
                 return width > 0 ? std::min(strips - 1, std::floor((centreU(k) - lo) / width)) : 0.0;
             };
-            std::ranges::sort(inner, [&](std::size_t a, std::size_t b) {
+            std::ranges::sort(list, [&](std::size_t a, std::size_t b) {
                 const double sa = strip(a);
                 const double sb = strip(b);
                 if (sa != sb) {
@@ -2856,13 +2907,29 @@ bool faceValidByParts(const TopoDS_Face& face)
                 }
                 return a < b;
             });
-            for (std::size_t first = 0; first < inner.size(); first += holesPerPart) {
-                inRectangle.emplace_back(
-                    inner.begin() + static_cast<std::ptrdiff_t>(first),
-                    inner.begin() + static_cast<std::ptrdiff_t>(std::min(inner.size(), first + holesPerPart))
+            for (std::size_t first = 0; first < list.size(); first += holesPerPart) {
+                batches.emplace_back(
+                    list.begin() + static_cast<std::ptrdiff_t>(first),
+                    list.begin() + static_cast<std::ptrdiff_t>(std::min(list.size(), first + holesPerPart))
+                );
+                // In the face's order inside a batch: BRepCheck_Analyzer stops reading the edges'
+                // statuses of a face at an edge it met before (two holes sharing an edge), so a
+                // part must not put such holes before a hole the face has before them
+                std::ranges::sort(batches.back());
+            }
+        };
+        if (oldGrouping) {
+            for (std::size_t first = 0; first < rest.size(); first += holesPerPart) {
+                withOuter.emplace_back(
+                    rest.begin() + static_cast<std::ptrdiff_t>(first),
+                    rest.begin() + static_cast<std::ptrdiff_t>(std::min(rest.size(), first + holesPerPart))
                 );
             }
         }
+        else {
+            byPosition(rest, withOuter);
+        }
+        byPosition(inner, inRectangle);
         std::size_t id = 0;
         for (const auto* batches : {&withOuter, &inRectangle}) {
             for (const auto& batch : *batches) {
@@ -2914,42 +2981,91 @@ bool faceValidByParts(const TopoDS_Face& face)
             return false;
         }
     }
+    const std::vector<Box> boxOf = boxes;  // by hole, before the sweep's order
     std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.u0 < b.u0; });
-    // On a plane a pair's part holds a rectangle around the two holes as its outer wire, not the
+    // Two holes of different batches whose boxes overlap are checked together in one more part.
+    // On a plane that part holds a rectangle around its holes as its outer wire, not the
     // face's (ops#1103). The part only has to find two holes that cross, touch or nest, which
     // OCCT finds between the holes alone; each hole met the real outer wire in its batch, or was
     // shown clear of it and inside it. The real one was checked again from nothing in every
     // pair's part (its edges projected onto the plane, its classifier): a plate of 900 holes with
     // a 1000-edge outline took 190 s. Other surfaces keep the real outer wire (a rectangle in the
     // parameters is not one there).
-    auto pairValid = [&](const Box& a, const Box& b) {
-        const TopoDS_Shape& first = holes[a.hole];
-        const TopoDS_Shape& second = holes[b.hole];
-        if (!onPlane || surface.IsNull()) {
-            return partValid(face, {&outer, &first, &second});
+    auto groupValid = [&](const std::vector<std::size_t>& group) {
+        TopoDS_Shape frame = outer;
+        if (onPlane && !surface.IsNull()) {
+            double bu0 = boxOf[group.front()].u0;
+            double bv0 = boxOf[group.front()].v0;
+            double bu1 = boxOf[group.front()].u1;
+            double bv1 = boxOf[group.front()].v1;
+            for (std::size_t k : group) {
+                bu0 = std::min(bu0, boxOf[k].u0);
+                bv0 = std::min(bv0, boxOf[k].v0);
+                bu1 = std::max(bu1, boxOf[k].u1);
+                bv1 = std::max(bv1, boxOf[k].v1);
+            }
+            const TopoDS_Shape box = rectangle(bu0, bv0, bu1, bv1);
+            if (!box.IsNull()) {
+                frame = box;
+            }
         }
-        const TopoDS_Shape box = rectangle(
-            std::min(a.u0, b.u0),
-            std::min(a.v0, b.v0),
-            std::max(a.u1, b.u1),
-            std::max(a.v1, b.v1)
-        );
-        if (box.IsNull()) {
-            return partValid(face, {&outer, &first, &second});
+        TopoDS_Face part = TopoDS::Face(face.EmptyCopied());
+        BRep_Builder builder;
+        builder.Add(part, frame);
+        for (std::size_t k : group) {
+            builder.Add(part, holes[k]);
         }
-        return partValid(face, {&box, &first, &second});
+        return wholeFaceValid(part);
     };
+    // The pairs by their two batches (ops#1303): a part's cost is its holes' own checks, about
+    // the same for each hole each time it is in a part, and a hole at a batch's border was in a
+    // part of two for each neighbour across it. The pairs between two batches share one part,
+    // which checks every two of its holes: more than asked, and two holes that cross, touch or
+    // nest make the face invalid whichever part finds them. More holes than a batch may hold:
+    // pair by pair
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<std::pair<std::size_t, std::size_t>>> crossing;
     for (std::size_t a = 0; a < boxes.size(); ++a) {
         for (std::size_t b = a + 1; b < boxes.size() && boxes[b].u0 <= boxes[a].u1; ++b) {
-            if (boxes[b].v0 > boxes[a].v1 || boxes[a].v0 > boxes[b].v1
-                || batchOf[boxes[a].hole] == batchOf[boxes[b].hole]) {
+            const std::size_t first = batchOf[boxes[a].hole];
+            const std::size_t second = batchOf[boxes[b].hole];
+            if (boxes[b].v0 > boxes[a].v1 || boxes[a].v0 > boxes[b].v1 || first == second) {
                 continue;  // apart, or checked together in their batch
             }
-            if (!pairValid(boxes[a], boxes[b])) {
+            crossing[std::minmax(first, second)].emplace_back(
+                std::min(boxes[a].hole, boxes[b].hole),
+                std::max(boxes[a].hole, boxes[b].hole)
+            );
+        }
+    }
+    long pairs = 0;
+    long parts = 0;
+    for (auto& [batches, list] : crossing) {
+        pairs += static_cast<long>(list.size());
+        std::vector<std::size_t> group;
+        for (const auto& [first, second] : list) {
+            group.push_back(first);
+            group.push_back(second);
+        }
+        std::ranges::sort(group);
+        group.erase(std::unique(group.begin(), group.end()), group.end());
+        // never in runs of holesPerPart: a pair split over two runs would go unchecked
+        if (group.size() <= holesPerPart && !oldGrouping) {
+            ++parts;
+            if (!groupValid(group)) {
+                return false;
+            }
+            continue;
+        }
+        std::ranges::sort(list);
+        for (const auto& [first, second] : list) {
+            ++parts;
+            if (!groupValid({first, second})) {
                 return false;
             }
         }
     }
+    stepCount("check.crossPairs", pairs);
+    stepCount("check.crossParts", parts);
     return true;
 }
 
@@ -2963,6 +3079,394 @@ bool statusOk(const Handle(BRepCheck_Result)& result)
 namespace
 {
 bool checkValidByFaces(const TopoDS_Shape& shape);
+
+// A face checked valid by parts is not checked again while it is the same face (ops#1303): the
+// refine's spoiled check and the refined result's check read the same two faces of thousands of
+// holes, 28 s each. "The same" is by everything the check reads, as two hashes (FaceState), not
+// by an argument about what ran in between: the refine raises and puts back tolerances in place.
+struct FaceState
+{
+    std::uint64_t one {0xcbf29ce484222325ULL};
+    std::uint64_t two {0x9ae16a3b2f90404fULL};
+    void bytes(const void* data, std::size_t size)
+    {
+        const auto* byte = static_cast<const unsigned char*>(data);
+        for (std::size_t k = 0; k < size; ++k) {
+            one = (one ^ byte[k]) * 0x100000001b3ULL;
+            two = (two + byte[k] + 0x9e3779b97f4a7c15ULL) * 0xff51afd7ed558ccdULL;
+            two ^= two >> 29;
+        }
+    }
+    template<typename T>
+    void add(const T& value)
+    {
+        bytes(&value, sizeof(T));
+    }
+    void add(const gp_Pnt& point)
+    {
+        add(point.X());
+        add(point.Y());
+        add(point.Z());
+    }
+    void add(const gp_Pnt2d& point)
+    {
+        add(point.X());
+        add(point.Y());
+    }
+    void add(const TopLoc_Location& location)
+    {
+        const bool identity = location.IsIdentity();
+        add(identity);
+        if (!identity) {
+            const gp_Trsf& transform = location.Transformation();
+            for (int row = 1; row <= 3; ++row) {
+                for (int col = 1; col <= 4; ++col) {
+                    add(transform.Value(row, col));
+                }
+            }
+        }
+    }
+    void addShape(const TopoDS_Shape& shape)
+    {
+        add(shape.ShapeType());
+        add(shape.TShape().get());
+        add(shape.Orientation());
+        add(shape.Location());
+        add(shape.Closed());
+    }
+};
+
+// A curve's whole definition, or false for a kind not read here (the face is then not remembered)
+void addAxis(FaceState& state, const gp_Ax1& axis)
+{
+    state.add(axis.Location());
+    state.add(gp_Pnt(axis.Direction().XYZ()));
+}
+void addAxes(FaceState& state, const gp_Ax2& axes)
+{
+    state.add(axes.Location());
+    state.add(gp_Pnt(axes.Direction().XYZ()));
+    state.add(gp_Pnt(axes.XDirection().XYZ()));
+    state.add(gp_Pnt(axes.YDirection().XYZ()));
+}
+void addAxes(FaceState& state, const gp_Ax22d& axes)
+{
+    state.add(axes.Location());
+    state.add(gp_Pnt2d(axes.XDirection().XY()));
+    state.add(gp_Pnt2d(axes.YDirection().XY()));
+}
+template<typename Spline>
+void addSpline(FaceState& state, const Spline& spline)
+{
+    state.add(spline->Degree());
+    state.add(spline->IsPeriodic());
+    state.add(spline->IsRational());
+    state.add(spline->NbPoles());
+    state.add(spline->NbKnots());
+    for (int k = 1; k <= spline->NbPoles(); ++k) {
+        state.add(spline->Pole(k));
+        state.add(spline->Weight(k));
+    }
+    for (int k = 1; k <= spline->NbKnots(); ++k) {
+        state.add(spline->Knot(k));
+        state.add(spline->Multiplicity(k));
+    }
+}
+bool addCurve(FaceState& state, Handle(Geom_Curve) curve)
+{
+    for (int depth = 0; depth < 4; ++depth) {
+        const Handle(Geom_TrimmedCurve) trimmed = Handle(Geom_TrimmedCurve)::DownCast(curve);
+        if (trimmed.IsNull()) {
+            break;
+        }
+        state.add(1);
+        state.add(trimmed->FirstParameter());
+        state.add(trimmed->LastParameter());
+        curve = trimmed->BasisCurve();
+    }
+    if (const auto line = Handle(Geom_Line)::DownCast(curve); !line.IsNull()) {
+        state.add(2);
+        addAxis(state, line->Position());
+        return true;
+    }
+    if (const auto circle = Handle(Geom_Circle)::DownCast(curve); !circle.IsNull()) {
+        state.add(3);
+        addAxes(state, circle->Position());
+        state.add(circle->Radius());
+        return true;
+    }
+    if (const auto ellipse = Handle(Geom_Ellipse)::DownCast(curve); !ellipse.IsNull()) {
+        state.add(4);
+        addAxes(state, ellipse->Position());
+        state.add(ellipse->MajorRadius());
+        state.add(ellipse->MinorRadius());
+        return true;
+    }
+    if (const auto spline = Handle(Geom_BSplineCurve)::DownCast(curve); !spline.IsNull()) {
+        state.add(5);
+        addSpline(state, spline);
+        return true;
+    }
+    return false;
+}
+bool addCurve(FaceState& state, Handle(Geom2d_Curve) curve)
+{
+    for (int depth = 0; depth < 4; ++depth) {
+        const Handle(Geom2d_TrimmedCurve) trimmed = Handle(Geom2d_TrimmedCurve)::DownCast(curve);
+        if (trimmed.IsNull()) {
+            break;
+        }
+        state.add(1);
+        state.add(trimmed->FirstParameter());
+        state.add(trimmed->LastParameter());
+        curve = trimmed->BasisCurve();
+    }
+    if (const auto line = Handle(Geom2d_Line)::DownCast(curve); !line.IsNull()) {
+        state.add(2);
+        state.add(line->Location());
+        state.add(gp_Pnt2d(line->Direction().XY()));
+        return true;
+    }
+    if (const auto circle = Handle(Geom2d_Circle)::DownCast(curve); !circle.IsNull()) {
+        state.add(3);
+        addAxes(state, circle->Position());
+        state.add(circle->Radius());
+        return true;
+    }
+    if (const auto ellipse = Handle(Geom2d_Ellipse)::DownCast(curve); !ellipse.IsNull()) {
+        state.add(4);
+        addAxes(state, ellipse->Position());
+        state.add(ellipse->MajorRadius());
+        state.add(ellipse->MinorRadius());
+        return true;
+    }
+    if (const auto spline = Handle(Geom2d_BSplineCurve)::DownCast(curve); !spline.IsNull()) {
+        state.add(5);
+        addSpline(state, spline);
+        return true;
+    }
+    return false;
+}
+
+// The state of a by-parts face on a plane, or false where it is not one this reads whole: another
+// surface, a mesh or a polygon (the edge check reads them), a wire or an edge that holds anything
+// else, a vertex with a stored parameter, a curve that is not a line, circle, ellipse or B-spline
+// (trimmed or not: those are read whole, so one changed in place differs)
+bool faceState(const TopoDS_Face& face, FaceState& state)
+{
+    try {
+        const Handle(BRep_TFace) tface = Handle(BRep_TFace)::DownCast(face.TShape());
+        if (tface.IsNull() || !tface->Triangulation().IsNull()) {
+            return false;
+        }
+        const Handle(Geom_Plane) plane = Handle(Geom_Plane)::DownCast(tface->Surface());
+        if (plane.IsNull()) {
+            return false;
+        }
+        state.addShape(face);
+        state.add(tface->Location());
+        state.add(tface->Tolerance());
+        state.add(tface->NaturalRestriction());
+        const gp_Ax3& position = plane->Position();
+        state.add(position.Location());
+        state.add(gp_Pnt(position.XDirection().XYZ()));
+        state.add(gp_Pnt(position.YDirection().XYZ()));
+        state.add(gp_Pnt(position.Direction().XYZ()));
+        for (TopoDS_Iterator wire(face); wire.More(); wire.Next()) {
+            if (wire.Value().ShapeType() != TopAbs_WIRE) {
+                return false;
+            }
+            state.addShape(wire.Value());
+            for (TopoDS_Iterator edge(wire.Value()); edge.More(); edge.Next()) {
+                const Handle(BRep_TEdge) tedge = Handle(BRep_TEdge)::DownCast(edge.Value().TShape());
+                if (edge.Value().ShapeType() != TopAbs_EDGE || tedge.IsNull()) {
+                    return false;
+                }
+                state.addShape(edge.Value());
+                state.add(tedge->Tolerance());
+                state.add(tedge->SameParameter());
+                state.add(tedge->SameRange());
+                state.add(tedge->Degenerated());
+                state.add(tedge->Curves().Extent());
+                for (const Handle(BRep_CurveRepresentation)& curve : tedge->Curves()) {
+                    if (curve->IsPolygon3D() || curve->IsPolygonOnTriangulation()
+                        || curve->IsPolygonOnSurface()) {
+                        return false;
+                    }
+                    const bool is3d = curve->IsCurve3D();
+                    const bool onSurface = curve->IsCurveOnSurface();
+                    const bool onClosed = curve->IsCurveOnClosedSurface();
+                    state.add(is3d);
+                    state.add(onSurface);
+                    state.add(onClosed);
+                    state.add(curve->IsRegularity());
+                    state.add(curve->Location());
+                    const Handle(BRep_GCurve) ranged = Handle(BRep_GCurve)::DownCast(curve);
+                    if (ranged.IsNull()) {
+                        continue;
+                    }
+                    const double first = ranged->First();
+                    const double last = ranged->Last();
+                    if (Precision::IsInfinite(first) || Precision::IsInfinite(last)) {
+                        return false;
+                    }
+                    state.add(first);
+                    state.add(last);
+                    if (is3d) {
+                        const Handle(Geom_Curve)& curve3d = curve->Curve3D();
+                        state.add(curve3d.IsNull());
+                        if (!curve3d.IsNull() && !addCurve(state, curve3d)) {
+                            return false;
+                        }
+                    }
+                    if (onSurface) {
+                        state.add(curve->Surface().get());
+                        state.add(curve->Surface() == tface->Surface());
+                        for (const Handle(Geom2d_Curve)& pcurve :
+                             {curve->PCurve(), onClosed ? curve->PCurve2() : Handle(Geom2d_Curve)()}) {
+                            state.add(pcurve.IsNull());
+                            if (!pcurve.IsNull() && !addCurve(state, pcurve)) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                for (TopoDS_Iterator vertex(edge.Value()); vertex.More(); vertex.Next()) {
+                    const Handle(BRep_TVertex) tvertex
+                        = Handle(BRep_TVertex)::DownCast(vertex.Value().TShape());
+                    if (vertex.Value().ShapeType() != TopAbs_VERTEX || tvertex.IsNull()) {
+                        return false;
+                    }
+                    state.addShape(vertex.Value());
+                    state.add(tvertex->Tolerance());
+                    state.add(tvertex->Pnt());
+                    if (!tvertex->Points().IsEmpty()) {
+                        return false;  // the vertex check reads them
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
+struct RememberedFace
+{
+    TopoDS_Shape face;  // keeps the TShapes, so no address in the state is reused
+    std::uint64_t one {0};
+    std::uint64_t two {0};
+};
+std::mutex& rememberedMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+std::unordered_multimap<const TopoDS_TShape*, RememberedFace>& rememberedFaces()
+{
+    static std::unordered_multimap<const TopoDS_TShape*, RememberedFace> faces;
+    return faces;
+}
+
+// FREECAD_CH_CHECKED_FACES=off: every face is checked each time, as before
+bool rememberOff()
+{
+    static const bool off = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_CHECKED_FACES") != 0 || !value) {
+            return false;
+        }
+        const bool isOff = std::string(value) == "off";
+        std::free(value);
+        return isOff;
+#else
+        const char* value = std::getenv("FREECAD_CH_CHECKED_FACES");
+        return value && std::string(value) == "off";
+#endif
+    }();
+    return off;
+}
+
+// FREECAD_CH_CHECK_GROUPING: "old" batches and pairs as before ops#1303; "verify" both ways,
+// logging each face they disagree on (and remembers nothing)
+std::string groupingMode()
+{
+    static const std::string mode = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_CHECK_GROUPING") != 0 || !value) {
+            return std::string();
+        }
+        std::string text(value);
+        std::free(value);
+        return text;
+#else
+        const char* value = std::getenv("FREECAD_CH_CHECK_GROUPING");
+        return value ? std::string(value) : std::string();
+#endif
+    }();
+    return mode;
+}
+
+/// faceValidByParts(), or its verdict "valid" for this face in this state earlier in the recompute
+bool partsFaceValid(const TopoDS_Face& face)
+{
+    const std::string grouping = groupingMode();
+    if (grouping == "verify") {
+        const bool before = faceValidByParts(face, true);
+        const bool now = faceValidByParts(face, false);
+        stepCount("check.groupingVerified", 1);
+        if (before != now) {
+            Base::Console().error(
+                "check grouping: %s where the grouping before ops#1303 finds the face %s\n",
+                now ? "valid" : "invalid",
+                before ? "valid" : "invalid"
+            );
+        }
+        return before;
+    }
+    const bool oldGrouping = grouping == "old";
+    FaceState state;
+    const bool known = !oldGrouping && openValidFacesScopes.load() > 0 && !rememberOff()
+        && faceState(face, state);
+    if (known) {
+        std::lock_guard<std::mutex> lock(rememberedMutex());
+        auto range = rememberedFaces().equal_range(face.TShape().get());
+        for (auto it = range.first; it != range.second; ++it) {
+            if (it->second.one == state.one && it->second.two == state.two) {
+                stepCount("check.facesRemembered", 1);
+                return true;
+            }
+        }
+    }
+    const bool valid = faceValidByParts(face, oldGrouping);
+    if (valid && known) {
+        // the same state after the check as before it (a worker left behind by a stopped
+        // recompute may read a face while its owner changes it)
+        FaceState after;
+        if (faceState(face, after) && after.one == state.one && after.two == state.two) {
+            std::lock_guard<std::mutex> lock(rememberedMutex());
+            if (openValidFacesScopes.load() > 0) {
+                rememberedFaces().emplace(face.TShape().get(), RememberedFace {face, state.one, state.two});
+            }
+        }
+    }
+    return valid;
+}
+}
+
+namespace
+{
+void forgetRememberedFaces()
+{
+    std::lock_guard<std::mutex> lock(rememberedMutex());
+    rememberedFaces().clear();
+}
 }
 
 bool checkValid(const TopoDS_Shape& shape)
@@ -3008,7 +3512,7 @@ bool checkValidByFaces(const TopoDS_Shape& shape)
         return BRepCheck_Analyzer(shape).IsValid() == Standard_True;
     }
     if (oneFace) {
-        return byParts(TopoDS::Face(shape)) ? faceValidByParts(TopoDS::Face(shape))
+        return byParts(TopoDS::Face(shape)) ? partsFaceValid(TopoDS::Face(shape))
                                             : wholeFaceValid(TopoDS::Face(shape));
     }
     // Each face once (shared faces too), as the analyzer checks each sub-shape once
@@ -3016,7 +3520,7 @@ bool checkValidByFaces(const TopoDS_Shape& shape)
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
     for (int k = 1; k <= faces.Extent(); ++k) {
         const TopoDS_Face& face = TopoDS::Face(faces(k));
-        const bool valid = byParts(face) ? faceValidByParts(face) : wholeFaceValid(face);
+        const bool valid = byParts(face) ? partsFaceValid(face) : wholeFaceValid(face);
         if (!valid) {
             return false;
         }
@@ -3212,7 +3716,7 @@ bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base)
             continue;
         }
         const TopoDS_Face& face = TopoDS::Face(faces(k));
-        const bool valid = byParts(face) ? faceValidByParts(face) : wholeFaceValid(face);
+        const bool valid = byParts(face) ? partsFaceValid(face) : wholeFaceValid(face);
         if (!valid) {
             return false;
         }
