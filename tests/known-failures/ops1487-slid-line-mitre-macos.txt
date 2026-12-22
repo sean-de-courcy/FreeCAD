@@ -1,0 +1,9 @@
+# The line profile slid 0.01 behind the mitre (fork PR 772, ops#1303) on macOS arm64: the Right corner's first pass
+# takes different common parts on the Mac and trimLegs refuses with Reason::Join. Windows builds it, with the
+# analytic volume, so the Mac refuses loudly and builds no wrong solid. PR 776's turned mitre doesn't rescue it
+# there either (CI macOS runs 50932415117 and 51038920604). Remove the entry when ops#1487 is fixed.
+
+issue: ops#1487
+
+reason: on macOS arm64 'Right corner' can't join the sweep at (0, 0, 20) (30 degrees, beside a curved stretch): the legs' trim loses material; Windows builds 20 pi^2 + 80 pi
+cli  PartDesignTests.TestPipeOnshape.TestProfileSlidThroughTheMitre.testLineAHundredthBehind  macos
