@@ -59,6 +59,10 @@ GroupExtension::GroupExtension()
                                 "Base",
                                 PropertyType(Prop_Hidden | Prop_Transient),
                                 0);
+    // FreeCAD-CH (ops#1395): a signal, never saved: its touch (a child shown or hidden) is not a
+    // change of the document. A sketch's edit hiding its dependents marked a saved document
+    // modified through the Body's _GroupTouched.
+    _GroupTouched.setStatus(Property::NoModify, true);
 }
 
 GroupExtension::~GroupExtension() = default;

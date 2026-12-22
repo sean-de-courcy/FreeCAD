@@ -1477,6 +1477,7 @@ int SketchObject::setVisibility(std::vector<int> constrIds, bool isVisible)
         return -1;
 
     std::vector<Constraint*> newVals(vals);
+    bool changed = false;
 
     for (auto cid : constrIds) {
         // clone the changed Constraint
@@ -1484,10 +1485,15 @@ int SketchObject::setVisibility(std::vector<int> constrIds, bool isVisible)
             Constraint* constNew = vals[cid]->clone();
             constNew->isVisible = isVisible;
             newVals[cid] = constNew;
+            changed = true;
         }
     }
 
-    this->Constraints.setValues(std::move(newVals));
+    // FreeCAD-CH (ops#1395): the constraints panel sets every constraint visible each time a
+    // sketch opens; rewriting an unchanged list touched the sketch and marked the document modified
+    if (changed) {
+        this->Constraints.setValues(std::move(newVals));
+    }
 
     // Solver didn't actually update, but we need this to inform view provider
     // to redraw
@@ -1505,6 +1511,12 @@ int SketchObject::setVisibility(int ConstrId, bool isVisible)
 
     if (ConstrId < 0 || ConstrId >= int(vals.size()))
         return -1;
+
+    // FreeCAD-CH (ops#1395): an unchanged visibility leaves the list (and the document) untouched
+    if (vals[ConstrId]->isVisible == isVisible) {
+        signalSolverUpdate();
+        return 0;
+    }
 
     // copy the list
     std::vector<Constraint*> newVals(vals);

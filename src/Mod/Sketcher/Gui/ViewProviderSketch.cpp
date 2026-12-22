@@ -75,6 +75,7 @@
 #include <Base/Console.h>
 #include <Base/Converter.h>
 #include <Base/ServiceProvider.h>
+#include <Base/Tools.h>  // FreeCAD-CH (ops#1395): ObjectStatusLocker
 #include <Base/Vector3D.h>
 #include <Base/Writer.h>  // FreeCAD-CH (ops#640): the Cancel's check
 #include <Gui/Application.h>
@@ -166,6 +167,16 @@ std::string cancelCheckOf(Sketcher::SketchObject* sketch)
     sketch->Constraints.Save(writer);
     sketch->ExternalGeometry.Save(writer);
     writer.Stream() << sketch->Geometry.getSize() << ' ' << sketch->ExternalGeo.getSize();
+    return writer.getString();
+}
+
+/// The saved form of a sketch's geometry and constraints (FreeCAD-CH ops#1395): whether a solve
+/// changed anything
+std::string geometryCheckOf(Sketcher::SketchObject* sketch)
+{
+    Base::StringWriter writer;
+    sketch->Geometry.Save(writer);
+    sketch->Constraints.Save(writer);
     return writer.getString();
 }
 
@@ -725,6 +736,9 @@ ViewProviderSketch::ViewProviderSketch()
         "Visibility automation",
         (App::PropertyType)(App::Prop_ReadOnly),
         "Object that handles hiding and showing other objects when entering/leaving sketch.");
+    // FreeCAD-CH (ops#1395): the edit's visibility automation is not a change of the document
+    // (setEdit sets it, unsetEdit clears it): entering a sketch left the document modified
+    TempoVis.setStatus(App::Property::NoModify, true);
     ADD_PROPERTY_TYPE(
         HideDependent,
         (true),
@@ -4958,7 +4972,40 @@ bool ViewProviderSketch::setEdit(int ModNum)
     // property to be updated with the solver information, including solver extensions, and triggers
     // a draw(true) via ViewProvider::UpdateData.
     try {
-        getSketchObject()->solve(true);
+        // FreeCAD-CH (ops#1395): the solve rewrites Geometry (with it Constraints, through
+        // acceptGeometry, and FullyConstrained) even when it moves nothing, which touched the
+        // sketch and marked a saved document modified on entering it, and Close then recomputed
+        // the sketch and its dependents. Written without touching; only a solve that changed
+        // them touches the sketch, as before.
+        Sketcher::SketchObject* sketch = getSketchObject();
+        const std::string before = geometryCheckOf(sketch);
+        App::Property* solved[] = {&sketch->Geometry, &sketch->Constraints, &sketch->FullyConstrained};
+        bool touchedBefore[3];
+        for (int i = 0; i < 3; ++i) {
+            touchedBefore[i] = solved[i]->isTouched();
+        }
+        {
+            using Locker = Base::ObjectStatusLocker<App::Property::Status, App::Property>;
+            Locker geometryOutput(App::Property::Output, &sketch->Geometry);
+            Locker geometryNoModify(App::Property::NoModify, &sketch->Geometry);
+            Locker constraintsOutput(App::Property::Output, &sketch->Constraints);
+            Locker constraintsNoModify(App::Property::NoModify, &sketch->Constraints);
+            Locker fullyOutput(App::Property::Output, &sketch->FullyConstrained);
+            Locker fullyNoModify(App::Property::NoModify, &sketch->FullyConstrained);
+            sketch->solve(true);
+        }
+        if (geometryCheckOf(sketch) != before) {
+            sketch->touch();
+        }
+        else {
+            // The properties' own marks too, or mustExecute() still asks Close's recompute to
+            // run the sketch and its dependents
+            for (int i = 0; i < 3; ++i) {
+                if (!touchedBefore[i]) {
+                    solved[i]->purgeTouched();
+                }
+            }
+        }
 
         // Enable solver initial solution update while dragging.
         getSketchObject()->setRecalculateInitialSolutionWhileMovingPoint(
