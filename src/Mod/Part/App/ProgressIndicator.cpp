@@ -2683,9 +2683,176 @@ bool partValid(const TopoDS_Face& face, std::initializer_list<const TopoDS_Shape
     return wholeFaceValid(part);
 }
 
+// FREECAD_CH_CHECK_PCURVES: "off" checks the face's parts on its own edges, "verify" both ways
+// (ops#1303, notes/boolean-040-speed-1303.md 2g)
+std::string pcurvesMode()
+{
+    static const std::string mode = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_CHECK_PCURVES") != 0 || !value) {
+            return std::string();
+        }
+        std::string text(value);
+        std::free(value);
+        return text;
+#else
+        const char* value = std::getenv("FREECAD_CH_CHECK_PCURVES");
+        return value ? std::string(value) : std::string();
+#endif
+    }();
+    return mode;
+}
+
+// A TShape's state bits, for a copy of it
+void copyState(const TopoDS_TShape& from, TopoDS_TShape& to)
+{
+    to.Checked(from.Checked());
+    to.Orientable(from.Orientable());
+    to.Closed(from.Closed());
+    to.Infinite(from.Infinite());
+    to.Convex(from.Convex());
+}
+
+// A private copy of a planar face for its check by parts (ops#1303, notes/boolean-040-speed-1303.md
+// 2g). Its wires and edges are new TShapes with the same contents: each edge's tolerance, flags and
+// every curve representation (polygons too) in order, the face's own vertices, the same children in
+// the same order, locations and orientations; an edge two wires share stays one edge. Then each
+// edge occurrence without a curve on the plane gets the one BRep_Tool::CurveOnPlane builds, stored,
+// so that the parts do not project it again at every read; not when one of its vertices is further
+// than half its tolerance from that curve's end on the plane, a check the vertex in the face's
+// context runs only on a stored curve. The face, its edges and vertices are only read. Null when the
+// face is not one to copy
+TopoDS_Face withPlaneCurves(const TopoDS_Face& face)
+{
+    if (!BRep_Tool::Surface(face)->IsKind(STANDARD_TYPE(Geom_Plane))) {
+        return {};
+    }
+    BRep_Builder builder;
+    auto bare = [](TopoDS_Shape shape) {
+        shape.Location(TopLoc_Location());
+        shape.Orientation(TopAbs_FORWARD);
+        return shape;
+    };
+    TopoDS_Face work = TopoDS::Face(face.EmptyCopied());
+    TopoDS_Shape workBare = bare(work);
+    std::unordered_map<const TopoDS_TShape*, Handle(TopoDS_TShape)> copies;
+    std::unordered_set<const TopoDS_TShape*> wiresSeen;
+    for (TopoDS_Iterator wires(face, false, false); wires.More(); wires.Next()) {
+        const TopoDS_Shape& wire = wires.Value();
+        // a wire used twice would become two wires in the copy: such a face is checked as it is
+        if (wire.ShapeType() != TopAbs_WIRE || !wiresSeen.insert(wire.TShape().get()).second) {
+            return {};
+        }
+        TopoDS_Shape wireCopy = wire;
+        wireCopy.TShape(wire.TShape()->EmptyCopy());
+        copyState(*wire.TShape(), *wireCopy.TShape());
+        TopoDS_Shape wireBare = bare(wireCopy);
+        for (TopoDS_Iterator edges(wire, false, false); edges.More(); edges.Next()) {
+            const TopoDS_Shape& edge = edges.Value();
+            const Handle(BRep_TEdge) from = Handle(BRep_TEdge)::DownCast(edge.TShape());
+            if (edge.ShapeType() != TopAbs_EDGE || from.IsNull()) {
+                return {};
+            }
+            TopoDS_Shape edgeCopy = edge;
+            auto found = copies.find(from.get());
+            if (found != copies.end()) {
+                edgeCopy.TShape(found->second);
+            }
+            else {
+                Handle(BRep_TEdge) to = new BRep_TEdge();
+                to->Tolerance(from->Tolerance());
+                to->SameParameter(from->SameParameter());
+                to->SameRange(from->SameRange());
+                to->Degenerated(from->Degenerated());
+                for (const auto& curve : from->Curves()) {
+                    to->ChangeCurves().Append(curve->Copy());
+                }
+                copyState(*from, *to);
+                edgeCopy.TShape(to);
+                TopoDS_Shape edgeBare = bare(edgeCopy);
+                for (TopoDS_Iterator vertices(edge, false, false); vertices.More(); vertices.Next()) {
+                    builder.Add(edgeBare, vertices.Value());
+                }
+                copies.emplace(from.get(), to);
+            }
+            builder.Add(wireBare, edgeCopy);
+        }
+        builder.Add(workBare, wireCopy);
+    }
+    const Handle(Geom_Surface) placed = BRep_Tool::Surface(work);
+    long stored = 0;
+    long kept = 0;
+    for (TopExp_Explorer it(work, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        bool isStored = true;
+        double first = 0;
+        double last = 0;
+        const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, work, first, last, &isStored);
+        if (curve.IsNull() || isStored) {
+            continue;
+        }
+        bool withinTolerance = true;
+        try {
+            for (TopoDS_Iterator vertices(edge); vertices.More() && withinTolerance; vertices.Next()) {
+                const TopoDS_Vertex& vertex = TopoDS::Vertex(vertices.Value());
+                const gp_Pnt2d uv = curve->Value(BRep_Tool::Parameter(vertex, edge));
+                withinTolerance = placed->Value(uv.X(), uv.Y()).Distance(BRep_Tool::Pnt(vertex))
+                    <= 0.5 * BRep_Tool::Tolerance(vertex);
+            }
+        }
+        catch (const Standard_Failure&) {
+            withinTolerance = false;
+        }
+        if (!withinTolerance) {
+            ++kept;
+            continue;
+        }
+        builder.UpdateEdge(edge, curve, work, BRep_Tool::Tolerance(edge));
+        ++stored;
+    }
+    stepCount("check.planeCurvesStored", stored);
+    stepCount("check.planeCurvesKept", kept);
+    return work;
+}
+
+bool faceValidByPartsOn(const TopoDS_Face& face, bool oldGrouping);
+
+// The check by parts, on withPlaneCurves()'s copy unless FREECAD_CH_CHECK_PCURVES is "off"
+bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
+{
+    const std::string mode = pcurvesMode();
+    if (mode == "off") {
+        return faceValidByPartsOn(face, oldGrouping);
+    }
+    TopoDS_Face work;
+    {
+        StepTimer timer("check.planeCurves");
+        work = withPlaneCurves(face);
+    }
+    if (work.IsNull()) {
+        return faceValidByPartsOn(face, oldGrouping);
+    }
+    const bool valid = faceValidByPartsOn(work, oldGrouping);
+    if (mode.starts_with("verify")) {
+        const bool before = faceValidByPartsOn(face, oldGrouping);
+        stepCount("check.planeCurvesVerified", 1);
+        if (before != valid) {
+            Base::Console().error(
+                "check pcurves: %s where the face's own edges find it %s\n",
+                valid ? "valid" : "invalid",
+                before ? "valid" : "invalid"
+            );
+        }
+        return before;
+    }
+    return valid;
+}
+
 // oldGrouping: the batches and pairs as before ops#1303 (the holes with the outer wire in their
 // order, each crossing pair in a part of its own), for FREECAD_CH_CHECK_GROUPING
-bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
+bool faceValidByPartsOn(const TopoDS_Face& face, bool oldGrouping)
 {
     const TopoDS_Wire outer = BRepTools::OuterWire(face);
     if (outer.IsNull()) {

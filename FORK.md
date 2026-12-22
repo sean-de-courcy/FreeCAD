@@ -710,6 +710,7 @@ names it.
 | `fix/i1471-band` | fix | ops#1471 | - | `integration` `c0087a663d` | `e803ce2fed` (fork PR 769), 2026-12-21 | never (fork fix; the touch limit: a dress-up band tangent to a hole within tolerance builds; a picked edge the sketcher splits keeps both pieces) |
 | `fix/i1455-4a` | fix | ops#1455 | - | `integration` `c0087a663d` | `cd9ca585a0` (fork PR 775), 2026-12-21 | never (fork fix; Trim keeps a dimension on a cut-away end on that end's surviving partner, re-ties a joint, reports what it releases) |
 | `fix/i1471-seq-round` | fix | ops#1471 | - | `integration` `cd9ca585a0` | `8b5630f2c8` (fork PR 781), 2026-12-22 | never (fork fix; a fillet on a generated edge split into pieces told apart by their ends takes the pieces; a round runs over an earlier round that falls away past its tangent edge) |
+| `fix/i1303-040-speed2` | fix | ops#1303 | - | `integration` `cd9ca585a0` | (fork PR 778) | never (fork fix; kernel-9's by-parts check of a planar face reads a private copy whose edges carry their curve on the plane, projected once; the face itself is only read; `FREECAD_CH_CHECK_PCURVES=off|verify`) |
 
 ## Fork-only commits in carried topics
 
