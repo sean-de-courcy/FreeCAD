@@ -1524,6 +1524,7 @@ struct Tool
         /// tool before in the plane the two tools share, the section that enters this one
         bool onward = false;
         double entering = 0.0;
+        Bnd_Box enteringBox;  // the box of that section: what enters lies within it
     };
     std::vector<PassOn> passOn;
     /// The end faces (not planes) whose surfaces trim the tool: a strip that runs off its face
@@ -9586,7 +9587,8 @@ SurfaceReach trimContinuation(
     Tool& tool,
     const EdgeData& data,
     const Tool::PassOn& pass,
-    double& entering
+    double& entering,
+    Bnd_Box& enteringBox
 )
 {
     if (data.closed) {
@@ -9630,6 +9632,7 @@ SurfaceReach trimContinuation(
     double removed = 0.0;
     bool onward = false;
     entering = 0.0;
+    enteringBox.SetVoid();
     BRep_Builder builder;
     TopoDS_Compound away;
     builder.MakeCompound(away);
@@ -9646,6 +9649,7 @@ SurfaceReach trimContinuation(
             if (inPlane(face.Current(), farEnd)) {
                 onward = true;
                 entering += areaOf(face.Current());
+                BRepBndLib::Add(face.Current(), enteringBox);
             }
         }
     }
@@ -9662,26 +9666,73 @@ SurfaceReach trimContinuation(
         if (pass.onward) {
             // The tool before was cut through the plane it shares with this one, so this one must be
             // too, unless what it keeps is under the volume check's own tolerance (ops#1471 F047: the
-            // surface ends 1.3e-3 past the plane in the cusp where the round meets the face beyond
-            // its strip, a sheet that can't divide the tool). What enters is the section cut off the
-            // tool before; it can't run on further than the surface does inside this tool
-            double reach = 0.0;
-            const TopoDS_Shape inside = commonOf(sheetWith(pass.face, pass.beyond), tool.solid);
+            // end face's own bounded surface ends just past the plane, inside the cusp where the
+            // round meets the face beyond its strip, a sheet that can't divide the tool). What enters
+            // is the section cut off the tool before (area A, its box): what is left is under A L if
+            // the surface stays within that box over the length L it runs on inside this tool
+            auto refuseOnward = [](const std::string& why) {
+                refuse("the surface of an end face runs on into a tangent edge's tool it does not cut ("
+                       + why + ")");
+            };
+            // Only the end face's own surface, bounded: an extended copy, or a sheet run on by a
+            // reach (a cylinder, a plane), does not end where the true surface does
+            TopLoc_Location location;
+            const Handle(Geom_Surface)& own = BRep_Tool::Surface(pass.endFace, location);
+            double su0 = 0.0, su1 = 0.0, sv0 = 0.0, sv1 = 0.0;
+            own->Bounds(su0, su1, sv0, sv1);
+            if (!pass.cap || own->IsUPeriodic() || own->IsVPeriodic() || Precision::IsInfinite(su0)
+                || Precision::IsInfinite(su1) || Precision::IsInfinite(sv0) || Precision::IsInfinite(sv1)
+                || pass.enteringBox.IsVoid()) {
+                refuseOnward(std::string("not the end face's own bounded surface: ")
+                             + (pass.cap ? "" : "not cap ") + (pass.enteringBox.IsVoid() ? "no box " : "")
+                             + (own->IsUPeriodic() || own->IsVPeriodic() ? "periodic" : ""));
+            }
             gp_Pnt sharedPoint;
             gp_Vec along;
             curve.D1(sharedAt, sharedPoint, along);
             along.Normalize();
+            Bnd_Box box = pass.enteringBox;
+            box.Enlarge(10 * linearTolerance);
+            double reach = 0.0;
+            auto sample = [&](const gp_Pnt& p) {
+                const double d = gp_Vec(pass.vertex, p).Dot(along);
+                reach = std::max(reach, std::abs(d));
+                // Its trace in the shared plane must lie in the section that entered
+                if (box.IsOut(p.Translated(-d * along))) {
+                    refuseOnward("it leaves the section that entered at " + describe(d));
+                }
+            };
+            const TopoDS_Shape sheet = sheetWith(pass.face, pass.beyond);
+            const TopoDS_Shape inside = commonOf(sheet, tool.solid);
             for (TopExp_Explorer it(inside, TopAbs_EDGE); it.More(); it.Next()) {
                 BRepAdaptor_Curve side(TopoDS::Edge(it.Current()));
                 for (int k = 0; k <= 20; ++k) {
-                    double t = side.FirstParameter()
-                        + k * (side.LastParameter() - side.FirstParameter()) / 20;
-                    reach = std::max(reach, std::abs(gp_Vec(pass.vertex, side.Value(t)).Dot(along)));
+                    sample(side.Value(side.FirstParameter()
+                                      + k * (side.LastParameter() - side.FirstParameter()) / 20));
+                }
+            }
+            // A check of the sheet that doesn't rest on the booleans that failed to divide the tool:
+            // points of it inside the tool are measured as the common's are
+            BRepClass3d_SolidClassifier classifier(tool.solid);
+            for (TopExp_Explorer it(sheet, TopAbs_FACE); it.More(); it.Next()) {
+                const TopoDS_Face& piece = TopoDS::Face(it.Current());
+                BRepAdaptor_Surface sheetSurface(piece);
+                double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+                BRepTools::UVBounds(piece, u0, u1, v0, v1);
+                for (int i = 0; i <= 20; ++i) {
+                    for (int j = 0; j <= 20; ++j) {
+                        gp_Pnt p = sheetSurface.Value(u0 + i * (u1 - u0) / 20, v0 + j * (v1 - v0) / 20);
+                        classifier.Perform(p, linearTolerance);
+                        if (classifier.State() == TopAbs_IN) {
+                            sample(p);
+                        }
+                    }
                 }
             }
             const double length = GCPnts_AbscissaPoint::Length(curve);
-            if (reach > 0.01 * length || pass.entering * reach > volumeTolerance * tool.volume) {
-                refuse("the surface of an end face runs on into a tangent edge's tool it does not cut");
+            if (reach > 0.01 * std::min(length, ctx.request.size1)
+                || pass.entering * reach > volumeTolerance * tool.volume) {
+                refuseOnward("it runs on " + describe(reach) + " with " + describe(pass.entering) + " entering");
             }
         }
         return SurfaceReach::Untouched;
@@ -20248,7 +20299,8 @@ TopoDS_Shape constructShape(
             refuse("the surface of an end face reaches an overflowing arc's tool");
         }
         double entering = 0.0;
-        SurfaceReach reach = trimContinuation(ctx, *next, *nextData, pass, entering);
+        Bnd_Box enteringBox;
+        SurfaceReach reach = trimContinuation(ctx, *next, *nextData, pass, entering, enteringBox);
         if (reach != SurfaceReach::PastFarEnd) {
             continue;
         }
@@ -20290,7 +20342,8 @@ TopoDS_Shape constructShape(
              pass.cap,
              pass.beyond,
              true,
-             entering}
+             entering,
+             enteringBox}
         );
     }
     for (auto& tool : edgeTools) {
