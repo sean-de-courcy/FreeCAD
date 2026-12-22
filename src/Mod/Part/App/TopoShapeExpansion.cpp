@@ -8731,6 +8731,27 @@ bool builtInvalid(BRepFilletAPI_LocalOperation& maker, const TopoDS_Shape& base)
     );
 }
 
+/// How many makeElementFillet()/makeElementChamfer() calls are open on this thread: 1 in the
+/// outermost one, more in a stage's own dress-up (ops#1485)
+thread_local int openDressUps = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// Counts the dress-up it is made in as open while it lives
+struct OpenDressUp
+{
+    OpenDressUp()
+    {
+        ++openDressUps;
+    }
+    ~OpenDressUp()
+    {
+        --openDressUps;
+    }
+    OpenDressUp(const OpenDressUp&) = delete;
+    OpenDressUp& operator=(const OpenDressUp&) = delete;
+    OpenDressUp(OpenDressUp&&) = delete;
+    OpenDressUp& operator=(OpenDressUp&&) = delete;
+};
+
 /** The warning where OCCT's result, invalid as built and made valid only by the touches' cut, stands
  * although a check refuses it and every construction refused (ops#1485 way 2): before the cut such a
  * result was not checked, and the feature repaired it into a solid
@@ -12234,6 +12255,7 @@ TopoShape& TopoShape::makeElementFillet(
     if (!op) {
         op = Part::OpCodes::Fillet;
     }
+    const OpenDressUp open;
     ContractScope contract(*this, shape, edges, true, radius1, radius2, -1);
     // ops#1374: this build's map replaces the last one, and only its own mitred return leaves
     // one: a nested call's note is cleared on every other exit
@@ -12679,6 +12701,9 @@ TopoShape& TopoShape::makeElementFillet(
         // Naming it failed: OCCT, as without the preference
         outcome = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", false, reflex);
     }
+    // ops#1485 way 2: OCCT's cut result kept with a warning (below); as before the cut, no later step
+    // corrects it (the mitre ask, the seam join, the rolling ball), so it stays the solid it was
+    bool keptCut = false;
     if (outcome->failed || outcome->thin || outcome->invalid || outcome->turns
         || outcome->reflexFirst || outcome->ring || !outcome->wrongWay.empty() || outcome->refused) {
         // (Where the construction refuses OCCT's refused result, OCCT's is returned: the feature's
@@ -12767,7 +12792,14 @@ TopoShape& TopoShape::makeElementFillet(
         // and such a file built a solid (MANDATE R3: a solid never becomes a failure)
         const bool keepCut = outcome->rawInvalid && !outcome->invalid && !outcome->constructed;
         if (keepCut && (!outcome->wrongWay.empty() || outcome->turns || outcome->reflexFirst)
-            && !outcome->ring) {
+            && !outcome->ring && openDressUps > 1) {
+            // A stage's own dress-up (review fx044f3 F1): as before the cut, its result is noted
+            // invalid and the stage refuses it, never kept
+            FilletFallback::noteInvalidResult(outcome->reason);
+            keptCut = true;
+        }
+        else if (keepCut && (!outcome->wrongWay.empty() || outcome->turns || outcome->reflexFirst)
+                 && !outcome->ring) {
             const std::string warning = touchCutKeptWarning(
                 "The fillet",
                 !outcome->wrongWay.empty() ? "as OCCT builds it " + outcome->wrongWay
@@ -12778,6 +12810,7 @@ TopoShape& TopoShape::makeElementFillet(
             );
             FC_WARN(warning);
             FilletFallback::noteCornerBlend(warning);
+            keptCut = true;
         }
         if (!outcome->wrongWay.empty() && !keepCut) {
             raiseWrongWayError("The fillet", outcome->wrongWay, outcome->reason);
@@ -12821,7 +12854,7 @@ TopoShape& TopoShape::makeElementFillet(
     // and its result stands only where its own mitre is nearer. Anything else (it refused, its time,
     // naming it failed) leaves OCCT's result: with a warning where its time ran out
     if (!outcome->failed && !outcome->thin && !outcome->invalid && !outcome->constructed
-        && !retried && radius1 == radius2) {
+        && !retried && !keptCut && radius1 == radius2) {
         // The input's own edges: after the reverse-order retry, input is that build's copy (review
         // pr941-r1, T2)
         std::vector<TopoDS_Shape> askEdges;
@@ -12974,10 +13007,10 @@ TopoShape& TopoShape::makeElementFillet(
             blends = std::move(now);
             ofSelection = keptOfSelection;
         }
-        if (!invalid) {
+        if (!invalid && !keptCut) {
             joinFilletBlendSeams(*this, blends);
         }
-        if (radius1 == radius2 && !invalid) {
+        if (radius1 == radius2 && !invalid && !keptCut) {
             // The rolling ball first: it reads the maker's generated faces, which are those of the
             // result as OCCT built it (as the join left them)
             blends.resize(ofSelection);
@@ -13068,6 +13101,7 @@ TopoShape& TopoShape::makeElementChamfer(
     if (!op) {
         op = Part::OpCodes::Chamfer;
     }
+    const OpenDressUp open;
     ContractScope contract(
         *this,
         shape,
@@ -13514,7 +13548,10 @@ TopoShape& TopoShape::makeElementChamfer(
             // ops#1485 part 2 (way 2), as the fillet's
             const bool keepCut = outcome->rawInvalid && !outcome->invalid
                 && !outcome->constructed && !outcome->cusp && !outcome->ring;
-            if (!outcome->wrongWay.empty() && keepCut) {
+            if (!outcome->wrongWay.empty() && keepCut && openDressUps > 1) {
+                FilletFallback::noteInvalidResult(outcome->reason);  // a stage's: as the fillet's
+            }
+            else if (!outcome->wrongWay.empty() && keepCut) {
                 const std::string warning = touchCutKeptWarning(
                     "The chamfer",
                     "as OCCT builds it " + outcome->wrongWay,
