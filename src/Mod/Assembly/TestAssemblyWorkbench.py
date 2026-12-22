@@ -53,6 +53,7 @@ from AssemblyTests.TestMateAfterEdits import (  # FreeCAD-CH, ops#683 C5
     TestMateSeatsAsOnshapeUI,  # ops#838
 )
 from AssemblyTests.TestOnshapeConnectors import TestOnshapeConnectors  # FreeCAD-CH, ops#683
+from AssemblyTests.TestFaceEdgePicks import TestFaceEdgePicks  # FreeCAD-CH, ops#1381
 
 # Use the modules so that code checkers don't complain (flake8)
 True if TestCore else False
