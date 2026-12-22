@@ -440,6 +440,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // This includes a regular solve including full geometry update, except when an error
     // ensues
     int err = this->solve(true);
+    previousExternalLines.clear();  // FreeCAD-CH (ops#1455, saddle start): this rebuild's only
 
     if (err == -4) {// over-constrained sketch
         std::string msg = "Over-constrained sketch\n";

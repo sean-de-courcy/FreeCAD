@@ -194,12 +194,19 @@ std::vector<bool> EditModeConstraintCoinManager::shownConstraints(
     if (!showAll) {
         const Sketcher::SketchObject* sketch = viewProvider.getSketchObject();
         if (ViewProviderSketch::showErrorsPreference()) {
-            for (const auto* numbers :
-                 {&sketch->getLastConflicting(),
-                  &sketch->getLastRedundant(),
-                  &sketch->getLastMalformedConstraints()}) {
-                for (int number : *numbers) {
-                    overdefined.insert(number - 1);
+            // FreeCAD-CH (ops#1455 PR 4, 1c): under Onshape's keymap repeats that hold are not
+            // over-defining (SolverMarks); the FreeCAD keymap keeps every named constraint
+            if (Gui::ForkKeymap::isOnshape()) {
+                overdefined = viewProvider.solverMarks().red;
+            }
+            else {
+                for (const auto* numbers :
+                     {&sketch->getLastConflicting(),
+                      &sketch->getLastRedundant(),
+                      &sketch->getLastMalformedConstraints()}) {
+                    for (int number : *numbers) {
+                        overdefined.insert(number - 1);
+                    }
                 }
             }
         }

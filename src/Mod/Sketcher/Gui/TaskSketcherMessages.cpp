@@ -26,6 +26,7 @@
 #include <QMenu>
 #include <QCheckBox>
 #include <QFrame>
+#include <QBoxLayout>
 #include <QLayout>
 #include <QToolButton>
 
@@ -34,6 +35,7 @@
 #include <Gui/ForkKeymap.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
+#include <Gui/Widgets.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "Command.h"
@@ -119,6 +121,7 @@ TaskSketcherMessages::TaskSketcherMessages(ViewProviderSketch* sketchView)
             else {
                 slotSetUp(state, msg, link, linkText);
             }
+            updateRepeatedLink(state);
         });
     connectionTitle = sketchView->signalSetUp.connect(
         [this](const QString& state, const QString&, const QString&, const QString&) {
@@ -156,6 +159,42 @@ void TaskSketcherMessages::updateTitleColour(const QString& state)
     title->setStyleSheet(Gui::ForkKeymap::isOnshape() && failed
                              ? QStringLiteral("color: #AA252D;")
                              : QString());
+}
+
+void TaskSketcherMessages::updateRepeatedLink(const QString& state)
+{
+    if (!repeatedLink) {
+        auto* status = findChild<Gui::UrlLabel*>(QStringLiteral("labelStatusLink"));
+        auto* row = status && status->parentWidget() ? qobject_cast<QBoxLayout*>(status->parentWidget()->layout())
+                                                     : nullptr;
+        if (!row) {
+            return;
+        }
+        repeatedLink = new Gui::UrlLabel(status->parentWidget());
+        repeatedLink->setObjectName(QStringLiteral("repeatedConstraintsLink"));
+        repeatedLink->setLaunchExternal(false);
+        repeatedLink->setUrl(QStringLiteral("#repeated"));
+        repeatedLink->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        repeatedLink->setToolTip(tr("Constraints that repeat what the others impose and agree with "
+                                    "them. Selects these constraints."));
+        row->insertWidget(row->indexOf(status) + 1, repeatedLink);
+        connect(repeatedLink, &Gui::UrlLabel::linkClicked, this, [](const QString&) {
+            Gui::Application::Instance->commandManager().runCommandByName(
+                "Sketcher_SelectRedundantConstraints");
+        });
+    }
+    const Sketcher::SketchObject* sketch = sketchView->getSketchObject();
+    const int repeats = static_cast<int>(sketch->getLastRedundant().size());
+    // the DoF states only: a conflict, malformed constraints or a failed solve outrank the repeats
+    const bool dofState = state == QStringLiteral("under_constrained")
+        || state == QStringLiteral("fully_constrained")
+        || state == QStringLiteral("partially_redundant_constraints");
+    const bool shown = Gui::ForkKeymap::isOnshape() && dofState && repeats > 0
+        && !sketch->getLastSolvedAroundConflict() && sketchView->solverMarks().quietRepeats;
+    const QString text = repeats == 1 ? tr("1 repeated constraint")
+                                      : tr("%n repeated constraints", "", repeats);
+    repeatedLink->setText(shown ? text : QString());
+    repeatedLink->setVisible(shown);
 }
 
 void TaskSketcherMessages::setTitleBox(QWidget* box)
@@ -230,9 +269,22 @@ void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
 {
     if (str == QStringLiteral("#conflicting")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectConflictingConstraints");
+        // FreeCAD-CH (ops#1455 PR 4, 3a): the conflict in view when it is off screen
+        if (Gui::ForkKeymap::isOnshape()) {
+            sketchView->fitViewToConstraints(sketchView->solverMarks().conflicting);
+        }
     }
     else if (str == QStringLiteral("#redundant")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectRedundantConstraints");
+        // FreeCAD-CH (ops#1455 PR 4, 3a): a repeat that does not hold, solved around, is the
+        // conflict (its link is this one)
+        if (Gui::ForkKeymap::isOnshape() && sketchView->getSketchObject()->getLastSolvedAroundConflict()) {
+            std::set<int> repeats;
+            for (int number : sketchView->getSketchObject()->getLastRedundant()) {
+                repeats.insert(number - 1);
+            }
+            sketchView->fitViewToConstraints(repeats);
+        }
     }
     else if (str == QStringLiteral("#dofs")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectElementsWithDoFs");

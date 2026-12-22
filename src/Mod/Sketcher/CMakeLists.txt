@@ -34,6 +34,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplit.py
     SketcherTests/TestSketchConflicts.py
     SketcherTests/TestSketchLadder.py
+    SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
@@ -66,6 +67,7 @@ if(BUILD_GUI)
           SketcherTests/TestDimensionInPlaceGui.py
           SketcherTests/TestSketchCameraOnEditGui.py
           SketcherTests/TestSketchConstraintChipsGui.py
+          SketcherTests/TestSketchDiagnosisGui.py
           SketcherTests/TestSketchPanelGui.py
           SketcherTests/TestCardFormSketcherGui.py
           SketcherTests/TestAutoConstraintsGui.py

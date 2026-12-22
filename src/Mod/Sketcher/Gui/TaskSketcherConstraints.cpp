@@ -47,6 +47,7 @@
 #include <Gui/BitmapFactory.h>
 #include <Gui/CommandT.h>
 #include <Gui/Document.h>
+#include <Gui/ForkKeymap.h>
 #include <Gui/MainWindow.h>
 #include <Gui/VariableDisplay.h>  // FreeCAD-CH (ops#152)
 #include <Gui/Notifications.h>
@@ -310,7 +311,30 @@ public:
                 }
             }
 
+            // FreeCAD-CH (ops#1455 PR 4, 3c): what the last solve did with it, under Onshape's keymap
+            if (Gui::ForkKeymap::isOnshape()) {
+                const SolverMarks marks = sketchView->solverMarks();
+                const bool conflict = marks.conflicts.contains(ConstraintNbr);
+                const bool notApplied = marks.notApplied.contains(ConstraintNbr);
+                if (conflict && notApplied) {
+                    name += QStringLiteral(" (%1)").arg(
+                        QCoreApplication::translate("ConstraintItem", "conflict, not applied"));
+                }
+                else if (conflict) {
+                    name += QStringLiteral(" (%1)").arg(
+                        QCoreApplication::translate("ConstraintItem", "conflict"));
+                }
+                else if (notApplied) {
+                    name += QStringLiteral(" (%1)").arg(
+                        QCoreApplication::translate("ConstraintItem", "not applied"));
+                }
+            }
+
             return name;
+        }
+        else if (role == Qt::ForegroundRole && Gui::ForkKeymap::isOnshape()
+                 && sketchView->solverMarks().conflicts.contains(ConstraintNbr)) {
+            return QBrush(QColor(0xCD, 0x00, 0x00));  // Onshape's conflict red (PL1d)
         }
         else if (role == Qt::DecorationRole) {
             static QIcon hdist(Gui::BitmapFactory().iconFromTheme("Constraint_HorizontalDistance"));
@@ -1168,6 +1192,12 @@ TaskSketcherConstraints::TaskSketcherConstraints(ViewProviderSketch* sketchView)
     connectionConstraintsChanged = sketchView->signalConstraintsChanged.connect(
         std::bind(&SketcherGui::TaskSketcherConstraints::slotConstraintsChanged, this));
     //NOLINTEND
+    // FreeCAD-CH (ops#1455 PR 4, 3c): the rows' marks follow each solve, with or without a
+    // change of the constraints
+    connectionSolverMarks = sketchView->signalSetUp.connect(
+        [this](const QString&, const QString&, const QString&, const QString&) {
+            ui->listWidgetConstraints->viewport()->update();
+        });
 
     this->groupLayout()->addWidget(proxy);
 
@@ -1193,6 +1223,7 @@ TaskSketcherConstraints::TaskSketcherConstraints(ViewProviderSketch* sketchView)
 TaskSketcherConstraints::~TaskSketcherConstraints()
 {
     connectionConstraintsChanged.disconnect();
+    connectionSolverMarks.disconnect();
     App::GetApplication()
         .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Sketcher")
         ->Detach(this);
@@ -1640,8 +1671,24 @@ void TaskSketcherConstraints::processSelectionBuffer()
     }
     ui->listWidgetConstraints->selectionModel()->select(selectionObj, QItemSelectionModel::Select);
 
+    if (Gui::ForkKeymap::isOnshape()) {
+        // FreeCAD-CH (ops#1455 PR 4, 3a): what was just selected, one or several at once (the
+        // conflict link selects its constraints): the list shows the first of them, which becomes
+        // its current row
+        int first = -1;
+        for (const auto& update : selectionBuffer) {
+            const int row = ui->listWidgetConstraints->row(update.item);
+            if (update.select && row >= 0 && !update.item->isHidden() && (first < 0 || row < first)) {
+                first = row;
+            }
+        }
+        if (first >= 0) {
+            ui->listWidgetConstraints->setCurrentRow(first, QItemSelectionModel::NoUpdate);
+            SketcherGui::scrollTo(ui->listWidgetConstraints, first, true);
+        }
+    }
     // Scroll only if single item selected
-    if (selectionBuffer.size() == 1 && selectionBuffer[0].select) {
+    else if (selectionBuffer.size() == 1 && selectionBuffer[0].select) {
         SketcherGui::scrollTo(ui->listWidgetConstraints, ui->listWidgetConstraints->row(selectionBuffer[0].item), true);
     }
 

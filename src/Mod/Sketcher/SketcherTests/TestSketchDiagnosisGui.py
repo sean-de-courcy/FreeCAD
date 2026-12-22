@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""The solver's diagnosis in context (ops#1455 PR 4; notes/sketcher-diagnosis-in-context-1455.md).
+
+Under the Onshape keymap a repeated constraint that holds is added silently, as Onshape adds it
+(PL1d): nothing turns red and the status line says the DoF state, with a quiet link to the
+repeats. A conflict's link selects its constraints, the constraint list shows the first of them
+as its current row, and the view is fitted to the conflict's geometry when it is off screen. The
+list marks the conflicting rows and the ones the solver left out. The FreeCAD keymap keeps
+FreeCAD's marks. Designed sketches only; the expected marks follow from the geometry."""
+
+import FreeCAD
+import Part
+import Sketcher
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+from SketcherTests.GuiTestCase import FreeCADGui, SketcherGuiTestCase
+
+V = FreeCAD.Vector
+
+KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"
+SKETCHER_GENERAL = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
+SKETCHER_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher"
+RED = (0.87, 0.12, 0.12)  # the Onshape keymap's over-defined geometry
+
+
+class TestSketchDiagnosisGui(SketcherGuiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.saved_params = []
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "Onshape")
+        self.doc = FreeCAD.newDocument("TestSketchDiagnosisGui")
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        FreeCADGui.getMainWindow().show()
+        self.view = FreeCADGui.ActiveDocument.ActiveView
+
+    def tearDown(self):
+        FreeCADGui.Selection.clearSelection()
+        try:
+            super().tearDown()
+        finally:
+            for path, kind, name, had, value in reversed(self.saved_params):
+                group = FreeCAD.ParamGet(path)
+                if had:
+                    getattr(group, "Set" + kind)(name, value)
+                else:
+                    getattr(group, "Rem" + kind)(name)
+
+    def set_param(self, path, kind, name, value):
+        group = FreeCAD.ParamGet(path)
+        had = name in getattr(group, "Get" + kind + "s")()
+        old = getattr(group, "Get" + kind)(name) if had else None
+        self.saved_params.append((path, kind, name, had, old))
+        getattr(group, "Set" + kind)(name, value)
+
+    # Sketches ------------------------------------------------------------------------------------
+
+    def repeated_line(self, at=V(0, 0, 0)):
+        """A line with Horizontal and Angle 0: the Angle repeats the Horizontal and agrees with it"""
+        line = self.sketch.addGeometry(Part.LineSegment(at, at + V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.sketch.addConstraint(Sketcher.Constraint("Angle", line, 0.0))
+        return line
+
+    def rectangle(self):
+        """A 40 x 20 rectangle (four lines, four corners, two Horizontal, two Vertical) and a
+        Vertical on its bottom line, which conflicts with the bottom's Horizontal. Returns the
+        Vertical's index"""
+        corners = [V(0, 0, 0), V(40, 0, 0), V(40, 20, 0), V(0, 20, 0)]
+        lines = [
+            self.sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+            for i in range(4)
+        ]
+        for i in range(4):
+            self.sketch.addConstraint(Sketcher.Constraint("Coincident", lines[i], 2, lines[(i + 1) % 4], 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", lines[0]))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", lines[2]))
+        self.sketch.addConstraint(Sketcher.Constraint("Vertical", lines[1]))
+        self.sketch.addConstraint(Sketcher.Constraint("Vertical", lines[3]))
+        return self.sketch.addConstraint(Sketcher.Constraint("Vertical", lines[0]))
+
+    # Reading the editor --------------------------------------------------------------------------
+
+    def enter(self):
+        self.doc.recompute()
+        FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
+        self.flush_gui(100)
+        self.fix_view_height(self.view)
+        self.view.viewTop()
+        self.flush_gui(50)
+        self.view.fitAll()
+        self.flush_gui(150)
+
+    def widget(self, cls, name):
+        found = [w for w in FreeCADGui.getMainWindow().findChildren(cls, name)]
+        self.assertTrue(found, "no widget " + name)
+        return found[-1]
+
+    def red_curves(self):
+        """The normal curves (layer 0) drawn in the over-defined red, by their place in the layer:
+        the sketch's lines in GeoId order"""
+        from pivy import coin
+
+        search = coin.SoSearchAction()
+        search.setName(coin.SbName("CurvesMaterials0"))
+        search.setInterest(coin.SoSearchAction.FIRST)
+        search.apply(self.view.getSceneGraph())
+        self.assertIsNotNone(search.getPath(), "no CurvesMaterials0")
+        material = search.getPath().getTail()
+        colors = material.diffuseColor
+        red = set()
+        for i in range(colors.getNum()):
+            color = colors[i].getValue()
+            if all(abs(c - r) < 1e-3 for c, r in zip(color, RED)):
+                red.add(i)
+        return red
+
+    def geometry_of(self, constraint_numbers):
+        """The GeoIds (>= 0) the 1-based constraint numbers name"""
+        geo = set()
+        for number in constraint_numbers:
+            c = self.sketch.Constraints[number - 1]
+            geo |= {g for g in (c.First, c.Second, c.Third) if g >= 0}
+        return geo
+
+    def click_link(self, label):
+        self.assertTrue(label.isVisible(), label.objectName() + " is hidden")
+        QtCore.QCoreApplication.processEvents()
+        QtTest.QTest.mouseClick(label, QtCore.Qt.LeftButton)
+        self.flush_gui(150)
+
+    def open_constraint_list(self):
+        action = self.widget(QtGui.QAction, "sketchConstraintsAction")
+        action.trigger()
+        self.flush_gui(150)
+        return self.widget(QtWidgets.QListWidget, "listWidgetConstraints")
+
+    def selected_constraints(self):
+        selection = FreeCADGui.Selection.getSelectionEx(self.doc.Name)
+        names = selection[0].SubElementNames if selection else []
+        return sorted(int(n[len("Constraint"):]) for n in names if n.startswith("Constraint"))
+
+    def inside_view(self, points):
+        width, height = self.view.getSize()
+        for point in points:
+            x, y = self.view.getPointOnViewport(self.sketch.getGlobalPlacement().multVec(point))
+            if not (0 <= x < width and 0 <= y < height):
+                return False
+        return True
+
+    # Tests ---------------------------------------------------------------------------------------
+
+    def testRepeatThatHoldsIsQuiet(self):
+        """C1: Horizontal + Angle 0 on one line: a repeat, accepted; nothing red, the status is the
+        DoF state with a quiet link that selects the repeat"""
+        self.repeated_line()
+        self.enter()
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+        self.assertEqual(list(self.sketch.ConflictingConstraints), [])
+        self.assertEqual(self.red_curves(), set())
+        status = self.widget(QtWidgets.QLabel, "labelStatusLink")
+        self.assertIn("3 degrees of freedom", status.text())
+        repeated = self.widget(QtWidgets.QLabel, "repeatedConstraintsLink")
+        self.assertTrue(repeated.isVisible())
+        self.assertEqual(repeated.text(), "1 repeated constraint")
+        self.click_link(repeated)
+        self.assertEqual(self.selected_constraints(), [2])
+
+    def testConflictLinkSelectsAndListsIt(self):
+        """C2: the rectangle's bottom made Vertical too: the conflict's geometry red, the link
+        selects exactly the conflicting constraints, the list's current row is the first of them
+        and its rows say so; the rows left out say "not applied\""""
+        self.rectangle()
+        self.enter()
+        conflicting = sorted(self.sketch.ConflictingConstraints)
+        self.assertTrue(conflicting, "the Vertical on a horizontal line is no conflict")
+        self.assertEqual(self.red_curves(), self.geometry_of(conflicting))
+        rows = self.open_constraint_list()
+        self.click_link(self.widget(QtWidgets.QLabel, "labelStatusLink"))
+        self.assertEqual(self.selected_constraints(), conflicting)
+        self.assertEqual(rows.currentRow(), conflicting[0] - 1)
+        for number in conflicting:
+            item = rows.item(number - 1)
+            self.assertIn("(conflict", item.text())
+            self.assertEqual(item.foreground().color().name().lower(), "#cd0000")
+        plain = [i for i in range(rows.count()) if i + 1 not in conflicting]
+        for i in plain:
+            self.assertNotIn("(conflict", rows.item(i).text())
+        self.assertTrue(any("not applied" in rows.item(n - 1).text() for n in conflicting),
+                        [rows.item(i).text() for i in range(rows.count())])
+
+    def testConflictLinkBringsTheConflictIntoView(self):
+        """C2 off screen: with the camera moved away, the link fits the view to the conflict's
+        geometry; with it on screen, the camera stays"""
+        self.rectangle()
+        self.enter()
+        corners = [V(0, 0, 0), V(40, 0, 0), V(40, 20, 0), V(0, 20, 0)]
+        self.assertTrue(self.inside_view(corners))
+        camera = self.view.getCameraNode()
+        before = camera.position.getValue().getValue()
+        self.click_link(self.widget(QtWidgets.QLabel, "labelStatusLink"))
+        self.assertEqual(camera.position.getValue().getValue(), before, "the camera moved for an on-screen conflict")
+        x, y, z = before
+        camera.position.setValue(x + 5000, y + 5000, z)
+        self.flush_gui(100)
+        self.assertFalse(self.inside_view(corners[:2]))
+        FreeCADGui.Selection.clearSelection()
+        self.click_link(self.widget(QtWidgets.QLabel, "labelStatusLink"))
+        geo = self.geometry_of(self.sketch.ConflictingConstraints)
+        points = []
+        for g in geo:
+            points += [self.sketch.Geometry[g].StartPoint, self.sketch.Geometry[g].EndPoint]
+        self.assertTrue(self.inside_view(points), "the conflict is still off screen")
+
+    def testRepeatThatDoesNotHoldStaysRed(self):
+        """C3: two Distances on one line drawn 10 long, 10 and 10 + 5e-7: the newer is redundant
+        (within planegcs's 1e-5) but misses the App's 1e-7 bar, so it is left out: the line red,
+        its row "conflict, not applied"; the marks survive a set-up without a solve"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 1, -1, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0))
+        second = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0 + 5e-7))
+        self.enter()
+        self.assertEqual(list(self.sketch.RedundantConstraints), [second + 1])
+        self.assertEqual(list(self.sketch.ConflictingConstraints), [])
+        self.assertEqual(self.red_curves(), {line})
+        rows = self.open_constraint_list()
+        self.assertIn("(conflict, not applied)", rows.item(second).text())
+        self.assertNotIn("conflict", rows.item(second - 1).text())
+        self.assertNotIn("not applied", rows.item(second - 1).text())
+        # an unmanaged change sets the sketch up again without a solve (the solver's skip set is
+        # cleared): the App's record keeps the marks
+        self.sketch.Constraints = self.sketch.Constraints
+        self.flush_gui(150)
+        self.assertEqual(list(self.sketch.RedundantConstraints), [second + 1])
+        rows.viewport().update()
+        self.flush_gui(50)
+        self.assertIn("(conflict, not applied)", rows.item(second).text())
+
+    def testConflictBesideAQuietRepeat(self):
+        """C4: the rectangle's conflict and, apart from it, C1's line: the rectangle's conflict red,
+        the repeated line not"""
+        self.rectangle()
+        line = self.repeated_line(V(0, 50, 0))
+        self.enter()
+        conflicting = sorted(self.sketch.ConflictingConstraints)
+        self.assertTrue(conflicting)
+        red = self.red_curves()
+        self.assertNotIn(line, red)
+        self.assertEqual(red, self.geometry_of(conflicting))
+
+    def testMalformedRowIsNoConflict(self):
+        """C5 as today: a malformed constraint (a Midpoint on a lone point) fails the solve; its row
+        is listed as it is today, with no "(conflict)" and no red"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        point = self.sketch.addGeometry(Part.Point(V(3, 3, 0)), False)
+        malformed = self.sketch.addConstraint(Sketcher.Constraint("Midpoint", point, 1, line))
+        self.enter()
+        self.assertEqual(list(self.sketch.MalformedConstraints), [malformed + 1])
+        rows = self.open_constraint_list()
+        item = rows.item(malformed)
+        self.assertNotIn("(conflict", item.text())
+        self.assertNotIn("not applied", item.text())
+        self.assertNotEqual(item.foreground().color().name().lower(), "#cd0000")
+
+    def testRepeatOfAFailedSolveIsNoConflict(self):
+        """A solve that fails and is not solved around (a malformed constraint beside C1's line):
+        the repeat stays red as today, but its row is no conflict and was not left out"""
+        line = self.repeated_line()
+        point = self.sketch.addGeometry(Part.Point(V(3, 30, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Midpoint", point, 1, line))
+        self.enter()
+        self.assertTrue(self.sketch.MalformedConstraints)
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+        self.assertIn(line, self.red_curves())
+        rows = self.open_constraint_list()
+        for i in range(2):
+            self.assertNotIn("(conflict", rows.item(i).text())
+            self.assertNotIn("not applied", rows.item(i).text())
+            self.assertNotEqual(rows.item(i).foreground().color().name().lower(), "#cd0000")
+
+    def testRepeatAddedWithoutASolveStopsBeingQuiet(self):
+        """keepSolveVerdictHonest: a line solved and accepted at 10 long, then an unmanaged change
+        adds a Distance 10 + 5e-7 with no solve. The new Distance is a repeat that misses the
+        1e-7 bar at the line as drawn, so the last solve's verdict no longer stands: the line is
+        red, no quiet link; the row is no conflict (the solver has not left it out)"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 1, -1, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0))
+        self.enter()
+        self.assertEqual(self.red_curves(), set())
+        self.sketch.Constraints = list(self.sketch.Constraints) + [
+            Sketcher.Constraint("Distance", line, 10.0 + 5e-7)
+        ]
+        self.flush_gui(150)
+        # An unmanaged change sets the sketch up again but draws nothing; a parameter the editor
+        # observes redraws it without a solve (ShowExpressions: no expressions here, so only the
+        # redraw). tearDown restores it
+        shown = FreeCAD.ParamGet(SKETCHER_GENERAL).GetBool("ShowExpressions", False)
+        self.set_param(SKETCHER_GENERAL, "Bool", "ShowExpressions", not shown)
+        self.flush_gui(150)
+        self.assertEqual(list(self.sketch.RedundantConstraints), [4])
+        self.assertAlmostEqual(self.sketch.Geometry[line].length(), 10.0, places=9)
+        self.assertEqual(self.red_curves(), {line})
+        links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
+        self.assertFalse(any(link.isVisible() for link in links))
+        rows = self.open_constraint_list()
+        # The list is built on a solver update, which the unmanaged change does not emit: rebuild
+        # it with the list's own "Hide internal alignment" setting, toggled twice (no internal
+        # alignment here; the parameter ends as it was, and tearDown restores it anyway)
+        hidden = FreeCAD.ParamGet(SKETCHER_PARAMS).GetBool("HideInternalAlignment", False)
+        self.set_param(SKETCHER_PARAMS, "Bool", "HideInternalAlignment", hidden)
+        hide = [
+            a
+            for a in FreeCADGui.getMainWindow().findChildren(QtGui.QAction)
+            if a.text().startswith("Hide internal alignment")
+        ]
+        self.assertEqual(len(hide), 1)
+        hide[0].trigger()
+        hide[0].trigger()
+        self.flush_gui(150)
+        self.assertEqual(rows.count(), 4)
+        self.assertNotIn("(conflict", rows.item(3).text())
+
+    def testFreeCADKeymapKeepsItsMarks(self):
+        """The FreeCAD keymap: C1's repeat shows FreeCAD's redundant state, no quiet link"""
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
+        self.repeated_line()
+        self.enter()
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+        status = self.widget(QtWidgets.QLabel, "labelStatus")
+        self.assertIn("Redundant", status.text())
+        links = FreeCADGui.getMainWindow().findChildren(QtWidgets.QLabel, "repeatedConstraintsLink")
+        self.assertFalse(any(link.isVisible() for link in links))
+        # This keymap puts the constraint list straight into the task panel (no
+        # sketchConstraintsAction, which only the Onshape keymap's panel has)
+        rows = self.widget(QtWidgets.QListWidget, "listWidgetConstraints")
+        self.assertTrue(rows.count() > 0)
+        for i in range(rows.count()):
+            self.assertNotIn("(conflict", rows.item(i).text())
+            self.assertNotIn("not applied", rows.item(i).text())
+            self.assertNotEqual(rows.item(i).foreground().color().name().lower(), "#cd0000")
