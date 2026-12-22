@@ -961,6 +961,20 @@ public:
     {
         return lastSolvedAroundConflict;
     }
+    /** FreeCAD-CH (ops#1455 PR 4): the constraints (0-based) the last solve's conflict path left
+     * out of the solve that succeeded; empty when it did not solve around. Unlike the solver's own
+     * skip set, a later setUpSketch() leaves it as the solve wrote it.
+     */
+    inline const std::set<int>& getLastNotApplied() const
+    {
+        return lastNotApplied;
+    }
+    /// FreeCAD-CH (ops#1455 PR 4): whether the last solve was accepted (returned 0) and every
+    /// repeat the diagnosis names still holds (ops#656; rechecked at each set-up without a solve)
+    inline bool getLastSolveAccepted() const
+    {
+        return lastSolveAccepted;
+    }
     /// gets solver status of last solver execution
     inline int getLastSolverStatus() const
     {
@@ -1515,6 +1529,9 @@ private:
     int lastSolverStatus;
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
+    std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
+    bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
+    void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its
     /// three elements; another constraint at that index has no entry): where a continuation

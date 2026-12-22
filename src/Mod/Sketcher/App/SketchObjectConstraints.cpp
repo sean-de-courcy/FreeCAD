@@ -383,6 +383,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
             if (allHold) {
                 lastSolverStatus = status;
                 lastSolvedAroundConflict = true;
+                lastNotApplied = skipped;  // ops#1455 PR 4: what the marks call not applied
                 return true;
             }
         }
@@ -491,6 +492,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
         }
     }
     // the rest fails too: the sketch stays in error, set up as the diagnosis found it
+    lastNotApplied.clear();
     solvedSketch.setSkippedConstraints({});
     solvedSketch.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount());
     return false;
@@ -715,6 +717,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // Reset the initial movement in case of a dragging operation was ongoing on the solver.
     solvedSketch.resetInitMove();
     lastSolvedAroundConflict = false;
+    lastNotApplied.clear();
+    lastSolveAccepted = false;
     solvedSketch.setSkippedConstraints({});
 
     // if updateGeoAfterSolving=false, the solver information is updated, but the Sketch is nothing
@@ -932,6 +936,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         }
     }
 
+    lastSolveAccepted = err == 0;  // FreeCAD-CH (ops#1455 PR 4)
     signalSolverUpdate();
 
     return err;
@@ -1549,12 +1554,30 @@ int SketchObject::setUpSketch()
         lastConflicting.assign(named.begin(), named.end());
         lastHasConflict = !lastConflicting.empty();
     }
+    keepSolveVerdictHonest();
 
     if (lastHasRedundancies || lastDoF < 0 || lastHasConflict || lastHasMalformedConstraints
         || lastHasPartialRedundancies)
         Constraints.touch();
 
     return lastDoF;
+}
+
+// FreeCAD-CH (ops#1455 PR 4): a set-up without a solve (the GUI's after each added constraint,
+// an unmanaged change, a tool's trial diagnosis) refreshes the redundant list but not the last
+// solve's verdict: the verdict stands only while every repeat now named holds at the geometry
+// as it is (the solve's 1e-7 bar), so a repeat that does not hold is never drawn as quiet
+void SketchObject::keepSolveVerdictHonest()
+{
+    if (!lastSolveAccepted) {
+        return;
+    }
+    for (int tag : lastRedundant) {
+        if (!(std::abs(solvedSketch.calculateConstraintError(tag)) < 1e-7)) {  // false for NaN
+            lastSolveAccepted = false;
+            return;
+        }
+    }
 }
 
 int SketchObject::diagnoseAdditionalConstraints(
@@ -1572,6 +1595,7 @@ int SketchObject::diagnoseAdditionalConstraints(
         solvedSketch.setUpSketch(getCompleteGeometry(), allconstraints, getExternalGeometryCount());
 
     retrieveSolverDiagnostics();
+    keepSolveVerdictHonest();  // FreeCAD-CH (ops#1455 PR 4)
 
     return lastDoF;
 }

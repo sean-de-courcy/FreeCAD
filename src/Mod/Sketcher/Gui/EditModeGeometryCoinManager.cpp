@@ -169,20 +169,13 @@ void EditModeGeometryCoinManager::updateGeometryColor(
     const bool onlyOverdefinedRed = Gui::ForkKeymap::isOnshape();
     std::set<int> overdefinedGeoIds;
     if (onlyOverdefinedRed && issketchinvalid) {
-        const auto* sketch = viewProvider.getSketchObject();
-        const auto& constraints = sketch->Constraints.getValues();
-        for (const auto* numbers : {&sketch->getLastConflicting(),
-                                    &sketch->getLastRedundant(),
-                                    &sketch->getLastMalformedConstraints()}) {
-            for (int number : *numbers) {  // 1-based
-                if (number < 1 || number > static_cast<int>(constraints.size())) {
-                    continue;
-                }
-                const Sketcher::Constraint* constraint = constraints[number - 1];
-                for (int geoId : {constraint->First, constraint->Second, constraint->Third}) {
-                    if (geoId >= 0) {
-                        overdefinedGeoIds.insert(geoId);
-                    }
+        // FreeCAD-CH (ops#1455 PR 4, 1c): repeats that hold are not among them (SolverMarks)
+        const auto& constraints = viewProvider.getSketchObject()->Constraints.getValues();
+        for (int index : viewProvider.solverMarks().red) {
+            const Sketcher::Constraint* constraint = constraints[index];
+            for (int geoId : {constraint->First, constraint->Second, constraint->Third}) {
+                if (geoId >= 0) {
+                    overdefinedGeoIds.insert(geoId);
                 }
             }
         }
