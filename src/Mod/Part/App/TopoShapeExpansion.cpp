@@ -9952,7 +9952,10 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                         );
                         if (!out.constructed || !out.construction.fuzzy) {
                             // (Only a fuzzy try can build what refused before: else the reasons
-                            // stand as they were)
+                            // stand as they were; this try's own is logged, ops#1254)
+                            FC_LOG("dress-up: the try with the fuzzy routes "
+                                    << (out.constructed ? "built nothing new" : "refused")
+                                    << (out.constructed ? std::string() : ": " + out.reason));
                             out.constructed = false;
                             out.construction = FilletFallback::Construction();
                             out.reason = widerReason;

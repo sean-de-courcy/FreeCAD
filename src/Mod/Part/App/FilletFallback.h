@@ -28,6 +28,7 @@
 #define PART_FILLETFALLBACK_H
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -982,10 +983,27 @@ PartExport std::optional<gp_Pnt> materialIn(const TopoDS_Shape& result, const To
  * of the round (materialIn()), as a compound; \a dropped (if given) is set to how many others
  * there were (FreeCAD-CH, ops#1254). What a round removes never lies inside the round: a cut
  * whose solid does is OCCT's Boolean misclassifying near-coincident faces (with most of the piece
- * in it, as on ops#1053)
+ * in it, as on ops#1053). \a round may be a compound of solids (the tools of a cut of a base):
+ * a solid that holds material of any of them goes
  */
 PartExport TopoDS_Shape
 outsideRound(const TopoDS_Shape& tool, const TopoDS_Shape& round, int* dropped = nullptr);
+
+/** The cut of \a argument by \a tool built again with each value of \a fuzzies in turn, the
+ * first whose result is one valid solid that \a accept takes; null if none is (FreeCAD-CH,
+ * ops#1254). \a used and \a history (if given) are set to that try's fuzzy value and history.
+ * For an exact cut that missed part of its section by last bits (OCCT splits the argument so
+ * that the region to remove is never separated): a fuzzy value a little above the tolerances
+ * finds the section again
+ */
+PartExport TopoDS_Shape retriedCut(
+    const TopoDS_Shape& argument,
+    const TopoDS_Shape& tool,
+    const std::vector<double>& fuzzies,
+    const std::function<bool(const TopoDS_Shape&)>& accept,
+    double* used = nullptr,
+    Handle(BRepTools_History)* history = nullptr
+);
 
 /** Notes on this thread that a dress-up returns OCCT's result although it is not a valid shape,
  * with why the exact construction refused (decision 418, ops#640). A feature checks its result
