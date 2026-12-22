@@ -1835,7 +1835,7 @@ class TestProfileSlidAlongTheStart(PipeCase):
             closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
             self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-5, closest.CenterOfMass)
             self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 7)
-            self.assertAlmostEqual(near.Area, AREA, 5)
+            self.assertAlmostEqual(closest.Area, AREA, 5)
 
     def testOnTheStartIsTheTorus(self):
         pipe = self.build(0)
@@ -2076,6 +2076,12 @@ class TestProfileSlidAheadThroughTheMitre(PipeCase):
     def testFatAQuarterAhead(self):
         """Row d3 (r 9, D 0.25): Onshape SWEEP_FAILED."""
         self.assertRefused(0.25, 9)
+
+    def testTurnedPastTheExtensionEightAhead(self):
+        """r 1 at D 8 (a turn of 53 deg): the section's far side is further from the bisector plane than the trim's
+        extension reaches (beyond a turn of about 46 deg at this kink), so the halves would cut the corner short;
+        refused (nb11's skeptic; no Onshape row)."""
+        self.assertRefused(8, 1)
 
     def testBendAQuarterAhead(self):
         """Row k6 (the bend kind, r 9, D 0.25): Onshape fails; refused by the size cap (the bisector mitre is wrong

@@ -5651,15 +5651,47 @@ Part::TopoShape sweepLegsAndMitre(
             return {};
         }
         // rho: the section's farthest point from the kink
+        const std::vector<gp_Pnt> outline = pointsAlong(BRepTools::OuterWire(section));
         double rho = 0;
-        for (const gp_Pnt& point : pointsAlong(BRepTools::OuterWire(section))) {
+        for (const gp_Pnt& point : outline) {
             rho = std::max(rho, point.Distance(kink.at));
         }
-        // The half boxes (from the reach, which leaves out the section's extent along the turn's axis)
-        // hold the extensions and the tubes behind them: else a part of an extension past the plane
-        // outside the box stays, unseen by the checks below (the pre-push review)
-        if (std::hypot(rho, extensions[0]) >= 2 * reaches[0]) {
-            return {};
+        const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
+        const double half = kink.before.Angle(kink.after) / 2;
+        // Each extension reaches the bisector plane from every point of its section (a section turned
+        // far ahead of the plane needs more than the trim's extension: the half would be the whole
+        // prism, the outer corner cut short), and the half boxes (twice the reach about the kink) hold
+        // the tubes through the sections, an extension's length either way (else a part of an
+        // extension past the plane outside the box stays, unseen by the checks below; the pre-push
+        // review, nb11's skeptic 2). The turned copy after the kink is measured on its own: the turn
+        // about the kink is the reflection in the plane and one in the plane normal to the tangent
+        // before, which flips the section's lean along that tangent (nb11's pre-push review). The
+        // distances to the kink are the same for both
+        for (const gp_Pnt& point : outline) {
+            const double toPlaneBefore = -gp_Vec(kink.at, point).Dot(gp_Vec(normal)) / std::cos(half);
+            const double toPlaneAfter
+                = gp_Vec(kink.at, point.Transformed(turns[0])).Dot(gp_Vec(normal)) / std::cos(half);
+            if (std::max(toPlaneBefore, toPlaneAfter) >= 0.99 * extensions[0]) {
+                return {};
+            }
+            for (double along : {-1.0, 1.0}) {
+                if (point.Translated(gp_Vec(kink.before) * (along * extensions[0])).Distance(kink.at)
+                    >= 0.99 * 2 * reaches[0]) {
+                    return {};
+                }
+            }
+        }
+        // Where the two plain legs overlap (a path whose legs cross each other away from the kink,
+        // which no check of the trim's flagged when it refused before reaching its reach check), never
+        // built: every piece of their common within the reach of the kink (nb11's skeptic 4)
+        {
+            Part::TopoShape overlap = make(TopoDS_Shape());
+            overlap.makeElementBoolean(Part::OpCodes::Common, {plains[0], plains[1]});
+            for (const Part::TopoShape& piece : overlap.getSubTopoShapes(TopAbs_SOLID)) {
+                if (!within(piece, kink.at, reaches[0])) {
+                    return {};
+                }
+            }
         }
         // The size cap, per arc beside the kink; a line has none, any other curve refuses
         for (const TopoDS_Edge& edge : {legs.front().back(), legs.back().front()}) {
@@ -5672,11 +5704,10 @@ Part::TopoShape sweepLegsAndMitre(
                 return {};
             }
         }
-        const gp_Dir normal(gp_Vec(kink.before) + gp_Vec(kink.after));
         const double slack = 1e-6 * reaches[0] + Precision::Confusion();
         // Each plain leg's part past the bisector plane is one piece or none, within its section's
         // wedge: rho / cos(turn / 2), with a margin of 1 %
-        const double wedge = rho / std::cos(kink.before.Angle(kink.after) / 2) * 1.01;
+        const double wedge = rho / std::cos(half) * 1.01;
         for (const auto& [leg, afterSide] : {std::pair {0, true}, std::pair {1, false}}) {
             Part::TopoShape past = make(TopoDS_Shape());
             past.makeElementBoolean(Part::OpCodes::Common, {plains[leg], halfBox(0, afterSide)});
@@ -5738,14 +5769,41 @@ Part::TopoShape sweepLegsAndMitre(
                 return {};
             }
         }
-        // The two extensions meet in the plane: the same face there
-        if (std::abs(cutAreas[0] - cutAreas[1]) > 0.01 * std::max(cutAreas[0], cutAreas[1])) {
-            return {};
+        // The two extensions meet in the plane: the same face there, of the area the tube's section
+        // makes on a plane at the half-angle to it, A cos(turn) / cos(half) (nb11's skeptic 3: the two
+        // agree for any section, by the reflection, so each is checked against the area itself)
+        GProp_GProps sectionProps;
+        BRepGProp::SurfaceProperties(section, sectionProps);
+        const double expectedCut = sectionProps.Mass() * std::cos(turn) / std::cos(half);
+        for (double cutArea : cutAreas) {
+            if (std::abs(cutArea - expectedCut) > 0.01 * expectedCut) {
+                return {};
+            }
         }
         Part::TopoShape mitred = make(TopoDS_Shape());
         mitred.makeElementFuse({plains[0], plains[1], halves[0], halves[1]});
         if (mitred.getSubTopoShapes(TopAbs_SOLID).size() != 1 || !isValidSolid(mitred)) {
             return {};
+        }
+        // Both halves are in the result (a fuse that dropped one gives one valid solid, the plain
+        // legs and the other half, a notch on the outside of the corner, which the volume checks
+        // below pass; nb11's skeptic 1): points of each half outside both plain legs, sampled through
+        // its section's outline drawn in toward the kink, at fractions of the extension, inside it
+        for (int which = 0; which < 2; ++which) {
+            const gp_Trsf toAfter = which == 0 ? gp_Trsf() : turns[0];
+            const gp_Vec along = which == 0 ? gp_Vec(kink.before) * extensions[0]
+                                            : gp_Vec(kink.after) * -extensions[0];
+            const size_t stride = std::max<size_t>(1, outline.size() / 16);
+            for (size_t i = 0; i < outline.size(); i += stride) {
+                const gp_Pnt drawn = kink.at.Translated(gp_Vec(kink.at, outline[i]) * 0.9).Transformed(toAfter);
+                for (double fraction : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+                    const gp_Pnt point = drawn.Translated(along * fraction);
+                    if (inside(halves[which], point) && !inside(plains[0], point) && !inside(plains[1], point)
+                        && !inside(mitred, point)) {
+                        return {};
+                    }
+                }
+            }
         }
         const double made = volume(mitred);
         // It holds the plain legs (their union, where that fuse is sound), and no more than its pieces
