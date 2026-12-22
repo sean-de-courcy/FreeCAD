@@ -2430,6 +2430,18 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
 
         // The tangent neighbours
         TopTools_IndexedMapOfShape neighbours;
+        // ops#1471 F081: the edges OCCT's contour of this arc carries on into, the chain
+        // takeChainedEdges put it here by
+        TopTools_IndexedMapOfShape contour;
+        {
+            BRepFilletAPI_MakeFillet maker(base.getShape());
+            maker.Add(radius, edge);
+            for (int c = 1; c <= maker.NbContours(); ++c) {
+                for (int i = 1; i <= maker.NbEdges(c); ++i) {
+                    contour.Add(maker.Edge(c, i));
+                }
+            }
+        }
         const TopoDS_Vertex ends[2] = {TopExp::FirstVertex(edge), TopExp::LastVertex(edge)};
         const double endParameters[2] = {first, last};
         for (int e = 0; e < 2; ++e) {
@@ -2454,8 +2466,25 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                 gp_Pnt point;
                 gp_Vec direction;
                 otherCurve.D1(BRep_Tool::Parameter(ends[e], other), point, direction);
-                const bool tangential = direction.Magnitude() > Precision::Confusion()
-                    && std::abs(gp_Dir(direction).Dot(intoEdge)) > 1 - 1e-7;
+                // ops#1471 F081: tangent, or an edge OCCT's contour of the arc carries on into at
+                // under ChFi3d's angular tolerance (1e-2 rad): a wall the arc crosses at a small angle
+                // (an edit that moves the arc a micrometre off its tangent) is still the run-on
+                const double alignment = direction.Magnitude() > Precision::Confusion()
+                    ? std::abs(gp_Dir(direction).Dot(intoEdge))
+                    : 0.0;
+                // only an unpicked member, and only where the wall goes on outward of the circle (the
+                // arc bulging past it): a wall running on inside the circle would leave a fin
+                bool crossed = false;
+                if (alignment <= 1 - 1e-7 && alignment > std::cos(1.0e-2) && contour.Contains(other)
+                    && !contains(picked, other)) {
+                    const gp_Vec away = BRep_Tool::Parameter(ends[e], other)
+                            <= (otherCurve.FirstParameter() + otherCurve.LastParameter()) / 2
+                        ? direction
+                        : direction.Reversed();
+                    const gp_Vec radial(centre, at);
+                    crossed = away.Dot(radial - radial.Dot(gp_Vec(axisDir)) * gp_Vec(axisDir)) > 0;
+                }
+                const bool tangential = alignment > 1 - 1e-7 || crossed;
                 if (!tangential) {
                     continue;
                 }
