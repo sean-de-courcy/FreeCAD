@@ -713,6 +713,7 @@ names it.
 | `fix/i1303-040-speed2` | fix | ops#1303 | - | `integration` `cd9ca585a0` | `8b8b4ffb02` (fork PR 778), 2026-12-22 | never (fork fix; kernel-9's by-parts check of a planar face reads a private copy whose edges carry their curve on the plane, projected once; the face itself is only read; `FREECAD_CH_CHECK_PCURVES=off|verify`) |
 | `fix/i1455-diagnosis-in-context` | fix | ops#1455 | - | `fix/i1455-lineage-in-file` `72011f81e2` | (fork PR 755) | never (fork fix; a repeated constraint that holds stays quiet, and the constraints that block a solve are shown in context in the list and the view) |
 | `fix/i1303-fillet-common-skip` | fix | ops#1303 | - | `integration` `3dc92e10fa` | (fork PR 788) | never (fork fix; the construction's overlap tests skip the Boolean with the base for a common part of two tools that has no face, and the coverage split reads the edges of each result once when it matches edges by their points; counters `fillet.overlapCommonSkipped`, `fillet.split.edgeByPoints`) |
+| `fix/i1303-gapprobe-planecurves` | fix | ops#1303 | - | `fix/i1303-fillet-common-skip` (fork PR 788) | (fork PR) | never (fork fix; the pattern's gap probe casts its rays at a private copy of each plane face whose curves on the plane are stored once, PR 778's copy now exported as `Part::KernelBudget::withPlaneCurves`; `FREECAD_CH_GAP_PCURVES=off\|verify`; counters `gap.planeCurvesCopies`, `gap.planeCurvesStored`, `gap.planeCurvesKept`, `gap.planeCurvesVerified`) |
 
 ## Fork-only commits in carried topics
 

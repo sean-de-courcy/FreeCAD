@@ -51,6 +51,7 @@ Designed models, built by each test:
 """
 
 import math
+import os
 import unittest
 
 import FreeCAD as App
@@ -1205,6 +1206,25 @@ class PatternGapCloseCases:
         self.assertEqual(len(shape.Solids), 1)
         self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 4 * 5)
         self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0, delta=2e-4)
+
+    def testC25ProbeCastsAtPlaneFaceCopies(self):
+        """ops#1303 (notes/gap-close-speed-1303.md 6): the gap probe casts its rays at a private copy
+        of each plane face of the part, whose curves on the plane are stored once, and answers as
+        on the face itself. Each of the three copies' gaps faces another wall of the boss, so at
+        least three plane faces are copied; the result is C25's, in closed form"""
+        if os.environ.get("FREECAD_CH_GAP_PCURVES") == "off":
+            self.skipTest("FREECAD_CH_GAP_PCURVES=off: the probe makes no copies")
+        n = 6
+        plate = 36000.0 - n * n * (30.0 / n) ** 2 + 1200.0
+        Part.stepTimes(True)
+        peg, pat = self.buriedPegs(n, 0.004)
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 5 + 3 * 4)
+        self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
+        self.assertGreaterEqual(counts.get("gap.planeCurvesCopies", 0), 3, counts)
 
 
 class TestPatternRules(PatternGapCloseCases, unittest.TestCase):
