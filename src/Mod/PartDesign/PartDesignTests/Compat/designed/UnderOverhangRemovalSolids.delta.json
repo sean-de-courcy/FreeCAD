@@ -1,5 +1,5 @@
 {
- "approved": "pending: the coordinator (c909) on fork PR review (ops#1254)",
+ "approved": "c909 2026-12-22 (ops#1254 7939465811)",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -28,5 +28,5 @@
   "text": "A fillet along a free-form edge that ends under an overhang, which failed by numerical chance in OCCT's Boolean (more than one solid for what the round removes), now builds."
  },
  "releaseNote": "A fillet along a curved edge ending under an overhang that failed with 'Resulting shape is invalid' on some platforms now builds.",
- "why": "fork PR (ops#1254, notes/finger-grip-fillet-live-1254.md) changes constructUnderOverhangWith's volume balance (src/Mod/Part/App/FilletFallback.cpp): where it fails and the cut of the piece by its round has more than one solid, the solids that hold material of the round (FilletFallback::outsideRound, by materialIn) are left out and the rest must balance; if something was left out and the rest doesn't, it is a Boolean refusal and the fuzzy tries run. A tool of one solid, and one with nothing left out, refuse as before. Only results that refuse today change."
+ "why": "fork PR (ops#1254, notes/finger-grip-fillet-live-1254.md) changes constructUnderOverhangWith's volume balance (src/Mod/Part/App/FilletFallback.cpp): where it fails and the cut of the piece by its round has more than one solid, the solids that hold material of the round (FilletFallback::outsideRound, by materialIn) are left out and the rest must balance; this runs only on the first try and only where the fuzzy tries are asked for, and such a result is marked newRule and fuzzy. A tool of one solid, one with nothing left out, or a rest that doesn't balance refuses as before (the plain refusal), and a Boolean refusal after a drop gets no further tries. Only results that refuse today change."
 }
