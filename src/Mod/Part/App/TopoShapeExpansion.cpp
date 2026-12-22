@@ -11650,7 +11650,18 @@ bool roundCoveredSplit(
             const double b = curve.LastParameter();
             return std::array<gp_Pnt, 3> {curve.Value(a), curve.Value((a + b) / 2), curve.Value(b)};
         };
-        auto copyOn = [&](const TopoShape& on, const TopoDS_Edge& edge) {
+        // ops#1303 (notes/fillet-speed-033-138-1303.md, F): the edges of each shape looked on,
+        // read once, and their points measured once each, on first use: getSubShape() copied the
+        // shape and named the sub-shape for every edge, once per edge looked for. The same
+        // edges in the same order (getSubShapes() reads the same map), measured where they were
+        struct EdgesOn
+        {
+            std::vector<TopoDS_Shape> edges;
+            std::vector<std::optional<std::array<gp_Pnt, 3>>> points;
+        };
+        EdgesOn edgesOnStage;
+        EdgesOn edgesOnAlone;
+        auto copyOn = [&](const TopoShape& on, EdgesOn& read, const TopoDS_Edge& edge) {
             int index = on.findShape(edge);
             if (index > 0) {
                 return index;
@@ -11659,8 +11670,25 @@ bool roundCoveredSplit(
             const double tolerance = std::max(Precision::Confusion(), BRep_Tool::Tolerance(edge));
             int found = 0;
             const int count = on.countSubShapes(TopAbs_EDGE);
+            if (read.edges.empty()) {
+                read.edges = on.getSubShapes(TopAbs_EDGE);
+                read.points.resize(read.edges.size());
+            }
+            const bool mapped = static_cast<int>(read.edges.size()) == count;
             for (int i = 1; i <= count; ++i) {
-                const auto have = pointsOf(TopoDS::Edge(on.getSubShape(TopAbs_EDGE, i)));
+                std::array<gp_Pnt, 3> read1;
+                const std::array<gp_Pnt, 3>* slot = &read1;
+                if (mapped) {
+                    auto& kept = read.points[i - 1];
+                    if (!kept) {
+                        kept = pointsOf(TopoDS::Edge(read.edges[i - 1]));
+                    }
+                    slot = &*kept;
+                }
+                else {
+                    read1 = pointsOf(TopoDS::Edge(on.getSubShape(TopAbs_EDGE, i)));
+                }
+                const auto& have = *slot;
                 const bool same = have[1].Distance(want[1]) <= tolerance
                     && ((have[0].Distance(want[0]) <= tolerance
                          && have[2].Distance(want[2]) <= tolerance)
@@ -11673,10 +11701,13 @@ bool roundCoveredSplit(
                     found = i;
                 }
             }
+            if (found > 0) {
+                KernelBudget::stepCount("fillet.split.edgeByPoints", 1);
+            }
             return found;
         };
         for (const auto& edge : rest) {
-            const int index = copyOn(stage, TopoDS::Edge(edge.getShape()));
+            const int index = copyOn(stage, edgesOnStage, TopoDS::Edge(edge.getShape()));
             if (index <= 0) {
                 FC_LOG("fillet " << how << ": an edge of the rest is not on the first group's result");
                 return false;
@@ -11699,7 +11730,7 @@ bool roundCoveredSplit(
         // one order only, or differ (review r1, T1)
         std::vector<TopoShape> firstLater;
         for (const auto& edge : first) {
-            const int index = copyOn(alone, TopoDS::Edge(edge.getShape()));
+            const int index = copyOn(alone, edgesOnAlone, TopoDS::Edge(edge.getShape()));
             if (index <= 0) {
                 FC_LOG("fillet " << how << ": an edge of the first group is not on the rest's result");
                 return false;

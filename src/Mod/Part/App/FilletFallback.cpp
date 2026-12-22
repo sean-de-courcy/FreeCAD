@@ -179,6 +179,7 @@
 #include "KernelBudget.h"
 #include "MassProperties.h"
 #include "RollingBallBlend.h"
+#include "StepTimes.h"
 #include "TopoShapeMapper.h"
 #include "Tools.h"
 
@@ -13812,6 +13813,19 @@ TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other, doub
     return common.Shape();
 }
 
+/// The volume of \a part, a common part of two tools, inside \a base, for a test "part outside
+/// the base": 0 without asking the Boolean where \a part has no face (two tools apart). Such a
+/// part's volume is 0 and its common part is empty; the Boolean loaded the whole base to find that
+/// (ops#1303, notes/fillet-speed-033-138-1303.md, E: 49 s of `033`'s 134 s)
+double volumeInBase(const TopoDS_Shape& part, const TopoDS_Shape& base)
+{
+    if (!TopExp_Explorer(part, TopAbs_FACE).More()) {
+        KernelBudget::stepCount("fillet.overlapCommonSkipped", 1);
+        return 0.0;
+    }
+    return volumeOf(commonOf(part, base));
+}
+
 /// Two faces touch: they come within the linear tolerance of each other
 bool touch(const TopoDS_Shape& face, const TopoDS_Shape& other)
 {
@@ -21125,7 +21139,7 @@ TopoDS_Shape constructShape(
                 continue;
             }
             const TopoDS_Shape both = commonOf(partners[i]->solid, tool.solid);
-            if (volumeOf(both) - volumeOf(commonOf(both, base.getShape()))
+            if (volumeOf(both) - volumeInBase(both, base.getShape())
                 > volumeTolerance * std::min(partners[i]->volume, tool.volume)) {
                 refuse("a fill at a concave corner reflex in the material overlaps a third");
             }
@@ -21148,7 +21162,7 @@ TopoDS_Shape constructShape(
                 continue;
             }
             const TopoDS_Shape three = commonOf(both, tool.solid);
-            if (volumeOf(three) - volumeOf(commonOf(three, base.getShape()))
+            if (volumeOf(three) - volumeInBase(three, base.getShape())
                 > volumeTolerance * std::min(a->volume, tool.volume)) {
                 refuse("three fills about whole circles overlap");
             }

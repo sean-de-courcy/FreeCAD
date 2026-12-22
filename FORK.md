@@ -712,6 +712,7 @@ names it.
 | `fix/i1471-seq-round` | fix | ops#1471 | - | `integration` `cd9ca585a0` | `8b5630f2c8` (fork PR 781), 2026-12-22 | never (fork fix; a fillet on a generated edge split into pieces told apart by their ends takes the pieces; a round runs over an earlier round that falls away past its tangent edge) |
 | `fix/i1303-040-speed2` | fix | ops#1303 | - | `integration` `cd9ca585a0` | `8b8b4ffb02` (fork PR 778), 2026-12-22 | never (fork fix; kernel-9's by-parts check of a planar face reads a private copy whose edges carry their curve on the plane, projected once; the face itself is only read; `FREECAD_CH_CHECK_PCURVES=off|verify`) |
 | `fix/i1455-diagnosis-in-context` | fix | ops#1455 | - | `fix/i1455-lineage-in-file` `72011f81e2` | (fork PR 755) | never (fork fix; a repeated constraint that holds stays quiet, and the constraints that block a solve are shown in context in the list and the view) |
+| `fix/i1303-fillet-common-skip` | fix | ops#1303 | - | `integration` `3dc92e10fa` | (fork PR) | never (fork fix; the construction's overlap tests skip the Boolean with the base for a common part of two tools that has no face, and the coverage split reads the edges of each result once when it matches edges by their points; counters `fillet.overlapCommonSkipped`, `fillet.split.edgeByPoints`) |
 
 ## Fork-only commits in carried topics
 
