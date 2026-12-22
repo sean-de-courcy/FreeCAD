@@ -648,8 +648,11 @@ bool SketchObject::retryFromTurnedStart()
             }
             const Base::Vector3d solvedDirection = solvedSketch.getPoint(cand.geoId, PointPos::end)
                 - solvedSketch.getPoint(cand.geoId, PointPos::start);
-            if (!(solvedDirection * turnedDirection > 0.0)) {
-                continue;  // the line came back reversed: not the start that was tried
+            // within 60 degrees of the turn (a full right angle off is a line pulled back, as a
+            // Horizontal-held line is; reversed is the other branch): else not the start tried
+            if (!(solvedDirection * turnedDirection
+                  > 0.5 * solvedDirection.Length() * turnedDirection.Length())) {
+                continue;
             }
             // (b) folded: the two lines share a point and run the same way from it
             const Constraint* c = constraints[cand.index];
