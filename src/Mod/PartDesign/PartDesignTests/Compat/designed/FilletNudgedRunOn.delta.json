@@ -1,0 +1,50 @@
+{
+ "approved": "pending (c909)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFilletPropagation.TestFilletPropagation.testOffOnANudgedHollowArcRunsOnInTheTangentBand",
+   "here": "right",
+   "integration": "broken",
+   "note": "d 4e-7, 4e-4 rad: refused ('Tangent propagation off ... isn't picked' or the kink check); now the run-on's exact volume within 1e-5, one torus R+d+r, planes, cylinders and tori only"
+  },
+  {
+   "case": "TestFilletPropagation.TestFilletPropagation.testOffOnANudgedHollowArcRunsOn",
+   "here": "right",
+   "integration": "broken",
+   "note": "d 1.2266e-6 (F081's bulge), 7e-4 rad: refused ('Tangent propagation off ... isn't picked' or the kink check); now the run-on's exact volume within 1e-5, one torus R+d+r, planes, cylinders and tori only"
+  },
+  {
+   "case": "TestFilletPropagation.TestFilletPropagation.testOffOnANudgedHollowArcRunsOnFurther",
+   "here": "right",
+   "integration": "broken",
+   "note": "d 1e-4, 6.3e-3 rad: refused ('Tangent propagation off ... isn't picked' or the kink check); now the run-on's exact volume within 1e-5, one torus R+d+r, planes, cylinders and tori only; the crossing's column is 2r"
+  },
+  {
+   "case": "TestFilletPropagation.TestFilletPropagation.testOffOnANudgedHollowArcJustInsideTheBound",
+   "here": "right",
+   "integration": "broken",
+   "note": "d 2.4e-4, 9.8e-3 rad: refused ('Tangent propagation off ... isn't picked' or the kink check); now the run-on's exact volume within 1e-5, one torus R+d+r, planes, cylinders and tori only"
+  },
+  {
+   "case": "TestFilletPropagation.TestFilletPropagation.testOffOnANudgedHollowArcJustPastTheBoundStops",
+   "here": "right",
+   "integration": "right",
+   "note": "a guard: d 2.6e-4, 1.02e-2 rad, past ChFi3d's angular tolerance, stays the refusal"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet with tangent propagation off on a concave arc whose circle bulges past its straight unpicked neighbour by a hair (turn 1e-4 to 1e-2 rad, outward)"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A fillet with tangent propagation off on a hollow arc that runs into a straight wall which it crosses by a hair (the arc's circle bulging past the wall, turning by 1e-4 to 1e-2 rad, as an edit of a clearance makes) failed with \"Tangent propagation off: ... isn't picked\", because the arc's run-on (ops#883) wanted exact tangency. It now runs on along its torus as it does when the two are tangent. Only fillets that failed change. Past 1e-2 rad, or where the wall goes on inside the circle, it still fails."
+ },
+ "releaseNote": "A fillet on a hollow arc that meets a straight wall almost tangentially, after an edit nudged the two a hair apart, now builds instead of failing.",
+ "why": "fork PR (ops#1471 F081, notes/fillet-nudged-runon-1471-f081.md) widens takeArcRunOns (src/Mod/PartDesign/App/FeatureDressUp.cpp): an unpicked straight edge OCCT's contour of the arc carries on into, turning 1e-4 to 1e-2 rad and running on outward of the circle, counts as the run-on's neighbour, with a 2r column at that crossing; FilletFallback::kinkedContour passes the turn at those vertices (setRunOnCrossings, this build only). Only refusals change; no result that builds today moves, so no corpus model is expected to change (Tier F on the PR)."
+}

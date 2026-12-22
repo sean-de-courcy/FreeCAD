@@ -269,18 +269,19 @@ class TestFilletPropagation(unittest.TestCase):
 
         return pad, volume, self.edgeName(pad.Shape, test)
 
-    def torusRunOn(self, radius, span, ends):
+    def torusRunOn(self, radius, span, ends, nudge=0.0):
         """What the round of radius `radius` on the notch's top rim removes: the corner's section (rho R..R+r,
         depth below the top 0..r, outside the ball's circle) revolved over the arc's `span`, plus at each of `ends`
         tangent ends the run-on, where a point at rho has left the body once its angle past the tangent vertex
         exceeds acos(R / rho) (the wall y = R). Pappus over rho, with rho = R + r - r sin(p) so that the section's
-        height r (1 - cos p) is smooth, by the midpoint rule."""
+        height r (1 - cos p) is smooth, by the midpoint rule. `nudge` d: the arc's circle R + d about the same axis,
+        the walls still at R (nudgedNotch): the same section R + d .. R + d + r, its run-on left at acos(R / rho)."""
         R, r, n = self.NOTCH_R, radius, 20000
         step = (math.pi / 2) / n
         total = 0.0
         for i in range(n):
             p = (i + 0.5) * step
-            rho = R + r - r * math.sin(p)
+            rho = R + nudge + r - r * math.sin(p)
             height = r * (1 - math.cos(p))
             total += height * rho * (span + ends * math.acos(min(1.0, R / rho))) * r * math.cos(p)
         return total * step
@@ -361,9 +362,8 @@ class TestFilletPropagation(unittest.TestCase):
         return pocket, volume, [self.edgeName(pocket.Shape, test)]
 
     def assertNudgedRunOn(self, d, radius=0.4):
-        """The round runs on as at d = 0: the torus about the axis, R + d + r from it, and the volume of
-        torusRunOn within what the nudge itself moves: the round's corner section over the notched wall's
-        length sqrt(2 R d) at each end, and the torus' own d."""
+        """The round runs on as at d = 0: the torus about the axis, R + d + r from it, removing torusRunOn's
+        section at R + d out to where it leaves the walls at R."""
         pocket, volume, arcs = self.nudgedNotch(d)
         fillet = self.fillet(pocket, arcs, radius=radius, TangentPropagation=False)
         self.assertTrue(fillet.isValid(), fillet.getStatusString())
@@ -371,9 +371,9 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertTrue(shape.isValid())
         self.assertEqual(len(shape.Solids), 1)
         R = self.NOTCH_R
-        # the nudge's own effect on the round is about r^2 sqrt(2 R d) d / R (under 1e-5 here); a missing run-on is
-        # about 0.03, a tooth 5e-5
-        self.assertAlmostEqual(shape.Volume, volume - self.torusRunOn(radius, math.pi, 2), delta=2e-5)
+        # the round's exact removal at R + d, within 1e-5 (measured: under 1e-5 short, growing with d; a missing run-on
+        # is about 0.03, a tooth 5e-5, d's own shift 7e-5 at d 1e-4)
+        self.assertAlmostEqual(shape.Volume, volume - self.torusRunOn(radius, math.pi, 2, nudge=d), delta=1e-5)
         # the walls' top edges sharp again where the run-on leaves them, as at d = 0
         leave = -math.sqrt((R + d + radius) ** 2 - R ** 2)
         for y in (R, -R):
@@ -393,7 +393,14 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertEqual(len(tori), 1)
         self.assertAlmostEqual(tori[0].Surface.MajorRadius, R + d + radius, delta=1e-9)
         self.assertAlmostEqual(tori[0].Surface.MinorRadius, radius, delta=1e-9)
+        # planes, the pocket's and the pad's cylinders and the torus only: no approximated piece of OCCT's round
+        self.assertEqual([f for f in shape.Faces if not isinstance(f.Surface, (Part.Plane, Part.Cylinder, Part.Toroid))], [])
         return fillet
+
+    def testOffOnANudgedHollowArcRunsOnInTheTangentBand(self):
+        """d 4e-7 crosses at 4e-4 rad: tangent to the run-on's test (1e-7 on the dot, 4.5e-4 rad), a slight corner to
+        the fillet's kink check (1e-4 rad). Below about 2e-7 the pocket itself merges the bulge (OCCT's 1e-7)."""
+        self.assertNudgedRunOn(4e-7)
 
     def testOffOnANudgedHollowArcRunsOn(self):
         """F081's bulge: d 1.2266e-6 crosses at 7e-4 rad (0.04 deg)."""
