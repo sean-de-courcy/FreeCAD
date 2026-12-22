@@ -124,6 +124,15 @@ int count(const TopoDS_Shape& shape, TopAbs_ShapeEnum type)
     return map.Extent();
 }
 
+int countSolidsOf(const TopoDS_Shape& shape)
+{
+    int count = 0;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        ++count;
+    }
+    return count;
+}
+
 TopoDS_Shape box(double x, double y, double z, gp_Pnt at = gp_Pnt())
 {
     return BRepPrimAPI_MakeBox(at, x, y, z).Shape();
@@ -3082,6 +3091,68 @@ TEST_F(FilletFallbackTest, materialInFindsWhatACutLeftInARegion)
     EXPECT_TRUE(FF::materialIn(block, sheet));
     EXPECT_FALSE(FF::materialIn(BRepAlgoAPI_Cut(block, sheet).Shape(), sheet));
     EXPECT_FALSE(FF::materialIn(block, box(6, 6, 1e-6, gp_Pnt(2, 2, 5))));
+}
+
+TEST_F(FilletFallbackTest, outsideRoundDropsTheSolidsOfACutThatHoldTheRound)
+{
+    // ops#1254: what a round removes is the piece cut by its round, and never lies inside the
+    // round. A 10 mm cube with one edge rounded r 2: the cut is one solid of 10 (4 - pi), kept
+    const TopoDS_Shape piece = box(10, 10, 10);
+    BRepFilletAPI_MakeFillet maker(piece);
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(piece, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(edges(i)));
+        const gp_Pnt mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+        if (mid.Distance(gp_Pnt(10, 10, 5)) < 1e-9) {
+            maker.Add(2, TopoDS::Edge(edges(i)));
+        }
+    }
+    maker.Build();
+    ASSERT_TRUE(maker.IsDone());
+    const TopoDS_Shape round = maker.Shape();
+    const TopoDS_Shape tool = BRepAlgoAPI_Cut(piece, round).Shape();
+    const double removes = 10 * (4 - std::numbers::pi);
+    ASSERT_NEAR(MassProperties::volume(tool), removes, 1e-6);
+    int dropped = -1;
+    TopoDS_Shape kept = FF::outsideRound(tool, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_NEAR(MassProperties::volume(kept), removes, 1e-6);
+    // The misclassified cut: the tool and a second solid inside the round (most of the piece, a
+    // small block, a sheet 1e-3 thin); it goes, and what is kept is the tool alone
+    BRep_Builder builder;
+    for (const TopoDS_Shape& extra :
+         {box(8, 8, 10), box(2, 2, 2, gp_Pnt(4, 4, 4)), box(6, 6, 1e-3, gp_Pnt(2, 2, 5))}) {
+        TopoDS_Compound both;
+        builder.MakeCompound(both);
+        for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
+            builder.Add(both, it.Current());
+        }
+        builder.Add(both, extra);
+        kept = FF::outsideRound(both, round, &dropped);
+        EXPECT_EQ(dropped, 1);
+        EXPECT_NEAR(MassProperties::volume(kept), removes, 1e-6);
+    }
+    // A solid beside the round, outside it, is kept (the round removes it or not, the balance
+    // decides): a box past the cube's far side
+    TopoDS_Compound beside;
+    builder.MakeCompound(beside);
+    builder.Add(beside, tool);
+    builder.Add(beside, box(1, 1, 1, gp_Pnt(11, 0, 0)));
+    kept = FF::outsideRound(beside, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_NEAR(MassProperties::volume(kept), removes + 1, 1e-6);
+    // A sheet inside the round thinner than materialIn() looks into (1e-6, under 20 tolerances)
+    // is kept: the balance decides then. Without a count asked for, the same solids are kept
+    TopoDS_Compound thin;
+    builder.MakeCompound(thin);
+    builder.Add(thin, tool);
+    builder.Add(thin, box(6, 6, 1e-6, gp_Pnt(2, 2, 5)));
+    kept = FF::outsideRound(thin, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_EQ(countSolidsOf(kept), 2);
+    kept = FF::outsideRound(beside, round);
+    EXPECT_NEAR(MassProperties::volume(kept), removes + 1, 1e-6);
 }
 
 TEST_F(FilletFallbackTest, thinFacesOfOcctsResult)

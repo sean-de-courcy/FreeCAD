@@ -492,8 +492,9 @@ struct PartExport Construction
     /// came after the construction's refusal builds the dress-up, it did so before, and its
     /// result stands (review of PR 484, S5)
     bool newRule {false};
-    /// Built under an overhang only by a further try, with fuzzy Booleans (ops#1053); newRule is
-    /// set too. Where OCCT's result was invalid, the reverse order's valid result still comes first
+    /// Built under an overhang only by a further try, with fuzzy Booleans (ops#1053), or with
+    /// solids of a cut that held the round left out (ops#1254); newRule is set too. Where OCCT's
+    /// result was invalid, the reverse order's valid result still comes first
     bool fuzzy {false};
     /// Built only by construct()'s last try, the run-off check sampling more points
     /// (Request::morePoints, ops#1139); newRule is set too. The caller's fuzzy try under an
@@ -976,6 +977,15 @@ PartExport std::string overflowPastTightArc(
  * allowance for raised tolerances can be as large as the overlap itself (ops#669).
  */
 PartExport std::optional<gp_Pnt> materialIn(const TopoDS_Shape& result, const TopoDS_Shape& region);
+
+/** The solids of \a tool, what a cut of a solid by its \a round is to remove, that hold no material
+ * of the round (materialIn()), as a compound; \a dropped (if given) is set to how many others
+ * there were (FreeCAD-CH, ops#1254). What a round removes never lies inside the round: a cut
+ * whose solid does is OCCT's Boolean misclassifying near-coincident faces (with most of the piece
+ * in it, as on ops#1053)
+ */
+PartExport TopoDS_Shape
+outsideRound(const TopoDS_Shape& tool, const TopoDS_Shape& round, int* dropped = nullptr);
 
 /** Notes on this thread that a dress-up returns OCCT's result although it is not a valid shape,
  * with why the exact construction refused (decision 418, ops#640). A feature checks its result
