@@ -1189,6 +1189,41 @@ std::vector<std::string> matchesOf(const Part::TopoShape& shape, const std::stri
     if (!out.empty()) {
         return out;
     }
+    // ops#1471 B2: none by the names above. The pick's twins told apart by their new ends
+    // (NameAncestry::toldApartPieces), the pieces of an element its maker now makes two of, taken
+    // when two or more are found and no twin is left ranked
+    for (const char* type : {"Edge", "Face"}) {
+        const int count = static_cast<int>(
+            shape.countSubShapes(type[0] == 'E' ? TopAbs_EDGE : TopAbs_FACE)
+        );
+        std::vector<std::vector<std::string>> plain(count);
+        std::vector<std::vector<std::string>> mapped(count);
+        for (int i = 1; i <= count; ++i) {
+            const auto indexed = Data::IndexedName::fromConst(type, i);
+            for (const auto& [name, sids] : shape.getElementMappedNames(indexed)) {
+                plain[i - 1].push_back(table.toPlain(name.toString()));
+                mapped[i - 1].push_back(name.toString());
+            }
+        }
+        std::vector<const std::vector<std::string>*> names;
+        for (const auto& list : plain) {
+            names.push_back(&list);
+        }
+        for (const std::size_t k : Data::NameAncestry::toldApartPieces(names, pick)) {
+            for (std::size_t j = 0; j < plain[k].size(); ++j) {
+                if (Data::NameAncestry::isToldApartPieceOf(plain[k][j], pick)) {
+                    out.push_back(
+                        Data::ComplexGeoData::elementMapPrefix() + mapped[k][j] + "."
+                        + Data::IndexedName::fromConst(type, static_cast<int>(k) + 1).toString()
+                    );
+                    break;
+                }
+            }
+        }
+        if (!out.empty()) {
+            return out;
+        }
+    }
     // ops#852: none by the names above. An element made from a sketch vertex that keeps one of
     // the picked one's edge ends (Sketcher's split renames the vertex at the split edge's end),
     // taken only when every element found so names the same vertices: two vertices that each

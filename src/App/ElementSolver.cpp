@@ -1426,6 +1426,85 @@ bool NameAncestry::isIndexPieceOf(std::string_view name, std::string_view oldNam
     return isPieceOf(name, sections.front());
 }
 
+namespace
+{
+// ops#1471 B2: 0 not a twin of oldName, 1 a twin not told apart (ranked, or no connected
+// elements), 2 told apart by its connected elements
+int twinKind(std::string_view name, std::string_view oldName)
+{
+    const auto as = NameAncestry::splitSections(name);
+    const auto bs = NameAncestry::splitSections(oldName);
+    if (as.empty() || as.size() != bs.size()) {
+        return 0;
+    }
+    for (std::size_t i = 0; i + 1 < as.size(); ++i) {
+        if (as[i] != bs[i]) {
+            return 0;
+        }
+    }
+    if (as.back() == bs.back()) {
+        return 0;
+    }
+    DecodedMappedSection x = decodeSection(as.back());
+    DecodedMappedSection y = decodeSection(bs.back());
+    const auto isEmpty = [](const std::vector<std::string>& names) {
+        return names.empty() || (names.size() == 1 && names.front() == Data::EMPTY_VALUE);
+    };
+    const auto lone = [](const std::string& count) {
+        return count.empty() || count == Data::EMPTY_VALUE || count == "0";
+    };
+    if (!isEmpty(y.connectedElements) || !lone(y.duplicateCount)) {
+        return 0;
+    }
+    const bool toldApart = !isEmpty(x.connectedElements) && x.duplicateCount == y.duplicateCount;
+    x.connectedElements.clear();
+    y.connectedElements.clear();
+    x.duplicateCount.clear();
+    y.duplicateCount.clear();
+    if (!(x == y)) {
+        return 0;
+    }
+    return toldApart ? 2 : 1;
+}
+}  // namespace
+
+bool NameAncestry::isToldApartPieceOf(std::string_view name, std::string_view oldName)
+{
+    return twinKind(name, oldName) == 2;
+}
+
+bool NameAncestry::isTwinOf(std::string_view name, std::string_view oldName)
+{
+    return twinKind(name, oldName) != 0;
+}
+
+std::vector<std::size_t> NameAncestry::toldApartPieces(
+    const std::vector<const std::vector<std::string>*>& elementNames,
+    std::string_view oldName
+)
+{
+    std::vector<std::size_t> pieces;
+    if (oldName.empty()) {
+        return pieces;
+    }
+    for (std::size_t k = 0; k < elementNames.size(); ++k) {
+        int kind = 0;
+        for (const auto& n : *elementNames[k]) {
+            kind = std::max(kind, twinKind(n, oldName));
+        }
+        if (kind == 1) {
+            return {};
+        }
+        if (kind == 2) {
+            pieces.push_back(k);
+        }
+    }
+    if (pieces.size() < 2) {
+        pieces.clear();
+    }
+    return pieces;
+}
+
 std::vector<int> NameAncestry::structuralSurvivors(
     std::string_view oldName,
     const std::vector<std::string>& candidates,
@@ -3367,6 +3446,45 @@ bool holdsOldEdge(
     }
     auto range = extent->interval(now);
     return range && extent->overlap(*range) >= extent->length - eps;
+}
+
+/* True if \a pieces lie on one curve of the saved edge's kind (a line or a circle, OldExtent), each
+ * on the first's line or circle, and no two of them overlap: the pieces of the one edge a maker now
+ * makes two of (ops#1471 B2), wherever an edit moved it (a deeper cut moves the floor's circle). Two
+ * twin lines a moved notch makes apart (review pr390-r2gs's LeftAppears) are parallel, not on one
+ * line, and are no pieces of one edge.
+ */
+bool piecesOnOneCurve(
+    const ElementFingerprint& saved,
+    const std::vector<const ElementFingerprint*>& pieces,
+    double diagonal,
+    const GeometryTolerances& tolerances,
+    double distance
+)
+{
+    const double eps = distance * std::max(1.0, diagonal);
+    if (pieces.size() < 2 || !pieces.front() || !saved.isValid() || saved.type != 'E'
+        || pieces.front()->kind != saved.kind) {
+        return false;
+    }
+    auto extent = OldExtent::of(*pieces.front(), eps, tolerances);
+    if (!extent) {
+        return false;
+    }
+    std::vector<std::pair<double, double>> ranges;
+    for (const ElementFingerprint* piece : pieces) {
+        auto range = piece ? extent->interval(*piece) : std::nullopt;
+        if (!range) {
+            return false;
+        }
+        ranges.push_back(*range);
+    }
+    // Overlap is judged on the first piece's own curve: a line has no turn, and a circle's pieces
+    // are placed within one turn around the first's bisector
+    if (!extent->circle) {
+        return !extent->overlapping(ranges);
+    }
+    return true;
 }
 
 bool isPlane(const ElementFingerprint& fp)
@@ -6448,6 +6566,57 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                             input.tolerances,
                             input.continuationDistance);
     };
+    // FreeCAD-CH (ops#1471 B2, an edit back): the one element a maker made again where it had
+    // made pieces told apart by their ends (the notch removed, the floor's circle whole again):
+    // the old name told apart (isToldApartPieceOf), this one its twin with no ends, unranked, no
+    // other twin of the old name left in the pool, and on the saved curve holding the saved
+    // extent. The names alone don't tell it from a twin that took the old place (ops#503's
+    // survivor, named apart by A2): the saved edge decides.
+    auto toldApartRejoin = [&](const Pool& pool,
+                               int k,
+                               std::string_view oldName,
+                               const ElementFingerprint* saved) {
+        const auto& names = pool.elements[k].names;
+        if (!saved || saved->type != 'E' || oldName.empty()
+            || std::none_of(names.begin(), names.end(), [&](const auto& n) {
+                   return NameAncestry::isToldApartPieceOf(oldName, n);
+               })) {
+            return false;
+        }
+        for (std::size_t j = 0; j < pool.elements.size(); ++j) {
+            const auto& others = pool.elements[j].names;
+            if (static_cast<int>(j) != k
+                && std::any_of(others.begin(), others.end(), [&](const auto& n) {
+                       return n == oldName || NameAncestry::isTwinOf(n, oldName);
+                   })) {
+                return false;
+            }
+        }
+        // Joined again, it is longer than the piece that was saved: a twin of the same length
+        // that took the old place is not it (TwinCrossingAtSavedPlace, ops#503 class D)
+        const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+        const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+        return saved->size && now.size && *now.size > *saved->size + eps
+            && holdsOldEdge(*saved, now, input.diagonal, input.tolerances, input.continuationDistance);
+    };
+    // ops#1471 B2: whether the pool's elements \a pieces lie on one curve of the saved edge's
+    // kind (piecesOnOneCurve()); without a saved edge they are not taken
+    auto toldApartOnOldEdge = [&](const Pool& pool,
+                                  const std::vector<int>& pieces,
+                                  const ElementFingerprint* saved) {
+        if (!saved || saved->type != 'E' || pieces.size() < 2) {
+            return false;
+        }
+        std::vector<const ElementFingerprint*> fingerprints;
+        for (int k : pieces) {
+            fingerprints.push_back(&fingerprintOf(pool.elements[k]));
+        }
+        return piecesOnOneCurve(*saved,
+                                fingerprints,
+                                input.diagonal,
+                                input.tolerances,
+                                input.continuationDistance);
+    };
     for (auto& [key, members] : groups) {
         GroupState& state = states.emplace_back();
         state.members = &members;
@@ -6714,6 +6883,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // is its cutter's, so the top agreement among the overlap survivors can drop every
         // piece in favour of an element generated from the old one (Task 2 PR 7's review).
         if (!oldName.empty()) {
+            // ops#1471 B2: the other elements' names, for the old element's pieces told apart
+            std::vector<const std::vector<std::string>*> allowedNames;
+            std::vector<int> allowedIndex;
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
                 const auto& names = pool.elements[k].names;
                 if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
@@ -6724,6 +6896,21 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     })) {
                     all.insert(static_cast<int>(k));
                 }
+                else {
+                    allowedNames.push_back(&names);
+                    allowedIndex.push_back(static_cast<int>(k));
+                }
+            }
+            // Two or more told-apart names, and no twin left ranked anywhere in the pool, are the
+            // old element's pieces, when they lie on one curve of its kind
+            std::vector<int> told;
+            for (const std::size_t i : NameAncestry::toldApartPieces(allowedNames, oldName)) {
+                if (allowed[allowedIndex[i]]) {
+                    told.push_back(allowedIndex[i]);
+                }
+            }
+            if (toldApartOnOldEdge(pool, told, savedFingerprint(members))) {
+                all.insert(told.begin(), told.end());
             }
         }
         // T1 for the name matches (the overlap's survivors are filtered above).
@@ -7077,7 +7264,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             const bool joined = std::any_of(names.begin(), names.end(), [&](const auto& n) {
                 return NameAncestry::isUnjoinedPieceOf(n, oldName)
                     || NameAncestry::isRejoinOf(n, oldName);
-            }) || orderedTwinRejoin(pool, k, oldName, savedFingerprint(members));
+            }) || orderedTwinRejoin(pool, k, oldName, savedFingerprint(members))
+                || toldApartRejoin(pool, k, oldName, savedFingerprint(members));
             if (!joined && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                     return isTwinName(n, oldName);
                 })) {
@@ -7391,7 +7579,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                            || NameAncestry::isIndexPieceOf(n, oldName)
                            || NameAncestry::isRejoinOf(n, oldName);
                    })
-                || orderedTwinRejoin(pool, k, oldName, saved);
+                || orderedTwinRejoin(pool, k, oldName, saved)
+                || toldApartRejoin(pool, k, oldName, saved);
             const ElementFingerprint& own = fingerprintOf(pool.elements[k]);
             if (!exempt && intrinsicAgrees(*saved, own, input.tolerances)) {
                 const bool there
@@ -8204,12 +8393,28 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         std::vector<int> rejoins;
         bool unjoined = false;
         bool splitUnjoined = false;
+        // ops#1471 B2: the old element's twins told apart by their new ends, when two or more
+        // (NameAncestry::toldApartPieces: none when a twin is left ranked)
+        std::set<int> toldApartPieces;
+        {
+            std::vector<const std::vector<std::string>*> candidateNames;
+            for (int k : state.candidates) {
+                candidateNames.push_back(&pool.elements[k].names);
+            }
+            std::vector<int> told;
+            for (const std::size_t i : NameAncestry::toldApartPieces(candidateNames, oldName)) {
+                told.push_back(state.candidates[i]);
+            }
+            if (toldApartOnOldEdge(pool, told, saved)) {
+                toldApartPieces.insert(told.begin(), told.end());
+            }
+        }
         for (int k : state.candidates) {
             const auto& names = pool.elements[k].names;
             bool piece = std::any_of(names.begin(), names.end(), [&](const auto& n) {
                 return NameAncestry::isPieceOf(n, oldName)
                     || NameAncestry::isIndexPieceOf(n, oldName);
-            });
+            }) || toldApartPieces.count(k) != 0;
             // A piece of a profile join the pieces left again (ops#1149): what the join stood for
             // is all of them, so One never guesses one (G3)
             // A join that holds one of the pieces with pieces it didn't hold (one parted and
@@ -8233,7 +8438,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 && (std::any_of(names.begin(), names.end(), [&](const auto& n) {
                         return NameAncestry::isRejoinOf(n, oldName);
                     })
-                    || orderedTwinRejoin(pool, k, oldName, saved))) {
+                    || orderedTwinRejoin(pool, k, oldName, saved)
+                    || toldApartRejoin(pool, k, oldName, saved))) {
                 rejoins.push_back(k);
             }
             (piece ? pieces : others).push_back(k);

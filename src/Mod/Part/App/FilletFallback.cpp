@@ -14041,6 +14041,66 @@ bool wallAlongNormal(const TopoDS_Face& face, const TopoDS_Face& wall)
  * the face's far side (a keyhole wall's top, its outer loop), not over a neighbouring selected
  * edge (a lens's tips, where each arc's strip runs over the other arc)
  */
+/** FreeCAD-CH ops#1471 B3: whether the face next past a smooth edge of face falls away below face's
+ * own surface there, as a convex round does (an earlier round on the wall's other top edge): a
+ * point a step into next from point, along away, lies on face's inner side of face's surface
+ * extended (its plane, or its cylinder or cone carried on), measured along face's normal there. A
+ * concave blend rising from face (a wall's foot round) does not, nor does a larger convex round
+ * after a cylinder (it stays above the cylinder carried on). The step is half the strip's overrun
+ * past point (off, the contact outside face, measured along away). The thresholds are absolute
+ * (an overrun of 1e-6, a drop of 1e-7, about overrun^2 / 8R): below them the face stays a wall,
+ * the refusal as before.
+ */
+bool fallsAwayPast(
+    const TopoDS_Face& face,
+    const TopoDS_Face& next,
+    const TopoDS_Shape& off,
+    const gp_Pnt& point,
+    const gp_Dir& away
+)
+{
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(next);
+    Handle(Geom_Surface) own = BRep_Tool::Surface(face);
+    if (surface.IsNull() || own.IsNull()) {
+        return false;
+    }
+    // How far the part off the face reaches past point along away: over its vertices and its
+    // edges' middles, so neither how the part is turned nor run-off along the edge counts (the
+    // skeptic's finding 3: an axis-aligned box's corners lie far off a slanted strip)
+    double overrun = 0.0;
+    for (TopExp_Explorer it(off, TopAbs_VERTEX); it.More(); it.Next()) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+        overrun = std::max(overrun, gp_Vec(point, p).Dot(gp_Vec(away)));
+    }
+    for (TopExp_Explorer it(off, TopAbs_EDGE); it.More(); it.Next()) {
+        const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        BRepAdaptor_Curve rim(edge);
+        const gp_Pnt p = rim.Value((rim.FirstParameter() + rim.LastParameter()) / 2);
+        overrun = std::max(overrun, gp_Vec(point, p).Dot(gp_Vec(away)));
+    }
+    // Short of the overrun: nothing to judge, so a wall as before
+    if (overrun <= 1e-6) {
+        return false;
+    }
+    const double step = overrun / 2.0;
+    const gp_Pnt ahead = point.Translated(gp_Vec(away) * step);
+    GeomAPI_ProjectPointOnSurf onNextSurface(ahead, surface);
+    GeomAPI_ProjectPointOnSurf onOwnSurface(ahead, own);
+    if (onNextSurface.NbPoints() == 0 || onNextSurface.LowerDistance() > step
+        || onOwnSurface.NbPoints() == 0 || onOwnSurface.LowerDistance() > step) {
+        return false;
+    }
+    const gp_Pnt onNext = onNextSurface.NearestPoint();
+    const gp_Pnt onOwn = onOwnSurface.NearestPoint();
+    const double height = gp_Vec(onOwn, onNext).Dot(gp_Vec(outwardNormal(face, onOwn)));
+    // Clearly below projection precision, so a surface that is flat past the edge but not typed a
+    // plane (an extrusion of a line, a flat B-spline) stays a wall
+    return height < -1e-7;
+}
+
 bool checkRunOff(
     const TopoDS_Face& face,
     const TopoDS_Shape& contact,
@@ -14050,7 +14110,8 @@ bool checkRunOff(
     const std::vector<TopoDS_Face>& surfaceEnds,
     std::vector<TopoDS_Face>& walls,
     std::vector<std::pair<TopoDS_Face, TopoDS_Edge>>& surfaceWalls,
-    std::vector<TopoDS_Face>* continued = nullptr
+    std::vector<TopoDS_Face>* continued = nullptr,
+    bool fallingRoundIsAir = false
 )
 {
     BRepAlgoAPI_Cut outside(contact, face);
@@ -14145,7 +14206,15 @@ bool checkRunOff(
                 }
             }
         }
-        if (!continuation && away.Dot(outwardNormal(face, curve.Value(middle))) > -1e-6) {
+        const double rise = away.Dot(outwardNormal(face, curve.Value(middle)));
+        // FreeCAD-CH ops#1471 B3: across a smooth edge onto a round falling away below the face
+        // (fallsAwayPast), the air past the face trims the tool as past a convex edge: no wall.
+        // Onshape's second round over the first (oracle ore10). Only with fallingRoundIsAir
+        // (Request::pastBothFaces, where OCCT built nothing)
+        const bool fallingRound = fallingRoundIsAir && !continuation && std::abs(rise) <= 1e-6
+            && nextSurface.GetType() != GeomAbs_Plane
+            && fallsAwayPast(face, next, off, curve.Value(middle), away);
+        if (!continuation && !fallingRound && rise > -1e-6) {
             if (!wallAlongNormal(face, next)) {
                 if (std::none_of(surfaceWalls.begin(), surfaceWalls.end(), [&](const auto& wall) {
                         return wall.first.IsSame(next) && wall.second.IsSame(edge);
@@ -14159,7 +14228,7 @@ bool checkRunOff(
                 walls.push_back(next);
             }
         }
-        else if (!known) {
+        else if (!known && !fallingRound) {
             // As before the walls' surfaces were read: only planes, cylinders and cones are known
             // here (outwardNormal's refusal)
             refuse("a face next to a selected edge is neither a plane nor a cylinder");
@@ -14743,7 +14812,8 @@ bool checkStrips(
                                 group.owners[k]->surfaceEnds,
                                 walls,
                                 leaning,
-                                &continued
+                                &continued,
+                                pastBothFaces
                             )
                             && std::find(pastLoop.begin(), pastLoop.end(), strip)
                                 == pastLoop.end()) {
