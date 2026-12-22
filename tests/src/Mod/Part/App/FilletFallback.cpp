@@ -3197,7 +3197,7 @@ TEST_F(FilletFallbackTest, outsideRoundOfSeveralToolsDropsASolidInsideAnyOfThem)
 
 TEST_F(FilletFallbackTest, retriedCutTakesTheFirstFuzzyValueThatGivesOneAcceptedSolid)
 {
-    // ops#1254 (FGH): a 10 mm cube less a 4 mm cube on its corner: 936 mm3, one solid
+    // ops#1254 (FGH): a 10 mm cube less the 2 mm corner a 4 mm cube covers: 992 mm3, one solid
     const TopoDS_Shape block = box(10, 10, 10);
     const TopoDS_Shape corner = box(4, 4, 4, gp_Pnt(8, 8, 8));
     const std::vector<double> values {1e-6, 1e-5};
@@ -3851,6 +3851,7 @@ TEST_F(FilletFallbackTest, roundEndingUnderALipIsTheRoundBelowItCutOffByItsUnder
         // new with it (a construction that builds today keeps its path and its result)
         EXPECT_FALSE(construction.fuzzy);
         EXPECT_FALSE(construction.newRule);
+        EXPECT_FALSE(construction.fuzzyRemoval);
     }
     TopoShape round = dressUp(base, edges, fillet(lipRound));
     EXPECT_TRUE(BRepCheck_Analyzer(round.getShape()).IsValid());

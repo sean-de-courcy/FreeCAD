@@ -1,0 +1,38 @@
+{
+ "approved": "c909 2026-12-22 (ops#1254 7946581960), pending its review of this PR",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "Part_tests_run FilletFallbackTest.retriedCutTakesTheFirstFuzzyValueThatGivesOneAcceptedSolid",
+   "integration": "absent",
+   "here": "right",
+   "note": "the new retry on designed shapes: it takes the first fuzzy value whose cut is one valid solid that the caller accepts, the second when the first is refused, nothing past the list, and never a cut of two solids"
+  },
+  {
+   "case": "Part_tests_run FilletFallbackTest.outsideRoundOfSeveralToolsDropsASolidInsideAnyOfThem",
+   "integration": "absent",
+   "here": "right",
+   "note": "outsideRound given a compound of rounds leaves out a solid inside any one of them and keeps a solid beside all of them"
+  },
+  {
+   "case": "Part_tests_run FilletFallbackTest.roundEndingUnderALipIsTheRoundBelowItCutOffByItsUnderside",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: the designed round under a lip builds on the same path as before, exact (not fuzzy, not newRule)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1254",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1254",
+  "objectTypes": [
+   "PartDesign Fillet and Part Fillet that fail today where the round under an overhang's exact cut of what the round removes misses part of its section (OCCT, last-bits sensitive), so the volume balance refuses even after the cut's solids inside the round are left out"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A fillet along a free-form edge that ends under an overhang, which failed because OCCT's exact Boolean missed part of what the round removes, now builds, cut with a fuzzy value of at most 1e-5."
+ },
+ "releaseNote": "More fillets along a curved edge ending under an overhang that failed with 'Resulting shape is invalid' now build.",
+ "why": "fork PR (ops#1254, notes/finger-grip-fillet-live-1254.md) adds a retry to constructUnderOverhangWith (src/Mod/Part/App/FilletFallback.cpp): only where the volume balance fails, the drop of PR 785 leaves no rest that balances, and this is the first, exact try of a request that also asks the fuzzy tries, the cut of the piece by its round is done again at fuzzy 1e-6, then 1e-5 (FilletFallback::retriedCut), taken only as one valid solid that balances; the base is then cut by all tools at that fuzzy value and, where that gives more than one solid, the solids inside a tool are left out (exactly one must stay). Every later check is unchanged and the result is marked newRule and fuzzy. If neither value gives such a solid, the plain refusal as before. Only results that refuse today change."
+}

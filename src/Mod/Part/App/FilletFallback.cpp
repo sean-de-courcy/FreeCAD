@@ -22970,6 +22970,8 @@ constexpr std::array<double, 2> removalFuzzies {1e-6, 1e-5};
 /// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245).
 /// \a leftOut: null, the solids of a cut of the piece that hold material of the round refuse as
 /// before; else they are left out where the rest balances, and it is set to whether any was (ops#1254)
+/// \a retried: null, no retry of what the round removes; else set to whether it was cut again with
+/// a fuzzy value (ops#1254, FGH)
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
@@ -22977,11 +22979,15 @@ TopoDS_Shape constructUnderOverhangWith(
     ShapeMapper& mapper,
     double fuzzy,
     bool copyRound = false,
-    bool* leftOut = nullptr
+    bool* leftOut = nullptr,
+    bool* retried = nullptr
 )
 {
     if (leftOut) {
         *leftOut = false;
+    }
+    if (retried) {
+        *retried = false;
     }
     if (request.kind != Kind::Fillet || request.size1 <= 0
         || std::abs(request.size1 - request.size2) > linearTolerance || edges.empty()
@@ -23341,8 +23347,10 @@ TopoDS_Shape constructUnderOverhangWith(
             // (the region to remove never separated: the piece whole and a sliver) has nothing
             // to leave out. Where asked, and only where this refused, the cut alone is built
             // again with a fuzzy value a little above the tolerances (the piece's other Booleans
-            // stay exact); then the cut of the base takes the same value
-            if (!balances(volume) && leftOut && fuzzy == 0.0) {
+            // stay exact); then the cut of the base takes the same value. Not under the wider
+            // scope: there the try sampling more points of the run-off check (ops#1139), which
+            // came after this refusal before, is asked first
+            if (!balances(volume) && leftOut && retried && fuzzy == 0.0 && !request.widerScope) {
                 double used = 0.0;
                 Handle(BRepTools_History) history;
                 const TopoDS_Shape again = retriedCut(
@@ -23364,6 +23372,7 @@ TopoDS_Shape constructUnderOverhangWith(
                     removalHistory = history;
                     baseFuzzy = std::max(baseFuzzy, used);
                     *leftOut = true;
+                    *retried = true;
                 }
                 else {
                     FC_LOG("under an overhang: what the round removes, cut again with fuzzy "
@@ -23541,6 +23550,8 @@ TopoDS_Shape constructUnderOverhangWith(
  * further try built it
  * @param leftOut With \a fuzzyBuilt: set to whether the first try built it with solids of a cut
  * of the piece left out (ops#1254). Like a further try's, such a result refused before
+ * @param retried With \a leftOut: set to whether what the round removes was cut again with a
+ * fuzzy value (ops#1254, FGH)
  */
 TopoDS_Shape constructUnderOverhang(
     const TopoDS_Shape& baseShape,
@@ -23548,13 +23559,18 @@ TopoDS_Shape constructUnderOverhang(
     const Request& request,
     ShapeMapper& mapper,
     bool* fuzzyBuilt = nullptr,
-    bool* leftOut = nullptr
+    bool* leftOut = nullptr,
+    bool* retried = nullptr
 )
 {
     if (fuzzyBuilt) {
         *fuzzyBuilt = false;
     }
+    if (retried) {
+        *retried = false;
+    }
     bool dropped = false;
+    bool again = false;
     try {
         TopoDS_Shape shape = constructUnderOverhangWith(
             baseShape,
@@ -23563,10 +23579,14 @@ TopoDS_Shape constructUnderOverhang(
             mapper,
             0.0,
             false,
-            fuzzyBuilt ? &dropped : nullptr
+            fuzzyBuilt ? &dropped : nullptr,
+            fuzzyBuilt ? &again : nullptr
         );
         if (leftOut) {
             *leftOut = dropped;
+        }
+        if (retried) {
+            *retried = again;
         }
         return shape;
     }
@@ -36906,13 +36926,15 @@ bool constructSolid(
         auto mapper = std::make_shared<ShapeMapper>();
         bool fuzzyBuilt = false;
         bool leftOut = false;
+        bool retried = false;
         TopoDS_Shape shape = constructUnderOverhang(
             base,
             edges,
             request,
             *mapper,
             request.overhangFuzzy ? &fuzzyBuilt : nullptr,
-            &leftOut
+            &leftOut,
+            &retried
         );
         TopTools_IndexedMapOfShape selected;
         for (const auto& edge : edges) {
@@ -36930,6 +36952,7 @@ bool constructSolid(
         // construction that refused before only where it is marked fuzzy)
         out.newRule = fuzzyBuilt || leftOut;
         out.fuzzy = fuzzyBuilt || leftOut;
+        out.fuzzyRemoval = retried;
         return true;
     }
     catch (const NoOverhang&) {
@@ -38691,35 +38714,40 @@ TopoDS_Shape retriedCut(
 )
 {
     for (const double fuzzy : fuzzies) {
-        BRepAlgoAPI_Cut cut;
-        TopTools_ListOfShape arguments;
-        arguments.Append(argument);
-        TopTools_ListOfShape tools;
-        tools.Append(tool);
-        cut.SetArguments(arguments);
-        cut.SetTools(tools);
-        cut.SetNonDestructive(Standard_True);
-        cut.SetRunParallel(Standard_False);
-        cut.SetFuzzyValue(fuzzy);
-        cut.Build();
-        if (!cut.IsDone() || cut.HasErrors()) {
-            continue;
+        // (an OCCT failure at one value goes on to the next)
+        try {
+            BRepAlgoAPI_Cut cut;
+            TopTools_ListOfShape arguments;
+            arguments.Append(argument);
+            TopTools_ListOfShape tools;
+            tools.Append(tool);
+            cut.SetArguments(arguments);
+            cut.SetTools(tools);
+            cut.SetNonDestructive(Standard_True);
+            cut.SetRunParallel(Standard_False);
+            cut.SetFuzzyValue(fuzzy);
+            cut.Build();
+            if (!cut.IsDone() || cut.HasErrors()) {
+                continue;
+            }
+            const TopoDS_Shape shape = cut.Shape();
+            int solids = 0;
+            for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+                ++solids;
+            }
+            if (solids != 1 || !BRepCheck_Analyzer(shape).IsValid() || !accept(shape)) {
+                continue;
+            }
+            if (used) {
+                *used = fuzzy;
+            }
+            if (history) {
+                *history = cut.History();
+            }
+            return shape;
         }
-        const TopoDS_Shape shape = cut.Shape();
-        int solids = 0;
-        for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
-            ++solids;
+        catch (const Standard_Failure&) {
         }
-        if (solids != 1 || !BRepCheck_Analyzer(shape).IsValid() || !accept(shape)) {
-            continue;
-        }
-        if (used) {
-            *used = fuzzy;
-        }
-        if (history) {
-            *history = cut.History();
-        }
-        return shape;
     }
     return {};
 }

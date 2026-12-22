@@ -504,6 +504,10 @@ struct PartExport Construction
     /// Built only by the caller's last try with Request::contactFuzzy (ops#1215); newRule is set
     /// too. Every route that built the dress-up before is asked first
     bool contactFuzzy {false};
+    /// Built under an overhang with what the round removes cut again with a fuzzy value
+    /// (ops#1254, FGH); fuzzy and newRule are set too. It is newer than morePoints, so a result
+    /// built only by more points of the run-off check stands before it
+    bool fuzzyRemoval {false};
 };
 
 /** build() in two steps, so that the long one can run on a worker thread (KernelBudget::run()):

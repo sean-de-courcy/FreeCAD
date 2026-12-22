@@ -9933,7 +9933,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                             fuzzy,
                             &fuzzyReason
                         );
-                        if (built && fuzzy.fuzzy) {
+                        // (not one built only by the retry of what a round removes, which
+                        // is newer than more points: ops#1254)
+                        if (built && fuzzy.fuzzy && !fuzzy.fuzzyRemoval) {
                             out.construction = std::move(fuzzy);
                         }
                         else {
