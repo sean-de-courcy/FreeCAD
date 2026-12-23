@@ -713,7 +713,8 @@ names it.
 | `fix/i1303-040-speed2` | fix | ops#1303 | - | `integration` `cd9ca585a0` | `8b8b4ffb02` (fork PR 778), 2026-12-22 | never (fork fix; kernel-9's by-parts check of a planar face reads a private copy whose edges carry their curve on the plane, projected once; the face itself is only read; `FREECAD_CH_CHECK_PCURVES=off|verify`) |
 | `fix/i1455-diagnosis-in-context` | fix | ops#1455 | - | `fix/i1455-lineage-in-file` `72011f81e2` | `3dc92e10fa` (fork PR 755), 2026-12-22 | never (fork fix; a repeated constraint that holds stays quiet, and the constraints that block a solve are shown in context in the list and the view) |
 | `fix/i1455-saddle-start` | fix | ops#1455 | - | `fix/i1455-diagnosis-in-context` `0ea319c624` | `8829dfc995` (fork PR 782), 2026-12-22 | never (fork fix; a Parallel or Perpendicular drawn at the other right angle is solved from a turned start, not left out as a conflict) |
-| `fix/i1381-face-local-edge` | fix | ops#1381 | - | `integration` `d51b901c51` | (fork PR 750) | never (fork fix; an Assembly Face + Edge pick names the part's edge, so it survives a renumbering; a joint saved before keeps its face-local index and converts at its first recompute) |
+| `fix/i1381-face-local-edge` | fix | ops#1381 | - | `integration` `d51b901c51` | `bf4cf79c17` (fork PR 750), 2026-12-22 | never (fork fix; an Assembly Face + Edge pick names the part's edge, so it survives a renumbering; a joint saved before keeps its face-local index and converts at its first recompute) |
+| `fix/i1303-turned-mitre` | fix | ops#1303 | - | `integration` (via PRs 763, 772) | (fork PR 776) | never (fork fix; a slid profile's turned end section is mitred, as Onshape) |
 
 ## Fork-only commits in carried topics
 
