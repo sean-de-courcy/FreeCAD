@@ -108,12 +108,21 @@ RESULT_CHANGES = [
             "Part::Fuse",
             "Part::MultiCommon",
             "Part::MultiFuse",
+            "Part::Refine",
             "PartDesign::Boolean",
+            "PartDesign::CurvePattern",
+            "PartDesign::FeatureApply",
+            "PartDesign::Groove",
+            "PartDesign::LinearPattern",
+            "PartDesign::Mirrored",
+            "PartDesign::MultiTransform",
             "PartDesign::Pad",
             "PartDesign::Pocket",
+            "PartDesign::PolarPattern",
+            "PartDesign::Revolution",
         ),
         "text": "refine merges the pieces of one elliptic-cylinder wall (an ellipse extruded off "
-        "its normal) into one face, with fewer edges and vertices on it (fork commit 93cb7e357b)",
+        "its normal) into one face, with fewer edges and vertices on it (fork PR 671)",
     },
     {
         "release": 18,
@@ -124,6 +133,7 @@ RESULT_CHANGES = [
             "PartDesign::Chamfer",
             "PartDesign::Fillet",
             "PartDesign::Pad",
+            "PartDesign::Plane",
             "PartDesign::Pocket",
             "Sketcher::SketchObject",
         ),
@@ -145,6 +155,9 @@ RESULT_CHANGES = [
             "Part::Fillet",
             "PartDesign::Chamfer",
             "PartDesign::Fillet",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
             "Sketcher::SketchObject",
         ),
         "text": "under a naming migration, a reference to a feature that an expression moved "
@@ -167,6 +180,8 @@ RESULT_CHANGES = [
             "Part::Fillet",
             "PartDesign::Chamfer",
             "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
         "text": "an edge reference to one piece of an edge that a refine now joins back into one "
@@ -176,6 +191,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1470",
         "types": (
+            "PartDesign::CurvePattern",
             "PartDesign::FeatureApply",
             "PartDesign::LinearPattern",
             "PartDesign::Mirrored",
@@ -213,6 +229,8 @@ RESULT_CHANGES = [
             "Part::Fillet",
             "PartDesign::Chamfer",
             "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
         "text": "an edge reference to one piece of a split edge whose pieces a refine named anew "
@@ -241,8 +259,8 @@ RESULT_CHANGES = [
         "types": ("Sketcher::SketchObject",),
         "text": "a signed distance or tangency to projected geometry keeps its side when the "
         "source only moved (turned past 90 degrees or over, or the sketch turned over), where "
-        "it could mirror across the edge or fail to solve; links added in this session (fork "
-        "PR 752)",
+        "it could mirror across the edge or fail to solve; only for links added since the file "
+        "was opened: saved links keep the earlier rule until added again (fork PR 752)",
     },
     {
         "release": 18,
@@ -256,7 +274,12 @@ RESULT_CHANGES = [
     {
         "release": 18,
         "issue": "ops#1479",
-        "types": ("Part::Extrusion", "Part::Revolution"),
+        "types": (
+            "Part::Extrusion",
+            "Part::Revolution",
+            "PartDesign::FeaturePython",
+            "Sketcher::SketchObject",
+        ),
         "text": "a datum line read as a shape (an extrusion's direction, a revolution's axis) "
         "gives its own direction; before, the first line read in a session gave its direction "
         "to the later ones until a restart (fork PR 760)",

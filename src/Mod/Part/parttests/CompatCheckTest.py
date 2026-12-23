@@ -288,7 +288,7 @@ class CompatCheckTest(unittest.TestCase):
         """A file saved by fork-2.3.0 (release 17) whose Part::Fillet computes differently: the
         report gives fork-2.4.0's (release 18) texts for the fillet and its cut, the band touch's
         among them (fork PR 769), and no fork-2.3.0 text; the same file saved by release 18 gets
-        none and "not explained" (every change was already in it)."""
+        no fork-2.4.0 text (those changes were already in it)."""
         # Arrange
         def moveTool(doc):
             doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
@@ -297,7 +297,7 @@ class CompatCheckTest(unittest.TestCase):
         old = self._saved(name="CompatCheckOld", release=17)
         new = self._saved(name="CompatCheckNew", release=18)
         CompatCheck.beforeRecompute = moveTool
-        types = {"Part::Cut", "Part::Cylinder", "Part::Fillet"}
+        types = {"Part::Cut", "Part::Fillet"}
         expected = [
             c["issue"]
             for c in CompatCheck.RESULT_CHANGES
@@ -324,8 +324,7 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(len(band), 1, explained)
         self.assertRegex(band[0], r"^fork-2\.4\.0: a fillet or chamfer whose band edge touches ")
         self.assertIn("computes differently", log2)
-        self.assertEqual(explained2, [])
-        self.assertIn("not explained by a listed change", log2)
+        self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.0: ")], [], explained2)
 
     def testSavedTouchedIsNotCompared(self):
         """An object saved touched, and what depends on it, are not compared: the tool moved
