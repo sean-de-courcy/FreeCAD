@@ -256,7 +256,8 @@ class CompatCheckTest(unittest.TestCase):
     def testOlderFilletDifferenceIsExplained(self):
         """A file saved by fork-2.2.0 (release 16) whose Part::Fillet computes differently: the
         report gives the fillet entry's text (fork PR 727, release 17) instead of "not explained";
-        the same file saved by release 17 gets none (the change was already in it)."""
+        the same file saved by release 17 gets no release-17 text (the change was already in it;
+        the later releases' texts are testOlderFilletDifferenceIsExplainedAfter2_3)."""
         # Arrange
         def moveTool(doc):
             doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
@@ -277,8 +278,51 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("computes differently", log)
         self.assertRegex(log, r"  Fillet: ")
         self.assertNotIn("not explained by a listed change", log)
-        self.assertEqual(len(explained), 1, explained)
-        self.assertRegex(explained[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
+        own = [t for t in explained if t.startswith("fork-2.3.0: ")]
+        self.assertEqual(len(own), 1, explained)
+        self.assertRegex(own[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
+        self.assertIn("computes differently", log2)
+        self.assertEqual([t for t in explained2 if t.startswith("fork-2.3.0: ")], [], explained2)
+
+    def testOlderFilletDifferenceIsExplainedAfter2_3(self):
+        """A file saved by fork-2.3.0 (release 17) whose Part::Fillet computes differently: the
+        report gives fork-2.4.0's (release 18) texts for the fillet and its cut, the band touch's
+        among them (fork PR 769), and no fork-2.3.0 text; the same file saved by release 18 gets
+        none and "not explained" (every change was already in it)."""
+        # Arrange
+        def moveTool(doc):
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        old = self._saved(name="CompatCheckOld", release=17)
+        new = self._saved(name="CompatCheckNew", release=18)
+        CompatCheck.beforeRecompute = moveTool
+        types = {"Part::Cut", "Part::Cylinder", "Part::Fillet"}
+        expected = [
+            c["issue"]
+            for c in CompatCheck.RESULT_CHANGES
+            if c["release"] == 18 and set(c["types"]) & types
+        ]
+
+        # Act
+        doc, log = self._open(old)
+        explained = CompatCheck.reports[doc.Name].get("explained")
+        App.closeDocument(doc.Name)
+        doc2, log2 = self._open(new)
+        explained2 = CompatCheck.reports[doc2.Name].get("explained")
+
+        # Assert
+        self.assertIn("computes differently", log)
+        self.assertRegex(log, r"  Fillet: ")
+        self.assertNotIn("not explained by a listed change", log)
+        self.assertTrue(expected)
+        self.assertEqual(len(explained), len(expected), explained)
+        for text in explained:
+            self.assertRegex(text, r"^fork-2\.4\.0: .*\(ops#[0-9]+\)$")
+        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in explained), sorted(expected))
+        band = [t for t in explained if "(fork PR 769) (ops#1471)" in t]
+        self.assertEqual(len(band), 1, explained)
+        self.assertRegex(band[0], r"^fork-2\.4\.0: a fillet or chamfer whose band edge touches ")
         self.assertIn("computes differently", log2)
         self.assertEqual(explained2, [])
         self.assertIn("not explained by a listed change", log2)
