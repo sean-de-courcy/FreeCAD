@@ -110,6 +110,11 @@ Boolean::Boolean()
     App::GeoFeatureGroupExtension::initExtension(this);
     // Boolean tools are references, not owned coordinate-system children.
     Group.setScope(App::LinkScope::Global);
+    // FreeCAD-CH (ops#1395): a tool's visibility is not an input of the result. Hiding the tools
+    // the OK consumes (after its recompute) touched the Boolean through the group's
+    // _GroupTouched, so it stayed Touched until the next recompute. Output, as GroupExtension's
+    // own visibility toggle locks it: the shape cache is still signalled, the Boolean not touched.
+    _GroupTouched.setStatus(App::Property::Output, true);
 }
 
 namespace

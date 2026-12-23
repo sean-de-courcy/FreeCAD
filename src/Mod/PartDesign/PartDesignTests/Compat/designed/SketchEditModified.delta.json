@@ -1,0 +1,15 @@
+{
+ "approved": "pending: FreeCAD Coordinator (compat-neutral: no recompute result and no saved content changes)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestSketchEditModifiedGui.test_enter_and_close_leaves_the_document_unmodified", "integration": "broken", "here": "right"},
+  {"case": "TestSketchEditModifiedGui.test_enter_and_cancel_leaves_the_document_unmodified", "integration": "broken", "here": "right"},
+  {"case": "TestSketchEditModifiedGui.test_a_change_still_marks_the_document_modified", "integration": "right", "here": "right"},
+  {"case": "TestBooleanOkUntouchedGui.test_ok_with_nothing_changed_leaves_nothing_touched", "integration": "broken", "here": "right"}
+ ],
+ "format": 1,
+ "issue": "ops#1395",
+ "label": "compat-neutral",
+ "why": "Only which no-op writes mark the document modified or touch an object changes: GroupExtension::_GroupTouched (hidden, transient, never saved) is NoModify, and Output on the Boolean; an unchanged SketchObject::setVisibility, SectionView or edit-entry solve now writes nothing; TempoVis's temporary view writes are NoModify. No property a saved file holds gets a different value, and no recompute computes anything different: a skipped write is one whose value was already there, and a solve that changes the geometry still touches the sketch. The Boolean still recomputes on every real tool change, since a recomputed tool enforces its in-list (Document::recompute) and the Boolean is in it through Group; _GroupTouched carried only the tools' visibility. No corpus model is known to change; this folder holds records of compat PRs that move no corpus model."
+}
