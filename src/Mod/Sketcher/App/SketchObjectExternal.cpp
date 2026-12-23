@@ -5597,6 +5597,11 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             refsBefore.insert(geoRef);
             previousGeometry[GeometryFacade::getId(geo)].reset(geo->clone());
         }
+        // FreeCAD-CH (ops#1455, saddle start): which way each line ran, for the solve's turn
+        if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo); line && !geoRef.empty()) {
+            previousExternalLines[GeometryFacade::getId(geo)] = {line->getStartPoint(),
+                                                                 line->getEndPoint()};
+        }
         if (auto* line = freecad_cast<const Part::GeomLineSegment*>(geo)) {
             previousLineDirections[GeometryFacade::getId(geo)] =
                 line->getEndPoint() - line->getStartPoint();

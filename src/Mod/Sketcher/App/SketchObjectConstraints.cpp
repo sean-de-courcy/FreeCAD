@@ -498,6 +498,236 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
     return false;
 }
 
+// FreeCAD-CH (ops#1455, saddle start; notes/sketcher-saddle-start-plan-1455.md): a line-line
+// Parallel between lines drawn exactly perpendicular (or a Perpendicular between lines drawn
+// exactly parallel) starts on the saddle of its error, where only the lines' lengths can change
+// it: the diagnosis calls the group conflicting (with the lengths held) and the sketch would be
+// solved around it with the line as drawn. Onshape turns the line. So, before solving around, each
+// candidate start turns one line of such a pair a right angle (so the pair starts met) about one
+// of its ends, either way, and solves the whole sketch from there. A candidate counts only when it
+// solves with no conflict, nothing shrunk or collapsed, every repeat holding, and the turned line
+// still running the way it was turned. Among those: (a) when one line of the pair is external and
+// its source turned (the rebuild's stash), the source's own turn; (b) the unfolded branch (lines
+// that share a point do not run the same way from it); (c) the least summed squared motion of the
+// points from the drawn geometry; ties go to the later constraint, its second line, the start as
+// pivot, counter-clockwise. On no candidate nothing is changed and today's solve around follows.
+bool SketchObject::retryFromTurnedStart()
+{
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    const int count = static_cast<int>(constraints.size());
+    // Step 0 (sk14, 12-22): the diagnosis names the conflict up to about 1e-12 rad off the right
+    // angle and solves from 1e-11; the band is checked with margin
+    constexpr double band = 1e-9;
+    auto lineAt = [&](int geoId) {
+        return dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+    };
+    auto direction = [](const Part::GeomLineSegment* line) {
+        return line->getEndPoint() - line->getStartPoint();
+    };
+
+    struct Candidate
+    {
+        int index;  // the constraint, 0-based
+        int geoId;
+        PointPos pivot;
+        int sign;  // +1 counter-clockwise
+        int ruleSign;  // the external source's turn, 0 for none
+    };
+    std::vector<Candidate> candidates;
+    std::vector<int> indices;
+    for (int tag : lastConflicting) {
+        if (tag - 1 >= 0 && tag - 1 < count) {
+            indices.push_back(tag - 1);
+        }
+    }
+    std::sort(indices.begin(), indices.end(), std::greater<int>());  // the later constraint first
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    for (int index : indices) {
+        const Constraint* c = constraints[index];
+        double drawnProduct = 0.0;
+        if (!linePair(*this, solvedSketch, index, c, drawnProduct)) {
+            continue;
+        }
+        const Base::Vector3d a = direction(lineAt(c->First));
+        const Base::Vector3d b = direction(lineAt(c->Second));
+        const double off = c->Type == Parallel ? std::abs(a.x * b.x + a.y * b.y) / drawnProduct
+                                               : std::abs(a.x * b.y - a.y * b.x) / drawnProduct;
+        if (!(off < band)) {
+            continue;
+        }
+        // (a) an external line of the pair whose source turned, while the other line met the
+        // constraint against it as it was
+        int ruleSign = 0;
+        for (const auto& [external, internal] : {std::pair {c->First, c->Second},
+                                                 std::pair {c->Second, c->First}}) {
+            if (external > GeoEnum::RefExt || internal < 0) {
+                continue;
+            }
+            const auto stashed = previousExternalLines.find(GeometryFacade::getId(getGeometry(external)));
+            if (stashed == previousExternalLines.end()) {
+                continue;
+            }
+            const Base::Vector3d before = stashed->second.second - stashed->second.first;
+            const Base::Vector3d now = direction(lineAt(external));
+            const Base::Vector3d own = direction(lineAt(internal));
+            const double norm = before.Length() * own.Length();
+            if (!(norm > 0.0)) {
+                continue;
+            }
+            const double met = c->Type == Parallel
+                ? std::abs(before.x * own.y - before.y * own.x) / norm
+                : std::abs(before.x * own.x + before.y * own.y) / norm;
+            const double turn =
+                std::atan2(before.x * now.y - before.y * now.x, before.x * now.x + before.y * now.y);
+            if (met < 1e-7 && std::abs(turn) > 1e-9) {
+                ruleSign = turn > 0.0 ? 1 : -1;
+            }
+        }
+        for (int geoId : {c->Second, c->First}) {
+            if (geoId < 0 || GeometryFacade::getBlocked(getGeometry(geoId))) {
+                continue;
+            }
+            for (PointPos pivot : {PointPos::start, PointPos::end}) {
+                for (int sign : {1, -1}) {
+                    if (candidates.size() < 8) {
+                        candidates.push_back({index, geoId, pivot, sign, ruleSign});
+                    }
+                }
+            }
+        }
+    }
+    if (candidates.empty()) {
+        return false;
+    }
+
+    // sets the solver up from the candidate's start and solves; the turned line's direction out
+    auto setUpTurned = [&](const Candidate& cand, Base::Vector3d& turnedDirection, int& dof) {
+        const auto* drawn = lineAt(cand.geoId);
+        std::unique_ptr<Part::GeomLineSegment> turned(
+            static_cast<Part::GeomLineSegment*>(drawn->clone()));
+        const Base::Vector3d pivot =
+            cand.pivot == PointPos::start ? drawn->getStartPoint() : drawn->getEndPoint();
+        auto rotate = [&](const Base::Vector3d& p) {
+            const Base::Vector3d v = p - pivot;
+            return pivot + Base::Vector3d(-cand.sign * v.y, cand.sign * v.x, v.z);
+        };
+        turned->setPoints(rotate(drawn->getStartPoint()), rotate(drawn->getEndPoint()));
+        turnedDirection = turned->getEndPoint() - turned->getStartPoint();
+        std::vector<Part::Geometry*> geometry = getCompleteGeometry();
+        geometry[cand.geoId] = turned.get();
+        solvedSketch.setSkippedConstraints({});
+        dof = solvedSketch.setUpSketch(geometry, constraints, getExternalGeometryCount());
+        if (dof < 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()) {
+            return false;
+        }
+        return solvedSketch.solve() == 0;
+    };
+
+    struct Score
+    {
+        bool againstRule;
+        bool folded;
+        double motion;
+    };
+    int best = -1;
+    Score bestScore {};
+    for (int i = 0; i < static_cast<int>(candidates.size()); ++i) {
+        const Candidate& cand = candidates[i];
+        Base::Vector3d turnedDirection;
+        int dof = 0;
+        try {
+            if (!setUpTurned(cand, turnedDirection, dof) || collapsesACurve(*this, solvedSketch)
+                || meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::No) {
+                continue;
+            }
+            const std::vector<int>& redundant = solvedSketch.getRedundant();
+            if (!std::all_of(redundant.begin(), redundant.end(), [&](int tag) {
+                    return std::abs(solvedSketch.calculateConstraintError(tag)) < 1e-7;
+                })) {
+                continue;
+            }
+            const Base::Vector3d solvedDirection = solvedSketch.getPoint(cand.geoId, PointPos::end)
+                - solvedSketch.getPoint(cand.geoId, PointPos::start);
+            // within 60 degrees of the turn (a full right angle off is a line pulled back, as a
+            // Horizontal-held line is; reversed is the other branch): else not the start tried
+            if (!(solvedDirection * turnedDirection
+                  > 0.5 * solvedDirection.Length() * turnedDirection.Length())) {
+                continue;
+            }
+            // (b) folded: the two lines share a point and run the same way from it
+            const Constraint* c = constraints[cand.index];
+            bool folded = false;
+            for (PointPos p1 : {PointPos::start, PointPos::end}) {
+                for (PointPos p2 : {PointPos::start, PointPos::end}) {
+                    const Base::Vector3d shared = solvedSketch.getPoint(c->First, p1);
+                    if ((shared - solvedSketch.getPoint(c->Second, p2)).Length() > 1e-7) {
+                        continue;
+                    }
+                    auto other = [](PointPos p) {
+                        return p == PointPos::start ? PointPos::end : PointPos::start;
+                    };
+                    const Base::Vector3d out1 = solvedSketch.getPoint(c->First, other(p1)) - shared;
+                    const Base::Vector3d out2 =
+                        solvedSketch.getPoint(c->Second, other(p2)) - shared;
+                    if (out1 * out2 > 0.5 * out1.Length() * out2.Length()) {
+                        folded = true;
+                    }
+                }
+            }
+            // (c) the points' motion from the drawn geometry
+            double motion = 0.0;
+            for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
+                const Part::Geometry* geo = getGeometry(geoId);
+                const bool ends = geo->is<Part::GeomLineSegment>()
+                    || dynamic_cast<const Part::GeomBoundedCurve*>(geo) != nullptr;
+                const bool centred = !geo->is<Part::GeomLineSegment>() && !geo->is<Part::GeomPoint>()
+                    && !geo->is<Part::GeomBSplineCurve>();
+                std::vector<PointPos> points;
+                if (ends) {
+                    points = {PointPos::start, PointPos::end};
+                }
+                if (centred || geo->is<Part::GeomPoint>()) {
+                    points.push_back(geo->is<Part::GeomPoint>() ? PointPos::start : PointPos::mid);
+                }
+                for (PointPos pos : points) {
+                    motion += (solvedSketch.getPoint(geoId, pos) - getPoint(geoId, pos)).Sqr();
+                }
+            }
+            const Score score {cand.ruleSign != 0 && cand.sign != cand.ruleSign, folded, motion};
+            auto better = [](const Score& x, const Score& y) {
+                if (x.againstRule != y.againstRule) {
+                    return !x.againstRule;
+                }
+                if (x.folded != y.folded) {
+                    return !x.folded;
+                }
+                return x.motion < y.motion - 1e-9 * (1.0 + y.motion);
+            };
+            if (best < 0 || better(score, bestScore)) {
+                best = i;
+                bestScore = score;
+            }
+        }
+        catch (const Base::Exception&) {
+            continue;  // a candidate the solver can't take: not a start
+        }
+    }
+    if (best < 0) {
+        return false;  // nothing last* was touched: the solve around sets up from the drawn geometry
+    }
+    Base::Vector3d turnedDirection;
+    int dof = 0;
+    if (!setUpTurned(candidates[best], turnedDirection, dof)) {
+        return false;  // not expected: the same start solved above
+    }
+    lastDoF = dof;
+    retrieveSolverDiagnostics();
+    lastSolverStatus = 0;
+    lastSolvedAroundConflict = false;
+    lastNotApplied.clear();
+    return true;
+}
+
 // FreeCAD-CH (ops#640, ops#656 D4 row 1, decision 428): the ladder. A dimension whose value changed
 // (a #variable through an expression, or a typed value) moves its own entity, by least motion, and
 // everything else stays exactly, as Onshape does (onshape-facts SF-E4, SF-B6..B10;
@@ -820,7 +1050,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // The diagnosis above is kept: it names the constraints the marks show.
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
-            if (solveAroundConflict(lastConflicting)) {
+            // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
+            if (retryFromTurnedStart() || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
         }
