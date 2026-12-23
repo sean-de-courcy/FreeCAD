@@ -1,0 +1,55 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-20 (WORKFLOW 2's compat-change policy: a silent-wrong fix; a saved file holding a sibling re-bind recomputes broken where it was silently wrong, toward Onshape, oracle RB307)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "i1355_sibling_picks.TaperDeleteAKeep (+Near) cone_point",
+   "integration": "wrong (silent, tier 1: 'sources overlap'), on integration 423efa8e2c",
+   "here": "broken (Onshape: ERROR)"
+  },
+  {
+   "case": "i1355_sibling_picks.RevConeSteppedTwin cone_point",
+   "integration": "guessed-wrong (G2, 'redrawn in the same source'), on integration 423efa8e2c",
+   "here": "broken (Onshape: ERROR)"
+  },
+  {
+   "case": "i1355_sibling_picks.RevConeTwinResloped cone_point (control: redrawn line)",
+   "integration": "guessed-wrong (G2, 'redrawn in the same source'), on integration 423efa8e2c",
+   "here": "broken-"
+  },
+  {
+   "case": "i1355_sibling_picks.TwoRimsRuledADeleted (+Near) ruled_point",
+   "integration": "guessed (B's face, warned)",
+   "here": "guessed, unchanged (carve-out; Onshape: B's face, silent)"
+  },
+  {
+   "case": "i1355_sibling_picks.TwoRimsWallADeleted wall_point",
+   "integration": "guessed-wrong (warned: the other hole's wall), on integration 423efa8e2c; broken on bec6f90267",
+   "here": "broken (Onshape: ERROR)"
+  },
+  {
+   "case": "i1355_sibling_picks.TaperRedrawAFarKeep, TwoRimsRuledARedrawn (controls)",
+   "integration": "as here",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestNamingSolver.testDeletedCircleWithinReachBreaks (was ...IsAWarnedGuess)",
+   "integration": "guessed (the other hole's rim, warned)",
+   "here": "broken, the other rim listed first (RB307: a face of the deleting feature errors)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1355",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1355",
+  "objectTypes": [
+   "any feature with a face or edge reference to an element whose sketch entity was deleted, while another entity of the same sketch, there before the edit, makes a similar element"
+  ],
+  "release": "the first release after this PR merges",
+  "text": "A face or edge reference whose sketch entity was deleted no longer moves to an element of another entity of the same sketch that existed before the edit: the reference breaks and lists the candidates, as Onshape reports a missing reference. A redrawn entity (a new one) is still followed, and a fillet's or chamfer's own face still moves to the matching face, warned."
+ },
+ "releaseNote": "When you delete a sketch circle or line that a later feature used (a cone of a revolution, a tapered pocket's wall, a hole's rim), the later feature now reports a missing reference, as Onshape does, instead of silently using another circle or line of the same sketch.",
+ "why": "ops#1355: after a deletion, tier 1's pooled source test (a positional IDX source beside the geometry source) and G2's 'redrawn in the same source' test let a sibling element of the same sketch, there before the edit, take the reference, sometimes silently. An unedited saved file recomputes the same (the compat corpus shows no change); a saved file already holding such a re-bound reference recomputes it as broken."
+}

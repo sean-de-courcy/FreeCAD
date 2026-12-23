@@ -567,7 +567,8 @@ def findElementClosestVertex(ref, mousePos, view=None):
         return vertex_name
 
     elif elt_type == "Face":
-        face = obj.Shape.getElement(element_name)
+        shape = obj.Shape  # one copy for the face and its edges' names (ops#1381)
+        face = shape.getElement(element_name)
         surface = face.Surface
         _type = surface.TypeId
         if _type == "Part::GeomSphere" or _type == "Part::GeomTorus":
@@ -624,9 +625,10 @@ def findElementClosestVertex(ref, mousePos, view=None):
 
         if len(center_points) > 0:
             if closest_center_distance < closest_vertex_distance:
-                # Note the index here is the index within the face! Not the object.
-                index = center_points_edge_indexes[closest_center_index] + 1
-                return "Edge" + str(index)
+                # FreeCAD-CH (ops#1381): the object's name of the face's edge (the reference
+                # property tracks it), no longer the index within the face
+                index = center_points_edge_indexes[closest_center_index]
+                return findEdgeNameInObject(edges[index], shape) or "Edge" + str(index + 1)
 
         if _type == "Part::GeomCylinder" or _type == "Part::GeomCone":
             return element_name
@@ -656,8 +658,9 @@ def connectorCandidates(ref):
     point in the object's shape coordinates (as findElementClosestVertex's mousePos), name for the
     reference's point slot, kind "centre", "corner", "midpoint" or "circle". The element's own
     centre comes first when it has one (its name is the element's own: findPlacement reads it as
-    the centre). A face's edge midpoints and circle centres are named by the edge's index within
-    the face, as the circle centres were before (findPlacement's Face branch)."""
+    the centre). A face's circle centres and straight-edge midpoints are named by the edge's
+    object-level name (ops#1381: the name the reference property tracks); an arc's midpoint
+    ("MidEdgeK") by the edge's index within the face (findPlacement's Face branch)."""
     element_name = getElementName(ref[1][0])
     if element_name == "":
         return []
@@ -721,12 +724,14 @@ def connectorCandidates(ref):
 
     for i, edge in enumerate(face.Edges):
         curve = edge.Curve
-        name = "Edge" + str(i + 1)  # the index within the face
+        # FreeCAD-CH (ops#1381): the object's name of the edge, which the reference property
+        # tracks when the part renumbers; the arc midpoint keeps the index within the face
+        name = findEdgeNameInObject(edge, shape) or "Edge" + str(i + 1)
         if curve.TypeId in ("Part::GeomCircle", "Part::GeomEllipse"):
             out.append((curve.Location, name, "circle"))
             if curve.TypeId == "Part::GeomCircle" and not edge.isClosed():
                 # ops#683: the midpoint of the face's arc, with the face's frame
-                out.append((arcMidpoint(edge), MIDPOINT_PREFIX + name, "midpoint"))
+                out.append((arcMidpoint(edge), MIDPOINT_PREFIX + "Edge" + str(i + 1), "midpoint"))
         elif curve.TypeId == "Part::GeomLine" and _type not in (
             "Part::GeomCylinder",
             "Part::GeomCone",
@@ -828,6 +833,27 @@ def findClosestPointToMousePos(candidates_points, mousePos):
             point_min_length = length
 
     return closest_point_index, point_min_length
+
+
+def findEdgeNameInObject(edge, shape):
+    """FreeCAD-CH (ops#1381): the object-level name ("EdgeN") of @edge in @shape, "" if none."""
+    for i, candidate in enumerate(shape.Edges, 1):
+        if candidate.isSame(edge):
+            return "Edge" + str(i)
+    return ""
+
+
+def faceEdge(shape, face, name, faceLocal=False):
+    """FreeCAD-CH (ops#1381): the edge a Face + Edge reference's second name gives. "EdgeN" is the
+    object's EdgeN (what the reference property tracks), which must be an edge of @face; with
+    @faceLocal (a joint saved before ops#1381, until converted) the face's own N-th edge. Raises
+    when there is none, as a missing element does."""
+    if faceLocal:
+        return face.getElement(name)
+    edge = shape.getElement(name)
+    if not any(e.isSame(edge) for e in face.Edges):
+        raise ValueError(f"{name} is not an edge of the picked face")
+    return edge
 
 
 def findVertexNameInObject(vertex, obj):
@@ -1253,7 +1279,7 @@ def outwardNormal(face):
     return face.normalAt((u0 + u1) * 0.5, (v0 + v1) * 0.5)
 
 
-def findPlacement(ref, ignoreVertex=False):
+def findPlacement(ref, ignoreVertex=False, faceLocalEdge=False):
     if not isRefValid(ref, 2):
         return App.Placement()
     obj = getObject(ref)
@@ -1338,7 +1364,10 @@ def findPlacement(ref, ignoreVertex=False):
             plane = Part.Plane(plane_origin, plane_normal)
             plc.Rotation = App.Rotation(plane.Rotation)
     elif elt_type == "Face":
-        face = get_element(obj.Shape, elt)
+        # one Shape for the face and its edge (a Link's Shape is a new copy at each read, and
+        # isSame does not match across copies; ops#1381)
+        shape = obj.Shape
+        face = get_element(shape, elt)
         if face is None:
             return App.Placement()
 
@@ -1365,9 +1394,8 @@ def findPlacement(ref, ignoreVertex=False):
             plc.Base = arcMidpoint(edge)
         elif vtx_type == "Edge":
             # In this case the edge is a circle/arc and the wanted vertex is its center.
-            edge = get_element(face, vtx)
-            if edge is None:
-                return App.Placement()
+            # FreeCAD-CH (ops#1381): the object's edge, on the face (faceEdge)
+            edge = faceEdge(shape, face, vtx, faceLocalEdge)
 
             curve = edge.Curve
             if curve.TypeId == "Part::GeomCircle":

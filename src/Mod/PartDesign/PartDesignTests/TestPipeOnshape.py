@@ -1813,3 +1813,277 @@ class TestPipeThinReferencesKeepTheirSide(PipeCase):
         for midplane, flip in ((1, 0), (0, 0), (0, 1), (0, 0), (0, 1), (1, 1), (1, 0), (1, 1), (1, 0), (0, 0),
                                (0, 1), (1, 1), (1, 0), (1, 1), (1, 0), (0, 0)):
             self.assertState(features, bool(midplane), bool(flip))
+
+
+class TestProfileSlidAlongTheStart(PipeCase):
+    """RB322 (ops#1303): a circle r 2 on a plane square to the path's start tangent, slid back off arc A
+    (centre (0, -10, 20), r 10, a quarter from (0, -10, 10), start tangent +y) so that the plane never
+    crosses the path. Onshape carries it rigidly with its offset: the start cap stays on the profile's
+    plane, the end cap is moved back by the offset along the end tangent. On an arc a rigid carry is a
+    turn about the arc's axis, so the volume is the circle's area times the quarter turn of its centre's
+    distance from the axis in that plane, 20 pi^2, whatever the slide."""
+
+    def build(self, slide):
+        path = self.sketch("Path", [arc3((-10, 10), (-10, 20), (0, 20))], placement=YZ)
+        profile = self.circle(placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, path, Mode="Standard")
+
+    def assertCaps(self, pipe, start, end):
+        caps = [f for f in pipe.Shape.Faces if f.Surface.__class__.__name__ == "Plane"]
+        self.assertEqual(len(caps), 2)
+        for centre, normal in (start, end):
+            closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+            self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-5, closest.CenterOfMass)
+            self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 7)
+            self.assertAlmostEqual(closest.Area, AREA, 5)
+
+    def testOnTheStartIsTheTorus(self):
+        pipe = self.build(0)
+        self.assertSweeps(pipe, 20 * math.pi**2, 5)
+        self.assertCaps(pipe, ((0, -10, 10), (0, 1, 0)), ((0, 0, 20), (0, 0, 1)))
+
+    def assertCarried(self, slide):
+        pipe = self.build(slide)
+        self.assertSweeps(pipe, 20 * math.pi**2, 4)
+        self.assertTrue(pipe.Shape.isValid())
+        self.assertEqual(len(pipe.Shape.Solids), 1)
+        self.assertEqual(len(pipe.Shape.Faces), 3)
+        self.assertCaps(pipe, ((0, -10 + slide, 10), (0, 1, 0)), ((0, 0, 20 + slide), (0, 0, 1)))
+
+    def testHalfBehindTheStartIsCarriedRigidly(self):
+        """RB322 row 1b: Onshape 197.389604 (its band 196.11..198.66), caps (0, -10.5, 10) and (0, 0, 19.5)."""
+        self.assertCarried(-0.5)
+
+    def testAQuarterBehindTheStartIsCarriedRigidly(self):
+        self.assertCarried(-0.25)
+
+    def testJustBehindTheStartIsCarriedRigidly(self):
+        self.assertCarried(-0.01)
+
+    def testHalfBehindAHalfTurnIsCarriedRigidly(self):
+        """A half turn of arc A's circle, 0.5 behind: one lateral face for the one path edge, V 40 pi^2."""
+        a = math.radians(90)
+        pts = [V(0, -10 + 10 * math.sin(t), 20 - 10 * math.cos(t)) for t in (0, a, 2 * a)]
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire([Part.Arc(*pts).toShape()])
+        profile = self.circle(placement=App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        pipe = self.pipe(profile, (spine, ["Edge1"]), Mode="Standard")
+        self.assertSweeps(pipe, 40 * math.pi**2, 4)
+        self.assertTrue(pipe.Shape.isValid())
+        self.assertEqual(len(pipe.Shape.Faces), 3)
+        self.assertCaps(pipe, ((0, -10.5, 10), (0, 1, 0)), ((0, -9.5, 30), (0, 1, 0)))
+
+
+class TestProfileSlidThroughTheMitre(PipeCase):
+    """RB324, RB325 (ops#1303, notes/pipe-kink-corner-1098.md section 23): the slid circle of
+    TestProfileSlidAlongTheStart carried through a 'Right corner' mitre. Arc A then, at (0, 0, 20), a line of
+    20 turned 30 degrees towards +x (r 2, row 2b), or arc B in y = 0 to (9, 0, 25) about (9, 0, 14.4) and a
+    line of 7 along +x (r 9, the bend kind, row 3b). A slide behind the start carries every section rigidly,
+    so the end cap moves back along the end tangent and the volume stays near the slide 0's: a rigid slide
+    changes only the corner, by less than the section's area times the slide."""
+
+    def build(self, kind, slide):
+        k = math.radians(30)
+        arcA = arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()
+        if kind == "line":
+            edges, r = [arcA, Part.LineSegment(V(0, 0, 20), V(20 * math.sin(k), 0, 20 + 20 * math.cos(k))).toShape()], 2
+        else:
+            edges = [arcA, arc3((0, 0, 20), (9, 0, 14.4), (9, 0, 25)).toShape(),
+                     Part.LineSegment(V(9, 0, 25), V(16, 0, 25)).toShape()]
+            r = 9
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        profile = self.circle(r=r, placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+
+    def assertCarried(self, kind, slide, onshape, band, end):
+        """Valid, one solid, within band of Onshape's volume, the end cap on the end tangent moved back by the slide."""
+        pipe = self.build(kind, slide)
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertLess(abs(shape.Volume - onshape), band, shape.Volume)
+        centre, normal = end
+        # Planar faces: a retried mitre's leg after is a NURBS copy, its cap a planar B-spline
+        caps = [f for f in shape.Faces if f.findPlane() is not None]
+        closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+        self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-4, closest.CenterOfMass)
+        self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 6)
+        return shape.Volume
+
+    def lineEnd(self, slide):
+        k = math.radians(30)
+        t = V(math.sin(k), 0, math.cos(k))
+        return tuple(V(0, 0, 20) + t * (20 + slide)), tuple(t)
+
+    def testLineHalfBehind(self):
+        """Row 2b: Onshape 448.894828 (2a's band 3.5: its 2a misses the fork's exact arc + line by 0.376); end cap
+        (9.75, 0, 36.887495) as Onshape's."""
+        self.assertCarried("line", -0.5, 448.894828, 0.25, self.lineEnd(-0.5))
+
+    def assertLineSlide(self, slide):
+        """The arc and line's volume 20 pi^2 + 80 pi within the area times the slide."""
+        v = self.assertCarried("line", slide, 20 * math.pi**2 + 80 * math.pi, 0.01, self.lineEnd(slide))
+        self.assertLess(abs(v - 20 * math.pi**2 - 80 * math.pi), AREA * abs(slide) + 3e-4)
+
+    def testLineJustBehind(self):
+        """1.1e-5: just over the gate."""
+        self.assertLineSlide(-1.1e-5)
+
+    def testLineAHundredthBehind(self):
+        """0.01: the first pass's two cuts take different common parts (the legs' end sections 0.01 apart); the
+        retry with the line as a NURBS copy builds. A slide of 1e-3 still refuses (a self-crossing wire)."""
+        self.assertLineSlide(-0.01)
+
+    def testLineATenthBehind(self):
+        self.assertLineSlide(-0.1)
+
+    def testBendAQuarterBehind(self):
+        """Row 3b: Onshape 8506.504588; end cap at (15.75, 0, 25), normal +x."""
+        self.assertCarried("bend", -0.25, 8506.504588, 0.1, ((15.75, 0, 25), (1, 0, 0)))
+
+    def testBendJustBehind(self):
+        """A slide of 1.1e-5: Onshape's slide 0 (row 3a) 8506.131019 within area x slide and 3a's own 0.021."""
+        self.assertCarried("bend", -1.1e-5, 8506.131019, 81 * math.pi * 1.1e-5 + 0.025, ((16 - 1.1e-5, 0, 25), (1, 0, 0)))
+
+    def testBendAThousandthBehind(self):
+        """A slide of 1e-3, in the band where the first pass's cuts disagree: built by the retry, within area x
+        slide and 3a's own 0.021 of Onshape's slide 0."""
+        self.assertCarried("bend", -1e-3, 8506.131019, 81 * math.pi * 1e-3 + 0.025, ((16 - 1e-3, 0, 25), (1, 0, 0)))
+
+    def testBendAHundredthBehind(self):
+        self.assertCarried("bend", -0.01, 8506.131019, 81 * math.pi * 0.01 + 0.025, ((16 - 0.01, 0, 25), (1, 0, 0)))
+
+
+class TestProfileSlidBeyondTheGate(PipeCase):
+    """The skeptic of ops#1303 (iii), 3: sweeps the slid-profile gate also reaches, which failed on integration
+    ('Where the spine curves') and now build with slide 0's volume. A circle r 2 half behind a line of 5 along +y
+    that turns into a tangent quarter arc up to (0, 5, 20): 4 pi (5 + 5 pi). A rounded rectangle 4 x 2 (corner
+    r 0.5) half behind arc A: its area (8 - (4 - pi) / 4) times the arc's length 5 pi (the centroid is on the
+    path)."""
+
+    def assertSlid(self, edges, profile, volume):
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        pipe = self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertAlmostEqual(shape.Volume, volume, 3)
+
+    def testCircleBehindALineIntoAnArc(self):
+        edges = [Part.LineSegment(V(0, -10, 10), V(0, -5, 10)).toShape(),
+                 arc3((0, -5, 10), (0, -5, 20), (0, 5, 20)).toShape()]
+        profile = self.circle(r=2, placement=App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        self.assertSlid(edges, profile, 4 * math.pi * (5 + 5 * math.pi))
+
+    def testRoundedRectangleBehindAnArc(self):
+        sketch = self.body.newObject("Sketcher::SketchObject", "Profile")
+        sketch.MapMode = "Deactivated"
+        sketch.Placement = App.Placement(V(0, -10.5, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0)))
+        r, w, h = 0.5, 2.0, 1.0
+        for cx, cy, a0 in ((w - r, h - r, 0), (-w + r, h - r, 90), (-w + r, -h + r, 180), (w - r, -h + r, 270)):
+            sketch.addGeometry(Part.ArcOfCircle(Part.Circle(V(cx, cy, 0), V(0, 0, 1), r), math.radians(a0), math.radians(a0 + 90)))
+        for a, b in (((w - r, h), (-w + r, h)), ((-w, h - r), (-w, -h + r)), ((-w + r, -h), (w - r, -h)), ((w, -h + r), (w, h - r))):
+            sketch.addGeometry(Part.LineSegment(V(a[0], a[1], 0), V(b[0], b[1], 0)))
+        self.doc.recompute()
+        edges = [arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()]
+        self.assertSlid(edges, sketch, (8 - (4 - math.pi) / 4) * 5 * math.pi)
+
+
+class TestProfileSlidAheadThroughTheMitre(PipeCase):
+    """RB335, RB336 (ops#1303, notes/pipe-slid-profile-1303.md "The mitre on a turned end section"): the circle of
+    TestProfileSlidThroughTheMitre slid D ahead of arc A's start. The sweep runs from the crossing at the angle a
+    (sin a = D / 10), so the end section at the kink is turned by a and the 'Right corner' mitre is built from the
+    plain legs and their extensions cut at the bisector plane. The exact volume is 10 pi r^2 (pi / 2 - a) +
+    20 pi r^2 cos a. Onshape fails where the section is large against the arc: from r 3.5 at D 0.25, from r 3 at
+    D 2 (ore12); the fork refuses there too, and on the bend kind (arc A, arc B, tail)."""
+
+    def build(self, slide, r, kind="line"):
+        k = math.radians(30)
+        arcA = arc3((0, -10, 10), (0, -10, 20), (0, 0, 20)).toShape()
+        if kind == "line":
+            edges = [arcA, Part.LineSegment(V(0, 0, 20), V(20 * math.sin(k), 0, 20 + 20 * math.cos(k))).toShape()]
+        else:
+            edges = [arcA, arc3((0, 0, 20), (9, 0, 14.4), (9, 0, 25)).toShape(),
+                     Part.LineSegment(V(9, 0, 25), V(16, 0, 25)).toShape()]
+        spine = self.doc.addObject("Part::Feature", "Spine")
+        spine.Shape = Part.Wire(edges)
+        profile = self.circle(r=r, placement=App.Placement(V(0, -10 + slide, 10), App.Rotation(V(0, 0, 1), V(0, -1, 0))))
+        return self.pipe(profile, (spine, ["Edge%d" % (i + 1) for i in range(len(edges))]),
+                         Mode="Standard", Transition="Right corner")
+
+    @staticmethod
+    def exact(slide, r):
+        a = math.asin(slide / 10)
+        return 10 * math.pi * r**2 * (math.pi / 2 - a) + 20 * math.pi * r**2 * math.cos(a)
+
+    def assertMitred(self, slide, r, volume, band):
+        pipe = self.build(slide, r)
+        self.assertSweeps(pipe)
+        shape = pipe.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertLess(abs(shape.Volume - volume), band, shape.Volume)
+        return shape
+
+    def testHalfAhead(self):
+        """Row k5 (r 2, D 0.5): Onshape 442.077874; the exact sum 442.1193. Start cap (0, -9.5, 10) normal -y, far
+        cap at the line's end, its normal the line's tangent turned by a: (0.49937, 0.05, 0.86494), as Onshape's."""
+        shape = self.assertMitred(0.5, 2, self.exact(0.5, 2), 1e-3)
+        self.assertLess(abs(shape.Volume - 442.077874), 0.1)
+        caps = [f for f in shape.Faces if f.findPlane() is not None and f.Area > 1]
+        self.assertEqual(len(caps), 2)
+        for centre, normal in (((0, -9.5, 10), (0, -1, 0)), ((9.9997, 0.0125, 37.32), (0.49937, 0.05, 0.86494))):
+            closest = min(caps, key=lambda f: (f.CenterOfMass - V(*centre)).Length)
+            self.assertLess((closest.CenterOfMass - V(*centre)).Length, 1e-3, closest.CenterOfMass)
+            self.assertAlmostEqual(abs(closest.normalAt(0, 0).dot(V(*normal))), 1, 5)
+
+    def testAThousandthAhead(self):
+        """Today's trim refuses from D 1e-3 (other checks than the empty common)."""
+        self.assertMitred(1e-3, 2, self.exact(1e-3, 2), 1e-3)
+
+    def testAHundredthAhead(self):
+        self.assertMitred(0.01, 2, self.exact(0.01, 2), 1e-3)
+
+    def testTwoAhead(self):
+        """Ore12 row 4 (r 2, D 2): Onshape 418.272493 (band 416.145 to 420.388), the fork 0.071 above it."""
+        self.assertMitred(2, 2, 418.272493, 0.1)
+
+    def testLargestOnshapeBuildsAQuarterAhead(self):
+        """Ore12: r 3.25 at D 0.25, Onshape 1176.370278."""
+        self.assertMitred(0.25, 3.25, 1176.370278, 0.1)
+
+    def testThreeOneAhead(self):
+        """Ore12: r 3 at D 1, Onshape 978.403336."""
+        self.assertMitred(1, 3, 978.403336, 0.1)
+
+    def assertRefused(self, slide, r, kind="line"):
+        self.assertStops(self.build(slide, r, kind), "Right corner", "can't join")
+
+    def testTooLargeAQuarterAhead(self):
+        """Ore12: Onshape fails (SWEEP_INVALID_PATH) at r 3.5, D 0.25."""
+        self.assertRefused(0.25, 3.5)
+
+    def testTooLargeTwoAhead(self):
+        """Ore12: Onshape fails at r 3, D 2."""
+        self.assertRefused(2, 3)
+
+    def testFatAQuarterAhead(self):
+        """Row d3 (r 9, D 0.25): Onshape SWEEP_FAILED."""
+        self.assertRefused(0.25, 9)
+
+    def testTurnedPastTheExtensionEightAhead(self):
+        """r 1 at D 8 (a turn of 53 deg): the section's far side is further from the bisector plane than the trim's
+        extension reaches (beyond a turn of about 46 deg at this kink), so the halves would cut the corner short;
+        refused (nb11's skeptic; no Onshape row)."""
+        self.assertRefused(8, 1)
+
+    def testBendAQuarterAhead(self):
+        """Row k6 (the bend kind, r 9, D 0.25): Onshape fails; refused by the size cap (the bisector mitre is wrong
+        on the bend kind at this size: row 3a)."""
+        self.assertRefused(0.25, 9, "bend")

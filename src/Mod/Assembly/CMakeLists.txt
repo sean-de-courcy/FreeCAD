@@ -87,6 +87,7 @@ SET(AssemblyTests_SRCS
     AssemblyTests/TestFreeInstances.py
     AssemblyTests/TestFreeInstancesGui.py
     AssemblyTests/TestMateAfterEdits.py
+    AssemblyTests/TestFaceEdgePicks.py
     AssemblyTests/mocks/__init__.py
     AssemblyTests/mocks/MockGui.py
 )
