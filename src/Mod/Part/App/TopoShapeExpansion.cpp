@@ -64,6 +64,7 @@
 #include <numbers>
 #include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
@@ -8820,6 +8821,8 @@ struct ContractContext
     double radius {0.0};
     std::string by;
     std::size_t selected {0};
+    /// Other copies of \a input a route built on, its subshapes in the same order (15.19)
+    std::vector<TopoDS_Shape> copies;
 };
 thread_local ContractContext lastContract;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /// The context the last verdict on this thread consumed, kept for the feature's later replacements
@@ -8897,7 +8900,13 @@ std::string measureContractCopy(
         for (const auto& edge : contour) {
             builder.Add(pair, edge);
         }
+        const auto copyStart = std::chrono::steady_clock::now();
         const TopoDS_Shape copy = KernelBudget::exactCopy(pair);
+        static const bool copyDebug = !contractEnv("FREECAD_CH_FILLET_CONTRACT_DEBUG").empty();
+        if (copyDebug) {
+            std::fprintf(stderr, "FLDBG-T copy %.0f ms\n",
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - copyStart).count());
+        }
         std::vector<TopoDS_Shape> parts;
         for (TopoDS_Iterator it(copy); it.More(); it.Next()) {
             parts.push_back(it.Value());
@@ -8980,6 +8989,101 @@ public:
         outer = innermost;
         depth = outer ? outer->depth + 1 : 0;
         innermost = this;
+    }
+    /// The copy the route's makers start from (FilletFallback::makerInput): a construction keeps
+    /// that copy's untouched faces, so a result that shares none with the attempt's input is
+    /// measured against it, as an OCCT attempt is against its input (ops#1303 15.18)
+    void started(const TopoShape& input)
+    {
+        if (on) {
+            routeInput = input.getShape();
+        }
+    }
+    /// Another copy of the innermost scope's base that a route builds on (the mitre run-ons',
+    /// buildAcrossRecess()'s, the exact mitre's), its subshapes in the base's order (15.19).
+    /// Called on the route's own thread, never in a worker
+    static bool noteCopy(const TopoDS_Shape& copy)
+    {
+        ContractScope* scope = innermost;
+        if (!scope || copy.IsNull() || !scope->on) {
+            return false;
+        }
+        scope->copies.push_back(copy);
+        return true;
+    }
+    /// \a contour, edges of \a of, as \a copy's edges at the same indices, in their orientation;
+    /// false when an edge is not \a of's, the face, edge or vertex counts differ, or a mapped edge
+    /// is not geometrically the same (the measure would read them as foreign)
+    static bool edgesOn(
+        const std::vector<TopoDS_Shape>& contour,
+        const TopoDS_Shape& of,
+        const TopoDS_Shape& copy,
+        std::vector<TopoDS_Shape>& mapped
+    )
+    {
+        for (TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_VERTEX}) {
+            TopTools_IndexedMapOfShape a;
+            TopTools_IndexedMapOfShape b;
+            TopExp::MapShapes(of, kind, a);
+            TopExp::MapShapes(copy, kind, b);
+            if (a.Extent() != b.Extent()) {
+                return false;
+            }
+        }
+        TopTools_IndexedMapOfShape from;
+        TopTools_IndexedMapOfShape to;
+        TopExp::MapShapes(of, TopAbs_EDGE, from);
+        TopExp::MapShapes(copy, TopAbs_EDGE, to);
+        if (from.Extent() != to.Extent()) {
+            return false;
+        }
+        // The same curve range, ends and middle (a BinTools copy has new curve handles)
+        auto sameEdge = [](const TopoDS_Edge& a, const TopoDS_Edge& b) {
+            if (BRep_Tool::Degenerated(a) != BRep_Tool::Degenerated(b)) {
+                return false;
+            }
+            if (BRep_Tool::Degenerated(a)) {
+                return true;
+            }
+            double fa = 0.0;
+            double la = 0.0;
+            double fb = 0.0;
+            double lb = 0.0;
+            const Handle(Geom_Curve) ca = BRep_Tool::Curve(a, fa, la);
+            const Handle(Geom_Curve) cb = BRep_Tool::Curve(b, fb, lb);
+            if (ca.IsNull() || cb.IsNull() || std::abs(fa - fb) > 1e-7 || std::abs(la - lb) > 1e-7) {
+                return false;
+            }
+            for (double t : {0.0, 0.5, 1.0}) {
+                if (ca->Value(fa + (la - fa) * t).Distance(cb->Value(fb + (lb - fb) * t)) > 1e-7) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        mapped.clear();
+        for (const auto& edge : contour) {
+            const int index = from.FindIndex(edge);
+            if (index <= 0 || !sameEdge(TopoDS::Edge(from(index)), TopoDS::Edge(to(index)))) {
+                return false;
+            }
+            mapped.push_back(to(index).Oriented(edge.Orientation()));
+        }
+        return true;
+    }
+    static bool sharesFace(const TopoDS_Shape& shape, const TopoDS_Shape& input)
+    {
+        if (input.IsNull() || shape.IsNull()) {
+            return false;
+        }
+        TopTools_IndexedMapOfShape faces;
+        TopExp::MapShapes(input, TopAbs_FACE, faces);
+        for (TopExp_Explorer x(shape, TopAbs_FACE); x.More(); x.Next()) {
+            if (faces.Contains(x.Current())) {
+                return true;
+            }
+        }
+        return false;
     }
     ContractScope(const ContractScope&) = delete;
     ContractScope& operator=(const ContractScope&) = delete;
@@ -9183,13 +9287,34 @@ private:
             });
             const char* by = same ? "occt" : (lastConstructed ? "constructed" : "other");
             takeAttemptOf(shape);
+            // What the result is measured against: the chosen attempt's input, else the feature's
+            // base; when the result shares no face with that, a copy of it the route built on and
+            // shares one with, the contour at the same edge indices (15.18, 15.19)
+            const TopoDS_Shape& was = lastInput.IsNull() ? base : lastInput;
+            const std::vector<TopoDS_Shape>& wasAlong = lastInput.IsNull() ? edges : lastContour;
+            TopoDS_Shape from = was;
+            std::vector<TopoDS_Shape> along = wasAlong;
+            const bool verdict = fillet && depth == 0 && contractEnforced()
+                && std::abs(size1 - size2) <= 1e-9 && size1 > 0;
+            if ((report || verdict) && !sharesFace(shape, was)) {
+                std::vector<TopoDS_Shape> candidates {routeInput};
+                candidates.insert(candidates.end(), copies.begin(), copies.end());
+                for (const auto& copy : candidates) {
+                    std::vector<TopoDS_Shape> mapped;
+                    if (!copy.IsNull() && !copy.IsSame(was) && sharesFace(shape, copy)
+                        && edgesOn(wasAlong, was, copy, mapped)) {
+                        from = copy;
+                        along = mapped;
+                        break;
+                    }
+                }
+            }
             // Step 8: what the feature's verdict measures its result against, from the outermost
             // constant-radius fillet only
-            if (fillet && depth == 0 && contractEnforced() && std::abs(size1 - size2) <= 1e-9
-                && size1 > 0) {
+            if (verdict) {
                 lastContract.set = true;
-                lastContract.input = lastInput.IsNull() ? base : lastInput;
-                lastContract.contour = lastInput.IsNull() ? edges : lastContour;
+                lastContract.input = from;
+                lastContract.contour = along;
                 lastContract.returned = shape;
                 lastContract.radius = size1;
                 lastContract.by = by;
@@ -9199,8 +9324,8 @@ private:
             // measured again: it is what the feature gets
             if (report) {
                 rows += head("final", by, lastLabels) + '\t'
-                    + (lastInput.IsNull() ? measure(shape, base, edges)
-                                          : measure(shape, lastInput, lastContour, lastDistances))
+                    + (lastInput.IsNull() ? measure(shape, from, along)
+                                          : measure(shape, from, along, lastDistances))
                     + '\n';
             }
         }
@@ -9262,6 +9387,8 @@ private:
     std::vector<TopoDS_Shape> inputs;
     std::vector<std::vector<TopoDS_Shape>> contours;
     std::vector<std::vector<double>> distanceSets;
+    TopoDS_Shape routeInput;
+    std::vector<TopoDS_Shape> copies;
     TopoDS_Shape lastInput;
     std::vector<TopoDS_Shape> lastContour;
     std::vector<double> lastDistances;
@@ -9449,17 +9576,36 @@ std::string contractJudge(
     }
     const auto start = std::chrono::steady_clock::now();
     const double r = context.radius * contractScale();
-    const TopoDS_Shape inputSolids = contractSolids(context.input);
+    // A result that shares no face with the input, built on another copy of it (buildAcrossRecess
+    // after the scope): measured against that copy, the contour at the same indices (15.19)
+    TopoDS_Shape from = context.input;
+    std::vector<TopoDS_Shape> contour = context.contour;
+    if (!context.copies.empty() && !ContractScope::sharesFace(result, context.input)) {
+        for (const auto& copy : context.copies) {
+            std::vector<TopoDS_Shape> mapped;
+            if (ContractScope::sharesFace(result, copy)
+                && ContractScope::edgesOn(context.contour, context.input, copy, mapped)) {
+                from = copy;
+                contour = mapped;
+                break;
+            }
+        }
+    }
+    const TopoDS_Shape inputSolids = contractSolids(context.input);  // the returned shape's base
+    const TopoDS_Shape fromSolids = from.IsSame(context.input) ? inputSolids : contractSolids(from);
     std::string measures;
     std::vector<std::string> why;
     try {
         Part::SignalException sig;
-        measures = measureContractCopy(result, inputSolids, context.contour, true, r, r, -1, {});
+        measures = measureContractCopy(result, fromSolids, contour, true, r, r, -1, {});
         why = FilletFallback::contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
-        // rails, centre, ball and validity stay on what the feature gets (fx 9)
+        // rails, centre, ball and validity stay on what the feature gets (fx 9). Only for the
+        // result the returned shape stands for: one measured on the scope's input, or sharing a
+        // face with the returned shape; never another copy's construction (ops#1481)
         if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
+            && (from.IsSame(context.input) || ContractScope::sharesFace(result, context.returned))
             && std::any_of(why.begin(), why.end(), [](const std::string& w) {
                    return w == "sign" || w == "rho";
                })) {
@@ -9586,7 +9732,8 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
     // holds no shape past the feature's verdict)
     judgedContract = !contractPath().empty() || contractEnforceAll() ? std::move(context)
                                                                      : ContractContext();
-    if (unmeasured && contractEnforceAll()) {
+    // ops#1303 step 9 PR 2: a result the measure can't read is not taken as the round
+    if (unmeasured) {
         return contractUnmeasuredText;
     }
     return text;
@@ -9595,6 +9742,19 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
 void FilletFallback::contractForget()
 {
     judgedContract = ContractContext();
+}
+
+void FilletFallback::contractNoteCopy(const TopoDS_Shape& copy)
+{
+    if (copy.IsNull() || ContractScope::noteCopy(copy)) {
+        return;
+    }
+    if (lastContract.set) {
+        lastContract.copies.push_back(copy);  // Part::Fillet, before its verdict
+    }
+    else if (judgedContract.set) {
+        judgedContract.copies.push_back(copy);  // PartDesign, contractLate("recess")
+    }
 }
 
 std::string FilletFallback::contractLate(const TopoDS_Shape& shape, const char* route, bool roundOnly)
@@ -9609,6 +9769,51 @@ std::string FilletFallback::contractLate(const TopoDS_Shape& shape, const char* 
         return {};
     }
     return unmeasured ? std::string(contractUnmeasuredText) : text;
+}
+
+bool FilletFallback::rebuildRefused(
+    TopoShape& rebuilt,
+    const TopoShape& base,
+    const std::vector<TopoShape>& edges,
+    double radius,
+    const Recorder& recorder,
+    bool keepLooseParts,
+    std::shared_ptr<const Data::MakerReplacements>& mitred,
+    const char* op,
+    const std::function<bool(const TopoShape&)>& more
+)
+{
+    if (recorder.built() || edges.empty() || !(radius > 0)) {
+        return false;
+    }
+    TopoShape again = rebuilt;
+    try {
+        RefusedResultScope refusedScope;
+        again.makeElementFillet(base, edges, radius, radius, op);
+    }
+    catch (const Base::Exception&) {
+        again = TopoShape();
+    }
+    catch (const Standard_Failure&) {
+        again = TopoShape();
+    }
+    auto mitredAgain = takeMitred();
+    // An invalid result OCCT returned under the scope is no rebuild (decision 418)
+    takeInvalidResult();
+    if (!recorder.built() || again.isNull()) {
+        return false;
+    }
+    // The checks throw as they do on the first build (the feature's time limit, Esc)
+    if (!checkDressUp(again, base, keepLooseParts ? LooseParts::keep : LooseParts::drop)
+        || !contractUnmet(again.getShape()).empty()
+        || !filledPocket(again, base, edges, radius).empty()
+        || (!recorder.rolledOn() && !lostMaterial(again, base, edges, radius).empty())
+        || (more && !more(again))) {
+        return false;
+    }
+    rebuilt = again;
+    mitred = std::move(mitredAgain);
+    return true;
 }
 
 namespace
@@ -11794,6 +11999,7 @@ bool roundMitreRunOns(
     // A fresh copy: OCCT's failed walk raised the tolerances of the maker's (skeptic 6)
     std::vector<TopoShape> copyEdges = edges;
     TopoShape copy = FilletFallback::makerInput(shape, copyEdges);
+    ContractScope::noteCopy(copy.getShape());
     std::vector<TopoDS_Shape> plain;
     for (const auto& edge : copyEdges) {
         plain.push_back(edge.getShape());
@@ -12181,6 +12387,7 @@ TopoShape& TopoShape::makeElementFillet(
     // The maker raises its input's tolerances in place: it runs on a copy (ops#345)
     std::vector<TopoShape> inputEdges = edges;
     TopoShape input = FilletFallback::makerInput(shape, inputEdges);
+    contract.started(input);
     auto mkFillet = std::make_shared<BRepFilletAPI_MakeFillet>(input.getShape());
     for (auto& e : inputEdges) {
         mkFillet->Add(radius1, radius2, TopoDS::Edge(e.getShape()));
@@ -12746,6 +12953,7 @@ TopoShape& TopoShape::makeElementFillet(
             // result, which shares the base's faces, is then the feature's and is meshed for the
             // redraw (skeptic 941b, 2)
             const TopoDS_Shape baseCopy = KernelBudget::exactCopy(input.getShape());
+            ContractScope::noteCopy(baseCopy);
             TopTools_IndexedMapOfShape inputEdgeMap;
             TopTools_IndexedMapOfShape copyEdgeMap;
             TopExp::MapShapes(input.getShape(), TopAbs_EDGE, inputEdgeMap);

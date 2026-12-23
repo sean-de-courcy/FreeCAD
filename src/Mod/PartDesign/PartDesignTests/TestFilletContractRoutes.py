@@ -246,5 +246,167 @@ class TestFilletContractReport(unittest.TestCase):
         self.assertEqual([v[0] for v in verdicts], ["verdict"], verdicts)
 
 
+# ops#1303 step 9 PR 2: every caller of a constant-radius fillet enforces the contract. A box
+# edge r 1 (V = 1000 - 10 A1) through the Python API, Part::Fillet and PartDesign Fillet, and the
+# same edge at radii (1, 2) through the first two, whose verdict is never judged (variable radius)
+ENFORCED = r"""
+import json, math, os
+import FreeCAD as App
+import Part
+from PartDesignTests.Scenarios import models
+out = os.environ["FC_OUT"]
+rows = {}
+def run(key, build):
+    try:
+        rows[key] = build()
+    except Exception as e:
+        rows[key] = ["raised", type(e).__name__, str(e)]
+try:
+    doc = App.newDocument("ContractEnforced")
+    solid = Part.makeBox(10, 10, 10)
+    top = [e for e in solid.Edges if e.BoundBox.ZMin > 9.999 and e.BoundBox.YMax < 1e-3]
+    index = [i + 1 for i, e in enumerate(solid.Edges) if e.isSame(top[0])][0]
+    run("api", lambda: ["ok", solid.makeFillet(1, top).Volume])
+    run("api12", lambda: ["ok", solid.makeFillet(1, 2, top).Volume])
+    feature = doc.addObject("Part::Box", "Box")
+    doc.recompute()
+    def partFillet(name, r1, r2):
+        f = doc.addObject("Part::Fillet", name)
+        f.Base = feature
+        f.Edges = [(index, r1, r2)]
+        doc.recompute()
+        return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+    run("part", lambda: partFillet("Fillet", 1.0, 1.0))
+    run("part12", lambda: partFillet("Fillet12", 1.0, 2.0))
+    body = models.body(doc)
+    box = body.newObject("PartDesign::AdditiveBox", "PDBox")
+    box.Length = box.Width = box.Height = 10
+    doc.recompute()
+    edges = ["Edge%d" % (i + 1) for i, e in enumerate(box.Shape.Edges)
+             if e.BoundBox.ZMin > 9.999 and e.BoundBox.YMax < 1e-3]
+    def pdFillet():
+        f = body.newObject("PartDesign::Fillet", "PDFillet")
+        f.Base = (box, edges)
+        f.Radius = 1
+        doc.recompute()
+        return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+    run("pd", pdFillet)
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+"""
+
+ROUND = 1000 - 10 * A1
+
+
+class TestFilletContractEnforced(unittest.TestCase):
+    """PR 2: Part::Fillet and PartDesign Fillet refuse a result the verdict reads as off the round
+    (FREECAD_CH_FILLET_CONTRACT_SCALE 1.05: the verdict judges r 1.05 on a round of r 1, a twin 5 %
+    off), and both pass the round itself. The Python API is not judged yet: the measure misreads
+    some designed rounds (ops#1303, the API's enforcement follows their fix)"""
+
+    setUp = TestFilletContractReport.setUp
+    child = TestFilletContractReport.child
+
+    def testEveryCallerPassesTheRound(self):
+        rows, verdicts = self.child({}, ENFORCED)
+        self.assertEqual(rows["api"][0], "ok", rows)
+        self.assertAlmostEqual(rows["api"][1], ROUND, delta=1e-4)
+        self.assertTrue(rows["part"][0], rows)
+        self.assertAlmostEqual(rows["part"][1], ROUND, delta=1e-4)
+        self.assertTrue(rows["pd"][0], rows)
+        self.assertAlmostEqual(rows["pd"][1], ROUND, delta=1e-4)
+        # one verdict per constant-radius feature (the API writes none), none unmet
+        self.assertEqual([v[0] for v in verdicts], ["verdict"] * 2, verdicts)
+        self.assertEqual({v[1] for v in verdicts}, {"-"}, verdicts)
+
+    def testEveryCallerRefusesATwinOffTheRound(self):
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, ENFORCED)
+        # the API returns the round it built, unjudged
+        self.assertEqual(rows["api"][0], "ok", rows)
+        self.assertAlmostEqual(rows["api"][1], ROUND, delta=1e-4)
+        self.assertFalse(rows["part"][0], rows)
+        self.assertIn("dress-up contract", rows["part"][1])
+        self.assertFalse(rows["pd"][0], rows)
+        self.assertIn("dress-up contract", rows["pd"][1])
+
+    def testVariableRadiusIsNeverJudged(self):
+        # radii (1, 2) leave no context, so the twin's scale changes nothing (skeptic 15.9 2)
+        plain, _ = self.child({}, ENFORCED)
+        twin, _ = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, ENFORCED)
+        self.assertEqual(plain["api12"][0], "ok", plain)
+        self.assertEqual(twin["api12"], plain["api12"])
+        self.assertTrue(plain["part12"][0], plain)
+        self.assertEqual(twin["part12"], plain["part12"])
+
+
+
+# ops#1303 B class 3 (notes/fillet-contract-design.md 15.15): an older rim's continuation round a
+# mitre corner. MitreRunOnAngleTest's spindle range (rim q 1.5, the corner a revolution of the
+# rim's section) through Part::Fillet, and N3: a ridge between two grooves of radius q, rounded
+# at r = q along the ridge, whose round has the grooves' radius but is no continuation of them
+OLDER = r"""
+import json, math, os
+import FreeCAD as App
+import Part
+from parttests.FilletFallbackTest import MitreRunOnAngleTest
+V = App.Vector
+out = os.environ["FC_OUT"]
+rows = {}
+def partFillet(doc, name, shape, edges, r):
+    base = doc.addObject("Part::Feature", name + "Base")
+    base.Shape = shape
+    f = doc.addObject("Part::Fillet", name)
+    f.Base = base
+    f.Edges = [(i + 1, r, r) for i, e in enumerate(shape.Edges) if any(e.isSame(x) for x in edges)]
+    doc.recompute()
+    return [f.isValid(), f.Shape.Volume if f.isValid() else f.getStatusString()]
+try:
+    doc = App.newDocument("ContractOlder")
+    m = MitreRunOnAngleTest("testSpindleRange")
+    for n, r in ((4, 1.8), (6, 1.55)):
+        base = m.rimmed(m.prism(m.polygon(n)))
+        rows["spindle%d" % n] = partFillet(doc, "Spindle%d" % n, base, m.chain(base), r)
+    q, d, top = 3.0, 1.5, 10.0
+    block = Part.makeBox(16, top, 10, V(-8, 0, 0))
+    for x in (-d, d):
+        block = block.cut(Part.makeCylinder(q, 12, V(x, top, -1), V(0, 0, 1)))
+    ridge = [e for e in block.Edges if e.Curve.TypeId == "Part::GeomLine"
+             and abs(e.BoundBox.XMin) < 1e-7 and abs(e.BoundBox.XMax) < 1e-7]
+    rows["ridgeEdges"] = len(ridge)
+    rows["ridge"] = partFillet(doc, "Ridge", block, ridge, q)
+except Exception as e:
+    rows["error"] = repr(e)
+with open(out, "w") as fh:
+    json.dump(rows, fh)
+"""
+
+
+class TestFilletContractOlderBlend(unittest.TestCase):
+    """15.15: the spindle corner is the rim's continuation (not judged at r), and the exemption
+    holds only where the round's rails are sections of the older blends"""
+
+    setUp = TestFilletContractReport.setUp
+    child = TestFilletContractReport.child
+
+    def testSpindleCornerPasses(self):
+        rows, verdicts = self.child({}, OLDER)
+        self.assertTrue(rows["spindle4"][0], (rows, verdicts))
+        self.assertTrue(rows["spindle6"][0], (rows, verdicts))
+        self.assertEqual(rows["ridgeEdges"], 1)
+        self.assertTrue(rows["ridge"][0], (rows, verdicts))
+        self.assertEqual({v[1] for v in verdicts}, {"-"}, verdicts)
+
+    def testTwinsAreRefused(self):
+        # N1: the spindle's cylinders, sampled at 1.05 r, refuse; N3: the ridge's round has the
+        # grooves' radius under a 1.05 r judge, and only the section test keeps it sampled
+        rows, verdicts = self.child({"FREECAD_CH_FILLET_CONTRACT_SCALE": "1.05"}, OLDER)
+        self.assertFalse(rows["spindle6"][0], (rows, verdicts))
+        self.assertIn("dress-up contract", rows["spindle6"][1])
+        self.assertFalse(rows["ridge"][0], (rows, verdicts))
+        self.assertIn("dress-up contract", rows["ridge"][1])
+
+
 if __name__ == "__main__":
     unittest.main()
