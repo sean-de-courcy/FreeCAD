@@ -1419,6 +1419,26 @@ void ResultCheck::noteRefine(const Feature* feature, const TopoDS_Shape& before,
     }
 }
 
+ResultCheck::KeepRefineNote::KeepRefineNote(const Feature* feature)
+    : feature(feature)
+{
+    if (auto note = refineNotes.find(feature); note != refineNotes.end()) {
+        had = true;
+        before = note->second.before;
+        after = note->second.after;
+    }
+}
+
+ResultCheck::KeepRefineNote::~KeepRefineNote()
+{
+    if (had) {
+        refineNotes[feature] = {before, after};
+    }
+    else {
+        refineNotes.erase(feature);
+    }
+}
+
 void ResultCheck::stopIfPastTheLimit(const char* step)
 {
     Part::KernelBudget::stopIfPastDeadline(step);

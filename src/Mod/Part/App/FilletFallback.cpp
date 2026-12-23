@@ -29565,6 +29565,75 @@ const Data::MakerReplacements* MitreRecord::validFor(const TopoDS_Shape& now) co
 
 MitreMapOwner::~MitreMapOwner() = default;
 
+namespace
+{
+thread_local bool noVertexMitre = false;
+}
+
+NoVertexMitreScope::NoVertexMitreScope()
+    : outer(noVertexMitre)
+{
+    noVertexMitre = true;
+}
+
+NoVertexMitreScope::~NoVertexMitreScope()
+{
+    noVertexMitre = outer;
+}
+
+bool NoVertexMitreScope::active()
+{
+    return noVertexMitre;
+}
+
+struct NestedBuildScope::State
+{
+    Recorder* recorder = innermostRecorder;
+    FeatureOrder* order = innermostOrder;
+    std::string namingOrder = std::move(namingOrderNote);
+    std::string cornerBlend = std::move(cornerBlendNote);
+    std::shared_ptr<const Data::MakerReplacements> mitred = std::move(mitredNote);
+    std::string invalidResult = std::move(invalidResultReason);
+    bool refused = refusedResult;
+    SheetTry sheetTry = sheets;
+    bool fuzzyOn = contactFuzzyOn;
+    int fuzzyRedos = contactFuzzyRedos;
+    double fuzzyArea = contactFuzzyArea;
+    double deadline = c2pDeadline;
+    double bound = c2pBound;
+    bool adaptive = adaptiveMeasures;
+    std::shared_ptr<void> contract = keepContractState();
+};
+
+NestedBuildScope::NestedBuildScope()
+    : state(std::make_unique<State>())
+{
+    namingOrderNote.clear();
+    cornerBlendNote.clear();
+    mitredNote.reset();
+    invalidResultReason.clear();
+    refusedResult = false;
+}
+
+NestedBuildScope::~NestedBuildScope()
+{
+    innermostRecorder = state->recorder;
+    innermostOrder = state->order;
+    namingOrderNote = std::move(state->namingOrder);
+    cornerBlendNote = std::move(state->cornerBlend);
+    mitredNote = std::move(state->mitred);
+    invalidResultReason = std::move(state->invalidResult);
+    refusedResult = state->refused;
+    sheets = state->sheetTry;
+    contactFuzzyOn = state->fuzzyOn;
+    contactFuzzyRedos = state->fuzzyRedos;
+    contactFuzzyArea = state->fuzzyArea;
+    c2pDeadline = state->deadline;
+    c2pBound = state->bound;
+    adaptiveMeasures = state->adaptive;
+    // state->contract restores the contract's context as it goes
+}
+
 Recorder::Recorder()
     : outer(innermostRecorder)
 {

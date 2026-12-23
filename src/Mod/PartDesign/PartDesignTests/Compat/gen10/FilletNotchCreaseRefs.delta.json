@@ -1499,508 +1499,332 @@
  "forcedMigration": {
   "changes": {
    "FilletNotchCreaseRefs": {
-    "Body.shape.area": {
+    "Body.shape.area @rehearsal-recompute": {
      "new": 30299.991359878724,
      "old": 30303.295037534714,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Body.shape.centre[0]": {
+    "Body.shape.centre[0] @rehearsal-recompute": {
      "new": 2.4867595312751545e-14,
      "old": -1.5341193147014497e-05,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Body.shape.centre[1]": {
+    "Body.shape.centre[1] @rehearsal-recompute": {
      "new": -1.9708343173176536e-16,
      "old": 5.820587171747148e-05,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Body.shape.centre[2]": {
+    "Body.shape.centre[2] @rehearsal-recompute": {
      "new": -8.300648484283254,
      "old": -8.29988975082074,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Body.shape.counts[1]": {
+    "Body.shape.counts[1] @rehearsal-recompute": {
      "exact": true,
      "new": 16,
-     "old": 18,
-     "passes": [
-      "recompute"
-     ]
+     "old": 18
     },
-    "Body.shape.counts[2]": {
+    "Body.shape.counts[2] @rehearsal-recompute": {
      "exact": true,
      "new": 36,
-     "old": 40,
-     "passes": [
-      "recompute"
-     ]
+     "old": 40
     },
-    "Body.shape.counts[3]": {
+    "Body.shape.counts[3] @rehearsal-recompute": {
      "exact": true,
      "new": 22,
-     "old": 24,
-     "passes": [
-      "recompute"
-     ]
+     "old": 24
     },
-    "Body.shape.type": {
+    "Body.shape.type @rehearsal-recompute": {
      "exact": true,
      "new": "Solid",
-     "old": "Compound",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Compound"
     },
-    "Body.shape.volume": {
+    "Body.shape.volume @rehearsal-recompute": {
      "new": 220355.26593003265,
      "old": 220368.7785336504,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Fillet.shape.area": {
+    "Fillet.shape.area @rehearsal-recompute": {
      "new": 30299.991359878728,
      "old": 30303.295037534714,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Fillet.shape.centre[0]": {
+    "Fillet.shape.centre[0] @rehearsal-recompute": {
      "new": 2.4867595312751545e-14,
      "old": -1.5341193147014497e-05,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Fillet.shape.centre[1]": {
+    "Fillet.shape.centre[1] @rehearsal-recompute": {
      "new": -1.9708343173176536e-16,
      "old": 5.820587171747148e-05,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Fillet.shape.centre[2]": {
+    "Fillet.shape.centre[2] @rehearsal-recompute": {
      "new": -8.300648484283254,
      "old": -8.29988975082074,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "Fillet.shape.counts[1]": {
+    "Fillet.shape.counts[1] @rehearsal-recompute": {
      "exact": true,
      "new": 16,
-     "old": 18,
-     "passes": [
-      "recompute"
-     ]
+     "old": 18
     },
-    "Fillet.shape.counts[2]": {
+    "Fillet.shape.counts[2] @rehearsal-recompute": {
      "exact": true,
      "new": 36,
-     "old": 40,
-     "passes": [
-      "recompute"
-     ]
+     "old": 40
     },
-    "Fillet.shape.counts[3]": {
+    "Fillet.shape.counts[3] @rehearsal-recompute": {
      "exact": true,
      "new": 22,
-     "old": 24,
-     "passes": [
-      "recompute"
-     ]
+     "old": 24
     },
-    "Fillet.shape.type": {
+    "Fillet.shape.type @rehearsal-recompute": {
      "exact": true,
      "new": "Solid",
-     "old": "Compound",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Compound"
     },
-    "Fillet.shape.volume": {
+    "Fillet.shape.volume @rehearsal-recompute": {
      "new": 220355.26593003265,
      "old": 220368.7785336504,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).area": {
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).area @rehearsal-recompute": {
      "new": 135.464328983246,
      "old": 115.25975767106796,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[0]": {
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[0] @rehearsal-recompute": {
      "new": -6.410599708908929,
      "old": -5.326927541787137,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[1]": {
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[1] @rehearsal-recompute": {
      "new": 6.410599708881191,
      "old": 7.277370733417651,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[2]": {
+    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[2] @rehearsal-recompute": {
      "new": 3.698735969322055,
      "old": 3.799943623432209,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken": {
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind": {
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point": {
+    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       -12.127920092326546,
       4.693459634819465,
       2.2653270182590273
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT12_11.invalid": {
+    "PlT12_11.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
      "exact": true,
-     "old": 20.233500842006734,
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.233500842006734
     },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       -13.29542354609906,
       1.8883989076760075,
       3.008072748661613
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
+    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken": {
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind": {
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point": {
+    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       -12.127920092326546,
       4.693459634819465,
       2.2653270182590273
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT12_12.invalid": {
+    "PlT12_12.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).area": {
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).area @rehearsal-recompute": {
      "new": 135.464328983246,
      "old": 115.25975767106796,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[0]": {
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[0] @rehearsal-recompute": {
      "new": -6.410599708908929,
      "old": -5.326927541787137,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[1]": {
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[1] @rehearsal-recompute": {
      "new": 6.410599708881191,
      "old": 7.277370733417651,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[2]": {
+    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[2] @rehearsal-recompute": {
      "new": 3.698735969322055,
      "old": 3.799943623432209,
-     "passes": [
-      "recompute"
-     ],
      "rel": 1e-09
     },
-    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+    "PlT14_11.Placement.rotation[0] @rehearsal-recompute": {
+     "abs": 1e-12,
+     "new": 0.28209889059318516,
+     "old": 0.6483981924142714,
+     "rel": 1e-13
     },
-    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+    "PlT14_11.Placement.rotation[1] @rehearsal-recompute": {
+     "abs": 1e-12,
+     "new": 0.6483981924142719,
+     "old": -0.2820988905931846,
+     "rel": 1e-13
     },
-    "PlT14_11.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+    "PlT14_11.Placement.rotation[2] @rehearsal-recompute": {
+     "abs": 1e-12,
+     "new": 0.2590127202615881,
+     "old": -0.657960797268874,
+     "rel": 1e-13
+    },
+    "PlT14_11.Placement.rotation[3] @rehearsal-recompute": {
+     "abs": 1e-12,
+     "new": -0.6579607972688734,
+     "old": -0.25901272026158845,
+     "rel": 1e-13
+    },
+    "PlT14_11.guesses @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      -9.999999999999996,
-      1.7763568394002505e-15,
-      7.329469403328561
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex14",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT14_11.invalid": {
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.233500842006734
     },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
      "exact": true,
-     "old": 20.233500842006734,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       -13.29542354609906,
       1.8883989076760075,
       3.008072748661613
+     ]
+    },
+    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT14_12.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex14",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
+    "PlT14_12.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 140.75521976687722
     },
-    "PlT14_12.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      -9.999999999999996,
-      1.7763568394002505e-15,
-      7.329469403328561
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT14_12.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
-     "exact": true,
-     "old": 140.75521976687722,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       -6.635766716100604,
       -6.1584954570724015,
       3.719250661630172
+     ]
+    },
+    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT14_3.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex14",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).broken": {
+    "PlT14_3.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).kind": {
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 140.75521976683777
     },
-    "PlT14_3.AttachmentSupport[1] (Vertex14 -> ?Vertex14).point": {
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      -9.999999999999996,
-      1.7763568394002505e-15,
-      7.329469403328561
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT14_3.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
-     "exact": true,
-     "old": 140.75521976683777,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       6.6357667161024665,
       -6.158495457070667,
       3.7192506616303134
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
+    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT17_5.guesses": {
+    "PlT17_5.guesses @rehearsal-recompute": {
      "exact": true,
      "new": [
       {
@@ -2011,52 +1835,34 @@
        "property": "AttachmentSupport"
       }
      ],
-     "old": [],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT17_5.invalid": {
+    "PlT17_5.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
      "exact": true,
-     "old": 20.231230925162514,
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.231230925162514
     },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       13.295550171263262,
       1.8885465565891293,
       3.0079411607775177
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
+    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT17_8.guesses": {
+    "PlT17_8.guesses @rehearsal-recompute": {
      "exact": true,
      "new": [
       {
@@ -2067,52 +1873,34 @@
        "property": "AttachmentSupport"
       }
      ],
-     "old": [],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT17_8.invalid": {
+    "PlT17_8.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).area @rehearsal-recompute": {
      "exact": true,
-     "old": 115.25975767112092,
-     "passes": [
-      "recompute"
-     ]
+     "old": 115.25975767112092
     },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       5.326927541784686,
       7.277370733419929,
       3.799943623431977
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
+    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT17_9.guesses": {
+    "PlT17_9.guesses @rehearsal-recompute": {
      "exact": true,
      "new": [
       {
@@ -2123,509 +1911,295 @@
        "property": "AttachmentSupport"
       }
      ],
-     "old": [],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT17_9.invalid": {
+    "PlT17_9.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
      "exact": true,
-     "old": 20.233500842006734,
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.233500842006734
     },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).broken": {
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).centre": {
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       -13.29542354609906,
       1.8883989076760075,
       3.008072748661613
+     ]
+    },
+    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT1_12.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex1",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).broken": {
+    "PlT1_12.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).kind": {
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 140.75521976687722
     },
-    "PlT1_12.AttachmentSupport[1] (Vertex1 -> ?Vertex1).point": {
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      -16.82137972714601,
-      0.0,
-      2.500000000000001
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT1_12.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).area": {
-     "exact": true,
-     "old": 140.75521976687722,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).centre": {
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       -6.635766716100604,
       -6.1584954570724015,
       3.719250661630172
+     ]
+    },
+    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT1_3.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex1",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).broken": {
+    "PlT1_3.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).kind": {
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 140.75521976683777
     },
-    "PlT1_3.AttachmentSupport[1] (Vertex1 -> ?Vertex1).point": {
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      -16.82137972714601,
-      0.0,
-      2.500000000000001
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT1_3.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).area": {
-     "exact": true,
-     "old": 140.75521976683777,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).centre": {
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       6.6357667161024665,
       -6.158495457070667,
       3.7192506616303134
+     ]
+    },
+    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT5_5.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex5",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).broken": {
+    "PlT5_5.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).kind": {
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.231230925162514
     },
-    "PlT5_5.AttachmentSupport[1] (Vertex5 -> ?Vertex5).point": {
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      16.821379727146013,
-      3.9968028886505635e-15,
-      2.500000000000001
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT5_5.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
-     "exact": true,
-     "old": 20.231230925162514,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       13.295550171263262,
       1.8885465565891293,
       3.0079411607775177
+     ]
+    },
+    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
+     "exact": true,
+     "old": "Face"
+    },
+    "PlT5_8.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 1,
+       "kind": "index",
+       "original": "Vertex5",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
-     "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).broken": {
+    "PlT5_8.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).kind": {
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": 20.231230925162514
     },
-    "PlT5_8.AttachmentSupport[1] (Vertex5 -> ?Vertex5).point": {
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
      "exact": true,
-     "old": [
-      16.821379727146013,
-      3.9968028886505635e-15,
-      2.500000000000001
-     ],
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT5_8.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
-     "exact": true,
-     "old": 20.231230925162514,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).centre": {
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       13.295550171263262,
       1.8885465565891293,
       3.0079411607775177
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).kind": {
+    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken": {
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind": {
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point": {
+    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       12.127920092326548,
       4.693459634819462,
       2.265327018259029
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT8_8.invalid": {
+    "PlT8_8.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).area": {
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).area @rehearsal-recompute": {
      "exact": true,
-     "old": 115.25975767112092,
-     "passes": [
-      "recompute"
-     ]
+     "old": 115.25975767112092
     },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).broken": {
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).centre": {
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).centre @rehearsal-recompute": {
      "exact": true,
      "old": [
       5.326927541784686,
       7.277370733419929,
       3.799943623431977
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).kind": {
+    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Face",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Face"
     },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken": {
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind": {
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
      "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point": {
+    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       12.127920092326548,
       4.693459634819462,
       2.265327018259029
+     ]
+    },
+    "PlT8_9.invalid @rehearsal-recompute": {
+     "exact": true,
+     "new": true,
+     "old": false
+    },
+    "Point1.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 0,
+       "kind": "index",
+       "original": "Vertex1",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "PlT8_9.invalid": {
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).broken": {
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point1.AttachmentSupport[0] (Vertex1 -> ?Vertex1).point": {
-     "exact": true,
-     "old": [
-      -16.82137972714601,
-      0.0,
-      2.500000000000001
-     ],
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point1.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).point": {
+    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       -12.127920092326546,
       4.693459634819465,
       2.2653270182590273
+     ]
+    },
+    "Point12.invalid @rehearsal-recompute": {
+     "exact": true,
+     "new": true,
+     "old": false
+    },
+    "Point14.guesses @rehearsal-recompute": {
+     "exact": true,
+     "new": [
+      {
+       "alternatives": [],
+       "index": 0,
+       "kind": "index",
+       "original": "Vertex14",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "Point12.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).broken": {
-     "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point14.AttachmentSupport[0] (Vertex14 -> ?Vertex14).point": {
-     "exact": true,
-     "old": [
-      -9.999999999999996,
-      1.7763568394002505e-15,
-      7.329469403328561
-     ],
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point14.invalid": {
-     "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point17.guesses": {
+    "Point17.guesses @rehearsal-recompute": {
      "exact": true,
      "new": [
       {
@@ -2636,86 +2210,51 @@
        "property": "AttachmentSupport"
       }
      ],
-     "old": [],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).broken": {
+    "Point5.guesses @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point5.AttachmentSupport[0] (Vertex5 -> ?Vertex5).point": {
-     "exact": true,
-     "old": [
-      16.821379727146013,
-      3.9968028886505635e-15,
-      2.500000000000001
+     "new": [
+      {
+       "alternatives": [],
+       "index": 0,
+       "kind": "index",
+       "original": "Vertex5",
+       "property": "AttachmentSupport"
+      }
      ],
-     "passes": [
-      "recompute"
-     ]
+     "old": []
     },
-    "Point5.invalid": {
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "new": true
     },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).broken": {
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
      "exact": true,
-     "new": true,
-     "passes": [
-      "recompute"
-     ]
+     "old": "Vertex"
     },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).kind": {
-     "exact": true,
-     "old": "Vertex",
-     "passes": [
-      "recompute"
-     ]
-    },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).point": {
+    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
      "exact": true,
      "old": [
       12.127920092326548,
       4.693459634819462,
       2.265327018259029
-     ],
-     "passes": [
-      "recompute"
      ]
     },
-    "Point8.invalid": {
+    "Point8.invalid @rehearsal-recompute": {
      "exact": true,
      "new": true,
-     "old": false,
-     "passes": [
-      "recompute"
-     ]
+     "old": false
     }
    }
   },
   "counts": {
    "FilletNotchCreaseRefs": {
-    "broken": 28,
-    "moved": 4
+    "broken": 18,
+    "moved": 14
    }
   },
-  "why": "The forced naming migration (the rehearsal, FREECAD_TEST_NAMING_REVISION_OFFSET=1), not the normal path: the batch's Missing-reference loop refuses every place pick once a reference lost to the fillet's mitre has an empty place (missingPlacesHold), so the crease datums break here as on the base without PR 698 (b2r af9d82b7cf, same 38/4/28). Deferred: ops#1385 (P2b)."
+  "why": "The forced naming migration (the rehearsal, FREECAD_TEST_NAMING_REVISION_OFFSET=1), not the normal path: since ops#1385 (rule G-c) a reference lost to a corner blend that fork PR 646 mitres no longer vetoes the batch's place picks where the fillet rebuilt without the mitres equals the result saved in the file (the witness), so the 10 crease vertex references move back to their mitred corners as on the normal path (38 re-derived: 14 moved back, 18 broken; before, 4 and 28); six TangentPlanes on the 646 rounds (PlT1_3, PlT5_5, PlT8_9, PlT14_3, PlT17_5, PlT17_9) still break here while the normal path keeps them by name (the name moved and nothing sits where it was: not the mitre veto, not ops#1385)"
  },
  "format": 1,
  "issue": "ops#1374",

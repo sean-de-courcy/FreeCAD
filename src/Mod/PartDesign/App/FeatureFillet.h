@@ -30,6 +30,11 @@
 #include <Mod/Part/App/FilletFallback.h>
 #include "FeatureDressUp.h"
 
+namespace Part::BlendSeamJoin
+{
+class Scope;
+}
+
 namespace PartDesign
 {
 
@@ -61,6 +66,34 @@ protected:
     void Restore(Base::XMLReader& reader) override;
     /// The dress-up itself; execute() adds the partial failure over several parts (ops#701)
     App::DocumentObjectExecReturn* build();
+    /** build()'s geometry, from OCCT's or the construction's fillet to the shape before the
+     * refine (ops#1385 rule G-c, the fillet witness's build too): on \a baseShape (at identity),
+     * \a edges as picked (before the run-outs take their chains) and \a radius, with
+     * \a refiner's Refine (null: this one's), the blend seam join \a joined (null: none) and the
+     * live \a recorder. Sets \a shape and \a mitred (what the vertex mitres replaced, null when
+     * another build's shape stands). Returns the feature's error, or null; throws as build().
+     */
+    App::DocumentObjectExecReturn* buildShape(
+        const Part::TopoShape& baseShape,
+        std::vector<Part::TopoShape> edges,
+        double radius,
+        const Fillet* refiner,
+        const Part::BlendSeamJoin::Scope* joined,
+        const Part::FilletFallback::Recorder& recorder,
+        Part::TopoShape& shape,
+        std::shared_ptr<const Data::MakerReplacements>& mitred
+    );
+    /** The fillet witness's build (ops#1385 P2b, rule G-c, `notes\mitre-witness-1385.md`): the
+     * shape build() would set, from \a baseShape, \a edges and \a radius, with the vertex
+     * mitres off, inside this fillet's own Shape write. Touches no property, the mitre record or
+     * rawShape; this thread's fillet state is put back when it returns (S4). Null where it fails;
+     * throws as build() (the hook catches it).
+     */
+    Part::TopoShape buildWitness(
+        const Part::TopoShape& baseShape,
+        const std::vector<Part::TopoShape>& edges,
+        double radius
+    );
     void handleChangedPropertyType(
         Base::XMLReader& reader,
         const char* TypeName,
