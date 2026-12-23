@@ -750,6 +750,29 @@ public:
         return {};
     }
 
+    /// What remapMissingElementNames() asks for each name: the linked object and the bare mapped
+    /// name (no prefix, no index name); the name to hold instead, or none to keep it
+    using MissingNameRemap =
+        std::function<std::optional<std::string>(const App::DocumentObject*, const std::string&)>;
+    /// And for each object ID of that reference's fingerprint: the linked object and the ID; the
+    /// ID to hold instead (the same one to keep it)
+    using MissingIdRemap = std::function<long(const App::DocumentObject*, long)>;
+
+    /** Rewrites the mapped name each missing-marked reference kept (ops#1489). An export writes
+     * it for such a reference, and it holds the IDs of the objects that made the element, which
+     * an import replaces by the copies'. For an import's handler only
+     * (Document::signalImportObjects): the references have not registered yet, so nothing is
+     * notified and nothing is looked up: the shadows are written in place, never through
+     * setValue(). Where a name is rewritten, the IDs its fingerprint holds (its marks and its
+     * sources' keys) take what \a ids gives for them, so that the copy is judged by its own
+     * objects as its source is by its.
+     */
+    virtual void remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
+    {
+        (void)remap;
+        (void)ids;
+    }
+
     /// The guess records (ops#127), one per sub-element reference, empty where there is none.
     virtual std::vector<GuessRecord> getElementGuesses() const
     {
@@ -1161,6 +1184,7 @@ public:
                                 bool reverse = false,
                                 bool notify = false) override;
     bool updateElementFingerprints() override;
+    void remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids) override;
     std::vector<std::string> getElementFingerprints() const override;
     std::vector<GuessRecord> getElementGuesses() const override;
     void collectElementReferences(App::DocumentObject* feature, SolverBatch& batch) override;
@@ -1372,6 +1396,7 @@ public:
                                 bool reverse = false,
                                 bool notify = false) override;
     bool updateElementFingerprints() override;
+    void remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids) override;
     std::vector<std::string> getElementFingerprints() const override;
     std::vector<GuessRecord> getElementGuesses() const override;
     void collectElementReferences(App::DocumentObject* feature, SolverBatch& batch) override;
@@ -1543,6 +1568,7 @@ public:
                                 bool reverse = false,
                                 bool notify = false) override;
     bool updateElementFingerprints() override;
+    void remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids) override;
     std::vector<std::string> getElementFingerprints() const override;
     std::vector<GuessRecord> getElementGuesses() const override;
     void collectElementReferences(App::DocumentObject* feature, SolverBatch& batch) override;
@@ -1778,6 +1804,7 @@ public:
                                 bool reverse = false,
                                 bool notify = false) override;
     bool updateElementFingerprints() override;
+    void remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids) override;
     std::vector<std::string> getElementFingerprints() const override;
     std::vector<GuessRecord> getElementGuesses() const override;
     void collectElementReferences(App::DocumentObject* feature, SolverBatch& batch) override;

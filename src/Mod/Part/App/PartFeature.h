@@ -40,6 +40,10 @@
 class gp_Dir;
 class BRepBuilderAPI_MakeShape;
 
+#include <map>
+#include <optional>
+#include <string>
+
 namespace Data
 {
 struct HistoryItem;
@@ -422,6 +426,22 @@ PartExport bool checkIntersection(
     const TopoDS_Shape& second,
     const bool quick,
     const bool touch_is_intersection
+);
+
+/** name (a full V2 name) with each section's object ID (its iteration tag) that ids holds replaced
+ * by the ID it maps to, the sign kept, also in the names its Linked Names and Connected Elements
+ * embed (a list that was sorted is sorted again: its order goes by the names' bytes, the IDs'
+ * digits included). Only the sections from the last boundary section (EXT) on are this document's:
+ * those before it, and the names they embed, hold another document's IDs and are kept. None when
+ * nothing changed, or when the name doesn't encode back to itself byte for byte (then it is no V2
+ * name this can rewrite, and it is kept as it is)
+ * (ops#920, notes/piece-witness-copy-920.md; here since ops#1489: a copied missing reference's
+ * kept name takes the same rewrite)
+ */
+PartExport std::optional<std::string> remapNameTags(
+    const std::string& name,
+    const std::map<long, long>& ids,
+    int depth = 0
 );
 
 }  // namespace Part
