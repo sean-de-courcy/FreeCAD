@@ -714,7 +714,8 @@ names it.
 | `fix/i1455-diagnosis-in-context` | fix | ops#1455 | - | `fix/i1455-lineage-in-file` `72011f81e2` | `3dc92e10fa` (fork PR 755), 2026-12-22 | never (fork fix; a repeated constraint that holds stays quiet, and the constraints that block a solve are shown in context in the list and the view) |
 | `fix/i1455-saddle-start` | fix | ops#1455 | - | `fix/i1455-diagnosis-in-context` `0ea319c624` | `8829dfc995` (fork PR 782), 2026-12-22 | never (fork fix; a Parallel or Perpendicular drawn at the other right angle is solved from a turned start, not left out as a conflict) |
 | `fix/i1381-face-local-edge` | fix | ops#1381 | - | `integration` `d51b901c51` | `bf4cf79c17` (fork PR 750), 2026-12-22 | never (fork fix; an Assembly Face + Edge pick names the part's edge, so it survives a renumbering; a joint saved before keeps its face-local index and converts at its first recompute) |
-| `fix/i1303-turned-mitre` | fix | ops#1303 | - | `integration` (via PRs 763, 772) | (fork PR 776) | never (fork fix; a slid profile's turned end section is mitred, as Onshape) |
+| `fix/i1303-slid-profile` | fix | ops#1303 | - | `integration` `c1ac11480f` | `d018394c34` (fork PR 772, merged with fork PR 776), 2026-12-23 | never (fork fix; a profile slid behind an arc's start is carried rigidly, as Onshape) |
+| `fix/i1303-turned-mitre` | fix | ops#1303 | - | `integration` (via PRs 763, 772) | `d018394c34` (fork PR 776), 2026-12-23 | never (fork fix; a slid profile's turned end section is mitred, as Onshape) |
 
 ## Fork-only commits in carried topics
 
