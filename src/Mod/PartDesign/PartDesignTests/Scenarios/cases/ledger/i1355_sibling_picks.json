@@ -1,0 +1,18 @@
+{
+"entries": {
+"RevConeSteppedTwin|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "BROKEN", "expected": "broken", "found_by": "review mac1232-r1", "issue": "ops#1355", "tier": "F"},
+"RevConeTwinResloped|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken-", "found_by": "review mac1232-r1", "issue": "ops#1355", "tier": "F"},
+"TaperDeleteAKeepNear|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "BROKEN", "expected": "broken", "found_by": "review mac1232-r1", "issue": "ops#1355", "tier": "F"},
+"TaperDeleteAKeep|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "BROKEN", "expected": "broken", "found_by": "review mac1232-r1", "issue": "ops#1355", "tier": "F"},
+"TaperRedrawAFarKeep|cone_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "review mac1232-r1", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledADeletedNear|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken-", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledADeletedNear|ruled_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledADeleted|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken-", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledADeleted|ruled_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledARedrawn|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsRuledARedrawn|ruled_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsWallADeleted|chamfer_rim|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "broken-", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsWallADeleted|ruled_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "CORRECT", "expected": "guessed", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"},
+"TwoRimsWallADeleted|wall_point|V2s": {"axes": ["M1", "E1", "X4:600"], "classes": ["none"], "expect": "BROKEN", "expected": "broken", "found_by": "review mac1232-r3", "issue": "ops#1355", "tier": "F"}
+}
+}

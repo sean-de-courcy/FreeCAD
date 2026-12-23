@@ -716,7 +716,8 @@ names it.
 | `fix/i1381-face-local-edge` | fix | ops#1381 | - | `integration` `d51b901c51` | `bf4cf79c17` (fork PR 750), 2026-12-22 | never (fork fix; an Assembly Face + Edge pick names the part's edge, so it survives a renumbering; a joint saved before keeps its face-local index and converts at its first recompute) |
 | `fix/i1303-turned-mitre` | fix | ops#1303 | - | `integration` (via PRs 763, 772) | `d018394c34` (fork PR 776), 2026-12-23 | never (fork fix; a slid profile's turned end section is mitred, as Onshape) |
 | `fix/i1303-slid-profile` | fix | ops#1303 | - | `integration` `c1ac11480f` | `d018394c34` (fork PR 772, merged with fork PR 776), 2026-12-23 | never (fork fix; a profile slid behind an arc's start is carried rigidly, as Onshape) |
-| `infra/fork-row-772` | infra | ops#1303 | - | `integration` `d018394c34` | (fork PR 789) | never (FORK.md rows only) |
+| `infra/fork-row-772` | infra | ops#1303 | - | `integration` `d018394c34` | `05c18e205f` (fork PR 789), 2026-12-23 | never (FORK.md rows only) |
+| `fix/i1355-g2-sibling-picks` | fix | ops#1355 | - | `integration` `cd9ca585a0` | (fork PR 672) | a deleted sketch entity's element is never re-bound to a sibling that was there before (Onshape RB307); a fillet's or chamfer's face still follows it |
 
 ## Fork-only commits in carried topics
 
