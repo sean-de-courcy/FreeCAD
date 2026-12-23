@@ -47,4 +47,24 @@ class VProperty(SceneDetail):
         return getattr(self.doc.getObject(self.objname).ViewObject, self.propname)
 
     def apply_data(self, val):
-        setattr(self.doc.getObject(self.objname).ViewObject, self.propname, val)
+        obj = self.doc.getObject(self.objname)
+        # FreeCAD-CH (ops#1395): a temporary change (undone at the edit's end, and around a save,
+        # affects_persistence) is not a change of the document: entering a sketch marked a saved
+        # document modified by hiding its dependents. NoModify on the view property and, for
+        # Visibility, on the object's own, which the view provider writes with it.
+        locked = [(obj.ViewObject, self.propname)]
+        if self.propname == "Visibility" and "Visibility" in obj.PropertiesList:
+            locked.append((obj, "Visibility"))
+        unlock = []
+        for container, name in locked:
+            try:
+                if "NoModify" not in container.getPropertyStatus(name):
+                    container.setPropertyStatus(name, "NoModify")
+                    unlock.append((container, name))
+            except Exception:  # not a property (LinkVisibility)
+                pass
+        try:
+            setattr(obj.ViewObject, self.propname, val)
+        finally:
+            for container, name in unlock:
+                container.setPropertyStatus(name, "-NoModify")
