@@ -1327,6 +1327,10 @@ protected:
     void retrieveSolverDiagnostics();
     /// FreeCAD-CH (ops#640): solve leaving out the constraints of a conflict (tags 1-based)
     bool solveAroundConflict(const std::vector<int>& tags);
+    /// FreeCAD-CH (ops#1455, saddle start): a conflict named by a line-line Parallel drawn exactly
+    /// perpendicular (or a Perpendicular drawn exactly parallel) is retried from a start with one
+    /// of its lines turned a right angle; true, with the state set, when a turn solves the sketch
+    bool retryFromTurnedStart();
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
     int solveLadder();
@@ -1531,6 +1535,10 @@ private:
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
+    /// FreeCAD-CH (ops#1455, saddle start): each external line's end points before the last
+    /// rebuild, by geometry Id, so a solve can tell which way its source turned; transient,
+    /// cleared after execute()'s solve
+    std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> previousExternalLines;
     void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its
