@@ -36,13 +36,13 @@
 
 #include "PropertyTopoShape.h"
 
-
-class gp_Dir;
-class BRepBuilderAPI_MakeShape;
-
 #include <map>
 #include <optional>
 #include <string>
+
+
+class gp_Dir;
+class BRepBuilderAPI_MakeShape;
 
 namespace Data
 {

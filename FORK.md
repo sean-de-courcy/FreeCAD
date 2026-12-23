@@ -715,6 +715,7 @@ names it.
 | `fix/i1455-saddle-start` | fix | ops#1455 | - | `fix/i1455-diagnosis-in-context` `0ea319c624` | `8829dfc995` (fork PR 782), 2026-12-22 | never (fork fix; a Parallel or Perpendicular drawn at the other right angle is solved from a turned start, not left out as a conflict) |
 | `fix/i1381-face-local-edge` | fix | ops#1381 | - | `integration` `d51b901c51` | `bf4cf79c17` (fork PR 750), 2026-12-22 | never (fork fix; an Assembly Face + Edge pick names the part's edge, so it survives a renumbering; a joint saved before keeps its face-local index and converts at its first recompute) |
 | `fix/i1303-turned-mitre` | fix | ops#1303 | - | `integration` (via PRs 763, 772) | (fork PR 776) | never (fork fix; a slid profile's turned end section is mitred, as Onshape) |
+| `fix/copy-missing-ref-1489` | fix | ops#1489 | - | `integration` `d018394c34` | - | never (fork fix; a reference that is missing when its objects are copied into another document keeps its mapped name, with the copies' IDs, so the copy recovers as its source does once the element is back) |
 
 ## Fork-only commits in carried topics
 

@@ -3925,6 +3925,9 @@ static void remapFingerprintIds(std::string& text, const std::function<long(long
     if (!changed) {
         return;
     }
+    // the solver finds a mark by binary search on its ID, and the copies' IDs follow the export's
+    // order, not the saved IDs'
+    sortMarks(record.marks);
     // sorted by locus and key, as a record is taken (ElementFingerprint::sources)
     std::stable_sort(record.sources.begin(), record.sources.end(), [](const auto& a, const auto& b) {
         return a.locus != b.locus ? a.locus < b.locus : a.key < b.key;

@@ -761,9 +761,9 @@ public:
     /** Rewrites the mapped name each missing-marked reference kept (ops#1489). An export writes
      * it for such a reference, and it holds the IDs of the objects that made the element, which
      * an import replaces by the copies'. For an import's handler only
-     * (Document::signalImportObjects): the references have not registered yet, so nothing is
-     * notified and nothing is looked up: the shadows are written in place, never through
-     * setValue(). Where a name is rewritten, the IDs its fingerprint holds (its marks and its
+     * (Document::signalImportObjects): the references registered in Restore under their index
+     * only and nothing has looked the name up yet, so the shadows are written in place, never
+     * through setValue(). Where a name is rewritten, the IDs its fingerprint holds (its marks and its
      * sources' keys) take what \a ids gives for them, so that the copy is judged by its own
      * objects as its source is by its.
      */

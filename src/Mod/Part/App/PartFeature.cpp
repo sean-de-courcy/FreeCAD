@@ -4680,8 +4680,10 @@ namespace
 /// per document copied from), as a split piece's witness does (ops#920). Kept as it is: the name
 /// of a reference whose linked object did not come in from the owner's document (it keeps its
 /// IDs), and every name from a document that brought a frozen object (it keeps the file's names,
-/// and what follows it is named from them). The fingerprint of a rewritten reference takes the
-/// same IDs. The references registered in Restore under their index; nothing has looked the
+/// and what follows it is named from them), and every name read from a saved project (Merge
+/// project: its source names no document), which keeps the file's element maps in the file's IDs:
+/// left as before ops#1489 until a merge case is measured. The fingerprint of a rewritten
+/// reference takes the same IDs. The references registered in Restore under their index; nothing has looked the
 /// name up yet (the first update is afterRestore's).
 void importMissingNames(const std::vector<App::DocumentObject*>& objs, Base::XMLReader& /*reader*/)
 {
@@ -4689,7 +4691,7 @@ void importMissingNames(const std::vector<App::DocumentObject*>& objs, Base::XML
     std::set<std::string> frozen;  // the documents copied from that brought a frozen object
     for (auto obj : objs) {
         auto source = App::importedSource(obj);
-        if (source && source->id > 0 && obj->isAttachedToDocument()) {
+        if (source && source->id > 0 && !source->document.empty() && obj->isAttachedToDocument()) {
             ids[source->document][source->id] = obj->getID();
         }
         if (source && obj->isFreezed()) {
@@ -4698,7 +4700,8 @@ void importMissingNames(const std::vector<App::DocumentObject*>& objs, Base::XML
     }
     for (auto obj : objs) {
         auto source = App::importedSource(obj);
-        if (!source || !obj->isAttachedToDocument() || frozen.contains(source->document)) {
+        if (!source || source->document.empty() || !obj->isAttachedToDocument()
+            || frozen.contains(source->document)) {
             continue;
         }
         const auto found = ids.find(source->document);
