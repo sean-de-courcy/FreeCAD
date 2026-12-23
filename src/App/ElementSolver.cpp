@@ -325,6 +325,10 @@ struct SourceSection
     std::string tag;
     char type;
     std::vector<std::string> ids;
+    // An IDX section (MAPPER_FLAG_INDEX): its ID is the element's position in its source's
+    // shape (`Edge1`), not a geometry ID: two circles' cones of one tapered pocket both carry
+    // their sketch's `Edge1` (ops#1355)
+    bool positional;
 };
 
 // The reference IDs of a source section. A history-less producer's element named by its MLN id
@@ -358,7 +362,10 @@ std::vector<SourceSection> knownSourcesOf(std::string_view name)
         }
         auto ids = sourceIdsOf(section);
         if (!ids.empty()) {
-            sources.push_back({section.iterationTag, section.elementType, std::move(ids)});
+            sources.push_back({section.iterationTag,
+                               section.elementType,
+                               std::move(ids),
+                               section.hasMapperFlag(MAPPER_FLAG_INDEX)});
         }
         return false;
     });
@@ -387,6 +394,42 @@ std::vector<SourceSection> requiredSourcesOf(std::string_view oldName)
         }
     }
     return own.empty() ? knownSourcesOf(oldName) : own;
+}
+
+// True if \a name's maker section is a fillet's or a chamfer's generated element (`FLT` or `CHF`,
+// GEN): a dress-up's face made from an edge of an earlier feature (ops#1355, Onshape RB307: such a
+// face follows its remaining input, the sibling's edge, silently, while a face made by the deleted
+// entity's own feature goes missing). Part's op codes (TopoShapeOpCode.h), spelled here.
+bool generatedByDressUp(std::string_view name)
+{
+    const auto sections = NameAncestry::splitSections(name);
+    if (sections.empty()) {
+        return false;
+    }
+    const auto maker = decodeSection(sections.front());
+    return (maker.opCode == "FLT" || maker.opCode == "CHF")
+        && maker.hasMapperFlag(MAPPER_FLAG_GENERATED);
+}
+
+// \a sources without their positional (IDX) sections of a tag and type that a geometry source
+// has too (ops#1355): a tapered pocket's cone of a hole's circle `g1` also carries its sketch
+// wire's `Edge1`, as the other circle's cone does (`Edge1` and `g2`), and lostASource() pools
+// the sections of a tag and type, so the other cone's `Edge1` kept the deleted circle's `g1`.
+// A positional section alone (no geometry source of its tag and type) stays.
+std::vector<SourceSection> geometrySourcesOf(std::vector<SourceSection> sources)
+{
+    auto hasGeometry = [&](const SourceSection& s) {
+        return std::any_of(sources.begin(), sources.end(), [&](const SourceSection& o) {
+            return !o.positional && o.tag == s.tag && o.type == s.type;
+        });
+    };
+    std::vector<SourceSection> kept;
+    for (const auto& s : sources) {
+        if (!s.positional || !hasGeometry(s)) {
+            kept.push_back(s);
+        }
+    }
+    return kept;
 }
 
 // True if the element named \a names lost one of \a old's sources (ops#173): for some source
@@ -4177,7 +4220,10 @@ std::vector<SourceSection> taggedSourcesOf(std::string_view name)
         if (!source || !hasTag(section)) {
             return false;
         }
-        sources.push_back({section.iterationTag, section.elementType, sourceIdsOf(section)});
+        sources.push_back({section.iterationTag,
+                           section.elementType,
+                           sourceIdsOf(section),
+                           section.hasMapperFlag(MAPPER_FLAG_INDEX)});
         return false;
     });
     return sources;
@@ -6931,13 +6977,16 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // D: same source tag and maker, within reach, with a warning) or the entry breaks with
         // the candidates ranked. The old name's ancestry, its pieces and the IDX source stay.
         // Only the sources of what the maker made itself count (requiredSourcesOf()).
-        const auto oldSources = input.sameSource && !oldName.empty()
+        // The old name's positional (IDX) sections beside geometry sources of their tag and type
+        // don't count (geometrySourcesOf(), ops#1355): another circle's cone of a tapered pocket
+        // kept the deleted circle's source through the wire's `Edge1` both cones carry.
+        // `integration`'s test, pooled with them, stays for takenOnIntegration().
+        const auto pooledOldSources = input.sameSource && !oldName.empty()
             ? requiredSourcesOf(oldName)
             : std::vector<SourceSection>();
-        // T1''s test for the pool's element \a k, which the twin clause's geometric pick must pass
-        // too (PR 379 round 2's cloud review, F1)
-        auto lostOldSource = [&](int k) {
-            if (oldSources.empty()) {
+        const auto oldSources = geometrySourcesOf(pooledOldSources);
+        auto lostSourcesOf = [&](int k, const std::vector<SourceSection>& sources) {
+            if (sources.empty()) {
                 return false;
             }
             const auto& names = pool.elements[k].names;
@@ -6946,7 +6995,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                        return NameAncestry::isPieceOf(n, oldName)
                            || NameAncestry::isIndexPieceOf(n, oldName);
                    });
-            return !kept && lostASource(names, oldSources);
+            return !kept && lostASource(names, sources);
+        };
+        // T1''s test for the pool's element \a k, which the twin clause's geometric pick must pass
+        // too (PR 379 round 2's cloud review, F1)
+        auto lostOldSource = [&](int k) {
+            return lostSourcesOf(k, oldSources);
         };
         if (!oldSources.empty()) {
             for (auto it = all.begin(); it != all.end();) {
@@ -7524,6 +7578,76 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
             }
             return verdict;
+        };
+        // W (ops#1355): the pool's element \a k lost the old name's sources (T1''s test), and
+        // every ID it has of those sources' objects and types that the old name lacks was in the
+        // record's marks: a sibling of the deleted element that was there before the edit (B's
+        // ruled face of one Chamfer on two holes' rims when A's circle went; a Revolution's other
+        // cone; a tapered pocket's other cone), not the element drawn again, whose ID is new.
+        // Judged wherever it is (placeVerdict() judges a pick at the saved place only), and on
+        // those sources alone: an ID of another object says nothing of the deleted element.
+        // Positional IDs are skipped (they date nothing); false without marks, with an undatable
+        // or a new ID, or with no dated one. Not for a dress-up's generated face (Onshape moves it
+        // to the sibling's: generatedByDressUp()), which keeps G2's warned guess. A dress-up's
+        // edges and vertices (`FLT;...;UPP`, not GEN) stay under W, loud: no oracle covers them.
+        const bool oldFromDressUp = generatedByDressUp(oldName);
+        auto siblingWasThere = [&](int k) {
+            if (oldFromDressUp || !saved || saved->marks.empty() || saved->marksPartial
+                || !lostOldSource(k)) {
+                return false;
+            }
+            auto markOf = [&](const std::string& tag) -> const ElementFingerprint::Mark* {
+                const auto number = tagNumber(tag);
+                if (!number) {
+                    return nullptr;
+                }
+                auto it = std::lower_bound(saved->marks.begin(),
+                                           saved->marks.end(),
+                                           *number,
+                                           [](const ElementFingerprint::Mark& mark, long tag) {
+                                               return mark.tag < tag;
+                                           });
+                return it != saved->marks.end() && it->tag == *number ? &*it : nullptr;
+            };
+            auto sameObject = [](const std::string& a, const std::string& b) {
+                const auto x = tagNumber(a);
+                return x ? x == tagNumber(b) : a == b;
+            };
+            bool dated = false;
+            for (const auto& name : pool.elements[k].names) {
+                if (madeByObjectAlone(name)) {
+                    continue;
+                }
+                for (const auto& section : taggedSourcesOf(name)) {
+                    if (section.positional) {
+                        continue;
+                    }
+                    std::vector<const SourceSection*> old;
+                    for (const auto& o : oldSources) {
+                        if (!o.positional && o.type == section.type
+                            && sameObject(o.tag, section.tag)) {
+                            old.push_back(&o);
+                        }
+                    }
+                    if (old.empty()) {
+                        continue;
+                    }
+                    for (const auto& id : section.ids) {
+                        if (std::any_of(old.begin(), old.end(), [&](const SourceSection* o) {
+                                return std::find(o->ids.begin(), o->ids.end(), id) != o->ids.end();
+                            })) {
+                            continue;
+                        }
+                        const auto* mark = markOf(section.tag);
+                        const auto number = geometryIdNumber(id);
+                        if (!mark || mark->mark < 0 || !number || *number > mark->mark) {
+                            return false;
+                        }
+                        dated = true;
+                    }
+                }
+            }
+            return dated;
         };
         auto intrinsicSurvivors = [&](const std::vector<int>& positions) {
             std::vector<int> agree;
@@ -8148,7 +8272,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // The record's verdict on a pick at the saved place (ops#526 D2, placeVerdict()): its
         // sides, and, when it lost the old name's sources (T1''s test), its sources' marks. Under
         // T1' only; Unjudged for a pick elsewhere. \a why gets the evidence.
-        auto verdictAt = [&](int position, std::string& why, bool withMap = false) {
+        // \a withMap: verdictOf()'s; \a pooled: T1''s test as `integration` runs it
+        // (takenOnIntegration()).
+        auto verdictAt = [&](int position, std::string& why, bool withMap, bool pooled) {
             why.clear();
             if (!saved || !input.sameSource
                 || !atSamePlace(*saved,
@@ -8160,7 +8286,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             return verdictOf(fingerprintOf(pool.elements[position]),
                              pool.elements[position].names,
-                             lostOldSource(position),
+                             pooled ? lostSourcesOf(position, pooledOldSources)
+                                    : lostOldSource(position),
                              &why,
                              withMap);
         };
@@ -8174,7 +8301,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                const char* role,
                                std::string* clause = nullptr) {
             std::string why;
-            PlaceVerdict verdict = verdictAt(position, why, true);
+            PlaceVerdict verdict = verdictAt(position, why, true, false);
             if (verdict == PlaceVerdict::Quiet || verdict == PlaceVerdict::Normal) {
                 if (clause) {
                     *clause = "; " + why;
@@ -8274,7 +8401,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 && otherOrigin(pool.elements[position], oldName)) {
                 return false;
             }
-            if ((reach ? survivor : !redrawn && (survivor || gap)) && lostOldSource(position)) {
+            if ((reach ? survivor : !redrawn && (survivor || gap))
+                && lostSourcesOf(position, pooledOldSources)) {
                 return false;
             }
             if (!reach && gap && input.sameSource && indexOnlyLacks(position)) {
@@ -8289,7 +8417,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             std::string why;
             // verdictAt() with ops#824's sideless verdict: newer than `integration`'s rules here
-            const PlaceVerdict verdict = verdictAt(position, why);
+            const PlaceVerdict verdict = verdictAt(position, why, false, true);
             return !reach
                 || (verdict != PlaceVerdict::OtherSide && verdict != PlaceVerdict::WasThere
                     && verdict != PlaceVerdict::SourceGone);
@@ -8831,6 +8959,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         && !(state.mitrePick == pick && !twinClause) && lostOldSource(pick)) {
                         lacks = "source element";
                     }
+                    // W (ops#1355) spares the migration's pick too: it lost the mitred corner's
+                    // source by design, and its other sources' IDs all predate the record
+                    if (!lacks && !(state.mitrePick == pick && !twinClause)
+                        && siblingWasThere(pick)) {
+                        lacks = "source that was there before";
+                    }
                     if (!lacks && nearest.index < 0 && input.sameSource) {
                         lacks = indexOnlyLacks(pick);
                     }
@@ -8908,6 +9042,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         // after the twin clause, T1''s test too (F1, as above)
                         if (!lacks && twinClause && lostOldSource(agree[wide.index])) {
                             lacks = "source element";
+                        }
+                        if (!lacks && siblingWasThere(agree[wide.index])) {
+                            lacks = "source that was there before";
                         }
                         if (lacks) {
                             otherSource = "; the wide reach's " + picked.index + " has another "
