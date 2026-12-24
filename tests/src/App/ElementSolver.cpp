@@ -6315,11 +6315,11 @@ namespace
 // PR 390 round 2d: a pocket's circle of radius 1 crossing a 20 x 10 x 5 pad's top front edge, its
 // two crossings named by the side the edge goes to (A2's roles, `...;in|out;V;0;GEN,ORD;_`), the
 // right one `out` at (10.866, 0, 5) when saved. \a saved is the twins' count saved with it.
-std::string crossing(const char* role)
+std::string crossing(const char* role, int edge = 1)
 {
     return Data::MappedName::makeEncodedSection(
         std::vector<std::string> {},
-        std::vector<std::string> {sketchEdge(1), sketchEdge(2, 7)},
+        std::vector<std::string> {sketchEdge(edge), sketchEdge(2, 7)},
         "9",
         "CUT",
         role,
@@ -6330,7 +6330,24 @@ std::string crossing(const char* role)
     );
 }
 
-SolveInput crossingsNow(const std::vector<std::pair<std::string, Base::Vector3d>>& now, int saved)
+std::vector<ElementFingerprint::Side> sidesOf(std::initializer_list<Base::Vector3d> directions);
+
+// ops#1497: the sides of the right crossing (the edge's piece leaving it, the pad's side face
+// line down, the circle's tangent), and the same with the edge's piece reversed.
+std::vector<ElementFingerprint::Side> crossingSides(bool reversed = false)
+{
+    return sidesOf({Base::Vector3d(reversed ? -1 : 1, 0, 0),
+                    Base::Vector3d(0, 0, -1),
+                    Base::Vector3d(0.5, 0.866, 0)});
+}
+
+// \a savedSides are the record's sides, \a nowSides each element's now (none where not given).
+SolveInput crossingsNow(
+    const std::vector<std::pair<std::string, Base::Vector3d>>& now,
+    int saved,
+    const std::vector<ElementFingerprint::Side>& savedSides = {},
+    const std::vector<std::vector<ElementFingerprint::Side>>& nowSides = {}
+)
 {
     SolveInput input;
     input.diagonal = std::sqrt(20.0 * 20 + 10 * 10 + 5 * 5);
@@ -6339,11 +6356,15 @@ SolveInput crossingsNow(const std::vector<std::pair<std::string, Base::Vector3d>
         const std::string index = "Vertex" + std::to_string(k + 1);
         input.pool["Vertex"].push_back(element(index, {now[k].first}));
         fingerprints[index] = fingerprint('V', "Point", {}, now[k].second);
+        if (k < nowSides.size()) {
+            fingerprints[index].sides = nowSides[k];
+        }
     }
     auto entry = exact("Vertex1", "Vertex");
     entry.exactName = crossing("out");
     entry.fingerprint = fingerprint('V', "Point", {}, Base::Vector3d(10.866, 0, 5));
     entry.fingerprint.twinCount = saved;
+    entry.fingerprint.sides = savedSides;
     if (saved >= 2) {
         entry.fingerprint.twinCentroid = Base::Vector3d(10, 0, 5);
     }
@@ -6378,6 +6399,167 @@ TEST(Moved, loneCrossingMovedAloneBreaks)
         Data::solveOwner(crossingsNow({{crossing("out"), Base::Vector3d(12, 0, 5)}}, 1))[0];
     EXPECT_EQ(outcome.status, SolveStatus::Broken);
     EXPECT_NE(outcome.evidence.find("1 saved, 1 now"), std::string::npos) << outcome.evidence;
+}
+
+// ops#1497: a lone crossing saved alone (its record's count 1) and alone now, moved with nothing
+// at its old place, keeps its name when its sides saved and now agree: a warned pick (tier 4),
+// never quiet. With other sides, sides on one record only, another count or something at the
+// old place, it breaks as before.
+TEST(Moved, loneCrossingMovedWithItsSidesKeptResolves)
+{
+    EXPECT_EQ(describe(Data::solveOwner(crossingsNow(
+                  {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+                  1,
+                  crossingSides(),
+                  {crossingSides()}
+              ))[0]),
+              "resolved Vertex1 4 [] moved 1.134 mm; a lone crossing, 1 saved, 1 now, its sides "
+              "kept: the name holds it");
+}
+
+TEST(Moved, loneCrossingMovedWithOtherSidesBreaks)
+{
+    // The edge's piece leaves the other way: the other crossing of an edge drawn the other way
+    auto outcome = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+        1,
+        crossingSides(),
+        {crossingSides(true)}
+    ))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_NE(outcome.evidence.find("1 saved, 1 now"), std::string::npos) << outcome.evidence;
+    EXPECT_NE(outcome.evidence.find("its sides differ"), std::string::npos) << outcome.evidence;
+}
+
+TEST(Moved, loneCrossingMovedSidesOnOneRecordBreaks)
+{
+    for (bool savedOnly : {true, false}) {
+        auto outcome = Data::solveOwner(crossingsNow(
+            {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+            1,
+            savedOnly ? crossingSides() : std::vector<ElementFingerprint::Side> {},
+            {savedOnly ? std::vector<ElementFingerprint::Side> {} : crossingSides()}
+        ))[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << savedOnly;
+        EXPECT_NE(outcome.evidence.find("1 saved, 1 now"), std::string::npos) << outcome.evidence;
+        EXPECT_EQ(outcome.evidence.find("its sides differ"), std::string::npos) << outcome.evidence;
+    }
+}
+
+TEST(Moved, loneCrossingWithASideMoreBreaks)
+{
+    auto more = crossingSides();
+    more.push_back(sidesOf({Base::Vector3d(0, 1, 0)}).front());
+    auto outcome = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+        1,
+        crossingSides(),
+        {more}
+    ))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_NE(outcome.evidence.find("its sides differ"), std::string::npos) << outcome.evidence;
+}
+
+TEST(Moved, crossingWithoutACountBreaks)
+{
+    // A record older than ops#503 D1 (no count): the record can't say it was alone
+    auto outcome = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+        0,
+        crossingSides(),
+        {crossingSides()}
+    ))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_NE(outcome.evidence.find("0 saved, 1 now"), std::string::npos) << outcome.evidence;
+}
+
+TEST(Moved, flippedAndUnmovedLoneCrossingHitsBreakWithTheirSides)
+{
+    // Round 2d and round 2k with sides that agree: two were saved, so a twin took the role
+    const std::string seam = section({}, {sketchEdge(3, 7)}, 9, "CUT", 0, 'V', {"GEN"});
+    auto flipped = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(9, 0, 5)}, {seam, Base::Vector3d(11, 0, 5)}},
+        2,
+        crossingSides(),
+        {crossingSides(), {}}
+    ))[0];
+    EXPECT_EQ(flipped.status, SolveStatus::Broken);
+    EXPECT_NE(flipped.evidence.find("2 saved, 1 now"), std::string::npos) << flipped.evidence;
+    auto unmoved = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(10.866, 0, 5)}},
+        2,
+        crossingSides(),
+        {crossingSides()}
+    ))[0];
+    EXPECT_EQ(unmoved.status, SolveStatus::Broken);
+    EXPECT_NE(unmoved.evidence.find("2 saved, 1 now"), std::string::npos) << unmoved.evidence;
+}
+
+TEST(Moved, loneCrossingJoinedByATwinBreaks)
+{
+    auto outcome = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}, {crossing("in"), Base::Vector3d(9.5, 0, 5)}},
+        1,
+        crossingSides(),
+        {crossingSides(), crossingSides(true)}
+    ))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_NE(outcome.evidence.find("1 saved, 2 now"), std::string::npos) << outcome.evidence;
+}
+
+TEST(Moved, unmovedLoneCrossingKeepsItsName)
+{
+    EXPECT_EQ(describe(Data::solveOwner(crossingsNow(
+                  {{crossing("out"), Base::Vector3d(10.866, 0, 5)}},
+                  1,
+                  crossingSides(),
+                  {crossingSides()}
+              ))[0]),
+              "exact Vertex1 0 [] ");
+}
+
+TEST(Moved, loneCrossingsOfOneOwnerResolveEachToItsOwn)
+{
+    // Two lone crossings of different edges, both moved; then two references to one of them
+    for (bool same : {false, true}) {
+        auto input = crossingsNow(
+            {{crossing("out"), Base::Vector3d(12, 0, 5)}, {crossing("out", 4), Base::Vector3d(3, 0, 5)}},
+            1,
+            crossingSides(),
+            {crossingSides(), crossingSides()}
+        );
+        auto second = input.entries.front();
+        if (!same) {
+            second.exactElement = "Vertex2";
+            second.exactName = crossing("out", 4);
+            second.fingerprint.center = Base::Vector3d(2, 0, 5);
+        }
+        input.entries.push_back(second);
+        auto outcomes = Data::solveOwner(input);
+        ASSERT_EQ(outcomes.size(), 2u);
+        EXPECT_EQ(describe(outcomes[0]),
+                  "resolved Vertex1 4 [] moved 1.134 mm; a lone crossing, 1 saved, 1 now, its sides "
+                  "kept: the name holds it");
+        EXPECT_EQ(describe(outcomes[1]),
+                  same ? describe(outcomes[0])
+                       : "resolved Vertex2 4 [] moved 1.000 mm; a lone crossing, 1 saved, 1 now, its "
+                         "sides kept: the name holds it");
+    }
+}
+
+TEST(Moved, loneCrossingMovedOntoAnotherIsAmbiguous)
+{
+    // Another vertex where the crossing was: the place and the name disagree, as before
+    const std::string seam = section({}, {sketchEdge(3, 7)}, 9, "CUT", 0, 'V', {"GEN"});
+    auto outcome = Data::solveOwner(crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}, {seam, Base::Vector3d(10.866, 0, 5)}},
+        1,
+        crossingSides(),
+        {crossingSides(), crossingSides()}
+    ))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken);
+    EXPECT_EQ(outcome.candidates, (std::vector<std::string> {"Vertex2", "Vertex1"}));
+    EXPECT_EQ(outcome.evidence.find("a lone crossing"), std::string::npos) << outcome.evidence;
 }
 
 TEST(Moved, crossingsMovedTogetherKeepTheirNames)
