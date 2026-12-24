@@ -17860,6 +17860,18 @@ void MapperOrphanFaces::matchOrphanEdges(
     if (!unjoined.IsNull()) {
         TopExp::MapShapes(unjoined, TopAbs_EDGE, boolEdges);
     }
+    // Only edges bounding a face the face pass named (Tier F, ops#1460): elsewhere the edge-built
+    // names stay, so an edge's name scheme does not flip with the piece count across an edit
+    // (FourToThreeArcs, Turn90: a UPP name saved, a MOD name after the edit)
+    TopTools_IndexedMapOfShape facePassEdges;
+    for (TopTools_DataMapIteratorOfDataMapOfShapeListOfShape it(images); it.More(); it.Next()) {
+        for (const TopoDS_Shape& face : it.Value()) {
+            TopExp::MapShapes(face, TopAbs_EDGE, facePassEdges);
+        }
+    }
+    if (facePassEdges.IsEmpty()) {
+        return;
+    }
     TopTools_DataMapOfShapeListOfShape found;
     int made = 0;
     try {
@@ -17941,7 +17953,7 @@ void MapperOrphanFaces::matchOrphanEdges(
                 ++pieces;
                 image = at;
             }
-            if (pieces != 1 || claimed[image]
+            if (pieces != 1 || claimed[image] || !facePassEdges.Contains(resultEdges(image))
                 || (!boolEdges.IsEmpty() && !boolEdges.Contains(resultEdges(image)))) {
                 continue;
             }
