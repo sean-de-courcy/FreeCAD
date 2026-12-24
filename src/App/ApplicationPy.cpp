@@ -1786,8 +1786,11 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
             return nullptr;
         }
         const std::string flag(name);
-        if (flag != "LegacyCopy" && flag != "NoLegacyCopy") {
-            PyErr_Format(PyExc_ValueError, "Unknown flag '%s' (LegacyCopy, NoLegacyCopy)", name);
+        // ResultsCurrent: the check's cache vouches for every result the file holds (ops#1491)
+        if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent") {
+            PyErr_Format(PyExc_ValueError,
+                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent)",
+                         name);
             return nullptr;
         }
         setCompatFlag(doc, flag, message, bound != 0);
