@@ -6,6 +6,8 @@
 
 #include <string>
 
+#include <Mod/Part/App/BodyBase.h>
+
 #include "Feature.h"
 
 namespace PartDesign
@@ -83,6 +85,23 @@ public:
     /// its own); set by Feature::recompute() and on restore
     static void setLocked(const App::DocumentObject* feature, bool locked);
     static bool wasLocked(const App::DocumentObject* feature);
+
+    /** While one is alive on this thread, the questions above find each object's Body once
+     * (FreeCAD-CH ops#1303; Part::BodyBase::LookupScope). Every one of them
+     * opens one; open one around several asked together with no change between them
+     * (Feature::mustExecute's relock). Nests; not copyable.
+     */
+    class PartDesignExport LookupScope
+    {
+    public:
+        LookupScope();
+        ~LookupScope();
+        LookupScope(const LookupScope&) = delete;
+        LookupScope& operator=(const LookupScope&) = delete;
+
+    private:
+        Part::BodyBase::LookupScope bodies;
+    };
 };
 
 }  // namespace PartDesign
