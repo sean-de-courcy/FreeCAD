@@ -77,6 +77,13 @@ void StdCmdFeatRecompute::activated(int iMsg)
         }
 
         obj->enforceRecompute();
+        // FreeCAD-CH (ops#1491): what it reads that still holds the file's shapes is recomputed
+        // too, so a refusal on those shapes is retried (the text of a refusal under Ask says so)
+        if (obj->retriesOnFileInputs()) {
+            for (auto in : obj->getDocument()->fileInputsOf(obj)) {
+                in->enforceRecompute();
+            }
+        }
         selectedObjectsByDocument[obj->getDocument()].push_back(obj);
     }
 

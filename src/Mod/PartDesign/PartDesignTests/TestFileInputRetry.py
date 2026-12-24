@@ -90,6 +90,27 @@ class Follower(Counter):
         obj.Shape = self.make(obj)
 
 
+class Holder:
+    """A Part::FeaturePython holding an element reference (`Ref`, a face of B): its shape is a
+    copy of that face, and it counts its runs (test 16)."""
+
+    def __init__(self, obj, ref):
+        obj.addProperty("App::PropertyLinkSub", "Ref")
+        obj.Ref = ref
+        obj.Proxy = self
+
+    def execute(self, obj):
+        RUNS[obj.Name] = RUNS.get(obj.Name, 0) + 1
+        target, subs = obj.Ref
+        obj.Shape = target.Shape.getElement(subs[0]).copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
 class AddCube:
     """A PartDesign::FeatureAdditivePython that adds a 4 mm cube at `At`, counts its runs and,
     with `Refuses`, refuses while its BaseFeature holds the shape the open read (test 14)."""
@@ -581,6 +602,72 @@ class TestFileInputRetry(unittest.TestCase):
             self.assertEqual(RUNS.get("A"), 1, f"alone={alone}: A's retry run did not happen")
             self.assertRefused(f)
             App.closeDocument(doc.Name)
+
+    # -- 16. an edited input runs before the refusal and again in the retry ------------------
+
+    def _records(self, doc):
+        """What C's reference into B comes to: its subs (short and mapped), B's names, C's face
+        and its status."""
+        b, c = doc.getObject("B"), doc.getObject("C")
+        prop = c.getPropertyByName("Ref")
+        return {
+            "subs": tuple(prop[1]),
+            "map": dict(b.Shape.ElementMap),
+            "area": round(c.Shape.Area, 9),
+            "center": tuple(round(v, 9) for v in c.Shape.CenterOfMass),
+            "state": sorted(s for s in c.State if s != "Touched"),
+            "status": c.getStatusString(),
+        }
+
+    def testRecordsTwice(self):
+        """16. B, edited, runs in the pass on the file's A before Follower refuses, and again in
+        the retry; C holds a reference into B's notch face. C's records equal those of a copy
+        of the file with the same edit, recomputed whole (79-unchecked.md 1: different records
+        are the kickoff's stop).
+        Red on integration: Follower ends in error (no retry)."""
+        doc = App.newDocument("FileInputRetry")
+        a = doc.addObject("Part::FeaturePython", "A")
+        Counter(a, "box")
+        b = doc.addObject("Part::FeaturePython", "B")
+        Counter(b, "notch", a)
+        f = doc.addObject("Part::FeaturePython", "Follower")
+        Follower(f, b)
+        doc.recompute()
+        notch = [
+            i + 1
+            for i, face in enumerate(b.Shape.Faces)
+            if abs(face.Area - 4) < 1e-9 and abs(face.CenterOfMass.z - 8) < 1e-9
+        ]
+        self.assertEqual(len(notch), 1)
+        c = doc.addObject("Part::FeaturePython", "C")
+        Holder(c, (b, [f"Face{notch[0]}"]))
+        doc.recompute()
+        for o in doc.Objects:
+            self.assertTrue(o.isValid(), o.Name)
+        path = os.path.join(self.dir, "FileInputRetry.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        whole = os.path.join(self.dir, "whole.FCStd")
+        shutil.copyfile(path, whole)
+
+        doc = self._reopen(path)
+        doc.getObject("B").At = V(8, 8, 7)  # B touched: it runs before Follower refuses
+        doc.recompute()
+        self.assertValidNow(doc.getObject("Follower"))
+        self.assertValidNow(doc.getObject("C"))
+        self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 2))
+        mine = self._records(doc)
+
+        ref = App.openDocument(whole)  # not snapshotted: its Follower never refuses
+        ref.getObject("B").At = V(8, 8, 7)
+        for o in ref.Objects:
+            o.touch()
+        ref.recompute()
+        self.assertValidNow(ref.getObject("C"))
+        theirs = self._records(ref)
+        App.closeDocument(ref.Name)
+        self.assertEqual(mine, theirs)
+        self.assertAlmostEqual(mine["center"][2], 7, places=9)
 
 
 if __name__ == "__main__":
