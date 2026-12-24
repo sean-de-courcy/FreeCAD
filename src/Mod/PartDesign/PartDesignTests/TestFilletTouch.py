@@ -13,6 +13,7 @@
 # The band from -1e-11 to -1e-9 builds by the exact construction's touch limit (R1,
 # notes/dressup-band-plan-1471.md); -1e-6 still fails, its own item (R2).
 
+import math
 import os
 import tempfile
 import unittest
@@ -690,6 +691,463 @@ class TestFilletTouchOnSpline(unittest.TestCase):
             for t in range(21)
         )
         self.assertGreater(moved, 1e-3)
+
+
+
+# ops#1485: the touch cut and the refusal checks. In case X (OCCT's raw result invalid, the touches'
+# cut valid, notes/touch-cut-refusal-1485.md) the checks before the cut were masked by "invalid";
+# a flagged result keeps the invalid route's tries (part 1), and where every construction refuses
+# OCCT's cut result stands with a warning instead of the flag's error (part 2, way 2). Each model
+# is a designed model with one hole added whose circle touches the band's edge at one point for
+# dz=0; dz=+1e-9 is the reference (apart). The contract trace is read once per process, so each
+# model is built in a child FreeCADCmd; its trace names the route (the "rawInvalid" label is X).
+
+REFUSAL_CHILD = r'''
+import json, math, os, tempfile
+import FreeCAD as App
+import Part
+from parttests import FilletFallbackTest as models
+V = App.Vector
+case = json.loads(os.environ["FC_CASE"])
+report = os.environ["FREECAD_CH_FILLET_CONTRACT"]
+
+
+def size():
+    return os.path.getsize(report) if os.path.isfile(report) else 0
+
+
+def captured(action):
+    statuses = {k: App.Console.GetStatus("Console", k) for k in ("Wrn", "Err")}
+    for k in statuses:
+        App.Console.SetStatus("Console", k, True)
+    saved = os.dup(2)
+    with tempfile.TemporaryFile() as caught:
+        os.dup2(caught.fileno(), 2)
+        try:
+            result = action()
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            for k, s in statuses.items():
+                App.Console.SetStatus("Console", k, bool(s))
+        caught.seek(0)
+        return result, caught.read().decode("utf-8", "replace")
+
+
+def measured(shape, point):
+    at = [v for v in shape.Vertexes if v.Point.distanceToPoint(point) < 1e-6]
+    return {
+        "valid": shape.isValid(),
+        "solids": len(shape.Solids),
+        "volume": shape.Volume,
+        "area": shape.Area,
+        "faces": len(shape.Faces),
+        "tori": [f.Area for f in shape.Faces if "Toroid" in f.Surface.TypeId],
+        "touch": [len(shape.ancestorsOfType(v, Part.Edge)) for v in at],
+    }
+
+
+def turnsBase(dz, rh=1.0):
+    """concaveRunEndingWhereItsChainTurnsConvex's base, a hole r 1 through the plate whose circle
+    touches the inner line's round on the plate's top at (20, t + r, h)"""
+    c = t = 1.5875
+    h, r = 10.0, t / 2
+    plate = Part.Face(Part.makePolygon([V(0, 0, h), V(0, c, h - c), V(0, 20, h - c), V(0, 20, h), V(0, 0, h)]))
+    plate = plate.extrude(V(40, 0, 0))
+    stadium = Part.Wire([
+        Part.makeLine(V(10, 0, h), V(30, 0, h)),
+        Part.Arc(V(30, 0, h), V(30 + r, r, h), V(30, t, h)).toShape(),
+        Part.makeLine(V(30, t, h), V(10, t, h)),
+        Part.Arc(V(10, t, h), V(10 - r, r, h), V(10, 0, h)).toShape(),
+    ])
+    base = plate.fuse(Part.Face(stadium).extrude(V(0, 0, 4))).removeSplitter()
+    assert len(base.Faces) == 11, len(base.Faces)
+    base = base.cut(Part.makeCylinder(rh, c + 2, V(20, t + r + rh + dz, h - c - 1)))
+    run = []
+    for e in base.Edges:
+        if not all(abs(v.Point.z - h) < 1e-9 for v in e.Vertexes) or abs(e.CenterOfMass.z - h) > 1e-9:
+            continue
+        if "Circle" in e.Curve.TypeId and abs(e.Curve.Radius - rh) < 1e-9:
+            continue
+        p = e.valueAt((e.FirstParameter + e.LastParameter) / 2)
+        if 1e-7 < p.y < t + 1e-7:
+            run.append(e)
+    assert len(run) == 3, len(run)
+    return base, run, V(20, t + r, h), r
+
+
+def build(name, dz, rh=None):
+    if name in ("turns", "turnsLine"):
+        base, run, point, r = turnsBase(dz, rh or 1.0)
+        if name == "turnsLine":
+            run = [e for e in run if "Line" in e.Curve.TypeId]
+            assert len(run) == 1
+        return base, point, lambda: base.makeFillet(r, run)
+    if name == "reflex":
+        box = Part.makeBox(20, 20, 3)
+        disc = Part.makeCylinder(12, 3, V(20, 10, 0))
+        rh, rr = rh or 2.0, case.get("r") or 1.0
+        plate = box.fuse(disc).removeSplitter().cut(Part.makeCylinder(rh, 5, V(rr + rh + dz, 10, -1)))
+        edges = [e for e in models.edges_at(plate, 3.0)
+                 if not ("Circle" in e.Curve.TypeId and abs(e.Curve.Radius - rh) < 1e-9)]
+        pick = case.get("pick")
+        if pick == "noArc":
+            edges = [e for e in edges if "Line" in e.Curve.TypeId]
+        elif pick == "line":
+            edges = [e for e in edges if "Line" in e.Curve.TypeId and e.BoundBox.XMax < 1e-9]
+        elif pick == "lineArc":
+            edges = [e for e in edges if "Circle" in e.Curve.TypeId or e.BoundBox.XMax < 1e-9]
+        elif pick == "noBack":
+            edges = [e for e in edges if not ("Line" in e.Curve.TypeId and e.BoundBox.XMax < 1e-9)]
+        return plate, V(rr, 10, 3), lambda: plate.makeFillet(rr, edges)
+    if name in ("wrongWay", "wrongWayChamfer"):
+        shape, _rim = models.VolumeSignTest.prism(100)
+        inner = 1 / math.tan(math.pi / 100)
+        a = math.pi / 100
+        rh = rh or 1.0
+        d = inner - 0.2 - rh - dz
+        shape = shape.cut(Part.makeCylinder(rh, 5, V(d * math.cos(a), d * math.sin(a), -1)))
+        rim = [e for e in shape.Edges if abs(e.BoundBox.ZMin - 3) < 1e-9 and abs(e.BoundBox.ZMax - 3) < 1e-9
+               and not ("Circle" in e.Curve.TypeId and abs(e.Curve.Radius - rh) < 1e-9)]
+        assert len(rim) == 100, len(rim)
+        point = V((inner - 0.2) * math.cos(a), (inner - 0.2) * math.sin(a), 3)
+        if name == "wrongWay":
+            return shape, point, lambda: shape.makeFillet(0.2, rim)
+        return shape, point, lambda: shape.makeChamfer(0.2, rim)
+    raise ValueError(name)
+
+
+def refusedProfile(dz, rh=2.0):
+    """testRoundOverANarrowStripOntoADipIsThePlainRound's profile, a hole r 2 along X through the
+    wall whose circle touches the round's contact on the wall at (0, setback, 10)"""
+    from math import radians, sin, cos, tan
+    r, L, a, s, Rd, H = 10.0, 20.0, radians(16.0), 3.0, 12.0, 25.0
+    p0 = V(0, 0, 0)
+    d1 = V(cos(a), -sin(a), 0)
+    p1 = p0 + d1 * s
+    c1 = p1 + V(sin(a), cos(a), 0) * Rd
+    p2 = V(2 * c1.x - p1.x, p1.y, 0)
+    p3 = p2 + V(cos(a), sin(a), 0) * s
+    c2 = p3 - V(-sin(a), cos(a), 0) * Rd
+    p4 = V(2 * c2.x - p3.x, p3.y, 0)
+    p5 = p4 + V(cos(a), -sin(a), 0) * 6.0
+    profile = [Part.makeLine(V(0, H, 0), p0), Part.makeLine(p0, p1)]
+    profile.append(Part.Arc(p1, c1 + V(0, -Rd, 0), p2).toShape())
+    profile.append(Part.makeLine(p2, p3))
+    profile.append(Part.Arc(p3, c2 + V(0, Rd, 0), p4).toShape())
+    corners = [p4, p5, V(p5.x, -15, 0), V(-8, -15, 0), V(-8, H, 0), V(0, H, 0)]
+    profile += [Part.makeLine(corners[i], corners[i + 1]) for i in range(len(corners) - 1)]
+    shape = Part.Face(Part.Wire(profile)).extrude(V(0, 0, L))
+    opening = math.pi / 2 + a
+    setback = r / tan(opening / 2)
+    shape = shape.cut(Part.makeCylinder(rh, 10, V(-9, setback + rh + dz, 10), V(1, 0, 0)))
+    ta, tb = V(0, setback, 0), d1 * setback
+    bisector = (V(0, 1, 0) + d1).normalize()
+    centre = bisector * (r / sin(opening / 2))
+    fill = Part.Face(Part.Wire([
+        Part.makeLine(p0, ta), Part.Arc(ta, centre - bisector * r, tb).toShape(), Part.makeLine(tb, p0)
+    ])).extrude(V(0, 0, L))
+    return shape, fill, V(0, setback, 10), r, L
+
+
+rows = []
+for dz in case["dz"]:
+    start = size()
+    row = {"dz": dz}
+    try:
+        if case["model"] == "refused":
+            shape, fill, point, r, L = refusedProfile(dz, case.get("hole") or 2.0)
+            expected = shape.fuse(fill).removeSplitter()
+            row["base"] = shape.Volume
+            row["expected"] = {"volume": expected.Volume, "faces": len(expected.Faces)}
+            doc = App.newDocument("TouchRefused")
+            try:
+                (fillet, _n), text = captured(
+                    lambda: models.dressed_in_a_body(doc, "Fillet", shape, ((0, 0, 0), (0, 0, L)), r))
+                row["warnings"] = text
+                if fillet.isValid():
+                    row.update(measured(fillet.Shape, point))
+                    row["symdiff"] = models.symmetric_difference(fillet.Shape, expected)
+                else:
+                    row["error"] = fillet.getStatusString()
+            finally:
+                App.closeDocument(doc.Name)
+        else:
+            base, point, action = build(case["model"], dz, case.get("hole"))
+            row["base"] = base.Volume
+            row["baseArea"] = base.Area
+            try:
+                result, text = captured(action)
+                row["warnings"] = text
+                row.update(measured(result, point))
+            except Exception as e:
+                row["error"] = str(e)
+                row["warnings"] = ""
+            if case["model"] == "reflex":
+                box = Part.makeBox(20, 20, 3)
+                disc = Part.makeCylinder(12, 3, V(20, 10, 0))
+                rr = case.get("r") or 1.0
+                rule = (box.makeFillet(rr, models.edges_at(box, 3.0))
+                        .fuse(disc.cut(models.rim_ring(V(20, 10, 0), 12, rr, 3.0))).removeSplitter())
+                row["rule"] = {"volume": rule.Volume, "area": rule.Area, "faces": len(rule.Faces),
+                               "torus": sum(f.Area for f in rule.Faces if "Toroid" in f.Surface.TypeId)}
+    except Exception as e:
+        row["setup"] = repr(e)
+    row["trace"] = [start, size()]
+    rows.append(row)
+with open(os.environ["FC_OUT"], "w") as fh:
+    json.dump(rows, fh)
+'''
+
+
+class TestTouchCutRefusal(unittest.TestCase):
+    """ops#1485 (notes/touch-cut-refusal-1485.md section 4): where only the touches' cut makes
+    OCCT's result valid (case X), every construction a build before the cut returned still
+    builds, and where all refuse, OCCT's cut result stands with a warning, never the flag's error.
+    A test of X asserts first that it reaches X: the trace has "rawInvalid" at dz=0."""
+
+    KEPT = "kept as it was built before the touches were cut"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="touch-refusal-")
+        self.addCleanup(self.tmp.cleanup)
+        self.work = self.tmp.name
+
+    def child(self, model, dzs=(0.0, 1e-9), hole=None, r=None, pick=None):
+        import json
+        import subprocess
+
+        from PartDesignTests.TestNamingDump import _freecadCmd
+
+        script = os.path.join(self.work, "child.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(REFUSAL_CHILD)
+        out = os.path.join(self.work, "out.json")
+        report = os.path.join(self.work, "contract.tsv")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FREECAD_CH_FILLET_CONTRACT")}
+        env.update(
+            FREECAD_CH_FILLET_CONTRACT=report,
+            FC_OUT=out,
+            FC_CASE=json.dumps({"model": model, "dz": list(dzs), "hole": hole, "r": r, "pick": pick}),
+        )
+        run = subprocess.run(
+            [_freecadCmd(), script],
+            env=env,
+            cwd=self.work,
+            timeout=900,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        log = run.stdout.decode("utf-8", "replace")
+        self.assertTrue(os.path.isfile(out), log)
+        with open(out, encoding="utf-8") as fh:
+            rows = json.load(fh)
+        text = b""
+        if os.path.isfile(report):
+            with open(report, "rb") as fh:
+                text = fh.read()
+        for row in rows:
+            self.assertNotIn("setup", row, log)
+            start, end = row["trace"]
+            row["labels"] = set()
+            for line in text[start:end].decode("utf-8", "replace").splitlines():
+                cells = line.split("\t")
+                if len(cells) > 7:
+                    row["labels"].update(cells[7].split(","))
+        return {row["dz"]: row for row in rows}
+
+    def assertInX(self, row, *flags):
+        self.assertIn("rawInvalid", row["labels"], row)
+        for flag in flags:
+            self.assertIn(flag, row["labels"], row)
+
+    def assertTouch(self, row):
+        """One vertex at the touch point, with 4 edges on it (TestFilletTouch.checkTouch's rule)"""
+        self.assertEqual(row["touch"], [4], row)
+
+    def assertSolid(self, row):
+        self.assertNotIn("error", row, row)
+        self.assertTrue(row["valid"], row)
+        self.assertEqual(row["solids"], 1, row)
+
+    def assertPinned(self, rows, faces=True):
+        """The touch's result is the result apart: kind, volume (1e-6 relative) and, unless the
+        route differs, face count. dz=+1e-9 is within the touch's tolerance (1e-7, as
+        TestFilletTouch's TOUCHING), so the reference apart is 1e-5"""
+        at, apart = rows[0.0], rows[1e-5]
+        self.assertEqual("error" in at, "error" in apart, rows)
+        if "error" not in at:
+            self.assertAlmostEqual(at["volume"], apart["volume"], delta=1e-6 * apart["volume"])
+            if faces:
+                self.assertEqual(at["faces"], apart["faces"], rows)
+        else:
+            self.assertEqual(at["error"], apart["error"])
+
+    def testReflexCornerWithAHoleIsTheMitre(self):
+        # T-reflex (case f; X with the reflex flag, the construction builds): testReflexCornerWithACircle's
+        # plate at r 1, a hole r 2 touching the round of the edge x=0 on the top at (1, 10, 3). The
+        # rule's solid less the hole (12 pi; the area gains the wall 12 pi and loses two discs 8 pi),
+        # one face more for the hole's wall. At the touch the construction builds the disc's rim
+        # round in pieces (two tori, the rule's ring between them), where OCCT's result apart is one
+        rows = self.child("reflex", (0.0, 1e-9, 1e-5))
+        self.assertInX(rows[0.0], "reflex", "constructed")
+        for row in rows.values():
+            self.assertSolid(row)
+            rule = row["rule"]
+            self.assertAlmostEqual(row["volume"], rule["volume"] - 12 * math.pi, delta=1e-3)
+            self.assertAlmostEqual(row["area"], rule["area"] + 4 * math.pi, delta=1e-4)
+            self.assertAlmostEqual(sum(row["tori"]), rule["torus"], delta=1e-5)
+            self.assertEqual(row["faces"], rule["faces"] + 1 + len(row["tori"]) - 1, row)
+            self.assertNotIn(self.KEPT, row["warnings"])
+        for dz in (0.0, 1e-9):
+            self.assertTouch(rows[dz])
+        self.assertEqual(rows[0.0]["faces"], rows[1e-9]["faces"])
+        self.assertPinned(rows, faces=False)
+
+    # The models below were designed to reach X with a flag (cases b, e, g, the design note's
+    # T-turns, T-refuses, T-wrongWay, T-refused); none does at any hole radius tried (0.25 to 5):
+    # OCCT's raw result at their touch is valid, or the cut stays invalid. They pin the touch's
+    # result to the result apart, which is what ops#1485 restores in X
+
+    def testTurningChainAtATouchIsItsConstruction(self):
+        # concaveRunEndingWhereItsChainTurnsConvex's 3-edge run, a hole r 1 touching the inner line's
+        # round on the plate's top: Onshape's solid (1358.018700) less the hole's pi r^2 c, 14 faces
+        # + the hole's wall, the tori as without the hole
+        rows = self.child("turns", (0.0, 1e-5))
+        for row in rows.values():
+            self.assertSolid(row)
+            self.assertAlmostEqual(row["volume"], 1358.018700 - math.pi * 1.5875, delta=2e-3)
+            self.assertEqual(row["faces"], 15, row)
+            self.assertEqual(len(row["tori"]), 2, row)
+            for torus in row["tori"]:
+                self.assertAlmostEqual(torus, 3.883267, delta=1e-5)
+        self.assertTouch(rows[0.0])
+        self.assertPinned(rows)
+
+    def testTurningLineAloneAtATouchIsRefused(self):
+        # The inner line alone, which every construction refuses: the turn's error at the touch as
+        # apart (OCCT's result there is valid, so not way 2's case)
+        rows = self.child("turnsLine", (0.0, 1e-5))
+        for row in rows.values():
+            self.assertIn("turns from concave to convex", row.get("error", ""), row)
+        self.assertPinned(rows)
+
+    def testRimOfAHundredSidesAtATouchRemovesTheRound(self):
+        # VolumeSignTest's 100-gon rim, r 0.2, a hole r 1 touching the round 0.2 inside side 0: the
+        # rim's round removes removed(100, 0.2) = 1.714405, or the volume sign's error
+        from parttests.FilletFallbackTest import VolumeSignTest
+
+        removed = VolumeSignTest.removed(100, 0.2)
+        rows = self.child("wrongWay", (0.0, 1e-5))
+        for row in rows.values():
+            if "error" in row:
+                self.assertIn("adds material", row["error"])
+            else:
+                self.assertSolid(row)
+                self.assertAlmostEqual(row["base"] - row["volume"], removed, delta=1e-5)
+        self.assertTouch(rows[0.0])
+        self.assertPinned(rows)
+
+    def testRoundOverANarrowStripAtATouchIsThePlainRound(self):
+        # testRoundOverANarrowStripOntoADipIsThePlainRound's profile in a body, a hole r 2 through
+        # the wall touching the round's contact at (0, 7.535541, 10): the plain round, the base with
+        # the hole fused with the test's fill
+        rows = self.child("refused", (0.0, 1e-5))
+        for row in rows.values():
+            self.assertSolid(row)
+            self.assertAlmostEqual(
+                row["volume"] - row["base"], row["expected"]["volume"] - row["base"], delta=1e-6
+            )
+            self.assertLess(row["symdiff"], 1e-6)
+            self.assertEqual(row["faces"], row["expected"]["faces"], row)
+        self.assertTouch(rows[0.0])
+        self.assertPinned(rows)
+
+
+class TestTouchDeclinedRunWarns(TestFilletTouchOnSpline):
+    """ops#1485 section 5: the rolling ball declines a run whose contact the touch split, and says
+    so once per such run, also where the fillet's other runs are corrected. The spline lid's block
+    with the hole at the front's touch, its front and back lid edges rounded: two runs. The back's
+    contact moves to the ball's; the front's stays OCCT's; one warning."""
+
+    testTouchOnASplineContactIsCut = None
+    testContactCorrectedWithoutTheHole = None
+
+    @staticmethod
+    def backEdge(body):
+        return [
+            e
+            for e in body.Edges
+            if len(e.Vertexes) == 2
+            and all(abs(v.Point.y - 10) < 1e-7 and v.Point.z > 5 for v in e.Vertexes)
+            and abs(e.Vertexes[0].Point.x - e.Vertexes[1].Point.x) > 1
+        ]
+
+    @staticmethod
+    def backContact(shape):
+        found = []
+        for e in shape.Edges:
+            points = [e.valueAt(e.FirstParameter + (e.LastParameter - e.FirstParameter) * t / 8) for t in range(9)]
+            if (
+                all(abs(p.y - 10) < 1e-6 and p.z > 10 for p in points)
+                and abs(points[0].x - points[-1].x) > 1
+                and "Line" not in e.Curve.TypeId
+            ):
+                found.append(e)
+        return found
+
+    def both(self, body):
+        edges = self.lidEdge(body) + self.backEdge(body)
+        self.assertEqual(len(edges), 2)
+        return body.makeFillet(self.radius, edges)
+
+    def consoleOutput(self, action):
+        from PartDesignTests.TestNamingSolver import TestNamingSolver
+
+        return TestNamingSolver.consoleOutput(self, action)
+
+    def testDeclinedRunWarnsBesideACorrectedOne(self):
+        old = os.environ.get("FREECAD_CH_ROLLINGBALL")
+        os.environ["FREECAD_CH_ROLLINGBALL"] = "off"
+        try:
+            raw = self.both(self.block())
+        finally:
+            if old is None:
+                del os.environ["FREECAD_CH_ROLLINGBALL"]
+            else:
+                os.environ["FREECAD_CH_ROLLINGBALL"] = old
+        front, back = self.contact(raw), self.backContact(raw)
+        self.assertEqual((len(front), len(back)), (1, 1))
+        point, down = self.touchAt(front[0], 0.0)
+        centre = point + down * self.hole
+        made = []
+        text = self.consoleOutput(lambda: made.append(self.both(self.block(V(centre.x, -10, centre.z)))))
+        shape = made[0]
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(text.count("left as OCCT built it on one run"), 1, text)
+        self.assertIn("a contact edge split at a vertex", text)
+        # the back run is corrected: its contact leaves OCCT's
+        corrected = self.backContact(shape)
+        self.assertEqual(len(corrected), 1)
+        moved = max(
+            back[0].distToShape(
+                Part.Vertex(
+                    corrected[0].valueAt(
+                        corrected[0].FirstParameter
+                        + (corrected[0].LastParameter - corrected[0].FirstParameter) * t / 20
+                    )
+                )
+            )[0]
+            for t in range(21)
+        )
+        self.assertGreater(moved, 1e-3)
+        # the front run stays OCCT's
+        for piece in self.contact(shape):
+            for t in range(9):
+                p = piece.valueAt(piece.FirstParameter + (piece.LastParameter - piece.FirstParameter) * t / 8)
+                self.assertLess(front[0].distToShape(Part.Vertex(p))[0], 1e-6)
 
 
 if __name__ == "__main__":
