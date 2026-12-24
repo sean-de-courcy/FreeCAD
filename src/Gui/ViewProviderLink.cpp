@@ -194,6 +194,11 @@ public:
             // extension can be created automatically when restored from document,
             // with an empty linkInfo. So we need to check here.
             ext->linkInfo = Pointer(new LinkInfo(vp));
+            // FreeCAD-CH (ops#1303 fix 2): already shown (also in the scene only, which no later
+            // show replays): forced now, as every new LinkInfo was
+            if (vp->Gui::ViewProvider::isShow()) {  // the switch, not Visibility
+                ext->linkInfo->ensureForced();
+            }
             ext->linkInfo->update();
         }
         if (owner) {
