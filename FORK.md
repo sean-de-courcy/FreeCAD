@@ -721,6 +721,7 @@ names it.
 | `fix/i1395-sketch-edit-modified` | fix | ops#1395 | - | `integration` `bffec4921d` | `b2071fab04` (fork PR 783), 2026-12-23 | never (fork fix; entering and leaving a sketch with no edit, or OK on an unchanged Boolean, leaves a saved document unmodified and untouched) |
 | `fix/i1385-mitre-witness` | fix | ops#1385 | - | `integration` `cd9ca585a0` | `34c7ed26f0` (fork PR 774), 2026-12-23 | never (fork fix; on a forced naming migration a fillet's mitre-tied votes give way when a witness rebuild matches the saved fillet) |
 | `fix/i1303-testpipe-expectations` | fix | ops#1303 | - | `integration` `79c7246510` | (fork PR 764) | never (fork test fix; TestPipe's kink sweeps expect Onshape's face counts) |
+| `feat/i1442-gui-g2` | feat | ops#1442 | - | `integration` `4a32756a77` | (fork PR TBD) | never (fork GUI; card forms: Extrude, Fillet and Chamfer in Onshape's row order with a Direction gate, an untitled Python form's title) |
 
 ## Fork-only commits in carried topics
 

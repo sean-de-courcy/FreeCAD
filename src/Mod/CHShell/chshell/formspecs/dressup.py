@@ -18,11 +18,12 @@ spec(
     "PartDesignGui__TaskFilletParameters",
     block("fieldBase"),
     block("?studioPicks", label="=Edges, faces"),
-    # instead of picking: it disables the list above, so it sits right under it
-    block("checkBoxUseAllEdges"),
-    row("PartDesignGui__TaskFilletParameters/label", "filletRadius"),
+    # Onshape's order (onshape-facts ora20): the picks, Tangent propagation, the radius
     block("checkBoxTangentPropagation"),
-    more(*PREVIEW),
+    row("PartDesignGui__TaskFilletParameters/label", "filletRadius"),
+    # instead of picking, which Onshape has not: under "More", open while it is on (it
+    # disables the list of picks)
+    more(block("checkBoxUseAllEdges"), *PREVIEW, unless={"checkBoxUseAllEdges": False}),
     block("showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("opacityLabel", "opacitySlider"),
 )
@@ -31,7 +32,6 @@ spec(
     "PartDesignGui__TaskChamferParameters",
     block("fieldBase"),
     block("?studioPicks", label="=Edges, faces"),
-    block("checkBoxUseAllEdges"),
     # three long entries: a combo box, as Onshape's "Chamfer type"
     row("typeLabel", "chamferType"),
     # the arrow swaps the two sides; the dialog disables it for "Equal distance"
@@ -40,7 +40,8 @@ spec(
     row("size2Label", "chamferSize2"),
     row("angleLabel", "chamferAngle"),
     block("checkBoxTangentPropagation"),
-    more(*PREVIEW),
+    # Onshape has no "Use all edges": under "More", open while it is on
+    more(block("checkBoxUseAllEdges"), *PREVIEW, unless={"checkBoxUseAllEdges": False}),
     block("showFinalCheckBox"),  # offered while a later feature exists: Onshape's "Final"
     row("opacityLabel", "opacitySlider"),
 )

@@ -235,6 +235,61 @@ class TestCardFormsGui(unittest.TestCase):
         self.assertTrue(fc.widget("gate_draft").isChecked(), "a set value opens the gate ticked")
         self.assertTrue(fc.shown("angle"))
 
+    def testAnUntickPutsBackWhatItsOffValueOverwrote(self):
+        """A gate whose off value rewrites another field (Extrude's normal rewrites the custom
+        vector): the untick keeps that field's value, the next tick puts it back after the
+        gate's own (ops#1442)"""
+        forms.SPECS[KEY] = (
+            forms.gate(
+                "=Mode", forms.row("modeLabel", "mode"), field="mode", off=0, name="modeGate", also=("depth",)
+            ),
+            forms.row("depthLabel", "depth", "flip:flipped"),
+        )
+        self.obj.Mode = "B"
+        self.show()
+        # as the normal does to the vector: A writes its own depth
+        self.panel.mode.currentIndexChanged.connect(lambda i: i == 0 and self.panel.depth.setValue(1.0))
+        gate = fc.widget("gate_modeGate")
+        self.assertTrue(gate.isChecked())
+        fc.put("depth", 4.0)
+        gate.click()
+        fc.pump()
+        self.assertEqual((self.obj.Mode, self.obj.Depth), ("A", 1.0))
+        gate.click()
+        fc.pump()
+        self.assertEqual((self.obj.Mode, self.obj.Depth), ("B", 4.0), "the tick did not put the depth back")
+
+    def testAnUntitledFormTakesItsInnerTitle(self):
+        """A Python form with no window title (the joint dialog's): no header names it, so the
+        card's title is the first window title inside its box, never Designer's "Form"; an
+        object in edit names it first (ops#1442)"""
+        from chshell import util
+
+        def untitled(inner):
+            panel = Panel(self.obj)
+            panel.form.setWindowTitle("")
+            child = QtWidgets.QWidget(panel.form)
+            child.setWindowTitle(inner)
+            panel.form.layout().insertWidget(0, child)
+            return panel
+
+        del forms.SPECS[KEY]
+        for inner, edited, want in (("Inner", None, "Inner"), ("Form", None, ""), ("Inner", "Edited", "Edited")):
+            self.panel = untitled(inner)
+            saved = util.in_edit
+            if edited:
+                self.obj.Label = edited
+                util.in_edit = lambda: self.obj
+            try:
+                Gui.Control.showDialog(self.panel)
+                fc.wait_for(lambda: fc.panel() is not None)
+                fc.pump(0.6)
+                self.assertEqual(fc.card().grip.text, want, (inner, edited))
+            finally:
+                util.in_edit = saved
+                Gui.Control.closeDialog()
+                fc.pump()
+
     # ------------------------------------------------------------------- nothing is lost
     def testAControlNoRowPlacesIsUnderMore(self):
         """A shown control the spec forgets is listed, logged and shown under More"""

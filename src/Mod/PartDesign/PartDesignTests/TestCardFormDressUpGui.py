@@ -250,6 +250,7 @@ class TestCardFormFilletGui(DressUpForm, unittest.TestCase):
         """No control is lost or unplaced: as it opens, with all edges used, "More" open"""
         form = self.open()
         self.assertEqual(fc.problems(), [])
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         self.assertEqual(fc.problems(), [], "all edges")
         fc.put("checkBoxUseAllEdges", False)
@@ -260,29 +261,46 @@ class TestCardFormFilletGui(DressUpForm, unittest.TestCase):
         fc.cancel()
 
     def testTheRowsAreOnshapes(self):
-        """The edges first, the radius, tangent propagation, the preview; "Use all edges" switches
-        the list off and leaves it shown"""
+        """Onshape's order (onshape-facts ora20): the edges, tangent propagation, the radius, the
+        preview; "Use all edges", which Onshape has not, under "More": it switches the list off
+        and leaves it shown"""
         self.open()
         self.assertEqual(
             fc.rows(),
             [
                 ("fieldBase",),
-                ("checkBoxUseAllEdges",),
-                ("filletRadius",),
                 ("checkBoxTangentPropagation",),
+                ("filletRadius",),
                 ("opacitySlider",),
             ],
         )
-        for name in ("fieldBase", "checkBoxUseAllEdges", "checkBoxTangentPropagation", "filletRadius"):
+        self.assertFalse(fc.shown("checkBoxUseAllEdges"), '"Use all edges" is not under "More"')
+        for name in ("fieldBase", "checkBoxTangentPropagation", "filletRadius"):
             self.assertTrue(fc.shown(name), name)
         self.assertFalse(fc.shown("studioPicks"))
         self.assertEqual(self.listed("fieldBase"), [self.edge])
         self.assertTrue(fc.widget("fieldBase").isEnabled())
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         self.assertTrue(fc.shown("fieldBase"))
         self.assertFalse(fc.widget("fieldBase").isEnabled())
         fc.put("checkBoxUseAllEdges", False)
         self.assertTrue(fc.widget("fieldBase").isEnabled())
+        fc.cancel()
+
+    def testUsingAllEdgesOpensMore(self):
+        """A feature that uses all edges opens with "More" open and the box shown, ticked; one
+        that does not opens folded (ops#1442), and the user's own setting is not touched"""
+        form = self.open()
+        self.assertFalse(form.more_open())
+        fc.cancel()
+        self.feature.UseAllEdges = True
+        self.doc.recompute()
+        form = self.open()
+        self.assertTrue(form.more_open(), '"More" is folded over "Use all edges" in use')
+        self.assertTrue(fc.shown("checkBoxUseAllEdges"))
+        self.assertTrue(fc.widget("checkBoxUseAllEdges").isChecked())
+        self.assertFalse(util.prefs("CardMore").GetBool(form.key, False))
         fc.cancel()
 
     def testEachFieldDrivesItsProperty(self):
@@ -296,6 +314,7 @@ class TestCardFormFilletGui(DressUpForm, unittest.TestCase):
         fc.put("checkBoxTangentPropagation", True)
         self.assertTrue(self.feature.TangentPropagation)
         self.assertFalse(self.feature.UseAllEdges)
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         self.assertTrue(self.feature.UseAllEdges)
         fc.put("checkBoxUseAllEdges", False)
@@ -311,6 +330,7 @@ class TestCardFormFilletGui(DressUpForm, unittest.TestCase):
     def change(self):
         fc.put("filletRadius", 2.0)
         fc.put("checkBoxTangentPropagation", False)
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         fc.put("checkBoxUseAllEdges", False)
         self.arm("fieldBase")
@@ -357,6 +377,7 @@ class TestCardFormChamferGui(DressUpForm, unittest.TestCase):
         for index in range(3):
             fc.put("chamferType", index)
             self.assertEqual(fc.problems(), [], "type %d" % index)
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         self.assertEqual(fc.problems(), [], "all edges")
         fc.put("checkBoxUseAllEdges", False)
@@ -368,7 +389,7 @@ class TestCardFormChamferGui(DressUpForm, unittest.TestCase):
         """Equal distance: one distance, the arrow off. Two distances: the second distance.
         Distance and angle: the angle. Each entry of the type box sets ChamferType"""
         self.open()
-        top = [("fieldBase",), ("checkBoxUseAllEdges",), ("chamferType",), ("chamferSize", "flipDirection")]
+        top = [("fieldBase",), ("chamferType",), ("chamferSize", "flipDirection")]
         end = [("checkBoxTangentPropagation",), ("opacitySlider",)]
         fc.put("chamferType", 1)
         fc.put("chamferType", 0)
@@ -395,6 +416,21 @@ class TestCardFormChamferGui(DressUpForm, unittest.TestCase):
         self.assertEqual(self.listed("fieldBase"), [self.edge])
         fc.cancel()
         self.assertEqual(self.feature.ChamferType, self.TYPES[0])
+
+    def testUsingAllEdgesOpensMore(self):
+        """A feature that uses all edges opens with "More" open and the box shown, ticked; one
+        that does not opens folded (ops#1442), and the user's own setting is not touched"""
+        form = self.open()
+        self.assertFalse(form.more_open())
+        fc.cancel()
+        self.feature.UseAllEdges = True
+        self.doc.recompute()
+        form = self.open()
+        self.assertTrue(form.more_open(), '"More" is folded over "Use all edges" in use')
+        self.assertTrue(fc.shown("checkBoxUseAllEdges"))
+        self.assertTrue(fc.widget("checkBoxUseAllEdges").isChecked())
+        self.assertFalse(util.prefs("CardMore").GetBool(form.key, False))
+        fc.cancel()
 
     def testEachFieldDrivesItsProperty(self):
         """Type, the distances, the angle, the arrow, tangent propagation, all edges, a second
@@ -430,6 +466,7 @@ class TestCardFormChamferGui(DressUpForm, unittest.TestCase):
         self.assertFalse(self.feature.TangentPropagation)
         fc.put("checkBoxTangentPropagation", True)
         self.assertTrue(self.feature.TangentPropagation)
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         self.assertTrue(self.feature.UseAllEdges)
         self.assertFalse(fc.widget("fieldBase").isEnabled())
@@ -455,6 +492,7 @@ class TestCardFormChamferGui(DressUpForm, unittest.TestCase):
         fc.put("chamferType", 2)
         fc.put("chamferAngle", 60.0)
         fc.put("checkBoxTangentPropagation", False)
+        fc.unfold()  # "Use all edges" is under "More" (Onshape has none)
         fc.put("checkBoxUseAllEdges", True)
         fc.put("checkBoxUseAllEdges", False)
         self.arm("fieldBase")
