@@ -3659,8 +3659,13 @@ void ReferenceFieldGroup::disarm()
     }
 }
 
+// The popup open when a field was last armed (a combo box's list whose choice armed it), or none:
+// the focus that popup gives back as it closes doesn't disarm the field (ops#1403, ops#1447)
+static QPointer<QWidget> armedInPopup;
+
 void ReferenceFieldGroup::fieldArming(ReferenceField* field)
 {
+    armedInPopup = QApplication::activePopupWidget();
     for (ReferenceField* other : fields()) {
         if (other != field) {
             other->setArmed(false);
@@ -3668,9 +3673,18 @@ void ReferenceFieldGroup::fieldArming(ReferenceField* field)
     }
 }
 
-void ReferenceFieldGroup::onFocusChanged(QWidget* /*old*/, QWidget* now)
+void ReferenceFieldGroup::onFocusChanged(QWidget* old, QWidget* now)
 {
     if (!now) {
+        return;
+    }
+    // The focus given back by the popup whose choice armed a field is no new input. On macOS a
+    // combo box's list fades out after its choice is made, so the focus comes back to the panel
+    // after the direction box's "Select reference" armed the hidden field (ops#1403). Any other
+    // popup's focus-back (another combo box of the panel chosen on macOS, where a combo box takes
+    // no focus by a click) still disarms. Before the fields and the card form's inputs alike
+    if (old && armedInPopup && old->window() == armedInPopup && now->window() != armedInPopup) {
+        armedInPopup = nullptr;
         return;
     }
     for (ReferenceField* field : fields()) {
