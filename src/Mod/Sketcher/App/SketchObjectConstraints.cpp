@@ -950,6 +950,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastNotApplied.clear();
     lastSolveAccepted = false;
     solvedSketch.setSkippedConstraints({});
+    solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
 
     // if updateGeoAfterSolving=false, the solver information is updated, but the Sketch is nothing
     // updated. It is useful to avoid triggering an OnChange when the goeometry did not change but
@@ -998,30 +999,34 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         err = -5;
     }
     else {
-        // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
-        lastSolverStatus = solveLadder();
-        if (lastSolverStatus != 0) {
-            lastSolverStatus = solvedSketch.solve();
-        }
-        if (lastSolverStatus != 0 && !lastSolvedDatums.empty()) {
-            // FreeCAD-CH (ops#658): a changed datum the solver can't reach at once (an arc Angle
-            // 270 -> 72 degrees at r 4 m) is ramped from the value the drawn geometry was solved
-            // with. Only after the solve failed: every sketch that solves today solves the same.
-            std::map<const Constraint*, double> from;
-            const std::vector<Constraint*>& constraints = Constraints.getValues();
-            const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
-            for (std::size_t i = 0; i < count; ++i) {
-                const Constraint* c = constraints[i];
-                const auto& [identity, solvedWith] = lastSolvedDatums[i];
-                if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
-                    && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
-                    from.emplace(c, solvedWith);
+        // the solve sequence, run again by the B2 retry below
+        auto runSolve = [&]() {
+            // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
+            lastSolverStatus = solveLadder();
+            if (lastSolverStatus != 0) {
+                lastSolverStatus = solvedSketch.solve();
+            }
+            if (lastSolverStatus != 0 && !lastSolvedDatums.empty()) {
+                // FreeCAD-CH (ops#658): a changed datum the solver can't reach at once (an arc Angle
+                // 270 -> 72 degrees at r 4 m) is ramped from the value the drawn geometry was solved
+                // with. Only after the solve failed: every sketch that solves today solves the same.
+                std::map<const Constraint*, double> from;
+                const std::vector<Constraint*>& constraints = Constraints.getValues();
+                const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+                for (std::size_t i = 0; i < count; ++i) {
+                    const Constraint* c = constraints[i];
+                    const auto& [identity, solvedWith] = lastSolvedDatums[i];
+                    if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
+                        && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
+                        from.emplace(c, solvedWith);
+                    }
+                }
+                if (!from.empty()) {
+                    lastSolverStatus = solvedSketch.solveByContinuation(from);
                 }
             }
-            if (!from.empty()) {
-                lastSolverStatus = solvedSketch.solveByContinuation(from);
-            }
-        }
+        };
+        runSolve();
         if (lastSolverStatus != 0) {// solving
             err = -1;
         }
@@ -1040,6 +1045,50 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 });
             if (allHold) {
                 err = 0;
+            }
+            else {
+                // FreeCAD-CH (ops#1455, B2): the diagnosis called a two-equation tag fully
+                // redundant because its trial met the solver's 1e-5, though only one of its
+                // equations repeats the others; the real solve then leaves the other free and
+                // misses 1e-7. Diagnose once more leaving at most one equation out per dependent
+                // group, and solve again. Accepted only if every driving constraint holds to
+                // 1e-7 (one equation of a repeat stays in the solve, where least squares could
+                // absorb a disagreement); otherwise today's path, which sets the sketch up anew.
+                solvedSketch.setRedundancyByEquation(true);
+                const int retryDoF = solvedSketch.setUpSketch(
+                    getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+                bool accepted = false;
+                if (!solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+                    && retryDoF >= 0) {
+                    runSolve();
+                    if (lastSolverStatus == 0) {
+                        const std::map<int, double> errors =
+                            solvedSketch.calculateConstraintErrors();
+                        const std::vector<Constraint*>& constraints = Constraints.getValues();
+                        accepted = true;
+                        for (std::size_t i = 0; i < constraints.size() && accepted; ++i) {
+                            if (!constraints[i]->isDriving || !constraints[i]->isActive) {
+                                continue;
+                            }
+                            const auto found = errors.find(static_cast<int>(i) + 1);
+                            if (found != errors.end() && !std::isnan(found->second)
+                                && !(std::abs(found->second) < 1e-7)) {
+                                accepted = false;
+                            }
+                        }
+                    }
+                }
+                // the flag lives only inside this call (moveGeometries and the auto-constraint
+                // trials set up without a reset)
+                solvedSketch.setRedundancyByEquation(false);
+                if (accepted) {
+                    lastDoF = retryDoF;
+                    retrieveSolverDiagnostics();
+                    err = 0;
+                }
+                else {
+                    lastSolverStatus = 0;  // err stays -2: solved around below
+                }
             }
         }
     }
@@ -1778,6 +1827,7 @@ int SketchObject::setUpSketch()
     // FreeCAD-CH (ops#640): the full diagnosis (constraint numbers may have changed since the
     // last solve left some out); the next solve leaves a conflict out again
     solvedSketch.setSkippedConstraints({});
+    solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
     lastDoF = solvedSketch.setUpSketch(
         getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
 

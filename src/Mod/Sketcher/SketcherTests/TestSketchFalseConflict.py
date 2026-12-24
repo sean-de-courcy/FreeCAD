@@ -114,3 +114,133 @@ class TestSketchFalseConflict(unittest.TestCase):
         sk, _ = self._t2(1.05, extra=1.10)
         self.assertNotEqual(sk.solve(), 0)
         self.assertEqual(list(sk.ConflictingConstraints), [4, 5])
+
+    # FreeCAD-CH (ops#1455 B2): a Coincident called fully redundant whose freed point then misses
+    # the 1e-7 bar. Designed case T3 (notes/sketcher-b2-break-causes-1455.md): S0 holds two
+    # circles at the origin, radius 32 and 30; S1 draws the annular sector between them (both as
+    # external geometry) whose outer chord is 2, with its mid-line and mid-arc. Changing the outer
+    # radius scales the sector: a solution exists for every radius.
+
+    def _t3(self, rot=0.0, rout=32.0, rin=30.0, w=2.0, arc_radius=None):
+        """T3 turned `rot` degrees about the origin; `arc_radius` adds a Radius on arc 2."""
+        C = Sketcher.Constraint
+        s0 = self.doc.addObject("Sketcher::SketchObject", "S0")
+        s0.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), rout))
+        s0.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), rin))
+        s0.addConstraint(
+            [
+                C("Coincident", 0, 3, -1, 1),
+                C("Coincident", 1, 3, -1, 1),
+                C("Radius", 0, rout),
+                C("Radius", 1, rin),
+            ]
+        )
+        self.doc.recompute()
+        sk = self.doc.addObject("Sketcher::SketchObject", "S1")
+        r = math.radians(rot)
+        th = 2 * math.asin(w / (2 * rout))
+        rm = (rin + rout) / 2
+        u, v = _unit(rot + math.degrees(th)), _unit(rot)
+        o = V(0, 0, 0)
+        sk.addGeometry(Part.LineSegment(u * rin, u * rout))  # 0
+        sk.addGeometry(Part.LineSegment(v * rin, v * rout))  # 1
+        sk.addGeometry(Part.ArcOfCircle(Part.Circle(o, V(0, 0, 1), rout), r, r + th))  # 2
+        sk.addGeometry(Part.ArcOfCircle(Part.Circle(o, V(0, 0, 1), rm), r, r + th))  # 3
+        sk.addGeometry(Part.LineSegment(o, u * rin))  # 4
+        sk.addGeometry(Part.LineSegment(o, v * rin))  # 5
+        sk.addGeometry(Part.LineSegment(u * rm, v * rm))  # 6
+        sk.addExternal(s0.Name, "Edge1")
+        sk.addExternal(s0.Name, "Edge2")
+        constraints = [
+            C("Coincident", 4, 1, -3, 3),
+            C("PointOnObject", 4, 2, -4),
+            C("Coincident", 5, 1, 4, 1),
+            C("PointOnObject", 5, 2, -4),
+            C("Coincident", 0, 1, 4, 2),
+            C("Parallel", 0, 4),
+            C("PointOnObject", 0, 2, -3),
+            C("Coincident", 1, 1, 5, 2),
+            C("PointOnObject", 1, 2, -3),
+            C("Parallel", 1, 5),
+            C("Coincident", 2, 3, 5, 1),
+            C("Coincident", 2, 1, 1, 2),
+            C("Coincident", 2, 2, 0, 2),
+            C("Horizontal", 5) if rot == 0 else C("Angle", 5, r),
+            C("Coincident", 3, 3, 4, 1),
+            C("Symmetric", 0, 1, 0, 2, 6, 1),
+            C("PointOnObject", 6, 2, 1),
+            C("Symmetric", 1, 1, 1, 2, 6, 2),
+            C("Coincident", 3, 1, 6, 2),
+            C("Coincident", 3, 2, 6, 1),
+            C("Distance", 0, 2, 1, 2, w),
+        ]
+        if arc_radius is not None:
+            constraints.append(C("Radius", 2, arc_radius))
+        sk.addConstraint(constraints)
+        self.doc.recompute()
+        return s0, sk
+
+    def _t3_edit(self, s0, rout):
+        s0.setDatum(2, App.Units.Quantity("%.9g mm" % rout))
+        self.doc.recompute()
+
+    def _check_t3(self, sk, rout, w=2.0):
+        """The sector at the outer radius `rout`: corners on the circle, chord `w`, arc 2 on them."""
+        g = sk.Geometry
+        e0, e1 = g[0].EndPoint, g[1].EndPoint
+        self.assertAlmostEqual(e0.Length, rout, delta=EXACT)
+        self.assertAlmostEqual(e1.Length, rout, delta=EXACT)
+        self.assertAlmostEqual((e0 - e1).Length, w, delta=EXACT)
+        self.assertAlmostEqual(g[2].Radius, rout, delta=EXACT)
+        self.assertLess((g[2].EndPoint - e0).Length, EXACT)
+        self.assertLess((g[2].StartPoint - e1).Length, EXACT)
+
+    def _check_t3_solves(self, rout, rot=0.0):
+        """Read after the recompute (the retry's redundancy lists are not pinned: skeptic 3)."""
+        s0, sk = self._t3(rot)
+        self._t3_edit(s0, rout)
+        what = "T3 at %g, turned %g deg" % (rout, rot)
+        self.assertNotIn("Warning", sk.State, what)
+        self.assertNotIn("Invalid", sk.State, what)
+        self.assertEqual(list(sk.ConflictingConstraints), [], what)
+        self._check_t3(sk, rout)
+        return sk
+
+    def testB2SmallRadiusChangeSolves(self):
+        """The B2 edit: outer radius 32 to 32.032 (Warning, conflicting [7, 9] before the fix)."""
+        sk = self._check_t3_solves(32.032)
+        # a second solve and a drag keep the solution
+        self.assertEqual(sk.solve(), 0)
+        self._check_t3(sk, 32.032)
+        sk.moveGeometry(6, 1, V(0.1, 0.1, 0), True)
+        sk.solve()
+        self._check_t3(sk, 32.032)
+
+    def testB2BandSolves(self):
+        """The rest of the band that broke (0.0032 to 0.11), and the figure turned 90 deg."""
+        for rout in (32.0032, 32.09, 32.11):
+            self._check_t3_solves(rout)
+        self._check_t3_solves(32.032, rot=90.0)
+
+    def testB2GuardsKeepSolving(self):
+        """Solved before the fix: the base (Coincident 13 and Symmetric 17 fully redundant), a
+        change of 0.2 and the figure turned 86.5 deg (both on the trial's 1e-5 threshold: only
+        "solves" is pinned)."""
+        s0, sk = self._t3()
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(list(sk.RedundantConstraints), [13, 17])
+        self.assertEqual(list(sk.ConflictingConstraints), [])
+        self._check_t3(sk, 32.0)
+        self._check_t3_solves(32.2)
+        self._check_t3_solves(32.032, rot=86.5)
+
+    def testB2DisagreeingRepeatRefused(self):
+        """A Radius on arc 2 at the circle's radius + 1e-6 repeats the circle through the
+        two-equation Coincident and disagrees: refused as before the fix (over-constrained, every
+        constraint of the sector but the two Parallels, Horizontal(5) and the chord in conflict)."""
+        s0, sk = self._t3(arc_radius=32.0 + 1e-6)
+        self.assertEqual(sk.solve(), -4)
+        self.assertEqual(
+            list(sk.ConflictingConstraints),
+            [1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17, 18, 19, 20, 22],
+        )

@@ -162,6 +162,17 @@ public:
     {
         return skippedConstraints;
     }
+    /// FreeCAD-CH (ops#1455, B2): the next setUpSketch diagnoses with at most one equation left
+    /// out per dependent group (SketchObject::solve's retry only, cleared before it returns)
+    void setRedundancyByEquation(bool byEquation)
+    {
+        redundancyByEquation = byEquation;
+        GCSsys.setRedundancyByEquation(byEquation);
+    }
+    bool getRedundancyByEquation() const
+    {
+        return redundancyByEquation;
+    }
 
     // Inline methods
     inline bool hasConflicts() const
@@ -664,6 +675,7 @@ private:
     int ConstraintsCounter;
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
+    bool redundancyByEquation = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;
