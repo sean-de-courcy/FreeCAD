@@ -46,6 +46,7 @@
 #include <App/MappedName.h>
 #include <App/NameTable.h>
 #include <App/ObjectIdentifier.h>
+#include <App/RecomputeCall.h>
 #include <Base/Console.h>
 #include <Base/Exception.h>
 #include <Base/FileInfo.h>
@@ -340,9 +341,11 @@ void PropertyPartShape::aboutToSetValue()
 
 void PropertyPartShape::hasSetValue()
 {
-    // A write that brings another geometry is no longer the file's (ops#1491)
+    // A write that brings another geometry is no longer the file's, and blocks its owner's
+    // retry in this recompute call (ops#1491)
     if (_Shape.getShape().TShape().get() != _tshapeBefore) {
         _fromFile = false;
+        App::noteNewGeometryInRecompute(freecad_cast<App::DocumentObject*>(getContainer()));
     }
     _tshapeBefore = nullptr;
     PropertyComplexGeoData::hasSetValue();

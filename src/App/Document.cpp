@@ -33,6 +33,7 @@
 #include <new>
 #include <string>
 #include <map>
+#include <mutex>
 #include <vector>
 #include <list>
 #include <algorithm>
@@ -100,6 +101,7 @@
 #include "NamingRevision.h"
 #include "RecomputeContinuation.h"
 #include "RecomputeThread.h"
+#include "RecomputeCall.h"
 #include "StringHasher.h"
 #include "Transactions.h"
 
@@ -557,6 +559,118 @@ namespace
 // The RecomputeHop whose slots this thread runs, innermost (ops#349)
 thread_local const RecomputeHop* runningHop = nullptr;
 }  // namespace
+
+namespace
+{
+// FreeCAD-CH (ops#1491, notes\dressup-alone-old-base-1491.md 9.2, 9.6): what ran, and whose
+// Shape took new geometry, in the recompute call open on this thread. A call is the outermost
+// recompute() or recomputeFeature() on the thread with all it starts: nested calls inside an
+// execute(), another document's, a retry's recompute(). Records are made only while one is open,
+// so a Python write between two calls is in none
+struct CallRecords
+{
+    bool open {false};
+    std::set<const DocumentObject*> ran;
+    std::set<const DocumentObject*> wrote;
+};
+thread_local CallRecords callRecordsHere;
+// The open calls' records by their thread's recomputingHere: the slots a RecomputeHop runs on
+// another thread, while this one waits, record into this thread's call
+std::mutex callRecordsMutex;
+std::map<const std::vector<const Document*>*, CallRecords*> callRecordsByThread;
+
+CallRecords& callRecords()
+{
+    if (runningHop) {
+        const std::lock_guard lock(callRecordsMutex);
+        auto it = callRecordsByThread.find(runningHop->recomputing);
+        if (it != callRecordsByThread.end()) {
+            return *it->second;
+        }
+    }
+    return callRecordsHere;
+}
+
+// Opens the call's records when no call is open on this thread; nested ones change nothing
+class RecomputeCall
+{
+public:
+    RecomputeCall()
+        : records(callRecords())
+    {
+        if (records.open || isRecomputingOnThisThread()) {
+            return;
+        }
+        records.ran.clear();
+        records.wrote.clear();
+        records.open = true;
+        owner = true;
+        const std::lock_guard lock(callRecordsMutex);
+        callRecordsByThread[&recomputingHere] = &records;
+    }
+    ~RecomputeCall()
+    {
+        if (!owner) {
+            return;
+        }
+        {
+            const std::lock_guard lock(callRecordsMutex);
+            callRecordsByThread.erase(&recomputingHere);
+        }
+        records.open = false;
+        records.ran.clear();
+        records.wrote.clear();
+    }
+    RecomputeCall(const RecomputeCall&) = delete;
+    RecomputeCall& operator=(const RecomputeCall&) = delete;
+
+private:
+    CallRecords& records;
+    bool owner {false};
+};
+
+void noteRanInRecompute(const DocumentObject* obj)
+{
+    auto& records = callRecords();
+    if (records.open) {
+        records.ran.insert(obj);
+    }
+}
+
+// Whether a refusal of `feature` on the file inputs `inputs` may be held for a retry (9.2): the
+// retry runs nothing a second time in this call. Not when the feature's run wrote new geometry,
+// nor when a taken input or a dependant of one, other than the feature, has run in it
+bool mayHoldForRetry(const DocumentObject* feature, const std::vector<DocumentObject*>& inputs)
+{
+    const auto& records = callRecords();
+    if (!records.open || records.wrote.contains(feature)) {
+        return false;
+    }
+    std::set<const DocumentObject*> seen;
+    std::vector<const DocumentObject*> todo(inputs.begin(), inputs.end());
+    while (!todo.empty()) {
+        auto obj = todo.back();
+        todo.pop_back();
+        if (!seen.insert(obj).second) {
+            continue;
+        }
+        if (obj != feature && records.ran.contains(obj)) {
+            return false;
+        }
+        const auto& above = obj->getInList();
+        todo.insert(todo.end(), above.begin(), above.end());
+    }
+    return true;
+}
+}  // namespace
+
+void App::noteNewGeometryInRecompute(const DocumentObject* obj)
+{
+    auto& records = callRecords();
+    if (records.open && obj) {
+        records.wrote.insert(obj);
+    }
+}
 
 RecomputeHop::RecomputeHop()
     : worker(isRecomputeWorkerThread())
@@ -5333,6 +5447,8 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         int options)
 {
     ZoneScoped;
+    // FreeCAD-CH (ops#1491): what runs and writes in this call, when it is the outermost
+    const RecomputeCall call;
 
     // Recompute can execute Python-backed features. Keep the GIL for the full
     // recompute so async recompute still serializes Python execution the same
@@ -5591,8 +5707,10 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                                 idx = first - 1;
                                 continue;
                             }
-                            // None of them in this recompute: it fails as it would without
-                            res = _recomputeFeature(obj);
+                            // None of them in this recompute (DepNoXLinked): booked with the
+                            // sentence, not run again (notes 9.6)
+                            bookPendingRefusal(obj);
+                            res = 1;
                         }
                         if (res == 0 && steppedBack) {
                             // Made on its second run: no longer one this recompute left unmade
@@ -6283,8 +6401,10 @@ bool Document::bookPendingRefusal(DocumentObject* obj)
     if (it == d->pendingRefusal.end()) {
         return false;
     }
-    std::unique_ptr<DocumentObjectExecReturn> ret = std::move(it->second.first);
-    const bool print = it->second.second;
+    std::unique_ptr<DocumentObjectExecReturn> ret = std::move(it->second.ret);
+    const bool print = it->second.print;
+    // Its retry didn't come in this call: the same request in the next one is the cure
+    ret->Why += it->second.ask;
     d->pendingRefusal.erase(it);
     if (print) {
         Base::Console().error("%s: %s\n", obj->getFullName().c_str(), ret->Why.c_str());
@@ -6306,22 +6426,35 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     clearWarning(Feat);
     // A refusal held for a retry is dropped by any later run (ops#1491)
     d->pendingRefusal.erase(Feat);
+    noteRanInRecompute(Feat);
 
     // FreeCAD-CH (ops#1491): an ordinary refusal of the feature's own run (not an abort, out of
     // memory or an expression's error), with file inputs, is held under Auto: nothing of it is
-    // booked, and the caller recomputes the inputs and runs it again. Under Ask its text says how
+    // booked, and the caller recomputes the inputs and runs it again, when that runs nothing twice
+    // in this call (mayHoldForRetry()). Under Ask, or when it would, its text says how
     std::vector<DocumentObject*> inputs;
-    int policy = 0;
+    // Whether the refusal is held (Auto, and the retry would run nothing twice in this call)
+    bool held = false;
     const auto onFileInputs = [&]() {
         if (!fileInputs || !Feat->retriesOnFileInputs()) {
             return false;
         }
-        policy = fileInputRetryPolicy();
+        const int policy = fileInputRetryPolicy();
         if (policy == 0) {
             return false;
         }
         inputs = fileInputsOf(Feat);
-        return !inputs.empty();
+        if (inputs.empty()) {
+            return false;
+        }
+        // notes\dressup-alone-old-base-1491.md 9.2: otherwise booked with Ask's sentence
+        held = policy == 2 && mayHoldForRetry(Feat, inputs);
+        if (policy == 2 && !held) {
+            FC_LOG("Refusal of " << Feat->getFullName()
+                                 << " not held: it wrote new geometry, or an input or a dependant"
+                                    " of one ran in this call");
+        }
+        return true;
     };
     const auto askText = [&]() {
         return " Objects before it hold the shapes read from the file ("
@@ -6330,7 +6463,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     };
     const auto hold = [&](DocumentObjectExecReturn* ret, bool print) {
         ret->Which = Feat;
-        d->pendingRefusal[Feat] = {std::unique_ptr<DocumentObjectExecReturn>(ret), print};
+        d->pendingRefusal[Feat] = {std::unique_ptr<DocumentObjectExecReturn>(ret), print, askText()};
         *fileInputs = inputs;
         FC_LOG("Refusal of " << Feat->getFullName() << " held: " << inputs.size()
                              << " file inputs to recompute");
@@ -6366,7 +6499,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     catch (Base::Exception& e) {
         std::string why = e.what();
         if (inFeature && onFileInputs()) {
-            if (policy == 2) {
+            if (held) {
                 return hold(new DocumentObjectExecReturn(why, Feat), true);
             }
             why += askText();
@@ -6379,7 +6512,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     catch (std::exception& e) {
         std::string why = e.what();
         if (inFeature && onFileInputs()) {
-            if (policy == 2) {
+            if (held) {
                 return hold(new DocumentObjectExecReturn(why, Feat), true);
             }
             why += askText();
@@ -6404,7 +6537,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     else {
         returnCode->Which = Feat;
         if (inFeature && onFileInputs()) {
-            if (policy == 2) {
+            if (held) {
                 return hold(returnCode, false);
             }
             returnCode->Why += askText();
@@ -6422,6 +6555,8 @@ bool Document::recomputeFeature(DocumentObject* feature, bool recursive)
     if (!feature->isAttachedToDocument()) {
         return false;
     }
+    // FreeCAD-CH (ops#1491): the feature alone and its retry's recompute() are one call
+    const RecomputeCall call;
 
     if (recursive) {
         // FreeCAD-CH (ops#640): the log is left to recompute(), which keeps the text of a failure
