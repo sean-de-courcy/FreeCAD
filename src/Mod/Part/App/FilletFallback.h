@@ -785,6 +785,15 @@ PartExport bool kinkedContour(
     std::vector<std::vector<TopoDS_Shape>>* runs = nullptr
 );
 
+/** ops#1471 F081: the vertices where a fillet's arc run-on (PartDesign's takeArcRunOns) carries on
+ * into a straight neighbour it crosses at under OCCT's chain tolerance (0.01 rad). The run-on puts
+ * the base's material back in a 2r by 2r column there and cuts its torus in it, so OCCT's tooth at
+ * the turn is replaced: kinkedContour() passes a turn under 0.01 rad at these vertices. Set for
+ * one build by the fillet feature, which puts the returned (previous) list back after it; this
+ * thread only.
+ */
+PartExport std::vector<TopoDS_Shape> setRunOnCrossings(std::vector<TopoDS_Shape> vertices);
+
 /// Names a construction as through the fillet's own history (op), from base, into result
 PartExport void finish(
     TopoShape& result,

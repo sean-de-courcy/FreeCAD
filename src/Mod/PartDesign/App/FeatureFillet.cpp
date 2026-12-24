@@ -111,7 +111,8 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
     const Part::TopoShape& base,
     std::vector<Part::TopoShape>& edges,
     std::vector<Part::TopoShape>& runOut,
-    double radius
+    double radius,
+    std::vector<TopoDS_Shape>* crossings = nullptr
 );
 PartDesignExport Part::TopoShape applyArcRunOns(
     Part::TopoShape shape,
@@ -470,9 +471,25 @@ App::DocumentObjectExecReturn* Fillet::buildShape(
         : takeChainedEdges(baseShape, edges, radius);
     // ops#883: an arc's round runs on along its torus past an unpicked straight neighbour;
     // OCCT rounds the arc with the others, then the neighbour's corner is put back and cut
+    // ops#1471 F081: where a run-on crosses its neighbour at a slight turn, its column
+    // replaces OCCT's tooth there, so the fillet's kink check passes the turn (this build only)
+    std::vector<TopoDS_Shape> crossings;
     const auto arcRunOns = runOut.empty()
         ? std::vector<std::array<TopoDS_Shape, 3>>()
-        : takeArcRunOns(baseShape, edges, runOut, radius);
+        : takeArcRunOns(baseShape, edges, runOut, radius, &crossings);
+    struct CrossingsGuard
+    {
+        explicit CrossingsGuard(std::vector<TopoDS_Shape> vertices)
+            : previous(Part::FilletFallback::setRunOnCrossings(std::move(vertices)))
+        {}
+        ~CrossingsGuard()
+        {
+            Part::FilletFallback::setRunOnCrossings(std::move(previous));
+        }
+        CrossingsGuard(const CrossingsGuard&) = delete;
+        CrossingsGuard& operator=(const CrossingsGuard&) = delete;
+        std::vector<TopoDS_Shape> previous;
+    } crossingsGuard(std::move(crossings));
     // ops#1374: the map of this call only
     mitred.reset();
     shape = makeTopoShape();

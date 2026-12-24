@@ -16,6 +16,7 @@
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 #include <BOPAlgo_GlueEnum.hxx>
 #include <BOPTools_AlgoTools.hxx>
@@ -37982,6 +37983,16 @@ bool contactOnPartOfAnEdge(
     return false;
 }
 
+namespace
+{
+thread_local std::vector<TopoDS_Shape> runOnCrossings;  // setRunOnCrossings()
+}
+
+std::vector<TopoDS_Shape> setRunOnCrossings(std::vector<TopoDS_Shape> vertices)
+{
+    return std::exchange(runOnCrossings, std::move(vertices));
+}
+
 bool kinkedContour(
     const std::vector<std::vector<TopoDS_Shape>>& contours,
     std::string* where,
@@ -38051,7 +38062,22 @@ bool kinkedContour(
                     }
                     // Carrying straight on, the two leave the vertex in opposite directions
                     const double turn = pi - out1.Angle(out2);
-                    if (turn > kink) {
+                    // ops#1471 F081: an arc run-on's crossing, whose column replaces the tooth
+                    const bool runOn = turn <= chain
+                        && std::any_of(runOnCrossings.begin(), runOnCrossings.end(),
+                                       [&](const TopoDS_Shape& v) {
+                                           // the fillet's input may be a copy of the base's;
+                                           // a loose vertex reaches no farther than 1e-4
+                                           const double reach = std::min(
+                                               1000 * linearTolerance,
+                                               std::max(BRep_Tool::Tolerance(TopoDS::Vertex(v)),
+                                                        BRep_Tool::Tolerance(vertex)));
+                                           return v.IsSame(vertex)
+                                               || BRep_Tool::Pnt(TopoDS::Vertex(v))
+                                                       .Distance(BRep_Tool::Pnt(vertex))
+                                                   <= reach;
+                                       });
+                    if (turn > kink && !runOn) {
                         if (where && !found) {
                             const gp_Pnt p = BRep_Tool::Pnt(vertex);
                             std::ostringstream text;

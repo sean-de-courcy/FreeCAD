@@ -2275,7 +2275,8 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
     const Part::TopoShape& base,
     std::vector<Part::TopoShape>& edges,
     std::vector<Part::TopoShape>& runOut,
-    double radius
+    double radius,
+    std::vector<TopoDS_Shape>* crossings
 )
 {
     constexpr double pi = 3.14159265358979323846;
@@ -2430,6 +2431,18 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
 
         // The tangent neighbours
         TopTools_IndexedMapOfShape neighbours;
+        // ops#1471 F081: the edges OCCT's contour of this arc carries on into, the chain
+        // takeChainedEdges put it here by
+        TopTools_IndexedMapOfShape contour;
+        {
+            BRepFilletAPI_MakeFillet maker(base.getShape());
+            maker.Add(radius, edge);
+            for (int c = 1; c <= maker.NbContours(); ++c) {
+                for (int i = 1; i <= maker.NbEdges(c); ++i) {
+                    contour.Add(maker.Edge(c, i));
+                }
+            }
+        }
         const TopoDS_Vertex ends[2] = {TopExp::FirstVertex(edge), TopExp::LastVertex(edge)};
         const double endParameters[2] = {first, last};
         for (int e = 0; e < 2; ++e) {
@@ -2444,6 +2457,7 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
             }
             const gp_Dir intoEdge = e == 0 ? gp_Dir(tangent) : gp_Dir(tangent.Reversed());
             TopoDS_Edge line;
+            bool lineCrossed = false;
             for (const auto& shape : vertexEdges.FindFromKey(ends[e])) {
                 const TopoDS_Edge& other = TopoDS::Edge(shape);
                 if (other.IsSame(edge) || (!line.IsNull() && other.IsSame(line))
@@ -2454,8 +2468,28 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                 gp_Pnt point;
                 gp_Vec direction;
                 otherCurve.D1(BRep_Tool::Parameter(ends[e], other), point, direction);
-                const bool tangential = direction.Magnitude() > Precision::Confusion()
-                    && std::abs(gp_Dir(direction).Dot(intoEdge)) > 1 - 1e-7;
+                // ops#1471 F081: tangent, or an edge OCCT's contour of the arc carries on into at
+                // under ChFi3d's angular tolerance (1e-2 rad): a wall the arc crosses at a small angle
+                // (an edit that moves the arc a micrometre off its tangent) is still the run-on
+                const double alignment = direction.Magnitude() > Precision::Confusion()
+                    ? std::abs(gp_Dir(direction).Dot(intoEdge))
+                    : 0.0;
+                // only an unpicked member, and only where the wall goes on outward of the circle (the
+                // arc bulging past it): a wall running on inside the circle would leave a fin.
+                // A crossing is a turn over the fillet's kink check's 1e-4 rad (kinkedContour): it
+                // takes the 2 r column and passes that check (setRunOnCrossings). Turns of 1e-4 to
+                // 4.5e-4 rad also pass the tangent test (1e-7 on the dot)
+                const bool slight = alignment > std::cos(1.0e-2) && alignment < std::cos(1.0e-4);
+                bool outward = false;
+                if (slight && contour.Contains(other) && !contains(picked, other)) {
+                    const gp_Vec away = BRep_Tool::Parameter(ends[e], other)
+                            <= (otherCurve.FirstParameter() + otherCurve.LastParameter()) / 2
+                        ? direction
+                        : direction.Reversed();
+                    const gp_Vec radial(centre, at);
+                    outward = away.Dot(radial - radial.Dot(gp_Vec(axisDir)) * gp_Vec(axisDir)) > 0;
+                }
+                const bool tangential = alignment > 1 - 1e-7 || outward;
                 if (!tangential) {
                     continue;
                 }
@@ -2464,6 +2498,7 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                     arcRunOnStop();
                 }
                 line = other;
+                lineCrossed = outward;
             }
             if (line.IsNull()) {
                 arcSpan.sharpEnds.push_back(ends[e]);
@@ -2517,6 +2552,9 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
                 }
             }
             neighbours.Add(line);
+            if (lineCrossed && crossings) {
+                crossings->push_back(ends[e]);
+            }
             // The column: the r by r square at the corner, into both planes, along the line from
             // r before the tangent vertex on past its far end until it leaves the body
             const gp_Dir along(gp_Vec(at, farPoint));
@@ -2525,19 +2563,24 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
             const gp_Dir into0 = intoFace(lineFaces[0], mid, along, lineProbe);
             const gp_Dir into1 = intoFace(lineFaces[1], mid, along, lineProbe);
             const gp_Pnt start = at.Translated(gp_Vec(along) * -radius);
+            // ops#1471 F081: at a crossing the column's far sides are 2 r into each plane, off the
+            // round's contact lines: at r, its side in the plane grazes the torus' contact (a circle
+            // R + d + r about the axis against a line at R + r), and OCCT's Booleans there are left
+            // invalid (d 1e-4)
+            const double side = lineCrossed ? 2 * radius : radius;
             BRepBuilderAPI_MakeWire square(
-                BRepBuilderAPI_MakeEdge(start, start.Translated(gp_Vec(into0) * radius)).Edge(),
+                BRepBuilderAPI_MakeEdge(start, start.Translated(gp_Vec(into0) * side)).Edge(),
                 BRepBuilderAPI_MakeEdge(
-                    start.Translated(gp_Vec(into0) * radius),
-                    start.Translated(gp_Vec(into0) * radius + gp_Vec(into1) * radius)
+                    start.Translated(gp_Vec(into0) * side),
+                    start.Translated(gp_Vec(into0) * side + gp_Vec(into1) * side)
                 )
                     .Edge(),
                 BRepBuilderAPI_MakeEdge(
-                    start.Translated(gp_Vec(into0) * radius + gp_Vec(into1) * radius),
-                    start.Translated(gp_Vec(into1) * radius)
+                    start.Translated(gp_Vec(into0) * side + gp_Vec(into1) * side),
+                    start.Translated(gp_Vec(into1) * side)
                 )
                     .Edge(),
-                BRepBuilderAPI_MakeEdge(start.Translated(gp_Vec(into1) * radius), start).Edge()
+                BRepBuilderAPI_MakeEdge(start.Translated(gp_Vec(into1) * side), start).Edge()
             );
             if (!square.IsDone()) {
                 arcRunOnStop();
@@ -2570,14 +2613,10 @@ PartDesignExport std::vector<std::array<TopoDS_Shape, 3>> takeArcRunOns(
         arcSpan.endColumn = runOns.size();
         spans.push_back(arcSpan);
         // OCCT's contour of the arc holds picked edges and these neighbours only
-        BRepFilletAPI_MakeFillet maker(base.getShape());
-        maker.Add(radius, edge);
-        for (int contour = 1; contour <= maker.NbContours(); ++contour) {
-            for (int i = 1; i <= maker.NbEdges(contour); ++i) {
-                const TopoDS_Edge& member = maker.Edge(contour, i);
-                if (!neighbours.Contains(member) && !contains(picked, member)) {
-                    arcRunOnStop();
-                }
+        for (int i = 1; i <= contour.Extent(); ++i) {
+            const TopoDS_Shape& member = contour(i);
+            if (!neighbours.Contains(member) && !contains(picked, member)) {
+                arcRunOnStop();
             }
         }
         edges.push_back(pick);
