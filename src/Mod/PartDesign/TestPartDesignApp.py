@@ -157,6 +157,7 @@ from PartDesignTests.TestFilletContractRoutes import (  # FreeCAD-CH, ops#1303
     TestFilletContractReport,
     TestFilletContractEnforced,
     TestFilletContractOlderBlend,
+    TestFilletContractValidReuse,
 )
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
