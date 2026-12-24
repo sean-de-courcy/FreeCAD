@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <charconv>
 #include <iomanip>
 #include <map>
 #include <optional>
@@ -3885,6 +3886,108 @@ void PropertyLinkSub::updateElementReference(DocumentObject* feature, bool rever
     }
 }
 
+// The fingerprint of a reference whose kept name remapMissingName() rewrote (ops#1489): its marks
+// (<ID>:<mark>) and its sources' keys (<ID>, <ID>.<property>) hold the same objects' IDs, and the
+// solver reads them against the document's objects (the pass-through test, the rules of a missing
+// reference with a name). A key with @<document> is another document's and is kept; a record
+// that does not parse is kept as it is
+static void remapFingerprintIds(std::string& text, const std::function<long(long)>& idOf)
+{
+    auto record = Data::ElementFingerprint::fromString(text);
+    if (!record.isValid() || (record.marks.empty() && record.sources.empty())) {
+        return;
+    }
+    bool changed = false;
+    for (auto& mark : record.marks) {
+        const long id = idOf(std::abs(mark.tag));
+        if (mark.tag != 0 && id != std::abs(mark.tag)) {
+            mark.tag = mark.tag < 0 ? -id : id;
+            changed = true;
+        }
+    }
+    for (auto& source : record.sources) {
+        const std::string& key = source.key;
+        if (key.find('@') != std::string::npos) {
+            continue;
+        }
+        long id = 0;
+        const char* last = key.data() + key.size();
+        const auto [end, error] = std::from_chars(key.data(), last, id);
+        if (error != std::errc() || id <= 0 || (end != last && *end != '.')) {
+            continue;
+        }
+        const long now = idOf(id);
+        if (now != id) {
+            source.key = std::to_string(now) + std::string(end, last);
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return;
+    }
+    // the solver finds a mark by binary search on its ID, and the copies' IDs follow the export's
+    // order, not the saved IDs'
+    sortMarks(record.marks);
+    // sorted by locus and key, as a record is taken (ElementFingerprint::sources)
+    std::stable_sort(record.sources.begin(), record.sources.end(), [](const auto& a, const auto& b) {
+        return a.locus != b.locus ? a.locus < b.locus : a.key < b.key;
+    });
+    const std::string rewritten = record.toString();
+    if (!rewritten.empty()) {
+        text = rewritten;
+    }
+}
+
+// One reference of remapMissingElementNames() (ops#1489): a missing-marked sub that kept its
+// mapped name takes the name remap gives for it, in the shadow and, where the sub is the mapped
+// name itself, in the sub
+static void remapMissingName(const PropertyLinkBase::MissingNameRemap& remap,
+                             const PropertyLinkBase::MissingIdRemap& ids,
+                             const App::DocumentObject* obj,
+                             std::string& sub,
+                             PropertyLinkBase::ShadowSub& shadow,
+                             std::string* fingerprint)
+{
+    if (!remap || !obj || !Data::hasMissingElement(shadow.oldName.c_str())) {
+        return;
+    }
+    const char* element = Data::findElementName(shadow.newName.c_str());
+    const char* mapped = element ? Data::isMappedElement(element) : nullptr;
+    const std::string bare = mapped ? bareMappedName(shadow.newName) : std::string();
+    if (bare.empty()) {
+        return;
+    }
+    const auto renamed = remap(obj, bare);
+    if (!renamed || renamed->empty() || *renamed == bare) {
+        return;
+    }
+    // bare is what follows the prefix, up to the index name's dot (bareMappedName())
+    std::string newName = shadow.newName;
+    newName.replace(static_cast<std::size_t>(mapped - shadow.newName.c_str()), bare.size(), *renamed);
+    if (sub == shadow.newName) {
+        sub = newName;
+    }
+    shadow.newName = std::move(newName);
+    if (fingerprint && ids) {
+        remapFingerprintIds(*fingerprint, [&](long id) {
+            return ids(obj, id);
+        });
+    }
+}
+
+void PropertyLinkSub::remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
+{
+    _ShadowSubList.resize(_cSubList.size());
+    for (std::size_t i = 0; i < _cSubList.size(); ++i) {
+        remapMissingName(remap,
+                         ids,
+                         _pcLinkSub,
+                         _cSubList[i],
+                         _ShadowSubList[i],
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+    }
+}
+
 bool PropertyLinkSub::updateElementFingerprints()
 {
     return _updateElementFingerprints(nullptr,
@@ -4504,6 +4607,17 @@ void PropertyLinkSub::Save(Base::Writer& writer) const
             writer.Stream() << encodeAttribute(exportSubName(exportName, _pcLinkSub, sub.c_str()));
             if (!shadow.oldName.empty() && shadow.newName == _cSubList[i]) {
                 writer.Stream() << "\" " ATTR_MAPPED "=\"1";
+            }
+            if (Data::hasMissingElement(sub.c_str())
+                && Data::hasMappedElementName(shadow.newName.c_str())) {
+                // A missing-marked reference has no element at its index, so the index alone gives its
+                // copy nothing to start from: the mapped name it kept goes along, as a normal save
+                // writes it, and the import puts the copies' IDs into it (ops#1489,
+                // remapMissingElementNames())
+                std::string shadowName;
+                writer.Stream() << "\" " ATTR_SHADOW "=\""
+                                << encodeAttribute(
+                                       exportSubName(shadowName, _pcLinkSub, shadow.newName.c_str()));
             }
         }
         else {
@@ -5516,6 +5630,19 @@ void PropertyLinkSubList::onContainerRestored()
     _updateElementFingerprints(nullptr, nullptr, &_lValueList, _lSubList, _ShadowSubList, _Fingerprints);
 }
 
+void PropertyLinkSubList::remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
+{
+    _ShadowSubList.resize(_lSubList.size());
+    for (std::size_t i = 0; i < _lSubList.size() && i < _lValueList.size(); ++i) {
+        remapMissingName(remap,
+                         ids,
+                         _lValueList[i],
+                         _lSubList[i],
+                         _ShadowSubList[i],
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+    }
+}
+
 bool PropertyLinkSubList::updateElementFingerprints()
 {
     return _updateElementFingerprints(nullptr,
@@ -5700,6 +5827,17 @@ void PropertyLinkSubList::Save(Base::Writer& writer) const
             writer.Stream() << encodeAttribute(exportSubName(exportName, obj, sub.c_str()));
             if (!shadow.oldName.empty() && _lSubList[i] == shadow.newName) {
                 writer.Stream() << "\" " ATTR_MAPPED "=\"1";
+            }
+            if (Data::hasMissingElement(sub.c_str())
+                && Data::hasMappedElementName(shadow.newName.c_str())) {
+                // A missing-marked reference has no element at its index, so the index alone gives its
+                // copy nothing to start from: the mapped name it kept goes along, as a normal save
+                // writes it, and the import puts the copies' IDs into it (ops#1489,
+                // remapMissingElementNames())
+                std::string shadowName;
+                writer.Stream() << "\" " ATTR_SHADOW "=\""
+                                << encodeAttribute(
+                                       exportSubName(shadowName, obj, shadow.newName.c_str()));
             }
         }
         else {
@@ -7923,6 +8061,19 @@ void PropertyXLink::updateElementReference(DocumentObject* feature, bool reverse
     }
 }
 
+void PropertyXLink::remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
+{
+    _ShadowSubList.resize(_SubList.size());
+    for (std::size_t i = 0; i < _SubList.size(); ++i) {
+        remapMissingName(remap,
+                         ids,
+                         _pcLink,
+                         _SubList[i],
+                         _ShadowSubList[i],
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+    }
+}
+
 bool PropertyXLink::updateElementFingerprints()
 {
     return _updateElementFingerprints(nullptr,
@@ -8084,6 +8235,17 @@ void PropertyXLink::Save(Base::Writer& writer) const
             if (!shadowSub.oldName.empty() && shadowSub.newName == subName) {
                 writer.Stream() << "\" " ATTR_MAPPED "=\"1";
             }
+            if (Data::hasMissingElement(sub.c_str())
+                && Data::hasMappedElementName(shadowSub.newName.c_str())) {
+                // A missing-marked reference has no element at its index, so the index alone gives its
+                // copy nothing to start from: the mapped name it kept goes along, as a normal save
+                // writes it, and the import puts the copies' IDs into it (ops#1489,
+                // remapMissingElementNames())
+                std::string shadowName;
+                writer.Stream() << "\" " ATTR_SHADOW "=\""
+                                << encodeAttribute(
+                                       exportSubName(shadowName, _pcLink, shadowSub.newName.c_str()));
+            }
         }
         else {
             writer.Stream() << "\" sub=\"" << encodeAttribute(sub);
@@ -8115,6 +8277,17 @@ void PropertyXLink::Save(Base::Writer& writer) const
                 writer.Stream() << encodeAttribute(exportSubName(exportName, _pcLink, sub.c_str()));
                 if (!shadow.oldName.empty() && shadow.newName == _SubList[i]) {
                     writer.Stream() << "\" " ATTR_MAPPED "=\"1";
+                }
+                if (Data::hasMissingElement(sub.c_str())
+                    && Data::hasMappedElementName(shadow.newName.c_str())) {
+                    // A missing-marked reference has no element at its index, so the index alone gives its
+                    // copy nothing to start from: the mapped name it kept goes along, as a normal save
+                    // writes it, and the import puts the copies' IDs into it (ops#1489,
+                    // remapMissingElementNames())
+                    std::string shadowName;
+                    writer.Stream() << "\" " ATTR_SHADOW "=\""
+                                    << encodeAttribute(
+                                           exportSubName(shadowName, _pcLink, shadow.newName.c_str()));
                 }
             }
             else {
@@ -9117,6 +9290,13 @@ void PropertyXLinkSubList::updateElementReference(DocumentObject* feature,
 {
     for (auto& l : _Links) {
         l.updateElementReference(feature, reverse, notify);
+    }
+}
+
+void PropertyXLinkSubList::remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
+{
+    for (auto& l : _Links) {
+        l.remapMissingElementNames(remap, ids);
     }
 }
 
