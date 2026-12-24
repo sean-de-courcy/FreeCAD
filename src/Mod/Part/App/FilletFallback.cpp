@@ -23047,15 +23047,187 @@ struct NoOverhang
 /// builds none
 constexpr std::array<double, 2> overhangFuzzies {1e-5, 1e-4};
 
+/// ops#1471 F081 lens: the angle below which an edge ending at a plane only grazes it (the slight
+/// band of the run-on, fork PR 786). An arc whose end lies a bulge of 1e-6 to 1e-4 past a wall it
+/// should be tangent to crosses the wall at 1e-3 to 6e-3 rad and rises a radius out of it further
+/// along: the wall is no face the edge ends against
+constexpr double grazingAngle = 1e-2;
+
+/// The unit tangent of \a edge at its end \a vertex, pointing along the edge away from the vertex;
+/// false where the curve has no defined tangent there
+bool tangentAway(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex, gp_Vec& tangent)
+{
+    BRepAdaptor_Curve curve(edge);
+    const double u = BRep_Tool::Parameter(vertex, edge);
+    gp_Pnt point;
+    gp_Vec d1;
+    curve.D1(u, point, d1);
+    if (d1.Magnitude() <= linearTolerance) {
+        return false;
+    }
+    tangent = d1.Normalized();
+    if (std::abs(u - curve.LastParameter()) < std::abs(u - curve.FirstParameter())) {
+        tangent.Reverse();
+    }
+    return true;
+}
+
+/// Whether an edge leaving a plane of outward normal \a outward along \a tangent only grazes it
+bool grazes(const gp_Dir& outward, const gp_Vec& tangent)
+{
+    return std::abs(gp_Vec(outward).Dot(tangent)) < std::sin(grazingAngle);
+}
+
+/** ops#1471 F081 lens: the rolling ball's own tool for a round on a circle edge between a plane
+ * square to its axis and the coaxial cylinder of its radius, where OCCT's round on the piece is
+ * not usable (its end vertex's tolerance grew, so the cap merged into the face over it gets a
+ * trim that does not match its wire). The tool is the spandrel the ball sweeps: the profile
+ * between the edge's corner, the two tangent points a radius from it and the ball's arc, revolved
+ * about the axis, common the piece; the one solid of the common at the edge. \a common keeps the
+ * common's history, \a blends gets the revolution's toroidal face. Refuses where the edge is no
+ * such edge, is not convex, the torus degenerates, or the common gives no one valid solid there
+ */
+TopoDS_Shape spandrelTool(
+    const TopoDS_Shape& piece,
+    const TopoDS_Edge& edge,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+    double radius,
+    BRepAlgoAPI_Common& common,
+    TopTools_ListOfShape& blends
+)
+{
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() != GeomAbs_Circle) {
+        refuse("the ball's own round under an overhang is for a circle edge, and this edge is none");
+    }
+    const gp_Circ circle = curve.Circle();
+    const double circleRadius = circle.Radius();
+    const gp_Pnt centre = circle.Location();
+    const gp_Dir axis = circle.Axis().Direction();
+    const auto& around = edgeFaces.FindFromKey(edge);
+    TopoDS_Face planeFace;
+    TopoDS_Face cylinderFace;
+    for (const auto& shape : around) {
+        BRepAdaptor_Surface surface(TopoDS::Face(shape), Standard_False);
+        if (surface.GetType() == GeomAbs_Plane
+            && surface.Plane().Axis().Direction().IsParallel(axis, angularTolerance)) {
+            planeFace = TopoDS::Face(shape);
+        }
+        else if (
+            surface.GetType() == GeomAbs_Cylinder
+            && surface.Cylinder().Axis().Direction().IsParallel(axis, angularTolerance)
+            && gp_Lin(surface.Cylinder().Axis()).Distance(centre) < linearTolerance
+            && std::abs(surface.Cylinder().Radius() - circleRadius) < linearTolerance
+        ) {
+            cylinderFace = TopoDS::Face(shape);
+        }
+    }
+    if (around.Extent() != 2 || planeFace.IsNull() || cylinderFace.IsNull()) {
+        refuse(
+            "the ball's own round under an overhang is for a circle edge between a plane square "
+            "to its axis and the cylinder of its radius, and this edge's faces are not those two"
+        );
+    }
+    const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+    const gp_Vec radial = gp_Vec(centre, middle).Normalized();
+    const gp_Vec planeOut(outwardNormal(planeFace, middle));
+    const gp_Vec cylinderOut(outwardNormal(cylinderFace, middle));
+    // +1 where the material lies outside the cylinder (a hole's rim), -1 inside (a boss's)
+    const double side = cylinderOut.Dot(radial) < 0 ? 1.0 : -1.0;
+    if (side < 0 && circleRadius - radius < radius) {
+        refuse("the ball's own round under an overhang: its torus would cross its own axis");
+    }
+    // Convex: of the four quadrants around the edge only the one behind both faces is material
+    BRepClass3d_SolidClassifier classifier(piece);
+    int inside = 0;
+    bool behindBoth = false;
+    for (const double a : {-1.0, 1.0}) {
+        for (const double b : {-1.0, 1.0}) {
+            classifier.Perform(
+                middle.Translated(planeOut * (a * radius / 2) + cylinderOut * (b * radius / 2)),
+                1e-7
+            );
+            if (classifier.State() == TopAbs_IN) {
+                ++inside;
+                behindBoth = behindBoth || (a < 0 && b < 0);
+            }
+        }
+    }
+    if (inside != 1 || !behindBoth) {
+        refuse("the ball's own round under an overhang is for a convex edge, and this one is not");
+    }
+    // The profile in the half-plane of the axis opposite the edge's middle: the revolution's seam
+    // there, away from the edge, so that its torus is one face in the result
+    const gp_Vec intoFromPlane = -planeOut;
+    const gp_Vec away = -radial;
+    const gp_Vec intoFromCylinder = away * side;
+    const gp_Pnt corner = centre.Translated(away * circleRadius);
+    const gp_Pnt onPlane = corner.Translated(intoFromCylinder * radius);
+    const gp_Pnt onCylinder = corner.Translated(intoFromPlane * radius);
+    const gp_Pnt ball = corner.Translated(intoFromCylinder * radius + intoFromPlane * radius);
+    const gp_Pnt arcMiddle = ball.Translated(
+        (intoFromCylinder + intoFromPlane) * (-radius / std::sqrt(2.0))
+    );
+    const TopoDS_Edge first = BRepBuilderAPI_MakeEdge(corner, onPlane);
+    const TopoDS_Edge arc = BRepBuilderAPI_MakeEdge(
+        GC_MakeArcOfCircle(onPlane, arcMiddle, onCylinder).Value()
+    );
+    const TopoDS_Edge last = BRepBuilderAPI_MakeEdge(onCylinder, corner);
+    const TopoDS_Face profile = BRepBuilderAPI_MakeFace(
+        BRepBuilderAPI_MakeWire(first, arc, last).Wire()
+    );
+    BRepPrimAPI_MakeRevol revolution(profile, gp_Ax1(centre, axis));
+    revolution.Build();
+    if (!revolution.IsDone()) {
+        refuse("the ball's own round under an overhang: revolving its profile failed");
+    }
+    TopTools_ListOfShape arguments;
+    arguments.Append(piece);
+    TopTools_ListOfShape tools;
+    tools.Append(revolution.Shape());
+    common.SetArguments(arguments);
+    common.SetTools(tools);
+    common.SetNonDestructive(Standard_True);
+    common.SetRunParallel(Standard_False);
+    common.Build();
+    if (!common.IsDone() || common.HasErrors()) {
+        refuseBoolean("the ball's own round under an overhang: its common with the piece failed");
+    }
+    // The solid at the edge (where the ring passes through the piece elsewhere, not that part)
+    const gp_Pnt probe = middle.Translated(
+        radial * (side * radius / 10) + intoFromPlane * (radius / 10)
+    );
+    TopoDS_Shape held;
+    int holding = 0;
+    for (TopExp_Explorer it(common.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+        BRepClass3d_SolidClassifier in(it.Current(), probe, 1e-7);
+        if (in.State() == TopAbs_IN) {
+            held = it.Current();
+            ++holding;
+        }
+    }
+    if (holding != 1 || !BRepCheck_Analyzer(held).IsValid()) {
+        refuseBoolean("the ball's own round under an overhang gives no one valid solid at its edge");
+    }
+    for (const auto& face : revolution.Generated(arc)) {
+        blends.Append(face);
+    }
+    return held;
+}
+
 /// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none). \a copyRound: the
-/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245)
+/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge
+/// (ops#1245).
+/// \a spandrel (ops#1471 F081 lens): the tool is the ball's own spandrel (spandrelTool()), checked
+/// against OCCT's round's, in place of OCCT's round
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
     double fuzzy,
-    bool copyRound = false
+    bool copyRound = false,
+    bool spandrel = false
 )
 {
     if (request.kind != Kind::Fillet || request.size1 <= 0
@@ -23116,6 +23288,7 @@ TopoDS_Shape constructUnderOverhangWith(
     struct Group
     {
         std::vector<TopoDS_Shape> selected;
+        int memberCount = 0;  // the edges OCCT rounds in it (contour edges too)
         std::vector<gp_Pnt> samples;
         std::vector<Overhang> overhangs;
         // What its round removes, and where the tool's faces come from
@@ -23139,6 +23312,7 @@ TopoDS_Shape constructUnderOverhangWith(
                 continue;
             }
             members.Add(chain(i));
+            ++group.memberCount;
             for (const auto& face : edgeFaces.FindFromKey(chain(i))) {
                 ownFaces.Add(face);
             }
@@ -23161,22 +23335,55 @@ TopoDS_Shape constructUnderOverhangWith(
         }
         // The planar faces at the group's vertices, not next to its edges, that face them:
         // every sample in front of the face, and the edges a radius or more out from it
+        int grazedSkipped = 0;
         for (int i = 1; i <= members.Extent(); ++i) {
             for (TopExp_Explorer it(members(i), TopAbs_VERTEX); it.More(); it.Next()) {
                 const auto* faces = vertexFaces.Seek(it.Current());
                 if (!faces) {
                     continue;
                 }
-                const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+                const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+                const gp_Pnt vertexPoint = BRep_Tool::Pnt(vertex);
+                // ops#1471 F081 lens: at a chain's end (one of its edges at the vertex), the
+                // edge's tangent there, for the planes it only grazes
+                TopoDS_Edge endEdge;
+                int edgesHere = 0;
+                if (const auto* around = vertexEdges.Seek(vertex)) {
+                    TopTools_MapOfShape seen;
+                    for (const auto& other : *around) {
+                        if (members.Contains(other) && seen.Add(other)) {
+                            endEdge = TopoDS::Edge(other);
+                            ++edgesHere;
+                        }
+                    }
+                }
+                gp_Vec tangent;
+                const bool chainEnd = edgesHere == 1 && tangentAway(endEdge, vertex, tangent);
+                struct Passing
+                {
+                    gp_Pnt point;
+                    gp_Dir outward;
+                    bool grazed;
+                };
+                std::vector<Passing> passing;
                 for (const auto& shape : *faces) {
                     if (ownFaces.Contains(shape)) {
                         continue;
                     }
                     const TopoDS_Face& face = TopoDS::Face(shape);
-                    if (BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) {
+                    BRepAdaptor_Surface surface(face, Standard_False);
+                    if (surface.GetType() != GeomAbs_Plane) {
                         continue;
                     }
-                    const gp_Dir outward = outwardNormal(face, point);
+                    const gp_Dir outward = outwardNormal(face, vertexPoint);
+                    // ops#1471 F081 lens: the overhang's plane is the face's own, through the
+                    // vertex's point moved onto it (a vertex merged within a tolerance of 5e-4
+                    // lies off the plane by that much, and the piece would be cut behind it)
+                    const gp_Pln plane = surface.Plane();
+                    const gp_Vec normal(plane.Axis().Direction());
+                    const gp_Pnt point = vertexPoint.Translated(
+                        normal * -gp_Vec(plane.Location(), vertexPoint).Dot(normal)
+                    );
                     double most = 0.0;
                     bool behind = false;
                     for (const auto& sample : group.samples) {
@@ -23190,21 +23397,40 @@ TopoDS_Shape constructUnderOverhangWith(
                     if (behind || most < radius) {
                         continue;
                     }
-                    bool known = std::any_of(
+                    passing.push_back({point, outward, chainEnd && grazes(outward, tangent)});
+                }
+                // A plane the chain's end only grazes is no face it ends against: skipped, but
+                // only where another plane at the vertex is one (else the set stands as it was,
+                // so that no group loses its every overhang)
+                const bool another = std::any_of(passing.begin(), passing.end(), [](const Passing& p) {
+                    return !p.grazed;
+                });
+                for (const auto& candidate : passing) {
+                    if (candidate.grazed && another) {
+                        ++grazedSkipped;
+                        continue;
+                    }
+                    const bool known = std::any_of(
                         group.overhangs.begin(),
                         group.overhangs.end(),
                         [&](const Overhang& o) {
-                            return o.outward.Dot(outward) > 1 - angularTolerance
-                                && std::abs(gp_Vec(o.point, point).Dot(gp_Vec(outward)))
-                                    < linearTolerance;
+                            return o.outward.Dot(candidate.outward) > 1 - angularTolerance
+                                && std::abs(
+                                       gp_Vec(o.point, candidate.point).Dot(gp_Vec(candidate.outward))
+                                   )
+                                < linearTolerance;
                         }
                     );
                     if (!known) {
-                        group.overhangs.push_back({point, outward});
+                        group.overhangs.push_back({candidate.point, candidate.outward});
                     }
                 }
             }
         }
+        FC_LOG(
+            "under an overhang: " << group.overhangs.size() << " overhang plane(s), a grazed plane "
+                                  << grazedSkipped << " time(s) skipped"
+        );
         allOverhang = allOverhang && !group.overhangs.empty();
         groups.push_back(std::move(group));
     }
@@ -23336,9 +23562,16 @@ TopoDS_Shape constructUnderOverhangWith(
                     }
                 }
             }
-            const RollingBallBlend::Report ball = RollingBallBlend::correct(rounded, faces, radius);
+            // (The spandrel's tool is the ball's own: no correction, whose refusal would block it)
+            const RollingBallBlend::Report ball = spandrel
+                ? RollingBallBlend::Report {}
+                : RollingBallBlend::correct(rounded, faces, radius);
             if (ball.outcome == RollingBallBlend::Outcome::Refused) {
-                refuse("a round's blend is not the surface of a rolling ball and its correction refused: " + ball.reason);
+                refuse(
+                    "a round's blend is not the surface of a rolling ball and its correction "
+                    "refused: "
+                    + ball.reason
+                );
             }
             if (ball.outcome == RollingBallBlend::Outcome::Corrected) {
                 rounded = ball.shape;
@@ -23365,7 +23598,7 @@ TopoDS_Shape constructUnderOverhangWith(
             copyRound ? roundCopy.Shape() : rounded,
             "finding what a round under an overhang removes failed"
         );
-        const Stage removed(removal.History(), group.tool);
+        Stage removed(removal.History(), group.tool);
         if (countSolids(group.tool) < 1 || !BRepCheck_Analyzer(group.tool).IsValid()) {
             refuseBoolean("a round under an overhang removes no valid solid");
         }
@@ -23383,6 +23616,39 @@ TopoDS_Shape constructUnderOverhangWith(
             refuse("a round under an overhang adds material (a concave edge)");
         }
         toolVolume += volume;
+        // ops#1471 F081 lens: the ball's own spandrel as the tool (spandrelTool()), for one edge
+        // alone, where its region is OCCT's tool's (within 1e-3 of its volume)
+        std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> spandrelBlends;
+        if (spandrel) {
+            if (group.memberCount != 1 || group.selected.size() != 1) {
+                refuse("the ball's own round under an overhang is for one edge alone");
+            }
+            BRepAlgoAPI_Common common;
+            TopTools_ListOfShape tori;
+            const TopoDS_Shape held = spandrelTool(
+                solid,
+                TopoDS::Edge(group.selected.front()),
+                edgeFaces,
+                radius,
+                common,
+                tori
+            );
+            const double spandrelVolume = MassProperties::volume(held, true);
+            if (std::abs(spandrelVolume - volume) > 1e-3 * volume) {
+                refuse(
+                    "the ball's own round under an overhang removes " + describe(spandrelVolume)
+                    + " where OCCT's round removes " + describe(volume)
+                );
+            }
+            toolVolume += spandrelVolume - volume;
+            group.tool = held;
+            removed = Stage(common.History(), held);
+            for (const auto& torus : tori) {
+                for (const auto& face : removed.images(torus)) {
+                    spandrelBlends.emplace_back(group.selected.front(), face);
+                }
+            }
+        }
         Bnd_Box toolBounds;
         BRepBndLib::AddOptimal(group.tool, toolBounds, Standard_False, Standard_False);
         const gp_Pnt toolLow = toolBounds.CornerMin();
@@ -23397,7 +23663,11 @@ TopoDS_Shape constructUnderOverhangWith(
                 group.ofPiece.Add(image);
             }
         }
+        group.blends = spandrelBlends;
         for (const auto& pair : inPiece) {
+            if (spandrel) {
+                break;  // (the blends are the spandrel's torus)
+            }
             for (const auto& blend : maker.Generated(pair.second)) {
                 TopoDS_Shape now = blend;
                 for (const auto& corrected : asBall) {
@@ -23449,6 +23719,35 @@ TopoDS_Shape constructUnderOverhangWith(
         ShapeUpgrade_UnifySameDomain unify(shape, false, true, false);
         unify.KeepShapes(keep);
         unify.Build();
+        // ops#1471 F081 lens: the merge must keep the merged faces' area. Where a vertex of the
+        // round's end has a grown tolerance (3.8e-3 at an arc's end on the overhang's plane), the
+        // merged face's trim does not match its own wire, 7.5e-3 too much area
+        double areaBefore = 0.0;
+        double areaAfter = 0.0;
+        TopTools_IndexedMapOfShape merged;
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            const auto& images = unify.History()->Modified(it.Current());
+            if (images.IsEmpty()) {
+                continue;
+            }
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(it.Current(), props);
+            areaBefore += props.Mass();
+            for (const auto& image : images) {
+                merged.Add(image);
+            }
+        }
+        for (int i = 1; i <= merged.Extent(); ++i) {
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(merged(i), props);
+            areaAfter += props.Mass();
+        }
+        if (std::abs(areaAfter - areaBefore) > 1e-6 * areaBefore + 1e-9) {
+            refuseBoolean(
+                "merging a round's cap into the face over it changed the face's area by "
+                + describe(areaAfter - areaBefore)
+            );
+        }
         shape = unify.Shape();
         stages.emplace_back(unify.History(), shape);
     }
@@ -23582,6 +23881,24 @@ TopoDS_Shape constructUnderOverhang(
                            << " too: OCCT: " << e.GetMessageString());
                 }
             }
+        }
+        // ops#1471 F081 lens: last, the ball's own spandrel as the tool, where OCCT's round on the
+        // piece left a vertex whose tolerance grew (the cap merged over it gets a trim that does
+        // not match its wire, and the merge's area check refused)
+        try {
+            ShapeMapper attempt;
+            TopoDS_Shape shape
+                = constructUnderOverhangWith(baseShape, edges, request, attempt, 0.0, false, true);
+            mapper = std::move(attempt);
+            *fuzzyBuilt = true;
+            FC_LOG("under an overhang: built with the ball's own round after: " << refusal.reason);
+            return shape;
+        }
+        catch (const Refusal& again) {
+            FC_LOG("under an overhang: with the ball's own round too: " << again.reason);
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("under an overhang: with the ball's own round too: OCCT: " << e.GetMessageString());
         }
         // The first try's reason stands
         throw;
