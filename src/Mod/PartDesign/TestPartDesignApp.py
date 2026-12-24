@@ -276,6 +276,7 @@ from PartDesignTests.TestStudioHistory import TestStudioHistory
 from PartDesignTests.TestPieces import TestPieces, TestStudioUndo
 from PartDesignTests.TestBooleanScope import TestBooleanScope
 from PartDesignTests.TestImportReferences import (
+    TestCopyMissingReference,
     TestImportPieces,
     TestImportReferences,
     TestImportedSketchOnAFace,
