@@ -1073,6 +1073,11 @@ QString ReferenceField::state() const
 void ReferenceField::setArmed(bool on)
 {
     if (on == armed) {
+        // Armed again from a popup (the direction box's "Select reference" chosen twice): the
+        // group notes that popup, so its focus-back keeps the field armed (ops#1447)
+        if (on && group) {
+            group->fieldArming(this);
+        }
         return;
     }
     if (on) {
