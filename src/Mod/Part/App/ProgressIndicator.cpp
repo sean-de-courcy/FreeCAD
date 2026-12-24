@@ -160,6 +160,7 @@
 #include "KernelBudgetUncounted.h"
 #include "StepTimes.h"
 #include "ValidFaces.h"
+#include "PlaneCurves.h"
 #include "ProgressIndicator.h"
 
 
@@ -2758,8 +2759,8 @@ void copyState(const TopoDS_TShape& from, TopoDS_TShape& to)
 // so that the parts do not project it again at every read; not when one of its vertices is further
 // than half its tolerance from that curve's end on the plane, a check the vertex in the face's
 // context runs only on a stored curve. The face, its edges and vertices are only read. Null when the
-// face is not one to copy
-TopoDS_Face withPlaneCurves(const TopoDS_Face& face)
+// face is not one to copy. The edges stored and kept are counted under the caller's names
+TopoDS_Face planeCurvesCopy(const TopoDS_Face& face, const char* storedName, const char* keptName)
 {
     if (!BRep_Tool::Surface(face)->IsKind(STANDARD_TYPE(Geom_Plane))) {
         return {};
@@ -2847,14 +2848,14 @@ TopoDS_Face withPlaneCurves(const TopoDS_Face& face)
         builder.UpdateEdge(edge, curve, work, BRep_Tool::Tolerance(edge));
         ++stored;
     }
-    stepCount("check.planeCurvesStored", stored);
-    stepCount("check.planeCurvesKept", kept);
+    stepCount(storedName, stored);
+    stepCount(keptName, kept);
     return work;
 }
 
 bool faceValidByPartsOn(const TopoDS_Face& face, bool oldGrouping);
 
-// The check by parts, on withPlaneCurves()'s copy unless FREECAD_CH_CHECK_PCURVES is "off"
+// The check by parts, on planeCurvesCopy()'s copy unless FREECAD_CH_CHECK_PCURVES is "off"
 bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
 {
     const std::string mode = pcurvesMode();
@@ -2864,7 +2865,7 @@ bool faceValidByParts(const TopoDS_Face& face, bool oldGrouping)
     TopoDS_Face work;
     {
         StepTimer timer("check.planeCurves");
-        work = withPlaneCurves(face);
+        work = planeCurvesCopy(face, "check.planeCurvesStored", "check.planeCurvesKept");
     }
     if (work.IsNull()) {
         return faceValidByPartsOn(face, oldGrouping);
@@ -3277,6 +3278,11 @@ bool statusOk(const Handle(BRepCheck_Result)& result)
     return list.IsEmpty() || list.First() == BRepCheck_NoError;
 }
 }  // namespace
+
+TopoDS_Face withPlaneCurves(const TopoDS_Face& face, const char* storedName, const char* keptName)
+{
+    return planeCurvesCopy(face, storedName, keptName);
+}
 
 namespace
 {
