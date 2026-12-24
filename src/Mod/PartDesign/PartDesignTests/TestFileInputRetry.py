@@ -275,10 +275,11 @@ class TestFileInputRetry(unittest.TestCase):
         copy = doc.copyObject(a)  # paste: exportObjects/importObjects
         self.assertFalse(copy.ResultFromFile)
         doc.removeObject(copy.Name)
-        # Undo of a recompute brings the file's shape and its mark back
+        # Undo of an edit and its recompute brings the file's shape and its mark back (a step
+        # that changes no input is no undo step, ops#640: A's At, unused by a box, is the edit)
         doc.UndoMode = 1
-        doc.openTransaction("recompute A")
-        a.touch()
+        doc.openTransaction("edit A")
+        a.At = V(8, 8, 8.5)
         doc.recompute()
         doc.commitTransaction()
         self.assertEqual(self.marks(doc, "A", "B"), [False, False])
@@ -317,7 +318,11 @@ class TestFileInputRetry(unittest.TestCase):
         rf = ref.getObject("Follower")
         self.assertValidNow(rf)
         self.assertAlmostEqual(f.Shape.Volume, rf.Shape.Volume, places=9)
-        self.assertEqual(f.Shape.BoundBox, rf.Shape.BoundBox)
+        keys = ("XMin", "YMin", "ZMin", "XMax", "YMax", "ZMax")  # BoundBox has no == by value
+        self.assertEqual(
+            [round(getattr(f.Shape.BoundBox, k), 9) for k in keys],
+            [round(getattr(rf.Shape.BoundBox, k), 9) for k in keys],
+        )
         self.assertEqual(dict(f.Shape.ElementMap), dict(rf.Shape.ElementMap))
         App.closeDocument(ref.Name)
 
@@ -493,6 +498,7 @@ class TestFileInputRetry(unittest.TestCase):
             doc.UndoMode = 1
             a, b, f = doc.getObject("A"), doc.getObject("B"), doc.getObject("Follower")
             doc.openTransaction("retry")
+            f.At = V(0, 0, 8.5)  # the edit that makes it a step (ops#640)
             f.recompute()
             self.assertValidNow(f)
             self.assertFalse(_fromFile(a), close)
@@ -651,7 +657,7 @@ class TestFileInputRetry(unittest.TestCase):
         shutil.copyfile(path, whole)
 
         doc = self._reopen(path)
-        doc.getObject("B").At = V(8, 8, 7)  # B touched: it runs before Follower refuses
+        doc.getObject("B").At = V(8, 8, 8.5)  # B touched: it runs before Follower refuses
         doc.recompute()
         self.assertValidNow(doc.getObject("Follower"))
         self.assertValidNow(doc.getObject("C"))
@@ -659,7 +665,7 @@ class TestFileInputRetry(unittest.TestCase):
         mine = self._records(doc)
 
         ref = App.openDocument(whole)  # not snapshotted: its Follower never refuses
-        ref.getObject("B").At = V(8, 8, 7)
+        ref.getObject("B").At = V(8, 8, 8.5)
         for o in ref.Objects:
             o.touch()
         ref.recompute()
@@ -667,7 +673,7 @@ class TestFileInputRetry(unittest.TestCase):
         theirs = self._records(ref)
         App.closeDocument(ref.Name)
         self.assertEqual(mine, theirs)
-        self.assertAlmostEqual(mine["center"][2], 7, places=9)
+        self.assertAlmostEqual(mine["center"][2], 8.5, places=9)
 
 
 if __name__ == "__main__":

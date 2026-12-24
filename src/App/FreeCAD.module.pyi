@@ -492,7 +492,9 @@ def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /
     message to show; an empty message clears it. `LegacyCopy`: the document shows a file as an
     older release saved it, and `doc.save()` refuses to write it in place (a Save As elsewhere is
     allowed). `NoLegacyCopy`: it computes differently in this build and no copy of the file as it
-    was could be made; the GUI asks before saving in place. A flag is never saved, holds only
+    was could be made; the GUI asks before saving in place. `ResultsCurrent` (ops#1491): the
+    check's cache vouches that every result the file holds is what this build computes, so a
+    refusal on them may be retried after recomputing them. A flag is never saved, holds only
     while the document has the file it was set for, and a save to that file clears both.
     With `bound` the flag belongs to the place (a legacy folder's file): a restore that reads
     another version of that path keeps it; otherwise only an unchanged file's restore does.
@@ -500,7 +502,8 @@ def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /
     ...
 
 def getCompatFlag(doc: Document, name: str, /) -> str:
-    """The message of `doc`'s upgrade-check flag `name` (`LegacyCopy`, `NoLegacyCopy`), or ""
+    """The message of `doc`'s upgrade-check flag `name` (`LegacyCopy`, `NoLegacyCopy`,
+    `ResultsCurrent`), or ""
     when it isn't set (ops#323 PR E2).
     """
     ...
