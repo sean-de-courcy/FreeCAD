@@ -116,8 +116,8 @@ def put(name, value, unseen=False):
         if isinstance(value, str):
             value = w.combo.findText(value)
         w.buttons[int(value)].click()
-    else:
-        forms.set_value(w, value)
+    elif forms.set_value(w, value) is False:
+        raise AssertionError("'%s' did not take %r: no such entry, or its dialog refused it" % (name, value))
     pump(0.25)
 
 

@@ -286,6 +286,14 @@ class TestCardFormsGui(unittest.TestCase):
         fc.pump()
         self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose an entry that is gone")
         self.assertEqual(self.obj.Depth, 1.0, "the tick put back a depth that went with the gone entry")
+        # an index still there that names another entry since (a new profile's edges): the same
+        fc.put("mode", 1)
+        gate.click()
+        fc.pump()
+        self.panel.mode.setItemText(1, "B2")
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose another entry at the kept index")
 
     def testAnUntitledFormTakesItsInnerTitle(self):
         """A Python form with no window title (the joint dialog's): no header names it, so the

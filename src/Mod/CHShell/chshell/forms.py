@@ -219,9 +219,10 @@ def set_value(widget, value):
             return False  # an entry gone since (the list was refilled): nothing is chosen
         if widget.currentIndex() != int(value):
             widget.setCurrentIndex(int(value))
-            if widget.currentIndex() == int(value):  # a handler may have refused the entry
-                widget.activated.emit(int(value))
-                widget.textActivated.emit(widget.currentText())
+            if widget.currentIndex() != int(value):
+                return False  # a handler refused the entry
+            widget.activated.emit(int(value))
+            widget.textActivated.emit(widget.currentText())
         return
     if widget.property("rawValue") is not None:
         widget.setProperty("rawValue", float(value))
@@ -427,6 +428,7 @@ class _Gate:
         self.field, self.added = field, added
         self.held = None
         self.held_also = []  # (field, value) of the gate's `also` fields at the untick
+        self.held_text = None  # a combo's entry text at the untick: the same index may name another entry later
         self.seen = None  # the field's value at the last poll
 
     def ticked(self):
@@ -1009,7 +1011,13 @@ class Form:
         if g.field is None or not util.alive(g.field):
             return
         if on:
-            if g.held is not None and not _same(g.held, g.item.off) and set_value(g.field, g.held) is not False:
+            same_entry = not isinstance(g.field, QtWidgets.QComboBox) or g.field.itemText(int(g.held or 0)) == g.held_text
+            if (
+                g.held is not None
+                and not _same(g.held, g.item.off)
+                and same_entry
+                and set_value(g.field, g.held) is not False
+            ):
                 for w, value in g.held_also:
                     if util.alive(w) and not _same(value_of(w), value):
                         set_value(w, value)
@@ -1023,6 +1031,8 @@ class Form:
                 pass
         else:
             g.held = value_of(g.field)
+            if isinstance(g.field, QtWidgets.QComboBox):
+                g.held_text = g.field.itemText(int(g.held))
             g.held_also = [(w, value_of(w)) for w in (self.find(n) for n in g.item.also) if w is not None]
             if not _same(g.held, g.item.off):
                 set_value(g.field, g.item.off)
