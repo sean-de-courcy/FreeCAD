@@ -1118,6 +1118,10 @@ class CompatCheckTest(unittest.TestCase):
         for 0.6 s of CPU time and adds a cube of 4 (64 mm3), a mirror of the Body, and a box of its
         own. Saved under the default limit (300 s), opened under 0.3 s."""
         # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
         params = App.ParamGet(PART_PARAMS)
         had = params.GetFloat("GeometryTimeLimit", -12345.0)
 
@@ -1182,6 +1186,10 @@ class CompatCheckTest(unittest.TestCase):
         Python feature of testTimeLimitStopIsNotChecked in one file, a copy of the Body and a box
         in another."""
         # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
         params = App.ParamGet(PART_PARAMS)
         had = params.GetFloat("GeometryTimeLimit", -12345.0)
 
@@ -1225,9 +1233,10 @@ class CompatCheckTest(unittest.TestCase):
 
         # Assert
         self.assertIn("GeometryTimeLimit", part.getObject("Late").getStatusString())
+        self.assertIn("Late", CompatCheck.reports[part.Name]["timeLimited"])
         for doc in (part, user):
-            report = CompatCheck.reports.get(doc.Name, {})
-            self.assertNotEqual(report.get("verdict"), "differ", report)
+            report = CompatCheck.reports[doc.Name]
+            self.assertNotEqual(report["verdict"], "differ", report)
         self.assertIn("Copy", CompatCheck.reports[user.Name]["notCompared"])
         self.assertNotIn("Box", CompatCheck.reports[user.Name]["notCompared"])
         self.assertFalse(os.path.exists(self._legacyFolder(userPath)))

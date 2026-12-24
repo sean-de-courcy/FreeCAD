@@ -831,7 +831,8 @@ def _finishOne(doc, state):
         limited = timeLimited(doc, notCompared, state.get("invalidBefore", ()))
     limitedClosure = _withDependants(doc, limited, notCompared, LIMIT_REASON)
     foreign = _readsLimited(doc, state.get("limitedAll", ()), notCompared)
-    limitedClosure |= _withDependants(doc, foreign, notCompared, LIMIT_REASON)
+    for objName, why in foreign.items():
+        limitedClosure |= _withDependants(doc, [objName], notCompared, f"{why}: {LIMIT_REASON}")
     if limitedClosure:
         state["cacheable"] = False
     for objName in changedInPlace:
@@ -843,7 +844,7 @@ def _finishOne(doc, state):
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
     if limitedClosure:
-        _showSavedResults(doc, state, limited, limitedClosure)
+        _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
         _purgeHeld(
             doc,
@@ -1161,7 +1162,7 @@ def _readsLimited(doc, limitedAll, already=()):
     return found
 
 
-def _showSavedResults(doc, state, limited, closure):
+def _showSavedResults(doc, state, limited, closure, foreign=()):
     """The saved shapes of the objects the time limit stopped at the check and of what depends on
     them (here or through another document), put back: the file's results stay shown (ops#1493).
     Each is left touched, so the next recompute runs it again in this build's code. Frozen objects
@@ -1192,7 +1193,8 @@ def _showSavedResults(doc, state, limited, closure):
         if not notBack
         else f"Its saved result is shown, but for {', '.join(notBack[:5])}"
     )
-    for objName in sorted(limited) or sorted(closure)[:1]:
+    # The objects the limit stopped, or those that read one in another file
+    for objName in sorted(limited) or sorted(foreign):
         obj = doc.getObject(objName)
         label = obj.Label if obj is not None else objName
         what = (
