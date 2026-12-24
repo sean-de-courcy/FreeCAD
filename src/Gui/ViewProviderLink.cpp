@@ -136,6 +136,8 @@ public:
 
     ViewProviderDocumentObject* pcLinked;
     std::unordered_set<Gui::LinkOwner*> links;
+    /// pcLinked->forceUpdate(true) is held by this (FreeCAD-CH ops#1303 fix 2)
+    bool forced = false;
 
     using Pointer = LinkInfoPtr;
 
@@ -233,7 +235,9 @@ public:
         // NOLINTBEGIN
         connChangeIcon = vp->signalChangeIcon.connect(std::bind(&LinkInfo::slotChangeIcon, this));
         // NOLINTEND
-        vp->forceUpdate(true);
+        // FreeCAD-CH (ops#1303 fix 2): no forceUpdate here; ensureForced() asks for it when a
+        // snapshot that can show a hidden object is made, or when the object is first shown. A
+        // child snapshot is off while the child is hidden, so its forced mesh served nothing.
         sensor.setFunction(sensorCB);
         sensor.setData(this);
         switchSensor.setFunction(switchSensorCB);
@@ -245,6 +249,16 @@ public:
     }
 
     ~LinkInfo() = default;
+
+    /// Keeps the linked provider's mesh up to date while hidden, from the first need on
+    /// (FreeCAD-CH ops#1303 fix 2; was: from construction, for every claimed child too)
+    void ensureForced()
+    {
+        if (!forced && pcLinked) {
+            forced = true;
+            pcLinked->forceUpdate(true);
+        }
+    }
 
     bool checkName(const char* name) const
     {
@@ -358,7 +372,10 @@ public:
                 FC_LOG("link release " << getLinkedNameSafe());
                 auto ext = pcLinked->getExtensionByType<ViewProviderLinkObserver>(true);
                 if (ext && ext->linkInfo == this) {
-                    pcLinked->forceUpdate(false);
+                    if (forced) {
+                        forced = false;
+                        pcLinked->forceUpdate(false);
+                    }
                     detach(true);
                     ext->linkInfo.reset();
                 }
@@ -427,6 +444,9 @@ public:
         SoSeparator* root;
         if (!isLinked() || !(root = pcLinked->getRoot())) {
             return nullptr;
+        }
+        if (type != LinkView::SnapshotChild) {
+            ensureForced();  // these snapshots show a hidden object too (FreeCAD-CH ops#1303 fix 2)
         }
 
         if (sensor.getAttachedNode() != root) {
@@ -908,6 +928,15 @@ void ViewProviderLinkObserver::extensionReattach(App::DocumentObject*)
 void ViewProviderLinkObserver::extensionOnChanged(const App::Property* prop)
 {
     (void)prop;
+}
+
+void ViewProviderLinkObserver::extensionShow()
+{
+    // FreeCAD-CH (ops#1303 fix 2): a child shown, by its property or in the scene only, is kept
+    // up to date while hidden from now on, as every linked provider was from the start
+    if (linkInfo) {
+        linkInfo->ensureForced();
+    }
 }
 
 void ViewProviderLinkObserver::extensionModeSwitchChange()

@@ -1794,7 +1794,9 @@ void ViewProviderPartExt::forceUpdate(bool enable)
 {
     if (enable) {
         if (++forceUpdateCount == 1) {
-            if (!isShow() && VisualTouched) {
+            // FreeCAD-CH (ops#1303 fix 2): a Link asks for it when its object is shown, also in the
+            // scene only (no Visibility change meshes it then); was `!isShow() && VisualTouched`
+            if (VisualTouched) {
                 updateVisual();
             }
         }
