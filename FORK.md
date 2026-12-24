@@ -726,7 +726,8 @@ names it.
 | `fix/copy-missing-ref-1489` | fix | ops#1489 | - | `integration` `d018394c34` | `54dcdbf09c` (fork PR 791), 2026-12-24 | never (fork fix; a reference that is missing when its objects are copied into another document keeps its mapped name, with the copies' IDs, so the copy recovers as its source does once the element is back) |
 | `infra/forkrelease-19` | infra | ops#1303 | - | `integration` `05c18e205f` | `be16d04cb4` (fork PR 792), 2026-12-24 | never (fork stamp; fork-2.4.0's registry entries) |
 | `perf/i1303-toposhapecache-vector` | perf | ops#1303 | - | `integration` `b2071fab04` | `750f2eab58` (fork PR 795), 2026-12-24 | never (fork perf; TopoShapeCache drops its unread topoShapes vector) |
-| `fix/i1471-f081` | fix | ops#1471 | - | `integration` `cd9ca585a0` | (fork PR 786) | never (fork fix; a hollow arc nudged off its tangent runs on) |
+| `fix/i1471-f081` | fix | ops#1471 | - | `integration` `cd9ca585a0` | `f0197e54a5` (fork PR 786), 2026-12-24 | never (fork fix; a hollow arc nudged off its tangent runs on) |
+| `fix/i1493-f138-classifier-speed` | fix | ops#1493 | - | `integration` | (fork PR 803) | never (fork fix; gap closing's rule 3 line b asks an edge's samples of `state`'s line first, then the reach, and the solid classifier for the samples left open only where the reach would exclude; `FREECAD_CH_GAP_LINEB=old`; counters `gap.seatedSkipped`, `gap.seatedAsked`) |
 
 ## Fork-only commits in carried topics
 
