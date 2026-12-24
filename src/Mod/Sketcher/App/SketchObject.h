@@ -1330,7 +1330,7 @@ protected:
     /// FreeCAD-CH (ops#1455, saddle start): a conflict named by a line-line Parallel drawn exactly
     /// perpendicular (or a Perpendicular drawn exactly parallel) is retried from a start with one
     /// of its lines turned a right angle; true, with the state set, when a turn solves the sketch
-    bool retryFromTurnedStart();
+    bool retryFromTurnedStart(std::vector<int> tags, bool keepLengths = false);
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
     int solveLadder();

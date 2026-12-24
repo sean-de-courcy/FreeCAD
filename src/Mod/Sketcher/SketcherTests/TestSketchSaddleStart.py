@@ -70,10 +70,10 @@ class TestSketchSaddleStart(unittest.TestCase):
                 self.assertAt(_ends(sk, 0)[1], 10, 0)
                 self.doc.removeObject(sk.Name)
 
-    # T2: Perpendicular added between lines drawn parallel (or folded): the least-motion tie goes
-    # counter-clockwise about L1's start
+    # T2: Perpendicular(L1, L0) added between lines drawn parallel (or folded): round 2 (R1) turns
+    # L1 to the side of the pick order, cross(First, Second) > 0, as Onshape does (O1c, O1d)
     def testT2PerpendicularTurnsTheLine(self):
-        for end, want in (((18, 0), (10, 8)), ((2, 0), (10, -8))):
+        for end, want in (((18, 0), (10, -8)), ((2, 0), (10, -8))):
             with self.subTest(drawn=end):
                 sk = self._pair(end, name="T2")
                 self.assertEqual(sk.solve(), 0)
@@ -170,14 +170,73 @@ class TestSketchSaddleStart(unittest.TestCase):
         self.assertAt(start, 10, 0)
         self.assertAt(stop, 10, 8)
 
-    # T6: free lengths (no -3 today: the solve shrinks L1): out of scope, today's result pinned
-    def testT6FreeLengthsUnchanged(self):
-        sk = self._pair((10, 8), lengths=False)
+    # T11 (R1): the reversed order, Perpendicular(L0, L1): L1 turns up (O1c-rev, O1d-rev)
+    def testT11PerpendicularFollowsThePickOrder(self):
+        for end in ((18, 0), (2, 0)):
+            with self.subTest(drawn=end):
+                sk = self._pair(end, name="T11")
+                self.assertEqual(sk.solve(), 0)
+                sk.addConstraint(C("Perpendicular", 0, 1))
+                self._accepted(sk)
+                start, stop = _ends(sk, 1)
+                self.assertAt(start, 10, 0)
+                self.assertAt(stop, 10, 8)
+                self.assertAt(_ends(sk, 0)[1], 10, 0)
+                self.doc.removeObject(sk.Name)
+
+    # T11b (R1): a pair not sharing a point: L1 (20,0)-(28,0), its start held at (20, 0), length 8
+    def testT11bPairNotSharingAPoint(self):
+        for order, want in (((1, 0), (20, -8)), ((0, 1), (20, 8))):
+            with self.subTest(order=order):
+                sk = self.doc.addObject("Sketcher::SketchObject", "T11b")
+                sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)))
+                sk.addGeometry(Part.LineSegment(V(20, 0, 0), V(28, 0, 0)))
+                sk.addConstraint(
+                    [
+                        C("Coincident", 0, 1, -1, 1),
+                        C("Horizontal", 0),
+                        C("Distance", 0, 10),
+                        C("PointOnObject", 1, 1, -1),
+                        C("DistanceX", 1, 1, 20),
+                        C("Distance", 1, 8),
+                    ]
+                )
+                self.assertEqual(sk.solve(), 0)
+                sk.addConstraint(C("Perpendicular", *order))
+                self._accepted(sk)
+                start, stop = _ends(sk, 1)
+                self.assertAt(start, 20, 0)
+                self.assertAt(stop, *want)
+                self.assertAt(_ends(sk, 0)[1], 10, 0)
+                self.doc.removeObject(sk.Name)
+
+    # T13 (R2, O1f): free lengths. The plain solve shrank L1 to (9.36,0)-(10,0) with no conflict;
+    # Onshape turns L1 and keeps its length. Parallel: L1 to (18, 0); Perpendicular(L1, L0) from
+    # L1 drawn straight on: L1 to (10, -8) (R1's side). L0 unmoved, L1's length kept.
+    def testT13FreeLengthsTurnTheLine(self):
+        for drawn, kind, want in (((10, 8), "Parallel", (18, 0)),
+                                  ((18, 0), "Perpendicular", (10, -8))):
+            with self.subTest(kind=kind):
+                sk = self._pair(drawn, lengths=False, name="T13")
+                self.assertEqual(sk.solve(), 0)
+                sk.addConstraint(C(kind, 1, 0))
+                self._accepted(sk)
+                start, stop = _ends(sk, 1)
+                self.assertAt(start, 10, 0)
+                self.assertAt(stop, *want)
+                self.assertAlmostEqual((stop - start).Length, 8, delta=1e-7)
+                a0, b0 = _ends(sk, 0)
+                self.assertAt(a0, 0, 0, 1e-9)
+                self.assertAt(b0, 10, 0, 1e-9)
+                self.doc.removeObject(sk.Name)
+
+    # T13b (R2): free lengths with the lines drawn off the saddle: R2 does not fire, the plain solve
+    # stands (L1 already met: nothing moves)
+    def testT13bOffTheSaddleUnchanged(self):
+        sk = self._pair((18, 0), lengths=False, name="T13b")
         sk.addConstraint(C("Parallel", 1, 0))
-        self.assertEqual(sk.solve(), 0)
-        start, stop = _ends(sk, 1)
-        self.assertAt(start, 9.35675207, 0, 1e-6)
-        self.assertAt(stop, 10, 0, 1e-6)
+        self._accepted(sk)
+        self.assertAt(_ends(sk, 1)[1], 18, 0, 1e-9)
 
     # T7: both lines free (DoF > 0) with an unrelated free line: the pair solves, the other stays
     def testT7FreePairUnrelatedLineStays(self):
