@@ -31,6 +31,7 @@
 #include <limits>
 #include <numeric>
 #include <map>
+#include <chrono>
 #include <functional>
 #include <numbers>
 #include <optional>
@@ -3952,6 +3953,193 @@ int retryReason(
     }
     return SectorRetry::None;
 }
+
+/// FreeCAD-CH ops#1364: how many pieces of \a c's wall a refine left side by side in \a refined:
+/// the faces on the tool's cylinder (its axis and radius, at the tool) that share an edge with
+/// another such face. A wall the refine merged has none, and neither have pieces of the wall that
+/// lie apart (a slot between them)
+int splitWallFaces(const TopoDS_Shape& refined, const TopoDS_Shape& tool, const PlainCylinder& c)
+{
+    Bnd_Box atTool;
+    BRepBndLib::Add(tool, atTool);
+    atTool.Enlarge(0.1 * c.radius);
+    const gp_Lin line(c.origin, c.axis);
+    const double eps = 1e-7 * std::max(1.0, c.radius);
+    TopTools_IndexedMapOfShape wall;
+    for (TopExp_Explorer it(refined, TopAbs_FACE); it.More(); it.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(it.Current());
+        const BRepAdaptor_Surface surface(face, false);
+        if (surface.GetType() != GeomAbs_Cylinder) {
+            continue;
+        }
+        const gp_Cylinder on = surface.Cylinder();
+        if (std::abs(on.Radius() - c.radius) > eps
+            || !on.Axis().Direction().IsParallel(c.axis, 1e-7)
+            || line.Distance(on.Location()) > eps) {
+            continue;
+        }
+        Bnd_Box box;
+        BRepBndLib::Add(face, box);
+        if (!box.IsOut(atTool)) {
+            wall.Add(face);
+        }
+    }
+    if (wall.Extent() < 2) {
+        return 0;
+    }
+    TopTools_IndexedDataMapOfShapeListOfShape facesOf;
+    TopExp::MapShapesAndAncestors(refined, TopAbs_EDGE, TopAbs_FACE, facesOf);
+    TopTools_IndexedMapOfShape split;
+    for (int i = 1; i <= facesOf.Extent(); ++i) {
+        const TopoDS_Shape* first = nullptr;
+        for (const TopoDS_Shape& face : facesOf(i)) {
+            if (!wall.Contains(face)) {
+                continue;
+            }
+            if (!first) {
+                first = &face;
+            }
+            else if (!first->IsSame(face)) {
+                split.Add(*first);
+                split.Add(face);
+            }
+        }
+    }
+    return split.Extent();
+}
+
+/// Whether the feature's time limit leaves \a seconds (true where it has none). ops#941: an
+/// optional improvement of a result must never make the feature fail on time; runOptional() does
+/// not start its work where less is left, and says so
+bool limitLeaves(double seconds)
+{
+    return Part::KernelBudget::runOptional(
+        "The wall's fuse in sectors",
+        [](const Message_ProgressRange&) {},
+        seconds
+    );
+}
+
+/** FreeCAD-CH ops#1364 (notes/column-elbow-1086-design.md 12): a plain cylinder whose one fuse
+ * builds, but whose wall the refine leaves in pieces side by side (\a refinedPlain: OCCT cut the
+ * column's wall along its seam through the point where it touches an elbow, and the refine refuses
+ * the face that merge would make; Onshape RB144 has one wall face), is fused again in sectors,
+ * which cut the wall elsewhere. A rung replaces \a result only if it passes the retry's checks
+ * (sectorResultAccepted()), has the one fuse's volume, and refines to a valid solid with fewer
+ * such pieces and no more faces; otherwise the one fuse stays, as built. It never fails the
+ * feature: each rung starts only while the time limit leaves room for it. Returns the rung kept
+ * (0: none); one log line when it tried */
+int wallInSectors(
+    const PartDesign::Feature& owner,
+    const TopoShape& base,
+    const TopoShape& tool,
+    const TopoShape& profile,
+    const std::function<TopoShape(const std::vector<TopoShape>&, bool&)>& fuse,
+    const TopoShape& refinedPlain,
+    TopoShape& result,
+    bool& inputsValid
+)
+{
+    const SectorLadder ladder = sectorLadder();
+    if (ladder.off || result.isNull() || base.isNull() || refinedPlain.isNull()
+        || solidCount(base.getShape()) != 1) {
+        return 0;
+    }
+    const std::optional<PlainCylinder> cylinder
+        = plainCylinderTool(tool.getShape(), profile.getShape());
+    if (!cylinder) {
+        return 0;
+    }
+    const int pieces = splitWallFaces(refinedPlain.getShape(), tool.getShape(), *cylinder);
+    if (pieces == 0) {
+        return 0;
+    }
+    const auto faces = refinedPlain.countSubShapes(TopAbs_FACE);
+    const double volume = signedVolume(result.getShape());
+    // The rungs of two sectors only: the others exist for features that fail without them
+    const std::size_t rungs = std::min<std::size_t>(ladder.rungs.size(), 4);
+    double slowest = 0.0;
+    int kept = 0;
+    const char* stopped = nullptr;
+    for (std::size_t i = 0; i < rungs && kept == 0; ++i) {
+        if (!limitLeaves(std::max(Part::KernelBudget::optionalLimit(), 20.0 * slowest))) {
+            stopped = "the time limit";
+            break;
+        }
+        const auto began = std::chrono::steady_clock::now();
+        const char* refusedBy = "an error";
+        try {
+            std::vector<TopoShape> shapes {base};
+            for (TopoShape& sector : sectorsOf(owner, tool, *cylinder, ladder.rungs[i])) {
+                shapes.push_back(std::move(sector));
+            }
+            bool valid = false;
+            TopoShape again = fuse(shapes, valid);
+            refusedBy = "the switch";
+            if (!ladder.refuse
+                && sectorResultAccepted(
+                    base.getShape(),
+                    again.getShape(),
+                    tool.getShape(),
+                    *cylinder,
+                    false,
+                    &refusedBy
+                )) {
+                refusedBy = "the volume";
+                if (std::abs(signedVolume(again.getShape()) - volume) <= 1e-6 * std::abs(volume)) {
+                    refusedBy = "the refine";
+                    TopoShape copy(again);
+                    const TopoShape refined = copy.makeElementRefine();
+                    if (!refined.isNull() && solidCount(refined.getShape()) == 1
+                        && Part::KernelBudget::checkValid(refined.getShape())
+                        && refined.countSubShapes(TopAbs_FACE) <= faces
+                        && splitWallFaces(refined.getShape(), tool.getShape(), *cylinder)
+                            < pieces) {
+                        result = again;
+                        inputsValid = valid;
+                        kept = static_cast<int>(i) + 1;
+                    }
+                }
+            }
+        }
+        catch (const Standard_Failure&) {
+            // a rung that throws is a refused rung
+        }
+        catch (const Base::Exception&) {
+            // an empty result, a lost tool: a refused rung
+        }
+        if (kept == 0) {
+            Base::Console().log(
+                "%s: wall in sectors, rung %d refused by %s\n",
+                owner.getFullName().c_str(),
+                static_cast<int>(i) + 1,
+                refusedBy
+            );
+        }
+        slowest = std::max(
+            slowest,
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count()
+        );
+    }
+    if (kept == 0) {
+        Base::Console().log(
+            "%s: wall in sectors, refused%s%s; the wall stays in %d pieces (ops#1364)\n",
+            owner.getFullName().c_str(),
+            stopped ? ", stopped by " : "",
+            stopped ? stopped : "",
+            pieces
+        );
+    }
+    else {
+        // Counted by Tier F
+        Base::Console().log(
+            "%s: wall in sectors, rung %d kept (ops#1364)\n",
+            owner.getFullName().c_str(),
+            kept
+        );
+    }
+    return kept;
+}
 }  // namespace
 
 namespace PartDesign
@@ -4944,6 +5132,22 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // builds today never takes the retry. ops#1101: the same where the one fuse is a valid
             // solid that lost part of the column (adding nothing at all, often); then, with no rung
             // kept, the feature fails instead of passing silently
+            const auto fuseAgain = [&](const std::vector<TopoShape>& shapes, bool& valid) {
+                TopoShape again = makeTopoShape();
+                again.makeElementBoolean(
+                    getBooleanMaker(),
+                    shapes,
+                    nullptr,
+                    FuzzyTolerance.getValue(),
+                    Part::ElementMapPolicy::Propagate,
+                    booleanInputCheck(),
+                    &valid,
+                    Part::BooleanSliverMerge::Feature
+                );
+                return again;
+            };
+            // ops#1364: whether the one fuse stands as built (no retry ran on it)
+            bool oneFuseStands = false;
             if (booleanOperation == BooleanOperation::Union) {
                 const bool firstSolidOnly =
                     singleSolidRuleMode() == SingleSolidRuleMode::Enforced
@@ -4956,24 +5160,12 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     startSketch,
                     firstSolidOnly,
                     false,
-                    [&](const std::vector<TopoShape>& shapes, bool& valid) {
-                        TopoShape again = makeTopoShape();
-                        again.makeElementBoolean(
-                            getBooleanMaker(),
-                            shapes,
-                            nullptr,
-                            FuzzyTolerance.getValue(),
-                            Part::ElementMapPolicy::Propagate,
-                            booleanInputCheck(),
-                            &valid,
-                            Part::BooleanSliverMerge::Feature
-                        );
-                        return again;
-                    },
+                    fuseAgain,
                     result,
                     booleanInputsValid,
                     kept
                 );
+                oneFuseStands = reason == SectorRetry::None;
                 if (reason == SectorRetry::Lost && kept == 0) {
                     return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(
                         "Exception",
@@ -5104,6 +5296,25 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // change recomputes fully and keeps the note (DocumentObject::recompute clears it)
             this->rawShape = cutMisses ? TopoShape() : result;
             solRes = refineShapeIfActive(result);
+            // FreeCAD-CH ops#1364 (notes/column-elbow-1086-design.md 12): a plain cylinder whose
+            // one fuse builds, but whose wall the refine leaves in pieces side by side (a column
+            // through a horn elbow on a refined base: 2 wall faces, Onshape 1), is fused again in
+            // sectors; a rung is kept only where its refined result is valid with fewer such
+            // pieces. Otherwise, and whenever the time limit is near, the one fuse stays as built
+            if (oneFuseStands && Refine.getValue()
+                && wallInSectors(
+                       *this,
+                       base,
+                       prism,
+                       startSketch,
+                       fuseAgain,
+                       solRes,
+                       result,
+                       booleanInputsValid
+                   ) != 0) {
+                this->rawShape = result;
+                solRes = refineShapeIfActive(result);
+            }
 
             if (!isSingleSolidRuleSatisfied(solRes.getShape())) {
                 return new App::DocumentObjectExecReturn(QT_TRANSLATE_NOOP(

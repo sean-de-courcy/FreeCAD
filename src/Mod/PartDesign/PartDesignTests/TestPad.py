@@ -6332,7 +6332,8 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         """The base in its own frame. \\a turn turns the elbow and the leg about the z axis (the
         straight, and so the Pad's seam, stays); \\a voids are boxes (x0, y0, z0, x1, y1, z1) cut
         out of the slab. \\a refine False leaves the base's fuses unrefined (ops#1364: on a refined
-        base the horn elbow's column wall stays 2 faces since ops#1334)"""
+        base the horn elbow is one surface of revolution since ops#1334 and the one fuse builds, its
+        wall in 2 pieces; the Pad then fuses in sectors for the wall)"""
         def refined(shape):
             return shape.removeSplitter() if refine else shape
 
@@ -6509,8 +6510,9 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         self.assertEqual(kinds.count("Cylinder"), 2)
         self.assertEqual(kinds.count("Plane"), 7)
 
-    # ops#1364: the four tests above that refine their base fail since ops#1334 (the column's wall
-    # stays 2 faces; listed in tests/known-failures). Their twins on an unrefined base:
+    # ops#1364: on a refined base the one fuse builds since ops#1334 and leaves the wall in 2
+    # pieces, which the Pad's fuse in sectors for the wall makes one (design note, section 12). On
+    # an unrefined base the one fuse fails and the retry of sections 2-3 runs:
 
     def testHornElbowColumnOnAnUnrefinedBase(self):
         # Test 1's body on the base left unrefined (12 faces): RB144's 11 faces, 2 cylinders and 7
@@ -6531,7 +6533,18 @@ class TestPadColumnThroughElbow(unittest.TestCase):
         self.testHornElbowMovedAndTurned(refine=False)
 
     def testSwitchOffAndRefuseStayLoudOnAnUnrefinedBase(self):
-        self.testSwitchOffAndRefuseStayLoud(refine=False)
+        # N1 / test 4 b and N2 / test 5 b: with the switch off, today's message; with "refuse" the
+        # same message, byte for byte
+        messages = {}
+        for switch in ("off", "refuse"):
+            os.environ["FREECAD_CH_SECTOR_RETRY"] = switch
+            _, body, _, pad = self.hornPad(refine=False)
+            self.assertFalse(pad.isValid())
+            self.assertIn(_SHELL_MESSAGE, pad.getStatusString())
+            messages[switch] = pad.getStatusString()
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.newDocument("PartDesignTestPadColumnThroughElbow")
+        self.assertEqual(messages["off"], messages["refuse"])
 
     def testTorusElbowColumn(self):
         # C2 / test 2: RB129's body: added volume 309.457114, area 15310.6446, one wall face
@@ -6738,19 +6751,55 @@ class TestPadColumnThroughElbow(unittest.TestCase):
 
     # --- falls through, stays loud, must not fire (sections 6 and 10.2) -------------------------
 
-    def testSwitchOffAndRefuseStayLoud(self, refine=True):
-        # N1 / test 4 b and N2 / test 5 b: with the switch off, today's message; with "refuse" the
-        # same message, byte for byte
-        messages = {}
+    def testSwitchOffAndRefuseKeepTheOneFuse(self):
+        # ops#1364 (section 12): on a refined base the one fuse builds (a failure before ops#1334,
+        # which is why this test no longer expects a message). With the switch off nothing is
+        # retried, and with "refuse" no rung is accepted: both keep the one fuse's body, RB144's
+        # volume and material, with more than the one wall face the retry leaves
+        results = {}
         for switch in ("off", "refuse"):
             os.environ["FREECAD_CH_SECTOR_RETRY"] = switch
-            _, body, _, pad = self.hornPad(refine=refine)
-            self.assertFalse(pad.isValid())
-            self.assertIn(_SHELL_MESSAGE, pad.getStatusString())
-            messages[switch] = pad.getStatusString()
+            base, _, _, pad = self.hornPad()
+            self.assertColumn(pad, base, 152.218317)
+            shape = pad.Shape
+            walls = self.wallFaces(shape, FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1))
+            self.assertGreater(len(walls), 1)
+            self.assertAlmostEqual(sum(f.Area for f in walls), 256.708475, delta=1e-3)
+            results[switch] = (len(shape.Faces), len(shape.Edges), len(shape.Vertexes), len(walls))
             FreeCAD.closeDocument(self.Doc.Name)
             self.Doc = FreeCAD.newDocument("PartDesignTestPadColumnThroughElbow")
-        self.assertEqual(messages["off"], messages["refuse"])
+        self.assertEqual(results["off"], results["refuse"])
+
+    def testWallInPiecesApartIsLeftAlone(self):
+        # ops#1364 (section 12), must not fire: a rod r 5 (z 9..12) on a bar wider than it (z 5..9)
+        # that stands on two posts, padded 12 down to the slab. The column's wall is rightly two
+        # faces, the rod's and the one under the bar, which share no edge: the same body with the
+        # switch off and without it
+        V = FreeCAD.Vector
+        results = {}
+        for switch in ("off", None):
+            if switch:
+                os.environ["FREECAD_CH_SECTOR_RETRY"] = switch
+            else:
+                os.environ.pop("FREECAD_CH_SECTOR_RETRY", None)
+            base = Part.makeBox(80, 80, 6, V(-40, -40, -6))
+            base = base.fuse(Part.makeBox(4, 16, 5, V(-24, -8, 0)))
+            base = base.fuse(Part.makeBox(4, 16, 5, V(20, -8, 0)))
+            base = base.fuse(Part.makeBox(48, 16, 4, V(-24, -8, 5)))
+            base = base.fuse(Part.makeCylinder(5, 3, V(0, 0, 9))).removeSplitter()
+            body, feature = self.bodyOn(base)
+            cap = self.faceAt(base, V(0, 0, 12), V(0, 0, 1))
+            pad = self.pad(body, feature, cap, "Length", 12.0)
+            self.assertTrue(pad.isValid(), pad.getStatusString())
+            shape = pad.Shape
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume - base.Volume, 125 * math.pi, delta=1e-6)
+            walls = self.wallFaces(shape, V(0, 0, 0), V(0, 0, 1))
+            self.assertEqual(sorted(round(f.Area, 6) for f in walls), [round(30 * math.pi, 6), round(50 * math.pi, 6)])
+            results[switch] = (len(shape.Faces), len(shape.Edges), len(shape.Vertexes))
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.newDocument("PartDesignTestPadColumnThroughElbow")
+        self.assertEqual(results["off"], results[None])
 
     def testFallsThroughToTheNextRung(self):
         # Test 5 a: T with the rungs (2, 0), (2, 90): the first is refused (check a: invalid), the
