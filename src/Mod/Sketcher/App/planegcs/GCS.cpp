@@ -5557,17 +5557,24 @@ void System::identifyConflictingRedundantConstraints(
     eliminateNonZerosOverPivotInUpperTriangularMatrix(R, rank);
 
     std::vector<std::vector<Constraint*>> conflictGroups(constrNum - rank);
+    // FreeCAD-CH (ops#1455): each equation's largest weight in its groups (|R| for a pivot
+    // column, 1 for the group's dependent column), the tie-break of the one-equation contest
+    std::map<Constraint*, double> groupWeight;
     for (int j = rank; j < constrNum; j++) {
         for (int row = 0; row < rank; row++) {
             if (fabs(R(row, j)) > 1e-10) {
                 int origCol = qrJT.colsPermutation().indices()[row];
-
-                conflictGroups[j - rank].push_back(clist[jacobianconstraintmap.at(origCol)]);
+                Constraint* constr = clist[jacobianconstraintmap.at(origCol)];
+                conflictGroups[j - rank].push_back(constr);
+                double& weight = groupWeight[constr];
+                weight = std::max(weight, fabs(R(row, j)));
             }
         }
         int origCol = qrJT.colsPermutation().indices()[j];
-
-        conflictGroups[j - rank].push_back(clist[jacobianconstraintmap.at(origCol)]);
+        Constraint* constr = clist[jacobianconstraintmap.at(origCol)];
+        conflictGroups[j - rank].push_back(constr);
+        double& weight = groupWeight[constr];
+        weight = std::max(weight, 1.0);
     }
 
     // Augment the information regarding the group of constraints that are conflicting or redundant.
@@ -5581,138 +5588,246 @@ void System::identifyConflictingRedundantConstraints(
     // try to remove the conflicting constraints and solve the
     // system in order to check if the removed constraints were
     // just redundant but not really conflicting
-    std::set<Constraint*> skipped;
-    SET_I satisfiedGroups;
-    while (1) {
-        // conflictingMap contains all the eligible constraints of conflict groups not yet
-        // satisfied. As groups get satisfied, the map created on every iteration is smaller, until
-        // such time it is empty and the infinite loop is exited. The guarantee that the loop will
-        // be exited originates from the fact that in each iteration the algorithm will select one
-        // constraint from the conflict groups, which will satisfy at least one group.
-        std::map<Constraint*, SET_I> conflictingMap;
-        for (std::size_t i = 0; i < conflictGroups.size(); i++) {
-            if (satisfiedGroups.count(i) != 0) {
-                continue;
+    //
+    // FreeCAD-CH (ops#1455): the contest picks with `wholeTag` every equation of the winner's
+    // tag (upstream's rule), without it only the winning equation. Skipping a whole two-row
+    // Coincident of which one row is dependent frees a point; the trial then fails the skipped
+    // row's check and a solvable sketch was called conflicting. The one-equation contest runs as
+    // a second trial only then (below), so sketches whose first trial settles every group keep
+    // their reports.
+    std::map<Constraint*, int> clistOrder;
+    auto chooseSkipped = [&](bool wholeTag) {
+        std::set<Constraint*> skipped;
+        SET_I satisfiedGroups;
+        if (!wholeTag && clistOrder.empty()) {
+            for (std::size_t k = 0; k < clist.size(); k++) {
+                clistOrder[clist[k]] = int(k);
             }
+        }
+        while (1) {
+            // conflictingMap contains all the eligible constraints of conflict groups not yet
+            // satisfied. As groups get satisfied, the map created on every iteration is smaller,
+            // until such time it is empty and the infinite loop is exited. The guarantee that the
+            // loop will be exited originates from the fact that in each iteration the algorithm
+            // will select one constraint from the conflict groups, which will satisfy at least
+            // one group.
+            std::map<Constraint*, SET_I> conflictingMap;
+            for (std::size_t i = 0; i < conflictGroups.size(); i++) {
+                if (satisfiedGroups.count(i) != 0) {
+                    continue;
+                }
 
-            for (const auto& constr : conflictGroups[i]) {
-                bool isinternalalignment
-                    = (constr->isInternalAlignment() == Constraint::Alignment::InternalAlignment);
-                bool priorityconstraint = (constr->getTag() == 0);
-                if (!priorityconstraint && !isinternalalignment) {
-                    // exclude constraints tagged with zero and internal alignment
-                    conflictingMap[constr].insert(i);
+                for (const auto& constr : conflictGroups[i]) {
+                    bool isinternalalignment
+                        = (constr->isInternalAlignment() == Constraint::Alignment::InternalAlignment);
+                    bool priorityconstraint = (constr->getTag() == 0);
+                    if (!priorityconstraint && !isinternalalignment) {
+                        // exclude constraints tagged with zero and internal alignment
+                        conflictingMap[constr].insert(i);
+                    }
                 }
             }
-        }
 
-        if (conflictingMap.empty()) {
-            break;
-        }
-
-        /* This is a heuristic algorithm to propose the user which constraints from a
-         * redundant/conflicting set should be removed. It is based on the following principles:
-         * 1. if the current constraint is more popular than previous ones (appears in more
-         * sets), take it. This prioritises removal of constraints that cause several
-         * independent groups of constraints to be conflicting/redundant. It is based on the
-         * observation that the redundancy/conflict is caused by the lesser amount of
-         * constraints.
-         * 2. if there is already a constraint ranking in the contest, and the current one is as
-         * popular, prefer the constraint that removes a lesser amount of DoFs. This prioritises
-         * removal of sketcher constraints (not solver constraints) that generates a higher
-         * amount of solver constraints. It is based on the observation that constraints taking
-         * a higher amount of DoFs (such as symmetry) are preferred by the user, who may not see
-         * the redundancy of simpler ones.
-         * 3. if there is already a constraint ranking in the context, the current one is as
-         * popular, and they remove the same amount of DoFs, prefer removal of the latest
-         * introduced.
-         */
-        auto iterMostPopular = std::max_element(
-            conflictingMap.begin(),
-            conflictingMap.end(),
-            [&tagmultiplicity](const auto& pair1, const auto& pair2) {
-                size_t sizeOfSet1 = pair1.second.size();
-                size_t sizeOfSet2 = pair2.second.size();
-                auto tag1 = pair1.first->getTag();
-                auto tag2 = pair2.first->getTag();
-
-                return (
-                    sizeOfSet2 > sizeOfSet1  // (1)
-                    || (sizeOfSet2 == sizeOfSet1
-                        && tagmultiplicity.at(tag2) < tagmultiplicity.at(tag1))  // (2)
-                    || (sizeOfSet2 == sizeOfSet1
-                        && tagmultiplicity.at(tag2) == tagmultiplicity.at(tag1) && tag2 > tag1)
-                );  // (3)
+            if (conflictingMap.empty()) {
+                break;
             }
-        );
 
-        Constraint* mostPopular = iterMostPopular->first;
-        int maxPopularity = iterMostPopular->second.size();
+            /* This is a heuristic algorithm to propose the user which constraints from a
+             * redundant/conflicting set should be removed. It is based on the following
+             * principles:
+             * 1. if the current constraint is more popular than previous ones (appears in more
+             * sets), take it. This prioritises removal of constraints that cause several
+             * independent groups of constraints to be conflicting/redundant. It is based on the
+             * observation that the redundancy/conflict is caused by the lesser amount of
+             * constraints.
+             * 2. if there is already a constraint ranking in the contest, and the current one is
+             * as popular, prefer the constraint that removes a lesser amount of DoFs. This
+             * prioritises removal of sketcher constraints (not solver constraints) that generates
+             * a higher amount of solver constraints. It is based on the observation that
+             * constraints taking a higher amount of DoFs (such as symmetry) are preferred by the
+             * user, who may not see the redundancy of simpler ones.
+             * 3. if there is already a constraint ranking in the context, the current one is as
+             * popular, and they remove the same amount of DoFs, prefer removal of the latest
+             * introduced.
+             * 4. (FreeCAD-CH, one-equation contest only) between two equations of one tag,
+             * prefer the larger weight in the groups, then the later in the system: a
+             * deterministic choice, not the order of the equations in memory.
+             */
+            auto iterMostPopular = std::max_element(
+                conflictingMap.begin(),
+                conflictingMap.end(),
+                [&](const auto& pair1, const auto& pair2) {
+                    size_t sizeOfSet1 = pair1.second.size();
+                    size_t sizeOfSet2 = pair2.second.size();
+                    auto tag1 = pair1.first->getTag();
+                    auto tag2 = pair2.first->getTag();
+                    if (sizeOfSet2 != sizeOfSet1) {
+                        return sizeOfSet2 > sizeOfSet1;  // (1)
+                    }
+                    if (tagmultiplicity.at(tag2) != tagmultiplicity.at(tag1)) {
+                        return tagmultiplicity.at(tag2) < tagmultiplicity.at(tag1);  // (2)
+                    }
+                    if (tag2 != tag1 || wholeTag) {
+                        return tag2 > tag1;  // (3)
+                    }
+                    double weight1 = groupWeight.at(pair1.first);
+                    double weight2 = groupWeight.at(pair2.first);
+                    if (weight2 != weight1) {
+                        return weight2 > weight1;  // (4)
+                    }
+                    return clistOrder.at(pair2.first) > clistOrder.at(pair1.first);
+                }
+            );
 
-        if (!(maxPopularity > 0)) {
-            continue;
-        }
+            Constraint* mostPopular = iterMostPopular->first;
+            int maxPopularity = iterMostPopular->second.size();
 
-        // adding for skipping not only the mostPopular, but also any other constraint in the
-        // conflicting map associated with the same tag (namely any other solver
-        // constraint associated with the same sketcher constraint that is also conflicting)
-        auto maxPopularityTag = mostPopular->getTag();
-
-        for (const auto& [constr, conflSet] : conflictingMap) {
-            if (!(constr->getTag() == maxPopularityTag)) {
+            if (!(maxPopularity > 0)) {
                 continue;
             }
 
-            skipped.insert(constr);
-            std::ranges::copy(conflSet, std::inserter(satisfiedGroups, satisfiedGroups.begin()));
+            if (!wholeTag) {
+                skipped.insert(mostPopular);
+                std::ranges::copy(
+                    iterMostPopular->second,
+                    std::inserter(satisfiedGroups, satisfiedGroups.begin())
+                );
+                continue;
+            }
+
+            // adding for skipping not only the mostPopular, but also any other constraint in the
+            // conflicting map associated with the same tag (namely any other solver
+            // constraint associated with the same sketcher constraint that is also conflicting)
+            auto maxPopularityTag = mostPopular->getTag();
+
+            for (const auto& [constr, conflSet] : conflictingMap) {
+                if (!(constr->getTag() == maxPopularityTag)) {
+                    continue;
+                }
+
+                skipped.insert(constr);
+                std::ranges::copy(conflSet, std::inserter(satisfiedGroups, satisfiedGroups.begin()));
+            }
         }
-    }
+        return skipped;
+    };
+
+    // the constraints the trial solve keeps: the system's, or the diagnosed block's own
+    // (diagnoseByBlocks(), with the block's parameters in `pdiagnoselist`); the trial returns the
+    // skipped constraints that hold at its solution (none if it fails)
+    const std::vector<Constraint*>& candidates = blockConstraints ? *blockConstraints : clist;
+    auto trial = [&](const std::set<Constraint*>& skipped, bool& solved) {
+        std::vector<Constraint*> clistTmp;
+        clistTmp.reserve(candidates.size());
+        std::ranges::copy_if(candidates, std::back_inserter(clistTmp), [&skipped](const auto& constr) {
+            return (constr->isDriving() && skipped.count(constr) == 0);
+        });
+
+        SubSystem* subSysTmp = new SubSystem(clistTmp, pdiagnoselist);
+        int res = solve(subSysTmp, true, alg, true);
+
+        if (debugMode == Minimal || debugMode == IterationLevel) {
+            std::string solvername;
+            switch (alg) {
+                case 0:
+                    solvername = "BFGS";
+                    break;
+                case 1:  // solving with the LevenbergMarquardt solver
+                    solvername = "LevenbergMarquardt";
+                    break;
+                case 2:  // solving with the BFGS solver
+                    solvername = "DogLeg";
+                    break;
+            }
+
+            Base::Console().log("Sketcher::RedundantSolving-%s-\n", solvername.c_str());
+        }
+
+        std::set<Constraint*> held;
+        solved = (res == Success);
+        if (solved) {
+            subSysTmp->applySolution();
+            std::ranges::copy_if(skipped, std::inserter(held, held.begin()), [this](const auto& constr) {
+                double err = constr->error();
+                return (err * err < this->convergenceRedundant);
+            });
+            resetToReference();
+        }
+        delete subSysTmp;
+        return held;
+    };
+
+    auto satisfiedBy = [&conflictGroups](const std::set<Constraint*>& held) {
+        SET_I groups;
+        for (std::size_t i = 0; i < conflictGroups.size(); i++) {
+            if (std::ranges::any_of(conflictGroups[i], [&held](const auto c) {
+                    return held.count(c) > 0;
+                })) {
+                groups.insert(int(i));
+            }
+        }
+        return groups;
+    };
+
+    std::set<Constraint*> skipped = chooseSkipped(true);
 
     // Augment information regarding the choice made by popularity contest
     if (debugMode == IterationLevel) {
         SolverReportingManager::Manager().LogSetOfConstraints("Chosen redundants", skipped);
     }
 
-    // the constraints the trial solve keeps: the system's, or the diagnosed block's own
-    // (diagnoseByBlocks(), with the block's parameters in `pdiagnoselist`)
-    const std::vector<Constraint*>& candidates = blockConstraints ? *blockConstraints : clist;
-    std::vector<Constraint*> clistTmp;
-    clistTmp.reserve(candidates.size());
-    std::ranges::copy_if(candidates, std::back_inserter(clistTmp), [&skipped](const auto& constr) {
-        return (constr->isDriving() && skipped.count(constr) == 0);
-    });
-
-    SubSystem* subSysTmp = new SubSystem(clistTmp, pdiagnoselist);
-    int res = solve(subSysTmp, true, alg, true);
-
-    if (debugMode == Minimal || debugMode == IterationLevel) {
-        std::string solvername;
-        switch (alg) {
-            case 0:
-                solvername = "BFGS";
-                break;
-            case 1:  // solving with the LevenbergMarquardt solver
-                solvername = "LevenbergMarquardt";
-                break;
-            case 2:  // solving with the BFGS solver
-                solvername = "DogLeg";
-                break;
-        }
-
-        Base::Console().log("Sketcher::RedundantSolving-%s-\n", solvername.c_str());
+    std::vector<double> start;
+    start.reserve(pdiagnoselist.size());
+    for (const double* param : pdiagnoselist) {
+        start.push_back(*param);
     }
 
-    if (res == Success) {
-        subSysTmp->applySolution();
-        std::ranges::copy_if(
-            skipped,
-            std::inserter(redundant, redundant.begin()),
-            [this](const auto& constr) {
-                double err = constr->error();
-                return (err * err < this->convergenceRedundant);
+    bool solved = false;
+    std::set<Constraint*> held = trial(skipped, solved);
+
+    // FreeCAD-CH (ops#1455): the second trial, only when the first left a group unsettled and
+    // a skipped equation of a tag skipped with two or more equations does not hold
+    bool tagSkipFailed = false;
+    {
+        std::map<int, int> skippedPerTag;
+        for (const auto& constr : skipped) {
+            skippedPerTag[constr->getTag()]++;
+        }
+        for (const auto& constr : skipped) {
+            if (skippedPerTag[constr->getTag()] >= 2 && held.count(constr) == 0) {
+                tagSkipFailed = true;
             }
-        );
+        }
+    }
+    SET_I satisfied1 = solved ? satisfiedBy(held) : SET_I();
+    if (tagSkipFailed && satisfied1.size() < conflictGroups.size()) {
+        for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+            *pdiagnoselist[k] = start[k];
+        }
+        std::set<Constraint*> skipped2 = chooseSkipped(false);
+        bool solved2 = false;
+        std::set<Constraint*> held2 = trial(skipped2, solved2);
+        for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+            *pdiagnoselist[k] = start[k];
+        }
         resetToReference();
+        if (solved2) {
+            // trial 2 replaces trial 1 only if it settles every group trial 1 settled, and more;
+            // the two sets are never mixed: each was checked in its own trial only
+            SET_I satisfied2 = satisfiedBy(held2);
+            if (satisfied2.size() > satisfied1.size()
+                && std::ranges::includes(satisfied2, satisfied1)) {
+                held = std::move(held2);
+                solved = true;
+                if (debugMode == Minimal || debugMode == IterationLevel) {
+                    Base::Console().log("Sketcher Redundant solving: one equation per group\n");
+                }
+            }
+        }
+    }
+
+    if (solved) {
+        redundant.insert(held.begin(), held.end());
 
         if (debugMode == Minimal || debugMode == IterationLevel) {
             Base::Console().log("Sketcher Redundant solving: %d redundants\n", redundant.size());
@@ -5744,7 +5859,6 @@ void System::identifyConflictingRedundantConstraints(
             constrNum--;
         }
     }
-    delete subSysTmp;
 
     // simplified output of conflicting tags
     SET_I conflictingTagsSet;
