@@ -69,6 +69,7 @@ RELEASE_TAGS = {
     15: "fork-2.0.0",
     16: "fork-2.1.0 to fork-2.2.0",
     17: "fork-2.3.0",
+    18: "fork-2.4.0",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -97,6 +98,199 @@ RESULT_CHANGES = [
         "text": "a fillet around a ring of lofts or planes that meet at hips is built as one round "
         "per edge with Onshape's creases, where OCCT's corner blends were loose or failed "
         "(Corner2Part on by default, fork PR 727)",
+    },
+    {
+        "release": 16,
+        "issue": "ops#1488",
+        "types": (
+            "Part::Common",
+            "Part::Cut",
+            "Part::Fuse",
+            "Part::MultiCommon",
+            "Part::MultiFuse",
+            "Part::Refine",
+            "PartDesign::Boolean",
+            "PartDesign::CurvePattern",
+            "PartDesign::FeatureApply",
+            "PartDesign::Groove",
+            "PartDesign::LinearPattern",
+            "PartDesign::Mirrored",
+            "PartDesign::MultiTransform",
+            "PartDesign::Pad",
+            "PartDesign::Pocket",
+            "PartDesign::PolarPattern",
+            "PartDesign::Revolution",
+        ),
+        "text": "refine merges the pieces of one elliptic-cylinder wall (an ellipse extruded off "
+        "its normal) into one face, with fewer edges and vertices on it (fork PR 671)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1303",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "Sketcher::SketchObject",
+        ),
+        "text": "a reference to a planar face that a coplanar face split no longer counts a face "
+        "whose outline only touches the old one as one of its pieces (fork PR 728)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1303",
+        "types": ("PartDesign::FeatureAdditivePython",),
+        "text": "Thicken makes one end wall per smooth boundary curve, as Onshape does, instead of "
+        "one wall per piece of it (fork PR 730)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1385",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "Sketcher::SketchObject",
+        ),
+        "text": "under a naming migration, a reference to a feature that an expression moved "
+        "after the open breaks, as on a normal open, instead of binding to whatever now sits at "
+        "its old place: pick it again (fork PR 731)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1464",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch that projected one arc of a circle, which a refine now fuses into the "
+        "whole circle, builds again: the arc continues as the circle; a constraint on the arc's "
+        "ends, middle, length or span still breaks the sketch (fork PR 732)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1464",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "text": "an edge reference to one piece of an edge that a refine now joins back into one "
+        "resolves, with a warning, to the whole edge, where it was broken (fork PR 736)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1470",
+        "types": (
+            "PartDesign::CurvePattern",
+            "PartDesign::FeatureApply",
+            "PartDesign::LinearPattern",
+            "PartDesign::Mirrored",
+            "PartDesign::MultiTransform",
+            "PartDesign::PolarPattern",
+            "PartDesign::Scaled",
+        ),
+        "text": "a split whose piece lost every name that told it from its siblings (a sketch edit "
+        "renamed them) keeps its pieces instead of failing them all; a file saved in the failing "
+        "state recomputes into its pieces (fork PR 739)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1471",
+        "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "text": "where a fillet's or chamfer's band edge touches another edge of a planar face "
+        "within the modelling tolerance, the result always has the touch's vertex (both edges "
+        "split there), so the features after it no longer renumber with last-bit noise; a saved "
+        "reference to the whole edge there becomes a missing reference: pick one of the two "
+        "pieces (fork PR 741)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1453",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a tangency at a point the two curves already share is no longer counted as "
+        "redundant: the sketch's degrees of freedom and redundant list change, and its edits "
+        "solve exactly instead of drifting (fork PR 742)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1472",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "text": "an edge reference to one piece of a split edge whose pieces a refine named anew "
+        "resolves, with a warning, to the piece at the saved place between the same end faces, "
+        "where it was broken (fork PR 745)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1471",
+        "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "text": "a fillet's or chamfer's touch is cut before the result is named, so the touch's "
+        "vertex and edge pieces get one set of names; a feature saved on a half-edge the earlier "
+        "repair named there opens Invalid (\"Ambiguous edge reference\"): pick its edge again. "
+        "Also: a raw result that was invalid can now fail, or switch silently from the "
+        "construction to the cut shape, where a refusal check now runs; a PartDesign Chamfer "
+        "whose touch is 1e-9 mm off now builds where it failed; makeFillet and makeChamfer "
+        "number their edges and vertices differently for touches up to 1e-7 mm apart; a touch "
+        "may be two crossings up to 1e-5 mm apart, its vertex tolerance up to 100 times the "
+        "modelling tolerance. Silent to a user: where the kernel splits the touch itself the "
+        "band's two pieces can carry each other's names, and the rolling-ball correction is not "
+        "applied at a touch (a report-view warning only) (fork PR 749)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a signed distance or tangency to projected geometry keeps its side when the "
+        "source only moved (turned past 90 degrees or over, or the sketch turned over), where "
+        "it could mirror across the edge or fail to solve; only for links added since the file "
+        "was opened: saved links keep the earlier rule until added again (fork PR 752)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch saves, per trusted projected edge, what it last read of the source "
+        "(ExternalLineage), so a signed dimension keeps its side after the file is reopened "
+        "too; files saved before keep the earlier rule until the link is added again (fork PR "
+        "753)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1479",
+        "types": (
+            "Part::Extrusion",
+            "Part::Revolution",
+            "PartDesign::FeaturePython",
+            "Sketcher::SketchObject",
+        ),
+        "text": "a datum line read as a shape (an extrusion's direction, a revolution's axis) "
+        "gives its own direction; before, the first line read in a session gave its direction "
+        "to the later ones until a restart (fork PR 760)",
+    },
+    {
+        "release": 18,
+        "issue": "ops#1471",
+        "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "text": "a fillet or chamfer whose band edge touches a hole's circle on the same face "
+        "within the modelling tolerance builds, in the form of an exact touch, where it failed "
+        "(\"Resulting shape is invalid\" or \"not at the limit\") (fork PR 769)",
     },
 ]
 

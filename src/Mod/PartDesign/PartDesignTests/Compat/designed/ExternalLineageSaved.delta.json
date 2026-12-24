@@ -1,5 +1,5 @@
 {
- "approved": "pending: FreeCAD Coordinator (WORKFLOW 2's compat-change policy: a file now saves, per trusted external link, the record that lets a reopened sketch keep a dimension's side when the edge's source moves, as in the session that made it and as in Onshape; files without the record keep today's rule)",
+ "approved": "c909 2026-12-21, Tier F b3725b0850 ledger 8f7e13bffe98 (train 5; also train 6 98ef2d1a0b)",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
