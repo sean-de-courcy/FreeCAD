@@ -51,6 +51,7 @@ Designed models, built by each test:
 """
 
 import math
+import os
 import unittest
 
 import FreeCAD as App
@@ -1205,6 +1206,87 @@ class PatternGapCloseCases:
         self.assertEqual(len(shape.Solids), 1)
         self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 4 * 5)
         self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0, delta=2e-4)
+
+    def testC25ProbeCastsAtPlaneFaceCopies(self):
+        """ops#1303 (notes/gap-close-speed-1303.md 6): the gap probe casts its rays at a private copy
+        of each plane face of the part, whose curves on the plane are stored once, and answers as
+        on the face itself. Each of the three copies' gaps faces another wall of the boss, so at
+        least three plane faces are copied; the result is C25's, in closed form"""
+        if os.environ.get("FREECAD_CH_GAP_PCURVES") == "off":
+            self.skipTest("FREECAD_CH_GAP_PCURVES=off: the probe makes no copies")
+        n = 6
+        plate = 36000.0 - n * n * (30.0 / n) ** 2 + 1200.0
+        Part.stepTimes(True)
+        peg, pat = self.buriedPegs(n, 0.004)
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 5 + 3 * 4)
+        self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
+        self.assertGreaterEqual(counts.get("gap.planeCurvesCopies", 0), 3, counts)
+
+    def testC26ProbeStoresPlaneCurvesOnAPartBase(self):
+        """ops#1303 (review prsp10b-r1): C25's pegs on a Part base whose plane faces lack some
+        curves on the plane, so the probe's copies store them. The base: a plate 60 x 60, z 0 .. 10,
+        with 20 through holes 5 x 5 (a 6 x 6 grid of pitch 10 less its middle 4 x 4), fused with a
+        boss 20 x 20, z 10 .. 13, cut by 8 tunnels 1 x 1 at z 10.5 .. 11.5 across the boss, centred
+        at x or y = +-2.6 and +-6, away from the pegs. Volume 36000 - 20 * 250 + 1200 - (8 * 20 - 16)
+        + 4 pegs' 32 above the plate + the three copies' closed gaps 3 * 8 * 0.004"""
+        if os.environ.get("FREECAD_CH_GAP_PCURVES") == "off":
+            self.skipTest("FREECAD_CH_GAP_PCURVES=off: the probe makes no copies")
+
+        def square(x0, y0, x1, y1, z):
+            p = [V(x0, y0, z), V(x1, y0, z), V(x1, y1, z), V(x0, y1, z)]
+            return Part.makePolygon(p + [p[0]])
+
+        holes = []
+        for i in range(6):
+            for j in range(6):
+                x, y = -27.5 + 10 * i, -27.5 + 10 * j
+                if abs(x + 2.5) < 16 and abs(y + 2.5) < 16:
+                    continue
+                holes.append(square(x, y, x + 5, y + 5, 0).reversed())
+        self.assertEqual(len(holes), 20)
+        plate = Part.Face([square(-30, -30, 30, 30, 0)] + holes).extrude(V(0, 0, 10))
+        boss = Part.Face(square(-10, -10, 10, 10, 10)).extrude(V(0, 0, 3))
+        tunnels = []
+        for c in (6.0, -6.0, 2.6, -2.6):
+            tunnels.append(Part.makeBox(30, 1, 1, V(-15, c - 0.5, 10.5)))
+            tunnels.append(Part.makeBox(1, 30, 1, V(c - 0.5, -15, 10.5)))
+        base = plate.fuse(boss).cut(Part.makeCompound(tunnels)).Solids
+        self.assertEqual(len(base), 1)
+        feature = self.doc.addObject("Part::Feature", "Base")
+        feature.Shape = base[0]
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = feature
+        pegSketch = planeSketch(body, "PegSketch", 4.0)
+        gap = 0.004
+        p = [V(10 + gap, -2, 0), V(14 + gap, -2, 0), V(14 + gap, 2, 0), V(10 + gap, 2, 0)]
+        for i in range(4):
+            pegSketch.addGeometry(Part.LineSegment(p[i], p[(i + 1) % 4]))
+        peg = body.newObject("PartDesign::Pad", "Peg")
+        peg.Profile = pegSketch
+        peg.Length = 8.0
+        peg.Refine = False  # refined faces carry their curves: the probe would store none
+        self.doc.recompute()
+        pat = body.newObject("PartDesign::PolarPattern", "Ring")
+        pat.Originals = [peg]
+        pat.Axis = (pegSketch, ["N_Axis"])
+        pat.Angle = 360
+        pat.Occurrences = 4
+        pat.Reapply = True
+        pat.Refine = False
+        body.Tip = pat
+        Part.stepTimes(True)
+        self.doc.recompute()
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        expected = 36000.0 - 20 * 250.0 + 1200.0 - (8 * 20.0 - 16.0) + 4 * 32.0 + 3 * 8.0 * gap
+        self.assertAlmostEqual(shape.Volume, expected, delta=2e-4)
+        self.assertGreater(counts.get("gap.planeCurvesStored", 0), 0, counts)
 
 
 class TestPatternRules(PatternGapCloseCases, unittest.TestCase):

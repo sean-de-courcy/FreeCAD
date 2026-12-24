@@ -89,6 +89,8 @@
 #include <Mod/Part/App/FuzzyHelper.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
+#include <Mod/Part/App/PlaneCurves.h>
+#include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/modelRefine.h>
 
 #include "FeatureTransformed.h"
@@ -2309,13 +2311,101 @@ struct GapProbe
     /// can't answer: the caller then asks rays itself
     bool rayCounts(const gp_Pnt& p, const gp_Dir& dir)
     {
+        const GapPcurves mode = gapPcurvesMode();
+        if (mode != GapPcurves::verify) {
+            return rayAnswer(p, dir, mode == GapPcurves::on, nullptr).counts(tolerance);
+        }
+        // ops#1303: each face's answer on its copy against its answer as it is, the hits' count and
+        // parameters, and a throw; the answer is the faces' as they are
+        std::vector<double> withTrace;
+        std::vector<double> ownTrace;
+        bool withThrew = false;
+        try {
+            rayAnswer(p, dir, true, &withTrace);
+        }
+        catch (const Standard_Failure&) {
+            withThrew = true;
+        }
+        Part::KernelBudget::stepCount("gap.planeCurvesVerified", 1);
+        RayAnswer own;
+        try {
+            own = rayAnswer(p, dir, false, &ownTrace);
+        }
+        catch (const Standard_Failure&) {
+            if (!withThrew || withTrace != ownTrace) {
+                Base::Console().error("gap pcurves: the faces as they are throw, the copies %s\n",
+                                      withThrew ? "too, at another face" : "do not");
+            }
+            throw;
+        }
+        if (withThrew || withTrace != ownTrace) {
+            Base::Console().error(
+                "gap pcurves: %s after %d values where the faces as they are give %d\n",
+                withThrew ? "a throw" : "other hits",
+                static_cast<int>(withTrace.size()),
+                static_cast<int>(ownTrace.size())
+            );
+        }
+        return own.counts(tolerance);
+    }
+    /// rayCounts()'s answer: undecided where a face's intersector can't answer
+    struct RayAnswer
+    {
+        bool undecided = false;
+        bool any = false;
+        double first = 0.0;
+        bool counts(double tol) const
+        {
+            return undecided || (any && first > tol);
+        }
+    };
+    /// FREECAD_CH_GAP_PCURVES: "off" casts at the plane faces as they are, "verify" both ways
+    /// and answers as "off" (ops#1303, notes/gap-close-speed-1303.md 6)
+    enum class GapPcurves
+    {
+        on,
+        off,
+        verify
+    };
+    static GapPcurves gapPcurvesMode()
+    {
+        static const GapPcurves mode = [] {
+#ifdef _MSC_VER
+            char* value = nullptr;
+            std::size_t size = 0;
+            if (_dupenv_s(&value, &size, "FREECAD_CH_GAP_PCURVES") != 0 || !value) {
+                return GapPcurves::on;
+            }
+            const std::string text(value);
+            std::free(value);
+#else
+            const char* value = std::getenv("FREECAD_CH_GAP_PCURVES");
+            if (!value) {
+                return GapPcurves::on;
+            }
+            const std::string text(value);
+#endif
+            return text == "off"      ? GapPcurves::off
+                   : text == "verify" ? GapPcurves::verify
+                                      : GapPcurves::on;
+        }();
+        return mode;
+    }
+    /// The faces' hits along the gap ray. withCurves: a plane face's caster is made on its copy
+    /// with its plane curves stored once (Part::KernelBudget::withPlaneCurves(): its classifier
+    /// projects every edge on the plane at every point otherwise, 54 % of `008 Selective Filling
+    /// Back`, notes/gap-close-speed-1303.md 6); the face itself where no copy is made
+    /// trace: each face asked, its index, IsDone, NbPnt and WParameters in order (the verify mode)
+    RayAnswer
+    rayAnswer(const gp_Pnt& p, const gp_Dir& dir, bool withCurves, std::vector<double>* trace)
+    {
         constexpr double slack = 1e-6;
         const gp_Pnt low = p.Translated(gp_Vec(dir) * (-tolerance - slack));
         const gp_Pnt high = p.Translated(gp_Vec(dir) * (gapLimit + slack));
         const gp_Lin line(p, dir);
-        bool any = false;
-        double first = 0.0;
-        for (PartFace& entry : faces) {
+        RayAnswer answer;
+        for (size_t index = 0; index < faces.size(); ++index) {
+            PartFace& entry = faces[index];
             if (entry.plane) {
                 const gp_Pnt& origin = entry.plane->Location();
                 const gp_Vec normal(entry.plane->Axis().Direction());
@@ -2325,22 +2415,29 @@ struct GapProbe
                     continue;
                 }
             }
-            if (!entry.caster) {
-                entry.caster = std::make_unique<IntCurvesFace_Intersector>(entry.face, tolerance);
-            }
-            entry.caster->Perform(line, -tolerance, gapLimit);
-            if (!entry.caster->IsDone()) {
-                return true;
-            }
-            for (int i = 1; i <= entry.caster->NbPnt(); ++i) {
-                const double t = entry.caster->WParameter(i);
-                if (!any || t < first) {
-                    first = t;
+            IntCurvesFace_Intersector& caster = casterOf(entry, withCurves && entry.plane);
+            caster.Perform(line, -tolerance, gapLimit);
+            if (trace) {
+                trace->push_back(static_cast<double>(index));
+                trace->push_back(caster.IsDone() ? 1.0 : 0.0);
+                trace->push_back(caster.IsDone() ? static_cast<double>(caster.NbPnt()) : 0.0);
+                for (int i = 1; caster.IsDone() && i <= caster.NbPnt(); ++i) {
+                    trace->push_back(caster.WParameter(i));
                 }
-                any = true;
+            }
+            if (!caster.IsDone()) {
+                answer.undecided = true;
+                return answer;
+            }
+            for (int i = 1; i <= caster.NbPnt(); ++i) {
+                const double t = caster.WParameter(i);
+                if (!answer.any || t < answer.first) {
+                    answer.first = t;
+                }
+                answer.any = true;
             }
         }
-        return any && first > tolerance;
+        return answer;
     }
     TopAbs_State classified(const gp_Pnt& p)
     {
@@ -2362,8 +2459,41 @@ struct GapProbe
         TopoDS_Face face;
         std::optional<gp_Pln> plane;
         std::unique_ptr<IntCurvesFace_Intersector> caster;
+        /// ops#1303: a plane face's copy with its plane curves stored, and the caster made on it
+        bool curvesTried = false;
+        TopoDS_Face withCurves;
+        std::unique_ptr<IntCurvesFace_Intersector> curvesCaster;
     };
     std::vector<PartFace> faces;
+    IntCurvesFace_Intersector& casterOf(PartFace& entry, bool withCurves)
+    {
+        if (withCurves) {
+            if (!entry.curvesTried) {
+                entry.curvesTried = true;
+                try {
+                    entry.withCurves = Part::KernelBudget::withPlaneCurves(
+                        entry.face, "gap.planeCurvesStored", "gap.planeCurvesKept");
+                }
+                catch (const Standard_Failure&) {
+                    entry.withCurves.Nullify();
+                }
+                if (!entry.withCurves.IsNull()) {
+                    Part::KernelBudget::stepCount("gap.planeCurvesCopies", 1);
+                }
+            }
+            if (!entry.withCurves.IsNull()) {
+                if (!entry.curvesCaster) {
+                    entry.curvesCaster
+                        = std::make_unique<IntCurvesFace_Intersector>(entry.withCurves, tolerance);
+                }
+                return *entry.curvesCaster;
+            }
+        }
+        if (!entry.caster) {
+            entry.caster = std::make_unique<IntCurvesFace_Intersector>(entry.face, tolerance);
+        }
+        return *entry.caster;
+    }
     std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> solids;
     IntCurvesFace_ShapeIntersector rays;
     IntCurvesFace_ShapeIntersector sides;
