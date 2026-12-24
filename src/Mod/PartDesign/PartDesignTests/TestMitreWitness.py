@@ -95,8 +95,15 @@ def reopen(path):
         if not obj.Name.startswith(("Point", "PlT")):
             continue
         res["datums"][obj.Name] = obj.isValid()
+        res.setdefault("places", {})[obj.Name] = [
+            [round(c, 6) for c in obj.Placement.Base],
+            [round(c, 6) for c in obj.Placement.Rotation.Q],
+        ]
         for row in FreeCAD.getReferenceReport(obj):
-            res["refs"]["%s[%d]" % (obj.Name, row["index"])] = row["status"] == "broken"
+            key = "%s[%d]" % (obj.Name, row["index"])
+            res["refs"][key] = row["status"] == "broken"
+            if row["status"] == "guessed" and "nearest" in str(row.get("evidence", "")):
+                res.setdefault("nearest", []).append(key)
     return res
 
 try:
@@ -180,15 +187,24 @@ class TestMitreWitness(unittest.TestCase):
         self.assertTrue(lost, normal)
         # The forced migration: the mitre's losses don't veto the place picks, so every vertex
         # datum and every reference the solver re-derives comes out as in the normal open (before
-        # ops#1385 the crease vertices broke too). A TangentPlane on a round is not compared: the
-        # normal open keeps the round by its name, which the migration's rule 3 doesn't trust
-        # where the mitre moved its index (both before and after ops#1385)
+        # ops#1385 the crease vertices broke too). A TangentPlane's round: the normal open keeps it
+        # by its name, unreported; the migration's rule 3 doesn't trust its name where the mitre
+        # moved its index, and gate S (ops#1385) binds it to the nearest face of its kind, warned.
+        # Those are the only references the forced migration adds, and each lands where the normal
+        # open puts its datum
         points = lambda result: {n: ok for n, ok in result["datums"].items() if n.startswith("Point")}
         self.assertEqual(points(forced), points(normal))
         keptRefs = sorted(r for r, broken in normal["refs"].items() if not broken)
+        nearest = sorted(forced.get("nearest", []))
+        self.assertTrue(nearest, forced)
         self.assertEqual(
-            sorted(r for r, broken in forced["refs"].items() if not broken), keptRefs
+            sorted(r for r, broken in forced["refs"].items() if not broken),
+            sorted(set(keptRefs) | set(nearest)),
         )
+        for ref in nearest:
+            self.assertNotIn(ref, normal["refs"])
+            datum = ref.split("[")[0]
+            self.assertEqual(forced["places"][datum], normal["places"][datum], ref)
 
     def testStaleFilletKeepsTheVeto(self):
         # G6/G15 (ops#1385 rule G-c): the radius in the file is not the one its saved result was
