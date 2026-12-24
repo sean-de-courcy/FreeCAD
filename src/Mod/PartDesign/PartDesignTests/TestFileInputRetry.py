@@ -1,0 +1,587 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH (ops#1491): a feature that refuses on shapes read from a file is retried after those
+# shapes are recomputed (notes\dressup-alone-old-base-1491.md 7.8 J with 7.9's corrections).
+# Designed geometry only: Python features and a 10 mm box.
+#
+# The stand-in for the knife edge (005 F056, 006 F042) does not read the fix's mark: `Follower`
+# refuses while an input still holds the very shape (same TShape) the open read from the file,
+# which the test snapshots right after each open. So on integration it refuses for the real
+# reason, and every test is red for its behaviour, not only for the missing attribute.
+
+import os
+import shutil
+import tempfile
+import unittest
+import re
+import zipfile
+
+import FreeCAD as App
+import Part
+
+V = App.Vector
+PARAMS = "User parameter:BaseApp/Preferences/Document"
+POLICY = "RetryOnFileInputs"  # int: 0 Off, 1 Ask, 2 Auto; absent: Auto without a GUI, Ask with one
+EVERY = "RetryOnFileInputsEveryFeature"  # bool: the scope widened to every feature (7.8 G)
+OFF, ASK, AUTO = 0, 1, 2
+# Ask's sentence (7.8 H), the part the test pins; the full text is in the fix
+ASK_TEXT = "hold the shapes read from the file"
+REFUSAL = "an input holds the shape read from the file (designed)"
+
+RUNS = {}  # object name -> runs since the last reset
+FROM_FILE = {}  # (document name, object name) -> its Shape as the open read it
+ABORT = set()  # names whose next run raises a user abort (test 15)
+
+
+def _fromFile(obj):
+    """Whether obj still holds the shape the open read (the stand-in's test, not the mark)."""
+    seen = FROM_FILE.get((obj.Document.Name, obj.Name))
+    shape = getattr(obj, "Shape", None)
+    return seen is not None and shape is not None and not shape.isNull() and shape.isPartner(seen)
+
+
+class Counter:
+    """A Part::FeaturePython that counts its runs. Kind: "box" (10 mm at the origin), "notch"
+    (its Base cut by a 2 mm corner box at `At`), "copy" (its Base moved by 20 in x)."""
+
+    def __init__(self, obj, kind, base=None, at=V(8, 8, 8)):
+        obj.addProperty("App::PropertyString", "Kind")
+        obj.addProperty("App::PropertyLink", "Base")
+        obj.addProperty("App::PropertyVector", "At")
+        obj.Kind, obj.Base, obj.At = kind, base, at
+        obj.Proxy = self
+
+    def make(self, obj):
+        if obj.Kind == "box":
+            return Part.makeBox(10, 10, 10)
+        base = obj.Base.Shape
+        if obj.Kind == "notch":
+            return base.cut(Part.makeBox(2, 2, 2, obj.At))
+        moved = base.copy()
+        moved.translate(V(20, 0, 0))
+        return moved
+
+    def execute(self, obj):
+        RUNS[obj.Name] = RUNS.get(obj.Name, 0) + 1
+        if obj.Name in ABORT:
+            ABORT.discard(obj.Name)
+            raise App.Base.FreeCADAbort("stopped by the test")
+        obj.Shape = self.make(obj)
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class Follower(Counter):
+    """The stand-in: refuses while any input (out-list closure, plain Part::Feature left out: its
+    shape is the file's for good) holds the shape the open read; with `Refuse` set, always."""
+
+    def __init__(self, obj, base):
+        super().__init__(obj, "notch", base, V(0, 0, 8))
+        obj.addProperty("App::PropertyBool", "Refuse")
+
+    def execute(self, obj):
+        RUNS[obj.Name] = RUNS.get(obj.Name, 0) + 1
+        inputs = [o for o in obj.OutListRecursive if o.TypeId != "Part::Feature"]
+        if obj.Refuse or any(_fromFile(o) for o in inputs):
+            raise RuntimeError(REFUSAL)
+        obj.Shape = self.make(obj)
+
+
+class AddCube:
+    """A PartDesign::FeatureAdditivePython that adds a 4 mm cube at `At`, counts its runs and,
+    with `Refuses`, refuses while its BaseFeature holds the shape the open read (test 14)."""
+
+    def __init__(self, obj, at, refuses):
+        obj.addProperty("App::PropertyVector", "At")
+        obj.addProperty("App::PropertyBool", "Refuses")
+        obj.At, obj.Refuses = at, refuses
+        obj.Proxy = self
+
+    def execute(self, obj):
+        RUNS[obj.Name] = RUNS.get(obj.Name, 0) + 1
+        if obj.Refuses and _fromFile(obj.BaseFeature):
+            raise RuntimeError(REFUSAL)
+        cube = Part.makeBox(4, 4, 4, obj.At)
+        obj.AddSubShape = cube
+        obj.Shape = obj.BaseFeature.Shape.fuse(cube).removeSplitter()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class _ShapeWrites:
+    """Records the volume of each write to one object's Shape (test 14: no pass-through)."""
+
+    def __init__(self, name):
+        self.name, self.volumes = name, []
+
+    def slotChangedObject(self, obj, prop):
+        if obj.Name == self.name and prop == "Shape" and not obj.Shape.isNull():
+            self.volumes.append(obj.Shape.Volume)
+
+
+class TestFileInputRetry(unittest.TestCase):
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="fileinputretry-"))
+        self.params = App.ParamGet(PARAMS)
+        self.saved = {
+            POLICY: self.params.GetInt(POLICY, -1),
+            EVERY: self.params.GetBool(EVERY, False),
+        }
+        self.params.SetInt(POLICY, AUTO)
+        self.params.SetBool(EVERY, True)
+        self.env = os.environ.get("FREECAD_COMPAT_CHECK")
+        os.environ["FREECAD_COMPAT_CHECK"] = "0"
+        self.cachePath = None
+        RUNS.clear()
+        FROM_FILE.clear()
+        ABORT.clear()
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self.saved[POLICY] < 0:
+            self.params.RemInt(POLICY)
+        else:
+            self.params.SetInt(POLICY, self.saved[POLICY])
+        self.params.SetBool(EVERY, self.saved[EVERY])
+        if self.env is None:
+            os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        else:
+            os.environ["FREECAD_COMPAT_CHECK"] = self.env
+        if self.cachePath:
+            import CompatCheck
+
+            CompatCheck.cachePath = self.cachePath
+        for name in list(App.listDocuments()):
+            if name.startswith("FileInputRetry"):
+                App.closeDocument(name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    # -- the model ---------------------------------------------------------------------------
+
+    def _chain(self, name="FileInputRetry", root=False, plain=False, side=False, frozen=False):
+        """A (box) -> B (notch) -> Follower -> After (copy), saved and closed; returns the path.
+        root: A is a notch of `Root` (a box); plain: A is a notch of `P`, a plain Part::Feature
+        box; side: `S`, a notch of A outside Follower's closure; frozen: Follower reads A
+        directly (7.9 J: with B between, B would be a marked unfrozen input)."""
+        doc = App.newDocument(name)
+        top = None
+        if root:
+            top = doc.addObject("Part::FeaturePython", "Root")
+            Counter(top, "box")
+        if plain:
+            top = doc.addObject("Part::Feature", "P")
+            top.Shape = Part.makeBox(10, 10, 10)
+        a = doc.addObject("Part::FeaturePython", "A")
+        Counter(a, "notch" if top else "box", top, V(8, 0, 8))
+        b = doc.addObject("Part::FeaturePython", "B")
+        Counter(b, "notch", a)
+        f = doc.addObject("Part::FeaturePython", "Follower")
+        Follower(f, a if frozen else b)
+        after = doc.addObject("Part::FeaturePython", "After")
+        Counter(after, "copy", f)
+        if side:
+            s = doc.addObject("Part::FeaturePython", "S")
+            Counter(s, "notch", a, V(0, 8, 8))
+        doc.recompute()
+        for o in doc.Objects:
+            self.assertTrue(o.isValid(), o.Name)
+        path = os.path.join(self.dir, name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        return path
+
+    def _reopen(self, path):
+        doc = App.openDocument(path)
+        for o in doc.Objects:
+            if hasattr(o, "Shape"):
+                FROM_FILE[(doc.Name, o.Name)] = o.Shape
+        RUNS.clear()
+        return doc
+
+    def _editXml(self, path, edit):
+        temp = path + ".tmp"
+        with zipfile.ZipFile(path) as zin, zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "Document.xml":
+                    data = edit(data.decode("utf-8")).encode("utf-8")
+                zout.writestr(item, data)
+        os.replace(temp, path)
+
+    def _subXml(self, path, pattern, repl):
+        def edit(text):
+            text, n = re.subn(pattern, repl, text, count=1)
+            self.assertEqual(n, 1, pattern)
+            return text
+
+        self._editXml(path, edit)
+
+    def assertValidNow(self, obj):
+        self.assertTrue(obj.isValid(), f"{obj.Name}: {obj.getStatusString()}")
+        self.assertNotIn("Invalid", obj.State)
+        self.assertEqual(obj.getStatusString(), "Valid")
+
+    def assertRefused(self, obj):
+        self.assertFalse(obj.isValid())
+        self.assertIn("Invalid", obj.State)
+        self.assertIn(REFUSAL, obj.getStatusString())
+
+    def marks(self, doc, *names):
+        return [doc.getObject(n).ResultFromFile for n in names]
+
+    # -- 1. the mark -------------------------------------------------------------------------
+
+    def testMark(self):
+        """1. After the reopen A and B are marked; a recompute drops it; undoing that step brings
+        it back with the file's shape; a copy by paste or import has none; a write that keeps the
+        TShape keeps it, one that makes a new one drops it.
+        Red on integration: DocumentObject has no ResultFromFile (AttributeError)."""
+        path = self._chain()
+        doc = self._reopen(path)
+        a, b = doc.getObject("A"), doc.getObject("B")
+        self.assertEqual(self.marks(doc, "A", "B"), [True, True])
+        # A write that keeps the TShape (a placement) keeps the mark; one with a new TShape drops it
+        b.Placement = App.Placement(V(0, 0, 1), App.Rotation())
+        self.assertTrue(b.ResultFromFile)
+        b.Placement = App.Placement()
+        copy = doc.copyObject(a)  # paste: exportObjects/importObjects
+        self.assertFalse(copy.ResultFromFile)
+        doc.removeObject(copy.Name)
+        # Undo of a recompute brings the file's shape and its mark back
+        doc.UndoMode = 1
+        doc.openTransaction("recompute A")
+        a.touch()
+        doc.recompute()
+        doc.commitTransaction()
+        self.assertEqual(self.marks(doc, "A", "B"), [False, False])
+        self.assertFalse(_fromFile(a))
+        doc.undo()
+        self.assertTrue(a.ResultFromFile)
+        self.assertTrue(_fromFile(a), "undo did not bring the file's shape back")
+        a.Shape = a.Shape.copy()  # a new TShape
+        self.assertFalse(a.ResultFromFile)
+        # Import (mergeProject: importObjects) never marks
+        other = App.newDocument("FileInputRetryMerge")
+        other.mergeProject(path)
+        self.assertTrue(other.Objects)
+        for o in other.Objects:
+            self.assertFalse(o.ResultFromFile, o.Name)
+
+    # -- 2, 3. the retry alone and in a pass -------------------------------------------------
+
+    def testAlone(self):
+        """2. Follower.recompute() ends valid; A and B ran once; no mark left; Follower's shape and
+        names equal those of a copy of the file recomputed whole.
+        Red on integration: Follower ends in error (A and B never recompute)."""
+        path = self._chain()
+        whole = os.path.join(self.dir, "whole.FCStd")
+        shutil.copyfile(path, whole)
+        doc = self._reopen(path)
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertValidNow(f)
+        self.assertEqual((RUNS.get("A"), RUNS.get("B"), RUNS.get("Follower")), (1, 1, 2))
+        self.assertEqual(self.marks(doc, "A", "B", "Follower"), [False, False, False])
+        ref = App.openDocument(whole)  # not snapshotted: its Follower never refuses
+        for o in ref.Objects:
+            o.touch()
+        ref.recompute()
+        rf = ref.getObject("Follower")
+        self.assertValidNow(rf)
+        self.assertAlmostEqual(f.Shape.Volume, rf.Shape.Volume, places=9)
+        self.assertEqual(f.Shape.BoundBox, rf.Shape.BoundBox)
+        self.assertEqual(dict(f.Shape.ElementMap), dict(rf.Shape.ElementMap))
+        App.closeDocument(ref.Name)
+
+    def testInAPass(self):
+        """3. Follower touched, doc.recompute(): A and B ran once, no mark left; After ran once and
+        is valid; Follower has no error status, no log text, status string "Valid".
+        Red on integration: Follower ends in error, and After fails naming it."""
+        doc = self._reopen(self._chain())
+        f, after = doc.getObject("Follower"), doc.getObject("After")
+        f.touch()
+        doc.recompute()
+        self.assertValidNow(f)
+        self.assertValidNow(after)
+        self.assertEqual((RUNS.get("A"), RUNS.get("B"), RUNS.get("After")), (1, 1, 1))
+        self.assertEqual(self.marks(doc, "A", "B"), [False, False])
+
+    # -- 4, 5. what lies between, side branches ----------------------------------------------
+
+    def testBetween(self):
+        """4. B recomputed alone before, so only A is marked: the retry runs B again.
+        Red on integration: Follower ends in error (a retry of the marked objects alone would
+        leave B built on the file's A and Follower refusing on A)."""
+        doc = self._reopen(self._chain())
+        doc.getObject("B").recompute()
+        self.assertEqual(self.marks(doc, "A", "B"), [True, False])
+        RUNS.clear()
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertValidNow(f)
+        self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 1))
+
+    def testSideBranch(self):
+        """5. S, on A outside Follower's closure: after the alone retry it is touched and did not
+        run; after doc.recompute() it ran once. In a whole-document pass it ran once in it.
+        Red on integration: Follower ends in error and A never runs, so S is never touched."""
+        doc = self._reopen(self._chain(side=True))
+        s, f = doc.getObject("S"), doc.getObject("Follower")
+        f.recompute()
+        self.assertValidNow(f)
+        self.assertIn("Touched", s.State)
+        self.assertEqual(RUNS.get("S", 0), 0)
+        doc.recompute()
+        self.assertEqual(RUNS.get("S"), 1)
+        self.assertValidNow(s)
+        App.closeDocument(doc.Name)
+        doc = self._reopen(os.path.join(self.dir, "FileInputRetry.FCStd"))
+        doc.getObject("Follower").touch()
+        doc.recompute()
+        self.assertValidNow(doc.getObject("Follower"))
+        self.assertEqual(RUNS.get("S"), 1)
+
+    # -- 6, 7, 8. no retry: a real refusal, out of scope, frozen ------------------------------
+
+    def _boxAndFillet(self, radius):
+        doc = App.newDocument("FileInputRetryFillet")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length = box.Width = box.Height = 10
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (box, ["Edge1"])
+        fillet.Radius = 1
+        doc.recompute()
+        self.assertTrue(fillet.isValid())
+        fillet.Radius = radius
+        path = os.path.join(self.dir, "FileInputRetryFillet.FCStd")
+        doc.saveAs(path)  # saved touched at the new radius: the reopen does not recompute it
+        App.closeDocument(doc.Name)
+        return path
+
+    def testRealRefusal(self):
+        """6. A fillet of radius 20 on the 10 mm box, default scope: it ends in error with its
+        text; the box was recomputed (lost its mark); a second recompute() does not retry again
+        (the box's shape object stays the same).
+        Red on integration: the box keeps the file's shape after the first recompute (no retry),
+        and there is no ResultFromFile."""
+        self.params.SetBool(EVERY, False)
+        doc = self._reopen(self._boxAndFillet(20))
+        box, fillet = doc.getObject("Box"), doc.getObject("Fillet")
+        fillet.recompute()
+        self.assertFalse(fillet.isValid())
+        self.assertIn("Invalid", fillet.State)
+        self.assertNotEqual(fillet.getStatusString(), "")
+        self.assertFalse(_fromFile(box), "the box was not recomputed by the retry")
+        self.assertFalse(box.ResultFromFile)
+        shape = box.Shape
+        fillet.recompute()
+        self.assertFalse(fillet.isValid())
+        self.assertTrue(box.Shape.isSame(shape), "a second refusal retried again")
+
+    def testScope(self):
+        """7. Default scope (dress-ups only): Follower, a Part::FeaturePython, gets no retry: it
+        ends in error, A and B did not run and keep their marks.
+        Red on integration only through the mark (AttributeError): integration has no retry, so
+        the behaviour itself already holds there."""
+        self.params.SetBool(EVERY, False)
+        doc = self._reopen(self._chain())
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertRefused(f)
+        self.assertEqual((RUNS.get("A", 0), RUNS.get("B", 0)), (0, 0))
+        self.assertEqual(self.marks(doc, "A", "B"), [True, True])
+
+    def testFrozen(self):
+        """8. A frozen (Freeze="1" in the file; Follower reads A directly, 7.9 J): Follower ran
+        once and ends in error, A keeps its mark, Root above A did not run.
+        Red on integration only through the mark (AttributeError), as 7."""
+        path = self._chain(root=True, frozen=True)
+        self._subXml(path, r'(<Object type="[^"]*" name="A" id="[0-9]+" )', r'\1Freeze="1" ')
+        doc = self._reopen(path)
+        self.assertIn("Freezed", doc.getObject("A").getStatusString())
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertRefused(f)
+        self.assertEqual(RUNS.get("Follower"), 1)
+        self.assertEqual((RUNS.get("A", 0), RUNS.get("Root", 0)), (0, 0))
+        self.assertTrue(doc.getObject("A").ResultFromFile)
+
+    # -- 9. where the full recompute is the reference ----------------------------------------
+
+    def testReference(self):
+        """9. (a) ForkRelease lowered by one, check off: no retry, marks stay. (b) This build's
+        release but another ProgramVersion (7.9 B): no retry. (c) Through the check: the first
+        open checks and caches "same" (no retry needed: it recomputed all); the second open is a
+        cache hit "same": retry, Follower valid.
+        Red on integration: (c) Follower ends in error; (a), (b) only through the mark."""
+        import CompatCheck
+
+        path = self._chain()
+        lowered = os.path.join(self.dir, "FileInputRetryLow.FCStd")
+        other = os.path.join(self.dir, "FileInputRetryVer.FCStd")
+        shutil.copyfile(path, lowered)
+        shutil.copyfile(path, other)
+        release = App.getForkRelease()
+        self._subXml(lowered, r'(<Document\b[^>]*\bForkRelease=")\d+(")', rf"\g<1>{release - 1}\2")
+        self._subXml(other, r'(<Document\b[^>]*\bProgramVersion=")([^"]*)(")', r"\1\2 other\3")
+        for p in (lowered, other):
+            doc = self._reopen(p)
+            f = doc.getObject("Follower")
+            f.recompute()
+            self.assertRefused(f)
+            self.assertEqual((RUNS.get("A", 0), RUNS.get("B", 0)), (0, 0), p)
+            self.assertEqual(self.marks(doc, "A", "B"), [True, True], p)
+            App.closeDocument(doc.Name)
+        # Through the check, its cache in this test's folder
+        os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        self.cachePath = CompatCheck.cachePath
+        cache = os.path.join(self.dir, "cache", "cache.json")
+        CompatCheck.cachePath = lambda: cache
+        CompatCheck.reports.clear()
+        FROM_FILE.clear()
+        doc = App.openDocument(lowered)
+        self.assertEqual(CompatCheck.reports.get(doc.Name, {}).get("verdict"), "same")
+        App.closeDocument(doc.Name)
+        CompatCheck.reports.clear()
+        doc = self._reopen(lowered)  # the cache hit: not recomputed
+        self.assertEqual(self.marks(doc, "A", "B"), [True, True])
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertValidNow(f)
+        self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 1))
+
+    # -- 10, 11. undo and abort, an object that writes no shape ------------------------------
+
+    def testUndoAndAbort(self):
+        """10. The alone retry in a transaction: after undo() (and, from a fresh open, after
+        abortTransaction()) A and B hold the file's shape and mark again, and the next
+        recompute() retries again and ends valid.
+        Red on integration: the first Follower.recompute() ends in error."""
+        path = self._chain()
+        for close in ("undo", "abort"):
+            doc = self._reopen(path)
+            doc.UndoMode = 1
+            a, b, f = doc.getObject("A"), doc.getObject("B"), doc.getObject("Follower")
+            doc.openTransaction("retry")
+            f.recompute()
+            self.assertValidNow(f)
+            self.assertFalse(_fromFile(a), close)
+            if close == "undo":
+                doc.commitTransaction()
+                doc.undo()
+            else:
+                doc.abortTransaction()
+            self.assertTrue(_fromFile(a) and _fromFile(b), close)
+            self.assertEqual(self.marks(doc, "A", "B"), [True, True], close)
+            RUNS.clear()
+            f.recompute()
+            self.assertValidNow(f)
+            self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 1), close)
+            App.closeDocument(doc.Name)
+
+    def testNoShapeWritten(self):
+        """11. P, a plain Part::Feature above A (its recompute writes no new shape): unmarked after
+        the first retry; a second refusal (Refuse set: no input holds a file's shape) does not run
+        the chain again.
+        Red on integration: the first Follower.recompute() ends in error."""
+        doc = self._reopen(self._chain(plain=True))
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertValidNow(f)
+        self.assertFalse(doc.getObject("P").ResultFromFile)
+        RUNS.clear()
+        f.Refuse = True
+        f.recompute()
+        self.assertRefused(f)
+        self.assertEqual((RUNS.get("A", 0), RUNS.get("B", 0), RUNS.get("Follower")), (0, 0, 1))
+
+    # -- 12. Ask -----------------------------------------------------------------------------
+
+    def testAsk(self):
+        """12. Policy Ask: the error stays, its text ends with Ask's sentence, nothing else ran;
+        recomputeWithFileInputs() then gives 2's result.
+        Red on integration: no sentence (and no recomputeWithFileInputs)."""
+        self.params.SetInt(POLICY, ASK)
+        doc = self._reopen(self._chain())
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertRefused(f)
+        text = f.getStatusString()
+        self.assertIn(ASK_TEXT, text[text.index(REFUSAL) + len(REFUSAL):], text)
+        self.assertEqual((RUNS.get("A", 0), RUNS.get("B", 0)), (0, 0))
+        RUNS.clear()
+        f.recomputeWithFileInputs()
+        self.assertValidNow(f)
+        self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 1))
+        self.assertEqual(self.marks(doc, "A", "B"), [False, False])
+
+    # -- 14. the claimed path (a Body's continuation rule) -----------------------------------
+
+    def testClaimed(self):
+        """14. In a Body: Box -> Addy (refuses on the file's Box) -> Next. In a pass after the
+        retry Addy is valid, no pass-through (a write of the Box's volume) went to Addy's shape,
+        and Next ran once.
+        Red on integration: Addy ends in error and its pass-through (1000 mm3) is written."""
+        doc = App.newDocument("FileInputRetryBody")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length = box.Width = box.Height = 10
+        addy = doc.addObject("PartDesign::FeatureAdditivePython", "Addy")
+        AddCube(addy, V(10, 0, 0), True)
+        body.addObject(addy)
+        nxt = doc.addObject("PartDesign::FeatureAdditivePython", "Next")
+        AddCube(nxt, V(0, 0, 10), False)
+        body.addObject(nxt)
+        doc.recompute()
+        self.assertTrue(nxt.isValid())
+        path = os.path.join(self.dir, "FileInputRetryBody.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        doc = self._reopen(path)
+        addy, nxt = doc.getObject("Addy"), doc.getObject("Next")
+        writes = _ShapeWrites("Addy")
+        App.addDocumentObserver(writes)
+        try:
+            addy.touch()
+            doc.recompute()
+        finally:
+            App.removeDocumentObserver(writes)
+        self.assertValidNow(addy)
+        self.assertTrue(writes.volumes)
+        for vol in writes.volumes:
+            self.assertAlmostEqual(vol, 1064, places=6, msg=f"pass-through written: {writes.volumes}")
+        self.assertEqual(RUNS.get("Next"), 1)
+        self.assertAlmostEqual(nxt.Shape.Volume, 1128, places=6)
+
+    # -- 15. an abort between the refusal and the second run ---------------------------------
+
+    def testAbortBetween(self):
+        """15. A's retry run is stopped by a user abort (in a pass, and alone): the pass ends and
+        Follower is left in error with its text (the held refusal is booked).
+        Red on integration: A never runs (no retry), so the abort never happens."""
+        path = self._chain()
+        for alone in (False, True):
+            doc = self._reopen(path)
+            f = doc.getObject("Follower")
+            ABORT.add("A")
+            if alone:
+                f.recompute()
+            else:
+                f.touch()
+                doc.recompute()
+            self.assertEqual(RUNS.get("A"), 1, f"alone={alone}: A's retry run did not happen")
+            self.assertRefused(f)
+            App.closeDocument(doc.Name)
+
+
+if __name__ == "__main__":
+    unittest.main()

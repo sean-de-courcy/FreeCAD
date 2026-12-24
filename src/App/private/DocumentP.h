@@ -29,6 +29,7 @@
 #endif
 
 #include <map>
+#include <set>
 #include <string>
 #include <memory>
 #include <vector>
@@ -110,6 +111,15 @@ struct DocumentP
     int bookedTransaction {0};
 
     std::string programVersion;
+    // FreeCAD-CH (ops#1491): the file's results are this build's (Document::fileResultsCurrent())
+    bool fileResultsCurrent {false};
+    // Refusals held until their file inputs are recomputed (Document::_recomputeFeature()),
+    // with whether their text is printed when booked; a later run of the object drops its entry
+    std::map<const App::DocumentObject*,
+             std::pair<std::unique_ptr<App::DocumentObjectExecReturn>, bool>>
+        pendingRefusal;
+    // The features recomputeFeature() is retrying alone (no second retry inside)
+    std::set<const App::DocumentObject*> retryingAlone;
     mutable HasherMap hashers;
     std::multimap<const App::DocumentObject*, std::unique_ptr<App::DocumentObjectExecReturn>>
         _RecomputeLog;

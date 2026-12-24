@@ -675,6 +675,21 @@ void App::endOpenedWithOlderNaming()
     }
 }
 
+namespace
+{
+// The ProgramVersion this build writes into a saved file (FreeCAD-CH, ops#1491): its revision
+// tells builds of one ForkRelease apart; empty when the build has none to tell
+std::string thisProgramVersion()
+{
+    auto& config = Application::Config();
+    const std::string revision = config["BuildRevision"];
+    if (revision.empty() || revision == "Unknown") {
+        return {};
+    }
+    return config["BuildVersionMajor"] + "." + config["BuildVersionMinor"] + "R" + revision;
+}
+}  // namespace
+
 int App::forkReleaseOf(const Document* doc)
 {
     auto it = documentForkReleases.find(doc);
@@ -4565,6 +4580,7 @@ void Document::restore(const char* filename,
     // Restore()) until its maps are read (readFiles())
     std::optional<Data::NameRemap> remap;
     remap.emplace();
+    d->fileResultsCurrent = false;
     try {
         Document::Restore(reader);
     }
@@ -4576,6 +4592,14 @@ void Document::restore(const char* filename,
 
     d->partialLoadObjects.clear();
     d->programVersion = reader.ProgramVersion;
+    // FreeCAD-CH (ops#1491): the results read from a file this very build saved are what it
+    // computes; builds of one ForkRelease differ, so the program version must match too
+    {
+        const std::string thisVersion = thisProgramVersion();
+        d->fileResultsCurrent = !testStatus(Document::RestoreError) && !thisVersion.empty()
+            && forkReleaseOf(this) == ForkRelease && !isNewerFormat(this)
+            && reader.ProgramVersion == thisVersion;
+    }
 
     // Special handling for Gui document, the view representations must already
     // exist, what is done in Restore().
@@ -5442,6 +5466,10 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         std::set<DocumentObject*> filter;
         // Objects the continuation rule holds (ops#127): not run, left touched
         std::set<DocumentObject*> held;
+        // FreeCAD-CH (ops#1491): the objects whose refusal on file inputs was retried in this
+        // call (once each), and whether the loop has stepped back to recompute such inputs
+        std::set<DocumentObject*> retried;
+        bool steppedBack = false;
         size_t idx = 0;
         // maximum two passes to allow some form of dependency inversion
         for (int passes = 0; passes < 2 && idx < topoSortedObjects.size(); ++passes) {
@@ -5472,6 +5500,11 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                 // FreeCAD-CH (ops#640): failed without running (a Fail verdict, or blocked)
                 bool stopped = false;
                 if (obj->mustRecompute()) {
+                    if (steppedBack) {
+                        // Met again after a step back (ops#1491): a failure of its earlier run
+                        // must not keep its text beside the new outcome
+                        d->clearRecomputeLog(obj);
+                    }
                     doRecompute = true;
                     wasError = obj->isError();
                     int res = 0;
@@ -5505,7 +5538,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         clearWarning(obj);
                         ReferenceReport::forgetPrintedWarning(obj);
                         d->addRecomputeLog(why, obj);
-                        unmade.push_back(obj);
+                        if (std::find(unmade.begin(), unmade.end(), obj) == unmade.end()) {
+                            unmade.push_back(obj);
+                        }
                         res = 1;
                         stopped = true;
                     }
@@ -5515,14 +5550,55 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         clearWarning(obj);
                         ReferenceReport::forgetPrintedWarning(obj);
                         d->addRecomputeLog(why, obj);
-                        unmade.push_back(obj);
+                        if (std::find(unmade.begin(), unmade.end(), obj) == unmade.end()) {
+                            unmade.push_back(obj);
+                        }
                         res = 1;
                         stopped = true;
                     }
                     // Counted when it runs or fails
                     ++objectCount;
                     if (res == 0) {
-                        res = _recomputeFeature(obj);
+                        std::vector<DocumentObject*> inputs;
+                        res = _recomputeFeature(obj, retried.contains(obj) ? nullptr : &inputs);
+                        if (res == RetryAfterInputs) {
+                            // FreeCAD-CH (ops#1491): its refusal is held; its file inputs in
+                            // this recompute, it and what lies between run again in the loop,
+                            // from the first input on
+                            retried.insert(obj);
+                            std::size_t first = idx;
+                            for (auto in : inputs) {
+                                if (!in->testStatus(ObjectStatus::PendingRecompute)) {
+                                    continue;
+                                }
+                                auto at = std::find(topoSortedObjects.begin(),
+                                                    topoSortedObjects.end(),
+                                                    in);
+                                first = std::min(
+                                    first,
+                                    static_cast<std::size_t>(at - topoSortedObjects.begin()));
+                            }
+                            if (first < idx) {
+                                for (auto in : inputs) {
+                                    in->enforceRecompute();
+                                }
+                                obj->enforceRecompute();
+                                steppedBack = true;
+                                if (seq) {
+                                    seq->next(true);
+                                }
+                                // The for adds one (an unsigned wrap at 0 is defined)
+                                idx = first - 1;
+                                continue;
+                            }
+                            // None of them in this recompute: it fails as it would without
+                            res = _recomputeFeature(obj);
+                        }
+                        if (res == 0 && steppedBack) {
+                            // Made on its second run: no longer one this recompute left unmade
+                            unmade.erase(std::remove(unmade.begin(), unmade.end(), obj),
+                                         unmade.end());
+                        }
                     }
                     if (res != 0) {
                         if (hasError) {
@@ -5646,6 +5722,36 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     }
     catch (Base::Exception& e) {
         e.reportException();
+    }
+
+    // FreeCAD-CH (ops#1491): a refusal held for a retry that didn't come (a user abort, Esc, the
+    // pass ended between) is booked as the failure it was, before the log is read below and
+    // before the observers run (the studio resync's own recompute keeps only failures' texts).
+    // One the rule holds stays held for recomputeFeature(), which runs it alone
+    if (!d->pendingRefusal.empty()) {
+        for (auto obj : topoSortedObjects) {
+            if (!obj->isAttachedToDocument() || (continuation && continuation->holds(obj))
+                || !bookPendingRefusal(obj)) {
+                continue;
+            }
+            if (hasError) {
+                *hasError = true;
+            }
+            if (continuation && continuation->continuesAfter(obj)) {
+                continuation->afterFailure(obj);
+                signalRecomputedObject(*obj);
+                obj->purgeTouched();
+                for (auto inObj : obj->getInList()) {
+                    inObj->enforceRecompute();
+                }
+            }
+            else {
+                if (std::find(unmade.begin(), unmade.end(), obj) == unmade.end()) {
+                    unmade.push_back(obj);
+                }
+                failDependantsOutside(obj);
+            }
+        }
     }
 
     tracker.checkpoint("Recompute");
@@ -6069,8 +6175,128 @@ const char* Document::getWarningDescription(const DocumentObject* Obj) const
     return it == d->_WarningLog.end() ? nullptr : it->second.text.c_str();
 }
 
+bool Document::fileResultsCurrent() const
+{
+    return d->fileResultsCurrent || !compatFlag(this, "ResultsCurrent").empty();
+}
+
+int Document::fileInputRetryPolicy()
+{
+    ParameterGrp::handle hGrp =
+        GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
+    // Absent: Auto without a GUI (the gate, the rebuilds, scripts), Ask with one, where a wait of
+    // minutes nobody asked for is worse than one more click (ops#1491, c909 12-24)
+    const QCoreApplication* app = QCoreApplication::instance();
+    const bool gui = app && app->inherits("QApplication");
+    return static_cast<int>(std::clamp<long>(hGrp->GetInt("RetryOnFileInputs", gui ? 1 : 2), 0, 2));
+}
+
+bool Document::fileInputRetryEveryFeature()
+{
+    ParameterGrp::handle hGrp =
+        GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
+    return hGrp->GetBool("RetryOnFileInputsEveryFeature", false);
+}
+
+std::vector<DocumentObject*> Document::fileInputsOf(DocumentObject* feature) const
+{
+    std::vector<DocumentObject*> taken;
+    if (!feature || !feature->isAttachedToDocument()) {
+        return taken;
+    }
+    const auto continuation = recomputeContinuation();
+    std::set<DocumentObject*> seen {feature};
+    std::vector<DocumentObject*> todo = feature->getOutList();
+    while (!todo.empty()) {
+        auto obj = todo.back();
+        todo.pop_back();
+        if (!obj || !obj->isAttachedToDocument() || !seen.insert(obj).second) {
+            continue;
+        }
+        // What lies above a frozen object, or one the rule holds (the loop never runs it), can't
+        // reach the feature through it
+        if (obj->isFreezed() || (continuation && continuation->holds(obj))) {
+            continue;
+        }
+        if (obj->isResultFromFile()) {
+            if (!obj->getDocument()->fileResultsCurrent()) {
+                // Its result must stay: no full recompute is defined for the feature
+                return {};
+            }
+            taken.push_back(obj);
+        }
+        const auto& below = obj->getOutList();
+        todo.insert(todo.end(), below.begin(), below.end());
+    }
+    if (taken.empty()) {
+        return taken;
+    }
+    // A marked dependant of a taken object in a document whose results are not current would be
+    // touched by the retry, and its document's next recompute would replace its result
+    bool anyStale = false;
+    for (auto doc : GetApplication().getDocuments()) {
+        if (doc->fileResultsCurrent()) {
+            continue;
+        }
+        for (auto obj : doc->getObjects()) {
+            if (obj->isResultFromFile()) {
+                anyStale = true;
+                break;
+            }
+        }
+        if (anyStale) {
+            break;
+        }
+    }
+    if (anyStale) {
+        for (auto obj : taken) {
+            for (auto dependant : obj->getInListRecursive()) {
+                if (dependant->isResultFromFile()
+                    && !dependant->getDocument()->fileResultsCurrent()) {
+                    return {};
+                }
+            }
+        }
+    }
+    return taken;
+}
+
+bool Document::recomputeWithFileInputs(DocumentObject* feature)
+{
+    if (!feature || !feature->isAttachedToDocument()) {
+        return false;
+    }
+    if (feature->retriesOnFileInputs()) {
+        for (auto in : fileInputsOf(feature)) {
+            in->enforceRecompute();
+        }
+    }
+    feature->enforceRecompute();
+    bool hasError = false;
+    recompute({feature}, true, &hasError);
+    return feature->isValid();
+}
+
+bool Document::bookPendingRefusal(DocumentObject* obj)
+{
+    auto it = d->pendingRefusal.find(obj);
+    if (it == d->pendingRefusal.end()) {
+        return false;
+    }
+    std::unique_ptr<DocumentObjectExecReturn> ret = std::move(it->second.first);
+    const bool print = it->second.second;
+    d->pendingRefusal.erase(it);
+    if (print) {
+        Base::Console().error("%s: %s\n", obj->getFullName().c_str(), ret->Why.c_str());
+    }
+    FC_LOG("Failed to recompute " << obj->getFullName() << ": " << ret->Why);
+    ret->Which = obj;
+    d->addRecomputeLog(ret.release());
+    return true;
+}
+
 // call the recompute of the Feature and handle the exceptions and errors.
-int Document::_recomputeFeature(DocumentObject* Feat) // NOLINT
+int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject*>* fileInputs) // NOLINT
 {
     FC_LOG("Recomputing " << Feat->getFullName());
 
@@ -6078,13 +6304,49 @@ int Document::_recomputeFeature(DocumentObject* Feat) // NOLINT
     // DocumentObject::recompute() (an expression in error) would leave it beside the new error.
     // DocumentObject::recompute() derives it anew.
     clearWarning(Feat);
+    // A refusal held for a retry is dropped by any later run (ops#1491)
+    d->pendingRefusal.erase(Feat);
+
+    // FreeCAD-CH (ops#1491): an ordinary refusal of the feature's own run (not an abort, out of
+    // memory or an expression's error), with file inputs, is held under Auto: nothing of it is
+    // booked, and the caller recomputes the inputs and runs it again. Under Ask its text says how
+    std::vector<DocumentObject*> inputs;
+    int policy = 0;
+    const auto onFileInputs = [&]() {
+        if (!fileInputs || !Feat->retriesOnFileInputs()) {
+            return false;
+        }
+        policy = fileInputRetryPolicy();
+        if (policy == 0) {
+            return false;
+        }
+        inputs = fileInputsOf(Feat);
+        return !inputs.empty();
+    };
+    const auto askText = [&]() {
+        return " Objects before it hold the shapes read from the file ("
+            + std::to_string(inputs.size())
+            + "): Recompute object recomputes them and tries again.";
+    };
+    const auto hold = [&](DocumentObjectExecReturn* ret, bool print) {
+        ret->Which = Feat;
+        d->pendingRefusal[Feat] = {std::unique_ptr<DocumentObjectExecReturn>(ret), print};
+        *fileInputs = inputs;
+        FC_LOG("Refusal of " << Feat->getFullName() << " held: " << inputs.size()
+                             << " file inputs to recompute");
+        return RetryAfterInputs;
+    };
 
     DocumentObjectExecReturn* returnCode = nullptr;
+    // Whether what fails is the feature's own run
+    bool inFeature = false;
     try {
         returnCode = Feat->ExpressionEngine.execute(PropertyExpressionEngine::ExecuteNonOutput);
         if (returnCode == DocumentObject::StdReturn) {
+            inFeature = true;
             returnCode = Feat->recompute();
             if (returnCode == DocumentObject::StdReturn) {
+                inFeature = false;
                 returnCode =
                     Feat->ExpressionEngine.execute(PropertyExpressionEngine::ExecuteOutput);
             }
@@ -6102,14 +6364,28 @@ int Document::_recomputeFeature(DocumentObject* Feat) // NOLINT
         return 1;
     }
     catch (Base::Exception& e) {
+        std::string why = e.what();
+        if (inFeature && onFileInputs()) {
+            if (policy == 2) {
+                return hold(new DocumentObjectExecReturn(why, Feat), true);
+            }
+            why += askText();
+        }
         e.reportException();
         FC_LOG("Failed to recompute " << Feat->getFullName() << ": " << e.what());
-        d->addRecomputeLog(e.what(), Feat);
+        d->addRecomputeLog(why, Feat);
         return 1;
     }
     catch (std::exception& e) {
+        std::string why = e.what();
+        if (inFeature && onFileInputs()) {
+            if (policy == 2) {
+                return hold(new DocumentObjectExecReturn(why, Feat), true);
+            }
+            why += askText();
+        }
         FC_ERR("Exception in " << Feat->getFullName() << " thrown: " << e.what());
-        d->addRecomputeLog(e.what(), Feat);
+        d->addRecomputeLog(why, Feat);
         return 1;
     }
 #ifndef FC_DEBUG
@@ -6122,9 +6398,17 @@ int Document::_recomputeFeature(DocumentObject* Feat) // NOLINT
 
     if (returnCode == DocumentObject::StdReturn) {
         Feat->resetError();
+        // Its result is this build's now, also when the run wrote no new shape (ops#1491)
+        Feat->resultRecomputed();
     }
     else {
         returnCode->Which = Feat;
+        if (inFeature && onFileInputs()) {
+            if (policy == 2) {
+                return hold(returnCode, false);
+            }
+            returnCode->Why += askText();
+        }
         d->addRecomputeLog(returnCode);
         FC_LOG("Failed to recompute " << Feat->getFullName() << ": " << returnCode->Why);
         return 1;
@@ -6147,71 +6431,129 @@ bool Document::recomputeFeature(DocumentObject* feature, bool recursive)
         recompute({feature}, true, &hasError);
         return !hasError;
     }
-    // Each object's placement digest made once (ops#640, notes\recompute-cost.md)
-    PlacementDigestScope digestScope;
-    // delete recompute log
-    d->clearRecomputeLog(feature);
-    auto continuation = recomputeContinuation();
-    std::string why;
-    int res = 0;
-    // FreeCAD-CH (ops#640 rank 29, F20): an input in error fails it without running, as in a
-    // full recompute (ops#579, decision 253), so a dialog's own recompute keeps the error the
-    // document's gives ("Base links to X, which has an error") instead of clearing it
-    bool inputFailed = false;
-    if (!(continuation && continuation->holds(feature))) {
-        for (auto in : feature->getOutList()) {
-            if (!in->isError()) {
-                continue;
+    // FreeCAD-CH (ops#1491): a refusal on file inputs is retried by recompute(), when it can run
+    // from here: not inside a recompute on this thread, nor while one of this document runs on
+    // another (recompute() would refuse), nor in an undo, a rollback or a partial document, nor
+    // inside this feature's own retry
+    std::vector<DocumentObject*> inputs;
+    const bool mayRetry = !isRecomputingOnThisThread() && !testStatus(Recomputing)
+        && !d->undoing && !d->rollback && !testStatus(PartialDoc)
+        && !d->retryingAlone.contains(feature);
+    // The feature alone; nothing when its refusal is held for the retry below (ops#1491)
+    const std::optional<bool> alone = [&]() -> std::optional<bool> {
+        // Each object's placement digest made once (ops#640, notes\recompute-cost.md); closed
+        // before a retry's recompute() opens its own
+        PlacementDigestScope digestScope;
+        // delete recompute log
+        d->clearRecomputeLog(feature);
+        auto continuation = recomputeContinuation();
+        std::string why;
+        int res = 0;
+        // FreeCAD-CH (ops#640 rank 29, F20): an input in error fails it without running, as in a
+        // full recompute (ops#579, decision 253), so a dialog's own recompute keeps the error the
+        // document's gives ("Base links to X, which has an error") instead of clearing it
+        bool inputFailed = false;
+        if (!(continuation && continuation->holds(feature))) {
+            for (auto in : feature->getOutList()) {
+                if (!in->isError()) {
+                    continue;
+                }
+                auto verdict = AfterInputFailure::Run;
+                if (continuation && continuation->continuesAfter(in)) {
+                    verdict = continuation->decide(in, feature, why);
+                }
+                else if (failedInputText(feature, in, why)) {
+                    verdict = AfterInputFailure::Fail;
+                }
+                if (verdict == AfterInputFailure::Fail) {
+                    inputFailed = true;
+                    break;
+                }
             }
-            auto verdict = AfterInputFailure::Run;
-            if (continuation && continuation->continuesAfter(in)) {
-                verdict = continuation->decide(in, feature, why);
-            }
-            else if (failedInputText(feature, in, why)) {
-                verdict = AfterInputFailure::Fail;
-            }
-            if (verdict == AfterInputFailure::Fail) {
+            if (!inputFailed && failedReadText(feature, continuation.get(), why)) {
                 inputFailed = true;
-                break;
             }
         }
-        if (!inputFailed && failedReadText(feature, continuation.get(), why)) {
-            inputFailed = true;
+        if (inputFailed) {
+            // It doesn't run: its warning goes, as in a recompute (ops#127, ops#391)
+            clearWarning(feature);
+            ReferenceReport::forgetPrintedWarning(feature);
+            d->addRecomputeLog(why, feature);
+            res = 1;
         }
-    }
-    if (inputFailed) {
-        // It doesn't run: its warning goes, as in a recompute (ops#127, ops#391)
-        clearWarning(feature);
-        ReferenceReport::forgetPrintedWarning(feature);
-        d->addRecomputeLog(why, feature);
-        res = 1;
-    }
-    else if (continuation && !continuation->holds(feature) && continuation->blocked(feature, why)) {
-        // A reference set aside by a reorder fails it here too (ops#127), without its warning
-        clearWarning(feature);
-        ReferenceReport::forgetPrintedWarning(feature);
-        d->addRecomputeLog(why, feature);
-        res = 1;
-    }
-    else {
-        res = _recomputeFeature(feature);
-    }
-    if (res > 0) {
-        // A failure the rule continues after writes its output as in a recompute (ops#126)
-        if (continuation && continuation->continuesAfter(feature)) {
-            continuation->afterFailure(feature);
+        else if (continuation && !continuation->holds(feature) && continuation->blocked(feature, why)) {
+            // A reference set aside by a reorder fails it here too (ops#127), without its warning
+            clearWarning(feature);
+            ReferenceReport::forgetPrintedWarning(feature);
+            d->addRecomputeLog(why, feature);
+            res = 1;
         }
-        else if (!isRecomputingOnThisThread()) {
-            // Its shape not made: the records into it are taken below (decision 256)
-            holdElementReferencesInto(feature);
+        else {
+            res = _recomputeFeature(feature, mayRetry ? &inputs : nullptr);
         }
+        if (res == RetryAfterInputs && !MainThreadSignalConfig::isMainThread()) {
+            // On the worker thread the retry runs the feature's upstream there too: only when every
+            // object of it may run there (the request was judged on the feature alone)
+            for (auto obj : getDependencyList({feature}, DepSort)) {
+                if (!obj->canRecomputeOnWorker()) {
+                    bookPendingRefusal(feature);
+                    res = 1;
+                    break;
+                }
+            }
+        }
+        if (res == RetryAfterInputs) {
+            return std::nullopt;
+        }
+        if (res > 0) {
+            // A failure the rule continues after writes its output as in a recompute (ops#126)
+            if (continuation && continuation->continuesAfter(feature)) {
+                continuation->afterFailure(feature);
+            }
+            else if (!isRecomputingOnThisThread()) {
+                // Its shape not made: the records into it are taken below (decision 256)
+                holdElementReferencesInto(feature);
+            }
+        }
+        signalRecomputedObject(*feature);
+        // The records held back while their target was to be recomputed (ops#564): a feature's
+        // recompute alone leaves it touched, so the gating can't tell what is still to come there:
+        // those whose closure holds it are taken (reviews pr564opus-r1 T2, pr564opus-r2 R2-1)
+        if (!isRecomputingOnThisThread()) {
+            updateHeldElementFingerprints(nullptr, feature);
+        }
+        return feature->isValid();
+    }();
+    if (alone) {
+        return *alone;
     }
-    signalRecomputedObject(*feature);
-    // The records held back while their target was to be recomputed (ops#564): a feature's
-    // recompute alone leaves it touched, so the gating can't tell what is still to come there:
-    // those whose closure holds it are taken (reviews pr564opus-r1 T2, pr564opus-r2 R2-1)
-    if (!isRecomputingOnThisThread()) {
-        updateHeldElementFingerprints(nullptr, feature);
+
+    // The retry (ops#1491): the file inputs and the feature enforced, then the standard loop over
+    // the feature's closure, which runs what lies between and judges each input as always
+    for (auto in : inputs) {
+        in->enforceRecompute();
+    }
+    feature->enforceRecompute();
+    struct RetryingAlone
+    {
+        std::set<const DocumentObject*>& set;
+        const DocumentObject* feature;
+        ~RetryingAlone()
+        {
+            set.erase(feature);
+        }
+    } retrying {d->retryingAlone, feature};
+    d->retryingAlone.insert(feature);
+    bool hasError = false;
+    recompute({feature}, true, &hasError);
+    if (d->pendingRefusal.contains(feature)) {
+        // The rule holds it, so recompute() didn't run it: alone once more, now without a retry
+        recomputeFeature(feature, false);
+    }
+    if (bookPendingRefusal(feature)) {
+        // Not run since (an abort): booked as the failure it was, its records taken
+        holdElementReferencesInto(feature);
+        signalRecomputedObject(*feature);
     }
     return feature->isValid();
 }
