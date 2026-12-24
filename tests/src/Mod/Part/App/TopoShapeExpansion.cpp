@@ -27,6 +27,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Builder.hxx>
 #include <TopExp.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Compound.hxx>
 #include <gp.hxx>
@@ -6337,11 +6338,32 @@ EdgeHoleNames nameWithHiddenEdges(
     const std::vector<TopoShape>& inputs,
     const std::vector<TopoDS_Shape>& hiddenEdges,
     const char* opCode,
-    bool reportDeleted = false
+    bool reportDeleted = false,
+    bool hideFaces = false
 )
 {
     EdgeHoleNames names;
-    const HidingMapper hiding(op, hiddenEdges);
+    // With hideFaces, the input faces the edges bound lose their records too: the edge pass acts
+    // only on edges of a face the face pass named (ops#1460, Tier F)
+    std::vector<TopoDS_Shape> hidden = hiddenEdges;
+    if (hideFaces) {
+        for (const TopoShape& input : inputs) {
+            TopTools_IndexedDataMapOfShapeListOfShape faces;
+            TopExp::MapShapesAndAncestors(input.getShape(), TopAbs_EDGE, TopAbs_FACE, faces);
+            for (const TopoDS_Shape& edge : hiddenEdges) {
+                if (const TopTools_ListOfShape* found = faces.Seek(edge)) {
+                    for (const TopoDS_Shape& face : *found) {
+                        if (std::none_of(hidden.begin(), hidden.end(), [&](const TopoDS_Shape& x) {
+                                return x.IsSame(face);
+                            })) {
+                            hidden.push_back(face);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const HidingMapper hiding(op, hidden);
     names.reference.makeShapeWithElementMap(op.Shape(), MapperMaker(op), inputs, opCode);
     names.hidden.makeShapeWithElementMap(op.Shape(), hiding, inputs, opCode);
     const auto deleted = [&](const TopoDS_Shape& shape) {
@@ -6387,18 +6409,23 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesAnEdgeWithoutHistoryF
     ASSERT_EQ(edgesWithMidpoint(cut.Shape(), gp_Pnt(6.0, 0.0, 10.0)).size(), 1);
 
     // Act
-    const EdgeHoleNames names = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut);
-    const EdgeHoleNames deleted = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut, true);
+    const EdgeHoleNames names
+        = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut, false, true);
+    const EdgeHoleNames deleted
+        = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut, true, true);
+    const EdgeHoleNames alone = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut);
 
     // Assert
-    //   without the record the names differ from the real history's; with the fallback every
-    //   face, edge and vertex name is the real history's. A source reported deleted names nothing
+    //   without the records the names differ from the real history's; with the fallback every
+    //   face, edge and vertex name is the real history's. A source reported deleted names nothing;
+    //   an edge whose faces kept their records is left to the edge-built names
     EXPECT_NE(namesDiffer(names.hidden, names.reference), "");
     EXPECT_EQ(names.edges, 1);
-    EXPECT_EQ(names.faces, 0);
+    EXPECT_GE(names.faces, 1);
     EXPECT_EQ(namesDiffer(names.named, names.reference), "");
     EXPECT_EQ(deleted.edges, 0);
-    EXPECT_EQ(namesDiffer(deleted.named, deleted.hidden), "");
+    EXPECT_EQ(alone.edges, 0);
+    EXPECT_EQ(namesDiffer(alone.named, alone.hidden), "");
 }
 
 TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesTwoEdgesWithoutHistoryOnOneCurveApartV2)
@@ -6443,8 +6470,14 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesTwoEdgesWithoutHistor
     ASSERT_EQ(pieces[1].size(), 1);
 
     // Act
-    const EdgeHoleNames names
-        = nameWithHiddenEdges(cut, {box, tool}, {left.front(), right.front()}, OpCodes::Cut);
+    const EdgeHoleNames names = nameWithHiddenEdges(
+        cut,
+        {box, tool},
+        {left.front(), right.front()},
+        OpCodes::Cut,
+        false,
+        true
+    );
 
     // Assert
     //   each piece has its own source's name, as with the records
@@ -6502,7 +6535,8 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesATrimmedClosedCircleW
     ASSERT_EQ(circlesAtHeight(cut.Shape(), 10.0).size(), 1);
 
     // Act
-    const EdgeHoleNames names = nameWithHiddenEdges(cut, {cylinder, tool}, source, OpCodes::Cut);
+    const EdgeHoleNames names
+        = nameWithHiddenEdges(cut, {cylinder, tool}, source, OpCodes::Cut, false, true);
 
     // Assert
     EXPECT_EQ(names.edges, 1);
@@ -6548,7 +6582,8 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapNamesATrimmedArcPastTheCur
     ASSERT_EQ(circlesAtHeight(cut.Shape(), 10.0).size(), 1);
 
     // Act
-    const EdgeHoleNames names = nameWithHiddenEdges(cut, {sector, tool}, source, OpCodes::Cut);
+    const EdgeHoleNames names
+        = nameWithHiddenEdges(cut, {sector, tool}, source, OpCodes::Cut, false, true);
 
     // Assert
     EXPECT_EQ(names.edges, 1);
