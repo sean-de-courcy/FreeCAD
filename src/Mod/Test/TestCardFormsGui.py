@@ -258,6 +258,34 @@ class TestCardFormsGui(unittest.TestCase):
         gate.click()
         fc.pump()
         self.assertEqual((self.obj.Mode, self.obj.Depth), ("B", 4.0), "the tick did not put the depth back")
+        # a value set from outside since the untick (the user's combo, an undo) is theirs: the
+        # next tick does not bring the kept one back
+        gate.click()
+        fc.pump()
+        self.panel.mode.setCurrentIndex(2)  # from outside: the gate follows, ticked
+        fc.pump(0.6)
+        self.assertTrue(gate.isChecked())
+        fc.put("mode", 0)  # the user's own pick of the off value: the gate follows, unticked
+        fc.pump(0.6)
+        self.assertFalse(gate.isChecked())
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.obj.Mode, "A", "the tick brought back a value kept before the user's own change")
+        # an entry gone since the untick (Extrude's list refilled for a new profile): the tick
+        # chooses nothing and puts nothing back, and the combo keeps an entry
+        fc.put("mode", 1)
+        fc.put("depth", 6.0)
+        fc.put("mode", 2)  # C hides the depth's box: it keeps 6.0
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.obj.Mode, "A")
+        self.panel.mode.blockSignals(True)
+        self.panel.mode.removeItem(2)
+        self.panel.mode.blockSignals(False)
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose an entry that is gone")
+        self.assertEqual(self.obj.Depth, 1.0, "the tick put back a depth that went with the gone entry")
 
     def testAnUntitledFormTakesItsInnerTitle(self):
         """A Python form with no window title (the joint dialog's): no header names it, so the

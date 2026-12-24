@@ -215,6 +215,8 @@ def set_value(widget, value):
             widget.click()
         return
     if isinstance(widget, QtWidgets.QComboBox):
+        if not 0 <= int(value) < widget.count():
+            return False  # an entry gone since (the list was refilled): nothing is chosen
         if widget.currentIndex() != int(value):
             widget.setCurrentIndex(int(value))
             if widget.currentIndex() == int(value):  # a handler may have refused the entry
@@ -440,6 +442,8 @@ class _Gate:
         value = value_of(self.field)
         if self.seen is not None and not _same(value, self.seen):
             self.check.setChecked(not _same(value, self.item.off))
+            # the user (or an undo) set it since: what an untick kept is no longer theirs
+            self.held, self.held_also = None, []
         self.seen = value
 
     def apply(self):
@@ -1005,11 +1009,12 @@ class Form:
         if g.field is None or not util.alive(g.field):
             return
         if on:
-            if g.held is not None and not _same(g.held, g.item.off):
-                set_value(g.field, g.held)
+            if g.held is not None and not _same(g.held, g.item.off) and set_value(g.field, g.held) is not False:
                 for w, value in g.held_also:
                     if util.alive(w) and not _same(value_of(w), value):
                         set_value(w, value)
+            g.held, g.held_also = None, []  # put back once: a later tick finds what is there then
+            g.seen = value_of(g.field)  # the gate's own write, not one from outside
             self.refresh()
             g.field.setFocus()
             try:
@@ -1021,6 +1026,7 @@ class Form:
             g.held_also = [(w, value_of(w)) for w in (self.find(n) for n in g.item.also) if w is not None]
             if not _same(g.held, g.item.off):
                 set_value(g.field, g.item.off)
+            g.seen = value_of(g.field)  # the gate's own write, not one from outside
             self.refresh()
 
     def _build_more(self, item, group):
