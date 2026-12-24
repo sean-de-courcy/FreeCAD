@@ -725,7 +725,8 @@ names it.
 | `fix/i1303-gapprobe-planecurves` | fix | ops#1303 | - | `fix/i1303-fillet-common-skip` (fork PR 788) | `eb4aed67e4` (fork PR 790), 2026-12-24 | never (fork fix; the pattern's gap probe casts its rays at a private copy of each plane face whose curves on the plane are stored once, PR 778's copy now exported as `Part::KernelBudget::withPlaneCurves`; `FREECAD_CH_GAP_PCURVES=off\|verify`; counters `gap.planeCurvesCopies`, `gap.planeCurvesStored`, `gap.planeCurvesKept`, `gap.planeCurvesVerified`) |
 | `fix/copy-missing-ref-1489` | fix | ops#1489 | - | `integration` `d018394c34` | `54dcdbf09c` (fork PR 791), 2026-12-24 | never (fork fix; a reference that is missing when its objects are copied into another document keeps its mapped name, with the copies' IDs, so the copy recovers as its source does once the element is back) |
 | `infra/forkrelease-19` | infra | ops#1303 | - | `integration` `05c18e205f` | `be16d04cb4` (fork PR 792), 2026-12-24 | never (fork stamp; fork-2.4.0's registry entries) |
-| `perf/i1303-toposhapecache-vector` | perf | ops#1303 | - | `integration` `b2071fab04` | (fork PR 795) | never (fork perf; TopoShapeCache drops its unread topoShapes vector) |
+| `perf/i1303-toposhapecache-vector` | perf | ops#1303 | - | `integration` `b2071fab04` | `750f2eab58` (fork PR 795), 2026-12-24 | never (fork perf; TopoShapeCache drops its unread topoShapes vector) |
+| `fix/i1471-f081` | fix | ops#1471 | - | `integration` `cd9ca585a0` | (fork PR 786) | never (fork fix; a hollow arc nudged off its tangent runs on) |
 
 ## Fork-only commits in carried topics
 
