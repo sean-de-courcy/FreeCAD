@@ -1037,6 +1037,47 @@ private:
     bool outer;
 };
 
+/** Within its scope, on this thread, a fillet's vertex mitres are not asked (ops#1385 P2b, rule
+ * G-c, `notes\mitre-witness-1385.md`): the build is the one a fork before PR 646 saved, as with
+ * FREECAD_TEST_FILLET_NO_VERTEX_MITRE. For the fillet witness only.
+ */
+class PartExport NoVertexMitreScope
+{
+public:
+    NoVertexMitreScope();
+    ~NoVertexMitreScope();
+    NoVertexMitreScope(const NoVertexMitreScope&) = delete;
+    NoVertexMitreScope& operator=(const NoVertexMitreScope&) = delete;
+    /// Whether a scope is open on this thread
+    static bool active();
+
+private:
+    bool outer;
+};
+
+/** A fillet built inside another's Shape write (the fillet witness, ops#1385 S4): saves this
+ * thread's fillet state (the innermost recorder and feature order, the notes, the invalid result's
+ * reason, the refused-result scope, the sheet tries, the contact fuzzy, Corner2Part's bound, the
+ * contract's context and the adaptive measures), clears the notes for the nested build, and puts
+ * everything back as it was when it ends, whatever the nested build did.
+ */
+class PartExport NestedBuildScope
+{
+public:
+    NestedBuildScope();
+    ~NestedBuildScope();
+    NestedBuildScope(const NestedBuildScope&) = delete;
+    NestedBuildScope& operator=(const NestedBuildScope&) = delete;
+
+private:
+    struct State;
+    std::unique_ptr<State> state;
+};
+
+/// The dress-up contract's thread state (TopoShapeExpansion.cpp), for NestedBuildScope: a token
+/// whose destruction puts it back as it was when this was called
+PartExport std::shared_ptr<void> keepContractState();
+
 /// The reason noted on this thread since the last call (empty if none), which it clears
 PartExport std::string takeInvalidResult();
 
@@ -1185,6 +1226,22 @@ class PartExport MitreMapOwner
 public:
     virtual ~MitreMapOwner();
     MitreRecord mitreRecord;
+
+    /** The fillet witness (ops#1385 P2b, rule G-c, `notes\mitre-witness-1385.md`; App's
+     * MakerWitnessFunction, which Part answers): set by the feature's compute only while it
+     * writes the result of a compute that began on the shape loaded from the file (an old naming
+     * stamp), and cleared at every exit of that compute. `witnessKept` is that loaded shape;
+     * `witnessBuild` builds the fillet again from the compute's own base, edges and radius with
+     * the vertex mitres off (NoVertexMitreScope), as the feature's result before the write; it
+     * returns a null shape where it can't. Never saved, never copied with the object.
+     */
+    TopoShape witnessKept;
+    std::function<TopoShape()> witnessBuild;
+    void witnessClear()
+    {
+        witnessKept = TopoShape();
+        witnessBuild = nullptr;
+    }
 };
 
 /** ops#1022: a straight run-out tool (PartDesign's fillet or chamfer of an edge whose tangent
