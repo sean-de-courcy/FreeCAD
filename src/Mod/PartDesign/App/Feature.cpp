@@ -1768,6 +1768,8 @@ short Feature::mustExecute() const
     // middle of a recompute touches this when it asks to run (ContainerMoves.h, ops#342)
     if (!Suppressed.getValue() && !placerProperties().empty()) {
         auto moved = [this] {
+            // It finds Bodies many times and changes nothing (ops#1303)
+            Part::BodyBase::LookupScope scope;
             auto body = getFeatureBody();
             return body && !body->holds(this)
                 && placerElsewhere() != (failedElsewhere && isError());
@@ -1796,7 +1798,9 @@ short Feature::mustExecute() const
             if (!body || body->holds(this)) {
                 return false;
             }
-            // A Merge-with-all step skipped in an ended part, or no longer (ops#1065)
+            // A Merge-with-all step skipped in an ended part, or no longer (ops#1065); the two
+            // questions share their lookups (ops#1303)
+            DeletePart::LookupScope scope;
             return DeletePart::deleteLock(this).empty() == (DeletePart::wasLocked(this) && isError())
                 || DeletePart::mergeAllSkip(this) != DeletePart::wasSkipped(this);
         };
