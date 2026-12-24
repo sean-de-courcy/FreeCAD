@@ -822,10 +822,28 @@ def finish(checked, migrated):
     """After the recompute at the open: compare and report each checked document; reset the
     modified flag of a migrated document the cache vouches for."""
     try:
+        # What the time limit stopped in each checked document, before any is judged: a dependant
+        # in another document is left out with it (review nc1493 1)
+        limitedAll = set()
         for name in checked:
             state = _state.get(name)
             if not state or "before" not in state or name not in App.listDocuments():
                 continue
+            try:
+                found = timeLimited(
+                    App.getDocument(name),
+                    state.get("notCompared", {}),
+                    state.get("invalidBefore", ()),
+                )
+                state["limited"] = found
+                limitedAll.update((name, objName) for objName in found)
+            except Exception:
+                pass
+        for name in checked:
+            state = _state.get(name)
+            if not state or "before" not in state or name not in App.listDocuments():
+                continue
+            state["limitedAll"] = limitedAll
             try:
                 _finishOne(App.getDocument(name), state)
             except Exception as e:
@@ -1002,6 +1020,15 @@ def _finishOne(doc, state):
         )
         return
     notCompared = dict(state.get("notCompared", {}))
+    limited = state.get("limited")
+    if limited is None:
+        limited = timeLimited(doc, notCompared, state.get("invalidBefore", ()))
+    limitedClosure = _withDependants(doc, limited, notCompared, LIMIT_REASON)
+    foreign = _readsLimited(doc, state.get("limitedAll", ()), notCompared)
+    for objName, why in foreign.items():
+        limitedClosure |= _withDependants(doc, [objName], notCompared, f"{why}: {LIMIT_REASON}")
+    if limitedClosure:
+        state["cacheable"] = False
     for objName in changedInPlace:
         notCompared.setdefault(objName, "its saved shape changed in place during the open")
         state["cacheable"] = False
@@ -1010,11 +1037,16 @@ def _finishOne(doc, state):
         notCompared.update(held)
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
+    if limitedClosure:
+        _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
         _purgeHeld(
             doc,
             state,
-            set(state.get("notCompared", {})) | set(changedInPlace) | set(state["measured"]),
+            set(state.get("notCompared", {}))
+            | set(changedInPlace)
+            | set(state["measured"])
+            | limitedClosure,
         )
     old = releaseName(state["release"])
     new = buildName()
@@ -1036,6 +1068,8 @@ def _finishOne(doc, state):
             # the objects in "partial") compared are checked at the next open (ops#1449)
             partial = state.get("partial")
             uncovered = {n for n in notCompared if partial is None or n in partial}
+            # What the time limit stopped is checked at the next open even outside "partial"
+            uncovered |= limitedClosure
             if uncovered:
                 _storeCache(state["key"], SAME_IN_PART, partial=uncovered)
             else:
@@ -1264,6 +1298,121 @@ def stopped(doc):
     return found
 
 
+# The time limit for one feature's geometry (Part preference GeometryTimeLimit) counts CPU time, so
+# whether a feature reaches it depends on the machine: a feature it stops at the check is not a
+# result change, and is not checked (ops#1493, option b). Every error of the limit names the
+# preference (KernelBudget's `limitText`, PartDesign's check of the result); the memory limit's
+# name GeometryMemoryLimit instead and keep today's comparison
+TIME_LIMIT_MARK = "GeometryTimeLimit"
+LIMIT_REASON = "not checked: the time limit for one feature's geometry stopped it, which depends on the machine"
+
+
+def timeLimited(doc, already=(), invalidBefore=()):
+    """{object name: status} of `doc`'s objects the recompute left invalid with the time limit's
+    error, that were valid in the file (one invalid in it says nothing of this build) and are
+    compared otherwise."""
+    found = {}
+    for obj in doc.Objects:
+        if obj.Name in already or obj.Name in invalidBefore or "Invalid" not in obj.State:
+            continue
+        try:
+            status = obj.getStatusString()
+        except Exception:
+            continue
+        if TIME_LIMIT_MARK in status:
+            found[obj.Name] = status
+    return found
+
+
+def _withDependants(doc, names, notCompared, why):
+    """Puts `names` and what depends on them in `doc` into `notCompared` (`why`, and "depends on
+    ..." for a dependant), keeping a reason already there. Returns the set of them all."""
+    closure = set()
+    for objName in names:
+        notCompared.setdefault(objName, why)
+        closure.add(objName)
+        obj = doc.getObject(objName)
+        for dependant in obj.InListRecursive if obj is not None else ():
+            if dependant.Document is doc:
+                notCompared.setdefault(dependant.Name, f"depends on {obj.Label} ({why})")
+                closure.add(dependant.Name)
+    return closure
+
+
+def _readsLimited(doc, limitedAll, already=()):
+    """{object name: why} of `doc`'s objects that read an object of another document the time
+    limit stopped at this open's check (`limitedAll`: (document name, object name) pairs)."""
+    found = {}
+    if not limitedAll:
+        return found
+    for obj in doc.Objects:
+        if obj.Name in already:
+            continue
+        for dep in obj.OutListRecursive:
+            other = dep.Document
+            if other is not None and other is not doc and (other.Name, dep.Name) in limitedAll:
+                found[obj.Name] = f"reads {other.Label}'s {dep.Label}"
+                break
+    return found
+
+
+def _showSavedResults(doc, state, limited, closure, foreign=()):
+    """The saved shapes of the objects the time limit stopped at the check and of what depends on
+    them (here or through another document), put back: the file's results stay shown (ops#1493).
+    Each is left touched, so the next recompute runs it again in this build's code. Frozen objects
+    are left as they are. A shape the open's record doesn't hold (a check of part of the file)
+    stays as the recompute left it, and the warning says so."""
+    saved = state.get("beforeShapes", {})
+    notBack = []
+    for objName in sorted(closure):
+        obj = doc.getObject(objName)
+        if obj is None or "Freeze" in obj.State:
+            continue
+        shape = saved.get(objName)
+        back = False
+        if shape is not None:
+            try:
+                obj.Shape = shape
+                back = True
+            except Exception as e:
+                App.Console.PrintLog(f"{_PREFIX}{objName}: saved shape not put back ({e})\n")
+        elif objName not in saved and _shapeless(obj):
+            back = True  # nothing to put back
+        if not back:
+            notBack.append(obj.Label)
+        obj.touch()
+    _report(doc.Name, timeLimited=dict(limited), notShownAsSaved=notBack)
+    shown = (
+        "Its saved result is shown (and what depends on it)"
+        if not notBack
+        else f"Its saved result is shown, but for {', '.join(notBack[:5])}"
+    )
+    # The objects the limit stopped, or those that read one in another file
+    for objName in sorted(limited) or sorted(foreign):
+        obj = doc.getObject(objName)
+        label = obj.Label if obj is not None else objName
+        what = (
+            "the time limit for one feature's geometry (Part preference GeometryTimeLimit) "
+            "stopped it"
+            if objName in limited
+            else "it depends on a feature of another file that the time limit for one feature's "
+            "geometry (Part preference GeometryTimeLimit) stopped"
+        )
+        _warn(
+            f"'{doc.Label}': {label} not checked: {what}, which depends on the machine. "
+            f"{shown}, and the next recompute runs it again",
+            doc.Name,
+        )
+
+
+def _shapeless(obj):
+    """Whether `obj` has no shape the record would hold."""
+    try:
+        return CompatRecord._shapeOf(obj) is None
+    except Exception:
+        return False
+
+
 def invalidNow(doc):
     """The names of `doc`'s objects that are invalid now."""
     return {obj.Name for obj in doc.Objects if "Invalid" in obj.State}
@@ -1387,7 +1536,8 @@ def checkDocument(doc):
     """Checks `doc`, opened and not yet recomputed, against its recompute: records it now, touches
     every object but frozen ones, recomputes, solves its assemblies, records again and compares.
     Makes no copy, writes no cache and no `Meta`. Returns {"before", "after", "differences":
-    {object: lines}, "notCompared": {object: why}}."""
+    {object: lines}, "notCompared": {object: why}, "timeLimited": {object: status}}: what the time
+    limit for one feature's geometry stopped is in "notCompared" too (ops#1493)."""
     before = _record(doc)
     notCompared = notComparedOf(doc)
     invalidBefore = invalidNow(doc)
@@ -1397,6 +1547,8 @@ def checkDocument(doc):
     doc.recompute()
     _solveAssemblies(doc)
     after = _record(doc)
+    limited = timeLimited(doc, notCompared, invalidBefore)
+    _withDependants(doc, limited, notCompared, LIMIT_REASON)
     notCompared.update(stillTouched(doc, notCompared, invalidBefore))
     halted = stopped(doc)
     if halted:
@@ -1406,4 +1558,5 @@ def checkDocument(doc):
         "after": after,
         "differences": compareRecords(before, after, notCompared),
         "notCompared": notCompared,
+        "timeLimited": limited,
     }
