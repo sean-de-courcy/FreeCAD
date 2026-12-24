@@ -1074,6 +1074,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastSolverStatus = GCS::Failed;
 
     int err = 0;
+    bool byContinuation = false;  // the main solve was reached only by ramping a datum (ops#658)
 
     // redundancy is a lower priority problem than conflict/over-constraint/solver error
     // we set it here because we are indeed going to solve, as we can. However, we still want to
@@ -1115,6 +1116,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             }
             if (!from.empty()) {
                 lastSolverStatus = solvedSketch.solveByContinuation(from);
+                byContinuation = lastSolverStatus == 0;
             }
         }
         if (lastSolverStatus != 0) {// solving
@@ -1162,11 +1164,13 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 err = 0;
             }
         }
-        else if (err == 0 && [&] {
+        else if (err == 0 && !byContinuation && [&] {
                      // FreeCAD-CH (ops#1455 round 2, R2; Onshape O1f): a pair drawn on its saddle
                      // with its lengths free solved by shrinking a line (no conflict to name):
                      // turned instead, the length kept. Zero extra solves on a sketch with no such
-                     // pair. On refusal the solve is redone exactly as above, from the drawn geometry
+                     // pair. On refusal the solve is redone exactly as above, from the drawn geometry;
+                     // not after a datum ramp, which the candidates' plain solve can't redo (review
+                     // sk12 r1), and a redo that fails stays an error
                      const std::vector<int> saddles = shrunkSaddlePairs(*this, solvedSketch);
                      if (saddles.empty()) {
                          return false;
@@ -1181,6 +1185,9 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                      lastSolverStatus = solveLadder();
                      if (lastSolverStatus != 0) {
                          lastSolverStatus = solvedSketch.solve();
+                     }
+                     if (lastSolverStatus != 0) {
+                         err = -1;
                      }
                      return false;
                  }()) {

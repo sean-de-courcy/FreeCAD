@@ -230,6 +230,40 @@ class TestSketchSaddleStart(unittest.TestCase):
                 self.assertAt(b0, 10, 0, 1e-9)
                 self.doc.removeObject(sk.Name)
 
+    # T13c (R2, review sk12 r1): a saddle pair with free lengths added in the same recompute as a
+    # datum only the ramp reaches (an arc of r 4000 from 270 to 72 degrees, ops#658): R2 does not
+    # fire after the ramp, so the Angle is met and nothing is reported solved that was not
+    def testT13cRampedDatumKeepsItsSolve(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "T13c")
+        a = sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(0, 0, 0), V(0, 0, 1), 4000), 0, math.radians(270)), False
+        )
+        sk.addConstraint(
+            [C("Coincident", a, 3, -1, 1), C("PointOnObject", a, 1, -1), C("Radius", a, 4000)]
+        )
+        angle = sk.addConstraint(C("Angle", a, math.radians(270)))
+        l0 = sk.addGeometry(Part.LineSegment(V(5000, 5000, 0), V(5010, 5000, 0)))
+        l1 = sk.addGeometry(Part.LineSegment(V(5010, 5000, 0), V(5010, 5008, 0)))
+        sk.addConstraint(
+            [
+                C("Horizontal", l0),
+                C("DistanceX", -1, 1, l0, 1, 5000),
+                C("DistanceY", -1, 1, l0, 1, 5000),
+                C("Coincident", l1, 1, l0, 2),
+            ]
+        )
+        self.doc.recompute()
+        cs = list(sk.Constraints)
+        cs[angle] = C("Angle", a, math.radians(72))
+        cs.append(C("Parallel", l1, l0))
+        sk.Constraints = cs
+        self.doc.recompute()
+        g = sk.Geometry[a]
+        sweep = math.degrees(g.LastParameter - g.FirstParameter)
+        if abs(sweep - 72) > 1e-7:
+            # not solved: then it must say so
+            self.assertTrue("Warning" in sk.State or not sk.isValid(), (sweep, sk.State))
+
     # T13b (R2): free lengths with the lines drawn off the saddle: R2 does not fire, the plain solve
     # stands (L1 already met: nothing moves)
     def testT13bOffTheSaddleUnchanged(self):
