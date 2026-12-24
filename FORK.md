@@ -729,6 +729,7 @@ names it.
 | `fix/i1471-f081` | fix | ops#1471 | - | `integration` `cd9ca585a0` | `f0197e54a5` (fork PR 786), 2026-12-24 | never (fork fix; a hollow arc nudged off its tangent runs on) |
 | `fix/i1493-f138-classifier-speed` | fix | ops#1493 | - | `integration` | `322d25ccf9` (fork PR 803), 2026-12-24 | never (fork fix; gap closing's rule 3 line b asks an edge's samples of `state`'s line first, then the reach, and the solid classifier for the samples left open only where the reach would exclude; `FREECAD_CH_GAP_LINEB=old`; counters `gap.seatedSkipped`, `gap.seatedAsked`) |
 | `fix/i1485-touch-refusal` | fix | ops#1485 | - | `integration` `cd9ca585a0` | `efb5886ff2` (fork PR 784), 2026-12-24 | never (fork fix; where only PR 749's touch cut makes OCCT's fillet or chamfer valid, the invalid route's refusal checks run, and an untaken result is kept with a warning only in the outermost dress-up) |
+| `fix/i1493-limit-not-checked` | fix | ops#1493 | - | `integration` `4a32756a77` | (fork PR 799) | never (fork fix; the check at an open reports a time-limit stop as not checked, with no legacy copy) |
 
 ## Fork-only commits in carried topics
 
