@@ -1078,15 +1078,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                         }
                     }
                 }
-                // the flag lives only inside this call (moveGeometries and the auto-constraint
-                // trials set up without a reset)
-                solvedSketch.setRedundancyByEquation(false);
                 if (accepted) {
+                    // the flag stays set for the set-ups below in this call (the shrink checks),
+                    // which would otherwise diagnose by tag again and lose the solution
                     lastDoF = retryDoF;
                     retrieveSolverDiagnostics();
                     err = 0;
                 }
                 else {
+                    solvedSketch.setRedundancyByEquation(false);
                     lastSolverStatus = 0;  // err stays -2: solved around below
                 }
             }
@@ -1152,6 +1152,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             }
         }
     }
+
+    // FreeCAD-CH (ops#1455, B2): the flag lives only inside this call (moveGeometries and the
+    // auto-constraint trials set up without a reset)
+    solvedSketch.setRedundancyByEquation(false);
 
     if (lastHasMalformedConstraints) {
         Base::Console().error(
