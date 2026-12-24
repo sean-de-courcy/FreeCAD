@@ -5800,7 +5800,19 @@ void System::identifyConflictingRedundantConstraints(
         }
     }
     SET_I satisfied1 = solved ? satisfiedBy(held) : SET_I();
-    if (tagSkipFailed && satisfied1.size() < conflictGroups.size()) {
+    // an unsettled group the contest can act on (one made only of tag-0 or internal-alignment
+    // equations never enters it, and stays as it is today)
+    bool eligibleOpen = false;
+    for (std::size_t i = 0; i < conflictGroups.size() && !eligibleOpen; i++) {
+        if (satisfied1.count(int(i)) != 0) {
+            continue;
+        }
+        eligibleOpen = std::ranges::any_of(conflictGroups[i], [](const auto constr) {
+            return constr->getTag() != 0
+                && constr->isInternalAlignment() != Constraint::Alignment::InternalAlignment;
+        });
+    }
+    if (tagSkipFailed && eligibleOpen) {
         for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
             *pdiagnoselist[k] = start[k];
         }
