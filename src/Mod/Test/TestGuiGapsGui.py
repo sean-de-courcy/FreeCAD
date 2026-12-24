@@ -113,7 +113,32 @@ class TestGuiGapsGui(unittest.TestCase):
     def testAGroupCommandsExclusiveResourceIsRead(self):
         """Exclusive True: the group's two actions are in one exclusive group; Exclusive False:
         in a group that is not exclusive. DropDownMenu False is read on the same path
-        (PythonGroupCommand::createAction)."""
+        (PythonGroupCommand::createAction). A command's action is made only when it is added to
+        a toolbar or menu, so a probe workbench's toolbar holds the two groups for the test."""
+        import __main__
+
+        class GapsProbeWorkbench(__main__.Workbench):
+            MenuText = "Gaps probe"
+            ToolTip = "Gaps probe"
+
+            def Initialize(self):
+                self.appendToolbar("Gaps probe", ["Test_GapsGroupExclusive", "Test_GapsGroupFree"])
+
+            def GetClassName(self):
+                return "Gui::PythonWorkbench"
+
+        before = Gui.activeWorkbench().name()
+        Gui.addWorkbench(GapsProbeWorkbench())
+        try:
+            self.assertTrue(Gui.activateWorkbench("GapsProbeWorkbench"))
+            fc.pump()
+            self._checkGroups()
+        finally:
+            Gui.activateWorkbench(before)
+            fc.pump()
+            Gui.removeWorkbench("GapsProbeWorkbench")
+
+    def _checkGroups(self):
         for name, exclusive in (("Test_GapsGroupExclusive", True), ("Test_GapsGroupFree", False)):
             actions = Gui.Command.get(name).getAction()
             self.assertEqual([a.text() for a in actions], ["A", "B"], name)
