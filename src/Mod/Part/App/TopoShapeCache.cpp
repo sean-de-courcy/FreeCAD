@@ -44,8 +44,8 @@ bool ShapeRelationKey::operator<(const ShapeRelationKey& other) const
 TopoShape TopoShapeCache::Ancestry::_getTopoShape(const TopoShape& parent, int index)
 {
     // Built directly: assigning into a default TopoShape made and dropped two caches (ops#1145).
-    // topoShapes is never filled (the flush below clears it, notes/topo-cache-memo-1145.md 2),
-    // so it is not read.
+    // Ancestry kept a topoShapes vector, sized to one default TopoShape per sub-shape and never read; it was
+    // removed for ops#1303 (notes/topo-cache-memo-1145.md 2).
     TopoShape ts(shapes.FindKey(index));
     ts.initCache();
     ts._cache->subLocation = ts._Shape.Location();
@@ -97,19 +97,12 @@ TopoShape TopoShapeCache::Ancestry::_getTopoShape(const TopoShape& parent, int i
     return res;
 }
 
-
-void TopoShapeCache::Ancestry::clear()
-{
-    topoShapes.clear();
-}
-
 TopoShape TopoShapeCache::Ancestry::getTopoShape(const TopoShape& parent, int index)
 {
     TopoShape res;
     if (index <= 0 || index > shapes.Extent()) {
         return res;
     }
-    topoShapes.resize(shapes.Extent());
     return _getTopoShape(parent, index);
 }
 
@@ -118,7 +111,6 @@ std::vector<TopoShape> TopoShapeCache::Ancestry::getTopoShapes(const TopoShape& 
     int count = shapes.Extent();
     std::vector<TopoShape> res;
     res.reserve(count);
-    topoShapes.resize(count);
     for (int i = 1; i <= count; ++i) {
         res.push_back(_getTopoShape(parent, i));
     }

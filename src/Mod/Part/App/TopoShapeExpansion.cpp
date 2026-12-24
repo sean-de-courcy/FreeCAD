@@ -325,12 +325,9 @@ void TopoShape::initCache(int reset) const
 
 Data::ElementMapPtr TopoShape::resetElementMap(Data::ElementMapPtr elementMap)
 {
-    if (_cache && elementMap != this->elementMap(false)) {
-        for (auto& info : _cache->shapeAncestryCache) {
-            info.clear();
-        }
-    }
-    else {
+    // Ancestry::clear() emptied only the unread topoShapes vector, removed for ops#1303,
+    // so a cache that is kept needs nothing here.
+    if (!(_cache && elementMap != this->elementMap(false))) {
         initCache();
     }
     if (elementMap) {
