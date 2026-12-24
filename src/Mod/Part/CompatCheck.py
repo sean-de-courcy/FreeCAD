@@ -70,6 +70,7 @@ RELEASE_TAGS = {
     16: "fork-2.1.0 to fork-2.2.0",
     17: "fork-2.3.0",
     18: "fork-2.4.0",
+    19: "fork-2.5.0",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
