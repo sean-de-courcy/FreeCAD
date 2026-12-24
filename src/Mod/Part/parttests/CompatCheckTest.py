@@ -125,6 +125,23 @@ class LateBox:
         return None
 
 
+class XCopy:
+    """A Part::FeaturePython copy of its Source's shape, which may be in another document."""
+
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyXLink", "Source")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
 class CompatCheckTest(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheck-"))
@@ -1157,6 +1174,65 @@ class CompatCheckTest(unittest.TestCase):
         if cached is not None:
             self.assertEqual(cached["verdict"], CompatCheck.SAME_IN_PART, cached)
             self.assertIn("Late", cached["partial"])
+
+    def testTimeLimitStopInALinkedFileIsNotChecked(self):
+        """The dependant of a time-limit stop in another file (review nc1493 1): a file whose
+        Python copy reads the Body of a file whose feature the limit stops at the open is not
+        reported different either, and no copy of the set is written. The model: the Body and
+        Python feature of testTimeLimitStopIsNotChecked in one file, a copy of the Body and a box
+        in another."""
+        # Arrange
+        params = App.ParamGet(PART_PARAMS)
+        had = params.GetFloat("GeometryTimeLimit", -12345.0)
+
+        def restoreLimit():
+            if had == -12345.0:
+                params.RemFloat("GeometryTimeLimit")
+            else:
+                params.SetFloat("GeometryTimeLimit", had)
+
+        self.addCleanup(restoreLimit)
+        params.RemFloat("GeometryTimeLimit")
+        part = App.newDocument("CompatCheckLimitPart")
+        body = part.addObject("PartDesign::Body", "Body")
+        late = part.addObject("PartDesign::FeatureAdditivePython", "Late")
+        LateBox(late)
+        body.addObject(late)
+        part.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        partPath = os.path.join(self.dir, "CompatCheckLimitPart.FCStd")
+        part.saveAs(partPath)
+        user = App.newDocument("CompatCheckLimitUser")
+        userPath = os.path.join(self.dir, "CompatCheckLimitUser.FCStd")
+        user.saveAs(userPath)  # an XLink's owner is saved first
+        copy = user.addObject("Part::FeaturePython", "Copy")
+        XCopy(copy)
+        copy.Source = body
+        user.addObject("Part::Box", "Box")
+        user.recompute()
+        self.assertAlmostEqual(copy.Shape.Volume, 64, places=6)
+        user.save()
+        App.closeDocument(user.Name)
+        App.closeDocument(part.Name)
+        for path in (partPath, userPath):
+            _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: params.SetFloat("GeometryTimeLimit", 0.3)
+
+        # Act
+        CompatCheck.reports.clear()
+        user = App.openDocument(userPath)
+        part = App.getDocument("CompatCheckLimitPart")
+
+        # Assert
+        self.assertIn("GeometryTimeLimit", part.getObject("Late").getStatusString())
+        for doc in (part, user):
+            report = CompatCheck.reports.get(doc.Name, {})
+            self.assertNotEqual(report.get("verdict"), "differ", report)
+        self.assertIn("Copy", CompatCheck.reports[user.Name]["notCompared"])
+        self.assertNotIn("Box", CompatCheck.reports[user.Name]["notCompared"])
+        self.assertFalse(os.path.exists(self._legacyFolder(userPath)))
+        self.assertAlmostEqual(user.getObject("Copy").Shape.Volume, 64, places=6)
+        self.assertIn("Touched", user.getObject("Copy").State, CompatCheck.reports[user.Name])
 
     def testInvalidBeforeDependantIsCompared(self):
         """An object saved invalid that fails again at the open is not compared, but a dependant

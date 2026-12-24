@@ -5260,7 +5260,10 @@ TopoShape FeatureExtrude::generateSingleExtrusionSide(
         };
         auto passStop = [] {
             if (Part::KernelBudget::pastDeadline()) {
-                throw Base::CADKernelError("Up to next: the feature's time limit has passed");
+                throw Base::CADKernelError(
+                    "Up to next: the feature's time limit has passed (Part preference "
+                    "GeometryTimeLimit)"
+                );
             }
         };
         // The rule's tool, region by region (its reach as the owner's)
