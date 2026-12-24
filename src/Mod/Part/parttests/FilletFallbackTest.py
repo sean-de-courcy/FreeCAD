@@ -1618,6 +1618,7 @@ class FilledRecessTest(unittest.TestCase):
     feature fails naming the edge.
     """
 
+    doc = None  # the document InvalidDressUpTest.setUp opens
     setUp = InvalidDressUpTest.setUp
     tearDown = InvalidDressUpTest.tearDown
     dressUp = InvalidDressUpTest.dressUp
@@ -1836,11 +1837,11 @@ class FilledRecessTest(unittest.TestCase):
         )
         for name, (block, at, convex, removed, concave, added) in (("floor", floor), ("top", top)):
             base = dimpled(block, *at)
-            dimple = block.cut(base)
-            edges = [edge_between(base, *convex), edge_between(base, *concave)]
+            dimple = block.cut(base)  # pylint: disable=no-member
+            edges = [edge_between(base, *convex), edge_between(base, *concave)]  # pylint: disable=not-an-iterable
             for kind in ("Chamfer", "Fillet"):
                 with self.subTest(face=name, kind=kind):
-                    dressed = block.cut(removed(kind, 2.5)).fuse(added(kind, 1))
+                    dressed = block.cut(removed(kind, 2.5)).fuse(added(kind, 1))  # pylint: disable=no-member
                     feature = self.dressUp(kind, base, edges, [(2.5, 2.5), (1, 1)])
                     self.assertExactOrFails(feature, base, edges[0], dressed.cut(dimple).Volume)
 
@@ -2217,6 +2218,7 @@ class BridgedRecessTest(unittest.TestCase):
     edge r 2; the right result is the plain block's round with the feature applied afterwards.
     """
 
+    doc = None  # the document InvalidDressUpTest.setUp opens
     setUp = InvalidDressUpTest.setUp
     tearDown = InvalidDressUpTest.tearDown
 
