@@ -1,0 +1,80 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-21 (GO on nb9's design of the turned-section mitre, ops#1303; the size cap from oracle ore12, RB336)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testHalfAhead",
+   "here": "right",
+   "integration": "refuses (Join)",
+   "note": "row k5 (RB335): arc A then a 30 degree line, r 2, slid 0.5 ahead: the exact sum 442.1193 within 1e-3, Onshape 442.077874 within 0.1, its caps"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testAThousandthAhead",
+   "here": "right",
+   "integration": "refuses",
+   "note": "D 1e-3: the exact sum"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testAHundredthAhead",
+   "here": "right",
+   "integration": "refuses",
+   "note": "D 0.01: the exact sum"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testTwoAhead",
+   "here": "right",
+   "integration": "refuses",
+   "note": "ore12 row 4 (RB336), r 2, D 2: Onshape 418.272493, the fork +0.071"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testLargestOnshapeBuildsAQuarterAhead",
+   "here": "right",
+   "integration": "refuses",
+   "note": "ore12: r 3.25 at D 0.25, Onshape 1176.370278"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testThreeOneAhead",
+   "here": "right",
+   "integration": "refuses",
+   "note": "ore12: r 3 at D 1, Onshape 978.403336"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testTooLargeAQuarterAhead",
+   "here": "refuses",
+   "integration": "refuses",
+   "note": "ore12: Onshape SWEEP_INVALID_PATH at r 3.5, D 0.25: the size cap"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testTooLargeTwoAhead",
+   "here": "refuses",
+   "integration": "refuses",
+   "note": "ore12: Onshape fails at r 3, D 2: the size cap"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testFatAQuarterAhead",
+   "here": "refuses",
+   "integration": "refuses",
+   "note": "row d3, r 9, D 0.25: Onshape SWEEP_FAILED"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAheadThroughTheMitre.testBendAQuarterAhead",
+   "here": "refuses",
+   "integration": "refuses",
+   "note": "row k6, the bend kind, r 9, D 0.25: Onshape fails"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1303",
+  "objectTypes": [
+   "PartDesign AdditivePipe and SubtractivePipe with 'Right corner' at one kink of the path, one profile of one wire, whose end section at the kink is turned off the plane normal to the path's tangent there (a profile slid ahead of the path's start, or drawn askew), the kink inside it, the section small against the arcs beside the kink"
+  ],
+  "release": "the first release after this PR merges",
+  "text": "Such a sweep refused at the kink ('can't join the sweep at the spine's corner'): OCCT's booleans miss where the two turned legs' extensions meet. Where today's trim refuses, the mitre is now built from the plain legs and their extensions cut at the bisector plane, as Onshape builds it, up to Onshape's size limit (ore12: the section's reach at most R (0.345 - 0.25 sin(turn)) of each arc beside the kink). A saved file in the refusing state may recompute into a solid. Every sweep that builds today builds as today. The Compat corpus is expected to show no row changed (to be confirmed by Tier F)."
+ },
+ "releaseNote": "A 'Right corner' sweep whose profile sits a little past the start of a curved path now builds through the corner the way Onshape builds it instead of refusing.",
+ "why": "sweepLegsAndMitre (src/Mod/PartDesign/App/FeaturePipe.cpp): turnedMitre, a fallback after the first pass's trim and its retry refuse. Designed cases go from refusal to Onshape's result (R3: a failure that may turn into a solid is a result change, hence compat-change). notes/pipe-slid-profile-1303.md 'The mitre on a turned end section'."
+}

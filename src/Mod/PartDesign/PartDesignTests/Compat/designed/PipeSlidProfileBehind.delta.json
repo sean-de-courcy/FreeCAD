@@ -1,0 +1,110 @@
+{
+ "approved": "FreeCAD Coordinator c909, 2026-12-21 (ops#1303 7904160384: the placement in this item, as its first commit, compat-change with a delta.json for every corpus row it moves)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testHalfBehindTheStartIsCarriedRigidly",
+   "integration": "fails (No shells)",
+   "here": "right",
+   "note": "RB322 row 1b: a circle whose plane lies behind an arc's start, never crossing the path, is carried rigidly with its offset; caps on the profile's plane and moved back along the end tangent, as Onshape's"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testAQuarterBehindTheStartIsCarriedRigidly",
+   "integration": "fails",
+   "here": "right",
+   "note": "as above"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testJustBehindTheStartIsCarriedRigidly",
+   "integration": "fails",
+   "here": "right",
+   "note": "as above"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testOnTheStartIsTheTorus",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: the profile on the start keeps OCCT's exact torus"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidAlongTheStart.testHalfBehindAHalfTurnIsCarriedRigidly",
+   "integration": "fails",
+   "here": "right",
+   "note": "a half turn (180 degrees) at -0.5: 40 pi^2, one lateral face, caps right"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testLineHalfBehind",
+   "integration": "refuses (Join)",
+   "here": "right",
+   "note": "row 2b (RB324): arc A then a 30 degree line, r 2, slid 0.5 behind: Onshape 448.894828 within 2a's band, its end cap"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testLineJustBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "2b at 1.1e-5: arc + line within the area times the slide"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testLineAHundredthBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "2b at 0.01 (the band): built by the retry with the leg after as a NURBS copy"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testLineATenthBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "2b at 0.1"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testBendAQuarterBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "row 3b (RB325): the bend kind, r 9: Onshape 8506.504588, end cap at x 15.75"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testBendJustBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "3b at 1.1e-5: Onshape's 3a within area x slide"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testBendAThousandthBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "3b at 1e-3 (the band): by the retry"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidThroughTheMitre.testBendAHundredthBehind",
+   "integration": "refuses",
+   "here": "right",
+   "note": "3b at 0.01 (the band): by the retry"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidBeyondTheGate.testCircleBehindALineIntoAnArc",
+   "integration": "fails (Where the spine curves)",
+   "here": "right",
+   "note": "skeptic 3: a line into a tangent arc, the circle 0.5 behind: 4 pi (5 + 5 pi)"
+  },
+  {
+   "case": "TestPipeOnshape.TestProfileSlidBeyondTheGate.testRoundedRectangleBehindAnArc",
+   "integration": "fails (Where the spine curves)",
+   "here": "right",
+   "note": "skeptic 3: a rounded rectangle 4 x 2 (r 0.5) 0.5 behind arc A: area x 5 pi"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1303",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1303",
+  "objectTypes": [
+   "PartDesign AdditivePipe and SubtractivePipe in Standard mode, without twist or scale, along an open path with an arc, whose profile holds a circle and lies square to the path's tangent at its end, its plane off that end along the path (the plane never crosses the path); with 'Right corner' at the path's kinks too"
+  ],
+  "release": "the first release after this PR merges",
+  "text": "Such a sweep failed (OCCT's torus shortcut gave lateral faces the caps didn't fit, 'No shells'), or at a kink refused. The path's arcs now go to the sweep as B-spline copies on the same vertices (its names kept by order), so the profile is carried rigidly with its offset, as Onshape does (RB322); at a 'Right corner' kink the mitre measures each leg from its own end section, and where the first pass refuses it is retried with the legs after the first as NURBS copies (their faces then B-splines). A saved file in the failing state may recompute into a solid. The Compat corpus shows no row changed (to be confirmed by Tier F)."
+ },
+ "releaseNote": "A sweep whose profile sits a little before the start of a curved path, without touching it, now builds the way Onshape builds it instead of failing.",
+ "why": "Pipe::execute and sweepLegsAndMitre (src/Mod/PartDesign/App/FeaturePipe.cpp): bsplineArcs (the path's arcs as B-spline copies, element map kept by index) where the trigger holds; sectionAts and the slide added to the extensions and reaches (carried); the carried retry on NURBS copies of the legs after the first. Designed cases go from failure to Onshape's result (R3: a failure that may turn into a solid is a result change, hence compat-change). notes/pipe-slid-profile-1303.md sections (i), (iii) and 'The band'."
+}
