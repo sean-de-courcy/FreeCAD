@@ -80,6 +80,20 @@ private:
     Scope* previous;
 };
 
+/// No scope open on this thread while it lives, the outer ones back after it (ops#1385 review: the
+/// fillet witness, built inside its fillet's write, joins only where it opens its own scope)
+class PartExport Closed
+{
+public:
+    Closed();
+    ~Closed();
+    Closed(const Closed&) = delete;
+    Closed& operator=(const Closed&) = delete;
+
+private:
+    Scope* kept;
+};
+
 }  // namespace Part::BlendSeamJoin
 
 #endif  // PART_BLENDSEAMJOIN_H

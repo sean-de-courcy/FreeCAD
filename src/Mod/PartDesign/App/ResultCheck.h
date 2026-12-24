@@ -13,7 +13,7 @@
 
 #pragma once
 
-class TopoDS_Shape;
+#include <TopoDS_Shape.hxx>
 
 /** The check of each solid feature's result (FreeCAD-CH, kernel safety S2), in
  * Feature::recompute(): OCCT can build an invalid solid, or a valid one of the wrong volume, without
@@ -39,6 +39,23 @@ namespace ResultCheck
 /// FeatureRefine notes what its refine started from (before) and gave (after): the faces that
 /// refine rebuilds are compared on the shape before it
 void noteRefine(const Feature* feature, const TopoDS_Shape& before, const TopoDS_Shape& after);
+
+/// The feature's refine note as it was when this was made, back when it ends: a nested build of the
+/// feature (the fillet witness, ops#1385) refines without changing what its own result is checked on
+class KeepRefineNote
+{
+public:
+    explicit KeepRefineNote(const Feature* feature);
+    ~KeepRefineNote();
+    KeepRefineNote(const KeepRefineNote&) = delete;
+    KeepRefineNote& operator=(const KeepRefineNote&) = delete;
+
+private:
+    const Feature* feature;
+    bool had = false;
+    TopoDS_Shape before;
+    TopoDS_Shape after;
+};
 
 /// Before \a step, a check or a refine of the feature's result: when the feature's time limit has
 /// passed (Part::KernelBudget::pastDeadline()), throws Base::CADKernelError, noted as a stop for

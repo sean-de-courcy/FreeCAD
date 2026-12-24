@@ -9597,6 +9597,21 @@ void FilletFallback::contractForget()
     judgedContract = ContractContext();
 }
 
+std::shared_ptr<void> FilletFallback::keepContractState()
+{
+    struct Kept
+    {
+        ContractContext last = lastContract;
+        ContractContext judged = judgedContract;
+        ~Kept()
+        {
+            lastContract = std::move(last);
+            judgedContract = std::move(judged);
+        }
+    };
+    return std::make_shared<Kept>();
+}
+
 std::string FilletFallback::contractLate(const TopoDS_Shape& shape, const char* route, bool roundOnly)
 {
     if (!judgedContract.set || (contractPath().empty() && !contractEnforceAll())) {
@@ -9635,6 +9650,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
     // Read on the caller's thread: the build below runs on a worker
     const bool refusedScope = request.kind == FilletFallback::Kind::Fillet
         && FilletFallback::RefusedResultScope::active();
+    // ops#1385 rule G-c: the fillet witness's build, as FREECAD_TEST_FILLET_NO_VERTEX_MITRE's
+    const bool noMitreScope = request.kind == FilletFallback::Kind::Fillet
+        && FilletFallback::NoVertexMitreScope::active();
     std::vector<TopoDS_Shape> edges;
     edges.reserve(inputEdges.size());
     for (const auto& edge : inputEdges) {
@@ -9652,6 +9670,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          mergedJointFirst,
          vertexMitre,
          refusedScope,
+         noMitreScope,
          name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
             DressUpOutcome& out = *outcome;
             if (vertexMitre) {
@@ -9695,8 +9714,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     return std::getenv("FREECAD_TEST_FILLET_NO_VERTEX_MITRE") != nullptr;
 #endif
                 }();
-                if (noVertexMitre) {
-                    out.vertexMitreReason = "FREECAD_TEST_FILLET_NO_VERTEX_MITRE";
+                if (noVertexMitre || noMitreScope) {
+                    out.vertexMitreReason = noVertexMitre ? "FREECAD_TEST_FILLET_NO_VERTEX_MITRE"
+                                                          : "the fillet witness (ops#1385)";
                 }
                 else if (FilletFallback::construct(
                         base,

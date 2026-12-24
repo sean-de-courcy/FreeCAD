@@ -718,7 +718,8 @@ names it.
 | `fix/i1303-slid-profile` | fix | ops#1303 | - | `integration` `c1ac11480f` | `d018394c34` (fork PR 772, merged with fork PR 776), 2026-12-23 | never (fork fix; a profile slid behind an arc's start is carried rigidly, as Onshape) |
 | `infra/fork-row-772` | infra | ops#1303 | - | `integration` `d018394c34` | `05c18e205f` (fork PR 789), 2026-12-23 | never (FORK.md rows only) |
 | `fix/i1355-g2-sibling-picks` | fix | ops#1355 | - | `integration` `cd9ca585a0` | `68347978e4` (fork PR 672), 2026-12-23 | a deleted sketch entity's element is never re-bound to a sibling that was there before (Onshape RB307); a fillet's or chamfer's face still follows it |
-| `fix/i1395-sketch-edit-modified` | fix | ops#1395 | - | `integration` `bffec4921d` | (fork PR 783) | never (fork fix; entering and leaving a sketch with no edit, or OK on an unchanged Boolean, leaves a saved document unmodified and untouched) |
+| `fix/i1395-sketch-edit-modified` | fix | ops#1395 | - | `integration` `bffec4921d` | `b2071fab04` (fork PR 783), 2026-12-23 | never (fork fix; entering and leaving a sketch with no edit, or OK on an unchanged Boolean, leaves a saved document unmodified and untouched) |
+| `fix/i1385-mitre-witness` | fix | ops#1385 | - | `integration` `cd9ca585a0` | (fork PR 774) | never (fork fix; on a forced naming migration a fillet's mitre-tied votes give way when a witness rebuild matches the saved fillet) |
 
 ## Fork-only commits in carried topics
 
