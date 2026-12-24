@@ -6326,7 +6326,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     const auto askText = [&]() {
         return " Objects before it hold the shapes read from the file ("
             + std::to_string(inputs.size())
-            + "): Recompute object recomputes them and tries again.";
+            + "): Recompute (Ctrl+Shift+R) with it selected recomputes them and tries again.";
     };
     const auto hold = [&](DocumentObjectExecReturn* ret, bool print) {
         ret->Which = Feat;

@@ -367,6 +367,10 @@ protected:
     /// feature's name, red while the feature is in error, with Onshape's "did not regenerate
     /// properly" tooltip (polish P13). Called after the feature changes or recomputes.
     void updateTitle();
+    /// FreeCAD-CH (ops#1491): while the feature refuses on inputs that still hold the shapes read
+    /// from the file (policy Ask, the GUI's default), a button under the title recomputes them,
+    /// and what lies between, and tries again. Called from updateTitle().
+    void updateRetryButton(App::DocumentObject* feature, Gui::TaskView::TaskBox* box, bool invalid);
     /// FreeCAD-CH (ops#640 polish P13, PL3a): under the Onshape keymap a pencil shown while the
     /// title row is hovered turns the title into a text box that renames the feature. Called
     /// from flattenForOnshape().
@@ -407,6 +411,8 @@ private:
     /// The box whose title is the feature's name (updateTitle), and its updates
     QPointer<QWidget> titleBox;
     bool titlePending = false;
+    /// updateRetryButton()'s button, in the title box
+    QPointer<QPushButton> retryButton;
     fastsignals::scoped_connection titleChanged;
     fastsignals::scoped_connection titleRecomputed;
 };

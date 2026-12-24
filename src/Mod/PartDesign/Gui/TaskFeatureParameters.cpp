@@ -3144,6 +3144,55 @@ void TaskDlgFeatureParameters::updateTitle()
             title->setProperty("featureInError", invalid);
         }
     }
+    updateRetryButton(feature, box, invalid);
+}
+
+void TaskDlgFeatureParameters::updateRetryButton(
+    App::DocumentObject* feature,
+    Gui::TaskView::TaskBox* box,
+    bool invalid
+)
+{
+    std::size_t count = 0;
+    if (invalid && feature->retriesOnFileInputs()) {
+        count = feature->getDocument()->fileInputsOf(feature).size();
+    }
+    if (count == 0) {
+        if (retryButton) {
+            retryButton->hide();
+        }
+        return;
+    }
+    if (!retryButton) {
+        retryButton = new QPushButton(box);
+        box->groupLayout()->addWidget(retryButton);
+        App::DocumentObjectT featureT(feature);
+        QObject::connect(retryButton, &QPushButton::clicked, box, [this, featureT]() {
+            App::DocumentObject* feat = featureT.getObject();
+            if (!feat || !feat->isAttachedToDocument()) {
+                return;
+            }
+            const std::size_t inputs = feat->getDocument()->fileInputsOf(feat).size();
+            Gui::getMainWindow()->showMessage(
+                tr("Recomputing the %1 features before %2 that hold the shapes read from the file")
+                    .arg(inputs)
+                    .arg(QString::fromUtf8(feat->Label.getValue()))
+            );
+            // In the dialog's transaction: Cancel brings the file's shapes back
+            feat->getDocument()->recomputeWithFileInputs(feat);
+            if (auto pd = freecad_cast<PartDesign::Feature*>(feat)) {
+                pd->recomputePreview();
+                ViewProviderBody::recomputeEditTail(pd);
+            }
+            Gui::getMainWindow()->showMessage(QString());
+            updateTitle();
+        });
+    }
+    retryButton->setText(tr("Recompute the %1 features before it and try again").arg(count));
+    retryButton->setToolTip(
+        tr("They still hold the shapes read from the file, which this feature refuses on")
+    );
+    retryButton->show();
 }
 
 namespace
