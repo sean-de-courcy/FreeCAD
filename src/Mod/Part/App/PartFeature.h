@@ -301,7 +301,22 @@ public:
     TopoShape makeTopoShape(long tag = 0, bool allowHasher = true) const;
     TopoShape makeTopoShape(const TopoDS_Shape& newShape, long tag = 0, bool allowHasher = true) const;
 
+    /** @name File inputs (FreeCAD-CH, ops#1491): the mark of Shape's value */
+    //@{
+    bool isResultFromFile() const override;
+    void resultRecomputed() override;
+    /// The scope's answer, and never after a run the kernel budget stopped (Esc, the limits)
+    bool retriesOnFileInputs() const override;
+    //@}
+
 protected:
+    /// Whether the kernel budget (Esc, the time limit, the memory ceiling) stopped the last run
+    bool lastRunBudgetStopped() const
+    {
+        return budgetStopped;
+    }
+    /// Set by recompute() after each run (also PartDesign::Feature's)
+    bool budgetStopped = false;
     /// recompute only this object
     App::DocumentObjectExecReturn* recompute() override;
     /// recalculate the feature
@@ -361,6 +376,11 @@ public:
     short mustExecute() const override;
     App::DocumentObjectExecReturn* execute() override;
     void onUpdateElementReference(const App::Property* prop) override;
+    /// A fillet's refusal on a file's shapes is retried (FreeCAD-CH, ops#1491)
+    bool retriesOnFileInputs() const override
+    {
+        return !lastRunBudgetStopped();
+    }
 
 protected:
     void onDocumentRestored() override;

@@ -37,6 +37,13 @@ class PartDesignExport DressUp: public PartDesign::FeatureAddSub
 public:
     DressUp();
 
+    /// A dress-up's refusal on a file's shapes is retried (FreeCAD-CH, ops#1491), not one the
+    /// kernel budget stopped
+    bool retriesOnFileInputs() const override
+    {
+        return !lastRunBudgetStopped();
+    }
+
     /**
      * Base feature and it's subelements to which dressup operation will be applied to.
      * Unlike Feature::BaseFeature it includes Sublinks and set not only inside a body.

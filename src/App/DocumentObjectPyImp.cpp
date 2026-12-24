@@ -888,6 +888,26 @@ PyObject* DocumentObjectPy::getParent(PyObject* args)
     }
 }
 
+Py::Boolean DocumentObjectPy::getResultFromFile() const
+{
+    return {getDocumentObjectPtr()->isResultFromFile()};
+}
+
+PyObject* DocumentObjectPy::recomputeWithFileInputs(PyObject* args)
+{
+    if (!PyArg_ParseTuple(args, "")) {
+        return nullptr;
+    }
+    try {
+        auto obj = getDocumentObjectPtr();
+        bool ok = obj->getDocument() && obj->getDocument()->recomputeWithFileInputs(obj);
+        return Py_BuildValue("O", (ok ? Py_True : Py_False));
+    }
+    catch (const Base::Exception& e) {
+        throw Py::RuntimeError(e.what());
+    }
+}
+
 Py::Boolean DocumentObjectPy::getMustExecute() const
 {
     try {

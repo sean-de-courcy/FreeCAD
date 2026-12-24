@@ -890,6 +890,35 @@ public:
      */
     bool recomputeFeature(DocumentObject* Feat, bool recursive = false);
 
+    /** @name File inputs (FreeCAD-CH, ops#1491)
+     * A file input of a feature is an object it depends on, at any depth, whose result is still
+     * the one read from the file (DocumentObject::isResultFromFile()). A refusal of a feature in
+     * scope (DocumentObject::retriesOnFileInputs()) with file inputs is retried after they, and
+     * what lies between them and it, are recomputed (policy Auto), or says so (Ask).
+     */
+    //@{
+    /** The file inputs of \a feature whose recompute is defined: empty when there are none, or
+     * when one of them, or a marked dependant of one, is in a document whose file results are not
+     * this build's (fileResultsCurrent()). Frozen objects, and those the continuation rule holds,
+     * are not taken and not walked below.
+     */
+    std::vector<DocumentObject*> fileInputsOf(DocumentObject* feature) const;
+    /// Recomputes \a feature's file inputs, then it and what lies between, whatever the policy
+    bool recomputeWithFileInputs(DocumentObject* feature);
+    /** Whether this document's results read from the file are what this build computes from
+     * it: the file is this build's (release and program version), or the compatibility check's
+     * cache vouches for every object. Not saved.
+     */
+    bool fileResultsCurrent() const;
+    /// The policy: 0 Off, 1 Ask, 2 Auto (parameter Document/RetryOnFileInputs; absent: Auto
+    /// without a GUI, Ask with one)
+    static int fileInputRetryPolicy();
+    /// Whether every feature is in scope (parameter Document/RetryOnFileInputsEveryFeature)
+    static bool fileInputRetryEveryFeature();
+    /// _recomputeFeature()'s code for a refusal held until its file inputs are recomputed
+    static constexpr int RetryAfterInputs = 2;
+    //@}
+
     /**
      * @brief Get the text of the error for a specified object.
      * @param[in] Obj The object to get the error text for.
@@ -1558,9 +1587,14 @@ protected:
     /**
      * @brief Recompute a single object.
      * @param[in] Feat The object to recompute.
-     * @return 0 if succeeded, 1 if failed, -1 if aborted by user.
+     * @param[out] fileInputs When given, a refusal of a feature in scope under policy Auto
+     * with file inputs is held, not booked (DocumentP::pendingRefusal), and its file inputs are
+     * set here (FreeCAD-CH, ops#1491).
+     * @return 0 if succeeded, 1 if failed, -1 if aborted by user, RetryAfterInputs if held.
      */
-    int _recomputeFeature(DocumentObject* Feat);
+    int _recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject*>* fileInputs = nullptr);
+    /// Books \a obj's held refusal as the failure it was; false when none is held
+    bool bookPendingRefusal(DocumentObject* obj);
 
     /// Clear the redos.
     void _clearRedos();

@@ -616,7 +616,7 @@ def _cacheEntry(key):
     return entry
 
 
-def _storeCache(key, verdict, copy=None, partial=None, objects=None):
+def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=None):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -632,6 +632,10 @@ def _storeCache(key, verdict, copy=None, partial=None, objects=None):
         entry["partial"] = sorted(partial)
     if objects is not None:
         entry["objects"] = sorted(objects)
+    if complete is not None:
+        # "same" for every object, none left out (ops#1491: the cache then vouches for every
+        # result the file holds, and a refusal on them may be retried after recomputing them)
+        entry["complete"] = bool(complete)
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -702,6 +706,10 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
+                if cached.get("complete") is True:
+                    # Every result the file holds is what this build computes (ops#1491); an
+                    # entry from before the field, or one with objects left out, vouches for less
+                    _flag(doc, "ResultsCurrent", "the check's cache vouches for every object")
                 return SKIP
             if state["cached"] == "differ":
                 # warned at an earlier open of this release: reported again in one line, not
@@ -1030,7 +1038,7 @@ def _finishOne(doc, state):
         _report(doc.Name, verdict="same", notCompared=notCompared)
         _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
         if state.get("cacheable", True):
-            _storeCache(state["key"], "same")
+            _storeCache(state["key"], "same", complete=not notCompared)
         else:
             # Not "same" for every object: the ones neither this check nor the last (a check of
             # the objects in "partial") compared are checked at the next open (ops#1449)

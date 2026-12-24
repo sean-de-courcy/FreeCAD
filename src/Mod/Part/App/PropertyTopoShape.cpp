@@ -332,6 +332,35 @@ void PropertyPartShape::nameByMatch(TopoShape& shape, long tag, bool fixedOrder)
     Part::nameByMatch(shape, _Shape, tag, _NextElementId, fixedOrder);
 }
 
+void PropertyPartShape::aboutToSetValue()
+{
+    _tshapeBefore = _Shape.getShape().TShape().get();
+    PropertyComplexGeoData::aboutToSetValue();
+}
+
+void PropertyPartShape::hasSetValue()
+{
+    // A write that brings another geometry is no longer the file's (ops#1491)
+    if (_Shape.getShape().TShape().get() != _tshapeBefore) {
+        _fromFile = false;
+    }
+    _tshapeBefore = nullptr;
+    PropertyComplexGeoData::hasSetValue();
+}
+
+void PropertyPartShape::markFromFileIfRestoring()
+{
+    auto owner = freecad_cast<App::DocumentObject*>(getContainer());
+    if (!owner || !owner->getDocument() || _Shape.isNull()) {
+        return;
+    }
+    auto doc = owner->getDocument();
+    // importObjects() (paste, merge, import) sets Importing beside Restoring: never marked
+    if (doc->testStatus(App::Document::Restoring) && !doc->testStatus(App::Document::Importing)) {
+        _fromFile = true;
+    }
+}
+
 void PropertyPartShape::setValue(const TopoShape& sh)
 {
     if (namesByMatch(sh)) {
@@ -582,6 +611,7 @@ App::Property* PropertyPartShape::Copy() const
     prop->_Shape = this->_Shape;
     prop->_Ver = this->_Ver;
     prop->_NextElementId = this->_NextElementId;
+    prop->_fromFile = this->_fromFile;
     return prop;
 }
 
@@ -594,6 +624,8 @@ void PropertyPartShape::Paste(const App::Property& from)
         // The counter only grows: an undo that brings back an older shape keeps the ids given
         // since, so none is given twice (ops#502)
         _NextElementId = std::max(_NextElementId, prop->_NextElementId);
+        // An undo that brings the file's shape back brings its mark back (ops#1491)
+        _fromFile = prop->_fromFile;
     }
 }
 
@@ -945,6 +977,7 @@ void PropertyPartShape::Restore(Base::XMLReader& reader)
         _Shape.setShape(shape.getShape(), false);
         hasSetValue();
     }
+    markFromFileIfRestoring();
 }
 
 void PropertyPartShape::afterRestore()
@@ -1210,6 +1243,7 @@ void PropertyPartShape::RestoreDocFile(Base::Reader& reader)
     shape.setHistoryAlgorithm(_Shape.getHistoryAlgorithm());
     setValue(shape);
     _Ver = ver;
+    markFromFileIfRestoring();
 }
 
 // -------------------------------------------------------------------------
