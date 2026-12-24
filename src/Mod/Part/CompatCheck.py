@@ -292,6 +292,15 @@ RESULT_CHANGES = [
         "within the modelling tolerance builds, in the form of an exact touch, where it failed "
         "(\"Resulting shape is invalid\" or \"not at the limit\") (fork PR 769)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch with a partly dependent constraint (a two-row Coincident at a tangent or "
+        "along the axes) is no longer called conflicting when it solves: it keeps every "
+        "constraint, and an edited dimension moves the geometry instead of being left out "
+        "(fork PR 801)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
