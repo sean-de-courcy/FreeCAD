@@ -95,6 +95,36 @@ class AbortingCopy:
         return None
 
 
+PART_PARAMS = "User parameter:BaseApp/Preferences/Mod/Part/General"
+
+
+class LateBox:
+    """A PartDesign Python feature whose execute computes for 0.6 s of CPU time on the calling
+    thread (what the time limit for one feature's geometry counts), then adds a cube of 4
+    (KernelBudgetTest's)."""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        import time
+
+        import Part
+
+        start = time.thread_time()
+        while time.thread_time() - start < 0.6:
+            pass
+        cube = Part.makeBox(4, 4, 4)
+        obj.AddSubShape = cube
+        obj.Shape = cube
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
 class CompatCheckTest(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheck-"))
@@ -1062,6 +1092,71 @@ class CompatCheckTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self._legacyFolder(path)))
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
         self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+
+    def testTimeLimitStopIsNotChecked(self):
+        """A feature the time limit for one feature's geometry stops at the check (a limit that
+        depends on the machine: ops#1493, option b) is not a result change: it is reported "not
+        checked", its saved result and its dependants' stay shown, no legacy copy is written, and
+        the next open checks it again. The model: a Body holding a Python feature that computes
+        for 0.6 s of CPU time and adds a cube of 4 (64 mm3), a mirror of the Body, and a box of its
+        own. Saved under the default limit (300 s), opened under 0.3 s."""
+        # Arrange
+        params = App.ParamGet(PART_PARAMS)
+        had = params.GetFloat("GeometryTimeLimit", -12345.0)
+
+        def restoreLimit():
+            if had == -12345.0:
+                params.RemFloat("GeometryTimeLimit")
+            else:
+                params.SetFloat("GeometryTimeLimit", had)
+
+        self.addCleanup(restoreLimit)
+        params.RemFloat("GeometryTimeLimit")
+        doc = App.newDocument("CompatCheckLimit")
+        body = doc.addObject("PartDesign::Body", "Body")
+        late = doc.addObject("PartDesign::FeatureAdditivePython", "Late")
+        LateBox(late)
+        body.addObject(late)
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = body
+        box = doc.addObject("Part::Box", "Box")
+        doc.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        self.assertAlmostEqual(late.Shape.Volume, 64, places=6)
+        self.assertAlmostEqual(mirror.Shape.Volume, 64, places=6)
+        path = os.path.join(self.dir, "CompatCheckLimit.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: params.SetFloat("GeometryTimeLimit", 0.3)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        late, mirror = doc.getObject("Late"), doc.getObject("Mirror")
+        self.assertIn("GeometryTimeLimit", late.getStatusString(), "the limit stopped the feature")
+        self.assertNotEqual(report["verdict"], "differ", log)
+        self.assertNotIn("computes differently", log)
+        self.assertNotIn("valid -> invalid", log)
+        self.assertIn("Late", report.get("timeLimited", {}), report)
+        self.assertRegex(log, r"Late.* not checked: .*time limit")
+        self.assertIn("Late", report["notCompared"])
+        self.assertIn("Mirror", report["notCompared"])
+        self.assertNotIn("Box", report["notCompared"], "the rest of the file is still checked")
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+        # The saved results stay shown, and a recompute runs them again
+        self.assertAlmostEqual(late.Shape.Volume, 64, places=6)
+        self.assertAlmostEqual(mirror.Shape.Volume, 64, places=6)
+        self.assertIn("Touched", late.State)
+        self.assertIn("Touched", mirror.State)
+        # Not "same" for the stopped feature: the next open checks it again
+        cached = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        if cached is not None:
+            self.assertEqual(cached["verdict"], CompatCheck.SAME_IN_PART, cached)
+            self.assertIn("Late", cached["partial"])
 
     def testInvalidBeforeDependantIsCompared(self):
         """An object saved invalid that fails again at the open is not compared, but a dependant

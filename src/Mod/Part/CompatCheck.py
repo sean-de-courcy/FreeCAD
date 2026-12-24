@@ -808,6 +808,10 @@ def _finishOne(doc, state):
         )
         return
     notCompared = dict(state.get("notCompared", {}))
+    limited = timeLimited(doc, notCompared, state.get("invalidBefore", ()))
+    limitedClosure = _withDependants(doc, limited, notCompared, LIMIT_REASON)
+    if limited:
+        state["cacheable"] = False
     for objName in changedInPlace:
         notCompared.setdefault(objName, "its saved shape changed in place during the open")
         state["cacheable"] = False
@@ -816,11 +820,16 @@ def _finishOne(doc, state):
         notCompared.update(held)
         state["cacheable"] = False
     found = compareRecords(before, after, notCompared)
+    if limited:
+        _showSavedResults(doc, state, limited, limitedClosure)
     if not found:
         _purgeHeld(
             doc,
             state,
-            set(state.get("notCompared", {})) | set(changedInPlace) | set(state["measured"]),
+            set(state.get("notCompared", {}))
+            | set(changedInPlace)
+            | set(state["measured"])
+            | limitedClosure,
         )
     old = releaseName(state["release"])
     new = buildName()
@@ -1070,6 +1079,75 @@ def stopped(doc):
     return found
 
 
+# The time limit for one feature's geometry (Part preference GeometryTimeLimit) counts CPU time, so
+# whether a feature reaches it depends on the machine: a feature it stops at the check is not a
+# result change, and is not checked (ops#1493, option b). Every error of the limit names the
+# preference (KernelBudget's `limitText`, PartDesign's check of the result); the memory limit's
+# name GeometryMemoryLimit instead and keep today's comparison
+TIME_LIMIT_MARK = "GeometryTimeLimit"
+LIMIT_REASON = "not checked: the time limit for one feature's geometry stopped it, which depends on the machine"
+
+
+def timeLimited(doc, already=(), invalidBefore=()):
+    """{object name: status} of `doc`'s objects the recompute left invalid with the time limit's
+    error, that were valid in the file (one invalid in it says nothing of this build) and are
+    compared otherwise."""
+    found = {}
+    for obj in doc.Objects:
+        if obj.Name in already or obj.Name in invalidBefore or "Invalid" not in obj.State:
+            continue
+        try:
+            status = obj.getStatusString()
+        except Exception:
+            continue
+        if TIME_LIMIT_MARK in status:
+            found[obj.Name] = status
+    return found
+
+
+def _withDependants(doc, names, notCompared, why):
+    """Puts `names` and what depends on them in `doc` into `notCompared` (`why`, and "depends on
+    ..." for a dependant), keeping a reason already there. Returns the set of them all."""
+    closure = set()
+    for objName in names:
+        notCompared.setdefault(objName, why)
+        closure.add(objName)
+        obj = doc.getObject(objName)
+        for dependant in obj.InListRecursive if obj is not None else ():
+            if dependant.Document is doc:
+                notCompared.setdefault(dependant.Name, f"depends on {obj.Label} ({why})")
+                closure.add(dependant.Name)
+    return closure
+
+
+def _showSavedResults(doc, state, limited, closure):
+    """The saved shapes of the objects the time limit stopped at the check and of what depends on
+    them, put back: the file's results stay shown (ops#1493). Each is left touched, so the next
+    recompute runs it again in this build's code."""
+    saved = state.get("beforeShapes", {})
+    for objName in sorted(closure):
+        obj = doc.getObject(objName)
+        if obj is None:
+            continue
+        shape = saved.get(objName)
+        if shape is not None:
+            try:
+                obj.Shape = shape
+            except Exception as e:
+                App.Console.PrintLog(f"{_PREFIX}{objName}: saved shape not put back ({e})\n")
+        obj.touch()
+    _report(doc.Name, timeLimited=dict(limited))
+    for objName in sorted(limited):
+        obj = doc.getObject(objName)
+        label = obj.Label if obj is not None else objName
+        _warn(
+            f"'{doc.Label}': {label} not checked: the time limit for one feature's geometry (Part "
+            f"preference GeometryTimeLimit) stopped it, which depends on the machine. Its saved "
+            f"result is shown (and what depends on it), and the next recompute runs it again",
+            doc.Name,
+        )
+
+
 def invalidNow(doc):
     """The names of `doc`'s objects that are invalid now."""
     return {obj.Name for obj in doc.Objects if "Invalid" in obj.State}
@@ -1203,6 +1281,7 @@ def checkDocument(doc):
     doc.recompute()
     _solveAssemblies(doc)
     after = _record(doc)
+    _withDependants(doc, timeLimited(doc, notCompared, invalidBefore), notCompared, LIMIT_REASON)
     notCompared.update(stillTouched(doc, notCompared, invalidBefore))
     halted = stopped(doc)
     if halted:
