@@ -8883,7 +8883,8 @@ std::string measureContractCopy(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances
+    const std::vector<double>& distances,
+    int knownValid = 0
 )
 {
     // Not counted against the feature's time limit, so no later rung runs differently
@@ -8926,7 +8927,8 @@ std::string measureContractCopy(
                     size1,
                     size2,
                     fillet ? -1 : chamferMode,
-                    distances
+                    distances,
+                    knownValid
                 );
             },
             read
@@ -8975,6 +8977,7 @@ public:
         if (!innermost) {
             lastContract = ContractContext();
             judgedContract = ContractContext();
+            KernelBudget::clearValidMemo();
         }
         if (!on) {
             return;
@@ -9590,11 +9593,33 @@ std::string contractJudge(
     }
     const TopoDS_Shape inputSolids = contractSolids(context.input);  // the returned shape's base
     const TopoDS_Shape fromSolids = from.IsSame(context.input) ? inputSolids : contractSolids(from);
+    // The feature's own checkValid() just found this very shape valid (checkDressUp, with no kernel
+    // work since): its branch stands for the measure's narrow or whole check, or both (15.20).
+    // Never for a shape made after the verdict.
+    int knownValid = 0;
+    if (!late) {
+        switch (KernelBudget::takeValidMemo(result)) {
+            case KernelBudget::ValidBranch::Analyzer:
+                knownValid = FilletFallback::contractFullKnown;
+                break;
+            case KernelBudget::ValidBranch::ByFaces:
+                knownValid = FilletFallback::contractNarrowKnown | FilletFallback::contractFullKnown;
+                break;
+            case KernelBudget::ValidBranch::ByFacesWithParts:
+                knownValid = FilletFallback::contractNarrowKnown;
+                break;
+            case KernelBudget::ValidBranch::None:
+                break;
+        }
+    }
+    else {
+        KernelBudget::clearValidMemo();
+    }
     std::string measures;
     std::vector<std::string> why;
     try {
         Part::SignalException sig;
-        measures = measureContractCopy(result, fromSolids, contour, true, r, r, -1, {});
+        measures = measureContractCopy(result, fromSolids, contour, true, r, r, -1, {}, knownValid);
         why = FilletFallback::contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
@@ -9736,6 +9761,7 @@ std::string FilletFallback::contractUnmet(const TopoDS_Shape& input)
 void FilletFallback::contractForget()
 {
     judgedContract = ContractContext();
+    KernelBudget::clearValidMemo();
 }
 
 std::shared_ptr<void> FilletFallback::keepContractState()

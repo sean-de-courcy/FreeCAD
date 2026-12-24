@@ -2062,6 +2062,7 @@ constexpr auto sharedGrace = std::chrono::seconds(30);
 void run(const char* what, const std::function<void(const Message_ProgressRange&)>& work, Inputs inputs)
 {
     PhaseTimer phase(Phase::Occt);
+    clearValidMemo();  // kernel work may change the shape a memo names (15.20)
     if (onWorker) {
         // Inside a worker's own work: it runs under that worker's limit
         work(Message_ProgressRange());
@@ -3677,16 +3678,54 @@ void forgetRememberedFaces()
 }
 }
 
+namespace
+{
+std::string narrowCheckMode();
+
+// The last valid checkValid() on this thread and its branch (15.20); set by checkValidByFaces
+thread_local ValidBranch byFacesBranch = ValidBranch::None;
+struct ValidMemo
+{
+    TopoDS_Shape shape;
+    ValidBranch branch = ValidBranch::None;
+};
+thread_local ValidMemo validMemo;
+}  // namespace
+
+void clearValidMemo()
+{
+    validMemo = ValidMemo();
+}
+
+ValidBranch takeValidMemo(const TopoDS_Shape& shape)
+{
+    ValidMemo memo = validMemo;
+    validMemo = ValidMemo();
+    if (memo.branch == ValidBranch::None || shape.IsNull() || !memo.shape.IsEqual(shape)) {
+        return ValidBranch::None;
+    }
+    return memo.branch;
+}
+
 bool checkValid(const TopoDS_Shape& shape)
 {
     PhaseTimer phase(Phase::Check);
+    clearValidMemo();
     if (shape.IsNull()) {
         return false;
     }
     // FREECAD_CH_CHECK_BY_EDGES=verify, verify-all: the whole shape both ways too
     static const bool verify = byEdgesMode().starts_with("verify");
     if (!verify) {
-        return checkValidByFaces(shape);
+        // Reused by the fillet contract only on the feature's thread, under the default modes
+        static const bool defaults = byEdgesMode().empty() && narrowCheckMode() != "off"
+            && narrowCheckMode() != "verify";
+        byFacesBranch = ValidBranch::None;
+        const bool valid = checkValidByFaces(shape);
+        if (valid && defaults && !onWorker && byFacesBranch != ValidBranch::None) {
+            validMemo = ValidMemo {shape, byFacesBranch};
+        }
+        return valid;
     }
     const bool byFaces = checkValidByFaces(shape);
     const bool whole = BRepCheck_Analyzer(shape).IsValid() == Standard_True;
@@ -3717,6 +3756,7 @@ bool checkValidByFaces(const TopoDS_Shape& shape)
         && TopExp_Explorer(shape, TopAbs_VERTEX, TopAbs_EDGE).More() == Standard_False;
     const bool oneFace = shape.ShapeType() == TopAbs_FACE;
     if (!anyByParts || !(solidsOnly || oneFace)) {
+        byFacesBranch = ValidBranch::Analyzer;
         return BRepCheck_Analyzer(shape).IsValid() == Standard_True;
     }
     if (oneFace) {
@@ -3726,9 +3766,12 @@ bool checkValidByFaces(const TopoDS_Shape& shape)
     // Each face once (shared faces too), as the analyzer checks each sub-shape once
     TopTools_IndexedMapOfShape faces;
     TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    bool withParts = false;
     for (int k = 1; k <= faces.Extent(); ++k) {
         const TopoDS_Face& face = TopoDS::Face(faces(k));
-        const bool valid = byParts(face) ? partsFaceValid(face) : wholeFaceValid(face);
+        const bool parts = byParts(face);
+        withParts = withParts || parts;
+        const bool valid = parts ? partsFaceValid(face) : wholeFaceValid(face);
         if (!valid) {
             return false;
         }
@@ -3746,6 +3789,7 @@ bool checkValidByFaces(const TopoDS_Shape& shape)
             }
         }
     }
+    byFacesBranch = withParts ? ValidBranch::ByFacesWithParts : ValidBranch::ByFaces;
     return true;
 }
 

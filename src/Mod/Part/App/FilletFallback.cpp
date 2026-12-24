@@ -28199,6 +28199,25 @@ bool contractVerifyImage()
     }();
     return on;
 }
+
+// FREECAD_CH_FILLET_CONTRACT_VERIFY_VALID: both checks run even where the feature's checkValid()
+// already gave their verdict, and any difference is printed (15.20)
+bool contractVerifyValid()
+{
+    static const bool on = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        const bool set
+            = _dupenv_s(&value, &size, "FREECAD_CH_FILLET_CONTRACT_VERIFY_VALID") == 0 && value;
+        std::free(value);
+        return set;
+#else
+        return std::getenv("FREECAD_CH_FILLET_CONTRACT_VERIFY_VALID") != nullptr;
+#endif
+    }();
+    return on;
+}
 }  // namespace
 
 std::string contractMeasure(
@@ -28209,7 +28228,8 @@ std::string contractMeasure(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances
+    const std::vector<double>& distances,
+    int knownValid
 )
 {
     std::ostringstream out;
@@ -28268,13 +28288,24 @@ std::string contractMeasure(
     };
     try {
         // 1. Validity, the narrowed check against the whole one
+        // The feature's checkValid() on this result already found it valid by a branch that
+        // implies one or both (15.20): that verdict stands for them, unless verifying
+        const bool narrowKnown = (knownValid & contractNarrowKnown) != 0;
+        const bool fullKnown = (knownValid & contractFullKnown) != 0;
+        const bool verifyValid = contractVerifyValid();
         const auto narrowStart = contractClock::now();
-        const bool narrow = KernelBudget::checkValidChanged(result, base);
+        const bool narrow = narrowKnown && !verifyValid ? true : KernelBudget::checkValidChanged(result, base);
         const double narrowMs = std::chrono::duration<double, std::milli>(contractClock::now() - narrowStart).count();
-        const bool full = BRepCheck_Analyzer(result).IsValid();
+        const bool full = fullKnown && !verifyValid ? true : BRepCheck_Analyzer(result).IsValid() == Standard_True;
+        if (verifyValid && ((narrowKnown && !narrow) || (fullKnown && !full))) {
+            std::fprintf(stderr, "FLDBG-VALID reuse differs: narrow %s%s full %s%s\n",
+                         narrow ? "valid" : "invalid", narrowKnown ? " (known valid)" : "",
+                         full ? "valid" : "invalid", fullKnown ? " (known valid)" : "");
+        }
         if (contractDebug()) {
-            std::fprintf(stderr, "FLDBG-T4 narrow %.0f full %.0f ms\n", narrowMs,
-                         std::chrono::duration<double, std::milli>(contractClock::now() - narrowStart).count() - narrowMs);
+            std::fprintf(stderr, "FLDBG-T4 narrow %.0f full %.0f ms known %d\n", narrowMs,
+                         std::chrono::duration<double, std::milli>(contractClock::now() - narrowStart).count() - narrowMs,
+                         knownValid);
         }
         out << (narrow ? "valid" : "invalid") << '\t' << (full ? "valid" : "invalid") << '\t'
             << (narrow == full ? "agree" : "DISAGREE") << '\t' << countSolids(result);

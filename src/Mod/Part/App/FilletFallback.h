@@ -869,8 +869,14 @@ PartExport std::string contractMeasure(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances = {}
+    const std::vector<double>& distances = {},
+    int knownValid = 0
 );
+
+/// contractMeasure()'s \a knownValid: the feature's own checkValid() found the result valid by a
+/// branch that implies the narrow (bit 1) or the whole (bit 2) check's valid (15.20)
+constexpr int contractNarrowKnown = 1;
+constexpr int contractFullKnown = 2;
 
 /// The dress-up contract's tolerances (notes/fillet-contract-design.md sections 2, 7 and 13): the rail
 /// angle in degrees; the centre and ball errors over max(r, 1) on analytic and on approximated new

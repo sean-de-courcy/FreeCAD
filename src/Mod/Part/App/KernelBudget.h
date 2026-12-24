@@ -159,6 +159,23 @@ PartExport bool isValid(const TopoDS_Shape& shape, const char* what = "Shape che
  * BRepCheck_Shell and BRepCheck_Solid. Any other shape: BRepCheck_Analyzer itself. Runs here. */
 PartExport bool checkValid(const TopoDS_Shape& shape);
 
+/// How the last checkValid() on this thread found its shape valid (the fillet contract's reuse,
+/// ops#1303 15.20): the whole BRepCheck_Analyzer, each face with no face by parts, or each face
+/// with some by parts. None: no valid verdict to reuse.
+enum class ValidBranch
+{
+    None,
+    Analyzer,
+    ByFaces,
+    ByFacesWithParts
+};
+
+/// The branch of the last checkValid() on this thread, when it found \a shape (IsEqual) valid on
+/// the feature's thread under the default check modes; one-shot: the memo is cleared. Any
+/// checkValid(), run() or clearValidMemo() in between clears it too.
+PartExport ValidBranch takeValidMemo(const TopoDS_Shape& shape);
+PartExport void clearValidMemo();
+
 /** check.Orientation() == BRepCheck_NoError, for the check of \a shell whose Closed() gave
  * BRepCheck_NoError, in time linear in the shell's edges (perf profile 3, ops#640): OCCT finds each
  * edge again in its other face by going through that face's edges, the square of a face's edges
