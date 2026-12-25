@@ -639,7 +639,9 @@ void noteRanInRecompute(const DocumentObject* obj)
 
 // Whether a refusal of `feature` on the file inputs `inputs` may be held for a retry (9.2): the
 // retry runs nothing a second time in this call. Not when the feature's run wrote new geometry,
-// nor when a taken input or a dependant of one, other than the feature, has run in it
+// nor when a taken input or a dependant of one, other than the feature, has run in it. The
+// dependants are the in-list closure: it also holds the readers through a held container's subname
+// path that the step back enforces (subnamePathReaders() finds them by in-lists only)
 bool mayHoldForRetry(const DocumentObject* feature, const std::vector<DocumentObject*>& inputs)
 {
     const auto& records = callRecords();

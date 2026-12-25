@@ -341,11 +341,16 @@ void PropertyPartShape::aboutToSetValue()
 
 void PropertyPartShape::hasSetValue()
 {
-    // A write that brings another geometry is no longer the file's, and blocks its owner's
-    // retry in this recompute call (ops#1491)
+    // A write that brings another geometry is no longer the file's. When it is the owner's
+    // result, it blocks the owner's retry in this recompute call (ops#1491); a cache cleared on the
+    // way (DressUp::onChanged(Shape) empties AddSubShape on a Placement move) is no new result
+    // (review pr1491f-r1 F1)
     if (_Shape.getShape().TShape().get() != _tshapeBefore) {
         _fromFile = false;
-        App::noteNewGeometryInRecompute(freecad_cast<App::DocumentObject*>(getContainer()));
+        auto owner = freecad_cast<Part::Feature*>(getContainer());
+        if (owner && &owner->Shape == this) {
+            App::noteNewGeometryInRecompute(owner);
+        }
     }
     _tshapeBefore = nullptr;
     PropertyComplexGeoData::hasSetValue();

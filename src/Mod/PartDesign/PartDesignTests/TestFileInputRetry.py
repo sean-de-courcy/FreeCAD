@@ -879,5 +879,37 @@ class TestFileInputRetry(unittest.TestCase):
             App.closeDocument(src.Name)
 
 
+    def testCacheClearedBeforeRefusing(self):
+        """25. A Fillet whose file holds an AddSubShape (a pattern's cache) and whose base was
+        moved by a Placement between calls (the same TShape: the box keeps its mark): its run
+        moves its shape and DressUp::onChanged(Shape) clears the cache, which is no new result,
+        so the retry runs, as it does without the cache (9.6, condition 2; review pr1491f-r1 F1)."""
+        self.params.SetBool(EVERY, False)
+        for cache in (False, True):
+            doc = App.newDocument("FileInputRetryCache")
+            body = doc.addObject("PartDesign::Body", "Body")
+            box = body.newObject("PartDesign::AdditiveBox", "Box")
+            box.Length = box.Width = box.Height = 10
+            doc.recompute()
+            fillet = body.newObject("PartDesign::Fillet", "Fillet")
+            fillet.Base = (box, ["Edge1"])
+            fillet.Radius = 1
+            doc.recompute()
+            if cache:
+                fillet.AddSubShape = Part.makeBox(1, 1, 1)  # as a pattern's getAddSubShape() leaves it
+            fillet.Radius = 20
+            path = os.path.join(self.dir, "FileInputRetryCache%d.FCStd" % cache)
+            doc.saveAs(path)
+            App.closeDocument(doc.Name)
+            doc = self._reopen(path)
+            box, fillet = doc.getObject("Box"), doc.getObject("Fillet")
+            self.assertEqual(fillet.AddSubShape.isNull(), not cache)
+            box.Placement = App.Placement(V(0, 0, 0.5), App.Rotation())
+            self.assertTrue(box.ResultFromFile)
+            fillet.recompute()
+            self.assertFalse(fillet.isValid())
+            self.assertFalse(box.ResultFromFile, "cache=%s: the retry did not run" % cache)
+            App.closeDocument(doc.Name)
+
 if __name__ == "__main__":
     unittest.main()
