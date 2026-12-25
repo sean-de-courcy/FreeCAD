@@ -108,6 +108,16 @@ void Part::PreviewExtension::extensionOnChanged(const App::Property* prop)
 {
     DocumentObjectExtension::extensionOnChanged(prop);
 
+    // A stale preview stays stale: the question below (mustExecute(), which for a PartDesign
+    // feature asks the delete-lock check) only ever marks it so (ops#1303: at restore every
+    // feature is stale, and asking cost a scan of the document per property set). A Python
+    // object asks still: its answer is Python's, which may do more than answer. So does one
+    // being made (its properties can't be looked up by name before they are all added)
+    auto obj = getExtendedObject();
+    if (!_isPreviewFresh && !isPythonExtension() && obj->isAttachedToDocument()
+        && !obj->getPropertyByName("Proxy")) {
+        return;
+    }
     if (mustRecomputePreview()) {
         _isPreviewFresh = false;
     }
