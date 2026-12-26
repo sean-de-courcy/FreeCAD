@@ -1854,6 +1854,8 @@ PyObject* ApplicationPy::sGetOpenReferenceUpdate(PyObject* /*self*/, PyObject* a
         Py::Dict out;
         out.setItem("taken", Py::Long(static_cast<long>(last.taken)));
         out.setItem("skipped", Py::Long(static_cast<long>(last.skipped)));
+        out.setItem("written", Py::Long(static_cast<long>(last.written)));
+        out.setItem("twinBuilds", Py::Long(static_cast<long>(last.twinBuilds)));
         Py::List documents;
         for (const auto& name : last.documents) {
             documents.append(Py::String(name));

@@ -4322,10 +4322,12 @@ struct TwinGroup
 };
 using TwinIndex = std::unordered_map<std::string, TwinGroup>;
 thread_local int twinIndexDepth = 0;
+std::atomic<std::size_t> twinIndexBuilds {0};
 thread_local std::map<std::pair<const Data::ComplexGeoData*, std::string>, TwinIndex> twinIndexes;
 
 TwinIndex makeTwinIndex(const Data::ComplexGeoData* data, const char* type)
 {
+    twinIndexBuilds.fetch_add(1, std::memory_order_relaxed);
     TwinIndex index;
     const auto elements = data->countSubElements(type);
     for (unsigned long i = 1; i <= elements; ++i) {
@@ -4348,6 +4350,11 @@ TwinIndex makeTwinIndex(const Data::ComplexGeoData* data, const char* type)
 std::optional<std::size_t> twinDigestForTesting(const std::string& name)
 {
     return topLinkedDigest(ownSections(name));
+}
+
+std::size_t twinIndexBuildCountForTesting()
+{
+    return twinIndexBuilds.load(std::memory_order_relaxed);
 }
 
 TwinIndexScope::TwinIndexScope()
