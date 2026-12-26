@@ -731,7 +731,8 @@ names it.
 | `fix/i1485-touch-refusal` | fix | ops#1485 | - | `integration` `cd9ca585a0` | `efb5886ff2` (fork PR 784), 2026-12-24 | never (fork fix; where only PR 749's touch cut makes OCCT's fillet or chamfer valid, the invalid route's refusal checks run, and an untaken result is kept with a warning only in the outermost dress-up) |
 | `fix/i1493-limit-not-checked` | fix | ops#1493 | - | `integration` `4a32756a77` | `9fc8b05d48` (fork PR 799), 2026-12-24 | never (fork fix; the check at an open reports a time-limit stop as not checked, with no legacy copy) |
 | `fix/i1303-delete-lock-lookups` | fix | ops#1303 | - | `integration` | `c53f5132df` (fork PR 802), 2026-12-24 | never (fork fix; the delete-lock check answers each Body lookup once per question in a scope, finds a feature's Body through its in-list, skips a stale preview's repeat ask, and reads each history row's key once) |
-| `fix/sketch-false-conflict-1455` | fix | ops#1455 | - | `integration` `54dcdbf09c` | (fork PR 801) | never (fork fix; a partly dependent constraint is not left out whole in the diagnosis trial, so a solvable sketch is not called conflicting) |
+| `fix/sketch-false-conflict-1455` | fix | ops#1455 | - | `integration` `54dcdbf09c` | `ced13dd207` (fork PR 801), 2026-12-24 | never (fork fix; a partly dependent constraint is not left out whole in the diagnosis trial, so a solvable sketch is not called conflicting) |
+| `fix/i1497-lone-crossing-sides` | fix | ops#1497 | - | `integration` `f0197e54a5` | (fork PR 805) | never (fork fix; a moved lone crossing keeps its name, warned, when its edge directions are the saved ones) |
 
 ## Fork-only commits in carried topics
 

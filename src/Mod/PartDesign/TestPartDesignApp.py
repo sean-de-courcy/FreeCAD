@@ -312,3 +312,4 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # op
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
 from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367
 from PartDesignTests.TestBooleanSpeed import TestBooleanSpeed  # ops#1463
+from PartDesignTests.TestLoneCrossingMoved import TestLoneCrossingMoved  # ops#1497

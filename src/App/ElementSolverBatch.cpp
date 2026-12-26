@@ -3878,7 +3878,34 @@ bool solveElementReferences(DocumentObject* feature,
                 SolverResolution resolution;
                 resolutionFor(entry, outcome.element, mapForm(outcome.name), resolution);
                 resolution.clearFrom = outcome.collapsed;
-                if (outcome.tier >= 2) {
+                if (outcome.keptByName && entry.guess.kind == "moved"
+                    && entry.guess.origName == entry.exactName && !entry.turned && !entry.frame) {
+                    // A lone crossing kept by its name and moved back where it was saved (ops#1497):
+                    // the pick refreshed the reference's fingerprint, so the set-back is a move for
+                    // the solver, and the original's name gives the element held, so no probe ran
+                    // for it. The element agreeing with the original's fingerprint, the reference
+                    // holds it plainly: no record, no warning, nothing reported, as if never moved.
+                    const auto original =
+                        recordOf(entry, entry.guess.origFingerprint, tolerances.angle);
+                    const auto now = fingerprintOf(outcome.element);
+                    if (original.isValid() && now.isValid()
+                        && fingerprintsAgree(original, now, diagonal)) {
+                        resolutions[entry.prop].push_back(resolution);
+                        FC_LOG(referenceName(entry.prop)
+                               << "[" << entry.index << "]: " << oldName << " -> "
+                               << outcome.element << " (the original as saved, its record dropped)");
+                        continue;
+                    }
+                }
+                if (outcome.keptByName) {
+                    // A moved lone crossing kept by its name (ops#1497): warned, with a record of
+                    // its own kind, the original's (the first move's) kept
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(entry, "moved");
+                    keepHeld(resolution.guess, entry, outcome.element);
+                    item.kind = resolution.guess.kind;
+                }
+                else if (outcome.tier >= 2) {
                     // Resolved by geometry: warned, with a record and the other candidates
                     // (ops#127).
                     resolution.status = SolverResolution::Status::Guessed;
