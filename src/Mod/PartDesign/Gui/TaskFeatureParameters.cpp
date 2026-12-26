@@ -3177,13 +3177,19 @@ void TaskDlgFeatureParameters::updateRetryButton(
                     .arg(inputs)
                     .arg(QString::fromUtf8(feat->Label.getValue()))
             );
+            const QPointer<TaskDlgFeatureParameters> self(this);
             // In the dialog's transaction: Cancel brings the file's shapes back
             feat->getDocument()->recomputeWithFileInputs(feat);
+            Gui::getMainWindow()->showMessage(QString());
+            // A recompute of minutes handles events: the dialog or the feature may be gone
+            feat = featureT.getObject();
+            if (!self || !feat || !feat->isAttachedToDocument()) {
+                return;
+            }
             if (auto pd = freecad_cast<PartDesign::Feature*>(feat)) {
                 pd->recomputePreview();
                 ViewProviderBody::recomputeEditTail(pd);
             }
-            Gui::getMainWindow()->showMessage(QString());
             updateTitle();
         });
     }

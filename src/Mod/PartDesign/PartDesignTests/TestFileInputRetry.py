@@ -8,6 +8,7 @@
 # which the test snapshots right after each open. So on integration it refuses for the real
 # reason, and every test is red for its behaviour, not only for the missing attribute.
 
+import json
 import os
 import shutil
 import tempfile
@@ -31,6 +32,7 @@ RUNS = {}  # object name -> runs since the last reset
 ORDER = []  # object names in the order they ran since the last reset (tests 20, 23)
 FROM_FILE = {}  # (document name, object name) -> its Shape as the open read it
 ABORT = set()  # names whose next run raises a user abort (test 15)
+BROKEN = set()  # names whose every run fails, of its own (test 26)
 
 
 def _fromFile(obj):
@@ -67,6 +69,8 @@ class Counter:
         if obj.Name in ABORT:
             ABORT.discard(obj.Name)
             raise App.Base.FreeCADAbort("stopped by the test")
+        if obj.Name in BROKEN:
+            raise RuntimeError("fails of its own (designed)")
         obj.Shape = self.make(obj)
 
     def dumps(self):
@@ -179,6 +183,7 @@ class TestFileInputRetry(unittest.TestCase):
         ORDER.clear()
         FROM_FILE.clear()
         ABORT.clear()
+        BROKEN.clear()
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -493,7 +498,8 @@ class TestFileInputRetry(unittest.TestCase):
         """9. (a) ForkRelease lowered by one, check off: no retry, marks stay. (b) This build's
         release but another ProgramVersion (7.9 B): no retry. (c) Through the check: the first
         open checks and caches "same" (no retry needed: it recomputed all); the second open is a
-        cache hit "same": retry, Follower valid.
+        cache hit "same": retry, Follower valid. (d) That entry from another build of this
+        release vouches for nothing (7.9 B): no retry.
         Red on integration: (c) Follower ends in error; (a), (b) only through the mark."""
         import CompatCheck
 
@@ -530,6 +536,21 @@ class TestFileInputRetry(unittest.TestCase):
         f.recompute()
         self.assertValidNow(f)
         self.assertEqual((RUNS.get("A"), RUNS.get("B")), (1, 1))
+        App.closeDocument(doc.Name)
+        # (d) The same entry, stored by another build of this release
+        with open(cache, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for entry in data["entries"].values():
+            self.assertTrue(entry["complete"])
+            entry["build"] += " other"
+        with open(cache, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        CompatCheck.reports.clear()
+        doc = self._reopen(lowered)
+        f = doc.getObject("Follower")
+        f.recompute()
+        self.assertRefused(f)
+        self.assertEqual((RUNS.get("A", 0), RUNS.get("B", 0)), (0, 0))
 
     # -- 10, 11. undo and abort, an object that writes no shape ------------------------------
 
@@ -878,7 +899,6 @@ class TestFileInputRetry(unittest.TestCase):
             App.closeDocument(doc.Name)
             App.closeDocument(src.Name)
 
-
     def testCacheClearedBeforeRefusing(self):
         """25. A Fillet whose file holds an AddSubShape (a pattern's cache) and whose base was
         moved by a Placement between calls (the same TShape: the box keeps its mark): its run
@@ -910,6 +930,46 @@ class TestFileInputRetry(unittest.TestCase):
             self.assertFalse(fillet.isValid())
             self.assertFalse(box.ResultFromFile, "cache=%s: the retry did not run" % cache)
             App.closeDocument(doc.Name)
+
+    def testInputFailsInTheRetry(self):
+        """26. B fails of its own when the retry runs it, so Follower is stopped without running
+        again: its error names B, as the whole recompute's does, and the held refusal, whose advice
+        would lead nowhere, is gone (review pr1491f-r1). B healthy again, all is made."""
+        path = self._chain()
+
+        def outcome(doc):
+            return [doc.getObject(n).getStatusString() for n in ("A", "B", "Follower", "After")]
+
+        doc = self._reopen(path)
+        FROM_FILE.clear()  # the reference: Follower never refuses
+        BROKEN.add("B")
+        for o in doc.Objects:
+            o.touch()
+        doc.recompute()
+        whole = outcome(doc)
+        self.assertIn("'B'", whole[2])
+        App.closeDocument(doc.Name)
+        for how in ("alone", "pass", "withFileInputs"):
+            BROKEN.clear()
+            doc = self._reopen(path)
+            BROKEN.add("B")
+            f = doc.getObject("Follower")
+            if how == "alone":
+                f.recompute()
+            elif how == "pass":
+                f.touch()
+                doc.recompute()
+            else:
+                f.recomputeWithFileInputs()
+            self.assertEqual(RUNS.get("B"), 1, how)
+            self.assertFalse(f.isValid(), how)
+            self.assertEqual(outcome(doc), whole, how)
+            BROKEN.clear()
+            doc.recompute()
+            for o in doc.Objects:
+                self.assertValidNow(o)
+            App.closeDocument(doc.Name)
+
 
 if __name__ == "__main__":
     unittest.main()

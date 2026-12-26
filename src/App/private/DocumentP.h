@@ -164,6 +164,9 @@ struct DocumentP
             delete returnCode;
             return;
         }
+        // A failure booked for an object replaces a refusal held for its retry (ops#1491): one it
+        // is judged by without running again (an input in error, or blocked) is the outcome
+        pendingRefusal.erase(returnCode->Which);
         _RecomputeLog.emplace(returnCode->Which,
                               std::unique_ptr<DocumentObjectExecReturn>(returnCode));
         returnCode->Which->setStatus(ObjectStatus::Error, true);

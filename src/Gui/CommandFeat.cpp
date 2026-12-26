@@ -77,9 +77,11 @@ void StdCmdFeatRecompute::activated(int iMsg)
         }
 
         obj->enforceRecompute();
-        // FreeCAD-CH (ops#1491): what it reads that still holds the file's shapes is recomputed
-        // too, so a refusal on those shapes is retried (the text of a refusal under Ask says so)
-        if (obj->retriesOnFileInputs()) {
+        // FreeCAD-CH (ops#1491): of a feature in error, what it reads that still holds the file's
+        // shapes is recomputed too, so a refusal on those shapes is retried (the text of a refusal
+        // under Ask says so). Not of a valid one: that would be a wait of minutes on a large
+        // document for a feature that refuses nothing (S13)
+        if (!obj->isValid() && obj->retriesOnFileInputs()) {
             for (auto in : obj->getDocument()->fileInputsOf(obj)) {
                 in->enforceRecompute();
             }

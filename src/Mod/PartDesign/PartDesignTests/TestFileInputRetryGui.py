@@ -134,6 +134,19 @@ class TestFileInputRetryGui(unittest.TestCase):
         pump()
         self.assertRetried()
 
+    def testRecomputeObjectOnAValidFeature(self):
+        """The same command on the fillet as the file holds it, not in error, runs it alone: it
+        refuses on the file's box and asks, and only the next one recomputes the box."""
+        self.assertTrue(self.fillet.isValid())
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(self.doc.Name, self.fillet.Name)
+        Gui.runCommand("Std_Recompute")
+        pump()
+        self.assertAsks()
+        Gui.runCommand("Std_Recompute")
+        pump()
+        self.assertRetried()
+
     def testRecomputeObjectInTheDialog(self):
         """The dialog of the refused fillet shows "Recompute Object" in view, not under "More";
         clicked, it retries, and goes."""

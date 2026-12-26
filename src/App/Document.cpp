@@ -6958,6 +6958,7 @@ void Document::_removeObject(DocumentObject* pcObject, RemoveObjectOptions optio
     // remove from map
     pcObject->setStatus(ObjectStatus::Remove, false);  // Unset the bit to be on the safe side
     clearWarning(pcObject);  // keyed by address, as the recompute log (ops#127)
+    d->pendingRefusal.erase(pcObject);  // so is this (ops#1491)
     d->objectIdMap.erase(pcObject->_Id);
     d->objectNameManager.removeExactName(pos->first);
     unregisterLabel(pcObject->Label.getStrValue());

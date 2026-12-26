@@ -626,6 +626,13 @@ def _cacheEntry(key):
     return entry
 
 
+def _build():
+    """This build's revision, which tells builds of one release apart ("" when it has none), as
+    Document::restore compares a file's ProgramVersion (ops#1491)."""
+    revision = App.ConfigGet("BuildRevision")
+    return "" if revision == "Unknown" else revision
+
+
 def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=None):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
@@ -646,6 +653,7 @@ def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=No
         # "same" for every object, none left out (ops#1491: the cache then vouches for every
         # result the file holds, and a refusal on them may be retried after recomputing them)
         entry["complete"] = bool(complete)
+        entry["build"] = _build()
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -716,9 +724,10 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
-                if cached.get("complete") is True:
+                if cached.get("complete") is True and _build() and cached.get("build") == _build():
                     # Every result the file holds is what this build computes (ops#1491); an
-                    # entry from before the field, or one with objects left out, vouches for less
+                    # entry from before the fields, one with objects left out, or one of another
+                    # build of this release vouches for less
                     _flag(doc, "ResultsCurrent", "the check's cache vouches for every object")
                 return SKIP
             if state["cached"] == "differ":
