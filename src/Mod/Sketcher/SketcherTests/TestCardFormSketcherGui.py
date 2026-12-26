@@ -24,7 +24,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 import Part
 import Sketcher
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from chshell import formcheck as fc
 from chshell import forms
@@ -159,6 +159,13 @@ class CardFormCase(unittest.TestCase):
             fc.pump()
         finally:
             self.prefs.restore()
+
+    def needFonts(self):
+        """A check of widths needs the platform's fonts. Off screen without QT_QPA_FONTDIR, Qt
+        has none and lays the text out about three times wider (the sketch dialog's conflict
+        line 336 pixels instead of 104), and the forms end past the card at its widest (ops#1492)."""
+        if not QtGui.QFontDatabase.families():
+            self.skipTest("Qt has no fonts; off screen, set QT_QPA_FONTDIR")
 
     def pick(self, plane):
         """A pick of one of the part's planes in the 3D view, as the view makes it."""
@@ -316,6 +323,7 @@ class TestCardFormSketchGui(CardFormCase):
         """The status line ends inside the card with its "..." button, also with the longest
         message (a conflict: message, link and button). Needs the engine to take the minimum
         width off what it squeezes: the status line's own holder asks for 320 pixels, empty."""
+        self.needFonts()
         self.open()
         names = ("labelStatus", "labelStatusLink", "sketchMoreButton", "fieldAttachmentSupport") + CHECKS
         self.assertEqual(cut(*names), [])
@@ -796,9 +804,16 @@ class TestCardFormSketchValidationGui(CardFormCase):
         self.assertEqual(fc.labels().get("findReversed"), "Reversed external geometry")
         self.assertEqual(fc.labels().get("orientLockEnable"), "Orientation locking")
         self.assertEqual(fc.problems(), [])
-        self.assertEqual(cut("findButton", "fixButton", "comboBoxTolerance", "highlightButton", "delConstrExtr"), [])
         self.assertEqual(fc.card().grip.text, "Sketch Validation")
         self.assertEqual([b.objectName() for b in fc.card().grip.buttons], ["cardClose"])
+
+    def testNothingIsCutOffAtTheCardsEdge(self):
+        """Unfolded, the widest rows (Highlight open vertices, Delete constraints to external
+        geometry) and each Find and Fix pair end inside the card"""
+        self.needFonts()
+        self.open()
+        self.unfold()
+        self.assertEqual(cut("findButton", "fixButton", "comboBoxTolerance", "highlightButton", "delConstrExtr"), [])
 
     def testFindAndFixCloseTheThreeCorners(self):
         """At the dialog's tolerance (0.0001) the three closed corners miss their coincidences;
