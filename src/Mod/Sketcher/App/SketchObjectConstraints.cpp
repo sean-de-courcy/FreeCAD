@@ -222,6 +222,21 @@ bool linePair(const SketchObject& sketch,
     return true;
 }
 
+// FreeCAD-CH (ops#1455): how far a line-line pair is drawn from the other right angle (a Parallel
+// drawn perpendicular, a Perpendicular drawn parallel), as |sin| or |cos| of the drawn angle. Step 0
+// (sk14, 12-22): the diagnosis names the conflict up to about 1e-12 rad off and solves from 1e-11;
+// the band is checked with margin
+constexpr double saddleBand = 1e-9;
+double saddleOff(const SketchObject& sketch, const Constraint* c, double drawnProduct)
+{
+    const auto* line1 = static_cast<const Part::GeomLineSegment*>(sketch.getGeometry(c->First));
+    const auto* line2 = static_cast<const Part::GeomLineSegment*>(sketch.getGeometry(c->Second));
+    const Base::Vector3d a = line1->getEndPoint() - line1->getStartPoint();
+    const Base::Vector3d b = line2->getEndPoint() - line2->getStartPoint();
+    return c->Type == Parallel ? std::abs(a.x * b.x + a.y * b.y) / drawnProduct
+                               : std::abs(a.x * b.y - a.y * b.x) / drawnProduct;
+}
+
 // the solved lines' length product and how far their angle misses the constraint's (rad)
 void solvedPair(const Sketch& solved, const Constraint* c, double& product, double& miss)
 {
@@ -308,6 +323,35 @@ static ShrinkFind meetsAnAngleByShrinking(const SketchObject& sketch, const Sket
     }
     found.level = worst < 1e-7 ? Shrunk::UnderTheBar : Shrunk::OverTheBar;  // NaN: over
     return found;
+}
+
+// FreeCAD-CH (ops#1455 round 2, R2; Onshape O1f): the tags of the line-line pairs drawn on the
+// saddle (within the band of the other right angle) that \a solved met by shrinking their lines to
+// under half the drawn length product. With the lengths free the solve has no conflict to name and
+// shrinks a line instead of turning it; Onshape turns it and keeps its length.
+static std::vector<int> shrunkSaddlePairs(const SketchObject& sketch, const Sketch& solved)
+{
+    std::vector<int> tags;
+    try {
+        const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+        for (int index = 0; index < static_cast<int>(constraints.size()); ++index) {
+            const Constraint* c = constraints[index];
+            double drawn = 0.0;
+            if (!linePair(sketch, solved, index, c, drawn) || !(saddleOff(sketch, c, drawn) < saddleBand)) {
+                continue;
+            }
+            double product = 0.0;
+            double miss = 0.0;
+            solvedPair(solved, c, product, miss);
+            if (product < 0.5 * drawn) {
+                tags.push_back(index + 1);
+            }
+        }
+    }
+    catch (const Base::Exception&) {
+        return {};  // the solver's geometry is not the sketch's: nothing to compare
+    }
+    return tags;
 }
 
 // FreeCAD-CH (ops#656 D4 row 4): whether constraint \a index, a line-line Perpendicular or Parallel,
@@ -507,17 +551,20 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
 // of its ends, either way, and solves the whole sketch from there. A candidate counts only when it
 // solves with no conflict, nothing shrunk or collapsed, every repeat holding, and the turned line
 // still running the way it was turned. Among those: (a) when one line of the pair is external and
-// its source turned (the rebuild's stash), the source's own turn; (b) the unfolded branch (lines
-// that share a point do not run the same way from it); (c) the least summed squared motion of the
-// points from the drawn geometry; ties go to the later constraint, its second line, the start as
-// pivot, counter-clockwise. On no candidate nothing is changed and today's solve around follows.
-bool SketchObject::retryFromTurnedStart()
+// its source turned (the rebuild's stash), the source's own turn; (R1, round 2) for a
+// Perpendicular, the side of its order: the solved directions satisfy cross(First, Second) > 0, as
+// Onshape's side follows the pick order (O1c, O1d; the GUI stores a line-line Perpendicular in pick
+// order); (b) the unfolded branch (lines that share a point do not run the same way from it);
+// (R2) with \a keepLengths, the other line unmoved and the turned line's length kept; (c) the least
+// summed squared motion of the points from the drawn geometry; ties go to the later constraint, its
+// second line, the start as pivot, counter-clockwise. \a tags are the candidate constraints (1-based):
+// the conflict's on a -3, the shrunk pairs on R2 (keepLengths, pivots only at the pair's shared
+// point, or with none the end nearer the other line). On no candidate the solver is left set up from
+// a candidate and nothing last* is changed: the caller sets up again.
+bool SketchObject::retryFromTurnedStart(std::vector<int> tags, bool keepLengths)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const int count = static_cast<int>(constraints.size());
-    // Step 0 (sk14, 12-22): the diagnosis names the conflict up to about 1e-12 rad off the right
-    // angle and solves from 1e-11; the band is checked with margin
-    constexpr double band = 1e-9;
     auto lineAt = [&](int geoId) {
         return dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
     };
@@ -535,7 +582,7 @@ bool SketchObject::retryFromTurnedStart()
     };
     std::vector<Candidate> candidates;
     std::vector<int> indices;
-    for (int tag : lastConflicting) {
+    for (int tag : tags) {
         if (tag - 1 >= 0 && tag - 1 < count) {
             indices.push_back(tag - 1);
         }
@@ -548,11 +595,7 @@ bool SketchObject::retryFromTurnedStart()
         if (!linePair(*this, solvedSketch, index, c, drawnProduct)) {
             continue;
         }
-        const Base::Vector3d a = direction(lineAt(c->First));
-        const Base::Vector3d b = direction(lineAt(c->Second));
-        const double off = c->Type == Parallel ? std::abs(a.x * b.x + a.y * b.y) / drawnProduct
-                                               : std::abs(a.x * b.y - a.y * b.x) / drawnProduct;
-        if (!(off < band)) {
+        if (!(saddleOff(*this, c, drawnProduct) < saddleBand)) {
             continue;
         }
         // (a) an external line of the pair whose source turned, while the other line met the
@@ -587,7 +630,22 @@ bool SketchObject::retryFromTurnedStart()
             if (geoId < 0 || GeometryFacade::getBlocked(getGeometry(geoId))) {
                 continue;
             }
-            for (PointPos pivot : {PointPos::start, PointPos::end}) {
+            // R2: only the pivot at the pair's shared point, or with none the end nearer the other
+            // line (turning about the far end can win on motion with the other line shortened)
+            std::vector<PointPos> pivots {PointPos::start, PointPos::end};
+            if (keepLengths) {
+                const auto* own = lineAt(geoId);
+                const auto* other = lineAt(geoId == c->First ? c->Second : c->First);
+                auto gap = [&](const Base::Vector3d& p) {
+                    const Base::Vector3d s = other->getStartPoint();
+                    const Base::Vector3d d = other->getEndPoint() - s;
+                    const double t = std::clamp((p - s) * d / d.Sqr(), 0.0, 1.0);
+                    return (p - (s + d * t)).Length();
+                };
+                pivots = {gap(own->getStartPoint()) <= gap(own->getEndPoint()) ? PointPos::start
+                                                                               : PointPos::end};
+            }
+            for (PointPos pivot : pivots) {
                 for (int sign : {1, -1}) {
                     if (candidates.size() < 8) {
                         candidates.push_back({index, geoId, pivot, sign, ruleSign});
@@ -626,7 +684,9 @@ bool SketchObject::retryFromTurnedStart()
     struct Score
     {
         bool againstRule;
+        bool againstOrder;
         bool folded;
+        bool lengthLost;
         double motion;
     };
     int best = -1;
@@ -654,8 +714,33 @@ bool SketchObject::retryFromTurnedStart()
                   > 0.5 * solvedDirection.Length() * turnedDirection.Length())) {
                 continue;
             }
-            // (b) folded: the two lines share a point and run the same way from it
             const Constraint* c = constraints[cand.index];
+            auto solvedDirectionOf = [&](int geoId) {
+                return solvedSketch.getPoint(geoId, PointPos::end)
+                    - solvedSketch.getPoint(geoId, PointPos::start);
+            };
+            // (R1) a Perpendicular's side: cross(First, Second) > 0 (pick 2 is pick 1 turned +90)
+            bool againstOrder = false;
+            if (c->Type == Perpendicular) {
+                const Base::Vector3d first = solvedDirectionOf(c->First);
+                const Base::Vector3d second = solvedDirectionOf(c->Second);
+                againstOrder = !(first.x * second.y - first.y * second.x > 0.0);
+            }
+            // (R2) the other line unmoved and the turned line's length kept
+            bool lengthLost = false;
+            if (keepLengths) {
+                const int other = cand.geoId == c->First ? c->Second : c->First;
+                const auto* drawn = lineAt(cand.geoId);
+                const double kept = std::abs(solvedDirection.Length() - direction(drawn).Length());
+                lengthLost = !(kept < 1e-7)
+                    || !((solvedSketch.getPoint(other, PointPos::start) - getPoint(other, PointPos::start))
+                             .Length()
+                         < 1e-7)
+                    || !((solvedSketch.getPoint(other, PointPos::end) - getPoint(other, PointPos::end))
+                             .Length()
+                         < 1e-7);
+            }
+            // (b) folded: the two lines share a point and run the same way from it
             bool folded = false;
             for (PointPos p1 : {PointPos::start, PointPos::end}) {
                 for (PointPos p2 : {PointPos::start, PointPos::end}) {
@@ -693,13 +778,23 @@ bool SketchObject::retryFromTurnedStart()
                     motion += (solvedSketch.getPoint(geoId, pos) - getPoint(geoId, pos)).Sqr();
                 }
             }
-            const Score score {cand.ruleSign != 0 && cand.sign != cand.ruleSign, folded, motion};
+            const Score score {cand.ruleSign != 0 && cand.sign != cand.ruleSign,
+                               againstOrder,
+                               folded,
+                               lengthLost,
+                               motion};
             auto better = [](const Score& x, const Score& y) {
                 if (x.againstRule != y.againstRule) {
                     return !x.againstRule;
                 }
+                if (x.againstOrder != y.againstOrder) {
+                    return !x.againstOrder;
+                }
                 if (x.folded != y.folded) {
                     return !x.folded;
+                }
+                if (x.lengthLost != y.lengthLost) {
+                    return !x.lengthLost;
                 }
                 return x.motion < y.motion - 1e-9 * (1.0 + y.motion);
             };
@@ -979,6 +1074,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastSolverStatus = GCS::Failed;
 
     int err = 0;
+    bool byContinuation = false;  // the main solve was reached only by ramping a datum (ops#658)
 
     // redundancy is a lower priority problem than conflict/over-constraint/solver error
     // we set it here because we are indeed going to solve, as we can. However, we still want to
@@ -1020,6 +1116,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             }
             if (!from.empty()) {
                 lastSolverStatus = solvedSketch.solveByContinuation(from);
+                byContinuation = lastSolverStatus == 0;
             }
         }
         if (lastSolverStatus != 0) {// solving
@@ -1051,7 +1148,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
-            if (retryFromTurnedStart() || solveAroundConflict(lastConflicting)) {
+            if (retryFromTurnedStart(lastConflicting) || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
         }
@@ -1066,6 +1163,35 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             if (solveAroundConflict({})) {
                 err = 0;
             }
+        }
+        else if (err == 0 && !byContinuation && [&] {
+                     // FreeCAD-CH (ops#1455 round 2, R2; Onshape O1f): a pair drawn on its saddle
+                     // with its lengths free solved by shrinking a line (no conflict to name):
+                     // turned instead, the length kept. Zero extra solves on a sketch with no such
+                     // pair. On refusal the solve is redone exactly as above, from the drawn geometry;
+                     // not after a datum ramp, which the candidates' plain solve can't redo (review
+                     // sk12 r1), and a redo that fails stays an error
+                     const std::vector<int> saddles = shrunkSaddlePairs(*this, solvedSketch);
+                     if (saddles.empty()) {
+                         return false;
+                     }
+                     if (retryFromTurnedStart(saddles, true)) {
+                         return true;
+                     }
+                     solvedSketch.setSkippedConstraints({});
+                     solvedSketch.setUpSketch(getCompleteGeometry(),
+                                              Constraints.getValues(),
+                                              getExternalGeometryCount());
+                     lastSolverStatus = solveLadder();
+                     if (lastSolverStatus != 0) {
+                         lastSolverStatus = solvedSketch.solve();
+                     }
+                     if (lastSolverStatus != 0) {
+                         err = -1;
+                     }
+                     return false;
+                 }()) {
+            // turned: retryFromTurnedStart set the solver's state
         }
         else if (const ShrinkFind shrunk =
                      err == 0 ? meetsAnAngleByShrinking(*this, solvedSketch) : ShrinkFind();
