@@ -23048,16 +23048,22 @@ struct NoOverhang
 constexpr std::array<double, 2> overhangFuzzies {1e-5, 1e-4};
 
 /// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none). \a copyRound: the
-/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245)
+/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245).
+/// \a leftOut: null, the solids of a cut of the piece that hold material of the round refuse as
+/// before; else they are left out where the rest balances, and it is set to whether any was (ops#1254)
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
     double fuzzy,
-    bool copyRound = false
+    bool copyRound = false,
+    bool* leftOut = nullptr
 )
 {
+    if (leftOut) {
+        *leftOut = false;
+    }
     if (request.kind != Kind::Fillet || request.size1 <= 0
         || std::abs(request.size1 - request.size2) > linearTolerance || edges.empty()
         || countSolids(baseShape) != 1) {
@@ -23365,13 +23371,12 @@ TopoDS_Shape constructUnderOverhangWith(
             copyRound ? roundCopy.Shape() : rounded,
             "finding what a round under an overhang removes failed"
         );
-        const Stage removed(removal.History(), group.tool);
         if (countSolids(group.tool) < 1 || !BRepCheck_Analyzer(group.tool).IsValid()) {
             refuseBoolean("a round under an overhang removes no valid solid");
         }
         // Adaptively: the tool is a sliver between free-form faces, and OCCT's default
         // integration of it is off by more than a percent (16.863 for 16.665 on the designed case)
-        const double volume = MassProperties::volume(group.tool, true);
+        double volume = MassProperties::volume(group.tool, true);
         if (volume <= 0) {
             refuseBoolean("a round under an overhang removes no valid solid");
         }
@@ -23379,9 +23384,36 @@ TopoDS_Shape constructUnderOverhangWith(
         // edge in the group) would lose the addition, so the piece's volumes must balance
         const double before = MassProperties::volume(solid, true);
         const double after = MassProperties::volume(rounded, true);
-        if (std::abs(before - after - volume) > 1e-2 * volume + 1e-6 * std::abs(before)) {
-            refuse("a round under an overhang adds material (a concave edge)");
+        const auto balances = [&](double removes) {
+            return std::abs(before - after - removes) <= 1e-2 * removes + 1e-6 * std::abs(before);
+        };
+        if (!balances(volume)) {
+            // ops#1254: a cut of more than one solid, some of which hold material the round
+            // keeps, is no addition but the Boolean misclassifying near-coincident faces (the
+            // ops#1053 sign: the tool comes out with most of the piece in it). What the round
+            // removes never lies inside the round: where asked, those solids go and the rest
+            // must balance. A tool of one solid, one with none to leave out, or a rest that
+            // doesn't balance refuses as before
+            if (leftOut && countSolids(group.tool) > 1) {
+                int dropped = 0;
+                const TopoDS_Shape kept = outsideRound(group.tool, rounded, &dropped);
+                const double keptVolume = dropped > 0 && countSolids(kept) > 0
+                    ? MassProperties::volume(kept, true)
+                    : 0.0;
+                if (keptVolume > 0 && balances(keptVolume)) {
+                    FC_LOG("under an overhang: " << dropped
+                                                 << " solids of what the round removes held "
+                                                    "material the round keeps and are left out");
+                    group.tool = kept;
+                    volume = keptVolume;
+                    *leftOut = true;
+                }
+            }
+            if (!balances(volume)) {
+                refuse("a round under an overhang adds material (a concave edge)");
+            }
         }
+        const Stage removed(removal.History(), group.tool);
         toolVolume += volume;
         Bnd_Box toolBounds;
         BRepBndLib::AddOptimal(group.tool, toolBounds, Standard_False, Standard_False);
@@ -23527,27 +23559,49 @@ TopoDS_Shape constructUnderOverhangWith(
  * further tries ask the same rules and checks; only after a refusal, so a result the route builds
  * today stays as it is.
  *
- * @param fuzzyBuilt Null: no further tries. Else set to whether a further try built it
+ * @param fuzzyBuilt Null: no further tries, and no solid of a cut left out. Else set to whether a
+ * further try built it
+ * @param leftOut With \a fuzzyBuilt: set to whether the first try built it with solids of a cut
+ * of the piece left out (ops#1254). Like a further try's, such a result refused before
  */
 TopoDS_Shape constructUnderOverhang(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
-    bool* fuzzyBuilt = nullptr
+    bool* fuzzyBuilt = nullptr,
+    bool* leftOut = nullptr
 )
 {
     if (fuzzyBuilt) {
         *fuzzyBuilt = false;
     }
+    bool dropped = false;
     try {
-        return constructUnderOverhangWith(baseShape, edges, request, mapper, 0.0);
+        TopoDS_Shape shape = constructUnderOverhangWith(
+            baseShape,
+            edges,
+            request,
+            mapper,
+            0.0,
+            false,
+            fuzzyBuilt ? &dropped : nullptr
+        );
+        if (leftOut) {
+            *leftOut = dropped;
+        }
+        return shape;
     }
     catch (const BooleanRefusal& refusal) {
         // (Only a refusal its Booleans' results decide: one before any Boolean, by the inner
-        // maker, the rolling ball, the volume balance or the piece's walls, refuses again the same)
+        // maker, the rolling ball, the volume balance or the piece's walls, refuses again the same.
+        // ops#1254: so does one after solids of a cut were left out, which refused at the balance
+        // before and gets no further tries)
         if (!fuzzyBuilt) {
             throw;
+        }
+        if (dropped) {
+            refuse(refusal.reason);
         }
         // ops#1245: then the same values with the round copied before the cut (last, so that a
         // result built today by one of the first tries stays as it is)
@@ -36942,12 +36996,14 @@ bool constructSolid(
     try {
         auto mapper = std::make_shared<ShapeMapper>();
         bool fuzzyBuilt = false;
+        bool leftOut = false;
         TopoDS_Shape shape = constructUnderOverhang(
             base,
             edges,
             request,
             *mapper,
-            request.overhangFuzzy ? &fuzzyBuilt : nullptr
+            request.overhangFuzzy ? &fuzzyBuilt : nullptr,
+            &leftOut
         );
         TopTools_IndexedMapOfShape selected;
         for (const auto& edge : edges) {
@@ -36960,8 +37016,11 @@ bool constructSolid(
         // ops#1053: built only by a further, fuzzy try, which refused before: where a route that
         // comes after the construction's refusal (OCCT in the reverse order) builds the fillet, it
         // did so before, and its result stands
-        out.newRule = fuzzyBuilt;
-        out.fuzzy = fuzzyBuilt;
+        // ops#1254: so is one built with solids of a cut left out, which only the same request as
+        // the further tries asks, and which goes as theirs (TopoShape::makeElementFillet keeps a
+        // construction that refused before only where it is marked fuzzy)
+        out.newRule = fuzzyBuilt || leftOut;
+        out.fuzzy = fuzzyBuilt || leftOut;
         return true;
     }
     catch (const NoOverhang&) {
@@ -38706,6 +38765,26 @@ std::optional<gp_Pnt> materialIn(const TopoDS_Shape& result, const TopoDS_Shape&
         }
     }
     return std::nullopt;
+}
+
+TopoDS_Shape outsideRound(const TopoDS_Shape& tool, const TopoDS_Shape& round, int* dropped)
+{
+    TopoDS_Compound kept;
+    BRep_Builder builder;
+    builder.MakeCompound(kept);
+    int count = 0;
+    for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
+        if (materialIn(round, it.Current())) {
+            ++count;
+        }
+        else {
+            builder.Add(kept, it.Current());
+        }
+    }
+    if (dropped) {
+        *dropped = count;
+    }
+    return kept;
 }
 
 namespace
