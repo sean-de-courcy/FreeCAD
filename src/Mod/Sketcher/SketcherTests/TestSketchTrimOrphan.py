@@ -565,7 +565,7 @@ class TestSketchTrimOrphan(unittest.TestCase):
             self.sk.touch()
             self.Doc.recompute()
             self.assertEqual(self._snap(), snap)
-            self.sk.delGeometry(0)
+            self.sk.delGeometries([0])
             self.assertEqual(self._points(), [])
 
     # -- a second cut, and the clean-up
@@ -628,7 +628,7 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self.sk.addConstraint(C("Coincident", ln, 1, self._orphan(), 1))
         self.sk.delGeometry(self._orphan())
         self.assertIn("x", self._names())
-        self.sk.delGeometry(0)
+        self.sk.delGeometries([0])
         self.Doc.recompute()
         self.assertTrue(any((g.EndPoint - V(40, 9, 0)).Length < 1 for g in self.sk.Geometry))
         self.assertEqual(len(self.sk.Geometry), 3)
@@ -649,15 +649,38 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self._trim(0, 25, 0)
         self._orphan()
 
-    # Deleting the kept piece deletes the point and its dimension, by either call.
+    # An Angle at the end's line sense stays on the line: it alone leaves no point when that end is cut again.
+    def testAngleOnTheLineLeavesNoPoint(self):
+        self._add(_ls(0, 0, 30, 0), _ls(20, -10, 20, 10), _ls(10, -10, 10, 10), _ls(0, 0, 0, 20))
+        self.sk.addConstraint([C("Block", i) for i in (1, 2, 3)])
+        self._trim(0, 25, 0)
+        self._named(a=C("Angle", 0, 2, 3, 1, -math.pi / 2))
+        self.Doc.recompute()
+        self._trim(0, 15, 0)
+        self._get("a")
+        self.assertEqual(self._points(), [])
+
+    # delGeometry takes exactly one index away, so a script's loop over indices stays right.
+    def testDelGeometryDeletesOne(self):
+        self._cutAndDimensioned()
+        n = len(self.sk.Geometry)
+        self.sk.delGeometry(0)
+        self.assertEqual(len(self.sk.Geometry), n - 1)
+        self.assertEqual(len(self._points()), 1)
+
+    # Deleting the kept piece deletes the point and its dimension, as does a trim with nothing left to cut at.
     def testDeletingThePieceDeletesThePoint(self):
-        for call in (lambda: self.sk.delGeometry(0), lambda: self.sk.delGeometries([0])):
+        def trimWhole():
+            self.sk.delGeometries([1])  # the cutter
+            self.sk.trim(0, V(10, 0, 0))
+
+        for left, call in ((2, lambda: self.sk.delGeometries([0])), (1, trimWhole)):
             self._cutAndDimensioned()
             call()
             self.Doc.recompute()
             self.assertEqual(self._points(), [])
             self.assertNotIn("x", self._names())
-            self.assertEqual(len(self.sk.Geometry), 2)
+            self.assertEqual(len(self.sk.Geometry), left)
             self._healthy()
             self.sk.deleteAllGeometry()
 
@@ -666,7 +689,7 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self._cutAndDimensioned()
         p = self.sk.addGeometry(Part.Point(V(10, 0, 0)), True)
         self.sk.addConstraint(C("PointOnObject", p, 1, 0))
-        self.sk.delGeometry(0)
+        self.sk.delGeometries([0])
         self.Doc.recompute()
         points = self._points()
         self.assertEqual(len(points), 1)
