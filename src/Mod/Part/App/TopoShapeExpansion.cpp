@@ -108,6 +108,7 @@
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRepTools.hxx>
 #include <IntTools_Context.hxx>
+#include <IntTools_FClass2d.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_BooleanOperation.h>
@@ -17652,6 +17653,421 @@ struct MapperBooleanJoin: Part::TopoShape::Mapper
 };
 }  // namespace
 
+MapperOrphanFaces::MapperOrphanFaces(
+    const TopoShape::Mapper& inner,
+    const std::vector<TopoShape>& inputs,
+    const TopoDS_Shape& result,
+    const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+    bool toolsReversed,
+    const TopoDS_Shape& unjoined
+)
+    : inner(inner)
+{
+    matchOrphanFaces(inputs, result, isDeleted, toolsReversed);
+    matchOrphanEdges(inputs, result, isDeleted, unjoined);
+}
+
+void MapperOrphanFaces::matchOrphanFaces(
+    const std::vector<TopoShape>& inputs,
+    const TopoDS_Shape& result,
+    const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+    bool toolsReversed
+)
+{
+    TopTools_IndexedMapOfShape resultFaces;
+    TopExp::MapShapes(result, TopAbs_FACE, resultFaces);
+    if (resultFaces.IsEmpty()) {
+        return;
+    }
+    // Claimed before naming starts: the naming goes input by input, so a later input's history
+    // isn't known when an earlier input's faces are named
+    std::vector<bool> claimed(resultFaces.Extent() + 1, false);
+    struct Orphan
+    {
+        TopoDS_Face face;
+        size_t input;
+    };
+    std::vector<Orphan> orphans;
+    TopTools_MapOfShape seen;
+    try {
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            TopTools_IndexedMapOfShape faces;
+            TopExp::MapShapes(inputs[i].getShape(), TopAbs_FACE, faces);
+            for (int j = 1; j <= faces.Extent(); ++j) {
+                const TopoDS_Shape& face = faces(j);
+                if (const int at = resultFaces.FindIndex(face)) {
+                    claimed[at] = true;
+                    continue;
+                }
+                const std::vector<TopoDS_Shape> made = inner.modified(face);
+                for (const TopoDS_Shape& image : made) {
+                    if (const int at = resultFaces.FindIndex(image)) {
+                        claimed[at] = true;
+                    }
+                }
+                if (made.empty() && seen.Add(face) && !isDeleted(face)) {
+                    orphans.push_back({TopoDS::Face(face), i});
+                }
+            }
+        }
+        if (orphans.empty()) {
+            return;
+        }
+        Handle(IntTools_Context) context = new IntTools_Context;
+        // Per unclaimed result face, the orphans it can be the image of
+        std::map<int, std::vector<size_t>> owners;
+        for (size_t o = 0; o < orphans.size(); ++o) {
+            const TopoDS_Face& source = orphans[o].face;
+            TopLoc_Location sourceAt;
+            const Handle(Geom_Surface) surface = BRep_Tool::Surface(source, sourceAt);
+            if (surface.IsNull()) {
+                continue;
+            }
+            Bnd_Box box;
+            BRepBndLib::Add(source, box);
+            const bool reversed = toolsReversed && orphans[o].input > 0;
+            for (int at = 1; at <= resultFaces.Extent(); ++at) {
+                if (claimed[at]) {
+                    continue;
+                }
+                const TopoDS_Face& face = TopoDS::Face(resultFaces(at));
+                TopLoc_Location faceAt;
+                if (BRep_Tool::Surface(face, faceAt) != surface || !faceAt.IsEqual(sourceAt)) {
+                    continue;
+                }
+                // The same surface and location: one side of it, the same parameters
+                if ((face.Orientation() == source.Orientation()) == reversed) {
+                    continue;
+                }
+                gp_Pnt point;
+                gp_Pnt2d uv;
+                if (BOPTools_AlgoTools3D::PointInFace(face, point, uv, context) != 0 || box.IsOut(point)) {
+                    continue;
+                }
+                if (context->FClass2d(source).Perform(uv) != TopAbs_IN) {
+                    continue;
+                }
+                owners[at].push_back(o);
+            }
+        }
+        for (const auto& [at, candidates] : owners) {
+            size_t first = candidates.front();
+            int ties = 0;
+            for (size_t o : candidates) {
+                if (orphans[o].input < orphans[first].input) {
+                    first = o;
+                    ties = 0;
+                }
+                else if (o != first && orphans[o].input == orphans[first].input) {
+                    ++ties;
+                }
+            }
+            if (ties) {
+                continue;
+            }
+            const TopoDS_Shape& source = orphans[first].face;
+            if (!images.IsBound(source)) {
+                images.Bind(source, TopTools_ListOfShape());
+            }
+            images.ChangeFind(source).Append(resultFaces(at));
+            ++count;
+            FC_LOG("boolean face " << at << " named from input " << orphans[first].input
+                                   << "'s face without history");
+        }
+        // Only a source with one image: several pieces would be told apart by a counter in their
+        // number (`0of2`), which shifts when an edit changes the count, where the edge-built names
+        // held (Tier F FourToThreeArcs, SixArcsTurn15)
+        std::vector<TopoDS_Shape> split;
+        for (TopTools_DataMapIteratorOfDataMapOfShapeListOfShape it(images); it.More(); it.Next()) {
+            if (it.Value().Extent() > 1) {
+                split.push_back(it.Key());
+            }
+        }
+        for (const TopoDS_Shape& source : split) {
+            count -= images.Find(source).Extent();
+            images.UnBind(source);
+        }
+    }
+    catch (const Standard_Failure& e) {
+        FC_LOG("Faces without history not matched: " << e.GetMessageString());
+        images.Clear();
+        count = 0;
+    }
+}
+
+namespace
+{
+/// Whether the range [f, l] of a curve lies inside [F, L] of the same curve, with \a period (0:
+/// not periodic) and the parameter tolerance \a eps (ops#1460)
+bool rangeInside(double F, double L, double f, double l, double period, double eps)
+{
+    if (period > 0.0) {
+        if (L - F >= period - eps) {
+            // A closed source: every piece of the curve not longer than it
+            return l - f <= period + eps;
+        }
+        const double k = std::floor((f - (F - eps)) / period);
+        f -= k * period;
+        l -= k * period;
+    }
+    return f >= F - eps && l <= L + eps;
+}
+
+/// Whether \a edge lies on \a source's curve inside its range: its ends and its midpoint
+/// project onto it within the two edges' tolerances (ops#1460 K3)
+bool liesOnEdge(const TopoDS_Edge& edge, const TopoDS_Edge& source, const Bnd_Box& sourceBox)
+{
+    double F = 0.0;
+    double L = 0.0;
+    const Handle(Geom_Curve) curve = BRep_Tool::Curve(source, F, L);  // located
+    if (curve.IsNull()) {
+        return false;
+    }
+    const double tolerance = std::max(BRep_Tool::Tolerance(source), BRep_Tool::Tolerance(edge))
+        + Precision::Confusion();
+    BRepAdaptor_Curve along(edge);
+    const double f = along.FirstParameter();
+    const double l = along.LastParameter();
+    for (double t : {f, 0.5 * (f + l), l}) {
+        const gp_Pnt point = along.Value(t);
+        if (sourceBox.IsOut(point)) {
+            return false;
+        }
+        GeomAPI_ProjectPointOnCurve project(point, curve, F, L);
+        if (project.NbPoints() == 0 || project.LowerDistance() > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+}  // namespace
+
+void MapperOrphanFaces::matchOrphanEdges(
+    const std::vector<TopoShape>& inputs,
+    const TopoDS_Shape& result,
+    const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+    const TopoDS_Shape& unjoined
+)
+{
+    TopTools_IndexedMapOfShape resultEdges;
+    TopExp::MapShapes(result, TopAbs_EDGE, resultEdges);
+    if (resultEdges.IsEmpty()) {
+        return;
+    }
+    // Edges a join rebuilt (ops#1223 E2) come from no input's history: never an orphan's image
+    // (skeptic K5)
+    TopTools_IndexedMapOfShape boolEdges;
+    if (!unjoined.IsNull()) {
+        TopExp::MapShapes(unjoined, TopAbs_EDGE, boolEdges);
+    }
+    // Only edges bounding a face the face pass named (Tier F, ops#1460): elsewhere the edge-built
+    // names stay, so an edge's name scheme does not flip with the piece count across an edit
+    // (FourToThreeArcs, Turn90: a UPP name saved, a MOD name after the edit)
+    TopTools_IndexedMapOfShape facePassEdges;
+    for (TopTools_DataMapIteratorOfDataMapOfShapeListOfShape it(images); it.More(); it.Next()) {
+        for (const TopoDS_Shape& face : it.Value()) {
+            TopExp::MapShapes(face, TopAbs_EDGE, facePassEdges);
+        }
+    }
+    if (facePassEdges.IsEmpty()) {
+        return;
+    }
+    TopTools_DataMapOfShapeListOfShape found;
+    int made = 0;
+    try {
+        // Claimed before naming starts, as for faces: an input edge in the result as it is, and
+        // every edge in any input element's Modified or Generated list (a face's Generated list
+        // holds its section edges)
+        std::vector<bool> claimed(resultEdges.Extent() + 1, false);
+        struct Orphan
+        {
+            TopoDS_Edge edge;
+            size_t input;
+        };
+        std::vector<Orphan> orphans;
+        TopTools_MapOfShape seen;
+        const auto claim = [&](const std::vector<TopoDS_Shape>& shapes) {
+            for (const TopoDS_Shape& shape : shapes) {
+                if (const int at = resultEdges.FindIndex(shape)) {
+                    claimed[at] = true;
+                }
+            }
+        };
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            for (TopAbs_ShapeEnum kind : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
+                TopTools_IndexedMapOfShape elements;
+                TopExp::MapShapes(inputs[i].getShape(), kind, elements);
+                for (int j = 1; j <= elements.Extent(); ++j) {
+                    const TopoDS_Shape& element = elements(j);
+                    bool kept = false;
+                    if (kind == TopAbs_EDGE) {
+                        if (const int at = resultEdges.FindIndex(element)) {
+                            claimed[at] = true;
+                            kept = true;
+                        }
+                    }
+                    const std::vector<TopoDS_Shape> modifiedImages = inner.modified(element);
+                    claim(modifiedImages);
+                    claim(inner.generated(element));
+                    if (kind != TopAbs_EDGE || kept || !modifiedImages.empty() || !seen.Add(element)) {
+                        continue;
+                    }
+                    const TopoDS_Edge& edge = TopoDS::Edge(element);
+                    if (BRep_Tool::Degenerated(edge) || isDeleted(edge)) {
+                        continue;
+                    }
+                    orphans.push_back({edge, i});
+                }
+            }
+        }
+        if (orphans.empty()) {
+            return;
+        }
+        // Per unclaimed result edge, the orphans it can be the image of
+        std::map<int, std::vector<size_t>> owners;
+        for (size_t o = 0; o < orphans.size(); ++o) {
+            const TopoDS_Edge& source = orphans[o].edge;
+            TopLoc_Location sourceAt;
+            double F = 0.0;
+            double L = 0.0;
+            const Handle(Geom_Curve) curve = BRep_Tool::Curve(source, sourceAt, F, L);
+            if (curve.IsNull()) {
+                continue;
+            }
+            const double period = curve->IsPeriodic() ? curve->Period() : 0.0;
+            // Every result edge on the source's curve inside its range, claimed or not: a source
+            // with more than one is split, and a piece named as the whole edge would be wrong
+            // (skeptic K3; the single-image narrowing)
+            int pieces = 0;
+            int image = 0;
+            for (int at = 1; at <= resultEdges.Extent() && pieces < 2; ++at) {
+                const TopoDS_Edge& edge = TopoDS::Edge(resultEdges(at));
+                TopLoc_Location edgeAt;
+                double f = 0.0;
+                double l = 0.0;
+                const Handle(Geom_Curve) on = BRep_Tool::Curve(edge, edgeAt, f, l);
+                if (on != curve || !edgeAt.IsEqual(sourceAt)
+                    || !rangeInside(F, L, f, l, period, Precision::PConfusion())) {
+                    continue;
+                }
+                ++pieces;
+                image = at;
+            }
+            if (pieces != 1 || claimed[image] || !facePassEdges.Contains(resultEdges(image))
+                || (!boolEdges.IsEmpty() && !boolEdges.Contains(resultEdges(image)))) {
+                continue;
+            }
+            // A piece on another curve (a common block carrying another input's curve, a
+            // section edge) also lies on the source: split, left to the edge-built names
+            Bnd_Box box;
+            BRepBndLib::Add(source, box);
+            box.Enlarge(BRep_Tool::Tolerance(source) + Precision::Confusion());
+            bool split = false;
+            for (int at = 1; at <= resultEdges.Extent() && !split; ++at) {
+                if (at == image) {
+                    continue;
+                }
+                const TopoDS_Edge& edge = TopoDS::Edge(resultEdges(at));
+                double f = 0.0;
+                double l = 0.0;
+                if (BRep_Tool::Degenerated(edge) || BRep_Tool::Curve(edge, f, l).IsNull()) {
+                    continue;
+                }
+                Bnd_Box edgeBox;
+                BRepBndLib::Add(edge, edgeBox);
+                if (box.IsOut(edgeBox)) {
+                    continue;
+                }
+                split = liesOnEdge(edge, source, box);
+            }
+            if (!split) {
+                owners[image].push_back(o);
+            }
+        }
+        for (const auto& [at, candidates] : owners) {
+            size_t first = candidates.front();
+            int ties = 0;
+            for (size_t o : candidates) {
+                if (orphans[o].input < orphans[first].input) {
+                    first = o;
+                    ties = 0;
+                }
+                else if (o != first && orphans[o].input == orphans[first].input) {
+                    ++ties;
+                }
+            }
+            if (ties) {
+                continue;
+            }
+            TopTools_ListOfShape one;
+            one.Append(resultEdges(at));
+            found.Bind(orphans[first].edge, one);
+            ++made;
+            FC_LOG("boolean edge " << at << " named from input " << orphans[first].input
+                                   << "'s edge without history");
+        }
+    }
+    catch (const Standard_Failure& e) {
+        // Only the edges: the faces matched above stay (skeptic K7)
+        FC_LOG("Edges without history not matched: " << e.GetMessageString());
+        return;
+    }
+    for (TopTools_DataMapIteratorOfDataMapOfShapeListOfShape it(found); it.More(); it.Next()) {
+        images.Bind(it.Key(), it.Value());
+    }
+    edgeCount = made;
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::modified(const TopoDS_Shape& s) const
+{
+    const std::vector<TopoDS_Shape>& made = inner.modified(s);
+    if (!made.empty() || images.IsEmpty()) {
+        return made;
+    }
+    _res.clear();
+    if (const TopTools_ListOfShape* found = images.Seek(s)) {
+        for (const TopoDS_Shape& image : *found) {
+            _res.push_back(image);
+        }
+    }
+    return _res;
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::generated(const TopoDS_Shape& s) const
+{
+    return inner.generated(s);
+}
+
+const std::vector<TopoDS_Shape>& MapperOrphanFaces::projected(const TopoDS_Shape& s) const
+{
+    return inner.projected(s);
+}
+
+namespace
+{
+/// \a maker's result, named by \a inner with the faces OCCT left without history (ops#1303)
+TopoShape& makeBooleanNamed(
+    TopoShape& result,
+    const TopoDS_Shape& shape,
+    const TopoShape::Mapper& inner,
+    BRepAlgoAPI_BooleanOperation& maker,
+    const std::vector<TopoShape>& inputs,
+    const char* op,
+    ElementMapPolicy elementMapPolicy
+)
+{
+    const MapperOrphanFaces mapper(
+        inner,
+        inputs,
+        shape,
+        [&maker](const TopoDS_Shape& s) { return maker.IsDeleted(s) != Standard_False; },
+        maker.Operation() == BOPAlgo_CUT,
+        shape.IsSame(maker.Shape()) ? TopoDS_Shape() : maker.Shape()
+    );
+    return result.makeShapeWithElementMap(shape, mapper, inputs, op, elementMapPolicy);
+}
+}  // namespace
+
 TopoShape& makeElementBooleanResult(
     TopoShape& result,
     BRepAlgoAPI_BooleanOperation& maker,
@@ -17670,11 +18086,13 @@ TopoShape& makeElementBooleanResult(
         join = IsoCurveJoin();
     }
     if (join.history.IsNull()) {
-        return result.makeElementShape(maker, inputs, op, elementMapPolicy);
+        return makeBooleanNamed(result, maker.Shape(), MapperMaker(maker), maker, inputs, op, elementMapPolicy);
     }
-    return result.makeShapeWithElementMap(
+    return makeBooleanNamed(
+        result,
         join.shape,
         MapperBooleanJoin(maker, join.history),
+        maker,
         inputs,
         op,
         elementMapPolicy
@@ -18037,7 +18455,7 @@ TopoShape& TopoShape::makeElementBoolean(
         // Named as with the merge off, then carried through the merge: every element the merge
         // leaves or replaces one to one keeps that name (review fx1082 r1, F1)
         TopoShape unmerged(Tag, Hasher);
-        unmerged.makeElementShape(*mk, fixedInputs, op, elementMapPolicy);
+        makeBooleanNamed(unmerged, mk->Shape(), MapperMaker(*mk), *mk, fixedInputs, op, elementMapPolicy);
         makeShapeWithElementMap(
             sliverMerged.shape,
             MapperSliverMerge(sliverMerged.images),

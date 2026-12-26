@@ -1,52 +1,7 @@
 {
- "approved": "c909, ops#1374 comment 7483289249 (2026-12-07)",
+ "approved": "c909, ops#1374 comment 7483289249 (2026-12-07); the ops#1303 revision-29 entries: pending the coordinator (PR stacked on ops#1385 PR 774)",
  "changes": {
   "FilletNotchCreaseRefs": {
-   "Body.names": {
-    "exact": true,
-    "gone": [
-     "Edge c=(-10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Face c=(-13.2954,1.8884,3.0081) m=20.2335 : _;_^;_^;{Notch}^;MLN^;6^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(0.0000,26.2011,1.1899) m=4715.6001 : _;_;{Notch};MLN;49;F;0;_;_",
-     "Face c=(13.2956,1.8885,3.0079) m=20.2312 : _;_^;_^;{Notch}^;MLN^;8^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
-    ],
-    "new": [
-     "Edge c=(-12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Face c=(-6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(0.0000,26.1633,1.1918) m=4722.9338 : _;_;{Notch};MLN;49;F;0;_;_",
-     "Face c=(6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
-    ],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "Body.shape.area": {
     "new": 30299.991359878724,
     "old": 30303.295037534714,
@@ -127,51 +82,6 @@
      "roundtrip"
     ],
     "rel": 1e-09
-   },
-   "Fillet.names": {
-    "exact": true,
-    "gone": [
-     "Edge c=(-10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(10.6091,1.8597,4.1549) m=7.9316 : _;_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(12.9558,0.4870,4.2722) m=8.9757 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(15.0271,2.5519,2.3724) m=7.3176 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(6.0640,10.7574,1.9621) m=17.1622 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Face c=(-13.2954,1.8884,3.0081) m=20.2335 : _;_^;_^;{Notch}^;MLN^;6^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(0.0000,26.2011,1.1899) m=4715.6001 : _;_;{Notch};MLN;49;F;0;_;_",
-     "Face c=(13.2956,1.8885,3.0079) m=20.2312 : _;_^;_^;{Notch}^;MLN^;8^;V^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(5.3269,7.2774,3.7999) m=115.2598 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(6.6358,-6.1585,3.7193) m=140.7552 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;6^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(12.1279,4.6935,2.2653) m=0.0000 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;8^^;V^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
-    ],
-    "new": [
-     "Edge c=(-12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(-8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(12.7152,0.0000,4.0737) m=9.2313 : _;_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Edge c=(8.4107,8.4107,2.0795) m=23.8039 : _;_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;E;0;UPP;_",
-     "Face c=(-6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;25^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(-6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;33^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(0.0000,26.1633,1.1918) m=4722.9338 : _;_;{Notch};MLN;49;F;0;_;_",
-     "Face c=(6.4106,-6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;26^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Face c=(6.4106,6.4106,3.6987) m=135.4643 : _;_^;_^;{Notch}^;MLN^;32^;E^;0^;_^;_;{Fillet};FLT;0;F;0;GEN;_",
-     "Vertex c=(-10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;53^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;57^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(-16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;25^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;33^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(10.0000,0.0000,7.3295) m=0.0000 : _;_^;_^;{Notch}^;MLN^;54^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;56^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_",
-     "Vertex c=(16.8214,0.0000,2.5000) m=0.0000 : _;_^;_^;{Notch}^;MLN^;48^;F^;0^;_^;_,_^;_^;{Notch}^;MLN^;49^;F^;0^;_^;_,_^;_^^;_^^;{Notch}^^;MLN^^;26^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_,_^;_^^;_^^;{Notch}^^;MLN^^;32^^;E^^;0^^;_^^;_^;{Fillet}^;FLT^;0^;F^;0^;GEN^;_;{Fillet};FLT;0;V;0;UPP;_"
-    ],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
    },
    "Fillet.shape.area": {
     "new": 30299.991359878728,
@@ -327,6 +237,14 @@
      "roundtrip"
     ]
    },
+   "PlT12_11.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
+     "roundtrip"
+    ]
+   },
    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
     "exact": true,
     "old": 20.233500842006734,
@@ -397,6 +315,14 @@
     "old": false,
     "passes": [
      "recompute",
+     "roundtrip"
+    ]
+   },
+   "PlT12_12.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
      "roundtrip"
     ]
    },
@@ -476,23 +402,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT14_11.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex14",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
     "exact": true,
     "old": 20.233500842006734,
@@ -529,29 +438,20 @@
      "roundtrip"
     ]
    },
-   "PlT14_12.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex14",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT14_12.invalid": {
     "exact": true,
     "new": true,
     "old": false,
     "passes": [
      "recompute",
+     "roundtrip"
+    ]
+   },
+   "PlT14_12.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
      "roundtrip"
     ]
    },
@@ -631,23 +531,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT14_3.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex14",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT17_5.AttachmentSupport[0] (Face5 -> Face8).area": {
     "new": 135.46432898345128,
     "old": 140.75521976683777,
@@ -724,23 +607,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT17_5.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex17",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
     "exact": true,
     "old": 20.231230925162514,
@@ -777,29 +643,20 @@
      "roundtrip"
     ]
    },
-   "PlT17_8.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex17",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT17_8.invalid": {
     "exact": true,
     "new": true,
     "old": false,
     "passes": [
      "recompute",
+     "roundtrip"
+    ]
+   },
+   "PlT17_8.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
      "roundtrip"
     ]
    },
@@ -879,23 +736,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT17_9.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex17",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area": {
     "exact": true,
     "old": 20.233500842006734,
@@ -932,29 +772,20 @@
      "roundtrip"
     ]
    },
-   "PlT1_12.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex1",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT1_12.invalid": {
     "exact": true,
     "new": true,
     "old": false,
     "passes": [
      "recompute",
+     "roundtrip"
+    ]
+   },
+   "PlT1_12.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
      "roundtrip"
     ]
    },
@@ -1034,23 +865,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT1_3.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex1",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT5_5.AttachmentSupport[0] (Face5 -> Face8).area": {
     "new": 135.46432898345128,
     "old": 140.75521976683777,
@@ -1127,23 +941,6 @@
     ],
     "rel": 1e-13
    },
-   "PlT5_5.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex5",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area": {
     "exact": true,
     "old": 20.231230925162514,
@@ -1180,29 +977,20 @@
      "roundtrip"
     ]
    },
-   "PlT5_8.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 1,
-      "kind": "tier3",
-      "original": "Vertex5",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
    "PlT5_8.invalid": {
     "exact": true,
     "new": true,
     "old": false,
     "passes": [
      "recompute",
+     "roundtrip"
+    ]
+   },
+   "PlT5_8.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
      "roundtrip"
     ]
    },
@@ -1279,6 +1067,14 @@
      "roundtrip"
     ]
    },
+   "PlT8_8.touched": {
+    "exact": true,
+    "new": true,
+    "old": false,
+    "passes": [
+     "roundtrip"
+    ]
+   },
    "PlT8_9.AttachmentSupport[0] (Face9 -> Face10).area": {
     "new": 135.46432898324431,
     "old": 115.25975767112092,
@@ -1352,20 +1148,11 @@
      "roundtrip"
     ]
    },
-   "Point1.guesses": {
+   "PlT8_9.touched": {
     "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 0,
-      "kind": "tier3",
-      "original": "Vertex1",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
+    "new": true,
+    "old": false,
     "passes": [
-     "recompute",
      "roundtrip"
     ]
    },
@@ -1401,57 +1188,6 @@
     "exact": true,
     "new": true,
     "old": false,
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "Point14.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 0,
-      "kind": "tier3",
-      "original": "Vertex14",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "Point17.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 0,
-      "kind": "tier3",
-      "original": "Vertex17",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
-    "passes": [
-     "recompute",
-     "roundtrip"
-    ]
-   },
-   "Point5.guesses": {
-    "exact": true,
-    "new": [
-     {
-      "alternatives": [],
-      "index": 0,
-      "kind": "tier3",
-      "original": "Vertex5",
-      "property": "AttachmentSupport"
-     }
-    ],
-    "old": [],
     "passes": [
      "recompute",
      "roundtrip"
@@ -1496,768 +1232,8 @@
    }
   }
  },
- "forcedMigration": {
-  "changes": {
-   "FilletNotchCreaseRefs": {
-    "Body.shape.area @rehearsal-recompute": {
-     "new": 30299.991359878724,
-     "old": 30303.295037534714,
-     "rel": 1e-09
-    },
-    "Body.shape.centre[0] @rehearsal-recompute": {
-     "new": 2.4867595312751545e-14,
-     "old": -1.5341193147014497e-05,
-     "rel": 1e-09
-    },
-    "Body.shape.centre[1] @rehearsal-recompute": {
-     "new": -1.9708343173176536e-16,
-     "old": 5.820587171747148e-05,
-     "rel": 1e-09
-    },
-    "Body.shape.centre[2] @rehearsal-recompute": {
-     "new": -8.300648484283254,
-     "old": -8.29988975082074,
-     "rel": 1e-09
-    },
-    "Body.shape.counts[1] @rehearsal-recompute": {
-     "exact": true,
-     "new": 16,
-     "old": 18
-    },
-    "Body.shape.counts[2] @rehearsal-recompute": {
-     "exact": true,
-     "new": 36,
-     "old": 40
-    },
-    "Body.shape.counts[3] @rehearsal-recompute": {
-     "exact": true,
-     "new": 22,
-     "old": 24
-    },
-    "Body.shape.type @rehearsal-recompute": {
-     "exact": true,
-     "new": "Solid",
-     "old": "Compound"
-    },
-    "Body.shape.volume @rehearsal-recompute": {
-     "new": 220355.26593003265,
-     "old": 220368.7785336504,
-     "rel": 1e-09
-    },
-    "Fillet.shape.area @rehearsal-recompute": {
-     "new": 30299.991359878728,
-     "old": 30303.295037534714,
-     "rel": 1e-09
-    },
-    "Fillet.shape.centre[0] @rehearsal-recompute": {
-     "new": 2.4867595312751545e-14,
-     "old": -1.5341193147014497e-05,
-     "rel": 1e-09
-    },
-    "Fillet.shape.centre[1] @rehearsal-recompute": {
-     "new": -1.9708343173176536e-16,
-     "old": 5.820587171747148e-05,
-     "rel": 1e-09
-    },
-    "Fillet.shape.centre[2] @rehearsal-recompute": {
-     "new": -8.300648484283254,
-     "old": -8.29988975082074,
-     "rel": 1e-09
-    },
-    "Fillet.shape.counts[1] @rehearsal-recompute": {
-     "exact": true,
-     "new": 16,
-     "old": 18
-    },
-    "Fillet.shape.counts[2] @rehearsal-recompute": {
-     "exact": true,
-     "new": 36,
-     "old": 40
-    },
-    "Fillet.shape.counts[3] @rehearsal-recompute": {
-     "exact": true,
-     "new": 22,
-     "old": 24
-    },
-    "Fillet.shape.type @rehearsal-recompute": {
-     "exact": true,
-     "new": "Solid",
-     "old": "Compound"
-    },
-    "Fillet.shape.volume @rehearsal-recompute": {
-     "new": 220355.26593003265,
-     "old": 220368.7785336504,
-     "rel": 1e-09
-    },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).area @rehearsal-recompute": {
-     "new": 135.464328983246,
-     "old": 115.25975767106796,
-     "rel": 1e-09
-    },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[0] @rehearsal-recompute": {
-     "new": -6.410599708908929,
-     "old": -5.326927541787137,
-     "rel": 1e-09
-    },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[1] @rehearsal-recompute": {
-     "new": 6.410599708881191,
-     "old": 7.277370733417651,
-     "rel": 1e-09
-    },
-    "PlT12_11.AttachmentSupport[0] (Face11 -> Face11).centre[2] @rehearsal-recompute": {
-     "new": 3.698735969322055,
-     "old": 3.799943623432209,
-     "rel": 1e-09
-    },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "PlT12_11.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -12.127920092326546,
-      4.693459634819465,
-      2.2653270182590273
-     ]
-    },
-    "PlT12_11.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.233500842006734
-    },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -13.29542354609906,
-      1.8883989076760075,
-      3.008072748661613
-     ]
-    },
-    "PlT12_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "PlT12_12.AttachmentSupport[1] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -12.127920092326546,
-      4.693459634819465,
-      2.2653270182590273
-     ]
-    },
-    "PlT12_12.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).area @rehearsal-recompute": {
-     "new": 135.464328983246,
-     "old": 115.25975767106796,
-     "rel": 1e-09
-    },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[0] @rehearsal-recompute": {
-     "new": -6.410599708908929,
-     "old": -5.326927541787137,
-     "rel": 1e-09
-    },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[1] @rehearsal-recompute": {
-     "new": 6.410599708881191,
-     "old": 7.277370733417651,
-     "rel": 1e-09
-    },
-    "PlT14_11.AttachmentSupport[0] (Face11 -> Face11).centre[2] @rehearsal-recompute": {
-     "new": 3.698735969322055,
-     "old": 3.799943623432209,
-     "rel": 1e-09
-    },
-    "PlT14_11.Placement.rotation[0] @rehearsal-recompute": {
-     "abs": 1e-12,
-     "new": 0.28209889059318516,
-     "old": 0.6483981924142714,
-     "rel": 1e-13
-    },
-    "PlT14_11.Placement.rotation[1] @rehearsal-recompute": {
-     "abs": 1e-12,
-     "new": 0.6483981924142719,
-     "old": -0.2820988905931846,
-     "rel": 1e-13
-    },
-    "PlT14_11.Placement.rotation[2] @rehearsal-recompute": {
-     "abs": 1e-12,
-     "new": 0.2590127202615881,
-     "old": -0.657960797268874,
-     "rel": 1e-13
-    },
-    "PlT14_11.Placement.rotation[3] @rehearsal-recompute": {
-     "abs": 1e-12,
-     "new": -0.6579607972688734,
-     "old": -0.25901272026158845,
-     "rel": 1e-13
-    },
-    "PlT14_11.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex14",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.233500842006734
-    },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -13.29542354609906,
-      1.8883989076760075,
-      3.008072748661613
-     ]
-    },
-    "PlT14_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT14_12.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex14",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT14_12.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 140.75521976687722
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -6.635766716100604,
-      -6.1584954570724015,
-      3.719250661630172
-     ]
-    },
-    "PlT14_3.AttachmentSupport[0] (Face3 -> ?Face3).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT14_3.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex14",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT14_3.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 140.75521976683777
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      6.6357667161024665,
-      -6.158495457070667,
-      3.7192506616303134
-     ]
-    },
-    "PlT17_5.AttachmentSupport[0] (Face5 -> ?Face5).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT17_5.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex17",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT17_5.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.231230925162514
-    },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      13.295550171263262,
-      1.8885465565891293,
-      3.0079411607775177
-     ]
-    },
-    "PlT17_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT17_8.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex17",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT17_8.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 115.25975767112092
-    },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      5.326927541784686,
-      7.277370733419929,
-      3.799943623431977
-     ]
-    },
-    "PlT17_9.AttachmentSupport[0] (Face9 -> ?Face9).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT17_9.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex17",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT17_9.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.233500842006734
-    },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -13.29542354609906,
-      1.8883989076760075,
-      3.008072748661613
-     ]
-    },
-    "PlT1_12.AttachmentSupport[0] (Face12 -> ?Face12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT1_12.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex1",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT1_12.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 140.75521976687722
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -6.635766716100604,
-      -6.1584954570724015,
-      3.719250661630172
-     ]
-    },
-    "PlT1_3.AttachmentSupport[0] (Face3 -> ?Face3).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT1_3.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex1",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT1_3.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 140.75521976683777
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      6.6357667161024665,
-      -6.158495457070667,
-      3.7192506616303134
-     ]
-    },
-    "PlT5_5.AttachmentSupport[0] (Face5 -> ?Face5).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT5_5.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex5",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT5_5.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.231230925162514
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      13.295550171263262,
-      1.8885465565891293,
-      3.0079411607775177
-     ]
-    },
-    "PlT5_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT5_8.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 1,
-       "kind": "index",
-       "original": "Vertex5",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "PlT5_8.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 20.231230925162514
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      13.295550171263262,
-      1.8885465565891293,
-      3.0079411607775177
-     ]
-    },
-    "PlT8_8.AttachmentSupport[0] (Face8 -> ?Face8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "PlT8_8.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      12.127920092326548,
-      4.693459634819462,
-      2.265327018259029
-     ]
-    },
-    "PlT8_8.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).area @rehearsal-recompute": {
-     "exact": true,
-     "old": 115.25975767112092
-    },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).centre @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      5.326927541784686,
-      7.277370733419929,
-      3.799943623431977
-     ]
-    },
-    "PlT8_9.AttachmentSupport[0] (Face9 -> ?Face9).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Face"
-    },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "PlT8_9.AttachmentSupport[1] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      12.127920092326548,
-      4.693459634819462,
-      2.265327018259029
-     ]
-    },
-    "PlT8_9.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "Point1.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 0,
-       "kind": "index",
-       "original": "Vertex1",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "Point12.AttachmentSupport[0] (Vertex12 -> ?Vertex12).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      -12.127920092326546,
-      4.693459634819465,
-      2.2653270182590273
-     ]
-    },
-    "Point12.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    },
-    "Point14.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 0,
-       "kind": "index",
-       "original": "Vertex14",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "Point17.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 0,
-       "kind": "index",
-       "original": "Vertex17",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "Point5.guesses @rehearsal-recompute": {
-     "exact": true,
-     "new": [
-      {
-       "alternatives": [],
-       "index": 0,
-       "kind": "index",
-       "original": "Vertex5",
-       "property": "AttachmentSupport"
-      }
-     ],
-     "old": []
-    },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).broken @rehearsal-recompute": {
-     "exact": true,
-     "new": true
-    },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).kind @rehearsal-recompute": {
-     "exact": true,
-     "old": "Vertex"
-    },
-    "Point8.AttachmentSupport[0] (Vertex8 -> ?Vertex8).point @rehearsal-recompute": {
-     "exact": true,
-     "old": [
-      12.127920092326548,
-      4.693459634819462,
-      2.265327018259029
-     ]
-    },
-    "Point8.invalid @rehearsal-recompute": {
-     "exact": true,
-     "new": true,
-     "old": false
-    }
-   }
-  },
-  "counts": {
-   "FilletNotchCreaseRefs": {
-    "broken": 18,
-    "moved": 14
-   }
-  },
-  "why": "The forced naming migration (the rehearsal, FREECAD_TEST_NAMING_REVISION_OFFSET=1), not the normal path: since ops#1385 (rule G-c) a reference lost to a corner blend that fork PR 646 mitres no longer vetoes the batch's place picks where the fillet rebuilt without the mitres equals the result saved in the file (the witness), so the 10 crease vertex references move back to their mitred corners as on the normal path (38 re-derived: 14 moved back, 18 broken; before, 4 and 28); six TangentPlanes on the 646 rounds (PlT1_3, PlT5_5, PlT8_9, PlT14_3, PlT17_5, PlT17_9) still break here while the normal path keeps them by name (the name moved and nothing sits where it was: not the mitre veto, not ops#1385)"
- },
  "format": 1,
  "issue": "ops#1374",
  "label": "compat-change",
- "why": "fork PR 698: a 2.0.0 vertex reference on a fillet corner that fork PR 646 mitres binds again at its saved point, warned (a tier-3 guess); a vertex datum keeps its placement, a TangentPlane its origin and normal with its x axis reversed (the 646 round's parametrization); references to the corner blends' own faces, and to blend vertices with nothing at their place, stay Invalid as under 646"
+ "why": "fork PR 698: a 2.0.0 vertex reference on a fillet corner that fork PR 646 mitres binds again at its saved point, warned (a tier-3 guess); a vertex datum keeps its placement, a TangentPlane its origin and normal with its x axis reversed (the 646 round's parametrization); references to the corner blends' own faces, and to blend vertices with nothing at their place, stay Invalid as under 646 -- ops#1303, naming revision 29 (fork PR stacked on the witness PR, ops#1385): the fork-2.0.0 save is now migrated by the normal open, so the gate passes hold what the forced migration's record held: 38 references re-derived, 20 moved back to their element (the crease vertices, by the fillet witness; the six TangentPlane supports on the rounds, by the migration's gate S, ops#1385), 12 broken (references to the corner blends' own faces and to blend vertices with nothing at their place), the datums on them in error and so read Touched after the roundtrip's reopen. The forcedMigration record is dropped: a generation older than the build's naming revision is not rehearsed."
 }

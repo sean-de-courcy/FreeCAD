@@ -5,6 +5,7 @@
 #include <FCConfig.h>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -308,6 +309,41 @@ using ElementCacheContainsFunction = bool (*)(const GeoFeature* geo,
                                               const std::string& oldElement,
                                               const std::string& newElement);
 AppExport void setElementCacheContainsFunction(ElementCacheContainsFunction function);
+/** Gate S of a naming migration (ops#1385; ops notes pr777-migration-fallback-1385.md): whether
+ * \a hit, the element a reference's saved name gives now, is where the saved element (\a saved)
+ * went, when its old place is empty and \a hit isn't \a stored, the stored index. S1: \a hit is of
+ * the saved kind (intrinsicAgrees). S4: the element at \a stored is not, as it still is when a
+ * name was handed on. S5: the saved and current boxes overlap, grown by the continuation's
+ * distance. S2: among \a geo's elements of the type that pass S1, \a hit is the one
+ * extrinsicNearest() chooses with the guess rules' wider tier 3. \a now measures an element of the
+ * shape now, in \a saved's frame. \a distance gets the centres' distance.
+ */
+AppExport bool movedToNearest(const GeoFeature* geo,
+                              const Data::ElementFingerprint& saved,
+                              const std::string& hit,
+                              const std::string& stored,
+                              const std::function<Data::ElementFingerprint(const std::string&)>& now,
+                              double diagonal,
+                              const Data::GeometryTolerances& tolerances,
+                              double continuationDistance,
+                              double& distance);
+
+/** The fingerprints of \a oldElement in \a geo's snapshot taken before its shape changed
+ * (GeoFeature::searchElementCache()'s) and of \a newElement of the shape now, both measured alike
+ * (ops#1385, gate S solver off). False where either is unknown. Part sets it.
+ */
+using ElementCacheFingerprintsFunction = bool (*)(const GeoFeature* geo,
+                                                  const std::string& oldElement,
+                                                  const std::string& newElement,
+                                                  Data::ElementFingerprint& before,
+                                                  Data::ElementFingerprint& after);
+AppExport void setElementCacheFingerprintsFunction(ElementCacheFingerprintsFunction function);
+AppExport bool elementCacheFingerprints(const GeoFeature* geo,
+                                        const std::string& oldElement,
+                                        const std::string& newElement,
+                                        Data::ElementFingerprint& before,
+                                        Data::ElementFingerprint& after);
+
 /// Whether the function is set and could answer (a snapshot exists), and its answer
 AppExport std::optional<bool> elementCacheContains(const GeoFeature* geo,
                                                    const std::string& oldElement,

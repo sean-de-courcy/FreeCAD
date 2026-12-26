@@ -139,11 +139,6 @@
     ],
     "rel": 1e-09
    },
-   "Body.shape.area @rehearsal-recompute": {
-    "new": 544666.5366805297,
-    "old": 544666.5367169024,
-    "rel": 1e-09
-   },
    "Body.shape.centre[0]": {
     "new": 4.103530196576508e-05,
     "old": 1.7847713632185504e-05,
@@ -151,11 +146,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Body.shape.centre[0] @rehearsal-recompute": {
-    "new": 4.103530196576508e-05,
-    "old": 1.7847713632185504e-05,
     "rel": 1e-09
    },
    "Body.shape.centre[1]": {
@@ -167,11 +157,6 @@
     ],
     "rel": 1e-09
    },
-   "Body.shape.centre[1] @rehearsal-recompute": {
-    "new": 2.0672271984462904,
-    "old": 2.067136137045013,
-    "rel": 1e-09
-   },
    "Body.shape.centre[2]": {
     "new": -6.616860327363319e-06,
     "old": 4.318087852063272e-05,
@@ -179,11 +164,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Body.shape.centre[2] @rehearsal-recompute": {
-    "new": -6.616860327363319e-06,
-    "old": 4.318087852063272e-05,
     "rel": 1e-09
    },
    "Body.shape.counts[1]": {
@@ -195,11 +175,6 @@
      "roundtrip"
     ]
    },
-   "Body.shape.counts[1] @rehearsal-recompute": {
-    "exact": true,
-    "new": 16,
-    "old": 22
-   },
    "Body.shape.counts[2]": {
     "exact": true,
     "new": 40,
@@ -208,11 +183,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Body.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 40,
-    "old": 48
    },
    "Body.shape.counts[3]": {
     "exact": true,
@@ -223,11 +193,6 @@
      "roundtrip"
     ]
    },
-   "Body.shape.counts[3] @rehearsal-recompute": {
-    "exact": true,
-    "new": 25,
-    "old": 27
-   },
    "Body.shape.volume": {
     "new": 18240998.69016786,
     "old": 18240998.690122772,
@@ -235,11 +200,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Body.shape.volume @rehearsal-recompute": {
-    "new": 18240998.69016786,
-    "old": 18240998.690122772,
     "rel": 1e-09
    },
    "Chamber.names": {
@@ -275,11 +235,6 @@
      "roundtrip"
     ]
    },
-   "Chamber.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 18,
-    "old": 21
-   },
    "Chamber.shape.counts[3]": {
     "exact": true,
     "new": 12,
@@ -288,11 +243,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Chamber.shape.counts[3] @rehearsal-recompute": {
-    "exact": true,
-    "new": 12,
-    "old": 13
    },
    "Cut.names": {
     "exact": true,
@@ -431,11 +381,6 @@
     ],
     "rel": 1e-09
    },
-   "Cut.shape.area @rehearsal-recompute": {
-    "new": 544666.53668053,
-    "old": 544666.5367169026,
-    "rel": 1e-09
-   },
    "Cut.shape.centre[0]": {
     "new": 4.103530194754512e-05,
     "old": 1.784771362167703e-05,
@@ -443,11 +388,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Cut.shape.centre[0] @rehearsal-recompute": {
-    "new": 4.103530194754512e-05,
-    "old": 1.784771362167703e-05,
     "rel": 1e-09
    },
    "Cut.shape.centre[1]": {
@@ -459,11 +399,6 @@
     ],
     "rel": 1e-09
    },
-   "Cut.shape.centre[1] @rehearsal-recompute": {
-    "new": 2.067227198446254,
-    "old": 2.067136137044997,
-    "rel": 1e-09
-   },
    "Cut.shape.centre[2]": {
     "new": -6.616860342343194e-06,
     "old": 4.3180878489099116e-05,
@@ -471,11 +406,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Cut.shape.centre[2] @rehearsal-recompute": {
-    "new": -6.616860342343194e-06,
-    "old": 4.3180878489099116e-05,
     "rel": 1e-09
    },
    "Cut.shape.counts[1]": {
@@ -487,11 +417,6 @@
      "roundtrip"
     ]
    },
-   "Cut.shape.counts[1] @rehearsal-recompute": {
-    "exact": true,
-    "new": 16,
-    "old": 22
-   },
    "Cut.shape.counts[2]": {
     "exact": true,
     "new": 40,
@@ -500,11 +425,6 @@
      "recompute",
      "roundtrip"
     ]
-   },
-   "Cut.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 40,
-    "old": 48
    },
    "Cut.shape.counts[3]": {
     "exact": true,
@@ -515,11 +435,6 @@
      "roundtrip"
     ]
    },
-   "Cut.shape.counts[3] @rehearsal-recompute": {
-    "exact": true,
-    "new": 25,
-    "old": 27
-   },
    "Cut.shape.volume": {
     "new": 18240998.69016787,
     "old": 18240998.690122783,
@@ -527,11 +442,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "Cut.shape.volume @rehearsal-recompute": {
-    "new": 18240998.69016787,
-    "old": 18240998.690122783,
     "rel": 1e-09
    },
    "ElbowL.names": {
@@ -638,11 +548,6 @@
     ],
     "rel": 1e-09
    },
-   "ElbowR.shape.area @rehearsal-recompute": {
-    "new": 544674.0122443099,
-    "old": 544674.0122515345,
-    "rel": 1e-09
-   },
    "ElbowR.shape.centre[0]": {
     "new": -0.00018843656136624531,
     "old": -0.00017721847032703408,
@@ -650,11 +555,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "ElbowR.shape.centre[0] @rehearsal-recompute": {
-    "new": -0.00018843656136624531,
-    "old": -0.00017721847032703408,
     "rel": 1e-09
    },
    "ElbowR.shape.centre[1]": {
@@ -666,11 +566,6 @@
     ],
     "rel": 1e-09
    },
-   "ElbowR.shape.centre[1] @rehearsal-recompute": {
-    "new": 2.0670842911652088,
-    "old": 2.0670887314763675,
-    "rel": 1e-09
-   },
    "ElbowR.shape.centre[2]": {
     "new": 1.3235262943749954e-05,
     "old": 1.0406411910586956e-06,
@@ -678,11 +573,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "ElbowR.shape.centre[2] @rehearsal-recompute": {
-    "new": 1.3235262943749954e-05,
-    "old": 1.0406411910586956e-06,
     "rel": 1e-09
    },
    "ElbowR.shape.counts[1]": {
@@ -694,11 +584,6 @@
      "roundtrip"
     ]
    },
-   "ElbowR.shape.counts[1] @rehearsal-recompute": {
-    "exact": true,
-    "new": 14,
-    "old": 15
-   },
    "ElbowR.shape.counts[2]": {
     "exact": true,
     "new": 32,
@@ -708,11 +593,6 @@
      "roundtrip"
     ]
    },
-   "ElbowR.shape.counts[2] @rehearsal-recompute": {
-    "exact": true,
-    "new": 32,
-    "old": 33
-   },
    "ElbowR.shape.volume": {
     "new": 18241439.1435026,
     "old": 18241439.14608642,
@@ -720,11 +600,6 @@
      "recompute",
      "roundtrip"
     ],
-    "rel": 1e-09
-   },
-   "ElbowR.shape.volume @rehearsal-recompute": {
-    "new": 18241439.1435026,
-    "old": 18241439.14608642,
     "rel": 1e-09
    }
   }

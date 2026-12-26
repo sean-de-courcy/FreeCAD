@@ -53,6 +53,70 @@ class ShapeFix_Root;
 namespace Part
 {
 
+/** A boolean's history, with the faces OCCT left without one named from their source (ops#1303)
+ *
+ * OCCT's boolean can return a result face that is a trimmed piece of one input face while reporting
+ * that input face neither modified nor deleted (HNY Duo F016 after an edit): the face then got a
+ * name from its edges only, and references to it broke, where Onshape keeps them. For such an input
+ * face (no image in the inner mapper, not deleted, not in the result as it is), the images are the
+ * result faces on the same surface handle and location that no input face's history or presence
+ * claims, whose interior point lies inside the source face, with the source's orientation (a cut's
+ * tools reversed). A result face two such sources could take goes to the lowest input; two of the
+ * same input leave it to the edge-built name, as does a source with more than one such face (their
+ * piece counter would shift with an edit). Everything else is the inner mapper's.
+ *
+ * Edges likewise (ops#1460, notes/orphan-edges-1460.md): an input edge with no image, not deleted,
+ * not in the result as it is and not degenerate takes the one unclaimed result edge on its curve
+ * handle and location whose range lies inside its own, when no other result edge (claimed, or on
+ * another curve) lies on it; its image then keeps its name.
+ */
+struct PartExport MapperOrphanFaces: TopoShape::Mapper
+{
+    /// \a toolsReversed: inputs after the first are a cut's tools, their faces turned in the result;
+    /// \a unjoined: the boolean's own result when \a result is it after a join of its edges (whose
+    /// rebuilt edges are no orphan's image), else null
+    MapperOrphanFaces(
+        const TopoShape::Mapper& inner,
+        const std::vector<TopoShape>& inputs,
+        const TopoDS_Shape& result,
+        const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+        bool toolsReversed,
+        const TopoDS_Shape& unjoined = TopoDS_Shape()
+    );
+    const std::vector<TopoDS_Shape>& modified(const TopoDS_Shape& s) const override;
+    const std::vector<TopoDS_Shape>& generated(const TopoDS_Shape& s) const override;
+    const std::vector<TopoDS_Shape>& projected(const TopoDS_Shape& s) const override;
+    /// How many result faces were named from a source without history
+    int named() const
+    {
+        return count;
+    }
+    /// How many result edges were named from a source edge without history (ops#1460)
+    int namedEdges() const
+    {
+        return edgeCount;
+    }
+
+private:
+    void matchOrphanFaces(
+        const std::vector<TopoShape>& inputs,
+        const TopoDS_Shape& result,
+        const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+        bool toolsReversed
+    );
+    void matchOrphanEdges(
+        const std::vector<TopoShape>& inputs,
+        const TopoDS_Shape& result,
+        const std::function<bool(const TopoDS_Shape&)>& isDeleted,
+        const TopoDS_Shape& unjoined
+    );
+
+    const TopoShape::Mapper& inner;
+    TopTools_DataMapOfShapeListOfShape images;
+    int count = 0;
+    int edgeCount = 0;
+};
+
 /** Names a boolean's result as `makeElementShape(maker, ...)` does, after joining the pieces of one
  * iso curve that the boolean split at a vertex of its own (FreeCAD-CH ops#1223 E2: a plane square
  * to an extruded ellipse whose range is centred on the ellipse's parameter origin). The join is

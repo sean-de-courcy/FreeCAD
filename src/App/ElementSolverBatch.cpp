@@ -621,6 +621,26 @@ bool elementCacheSizes(const GeoFeature* geo,
 
 namespace
 {
+ElementCacheFingerprintsFunction elementCacheFingerprintsFunction = nullptr;
+}
+
+void setElementCacheFingerprintsFunction(ElementCacheFingerprintsFunction function)
+{
+    elementCacheFingerprintsFunction = function;
+}
+
+bool elementCacheFingerprints(const GeoFeature* geo,
+                              const std::string& oldElement,
+                              const std::string& newElement,
+                              Data::ElementFingerprint& before,
+                              Data::ElementFingerprint& after)
+{
+    return elementCacheFingerprintsFunction
+        && elementCacheFingerprintsFunction(geo, oldElement, newElement, before, after);
+}
+
+namespace
+{
 ElementCacheContainsFunction elementCacheContainsFunction = nullptr;
 }
 
@@ -1699,6 +1719,79 @@ std::string ownSections(const std::string& name)
 }
 
 }  // namespace
+
+bool movedToNearest(const GeoFeature* geo,
+                    const Data::ElementFingerprint& saved,
+                    const std::string& hit,
+                    const std::string& stored,
+                    const std::function<Data::ElementFingerprint(const std::string&)>& now,
+                    double diagonal,
+                    const Data::GeometryTolerances& tolerances,
+                    double continuationDistance,
+                    double& distance)
+{
+    const Data::ElementFingerprint there = now(hit);
+    // S1, and the fields the others need
+    if (!geo || !saved.isValid() || !there.isValid() || !saved.center || !there.center
+        || !saved.size || !there.size || !saved.extentMin || !saved.extentMax || !there.extentMin
+        || !there.extentMax || !Data::intrinsicAgrees(saved, there, tolerances)) {
+        return false;
+    }
+    // S4: in a name handed on, the stored index still holds the true element. Without a stored
+    // index (the reference was saved missing, or with no index) that can't be ruled out, so the
+    // gate refuses (review of PR 777's delta, item 2)
+    if (stored.empty()) {
+        return false;
+    }
+    if (stored != hit) {
+        const Data::ElementFingerprint atStored = now(stored);
+        if (atStored.isValid() && Data::intrinsicAgrees(saved, atStored, tolerances)) {
+            return false;
+        }
+    }
+    // S5: the boxes overlap, each grown by eps
+    const double eps = continuationDistance * std::max(1.0, diagonal);
+    const auto& lo = *saved.extentMin;
+    const auto& hi = *saved.extentMax;
+    const auto& nlo = *there.extentMin;
+    const auto& nhi = *there.extentMax;
+    if (hi.x < nlo.x - eps || hi.y < nlo.y - eps || hi.z < nlo.z - eps || nhi.x < lo.x - eps
+        || nhi.y < lo.y - eps || nhi.z < lo.z - eps) {
+        return false;
+    }
+    // S2: the nearest of its kind under the guess rules' wider tier 3
+    const std::string type = indexType(hit);
+    const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || type.empty() || type.rfind(InternalPrefix, 0) == 0) {
+        return false;
+    }
+    std::vector<std::string> indices;
+    std::vector<Data::ElementFingerprint> candidates;
+    const unsigned long count = data->countSubElements(type.c_str());
+    for (unsigned long k = 1; k <= count; ++k) {
+        const std::string index = type + std::to_string(k);
+        Data::ElementFingerprint candidate = now(index);
+        if (candidate.isValid() && candidate.center
+            && Data::intrinsicAgrees(saved, candidate, tolerances)) {
+            indices.push_back(index);
+            candidates.push_back(std::move(candidate));
+        }
+    }
+    Data::GeometryTolerances wide = tolerances;
+    wide.distance = tolerances.guessDistance;
+    wide.gapFactor = tolerances.guessGapFactor;
+    wide.size = tolerances.guessSize;
+    const int chosen = Data::extrinsicNearest(saved, candidates, diagonal, wide);
+    FC_LOG("moved to nearest: " << stored << " -> " << hit << ": " << candidates.size()
+                                << " of its kind, the nearest "
+                                << (chosen >= 0 ? indices[chosen] : std::string("none")));
+    if (chosen < 0 || indices[chosen] != hit) {
+        return false;
+    }
+    distance = (*there.center - *saved.center).Length();
+    return true;
+}
 
 bool rebuildSubList(const std::vector<SolverResolution>& resolutions,
                     std::vector<std::string>& subs,
@@ -2886,6 +2979,28 @@ bool solveElementReferences(DocumentObject* feature,
                    });
             return evidenced;
         };
+        // Gate S, "the name's element is where the saved one went" (ops#1385; ops notes
+        // pr777-migration-fallback-1385.md): a migration's exact hit that left its place, with
+        // nothing at that place, binds to the element its name gives when that element is of the
+        // saved kind (S1, intrinsicAgrees), the one nearest the saved centre among the target's
+        // elements of that kind under the guess rules' wider tier 3 (S2), the element at the
+        // stored index is not of that kind (S4: in a name handed on, it still holds the true
+        // element), and the saved and hit boxes overlap (S5). \a distance gets the centres'
+        // distance for the evidence. A record without centre or box doesn't take it.
+        auto movedNearest = [&](const Data::ElementFingerprint& saved,
+                                const std::string& hit,
+                                const std::string& stored,
+                                double& distance) {
+            return movedToNearest(geo,
+                                  saved,
+                                  hit,
+                                  stored,
+                                  fingerprintOf,
+                                  diagonal,
+                                  tolerances,
+                                  continuationDistance,
+                                  distance);
+        };
         if (!reverse && inNamingMigration(feature->getDocument())) {
             std::set<const SolverEntry*> merged;
             for (const auto* entry : entries) {
@@ -3194,6 +3309,37 @@ bool solveElementReferences(DocumentObject* feature,
                     std::ostringstream text;
                     text << std::setprecision(3) << "migration: " << was << " was merged into "
                          << hit << " by this build (size " << *saved.size << " -> " << *now.size
+                         << "); check what depends on it";
+                    item.evidence = text.str();
+                    FC_LOG(referenceName(entry->prop) << "[" << entry->index << "]: " << held
+                                                      << " -> " << hit << " (" << item.evidence
+                                                      << ")");
+                    countReferenceMigration(entry->owner, MigrationOutcome::Moved);
+                }
+                else if (double distance = 0; !twoPlaces && places && places->empty()
+                         && hit != stored && !entry->frame && mergeEligible(*entry)
+                         && movedNearest(saved, hit, stored, distance)) {
+                    // Gate S (ops#1385): the old element moved and this build renumbered it; the
+                    // element its name gives is the one of its kind nearest where it was. It binds
+                    // there, warned, instead of breaking where integration's plain open keeps it.
+                    const auto& now = fingerprintOf(hit);
+                    const std::string& held = entry->exactName;
+                    SolverResolution resolution;
+                    resolutionFor(*entry, hit, held, resolution);
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(*entry, "nearest");
+                    const std::string& was = stored.empty() ? hit : stored;
+                    resolution.guess.origIndex = was;
+                    resolutions[entry->prop].push_back(resolution);
+                    item.status = ReferenceReport::Status::Guessed;
+                    item.tier = 3;
+                    item.kind = "nearest";
+                    item.newIndex = hit;
+                    std::ostringstream text;
+                    text << std::setprecision(3) << "migration: " << was << " moved to " << hit
+                         << " (the nearest element of its kind, centre " << distance
+                         << " from where it was, size " << *saved.size << " -> " << *now.size
+                         << (mitreTie(*entry, held) ? ", the maker's mitre accounts for it" : "")
                          << "); check what depends on it";
                     item.evidence = text.str();
                     FC_LOG(referenceName(entry->prop) << "[" << entry->index << "]: " << held
