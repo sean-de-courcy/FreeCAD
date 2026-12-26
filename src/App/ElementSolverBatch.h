@@ -419,6 +419,10 @@ AppExport std::string twinKeyForTesting(const std::string& name, bool plain);
 /// its twin key; two twins (Data::isTwinName()) have the same one, or one of them has none.
 AppExport std::optional<std::size_t> twinDigestForTesting(const std::string& name);
 
+/// For tests: how many times this process read a shape's names of a type into a twin index
+/// (elementTwinCentroid(), ops#1303)
+AppExport std::size_t twinIndexBuildCountForTesting();
+
 /** While one lives on this thread, elementTwinCentroid() keeps each target shape's names of a type
  * indexed by their twin key, made at its first call, so that N references assigned at once read
  * the target's names once instead of once per reference (ops#640: TestScaling's edge picks grew

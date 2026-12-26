@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <iomanip>
 #include <map>
@@ -591,6 +592,8 @@ static std::unordered_map<const PropertyLinkBase*, std::set<std::string>> _Passe
 static const std::unordered_set<const App::Document*>* _OpenScope = nullptr;
 // What the last updateAllElementReferences() took, scoped or not (lastOpenReferenceUpdate())
 static App::OpenReferenceUpdate _LastOpenUpdate;
+// The records whose text _updateElementFingerprints() changed, in all (OpenReferenceUpdate::written)
+static std::atomic<std::size_t> _RecordsWritten {0};
 
 // The properties destroyed while updateAllElementReferences() runs (one set per running call): a
 // reference update can destroy another property (a handler), whose pointer is then skipped
@@ -1079,8 +1082,12 @@ void PropertyLinkBase::updateAllElementReferences(bool reverse)
     {
         App::OpenReferenceUpdate& counts;
         std::set<std::string>& owners;
+        std::size_t written = _RecordsWritten.load(std::memory_order_relaxed);
+        std::size_t twinBuilds = App::twinIndexBuildCountForTesting();
         ~Record()
         {
+            counts.written = _RecordsWritten.load(std::memory_order_relaxed) - written;
+            counts.twinBuilds = App::twinIndexBuildCountForTesting() - twinBuilds;
             counts.documents.assign(owners.begin(), owners.end());
             _LastOpenUpdate = std::move(counts);
         }
@@ -1669,11 +1676,18 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
                 if (feature && closure.size() > 1 && closure[1] == feature) {
                     auto held = old;
                     if (takeWorld(Data::ElementFingerprint::fromString(text), held)) {
-                        fingerprints[i] = held.toString();
+                        std::string worldTaken = held.toString();
+                        if (worldTaken != fingerprints[i]) {
+                            _RecordsWritten.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        fingerprints[i] = std::move(worldTaken);
                     }
                 }
                 continue;
             }
+        }
+        if (text != fingerprints[i]) {
+            _RecordsWritten.fetch_add(1, std::memory_order_relaxed);
         }
         fingerprints[i] = std::move(text);
     }
