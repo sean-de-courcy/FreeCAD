@@ -15,7 +15,11 @@
 #include "src/App/InitApplication.h"
 #include <Base/Console.h>
 #include <Mod/Part/App/TopoShape.h>
+#include "Mod/Part/App/FCBRepAlgoAPI_Common.h"
+#include "Mod/Part/App/FCBRepAlgoAPI_Cut.h"
+#include "Mod/Part/App/FCBRepAlgoAPI_Fuse.h"
 #include "Mod/Part/App/TopoShapeMapper.h"
+#include "Mod/Part/App/TopoShapeMatch.h"
 #include "Mod/Part/App/modelRefine.h"
 #include <Mod/Part/App/TopoShapeOpCode.h>
 
@@ -6617,6 +6621,236 @@ TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAnEdgeWithoutHistory
     // Assert
     EXPECT_EQ(names.edges, 0);
     EXPECT_EQ(namesDiffer(names.named, names.hidden), "");
+}
+
+namespace
+{
+/// `shape` named as a history-less result is: every element by its id (nameByMatch()).
+TopoShape namedByMatch(const TopoDS_Shape& shape, long tag)
+{
+    TopoShape result(shape);
+    long counter = 0;
+    Part::nameByMatch(result, TopoShape(), tag, counter, false);
+    return result;
+}
+
+/// `shape` with one-section names: its faces' of the op code `faceOp`, its edges' and vertices'
+/// match names.
+TopoShape namedWithFaceOp(const TopoDS_Shape& shape, long tag, const char* faceOp)
+{
+    const TopoShape matched = namedByMatch(shape, tag);
+    TopoShape result(shape);
+    result.setHistoryAlgorithm(App::HistoryAlgorithm::V2);
+    result.initCache(1);
+    result.resetElementMap(std::make_shared<Data::ElementMap>());
+    result.Tag = tag;
+    for (const char* type : {"Vertex", "Edge", "Face"}) {
+        for (int i = 1; i <= static_cast<int>(matched.countSubShapes(type)); ++i) {
+            const IndexedName element = IndexedName::fromConst(type, i);
+            std::string name = matched.getMappedName(element).toString();
+            if (type[0] == 'F') {
+                const auto at = name.find("MLN");
+                name.replace(at, 3, faceOp);
+            }
+            result.setElementName(element, MappedName(name), tag);
+        }
+    }
+    return result;
+}
+
+/// Whether `name` is one section of the op code MLN: a bare match name.
+bool isBareMatchName(const MappedName& name)
+{
+    const auto& sections = name.getDecodedMappedName();
+    return sections.size() == 1 && sections.front().opCode == Part::matchOpCode;
+}
+}  // namespace
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAMatchNamedFaceWithoutHistoryEdgeBuiltV2)
+{
+    // Arrange
+    //   the box and the pocket of NamesAFaceWithoutHistoryFromItsSourceV2, the box named by match,
+    //   as a primitive is: its top face's name is one MLN section. Handed on as it is, it would
+    //   break as retired once the box gives the face a fresh id (ListSwapTwinsThickenA, ops#1460).
+    //   The same box with the faces' names from a feature is the control
+    const TopoDS_Shape solid = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape();
+    const TopoShape matched = namedByMatch(solid, 1L);
+    const TopoShape featured = namedWithFaceOp(solid, 1L, "XTR");
+    const TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(2.0, 2.0, 8.0), 2.0, 2.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(solid, tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<int> source = facesAtHeight(solid, 10.0);
+    const std::vector<int> trimmed = facesAtHeight(cut.Shape(), 10.0);
+    ASSERT_EQ(source.size(), 1);
+    ASSERT_EQ(trimmed.size(), 1);
+    const HidingMapper hiding(cut, inputFacesAtHeight(solid, 10.0));
+    const auto deleted = [&cut](const TopoDS_Shape& shape) { return cut.IsDeleted(shape) != Standard_False; };
+
+    // Act
+    TopoShape hidden(App::HistoryAlgorithm::V2, 10L);
+    hidden.makeShapeWithElementMap(cut.Shape(), hiding, {matched, tool}, OpCodes::Cut);
+    const MapperOrphanFaces fallback(hiding, {matched, tool}, cut.Shape(), deleted, true);
+    TopoShape named(App::HistoryAlgorithm::V2, 10L);
+    named.makeShapeWithElementMap(cut.Shape(), fallback, {matched, tool}, OpCodes::Cut);
+    const MapperOrphanFaces control(hiding, {featured, tool}, cut.Shape(), deleted, true);
+    TopoShape kept(App::HistoryAlgorithm::V2, 10L);
+    kept.makeShapeWithElementMap(cut.Shape(), control, {featured, tool}, OpCodes::Cut);
+
+    // Assert
+    //   every name is the one built without the pass; the control's face takes its source's name
+    ASSERT_TRUE(isBareMatchName(matched.getMappedName(IndexedName::fromConst("Face", source.front()))));
+    EXPECT_EQ(fallback.named(), 0);
+    EXPECT_EQ(fallback.namedEdges(), 0);
+    EXPECT_EQ(namesDiffer(named, hidden), "");
+    EXPECT_NE(faceName(named, trimmed.front()), faceName(matched, source.front()));
+    EXPECT_EQ(control.named(), 1);
+    EXPECT_EQ(faceName(kept, trimmed.front()), faceName(featured, source.front()));
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLetsAMatchNamedFaceWithoutHistoryKeepItsImageV2)
+{
+    // Arrange
+    //   two inputs whose top faces lie on one surface: a box, and the box less a corner. The
+    //   result is the box with a pocket, and neither top face has a record: the trimmed face lies
+    //   inside both. The lower input owns it. Being named by match, it hands no name on, and the
+    //   higher input doesn't take the face in its place
+    const TopoDS_Shape solid = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape();
+    const TopoDS_Shape cornered
+        = BRepAlgoAPI_Cut(solid, BRepPrimAPI_MakeBox(gp_Pnt(8.0, 8.0, -1.0), 4.0, 4.0, 12.0).Shape()).Shape();
+    const TopoShape matched = namedByMatch(solid, 1L);
+    const TopoShape other = namedWithFaceOp(cornered, 2L, "XTR");
+    BRepAlgoAPI_Cut cut(solid, BRepPrimAPI_MakeBox(gp_Pnt(2.0, 2.0, 8.0), 2.0, 2.0, 4.0).Shape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<int> trimmed = facesAtHeight(cut.Shape(), 10.0);
+    ASSERT_EQ(trimmed.size(), 1);
+    std::vector<TopoDS_Shape> tops = inputFacesAtHeight(solid, 10.0);
+    const std::vector<int> otherTop = facesAtHeight(cornered, 10.0);
+    ASSERT_EQ(tops.size(), 1);
+    ASSERT_EQ(otherTop.size(), 1);
+    tops.push_back(inputFacesAtHeight(cornered, 10.0).front());
+    const HidingMapper hiding(cut, tops);
+    const auto deleted = [](const TopoDS_Shape&) { return false; };
+
+    // Act
+    TopoShape hidden(App::HistoryAlgorithm::V2, 10L);
+    hidden.makeShapeWithElementMap(cut.Shape(), hiding, {matched, other}, OpCodes::Fuse);
+    const MapperOrphanFaces fallback(hiding, {matched, other}, cut.Shape(), deleted, false);
+    TopoShape named(App::HistoryAlgorithm::V2, 10L);
+    named.makeShapeWithElementMap(cut.Shape(), fallback, {matched, other}, OpCodes::Fuse);
+    const MapperOrphanFaces swapped(hiding, {other, matched}, cut.Shape(), deleted, false);
+    TopoShape taken(App::HistoryAlgorithm::V2, 10L);
+    taken.makeShapeWithElementMap(cut.Shape(), swapped, {other, matched}, OpCodes::Fuse);
+
+    // Assert
+    //   the face keeps its edge-built name; with the inputs the other way round the other input,
+    //   now the lower one, names it: it could own the face
+    EXPECT_EQ(fallback.named(), 0);
+    EXPECT_EQ(faceName(named, trimmed.front()), faceName(hidden, trimmed.front()));
+    EXPECT_EQ(swapped.named(), 1);
+    EXPECT_EQ(faceName(taken, trimmed.front()), faceName(other, otherTop.front()));
+}
+
+TEST_F(TopoShapeExpansionTest, makeShapeWithElementMapLeavesAMatchNamedEdgeWithoutHistoryEdgeBuiltV2)
+{
+    // Arrange
+    //   the box and the corner tool of NamesAnEdgeWithoutHistoryFromItsSourceV2. The box's faces
+    //   have a feature's names and its edges match names: the face pass names the trimmed faces,
+    //   and the trimmed top front edge, which bounds them, has a match-named source
+    const TopoDS_Shape solid = BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape();
+    const TopoShape box = namedWithFaceOp(solid, 1L, "XTR");
+    const TopoShape tool(
+        App::HistoryAlgorithm::V2,
+        BRepPrimAPI_MakeBox(gp_Pnt(-1.0, -1.0, 8.0), 3.0, 3.0, 4.0).Shape(),
+        2L
+    );
+    BRepAlgoAPI_Cut cut(solid, tool.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const std::vector<TopoDS_Shape> source = edgesWithMidpoint(solid, gp_Pnt(5.0, 0.0, 10.0));
+    const std::vector<TopoDS_Shape> piece = edgesWithMidpoint(cut.Shape(), gp_Pnt(6.0, 0.0, 10.0));
+    ASSERT_EQ(source.size(), 1);
+    ASSERT_EQ(piece.size(), 1);
+
+    // Act
+    const EdgeHoleNames names
+        = nameWithHiddenEdges(cut, {box, tool}, source, OpCodes::Cut, false, true);
+
+    // Assert
+    //   both trimmed faces are named from their sources, the edge from its faces
+    const auto nameOf = [](const TopoShape& shape, const TopoDS_Shape& edge) {
+        return shape.getMappedName(IndexedName::fromConst("Edge", shape.findShape(edge)));
+    };
+    ASSERT_TRUE(isBareMatchName(nameOf(box, source.front())));
+    EXPECT_EQ(names.faces, 2);
+    EXPECT_EQ(names.edges, 0);
+    EXPECT_EQ(nameOf(names.reference, piece.front()).toString(), nameOf(box, source.front()).toString());
+    EXPECT_FALSE(isBareMatchName(nameOf(names.named, piece.front())));
+    EXPECT_FALSE(nameOf(names.named, piece.front()).toString().empty());
+}
+
+TEST_F(TopoShapeExpansionTest, makeElementBooleanNamesTheFacesOCCTLeavesWithoutHistoryV2)
+{
+    // Arrange
+    //   the Duo's trigger, designed (ops#1303 review r1): a tube (outer radius 30, bore 20, 50
+    //   high, on an 80 x 80 x 5 flange) in common with a slab whose sides y = +-20 are tangent to
+    //   the bore, so that each side is two pieces; then a flush cut 5 deep over the top. OCCT
+    //   itself reports pieces of the common neither modified nor deleted. Tube and slab are named
+    //   by match, as primitives are, and the common names each piece by a section of its own: the
+    //   match-named sources' exception must not take these faces too. The booleans are Part's own
+    //   (their fuzzy value included), as the features run them: plain OCCT ones keep the history
+    const gp_Ax2 axis(gp_Pnt(0.0, 0.0, 0.0), gp::DZ());
+    const TopoDS_Shape flanged
+        = FCBRepAlgoAPI_Fuse(
+              BRepPrimAPI_MakeCylinder(axis, 30.0, 50.0).Shape(),
+              BRepPrimAPI_MakeBox(gp_Pnt(-40.0, -40.0, 0.0), 80.0, 80.0, 5.0).Shape()
+        )
+              .Shape();
+    const TopoShape tube = namedByMatch(
+        FCBRepAlgoAPI_Cut(flanged, BRepPrimAPI_MakeCylinder(axis, 20.0, 50.0).Shape()).Shape(),
+        1L
+    );
+    const TopoShape slab = namedByMatch(
+        BRepPrimAPI_MakeBox(gp_Pnt(-40.0, -20.0, 20.0), 80.0, 40.0, 30.0).Shape(),
+        2L
+    );
+    const TopoShape top = namedByMatch(
+        BRepPrimAPI_MakeBox(gp_Pnt(-40.0, -40.0, 45.0), 80.0, 80.0, 5.0).Shape(),
+        3L
+    );
+    FCBRepAlgoAPI_Common intersection(tube.getShape(), slab.getShape());
+    ASSERT_TRUE(intersection.IsDone());
+    TopoShape common(App::HistoryAlgorithm::V2, 4L);
+    Part::makeElementBooleanResult(common, intersection, {tube, slab}, OpCodes::Common);
+    FCBRepAlgoAPI_Cut cut(common.getShape(), top.getShape());
+    ASSERT_TRUE(cut.IsDone());
+    const MapperMaker history(cut);
+    const auto deleted = [&cut](const TopoDS_Shape& shape) { return cut.IsDeleted(shape) != Standard_False; };
+
+    // Act
+    TopoShape without(App::HistoryAlgorithm::V2, 10L);
+    without.makeShapeWithElementMap(cut.Shape(), history, {common, top}, OpCodes::Cut);
+    const MapperOrphanFaces fallback(history, {common, top}, cut.Shape(), deleted, true);
+    TopoShape named(App::HistoryAlgorithm::V2, 10L);
+    named.makeShapeWithElementMap(cut.Shape(), fallback, {common, top}, OpCodes::Cut);
+
+    // Assert
+    //   the pass names faces here, each as a face of the common. The new top's name may change
+    //   too: it is built from edges, whose names are built from the faces beside them
+    EXPECT_GE(fallback.named(), 1);
+    std::set<std::string> sources;
+    for (int i = 1; i <= static_cast<int>(common.countSubShapes(TopAbs_FACE)); ++i) {
+        sources.insert(faceName(common, i));
+    }
+    int gained = 0;
+    for (int i = 1; i <= static_cast<int>(named.countSubShapes(TopAbs_FACE)); ++i) {
+        if (faceName(named, i) != faceName(without, i) && sources.count(faceName(named, i))) {
+            ++gained;
+        }
+    }
+    EXPECT_EQ(gained, fallback.named());
 }
 
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)

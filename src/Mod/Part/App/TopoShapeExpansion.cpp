@@ -207,6 +207,7 @@
 #include "TopoShapeRepair.h"
 #include "TopoShapeCache.h"
 #include "TopoShapeMapper.h"
+#include "TopoShapeMatch.h"
 #include "NamingHash.h"
 #include "NameSetOrder.h"
 #include "FaceMaker.h"
@@ -17653,6 +17654,27 @@ struct MapperBooleanJoin: Part::TopoShape::Mapper
 };
 }  // namespace
 
+namespace
+{
+/** Whether element \a index of \a type of \a input holds a bare match name: one `MLN` section
+ * without the index flag, the form the solver's retired-id rule (I-C5, ElementSolver.cpp) acts on.
+ * A boolean's face or edge with one source takes the source's name as it is, so the image of such
+ * a source would break as "retired" once its producer gives it a fresh id, where the edge-built
+ * name still reaches a warned guess (ListSwapTwinsThickenA cA, ops#1460) */
+bool isMatchNamed(const TopoShape& input, TopAbs_ShapeEnum type, int index)
+{
+    const Data::MappedName name = input.getMappedName(
+        Data::IndexedName::fromConst(TopoShape::shapeName(type).c_str(), index)
+    );
+    if (!name) {
+        return false;
+    }
+    const auto& sections = name.getDecodedMappedName();
+    return sections.size() == 1 && sections.front().opCode == matchOpCode
+        && !sections.front().hasMapperFlag(Data::MAPPER_FLAG_INDEX);
+}
+}  // namespace
+
 MapperOrphanFaces::MapperOrphanFaces(
     const TopoShape::Mapper& inner,
     const std::vector<TopoShape>& inputs,
@@ -17686,6 +17708,7 @@ void MapperOrphanFaces::matchOrphanFaces(
     {
         TopoDS_Face face;
         size_t input;
+        bool matchNamed;
     };
     std::vector<Orphan> orphans;
     TopTools_MapOfShape seen;
@@ -17706,7 +17729,7 @@ void MapperOrphanFaces::matchOrphanFaces(
                     }
                 }
                 if (made.empty() && seen.Add(face) && !isDeleted(face)) {
-                    orphans.push_back({TopoDS::Face(face), i});
+                    orphans.push_back({TopoDS::Face(face), i, isMatchNamed(inputs[i], TopAbs_FACE, j)});
                 }
             }
         }
@@ -17763,6 +17786,10 @@ void MapperOrphanFaces::matchOrphanFaces(
                 }
             }
             if (ties) {
+                continue;
+            }
+            // It owns the face, so no other orphan takes it, but its name isn't handed on
+            if (orphans[first].matchNamed) {
                 continue;
             }
             const TopoDS_Shape& source = orphans[first].face;
@@ -17883,6 +17910,7 @@ void MapperOrphanFaces::matchOrphanEdges(
         {
             TopoDS_Edge edge;
             size_t input;
+            bool matchNamed;
         };
         std::vector<Orphan> orphans;
         TopTools_MapOfShape seen;
@@ -17916,7 +17944,7 @@ void MapperOrphanFaces::matchOrphanEdges(
                     if (BRep_Tool::Degenerated(edge) || isDeleted(edge)) {
                         continue;
                     }
-                    orphans.push_back({edge, i});
+                    orphans.push_back({edge, i, isMatchNamed(inputs[i], TopAbs_EDGE, j)});
                 }
             }
         }
@@ -17997,6 +18025,10 @@ void MapperOrphanFaces::matchOrphanEdges(
                 }
             }
             if (ties) {
+                continue;
+            }
+            // It owns the edge, so no other orphan takes it, but its name isn't handed on
+            if (orphans[first].matchNamed) {
                 continue;
             }
             TopTools_ListOfShape one;

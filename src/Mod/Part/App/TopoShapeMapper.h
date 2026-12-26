@@ -69,6 +69,10 @@ namespace Part
  * not in the result as it is and not degenerate takes the one unclaimed result edge on its curve
  * handle and location whose range lies inside its own, when no other result edge (claimed, or on
  * another curve) lies on it; its image then keeps its name.
+ *
+ * A source whose name in its input is a bare match name (one `MLN` section, TopoShapeMatch.h) owns
+ * its image as any other, but the image keeps its edge-built name (ops#1460): handed on, the name
+ * would break as retired when the producer gives the source a fresh id.
  */
 struct PartExport MapperOrphanFaces: TopoShape::Mapper
 {
