@@ -525,6 +525,27 @@ bool SketchObject::retryFromTurnedStart()
         return line->getEndPoint() - line->getStartPoint();
     };
 
+    // whether the pair is drawn at the other right angle
+    auto onSaddle = [&](const Constraint* c, double drawnProduct) {
+        const Base::Vector3d a = direction(lineAt(c->First));
+        const Base::Vector3d b = direction(lineAt(c->Second));
+        const double off = c->Type == Parallel ? std::abs(a.x * b.x + a.y * b.y) / drawnProduct
+                                               : std::abs(a.x * b.y - a.y * b.x) / drawnProduct;
+        return off < band;
+    };
+    // A line held to an external edge is not turned: which way Onshape's edge runs is not known
+    // here, and about half would land on the other branch with no warning. The sketch is solved
+    // around with its warning instead (as in 2.4.0), until the retry knows the edge's direction.
+    // Every constraint is read, since turning a sketch pair's line could settle the edge's pair.
+    for (int index = 0; index < count; ++index) {
+        const Constraint* c = constraints[index];
+        double drawnProduct = 0.0;
+        if ((c->First <= GeoEnum::RefExt || c->Second <= GeoEnum::RefExt)
+            && linePair(*this, solvedSketch, index, c, drawnProduct) && onSaddle(c, drawnProduct)) {
+            return false;
+        }
+    }
+
     struct Candidate
     {
         int index;  // the constraint, 0-based
@@ -548,11 +569,7 @@ bool SketchObject::retryFromTurnedStart()
         if (!linePair(*this, solvedSketch, index, c, drawnProduct)) {
             continue;
         }
-        const Base::Vector3d a = direction(lineAt(c->First));
-        const Base::Vector3d b = direction(lineAt(c->Second));
-        const double off = c->Type == Parallel ? std::abs(a.x * b.x + a.y * b.y) / drawnProduct
-                                               : std::abs(a.x * b.y - a.y * b.x) / drawnProduct;
-        if (!(off < band)) {
+        if (!onSaddle(c, drawnProduct)) {
             continue;
         }
         // (a) an external line of the pair whose source turned, while the other line met the
