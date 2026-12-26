@@ -231,7 +231,8 @@ namespace
 // it is one face.
 // 29: ops#1303, a boolean input face that OCCT reports neither modified nor deleted, while a
 // trimmed piece of it is in the result, names that piece from the input face (it had a name built
-// from its edges), and the edges and faces named from it follow.
+// from its edges), and the edges and faces named from it follow. A face whose name is a bare match
+// name (MLN, a primitive's or a script shape's) hands no name on (ops#1460).
 constexpr int ForkNamingRevision = 29;
 
 // The `.N<n>` of the element map version: the form interned names are saved in (ops#6). 2: the
