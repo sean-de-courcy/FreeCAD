@@ -1506,7 +1506,10 @@ static void retargetDeletedEnds(
             if (hasCarrier) {
                 moveInPlace();
             }
-            continue;  // on a B-spline `createNewConstraintsForTrim` handles and reports it
+            else if (c->Type != Sketcher::Angle && !c->involvesGeoIdAndPosId(GeoId, PointPos::none)) {
+                out.released.push_back(id);
+            }
+            continue;  // the others on a B-spline: `createNewConstraintsForTrim` handles and reports them
         }
         if (staysOnCurve(c)) {
             continue;

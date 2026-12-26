@@ -1142,6 +1142,43 @@ class TestSketchTrimOrphanGui(SketchSplitTestCase):
         self.assertEqual(self.points(), [])
         self.assertEqual(self.sketch.DoF, 8)  # two free lines
 
+    def notified(self, text):
+        """The entries of the notification area that hold `text`: a user warning goes only there. The area
+        fills its list when its menu opens, some time after the warning."""
+        from PySide6 import QtWidgets
+
+        area = FreeCADGui.getMainWindow().statusBar().findChild(QtWidgets.QPushButton, "notificationArea")
+        for _ in range(20):
+            area.menu().popup(QtCore.QPoint(0, 0))
+            self.flush_gui(100)
+            trees = area.menu().findChildren(QtWidgets.QTreeWidget)
+            items = [t.topLevelItem(i) for t in trees for i in range(t.topLevelItemCount())]
+            found = [item.text(2) for item in items if text in item.text(2)]
+            area.menu().close()  # empties the list
+            if found:
+                return found
+        return []
+
+    def test_a_constraint_lost_at_a_splines_end_is_reported(self):
+        """A B-spline leaves no point: a tangency of two other curves at its removed end goes, and Trim says so."""
+        spline = Part.BSplineCurve()
+        spline.interpolate([V(0, 0, 0), V(10, 3, 0), V(20, 2, 0), V(30, 0, 0)])
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Spline")
+        sketch.addGeometry(spline)
+        sketch.addGeometry(Part.LineSegment(V(25, -10, 0), V(25, 10, 0)))
+        for y in (5, -5):
+            circle = Part.Circle(V(30, y, 0), V(0, 0, 1), 5)
+            sketch.addGeometry(Part.ArcOfCircle(circle, -math.pi / 3, math.pi / 3))
+        sketch.addConstraint([Sketcher.Constraint("Block", 1), Sketcher.Constraint("Block", 2)])
+        i = sketch.addConstraint(Sketcher.Constraint("TangentViaPoint", 2, 3, 0, 2))
+        sketch.renameConstraint(i, "viaEnd")
+        self.doc.recompute()
+        sketch.trim(0, V(28, 0.6, 0))
+        self.flush_gui(200)
+        self.assertAlmostEqual(sketch.Geometry[0].EndPoint.x, 25.0, delta=1e-6)
+        self.assertNotIn("viaEnd", [c.Name for c in sketch.Constraints])
+        self.assertEqual(len(self.notified("(viaEnd)")), 1)
+
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):
     """Onshape SK23-SK25: Trim at two crossing lines, at a corner, at a centre and at an arc's end
