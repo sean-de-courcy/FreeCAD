@@ -20,6 +20,7 @@ SET(Test_SRCS
     TestGui.py
     TestVariablesPanelGui.py
     TestCardFormsGui.py
+    TestGuiGapsGui.py
     TestOnshapeNavigationGui.py
     UnicodeTests.py
     UnitTests.py

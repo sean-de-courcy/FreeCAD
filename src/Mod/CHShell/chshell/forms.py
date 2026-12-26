@@ -1354,7 +1354,7 @@ def _headers(panel):
             for frame in util.descendants(box, QtWidgets.QFrame, direct=True):
                 buttons = util.descendants(frame, QtWidgets.QToolButton, direct=True)
                 if buttons and buttons[0].text():
-                    out.append((box.y(), frame, buttons[0].text()))
+                    out.append((box.y(), frame, buttons[0].text(), box))
         break
     out.sort(key=lambda t: t[0])
     return out
@@ -1364,9 +1364,14 @@ def tidy(panel):
     """Called while a dialog shows. Returns the dialog's title: the first box's header, which
     the card shows on its own top edge instead. Pick lists get the height of what they hold."""
     title = ""
-    for _y, frame, text in _headers(panel):
+    for _y, frame, text, box in _headers(panel):
         title = text.replace("&", "")
-        if not frame.isHidden():
+        # The header goes with its fold button: a box folded by its dialog (TechDraw's line
+        # decoration with no edges named) is opened first, and the header hides only once the box
+        # shows (ops#1447). Gui::TaskView::TaskBox::showGroupBox opens it at its layout's height.
+        if box.property("groupVisible") is False:
+            QtCore.QMetaObject.invokeMethod(box, "showGroupBox")
+        if box.property("groupVisible") is not False and not frame.isHidden():
             frame.hide()
         break
     # one walk for all the names (a walk per name cost the card 2 ms each time it tidied)
