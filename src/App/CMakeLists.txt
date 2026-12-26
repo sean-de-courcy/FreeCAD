@@ -401,6 +401,7 @@ SET(FreeCADApp_HPP_SRCS
     Services.h
     StringHasher.h
     MainThreadSignal.h
+    RecomputeCall.h
     RecomputeThread.h
 )
 

@@ -425,6 +425,11 @@ void DocumentObject::unfreeze(bool noRecompute)
     touch(noRecompute);
 }
 
+bool DocumentObject::retriesOnFileInputs() const
+{
+    return Document::fileInputRetryEveryFeature();
+}
+
 bool DocumentObject::isTouched() const
 {
     return ExpressionEngine.isTouched() || StatusBits.test(ObjectStatus::Touch);

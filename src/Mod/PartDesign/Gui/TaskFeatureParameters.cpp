@@ -76,6 +76,7 @@
 #include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/FeatureAddSub.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
+#include <Mod/PartDesign/App/FeatureDressUp.h>
 #include <Mod/PartDesign/App/FeatureExtrude.h>
 #include <Mod/PartDesign/App/FeatureHelix.h>
 #include <Mod/PartDesign/App/FeatureLoft.h>
@@ -3144,6 +3145,67 @@ void TaskDlgFeatureParameters::updateTitle()
             title->setProperty("featureInError", invalid);
         }
     }
+    updateRetryButton(feature, box, invalid);
+}
+
+void TaskDlgFeatureParameters::updateRetryButton(
+    App::DocumentObject* feature,
+    Gui::TaskView::TaskBox* box,
+    bool invalid
+)
+{
+    std::size_t count = 0;
+    if (invalid && feature->retriesOnFileInputs()) {
+        count = feature->getDocument()->fileInputsOf(feature).size();
+    }
+    // A dress-up's is made with its dialog, hidden: the shell's card places what is there when the
+    // dialog opens (chshell/formspecs/dressup.py), and folds a later control away under "More"
+    if (!retryButton && (count > 0 || feature->isDerivedFrom<PartDesign::DressUp>())) {
+        retryButton = new QPushButton(tr("Recompute Object"), box);
+        retryButton->setObjectName(QStringLiteral("recomputeObjectButton"));
+        retryButton->hide();
+        box->groupLayout()->addWidget(retryButton);
+        App::DocumentObjectT featureT(feature);
+        QObject::connect(retryButton, &QPushButton::clicked, box, [this, featureT]() {
+            App::DocumentObject* feat = featureT.getObject();
+            if (!feat || !feat->isAttachedToDocument()) {
+                return;
+            }
+            const std::size_t inputs = feat->getDocument()->fileInputsOf(feat).size();
+            Gui::getMainWindow()->showMessage(
+                tr("Recomputing the %1 features before %2 that hold the shapes read from the file")
+                    .arg(inputs)
+                    .arg(QString::fromUtf8(feat->Label.getValue()))
+            );
+            const QPointer<TaskDlgFeatureParameters> self(this);
+            // In the dialog's transaction: Cancel brings the file's shapes back
+            feat->getDocument()->recomputeWithFileInputs(feat);
+            Gui::getMainWindow()->showMessage(QString());
+            // A recompute of minutes handles events: the dialog or the feature may be gone
+            feat = featureT.getObject();
+            if (!self || !feat || !feat->isAttachedToDocument()) {
+                return;
+            }
+            if (auto pd = freecad_cast<PartDesign::Feature*>(feat)) {
+                pd->recomputePreview();
+                ViewProviderBody::recomputeEditTail(pd);
+            }
+            updateTitle();
+        });
+    }
+    if (!retryButton) {
+        return;
+    }
+    if (count == 0) {
+        retryButton->hide();
+        return;
+    }
+    retryButton->setToolTip(
+        tr("Recomputes the %1 features before it that still hold the shapes read from the file, "
+           "which this feature refuses on, and tries it again")
+            .arg(count)
+    );
+    retryButton->show();
 }
 
 namespace

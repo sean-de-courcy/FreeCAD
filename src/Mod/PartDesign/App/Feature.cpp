@@ -1447,6 +1447,7 @@ void ResultCheck::stopIfPastTheLimit(const char* step)
 App::DocumentObjectExecReturn* Feature::recompute()
 {
     failedElsewhere = false;
+    budgetStopped = false;  // set again by this run's budget (ops#1491)
     DeletePart::setLocked(this, false);
     booleanInputsValid = false;
     // The result this recompute may find again: then its check has nothing new to read
@@ -1611,6 +1612,7 @@ App::DocumentObjectExecReturn* Feature::recompute()
     }
     // A call the limit or Esc stopped fails the feature, whatever its code made of it (kernel-4)
     if (const std::string fired = budget.fired(); !fired.empty()) {
+        budgetStopped = true;
         delete ret;
         ret = new App::DocumentObjectExecReturn(fired, this);
     }
