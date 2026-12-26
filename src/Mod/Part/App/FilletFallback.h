@@ -41,6 +41,9 @@
 #include <TopoDS_Shape.hxx>
 #include <TopTools_DataMapOfShapeReal.hxx>
 
+class Message_ProgressRange;
+class Message_ProgressScope;
+
 namespace Data
 {
 struct MakerReplacements;
@@ -1031,6 +1034,26 @@ public:
 
 private:
     bool outer;
+};
+
+/** The cancel of a KernelBudget::run() for the constructions (ops#1496): made first in the work of
+ * each run() that calls into them, on the work's range. It opens one Message_ProgressScope on the
+ * range for the whole work (a range is spent by its first scope), whose steps the route under an
+ * overhang passes to its Booleans, and before whose tries it stops once the run is cancelled (past
+ * the feature's time limit, the memory ceiling, Esc), so an abandoned worker ends instead of
+ * running every remaining try and route. A scope made where one is open (a nested run(), whose
+ * range is empty) keeps the open one.
+ */
+class PartExport CancelScope
+{
+public:
+    explicit CancelScope(const Message_ProgressRange& range);
+    ~CancelScope();
+    CancelScope(const CancelScope&) = delete;
+    CancelScope& operator=(const CancelScope&) = delete;
+
+private:
+    std::unique_ptr<Message_ProgressScope> scope;
 };
 
 /** A fillet built inside another's Shape write (the fillet witness, ops#1385 S4): saves this
