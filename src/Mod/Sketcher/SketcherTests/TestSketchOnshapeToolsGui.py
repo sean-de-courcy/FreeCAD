@@ -22,6 +22,7 @@ Designed geometry, closed-form expectations:
 """
 
 import math
+import os
 
 import FreeCAD
 import Part
@@ -1058,6 +1059,71 @@ class TestSketchTrimCrossingGui(SketchSplitTestCase):
         circles = [g for g in self.sketch.Geometry if isinstance(g, Part.Circle)]
         self.assertEqual(len(circles), 1, "Expected the circle whole")
         self.assertEqual(self.modals["seen"], [])
+
+
+class TestSketchTrimOrphanGui(SketchSplitTestCase):
+    """ops#1455, rule G: a dimensioned end trimmed away by a click stays as a construction point with
+    its dimension; one undo brings the end back, and deleting the dimension takes the point along."""
+
+    def build(self):
+        self.sketch.addGeometry(Part.LineSegment(V(0, 5, 0), V(10, 5, 0)), False)
+        self.sketch.addGeometry(Part.LineSegment(V(6, 0, 0), V(6, 10, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Block", 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 0))
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, 0, 1, 5.0))
+        i = self.sketch.addConstraint(Sketcher.Constraint("DistanceX", -1, 1, 0, 2, 10.0))
+        self.sketch.renameConstraint(i, "x")
+
+    def points(self):
+        return [
+            (g.X, g.Y, self.sketch.getConstruction(i))
+            for i, g in enumerate(self.sketch.Geometry)
+            if isinstance(g, Part.Point)
+        ]
+
+    def index(self):
+        found = [i for i, c in enumerate(self.sketch.Constraints) if c.Name == "x"]
+        return found[0] if found else None
+
+    def trim_the_end(self):
+        self.modals = self.answer_modals()
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_Trimming")
+        self.flush_gui(200)
+        self.trace((9.0, 5), (8.6, 5), (8.2, 5))
+        self.require_preselection()
+        self.click_at(8.2, 5.0)
+        self.flush_gui(200)
+        self.assertTrue(
+            self.has_line(V(0, 5, 0), V(6, 5, 0)), f"Expected the end's piece gone: {self.sketch.Geometry}"
+        )
+
+    def test_the_end_stays_as_a_point_and_one_undo_brings_it_back(self):
+        self.trim_the_end()
+        points = self.points()
+        self.assertEqual(len(points), 1)
+        self.assertLess(math.hypot(points[0][0] - 10, points[0][1] - 5), 1e-6)
+        self.assertTrue(points[0][2], "Expected a construction point")
+        self.assertIsNotNone(self.index(), "Expected the dimension kept")
+        picture = os.environ.get("FC_TEST_TRIM_PICTURE")
+        if picture:
+            self.view.saveImage(picture, 900, 700, "Current")
+        self.sketch.Document.undo()
+        self.flush_gui(200)
+        self.assertTrue(self.has_line(V(0, 5, 0), V(10, 5, 0)), f"{self.sketch.Geometry}")
+        self.assertEqual(self.points(), [])
+        self.assertIsNotNone(self.index())
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_deleting_the_dimension_deletes_the_point(self):
+        self.trim_the_end()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.index() + 1}")
+        FreeCADGui.runCommand("Std_Delete")
+        self.flush_gui(200)
+        self.assertIsNone(self.index())
+        self.assertEqual(self.points(), [])
+        self.assertTrue(self.has_line(V(0, 5, 0), V(6, 5, 0)), f"{self.sketch.Geometry}")
 
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):

@@ -241,6 +241,13 @@ int SketchObject::delGeometry(int GeoId, DeleteOptions options)
         return -1;
     }
 
+    // FreeCAD-CH (ops#1455): the points that Trim left on the curve go with it
+    if (const std::vector<int> trimPoints = getTrimPointsOf({GeoId}); !trimPoints.empty()) {
+        delGeometriesExclusiveList(trimPoints, DeleteOption::NoSolve);
+        GeoId -= static_cast<int>(
+            std::ranges::count_if(trimPoints, [GeoId](int point) { return point < GeoId; }));
+    }
+
     if (options.testFlag(DeleteOption::IncludeInternalGeometry) && hasInternalGeometry(getGeometry(GeoId))) {
         // Only for supported types
         this->deleteUnusedInternalGeometry(GeoId, true);
@@ -287,6 +294,108 @@ int SketchObject::delGeometry(int GeoId, DeleteOptions options)
     }
 
     return 0;
+}
+
+// FreeCAD-CH (ops#1455): Trim's marks, kept in the saved constraint's MetaData. The first is on the tie that
+// holds a point Trim left on its curve, so that a point the user drew is never taken for one; the second is
+// on the tie of a new end to its cutter, which goes with that end when a later cut takes it.
+static constexpr const char* trimPointMark = "{\"trimPoint\":true}";
+static constexpr const char* trimCutMark = "{\"trimCut\":true}";
+
+void SketchObject::markTrimPointTie(Constraint& tie)
+{
+    tie.MetaData = trimPointMark;
+}
+
+void SketchObject::markTrimCutTie(Constraint& tie)
+{
+    tie.MetaData = trimCutMark;
+}
+
+bool SketchObject::isTrimCutTie(const Constraint& tie)
+{
+    return tie.Type == PointOnObject && tie.MetaData == trimCutMark;
+}
+
+void SketchObject::clearTrimMark(Constraint& tie)
+{
+    if (tie.MetaData == trimPointMark || tie.MetaData == trimCutMark) {
+        tie.MetaData.clear();
+    }
+}
+
+static bool isTrimPointTie(const SketchObject* obj, const Constraint* c)
+{
+    if (c->Type != PointOnObject || c->MetaData != trimPointMark || c->First < 0) {
+        return false;
+    }
+    const auto* geo = obj->getGeometry(c->First);
+    return geo && geo->is<Part::GeomPoint>() && GeometryFacade::getConstruction(geo);
+}
+
+std::vector<int> SketchObject::getTrimPointsOf(const std::vector<int>& geoIds) const
+{
+    std::map<int, bool> goes;  // point -> all the curves it was left on are in geoIds
+    for (const auto* c : Constraints.getValues()) {
+        if (isTrimPointTie(this, c)) {
+            const bool deleted = std::ranges::find(geoIds, c->Second) != geoIds.end();
+            auto [it, isNew] = goes.try_emplace(c->First, deleted);
+            it->second = it->second && deleted;
+        }
+    }
+    std::vector<int> points;
+    for (const auto& [point, all] : goes) {
+        if (all && std::ranges::find(geoIds, point) == geoIds.end()) {
+            points.push_back(point);
+        }
+    }
+    return points;
+}
+
+std::set<long> SketchObject::getUsedTrimPointIds() const
+{
+    std::set<int> points;
+    std::set<int> used;
+    for (const auto* c : Constraints.getValues()) {
+        if (isTrimPointTie(this, c)) {
+            points.insert(c->First);
+            continue;
+        }
+        for (int i = 0; c->hasElement(i); ++i) {
+            used.insert(c->getGeoId(i));
+        }
+    }
+    std::set<long> ids;
+    for (int point : points) {
+        long id = 0;
+        if (used.contains(point) && getGeometryId(point, id) == 0) {
+            ids.insert(id);
+        }
+    }
+    return ids;
+}
+
+std::vector<int> SketchObject::getLooseTrimPoints(const std::set<long>& usedBefore) const
+{
+    std::vector<int> loose;
+    if (usedBefore.empty()) {
+        return loose;
+    }
+    std::set<int> used;
+    for (const auto* c : Constraints.getValues()) {
+        if (!isTrimPointTie(this, c)) {
+            for (int i = 0; c->hasElement(i); ++i) {
+                used.insert(c->getGeoId(i));
+            }
+        }
+    }
+    for (int point = 0; point <= getHighestCurveIndex(); ++point) {
+        long id = 0;
+        if (!used.contains(point) && getGeometryId(point, id) == 0 && usedBefore.contains(id)) {
+            loose.push_back(point);
+        }
+    }
+    return loose;
 }
 
 int SketchObject::delGeometriesExclusiveList(const std::vector<int>& GeoIds, DeleteOptions options)
