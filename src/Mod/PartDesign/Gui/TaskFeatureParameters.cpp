@@ -76,6 +76,7 @@
 #include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/FeatureAddSub.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
+#include <Mod/PartDesign/App/FeatureDressUp.h>
 #include <Mod/PartDesign/App/FeatureExtrude.h>
 #include <Mod/PartDesign/App/FeatureHelix.h>
 #include <Mod/PartDesign/App/FeatureLoft.h>
@@ -3157,14 +3158,12 @@ void TaskDlgFeatureParameters::updateRetryButton(
     if (invalid && feature->retriesOnFileInputs()) {
         count = feature->getDocument()->fileInputsOf(feature).size();
     }
-    if (count == 0) {
-        if (retryButton) {
-            retryButton->hide();
-        }
-        return;
-    }
-    if (!retryButton) {
-        retryButton = new QPushButton(box);
+    // A dress-up's is made with its dialog, hidden: the shell's card places what is there when the
+    // dialog opens (chshell/formspecs/dressup.py), and folds a later control away under "More"
+    if (!retryButton && (count > 0 || feature->isDerivedFrom<PartDesign::DressUp>())) {
+        retryButton = new QPushButton(tr("Recompute Object"), box);
+        retryButton->setObjectName(QStringLiteral("recomputeObjectButton"));
+        retryButton->hide();
         box->groupLayout()->addWidget(retryButton);
         App::DocumentObjectT featureT(feature);
         QObject::connect(retryButton, &QPushButton::clicked, box, [this, featureT]() {
@@ -3188,9 +3187,17 @@ void TaskDlgFeatureParameters::updateRetryButton(
             updateTitle();
         });
     }
-    retryButton->setText(tr("Recompute the %1 features before it and try again").arg(count));
+    if (!retryButton) {
+        return;
+    }
+    if (count == 0) {
+        retryButton->hide();
+        return;
+    }
     retryButton->setToolTip(
-        tr("They still hold the shapes read from the file, which this feature refuses on")
+        tr("Recomputes the %1 features before it that still hold the shapes read from the file, "
+           "which this feature refuses on, and tries it again")
+            .arg(count)
     );
     retryButton->show();
 }

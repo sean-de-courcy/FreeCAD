@@ -6305,7 +6305,7 @@ int Document::fileInputRetryPolicy()
     ParameterGrp::handle hGrp =
         GetApplication().GetParameterGroupByPath("User parameter:BaseApp/Preferences/Document");
     // Absent: Auto without a GUI (the gate, the rebuilds, scripts), Ask with one, where a wait of
-    // minutes nobody asked for is worse than one more click (ops#1491, c909 12-24)
+    // minutes nobody asked for is worse than one more click (ops#1491; S13, Sean 12-26)
     const QCoreApplication* app = QCoreApplication::instance();
     const bool gui = app && app->inherits("QApplication");
     return static_cast<int>(std::clamp<long>(hGrp->GetInt("RetryOnFileInputs", gui ? 1 : 2), 0, 2));
@@ -6461,7 +6461,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
     const auto askText = [&]() {
         return " Objects before it hold the shapes read from the file ("
             + std::to_string(inputs.size())
-            + "): Recompute (Ctrl+Shift+R) with it selected recomputes them and tries again.";
+            + "): Recompute Object (Ctrl+Shift+R with it selected) recomputes them and tries again.";
     };
     const auto hold = [&](DocumentObjectExecReturn* ret, bool print) {
         ret->Which = Feat;

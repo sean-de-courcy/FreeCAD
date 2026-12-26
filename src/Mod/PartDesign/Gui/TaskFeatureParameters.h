@@ -368,8 +368,9 @@ protected:
     /// properly" tooltip (polish P13). Called after the feature changes or recomputes.
     void updateTitle();
     /// FreeCAD-CH (ops#1491): while the feature refuses on inputs that still hold the shapes read
-    /// from the file (policy Ask, the GUI's default), a button under the title recomputes them,
-    /// and what lies between, and tries again. Called from updateTitle().
+    /// from the file (policy Ask, the GUI's default), a "Recompute Object" button under the
+    /// title recomputes them, and what lies between, and tries again (S13). Called from
+    /// updateTitle().
     void updateRetryButton(App::DocumentObject* feature, Gui::TaskView::TaskBox* box, bool invalid);
     /// FreeCAD-CH (ops#640 polish P13, PL3a): under the Onshape keymap a pencil shown while the
     /// title row is hovered turns the title into a text box that renames the feature. Called
