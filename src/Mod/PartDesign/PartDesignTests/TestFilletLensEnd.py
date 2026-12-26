@@ -1,0 +1,299 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# FreeCAD-CH: a fillet on an arc whose end lies a sub-resolution bulge past a wall it should be
+# tangent to (ops#1471 F081 lens, notes/fillet-lens-span-cut-1471-f081.md).
+#
+# Designed geometry: a T pad (z -2..0; stem x 0..3, y 0..5; bar y 5..9, x -2..5), a lip on the stem's
+# top (x 0..3, y 4.6..5, z 0..1), and a ThroughAll pocket of two circles R 3.4 whose centres are
+# moved a distance d outward, so that each arc ends a bulge d past the stem's wall (x = 0 or x = 3):
+# the arc crosses the wall at y = 5 and at y = 5 - 2h, h = sqrt(2 R d - d^2), at about h / R rad.
+# The fillet r 0.4 on the two front arcs (z = 0, y >= 5). Onshape treats the bulge as none: the
+# round ends on its natural section y = 5, the lip's back face (Parasolid's resolution, oracle
+# ora20). Before the fix the route under an overhang counted the wall as a face the arc ends
+# against too and the round ended on the wall's plane (0.2282 removed instead of 0.2775), or the
+# fillet failed.
+#
+# The expected solid, built here by Booleans: the pocket less each arc's spandrel (the ring R to
+# R + r, z -r..0, less the round's torus), the spandrel bounded beyond the wall only where y >= 5;
+# below d 5e-7 the pocket has no lens (the Boolean merges the chord's ends into one vertex of
+# tolerance 5e-4) and the spandrel is bounded by y >= 5 alone. Below 5e-7 whole volumes are noise
+# of about 2e-4 there (that vertex), so the solids are compared by Boolean differences and tori.
+
+import math
+import os
+import tempfile
+import unittest
+
+import FreeCAD
+import Part
+
+from PartDesignTests.Scenarios import models
+
+App = FreeCAD
+V = App.Vector
+R = 3.4
+r = 0.4
+# The d list of the design's gate 1 (round 4): with a lens from 5e-7 up
+LENS_DS = (0.0, 2e-8, 2e-7, 5e-7, 2e-6, 2e-5, 5e-5, 1.6e-4)
+NO_LENS_BELOW = 5e-7
+
+
+def box(x0, x1, y0, y1, z0=-5, z1=5):
+    return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
+
+
+def spandrel(centre):
+    ring = Part.makeCylinder(R + r, r, V(centre.x, centre.y, -r)).cut(
+        Part.makeCylinder(R, r, V(centre.x, centre.y, -r))
+    )
+    return ring.cut(Part.makeTorus(R + r, r, V(centre.x, centre.y, -r)))
+
+
+def tori(shape):
+    return sorted(f.Area for f in shape.Faces if isinstance(f.Surface, Part.Toroid))
+
+
+class TestFilletLensEnd(unittest.TestCase):
+    def setUp(self):
+        self.doc = models.newDocument("PartDesignTestFilletLensEnd")
+        self.body = models.body(self.doc)
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def model(self, d, curvedLip=False):
+        body = self.body
+        t = models.sketch(
+            self.doc,
+            "T",
+            models.polygon([(0, 0), (3, 0), (3, 5), (5, 5), (5, 9), (-2, 9), (-2, 5), (0, 5)]),
+            body,
+            z=-2,
+        )
+        models.pad(body, t, 2, "TPad")
+        if curvedLip:
+            # The lip's back face a cylinder through the arcs' ends, bulging to y 5.3
+            lip = [
+                Part.LineSegment(V(0, 4.6, 0), V(3, 4.6, 0)),
+                Part.LineSegment(V(3, 4.6, 0), V(3, 5, 0)),
+                Part.Arc(V(3, 5, 0), V(1.5, 5.3, 0), V(0, 5, 0)),
+                Part.LineSegment(V(0, 5, 0), V(0, 4.6, 0)),
+            ]
+        else:
+            lip = models.rectangle(0, 4.6, 3, 5)
+        models.pad(body, models.sketch(self.doc, "Lip", lip, body, z=0), 1, "LipPad")
+        h = math.sqrt(2 * R * d - d * d)
+        self.d = d
+        self.h = h
+        self.centres = (V(-(R - d), 5 - h, 0), V(3 + R - d, 5 - h, 0))
+        self.cutSketch = models.sketch(
+            self.doc,
+            "Cut",
+            [models.circle(c.x, c.y, R) for c in self.centres],
+            body,
+            z=0,
+        )
+        pocket = models.pocketThroughAll(body, self.cutSketch, "Cutouts")
+        self.doc.recompute()
+        self.assertTrue(pocket.Shape.isValid())
+        return pocket
+
+    def frontArcs(self, shape):
+        names = [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(shape.Edges)
+            if isinstance(e.Curve, Part.Circle)
+            and abs(e.Curve.Radius - R) < 1e-9
+            and abs(e.BoundBox.ZMax) < 1e-9
+            and abs(e.BoundBox.ZMin) < 1e-9
+            and e.Length > 0.1
+        ]
+        self.assertEqual(len(names), 2, names)
+        return names
+
+    def fillet(self, pocket, edges, propagation=True):
+        fillet = self.body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (pocket, edges)
+        fillet.Radius = r
+        fillet.TangentPropagation = propagation
+        self.doc.recompute()
+        return fillet
+
+    def expected(self, pocket):
+        """The solid Onshape's round gives (see the header)"""
+        left, right = self.centres
+        if self.d < NO_LENS_BELOW:
+            tools = [spandrel(left).common(box(-10, 10, 5, 20)), spandrel(right).common(box(-10, 20, 5, 20))]
+        else:
+            tools = [
+                spandrel(left).common(box(-10, 0, -20, 20).fuse(box(-10, 10, 5, 20))),
+                spandrel(right).common(box(3, 20, -20, 20).fuse(box(-10, 20, 5, 20))),
+            ]
+        result = pocket.Shape.cut(Part.makeCompound(tools))
+        self.assertEqual(len(result.Solids), 1)
+        return result.Solids[0]
+
+    def checkOnshapes(self, base, result, expected, what):
+        self.assertTrue(result.isValid(), what)
+        self.assertEqual(len(result.Solids), 1, what)
+        self.assertLess(expected.cut(result).Volume, 1e-7, what + ": expected less result")
+        self.assertLess(result.cut(expected).Volume, 1e-7, what + ": result less expected")
+        mine = tori(result)
+        theirs = tori(expected)
+        self.assertEqual(len(mine), 2, what)
+        self.assertEqual(len(theirs), 2, what)
+        for a, b in zip(mine, theirs):
+            self.assertAlmostEqual(a, b, delta=1e-5, msg=what)
+        if self.d >= NO_LENS_BELOW:
+            self.assertAlmostEqual(
+                base.Volume - result.Volume, base.Volume - expected.Volume, delta=1e-6, msg=what
+            )
+
+    def testLensEnds(self):
+        """At every d of the list, propagation on and off: Onshape's round, ended on y = 5"""
+        for d in LENS_DS:
+            for propagation in (True, False):
+                with self.subTest(d=d, propagation=propagation):
+                    self.tearDown()
+                    self.setUp()
+                    pocket = self.model(d)
+                    self.assertEqual(len(pocket.Shape.Faces), 14 if d < NO_LENS_BELOW else (15 if d < 1e-6 else 16))
+                    fillet = self.fillet(pocket, self.frontArcs(pocket.Shape), propagation)
+                    self.assertTrue(fillet.isValid(), fillet.getStatusString())
+                    self.checkOnshapes(
+                        pocket.Shape, fillet.Shape, self.expected(pocket), "d=%g prop=%s" % (d, propagation)
+                    )
+
+    def testOneOverhangCounted(self):
+        """The route under an overhang counts the lip's face alone: the wall the arc only grazes is
+        skipped (its log line)"""
+        pocket = self.model(2e-6)
+        out = self.withLog(lambda: self.fillet(pocket, self.frontArcs(pocket.Shape)))
+        counts = [line for line in out.splitlines() if "under an overhang: " in line and "overhang plane(s)" in line]
+        self.assertTrue(counts, out[-2000:])
+        for line in counts:
+            self.assertIn("under an overhang: 1 overhang plane(s)", line)
+            self.assertNotIn("a grazed plane 0 time(s)", line)
+
+    def withLog(self, action):
+        """What `action()` prints at FilletFallback's log level through the console's std observer"""
+        if "Console" not in App.Console.GetObservers():
+            self.skipTest("no console observer to catch the log (the GUI)")
+        status = App.Console.GetStatus("Console", "Log")
+        App.Console.SetStatus("Console", "Log", True)
+        level = App.getLogLevel("FilletFallback")
+        App.setLogLevel("FilletFallback", "Log")
+        saved = os.dup(2)
+        with tempfile.TemporaryFile() as caught:
+            os.dup2(caught.fileno(), 2)
+            try:
+                action()
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+                App.Console.SetStatus("Console", "Log", bool(status))
+                App.setLogLevel("FilletFallback", level)
+            caught.seek(0)
+            return caught.read().decode("utf-8", "replace")
+
+    def skipsLogged(self, pocket):
+        """The route's count lines while the fillet on the front arcs recomputes, and the fillet"""
+        made = []
+        out = self.withLog(lambda: made.append(self.fillet(pocket, self.frontArcs(pocket.Shape))))
+        counts = [line for line in out.splitlines() if "overhang plane(s)" in line]
+        return counts, made[0]
+
+    def testPastTheBand(self):
+        """At d 2e-4 the arc crosses the wall at 1.085e-2 rad, past the grazing band (1e-2): the
+        wall is never skipped, so the route's planes are today's, and the round is not Onshape's
+        y = 5 one"""
+        pocket = self.model(2e-4)
+        counts, fillet = self.skipsLogged(pocket)
+        for line in counts:
+            self.assertIn("a grazed plane 0 time(s) skipped", line)
+        if fillet.isValid() and not fillet.Shape.isNull():
+            expected = self.expected(pocket)
+            self.assertGreater(
+                expected.cut(fillet.Shape).Volume + fillet.Shape.cut(expected).Volume, 1e-4
+            )
+
+    def testCurvedLip(self):
+        """A lip whose back face is curved: the grazed wall is the only planar face the arc's end
+        meets, so it is not skipped (the guard: no group loses its every overhang) and the route's
+        planes are today's"""
+        pocket = self.model(2e-6, curvedLip=True)
+        counts, fillet = self.skipsLogged(pocket)
+        for line in counts:
+            self.assertIn("a grazed plane 0 time(s) skipped", line)
+
+    def testSliverPickedRefuses(self):
+        """The lens's own short arc picked: the fillet still fails"""
+        pocket = self.model(2e-6)
+        shape = pocket.Shape
+        slivers = [
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(shape.Edges)
+            if isinstance(e.Curve, Part.Circle)
+            and abs(e.Curve.Radius - R) < 1e-9
+            and abs(e.BoundBox.ZMax) < 1e-9
+            and e.Length < 0.1
+        ]
+        self.assertTrue(slivers)
+        fillet = self.fillet(pocket, slivers[:1])
+        self.assertFalse(fillet.isValid())
+
+    def testPartLevel(self):
+        """Part's makeFillet on the same pocket gives the same round"""
+        for d in (2e-6, 5e-5):
+            with self.subTest(d=d):
+                self.tearDown()
+                self.setUp()
+                pocket = self.model(d)
+                shape = pocket.Shape
+                result = shape.makeFillet(r, [shape.getElement(n) for n in self.frontArcs(shape)])
+                self.checkOnshapes(shape, result, self.expected(pocket), "Part d=%g" % d)
+
+    def roundNames(self, fillet):
+        shape = fillet.Shape
+        found = []
+        for i, face in enumerate(shape.Faces):
+            if isinstance(face.Surface, Part.Toroid):
+                mapped = shape.ElementReverseMap.get("Face%d" % (i + 1))
+                found.append(sorted([mapped] if isinstance(mapped, str) else (mapped or [])))
+        self.assertEqual(len(found), 2)
+        return sorted(found)
+
+    def testNamesKept(self):
+        """The round's faces keep their names across a save and restore and a recompute, on OCCT's
+        round (d 2e-6) and on the ball's own (d 5e-5, where OCCT's end vertex grows). (An edit of d
+        is not tested: the pocket itself loses the lens side's arc name on any edit of d, before
+        and after this route: a defect of its own)"""
+        for d in (2e-6, 5e-5):
+            with self.subTest(d=d):
+                self.tearDown()
+                self.setUp()
+                self.namesKeptAt(d)
+
+    def namesKeptAt(self, d):
+        pocket = self.model(d)
+        fillet = self.fillet(pocket, self.frontArcs(pocket.Shape))
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        before = self.roundNames(fillet)
+        self.assertTrue(all(before))
+        name = fillet.Name
+        handle, path = tempfile.mkstemp(suffix=".FCStd", prefix="FilletLensEnd")
+        os.close(handle)
+        try:
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            fillet = self.doc.getObject(name)
+            self.assertEqual(self.roundNames(fillet), before, "as loaded")
+            fillet.touch()
+            self.doc.recompute()
+            self.assertEqual(self.roundNames(fillet), before, "recomputed")
+        finally:
+            App.closeDocument(self.doc.Name)
+            os.remove(path)
+            self.doc = App.newDocument("PartDesignTestFilletLensEnd")
+            self.body = models.body(self.doc)
+
