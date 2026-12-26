@@ -269,18 +269,19 @@ class TestFilletPropagation(unittest.TestCase):
 
         return pad, volume, self.edgeName(pad.Shape, test)
 
-    def torusRunOn(self, radius, span, ends):
+    def torusRunOn(self, radius, span, ends, nudge=0.0):
         """What the round of radius `radius` on the notch's top rim removes: the corner's section (rho R..R+r,
         depth below the top 0..r, outside the ball's circle) revolved over the arc's `span`, plus at each of `ends`
         tangent ends the run-on, where a point at rho has left the body once its angle past the tangent vertex
         exceeds acos(R / rho) (the wall y = R). Pappus over rho, with rho = R + r - r sin(p) so that the section's
-        height r (1 - cos p) is smooth, by the midpoint rule."""
+        height r (1 - cos p) is smooth, by the midpoint rule. `nudge` d: the arc's circle R + d about the same axis,
+        the walls still at R (nudgedNotch): the same section R + d .. R + d + r, its run-on left at acos(R / rho)."""
         R, r, n = self.NOTCH_R, radius, 20000
         step = (math.pi / 2) / n
         total = 0.0
         for i in range(n):
             p = (i + 0.5) * step
-            rho = R + r - r * math.sin(p)
+            rho = R + nudge + r - r * math.sin(p)
             height = r * (1 - math.cos(p))
             total += height * rho * (span + ends * math.acos(min(1.0, R / rho))) * r * math.cos(p)
         return total * step
@@ -329,6 +330,97 @@ class TestFilletPropagation(unittest.TestCase):
         self.assertEqual(len(fillet.Shape.Solids), 1)
         self.assertAlmostEqual(fillet.Shape.Volume, volume - self.torusRunOn(0.4, math.pi, 2), delta=1e-4)
         self.assertEqual(len(fillet.Shape.Faces), 11)
+
+    # ops#1471 F081: an edit moves a pocket's arc off its tangent with the walls by d (a micrometre): the circle,
+    # radius R + d, crosses each wall at angle acos(R / (R + d)), about sqrt(2 d / R), and notches it over
+    # sqrt(2 R d). OCCT's contour still carries on into the wall (under 1e-2 rad), so the run-on is the same rule.
+    def nudgedNotch(self, d):
+        """notchPad's plate, then a through-all pocket of the circle of radius R + d about the notch's centre, from
+        the top: the walls stay at y = +-R. Returns the pocket, its volume and the name of its top arc."""
+        pad, volume, _ = self.notchPad()
+        R, rho = self.NOTCH_R, self.NOTCH_R + d
+        # two arcs of the circle, their joints at angle pi +- 0.5 in the channel's void, so the top arc is one edge
+        circle = Part.Circle(V(0, 0, 0), V(0, 0, 1), rho)
+        arcs = [Part.ArcOfCircle(circle, math.pi - 0.5, math.pi + 0.5), Part.ArcOfCircle(circle, math.pi + 0.5, 3 * math.pi - 0.5)]
+        sketch = models.sketch(self.doc, "Nudge", arcs, self.body, z=10)
+        pocket = models.pocketThroughAll(self.body, sketch)
+        self.doc.recompute()
+        self.assertTrue(pocket.isValid(), pocket.getStatusString())
+        # removed: the half annulus (x >= 0) and, behind the walls, the circle's two half segments past y = +-R
+        side = math.sqrt(rho * rho - R * R)
+        cut = math.pi * (rho * rho - R * R) / 2 + rho * rho * math.acos(R / rho) - R * side
+        volume -= 10 * cut
+        self.assertAlmostEqual(pocket.Shape.Volume, volume, delta=1e-6)
+
+        def test(edge):
+            return (
+                isinstance(edge.Curve, Part.Circle)
+                and abs(edge.Curve.Radius - rho) < 1e-9
+                and edge.BoundBox.ZMin > 9.999
+            )
+
+        return pocket, volume, [self.edgeName(pocket.Shape, test)]
+
+    def assertNudgedRunOn(self, d, radius=0.4):
+        """The round runs on as at d = 0: the torus about the axis, R + d + r from it, removing torusRunOn's
+        section at R + d out to where it leaves the walls at R."""
+        pocket, volume, arcs = self.nudgedNotch(d)
+        fillet = self.fillet(pocket, arcs, radius=radius, TangentPropagation=False)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        shape = fillet.Shape
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        R = self.NOTCH_R
+        # the round's exact removal at R + d, within 1e-5 (measured: under 1e-5 short, growing with d; a missing run-on
+        # is about 0.03, a tooth 5e-5, d's own shift 7e-5 at d 1e-4)
+        self.assertAlmostEqual(shape.Volume, volume - self.torusRunOn(radius, math.pi, 2, nudge=d), delta=1e-5)
+        # the walls' top edges sharp again where the run-on leaves them, as at d = 0
+        leave = -math.sqrt((R + d + radius) ** 2 - R ** 2)
+        for y in (R, -R):
+            sharp = [
+                e
+                for e in shape.Edges
+                if isinstance(e.Curve, Part.Line)
+                and abs(e.BoundBox.ZMin - 10) < 1e-6
+                and abs(e.BoundBox.ZMax - 10) < 1e-6
+                and abs(e.BoundBox.YMin - y) < 1e-6
+                and abs(e.BoundBox.YMax - y) < 1e-6
+                and e.BoundBox.XMin < -19.999
+            ]
+            self.assertEqual(len(sharp), 1, y)
+            self.assertAlmostEqual(sharp[0].BoundBox.XMax, leave, delta=1e-4)
+        tori = [f for f in shape.Faces if isinstance(f.Surface, Part.Toroid)]
+        self.assertEqual(len(tori), 1)
+        self.assertAlmostEqual(tori[0].Surface.MajorRadius, R + d + radius, delta=1e-9)
+        self.assertAlmostEqual(tori[0].Surface.MinorRadius, radius, delta=1e-9)
+        # planes, the pocket's and the pad's cylinders and the torus only: no approximated piece of OCCT's round
+        self.assertEqual([f for f in shape.Faces if not isinstance(f.Surface, (Part.Plane, Part.Cylinder, Part.Toroid))], [])
+        return fillet
+
+    def testOffOnANudgedHollowArcRunsOnInTheTangentBand(self):
+        """d 4e-7 crosses at 4e-4 rad: tangent to the run-on's test (1e-7 on the dot, 4.5e-4 rad), a slight corner to
+        the fillet's kink check (1e-4 rad). Below about 2e-7 the pocket itself merges the bulge (OCCT's 1e-7)."""
+        self.assertNudgedRunOn(4e-7)
+
+    def testOffOnANudgedHollowArcRunsOn(self):
+        """F081's bulge: d 1.2266e-6 crosses at 7e-4 rad (0.04 deg)."""
+        self.assertNudgedRunOn(1.2266e-6)
+
+    def testOffOnANudgedHollowArcRunsOnFurther(self):
+        """d 1e-4 crosses at 6.3e-3 rad, still under OCCT's 1e-2: the same run-on."""
+        self.assertNudgedRunOn(1e-4)
+
+    def testOffOnANudgedHollowArcJustInsideTheBound(self):
+        """d 2.4e-4 crosses at 9.8e-3 rad, just under the 1e-2 bound: the run-on."""
+        self.assertNudgedRunOn(2.4e-4)
+
+    def testOffOnANudgedHollowArcJustPastTheBoundStops(self):
+        """d 2.6e-4 crosses at 1.02e-2 rad, just over ChFi3d's angular tolerance: the column would not continue the
+        torus, so it stays the arc run-on's refusal (Onshape's result there is the oracle's question)."""
+        pocket, volume, arcs = self.nudgedNotch(2.6e-4)
+        fillet = self.fillet(pocket, arcs, radius=0.4, TangentPropagation=False)
+        self.assertFalse(fillet.isValid())
+        self.assertIn("a fillet's arc between a flat face and a hollow cylinder", fillet.getStatusString())
 
     def testOffOnAHollowArcOnTheBottomFace(self):
         """The same rim on the bottom face: the plane's outside looks down the axis."""

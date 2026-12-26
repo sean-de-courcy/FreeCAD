@@ -1618,6 +1618,7 @@ class FilledRecessTest(unittest.TestCase):
     feature fails naming the edge.
     """
 
+    doc = None  # the document InvalidDressUpTest.setUp opens
     setUp = InvalidDressUpTest.setUp
     tearDown = InvalidDressUpTest.tearDown
     dressUp = InvalidDressUpTest.dressUp
@@ -1836,11 +1837,11 @@ class FilledRecessTest(unittest.TestCase):
         )
         for name, (block, at, convex, removed, concave, added) in (("floor", floor), ("top", top)):
             base = dimpled(block, *at)
-            dimple = block.cut(base)
-            edges = [edge_between(base, *convex), edge_between(base, *concave)]
+            dimple = block.cut(base)  # pylint: disable=no-member
+            edges = [edge_between(base, *convex), edge_between(base, *concave)]  # pylint: disable=not-an-iterable
             for kind in ("Chamfer", "Fillet"):
                 with self.subTest(face=name, kind=kind):
-                    dressed = block.cut(removed(kind, 2.5)).fuse(added(kind, 1))
+                    dressed = block.cut(removed(kind, 2.5)).fuse(added(kind, 1))  # pylint: disable=no-member
                     feature = self.dressUp(kind, base, edges, [(2.5, 2.5), (1, 1)])
                     self.assertExactOrFails(feature, base, edges[0], dressed.cut(dimple).Volume)
 
@@ -2217,6 +2218,7 @@ class BridgedRecessTest(unittest.TestCase):
     edge r 2; the right result is the plain block's round with the feature applied afterwards.
     """
 
+    doc = None  # the document InvalidDressUpTest.setUp opens
     setUp = InvalidDressUpTest.setUp
     tearDown = InvalidDressUpTest.tearDown
 
@@ -7315,6 +7317,57 @@ class KeyholeBossCornerTest(unittest.TestCase):
         self.assertEqual(len(end), 1)
         self.assertAlmostEqual(end[0].Area, 4.07940, delta=2e-4)
 
+    def testThirdFillApartAsksNoBooleanWithTheBase(self):
+        """ops#1303 (notes/fillet-speed-033-138-1303.md, E): the keyhole's two fills meet at its
+        corner; a third fill, on the foot of a rib x 40..44 across the plate (extended to x 60), is
+        apart from both. Its common part with each of them is empty, so its part outside the base is
+        measured without a Boolean with the base (counter fillet.overlapCommonSkipped, once per
+        partner). Expected by geometry: the keyhole's result (Onshape's, above) plus the plate's
+        extension 40 x 20 x 3, the rib 4 x 20 x 3, and the rib's fill r 1 along 20, which ends flush
+        with the plate's sides: volume + (1 - pi/4) 20, area - 20 - 20 + 10 pi + 2 (1 - pi/4)"""
+        V = FreeCAD.Vector
+        body, _ = self.body(0.9662)
+        body = body.fuse(Part.makeBox(40, 20, 3, V(20, -10, 0))).removeSplitter()
+        body = body.fuse(Part.makeBox(4, 20, 3, V(40, -10, 3))).removeSplitter()
+        foot = [
+            e
+            for e in body.Edges
+            if all(abs(v.Point.z - 3) < 1e-9 and v.Point.x < 15 for v in e.Vertexes)
+        ]
+        edges = [e for e in foot if e.Curve.TypeId == "Part::GeomCircle"] + [
+            e
+            for e in foot
+            if e.Curve.TypeId == "Part::GeomLine"
+            and all(abs(v.Point.y - 2) < 1e-9 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(edges), 2)
+        rib = [
+            e
+            for e in body.Edges
+            if all(abs(v.Point.z - 3) < 1e-9 and abs(v.Point.x - 40) < 1e-9 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(rib), 1)
+        Part.stepTimes(True)
+        result = body.makeFillet(1.0, edges + rib)
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        fill = 20 * (1 - math.pi / 4)
+        self.assertAlmostEqual(result.Volume, 1949.85345 + 2400 + 240 + fill, delta=2e-4)
+        area = 1534.79436 + 1840 + 144 - 40 + 10 * math.pi + 2 * (1 - math.pi / 4)
+        self.assertAlmostEqual(result.Area, area, delta=2e-4)
+        # The keyhole's 11 faces less its plate top and end, the plate's top (in two), end and
+        # sides, the rib's top and two walls, its round
+        self.assertEqual(len(result.Faces), 16)
+        rounds = self.faces(
+            result,
+            "Part::GeomCylinder",
+            lambda f: abs(f.Surface.Radius - 1) < 1e-9 and abs(f.Surface.Center.x - 39) < 1e-9,
+        )
+        self.assertEqual(len(rounds), 1)
+        self.assertAlmostEqual(rounds[0].Area, 10 * math.pi, delta=2e-4)
+        self.assertEqual(counts.get("fillet.overlapCommonSkipped", 0), 2)
+
     def testTallWallsStayOccts(self):
         # Walls 3 high: OCCT builds it, as Onshape's (2258.38970, 13 faces)
         body, edges = self.body(3.0)
@@ -9618,7 +9671,12 @@ class MixedCoverageTest(unittest.TestCase):
         )
         added = corner.cut(body).Volume + body.makeFillet(2.0, feet).cut(body).Volume
         for pick in (rim + feet, feet + rim):
+            Part.stepTimes(True)
             result = body.makeFillet(2.0, pick)
+            # ops#1303 (F): the split found the second group's edges on the first's result by
+            # their points (the edges of that result read once)
+            counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+            self.assertGreaterEqual(counts.get("fillet.split.edgeByPoints", 0), 1)
             self.assertTrue(result.isValid())
             self.assertEqual(len(result.Solids), 1)
             self.assertAlmostEqual(result.cut(body).Volume, added, delta=1e-3)

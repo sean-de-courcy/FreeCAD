@@ -576,11 +576,9 @@ double historyKey(const App::DocumentObject* obj)
     return static_cast<double>(obj->getID());
 }
 
-/// Of two ready members, a goes first: the smaller key, then the older
-bool historyBefore(const App::DocumentObject* a, const App::DocumentObject* b)
+/// Of two ready members, a (its history key ka) goes first: the smaller key, then the older
+bool historyBefore(double ka, const App::DocumentObject* a, double kb, const App::DocumentObject* b)
 {
-    double ka = historyKey(a);
-    double kb = historyKey(b);
     if (ka != kb) {
         return ka < kb;
     }
@@ -679,10 +677,15 @@ History readHistory(App::Document* doc, App::Part* studio)
     auto& lanes = history.lanes;
     auto& laneOf = history.laneOf;
     std::size_t total = 0;
+    // Each row's history key, read once: the loop below compares every lane's head at every step
+    // (ops#1303: a property lookup per comparison was most of a delete-lock check)
+    std::vector<std::vector<double>> keys;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         lanes.push_back(rowsOf(bodies[i]));
+        keys.emplace_back();
         for (auto obj : lanes.back()) {
             laneOf.emplace(obj, i);
+            keys.back().push_back(historyKey(obj));
         }
         total += lanes.back().size();
     }
@@ -714,8 +717,10 @@ History readHistory(App::Document* doc, App::Part* studio)
                 continue;
             }
             auto head = lanes[i][next[i]];
+            const double key = keys[i][next[i]];
             auto smaller = [&](std::size_t other) {
-                return other == lanes.size() || historyBefore(head, lanes[other][next[other]]);
+                return other == lanes.size()
+                    || historyBefore(key, head, keys[other][next[other]], lanes[other][next[other]]);
             };
             if (remaining[head] == 0 && smaller(best)) {
                 best = i;
