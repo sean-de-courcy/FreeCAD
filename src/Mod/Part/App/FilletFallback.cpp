@@ -124,6 +124,7 @@
 #include <ShapeFix_Shell.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <Message_ProgressScope.hxx>
 #include <NCollection_DataMap.hxx>
 #include <NCollection_Map.hxx>
 #include <Standard_Failure.hxx>
@@ -233,6 +234,28 @@ struct BooleanRefusal: Refusal
 [[noreturn]] void refuseBoolean(const std::string& reason)
 {
     throw BooleanRefusal {{reason}};
+}
+
+/// The run's cancel was read (CancelScope, ops#1496): derived from nothing the constructions catch,
+/// so that it ends the work; the run throws its own error for the stop
+struct Stopped
+{};
+
+/// The scope CancelScope opened on this thread's work, else null
+thread_local Message_ProgressScope* cancelScope = nullptr;
+
+/// A step of the work's scope for one call that reads its cancel (an empty range without a scope)
+Message_ProgressRange cancelStep()
+{
+    return cancelScope ? cancelScope->Next() : Message_ProgressRange();
+}
+
+/// Throws Stopped once the work's run has been cancelled
+void stopIfCancelled()
+{
+    if (cancelScope && cancelScope->UserBreak()) {
+        throw Stopped {};
+    }
 }
 
 /// The kind of an edge's curve, for a refusal's text
@@ -23058,6 +23081,7 @@ TopoDS_Shape constructUnderOverhangWith(
     bool copyRound = false
 )
 {
+    stopIfCancelled();
     if (request.kind != Kind::Fillet || request.size1 <= 0
         || std::abs(request.size1 - request.size2) > linearTolerance || edges.empty()
         || countSolids(baseShape) != 1) {
@@ -23226,8 +23250,10 @@ TopoDS_Shape constructUnderOverhangWith(
         if (fuzzy > 0) {
             operation.SetFuzzyValue(fuzzy);
         }
-        operation.Build();
+        operation.Build(cancelStep());
         if (!operation.IsDone() || operation.HasErrors()) {
+            // A Boolean stopped by the cancel fails: the stop, never a refusal the ladder tries again
+            stopIfCancelled();
             refuseBoolean(failure);
         }
         return operation.Shape();
@@ -23459,6 +23485,23 @@ TopoDS_Shape constructUnderOverhangWith(
     if (!BRepCheck_Analyzer(shape).IsValid()) {
         refuseBoolean("the result is not valid");
     }
+    // ops#1496: a try whose cut made vertices of tolerance 0.4 to 0.9 mm built a valid solid of the
+    // right volume on which the next Boolean fails silently (the recess check's cut gave back most
+    // of the part). Clean results have the maker's 1e-4; the bound lets the base's own tolerances
+    // through, so a coarse base's are never refused here
+    double largest = 0.0;
+    for (auto type : {TopAbs_EDGE, TopAbs_VERTEX}) {
+        for (TopExp_Explorer it(shape, type); it.More(); it.Next()) {
+            largest = std::max(
+                largest,
+                type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(it.Current()))
+                                    : BRep_Tool::Tolerance(TopoDS::Vertex(it.Current()))
+            );
+        }
+    }
+    if (largest > std::max(1e-2, 10 * largestTolerance(baseShape))) {
+        refuseBoolean("the result has a vertex of tolerance " + describe(largest) + " mm");
+    }
     if (!thinFace(shape, baseShape).IsNull()) {
         refuse("the result has a face of zero width");
     }
@@ -23553,6 +23596,7 @@ TopoDS_Shape constructUnderOverhang(
         // result built today by one of the first tries stays as it is)
         for (const bool copyRound : {false, true}) {
             for (const double fuzzy : overhangFuzzies) {
+                stopIfCancelled();
                 try {
                     // Each try on a mapper of its own, so that nothing a refused try mapped is kept
                     ShapeMapper attempt;
@@ -29443,6 +29487,21 @@ NoVertexMitreScope::NoVertexMitreScope()
 NoVertexMitreScope::~NoVertexMitreScope()
 {
     noVertexMitre = outer;
+}
+
+CancelScope::CancelScope(const Message_ProgressRange& range)
+{
+    if (!cancelScope) {
+        scope = std::make_unique<Message_ProgressScope>(range, "The construction", 1.0, true);
+        cancelScope = scope.get();
+    }
+}
+
+CancelScope::~CancelScope()
+{
+    if (scope) {
+        cancelScope = nullptr;
+    }
 }
 
 bool NoVertexMitreScope::active()
@@ -36900,6 +36959,9 @@ bool constructSolid(
     catch (const std::exception& e) {
         why = e.what();
     }
+    catch (const Stopped&) {
+        throw;
+    }
     catch (...) {
         why = "an unknown exception";
     }
@@ -36978,6 +37040,9 @@ bool constructSolid(
     catch (const std::exception& e) {
         second = e.what();
     }
+    catch (const Stopped&) {
+        throw;
+    }
     catch (...) {
         second = "an unknown exception";
     }
@@ -37052,6 +37117,9 @@ bool constructSolid(
         }
         catch (const std::exception& e) {
             surfaceWhy = e.what();
+        }
+        catch (const Stopped&) {
+            throw;
         }
         catch (...) {
             surfaceWhy = "an unknown exception";
@@ -38597,7 +38665,9 @@ bool buildAcrossRecess(
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         "The fillet",
-        [shape = input.getShape(), rounded, request, alone](const Message_ProgressRange& /*range*/) {
+        [shape = input.getShape(), rounded, request, alone](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            CancelScope cancel(range);
             alone->built = construct(shape, rounded, request, alone->construction, &alone->reason);
         }
     );

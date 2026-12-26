@@ -9702,7 +9702,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          vertexMitre,
          refusedScope,
          noMitreScope,
-         name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
+         name = std::string(what)](const Message_ProgressRange& range) mutable {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             DressUpOutcome& out = *outcome;
             if (vertexMitre) {
                 // ops#1136: where two picked edges meet at a vertex, Onshape's rounds meet in a
@@ -10160,7 +10162,9 @@ bool touchLimitBuilds(
     auto outcome = std::make_shared<DressUpOutcome>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, touch, outcome](const Message_ProgressRange& /*range*/) {
+        [base = input.getShape(), edges, touch, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             outcome->constructed = FilletFallback::construct(
                 base,
                 edges,
@@ -10503,7 +10507,9 @@ bool constructOverKink(
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& /*range*/) {
+        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             alone->built = FilletFallback::construct(
                 base,
                 edges,
@@ -11918,7 +11924,9 @@ bool roundMitreRunOns(
         bool built = false;
     };
     auto split = std::make_shared<Split>();
-    auto work = [base = copy.getShape(), plain, request, split](const Message_ProgressRange& /*range*/) {
+    auto work = [base = copy.getShape(), plain, request, split](const Message_ProgressRange& range) {
+        // ops#1496: the constructions read the run's cancel
+        FilletFallback::CancelScope cancel(range);
         split->built = FilletFallback::constructMitreRunOns(
             base,
             plain,
@@ -12403,8 +12411,10 @@ TopoShape& TopoShape::makeElementFillet(
         KernelBudget::run(
             "The fillet",
             [base = input.getShape(), edgeShapes, request = alongContours, alone](
-                const Message_ProgressRange& /*range*/
+                const Message_ProgressRange& range
             ) {
+                // ops#1496: the constructions read the run's cancel
+                FilletFallback::CancelScope cancel(range);
                 alone->built = FilletFallback::construct(
                     base,
                     edgeShapes,
@@ -12464,7 +12474,9 @@ TopoShape& TopoShape::makeElementFillet(
             [base = input.getShape(),
              edgeShapes,
              request = direct,
-             split](const Message_ProgressRange& /*range*/) {
+             split](const Message_ProgressRange& range) {
+                // ops#1496: the constructions read the run's cancel
+                FilletFallback::CancelScope cancel(range);
                 split->built = FilletFallback::constructRims(
                     base,
                     edgeShapes,
@@ -12906,8 +12918,10 @@ TopoShape& TopoShape::makeElementFillet(
                 && KernelBudget::runOptional(
                     "The fillet's exact mitre",
                     [ask, baseCopy, edgeCopies, mitreRequest, mitres, radius1](
-                        const Message_ProgressRange& /*range*/
+                        const Message_ProgressRange& range
                     ) {
+                        // ops#1496: the constructions read the run's cancel
+                        FilletFallback::CancelScope cancel(range);
                         ask->outcome.constructed = FilletFallback::construct(
                             baseCopy,
                             edgeCopies,
